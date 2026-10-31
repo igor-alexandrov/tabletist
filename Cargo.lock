@@ -7031,6 +7031,7 @@ dependencies = [
  "tokio-postgres",
  "tokio-postgres-rustls",
  "tokio-rustls",
+ "ureq",
  "url",
  "winapi-util",
 ]
