@@ -1,6 +1,8 @@
 //! The app's backend, answered by a real SQLite session reading the
-//! scenario's file. Every SQLite session is `query_only`: nothing is
-//! written, saved or stored. The query history is kept in memory.
+//! scenario's file, or a real Files session reading the Bookshop's exports
+//! with what it attaches. Every SQLite session is `query_only`, a Files
+//! session is read-only and attaches read-only: nothing is written, saved
+//! or stored. The query history is kept in memory.
 //!
 //! A save is answered only where the scenario says what someone else
 //! changed meanwhile, by [`Server`]: with the rows the change touched,
@@ -10,7 +12,8 @@
 
 use std::path::Path;
 
-use tabletist_db::{Access, ConnectSpec, Connection, Secrets, StopFlag};
+use tabletist_db::files::Attaching;
+use tabletist_db::{Access, ConnectSpec, Connection, Driver, HostKeys, Secrets, StopFlag};
 
 use super::server::Server;
 
@@ -33,15 +36,23 @@ pub struct Live {
 }
 
 impl Live {
-    /// The SQLite file at `path`, opened read-only, or why it would not
-    /// open.
-    pub fn open(path: &Path) -> tabletist_db::Result<Self> {
+    /// The SQLite file or the files `spec` names, opened read-only, with
+    /// `attaching` attached to files, or why it would not open.
+    pub fn open(spec: &ConnectSpec, attaching: &[Attaching]) -> tabletist_db::Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        let spec = ConnectSpec::sqlite(path);
-        let connection = runtime.block_on(Connection::connect(&spec, &Secrets::default()))?;
+        let connection = match spec.driver {
+            Driver::Files => runtime.block_on(Connection::connect_files(
+                spec,
+                attaching,
+                &HostKeys::default(),
+                Access::ReadOnly,
+                None,
+            ))?,
+            _ => runtime.block_on(Connection::connect(spec, &Secrets::default()))?,
+        };
         Ok(Self {
             runtime,
             connection,
