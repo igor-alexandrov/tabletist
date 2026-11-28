@@ -86,7 +86,25 @@ is also a column header: the menu's item is taken, see Labels).
 - `database`: `bookshop` (the default) is the Bookshop the site's
   screenshots and the MCP tests use. A path, relative to the scenario, names
   another SQLite file. Every SQLite session is read-only: nothing is written
-  to it.
+  to it. `bookshop-exports` is the Bookshop's exports (`orders.csv`,
+  `returns.csv`, `customers.parquet` and the rest), written afresh to
+  `/tmp/bookshop-exports` and opened as a Files connection, "Bookshop
+  exports", read-only. It has no `[[connection]]` and no `meanwhile`.
+- `[[attach]]`: a saved connection the Bookshop's exports attach, read-only,
+  with the `name` SQL calls it by, the saved connection's own name
+  (`connection`) and `environment`, and the server, as a `url` with its
+  login. The session is given the password; the saved connection keeps
+  none. The server has to be up, holding the Bookshop:
+
+  ```toml
+  [[attach]]
+  name = "bookshop_development"
+  connection = "Bookshop"
+  environment = "dev"
+  url = "postgres://tabletist:tabletist@localhost:55432/bookshop?sslmode=disable"
+  ```
+
+  `scenarios/files-join.toml` uses it.
 - `tempo`: 80 to 160.
 - `[[connection]]`: another saved connection to the same database, with a
   `name` and an `environment` (`local`, `dev`, `staging`, `production` or

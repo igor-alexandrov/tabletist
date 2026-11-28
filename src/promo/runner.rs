@@ -131,17 +131,23 @@ struct Film {
 }
 
 impl Film {
-    /// The window as a video opens on it: connected to `database`, its
-    /// tree showing, nothing open, the row panel hidden, the scenario's
-    /// other connections saved, and what changed meanwhile on a copy of
-    /// the file in `dir`. Set up directly, and none of it filmed. `file`
-    /// is the scenario's, for its errors.
+    /// The window as a video opens on it: connected to what `opened`
+    /// names, its tree showing, nothing open, the row panel hidden, the
+    /// scenario's other connections saved (of the files, those they
+    /// attach), and what changed meanwhile on a copy of the file in `dir`.
+    /// Set up directly, and none of it filmed. `file` is the scenario's,
+    /// for its errors.
     ///
     /// macOS is filmed in the light theme, as a Mac shows it by default,
     /// under its title bar; Omarchy in Tokyo Night, its default theme, as
     /// the site's screenshots show it, with no title bar: Hyprland draws
     /// none.
-    fn start(file: &Path, scenario: &Scenario, database: &Path, name: &str, dir: PathBuf) -> Self {
+    fn start(file: &Path, scenario: &Scenario, opened: Opened, dir: PathBuf) -> Self {
+        let Opened {
+            spec,
+            name,
+            environment,
+        } = opened;
         let at = format!("{}, the start", file.display());
         let look = scenario.look;
         let mut harness = match look {
@@ -163,10 +169,44 @@ impl Film {
                 harness
             }
         };
-        let mut live = Live::open(database)
-            .unwrap_or_else(|error| panic!("{at}: {} does not open: {error}", database.display()));
+        // The saved connections the files attach, each with its login,
+        // which only the session is given: the app's saved connection keeps
+        // no password, and asks for none.
+        let mut attach = Vec::new();
+        let mut attaching = Vec::new();
+        for attached in &scenario.attach {
+            let (spec, secrets) = tabletist_db::ConnectSpec::from_url(&attached.url).unwrap();
+            let saved = SavedConnection {
+                id: ConnectionId::new(),
+                name: attached.connection.clone(),
+                group: None,
+                environment: attached.environment,
+                read_only: None,
+                password: PasswordMode::None,
+                ssh_secret: PasswordMode::None,
+                spec: spec.clone(),
+                agents: Default::default(),
+            };
+            attach.push(tabletist_db::files::Attach {
+                connection: saved.id.0.clone(),
+                name: attached.name.clone(),
+            });
+            attaching.push(tabletist_db::files::Attaching {
+                name: attached.name.clone(),
+                spec,
+                secrets,
+            });
+            harness.app.connections.upsert(saved);
+        }
+        let mut spec = spec;
+        spec.attach = attach;
+        let mut live = Live::open(&spec, &attaching)
+            .unwrap_or_else(|error| panic!("{at}: {} does not open: {error}", spec.summary()));
+        // The SQLite file, which meanwhile and the other connections are
+        // of: the scenario gives the Bookshop's exports neither.
+        let database = spec.sqlite_path.clone().unwrap_or_default();
         if let Some(sql) = &scenario.meanwhile {
-            live.meanwhile(database, &dir.join("server.sqlite"), sql)
+            live.meanwhile(&database, &dir.join("server.sqlite"), sql)
                 .unwrap_or_else(|error| panic!("{at}: {error}"));
         }
         // Opened writable, each: Open read-only unticked, production's too,
@@ -180,19 +220,21 @@ impl Film {
                 read_only: Some(false),
                 password: PasswordMode::None,
                 ssh_secret: PasswordMode::None,
-                spec: tabletist_db::ConnectSpec::sqlite(database),
+                spec: tabletist_db::ConnectSpec::sqlite(&database),
                 agents: Default::default(),
             });
         }
+        // A Files connection opens read-only, as a new one does.
+        let files = spec.driver == tabletist_db::Driver::Files;
         let saved = SavedConnection {
             id: ConnectionId::new(),
-            name: name.into(),
+            name,
             group: None,
-            environment: Environment::Dev,
-            read_only: Some(false),
+            environment,
+            read_only: Some(files),
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
-            spec: tabletist_db::ConnectSpec::sqlite(database),
+            spec,
             agents: Default::default(),
         };
         let conn = saved.id.clone();
@@ -520,7 +562,7 @@ fn corners(rect: egui::Rect) -> [f32; 4] {
     [rect.min.x, rect.min.y, rect.max.x, rect.max.y]
 }
 
-/// Where the Bookshop is written for a run.
+/// Where the Bookshop and its exports are written for a run.
 #[cfg(unix)]
 fn bookshop_dir() -> PathBuf {
     PathBuf::from("/tmp")
@@ -531,9 +573,22 @@ fn bookshop_dir() -> PathBuf {
     std::env::temp_dir()
 }
 
-/// The SQLite file the scenario at `file` names, and the connection's
-/// name.
-fn database(file: &Path, database: &Database) -> (PathBuf, String) {
+/// What the video's connection opens, its name and its environment.
+struct Opened {
+    /// How it is reached: of a SQLite file, its `sqlite_path` is the file
+    /// the copy a save is answered from is made of.
+    spec: tabletist_db::ConnectSpec,
+    name: String,
+    environment: Environment,
+}
+
+/// What the scenario at `file` names.
+fn database(file: &Path, database: &Database) -> Opened {
+    let sqlite = |path: PathBuf, name: &str| Opened {
+        spec: tabletist_db::ConnectSpec::sqlite(path),
+        name: name.into(),
+        environment: Environment::Dev,
+    };
     match database {
         Database::Bookshop => {
             // The History tab shows the file's whole path: a short one,
@@ -542,7 +597,20 @@ fn database(file: &Path, database: &Database) -> (PathBuf, String) {
             // The fixture refuses a file that is there.
             let _ = std::fs::remove_file(&path);
             tabletist_db::fixtures::write_sqlite_bookshop(&path).unwrap();
-            (path, "Bookshop".into())
+            sqlite(path, "Bookshop")
+        }
+        Database::BookshopExports => {
+            // A short path too, the folder's own: the fixture refuses one
+            // that holds its files.
+            let folder = bookshop_dir().join("bookshop-exports");
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir(&folder).unwrap();
+            tabletist_db::fixtures::write_bookshop_files(&folder).unwrap();
+            Opened {
+                spec: tabletist_db::ConnectSpec::files(tabletist_db::files::Source::Folder(folder)),
+                name: "Bookshop exports".into(),
+                environment: Environment::Local,
+            }
         }
         Database::File(path) => {
             assert!(
@@ -552,7 +620,7 @@ fn database(file: &Path, database: &Database) -> (PathBuf, String) {
                 path.display()
             );
             let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-            (path.clone(), name)
+            sqlite(path.clone(), &name)
         }
     }
 }
@@ -570,8 +638,8 @@ fn film() {
     let dir = promo().join(&name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("frames")).unwrap();
-    let (path, connection) = database(&file, &scenario.database);
-    let mut film = Film::start(&file, &scenario, &path, &connection, dir.clone());
+    let opened = database(&file, &scenario.database);
+    let mut film = Film::start(&file, &scenario, opened, dir.clone());
     for (index, scene) in scenario.scenes.iter().enumerate() {
         film.scene = Some(index);
         // A slide plays nothing: the app waits, away, as it is.

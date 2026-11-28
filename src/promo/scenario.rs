@@ -56,7 +56,21 @@ pub struct Scenario {
     /// SQL that someone else ran on the server once the video's rows were
     /// loaded: a save finds what it changed.
     pub meanwhile: Option<String>,
+    /// The saved connections the Bookshop's exports attach, in order.
+    pub attach: Vec<Attached>,
     pub scenes: Vec<Scene>,
+}
+
+/// A saved connection the Bookshop's exports attach: the name SQL calls
+/// it by, the saved connection's own name and environment, and the server
+/// it reaches, as a URL with its login.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Attached {
+    pub name: String,
+    pub connection: String,
+    pub environment: Environment,
+    pub url: String,
 }
 
 /// Another saved connection to the scenario's database, for a scene to
@@ -89,6 +103,9 @@ pub struct Outro {
 pub enum Database {
     /// The Bookshop fixture, written afresh for each run.
     Bookshop,
+    /// The Bookshop's exports (CSV, Parquet, JSON and a `.duckdb` file),
+    /// written afresh for each run, as a Files connection.
+    BookshopExports,
     /// A SQLite file, opened read-only.
     File(PathBuf),
 }
@@ -210,8 +227,35 @@ pub fn parse(text: &str, dir: &Path) -> Result<Scenario, String> {
     };
     let database = match file.database.as_deref() {
         None | Some("bookshop") => Database::Bookshop,
+        Some("bookshop-exports") => Database::BookshopExports,
         Some(path) => Database::File(dir.join(path)),
     };
+    if database == Database::BookshopExports {
+        // Both stand for a SQLite file: another connection to it, and a
+        // copy of it a save is answered from.
+        if !file.connections.is_empty() {
+            return Err("the Bookshop's exports have no [[connection]]".into());
+        }
+        if file.meanwhile.is_some() {
+            return Err("the Bookshop's exports have no meanwhile".into());
+        }
+    } else if !file.attach.is_empty() {
+        return Err("only the Bookshop's exports have an [[attach]]".into());
+    }
+    for (index, attached) in file.attach.iter().enumerate() {
+        let number = index + 1;
+        if attached.name.trim().is_empty() || attached.connection.trim().is_empty() {
+            return Err(format!("attach {number} needs a name and a connection"));
+        }
+        if file.attach[..index]
+            .iter()
+            .any(|earlier| earlier.name == attached.name)
+        {
+            return Err(format!("two attached are called {:?}", attached.name));
+        }
+        tabletist_db::ConnectSpec::from_url(&attached.url)
+            .map_err(|error| format!("attach {number}'s url: {error}"))?;
+    }
     for (index, saved) in file.connections.iter().enumerate() {
         if saved.name.trim().is_empty() {
             return Err(format!("connection {} has no name", index + 1));
@@ -244,6 +288,7 @@ pub fn parse(text: &str, dir: &Path) -> Result<Scenario, String> {
         outro,
         connections: file.connections,
         meanwhile,
+        attach: file.attach,
         scenes,
     })
 }
@@ -263,6 +308,8 @@ struct File {
     #[serde(rename = "connection", default)]
     connections: Vec<Saved>,
     meanwhile: Option<String>,
+    #[serde(default)]
+    attach: Vec<Attached>,
     #[serde(rename = "scene", default)]
     scenes: Vec<RawScene>,
 }
@@ -775,6 +822,83 @@ steps = [{ hold = 1 }]
         std::fs::write(&path, "title = \"Demo\"\n").unwrap();
         let error = load(&path).unwrap_err();
         assert!(error.starts_with(&path.display().to_string()), "{error}");
+    }
+
+    #[test]
+    fn the_bookshop_s_exports_attach_saved_connections() {
+        let scenario = read(
+            r#"
+title = "Files"
+database = "bookshop-exports"
+
+[[attach]]
+name = "bookshop_development"
+connection = "Bookshop"
+environment = "dev"
+url = "postgres://tabletist:tabletist@localhost:55432/bookshop"
+
+[[scene]]
+steps = [{ hold = 1 }]
+"#,
+        )
+        .unwrap();
+        assert_eq!(scenario.database, Database::BookshopExports);
+        assert_eq!(
+            scenario.attach,
+            [super::Attached {
+                name: "bookshop_development".into(),
+                connection: "Bookshop".into(),
+                environment: Environment::Dev,
+                url: "postgres://tabletist:tabletist@localhost:55432/bookshop".into(),
+            }]
+        );
+        let attach = |name: &str, url: &str| {
+            format!(
+                "[[attach]]\nname = \"{name}\"\nconnection = \"Bookshop\"\n\
+                 environment = \"dev\"\nurl = \"{url}\"\n"
+            )
+        };
+        let pg = "postgres://localhost/bookshop";
+        let scene = "[[scene]]\nsteps = [{ hold = 1 }]\n";
+        for (text, said) in [
+            (
+                format!("database = \"bookshop\"\n{}", attach("shop", pg)),
+                "only the Bookshop's exports have an [[attach]]",
+            ),
+            (
+                format!(
+                    "database = \"bookshop-exports\"\n{}{}",
+                    attach("shop", pg),
+                    attach("shop", pg)
+                ),
+                "two attached are called \"shop\"",
+            ),
+            (
+                format!("database = \"bookshop-exports\"\n{}", attach(" ", pg)),
+                "attach 1 needs a name and a connection",
+            ),
+            (
+                format!(
+                    "database = \"bookshop-exports\"\n{}",
+                    attach("shop", "nowhere")
+                ),
+                "attach 1's url: ",
+            ),
+            (
+                "database = \"bookshop-exports\"\nmeanwhile = \"UPDATE books SET price = 1\"\n"
+                    .into(),
+                "the Bookshop's exports have no meanwhile",
+            ),
+            (
+                "database = \"bookshop-exports\"\n[[connection]]\nname = \"B\"\n\
+                 environment = \"production\"\n"
+                    .into(),
+                "the Bookshop's exports have no [[connection]]",
+            ),
+        ] {
+            let error = read(&format!("title = \"T\"\n{text}{scene}")).unwrap_err();
+            assert!(error.starts_with(said), "{error}");
+        }
     }
 
     #[test]
