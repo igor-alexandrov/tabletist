@@ -21,6 +21,8 @@ pub mod attach_list;
 #[cfg(test)]
 mod attached_tests;
 pub mod banner;
+#[cfg(test)]
+mod button_keys_tests;
 pub mod calendar;
 #[cfg(test)]
 mod calendar_tests;

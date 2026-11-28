@@ -114,10 +114,17 @@ pub(super) fn header(
             .layout(right_to_left),
     );
     let close = gettext(skin.locale, "Close");
+    let key = crate::ui::keys::written_in(
+        ui.ctx(),
+        look,
+        crate::keymap::Command::FormCancel,
+        crate::keymap::Scope::Prompt,
+    );
+    let tip = crate::ui::keys::tip(&close, &key);
     if widgets::icon_button_sized(
         &mut close_ui,
         Icon::X,
-        &close,
+        (&close, &tip),
         vec2(30.0, 30.0),
         14.0,
         look,

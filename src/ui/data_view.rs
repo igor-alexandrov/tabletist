@@ -13,7 +13,7 @@ use tabletist_db::{NewValue, SortDir, Value, ValueKind};
 use crate::edit::{EditorPlace, Pending, RowMark, State, Table, Told, Unset};
 use crate::format;
 use crate::i18n::{Msgid, gettext, msgid, ngettext};
-use crate::keymap::Keymap;
+use crate::keymap::{Command, Keymap, Scope};
 use crate::model::{
     Action, CellPos, ConnTabId, EditStart, ObjectTab, ObjectView, TabId, Workspace,
 };
@@ -1295,22 +1295,27 @@ pub fn footer(
                         });
                     note(ui, &range, status, &look);
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    for (enabled, icon, label, action) in [
+                    for (enabled, icon, label, command, action) in [
                         (
                             can_prev,
                             Icon::ChevronLeft,
                             msgid("Previous page"),
+                            Command::PreviousPage,
                             Action::PrevPage { tab, object_tab },
                         ),
                         (
                             can_next,
                             Icon::ChevronRight,
                             msgid("Next page"),
+                            Command::NextPage,
                             Action::NextPage { tab, object_tab },
                         ),
                     ] {
+                        let name = label.say(locale);
+                        let key = keymap.key_in(paint.layout(), command, Scope::Grid);
+                        let named = (name.as_ref(), crate::ui::keys::tip(&name, &key));
                         ui.add_enabled_ui(enabled, |ui| {
-                            if pager(ui, icon, &label.say(locale), enabled, &palette).clicked() {
+                            if pager(ui, icon, named, enabled, &palette).clicked() {
                                 actions.push(action);
                             }
                         });
@@ -1375,10 +1380,12 @@ pub fn footer(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 16.0;
                     if counting {
-                        if widgets::icon_button(
+                        let label = gettext(locale, "Cancel query");
+                        let key = keymap.key_in(paint.layout(), Command::CancelQuery, Scope::Grid);
+                        if widgets::icon_button_tipped(
                             ui,
                             Icon::CircleX,
-                            &gettext(locale, "Cancel query"),
+                            (&label, &crate::ui::keys::tip(&label, &key)),
                             &look,
                             &palette,
                         )
@@ -1403,7 +1410,7 @@ pub fn footer(
 fn pager(
     ui: &mut egui::Ui,
     icon: Icon,
-    label: &str,
+    (label, tip): (&str, String),
     enabled: bool,
     palette: &Palette,
 ) -> egui::Response {
@@ -1422,7 +1429,7 @@ fn pager(
     };
     icon.image(tint, 12.0)
         .paint_at(ui, Rect::from_center_size(rect.center(), vec2(12.0, 12.0)));
-    response.on_hover_text(label)
+    response.on_hover_text(tip)
 }
 
 /// What the grid's header says under a column's name, and whether the

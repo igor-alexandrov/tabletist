@@ -1045,10 +1045,14 @@ fn schema_header(
             &mut child,
             Icon::RefreshCw,
             // Named apart from a table's own Reload, which can be on
-            // screen with it. The tooltip is the command's name.
+            // screen with it. The tooltip is the command's name, with the
+            // key that reloads the tree: a table's is another.
             (
                 &gettext(locale, "Reload objects"),
-                &gettext(locale, "Reload"),
+                &crate::ui::keys::tip(
+                    &gettext(locale, "Reload"),
+                    &crate::ui::keys::written_in(ui.ctx(), look, Command::Reload, Scope::Sidebar),
+                ),
             ),
             look,
             palette,

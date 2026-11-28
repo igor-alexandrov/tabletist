@@ -12,7 +12,7 @@ use tabletist_db::{Value, ValueKind};
 use crate::edit::{Editor, Lock, State, Table, Unset};
 use crate::format;
 use crate::i18n::{Msgid, gettext, msgid, ngettext, pgettext};
-use crate::keymap::Command;
+use crate::keymap::{Command, Scope};
 use crate::model::{Action, CellPos, ConnTabId, RowFields, Tab, TabId, Workspace};
 use crate::style::Icon;
 use crate::theme::{Look, Palette};
@@ -892,16 +892,20 @@ fn draw(
                 // Three 30 pt buttons, 4 apart, 8 in from the right.
                 let y = header.top() + 26.0;
                 let mut right = header.right() - 8.0;
-                for (icon, label, enabled, action) in [
+                // No key closes the panel from inside it: its × names the
+                // one that does from the rows beside it.
+                for (icon, label, (command, scope), enabled, action) in [
                     (
                         Icon::X,
                         msgid("Close the row panel"),
+                        (Command::ToggleInspector, Scope::Grid),
                         true,
                         Action::ToggleRowPanel(tab),
                     ),
                     (
                         Icon::ChevronDown,
                         msgid("Next row"),
+                        (Command::NextRow, Scope::Inspector),
                         can_next,
                         Action::MoveSelection {
                             tab,
@@ -913,6 +917,7 @@ fn draw(
                     (
                         Icon::ChevronUp,
                         msgid("Previous row"),
+                        (Command::PreviousRow, Scope::Inspector),
                         can_prev,
                         Action::MoveSelection {
                             tab,
@@ -925,11 +930,14 @@ fn draw(
                     let place = Rect::from_min_size(pos2(right - 30.0, y - 15.0), vec2(30.0, 30.0));
                     right -= 34.0;
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
+                    let name = label.say(locale);
+                    let key = crate::ui::keys::written_in(ui.ctx(), &look, command, scope);
+                    let tip = crate::ui::keys::tip(&name, &key);
                     child.add_enabled_ui(enabled, |ui| {
                         let button = widgets::icon_button_sized(
                             ui,
                             icon,
-                            &label.say(locale),
+                            (&name, &tip),
                             vec2(30.0, 30.0),
                             14.0,
                             &look,
