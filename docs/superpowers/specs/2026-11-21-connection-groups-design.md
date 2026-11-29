@@ -77,10 +77,13 @@ groups"):
 - macOS and Windows: right-click a group heading, Rename group… turns the
   title into a field; Enter renames, Esc keeps.
 - Omarchy: `R` renames the selected row's group in the status line.
-- Offered where at least one connection under the heading saves the title; it
-  writes the new title to every connection under that heading. Renaming onto
-  an existing title merges the two. On a row with no saved group, `R` says so
-  in the status line for 4 s.
+- Offered where every connection under the heading saves the title (run 2:
+  a heading the rule fills in part, such as Local with one row put there by
+  hand, is the rule's, and a rename would sweep its rows along); it writes
+  the new title to every connection under that heading. Renaming onto an
+  existing title merges the two. On a row with no saved group, `R` says so
+  in the status line for 4 s, and on a row of such a heading, that the list
+  put connections there itself.
 
 ### By environment
 
