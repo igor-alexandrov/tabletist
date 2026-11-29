@@ -126,7 +126,7 @@ fn padded<'a>(
 #[derive(Clone, Copy)]
 pub struct Tip<'a> {
     name: &'a str,
-    key: &'a str,
+    key: Option<&'a Written>,
 }
 
 impl<'a> Tip<'a> {
@@ -135,28 +135,30 @@ impl<'a> Tip<'a> {
 
     /// A tooltip that names no key.
     pub fn plain(name: &'a str) -> Self {
-        Self { name, key: "" }
+        Self { name, key: None }
     }
 
     /// `name`, then `key` as the keymap wrote it: none when it is empty.
-    pub fn keyed(name: &'a str, key: &'a str) -> Self {
-        Self { name, key }
+    pub fn keyed(name: &'a str, key: &'a Written) -> Self {
+        Self {
+            name,
+            key: Some(key),
+        }
     }
 
-    /// Shows the tooltip while the pointer is over `response`.
-    pub fn on(self, response: Response) -> Response {
-        if self.key.is_empty() {
+    /// Shows the tooltip while the pointer is over `response`, in
+    /// `look`'s body text, as the tooltip's plain text is.
+    pub fn on(self, response: Response, look: &Look) -> Response {
+        let Some(key) = self.key.filter(|key| !key.is_empty()) else {
             return response.on_hover_text(self.name);
-        }
+        };
         response.on_hover_ui(|ui| {
-            // The tooltip's own ink and face, as its plain text has them.
             let ink = ui.visuals().text_color();
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            let mut job = egui::text::LayoutJob::default();
-            let format = |color| egui::TextFormat::simple(font.clone(), color);
-            job.append(&format!("{} ", self.name), 0.0, format(ink));
-            job.append(self.key, 0.0, format(ink.gamma_multiply(Self::KEY_INK)));
-            ui.label(job);
+            Text::new(look)
+                .add(body(look), &format!("{} ", self.name), ink)
+                .add(body(look), key, ink.gamma_multiply(Self::KEY_INK))
+                .layout(ui.ctx())
+                .label(ui);
         })
     }
 }
@@ -205,7 +207,7 @@ pub fn icon_button_tipped(
             egui::Rect::from_center_size(rect.center(), vec2(16.0, 16.0)),
         );
     }
-    tip.on(response)
+    tip.on(response, look)
 }
 
 /// [`icon_button`] at `size`, its icon `icon_size` points. `label` is its
@@ -242,7 +244,7 @@ pub fn icon_button_sized(
             Rect::from_center_size(rect.center(), vec2(icon_size, icon_size)),
         );
     }
-    tip.on(response)
+    tip.on(response, look)
 }
 
 /// Lays out only the rows that intersect the visible area of the enclosing

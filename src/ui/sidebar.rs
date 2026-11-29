@@ -649,7 +649,7 @@ fn agents_button(
         .gap(8.0)
         .justified()
         .show_at(ui, rect, look, palette);
-    let response = widgets::Tip::keyed(&label, key).on(response);
+    let response = widgets::Tip::keyed(&label, key).on(response, look);
     // Lit while the tab is in front.
     if front {
         ui.painter().rect_stroke(

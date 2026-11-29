@@ -1627,7 +1627,7 @@ fn mac_bar(
         );
         let name = connections_name(look, locale);
         if widgets::Tip::keyed(&name, &info.connections_key)
-            .on(response)
+            .on(response, look)
             .clicked()
         {
             actions.push(Action::ShowConnections);
@@ -1903,7 +1903,7 @@ fn terminal_bar(
         text.paint_left(ui.painter(), button.left() + 9.0, center);
         let name = connections_name(look, locale);
         if widgets::Tip::keyed(&name, &info.connections_key)
-            .on(response)
+            .on(response, look)
             .clicked()
         {
             actions.push(Action::ShowConnections);

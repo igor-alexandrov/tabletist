@@ -508,7 +508,7 @@ fn small_close(
             .image(palette.dim, 13.0)
             .paint_at(ui, Rect::from_center_size(rect.center(), vec2(13.0, 13.0)));
     }
-    tip.on(response)
+    tip.on(response, look)
 }
 
 #[cfg(test)]

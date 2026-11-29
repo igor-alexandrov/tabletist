@@ -570,7 +570,7 @@ pub fn header(
                 // "Rows ⌃⌘1" under the pointer, the key dimmed.
                 let response = match key.is_empty() {
                     true => response,
-                    false => widgets::Tip::keyed(label.as_ref(), key).on(response),
+                    false => widgets::Tip::keyed(label.as_ref(), key).on(response, &look),
                 };
                 let radius = look.radius.saturating_sub(2);
                 focus::hint(ui, &response, cell, focus::Ring::Edge { radius });
@@ -1315,7 +1315,7 @@ pub fn footer(
                         let key = keymap.key_in(paint.layout(), command, Scope::Grid);
                         let named = (name.as_ref(), widgets::Tip::keyed(&name, &key));
                         ui.add_enabled_ui(enabled, |ui| {
-                            if pager(ui, icon, named, enabled, &palette).clicked() {
+                            if pager(ui, icon, named, enabled, (&look, &palette)).clicked() {
                                 actions.push(action);
                             }
                         });
@@ -1412,7 +1412,7 @@ fn pager(
     icon: Icon,
     (label, tip): (&str, widgets::Tip<'_>),
     enabled: bool,
-    palette: &Palette,
+    (look, palette): (&Look, &Palette),
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
@@ -1429,7 +1429,7 @@ fn pager(
     };
     icon.image(tint, 12.0)
         .paint_at(ui, Rect::from_center_size(rect.center(), vec2(12.0, 12.0)));
-    tip.on(response)
+    tip.on(response, look)
 }
 
 /// What the grid's header says under a column's name, and whether the
