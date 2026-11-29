@@ -22,6 +22,20 @@ environments, and the rest are listed under **Local** or **Remote**.
 Groups are listed by name, with Local and Remote last, and a group
 written in another case is the same group.
 
+To move a connection to another group, pick one under **Group** in its
+row's menu (its **…** button, or a right-click): the groups the picker
+shows, its own ticked, and **New group…**, which opens its form with the
+Group field ready for a name. In the Omarchy look, `m` lists the groups
+(`j` `k`, Enter, Esc), and **new group…** there asks for the name in the
+status line. Picking the group it would be in anyway takes its own away.
+
+A group you named is renamed from its heading: right-click it and choose
+**Rename group…**, or, in the Omarchy look, press `R` on one of its rows
+and type the new name in the status line. Enter renames every connection
+under the heading, and Esc keeps the name. Renaming a group to the name of
+another puts the two together. Local, Remote and a shared name are not
+groups you named, and have nothing to rename.
+
 A connection can be open more than once. Enter shows a connection that is
 already open, and Shift+Enter, or **Open another** in its row's menu,
 opens one more window of it, on its saved database.

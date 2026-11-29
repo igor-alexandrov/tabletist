@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-28 21:38-0500\n"
+"POT-Creation-Date: 2026-11-28 22:34-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -904,6 +904,10 @@ msgid "Close the exports to cancel"
 msgstr "Закрыть список экспортов для отмены"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Close the groups"
+msgstr "Закрыть список групп"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Close the history's filter line, and keep it"
 msgstr "Закрыть строку фильтра истории, сохранив её"
 
@@ -1357,6 +1361,10 @@ msgid "List the commands alone"
 msgstr "Показать только команды"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Move among the groups"
+msgstr "Перемещаться по группам"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Move among what agents may do"
 msgstr "Перемещаться по правам агентов"
 
@@ -1426,6 +1434,10 @@ msgstr "Сдвинуть столбец вниз"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Move the column up"
 msgstr "Сдвинуть столбец вверх"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Move the connection to a group, or a new one"
+msgstr "Перенести подключение в группу или в новую"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Move to the toast"
@@ -1725,6 +1737,10 @@ msgid "Put away a failed export's line"
 msgstr "Убрать строку неудавшегося экспорта"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Put the connection in the highlighted group"
+msgstr "Перенести подключение в выделенную группу"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Read the column a Files connection's Test could not read as text"
 msgstr ""
 "Читать как текст столбец, который не прочитала проверка подключения Files"
@@ -1777,6 +1793,10 @@ msgstr "Повторить одну ячейку"
 #: src/ui/sidebar.rs
 msgid "Reload"
 msgstr "Обновить"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Rename the connection's group"
+msgstr "Переименовать группу подключения"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Reopen closed tabs"
@@ -3507,9 +3527,9 @@ msgstr "{weekday}, {day} {month} {year}"
 msgid "Cancel export"
 msgstr "Отменить экспорт"
 
-#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/help.rs
-#: src/ui/quick_open.rs src/ui/review.rs src/ui/settings/terminal.rs
-#: src/ui/workspace.rs
+#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/group_list.rs
+#: src/ui/help.rs src/ui/quick_open.rs src/ui/review.rs
+#: src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "close"
 msgstr "закрыть"
 
@@ -4098,11 +4118,11 @@ msgstr "нет · {key} добавляет файлы"
 msgid "pick"
 msgstr "выбрать"
 
-#: src/ui/connect_dialog/group.rs
+#: src/ui/connect_dialog/group.rs src/ui/picker.rs
 msgid "Group name"
 msgstr "Название группы"
 
-#: src/ui/connect_dialog/group.rs
+#: src/ui/connect_dialog/group.rs src/ui/group_list.rs src/ui/picker.rs
 msgid "New group…"
 msgstr "Новая группа…"
 
@@ -4620,6 +4640,7 @@ msgid ""
 msgstr "Заполняет параметры. Пароль из URL переносится в поле пароля."
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/group_list.rs src/ui/picker.rs
 msgid "Group"
 msgstr "Группа"
 
@@ -4791,8 +4812,8 @@ msgid "changes wait for {key}; .duckdb files change in place, in a transaction"
 msgstr ""
 "изменения ждут {key}; файлы .duckdb изменяются на месте, в одной транзакции"
 
-#: src/ui/connect_dialog/terminal.rs src/ui/export.rs src/ui/structure.rs
-#: src/ui/workspace.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/export.rs src/ui/group_list.rs
+#: src/ui/structure.rs src/ui/workspace.rs
 msgid "choose"
 msgstr "выбрать"
 
@@ -6305,6 +6326,12 @@ msgstr "не равно NULL"
 msgid "starts with"
 msgstr "начинается с"
 
+#: src/ui/group_list.rs src/ui/pane_hints.rs src/ui/picker.rs
+#: src/ui/quick_open.rs src/ui/settings/terminal.rs src/ui/sql_complete.rs
+#: src/ui/start.rs src/ui/workspace.rs
+msgid "move"
+msgstr "перемещение"
+
 #: src/ui/help.rs src/ui/settings/keyboard_sheet.rs
 #, rust-format
 msgid "Commands bound to {keys}"
@@ -6944,6 +6971,16 @@ msgstr "{table} по запросу «{text}»"
 msgid "Row yanked"
 msgstr "Строка скопирована"
 
+#: src/ui/keys.rs
+#, rust-format
+msgid "{connection} has no group of its own to rename"
+msgstr "У подключения {connection} нет своей группы для переименования"
+
+#: src/ui/keys.rs
+#, rust-format
+msgid "{group} holds connections the list put there itself"
+msgstr "В группе {group} есть подключения, которые список поместил туда сам"
+
 #: src/ui/label_chooser.rs src/ui/settings/updates.rs
 #: src/ui/settings/updates_terminal.rs
 msgid "Automatic"
@@ -7125,12 +7162,6 @@ msgstr "свернуть"
 #: src/ui/pane_hints.rs
 msgid "grid"
 msgstr "таблица"
-
-#: src/ui/pane_hints.rs src/ui/picker.rs src/ui/quick_open.rs
-#: src/ui/settings/terminal.rs src/ui/sql_complete.rs src/ui/start.rs
-#: src/ui/workspace.rs
-msgid "move"
-msgstr "перемещение"
 
 #: src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
 #: src/ui/workspace.rs
@@ -7574,6 +7605,14 @@ msgstr[1] "Нужно заполнить {n} значения"
 msgstr[2] "Нужно заполнить {n} значений"
 
 #: src/ui/picker.rs
+msgid "-- GROUP --"
+msgstr "-- ГРУППА --"
+
+#: src/ui/picker.rs
+msgid "-- RENAME --"
+msgstr "-- ПЕРЕИМЕНОВАНИЕ --"
+
+#: src/ui/picker.rs
 msgid ""
 "Add a PostgreSQL, MySQL or SQLite database, or a folder of data files, to "
 "start browsing."
@@ -7614,6 +7653,11 @@ msgstr "Найти подключение…"
 
 #: src/ui/picker.rs
 #, rust-format
+msgid "Group {group}"
+msgstr "Группа {group}"
+
+#: src/ui/picker.rs
+#, rust-format
 msgid "Joins {name}"
 msgstr "Соединяется с {name}"
 
@@ -7650,6 +7694,10 @@ msgstr "Пароли хранятся в Связке ключей macOS"
 #: src/ui/picker.rs
 msgid "Passwords are stored in the system keyring"
 msgstr "Пароли хранятся в системной связке ключей"
+
+#: src/ui/picker.rs
+msgid "Rename group…"
+msgstr "Переименовать группу…"
 
 #: src/ui/picker.rs
 msgid "SSH secret"
@@ -7712,8 +7760,17 @@ msgid "filter connections"
 msgstr "фильтр подключений"
 
 #: src/ui/picker.rs
+msgctxt "key hint"
+msgid "group"
+msgstr "группа"
+
+#: src/ui/picker.rs
 msgid "key's passphrase"
 msgstr "парольную фразу ключа"
+
+#: src/ui/picker.rs
+msgid "new group:"
+msgstr "новая группа:"
 
 #: src/ui/picker.rs
 msgid "open"
@@ -7727,6 +7784,15 @@ msgstr "пароль"
 #, rust-format
 msgid "password and {secret}"
 msgstr "пароль и {secret}"
+
+#: src/ui/picker.rs
+msgid "rename group"
+msgstr "переименовать группу"
+
+#: src/ui/picker.rs
+#, rust-format
+msgid "rename {group}:"
+msgstr "переименовать {group}:"
 
 #: src/ui/picker.rs
 msgid "secrets: keychain"

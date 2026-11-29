@@ -297,6 +297,47 @@ pub(crate) fn digit_asked(
     found
 }
 
+/// `R` on the Connections list's row `conn`: the status line asks for
+/// a new title of its group, one the person named. A row with no group
+/// of its own says so instead, for the toast's while.
+fn rename_group(
+    ctx: &egui::Context,
+    app: &App,
+    tab: crate::model::ConnTabId,
+    conn: &crate::connections::ConnectionId,
+) -> Option<Action> {
+    use crate::connections::groups;
+    let connection = app.connections.get(conn)?;
+    let all: Vec<&crate::connections::SavedConnection> =
+        app.connections.connections.iter().collect();
+    let shown = groups::groups(&all);
+    let heading = shown
+        .iter()
+        .find(|group| group.connections.iter().any(|each| each.id == *conn))?;
+    if groups::own(connection).is_some() && groups::renamable(heading) {
+        return Some(Action::NameGroup {
+            tab,
+            what: crate::model::Naming::Rename(heading.title.clone()),
+        });
+    }
+    // A row of its own group, under a heading the rule fills too.
+    let words = match groups::own(connection) {
+        Some(_) => crate::i18n::msgid("{group} holds connections the list put there itself"),
+        None => crate::i18n::msgid("{connection} has no group of its own to rename"),
+    };
+    // The look's case for the words, and the names as they are, filled in
+    // one pass: a name that writes `{group}` stays as it is.
+    let said = crate::i18n::fill(
+        &app.look.label(&words.say(app.locale)),
+        &[
+            ("{connection}", &connection.name),
+            ("{group}", &heading.title),
+        ],
+    );
+    crate::ui::toast::say(ctx, &said);
+    None
+}
+
 /// The characters this frame typed with nothing held but Shift: the text
 /// events where there are any, else the keys that went down, as the
 /// characters they type on a US keyboard (a test's bare key press sends
@@ -2611,6 +2652,12 @@ fn letters(
         let on = |command: Command| {
             ctx.input_mut(|input| asked(input, &app.keymap, layout, command, scope, true))
         };
+        // A group being named has the keys, its field or not yet: the
+        // field is drawn after this, and letters typed right after `R`
+        // are the name's, not the list's (`dd`), as with the `:` prompt.
+        if picker.naming.is_some() {
+            return;
+        }
         // While the list asks whether to delete a connection, its answers
         // are the only keys: nothing connects, moves or deletes meanwhile.
         // A connection gone some other way (connections.toml read again)
@@ -2735,6 +2782,12 @@ fn letters(
                 }
                 (Some(Command::ChangeAgentAccess), Some(conn)) if crate::endpoint::AVAILABLE => {
                     actions.push(Action::OpenAgentAccess(conn.clone()));
+                }
+                (Some(Command::MoveToGroup), Some(conn)) => {
+                    actions.push(Action::OpenGroupList(conn.clone()));
+                }
+                (Some(Command::RenameGroup), Some(conn)) => {
+                    actions.extend(rename_group(ctx, app, tab, conn));
                 }
                 _ => {}
             }
