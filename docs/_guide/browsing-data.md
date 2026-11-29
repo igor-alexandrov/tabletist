@@ -96,7 +96,7 @@ expression that reads it, ready to paste into a query:
 `image_data->>'/metadata/filename'` on a Files connection (DuckDB), and
 `JSON_VALUE(image_data, '$.metadata.filename')` on MariaDB and BigQuery.
 An object or an array reads as JSON (`->`, `JSON_QUERY`), a value as
-text. On PostgreSQL a text column that holds JSON is cast to `jsonb` first.
+text; on SQLite a number reads as a number, and `null` as NULL. On PostgreSQL a text column that holds JSON is cast to `jsonb` first.
 The whole document's first and last lines offer only **Copy value**.
 
 A foreign key has a link next to it that opens the row it points to.
