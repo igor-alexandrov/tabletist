@@ -7055,23 +7055,19 @@ value_tags   = true
     }
 
     #[test]
-    fn the_terminal_panel_offers_a_result_row_no_copy_key() {
+    fn the_terminal_panel_offers_a_result_row_no_way_into_its_json_tree() {
         let hints = |harness: &Harness| -> Vec<String> {
             let painted = harness.painted.iter();
             painted
                 .map(|(text, _)| text.clone())
-                .filter(|text| text.starts_with("za fold"))
+                .filter(|text| text.ends_with("za fold"))
                 .collect()
         };
-        let mut harness = Harness::new();
-        harness.set_look(crate::theme::Look::omarchy());
-        // The first row's `meta` is a document, with its keys beside it.
-        let tab = with_page(&mut harness);
-        harness.click("Row 1");
-        harness.settle();
-        assert_eq!(hints(&harness), ["za fold · v y copy"]);
-        // `y` copies from a table's grid only: a result's row does not
-        // offer it.
+        // A table's row, whose `meta` is a document: its keys beside it.
+        let look = crate::theme::Look::omarchy();
+        let (mut harness, tab, _) = json_field(look, r#"{"plan":"pro"}"#);
+        assert_eq!(hints(&harness), ["l tree · za fold"]);
+        // A result's row takes no keys: it offers no way into the tree.
         with_sql_result(&mut harness, tab, 3);
         harness.click("Row 1");
         harness.settle();
@@ -8735,7 +8731,7 @@ value_tags   = true
     /// reads `line`.
     fn right_click_line(harness: &mut Harness, line: &str) {
         let tree = harness.settle();
-        let at = crate::testing::bounds(&tree, line, egui::accesskit::Role::Label)
+        let at = crate::testing::bounds(&tree, line, egui::accesskit::Role::TreeItem)
             .unwrap_or_else(|| panic!("no line reads {line:?}"))
             .center();
         let button = |pressed| egui::Event::PointerButton {
@@ -8876,6 +8872,454 @@ value_tags   = true
         assert!(harness.has(r#""plan": "max""#));
         assert!(!egui::Popup::is_any_open(&harness.ctx));
         assert!(!harness.has("Copy value"));
+    }
+
+    /// users opened to edit, `meta` set to `json` on the first of two
+    /// rows, with the keyboard on that row's `meta` field.
+    pub(super) fn json_field(
+        look: crate::theme::Look,
+        json: &str,
+    ) -> (Harness, crate::model::ConnTabId, crate::model::TabId) {
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        let tab = harness.connect_fake_as(false);
+        harness.app.apply(Action::OpenObject {
+            tab,
+            object: tabletist_db::ObjectRef::new("main", "users"),
+            kind: tabletist_db::ObjectKind::Table,
+            pin: true,
+        });
+        harness.answer_structure(crate::testing::fixture_structure());
+        let mut page = crate::testing::page(2, false);
+        page.rows[0][2] = tabletist_db::Value::Text(json.into());
+        page.rows[1][2] = tabletist_db::Value::Text(r#"{"plan":"max"}"#.into());
+        harness.answer_rows(page);
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        focus_grid(&mut harness, tab);
+        select(&mut harness, tab, id, (0, 2));
+        focus_field(&mut harness, tab, id, 2);
+        (harness, tab, id)
+    }
+
+    /// Whether the `meta` field's tree has the keys.
+    pub(super) fn in_tree(
+        harness: &Harness,
+        tab: crate::model::ConnTabId,
+        id: crate::model::TabId,
+    ) -> bool {
+        let stop = crate::ui::row_panel::field_stop(tab, id, 2);
+        crate::ui::json_view::has_keys(&harness.ctx, stop)
+    }
+
+    /// Whether the line of a document that reads `line` has the ring of
+    /// the line the keys are on.
+    fn line_ringed(harness: &Harness, line: &str) -> bool {
+        let accent = harness.app.palette.accent;
+        let text = harness
+            .painted_rect(line)
+            .unwrap_or_else(|| panic!("nothing painted reads {line:?}"));
+        harness.outlines.iter().any(|(rect, stroke)| {
+            stroke.color == accent && stroke.width == 2.0 && rect.contains(text.center())
+        })
+    }
+
+    /// What a test asks of a JSON tree by key.
+    #[derive(Clone, Copy)]
+    enum JsonKey {
+        Up,
+        Down,
+        First,
+        Last,
+        /// Into the tree from its field, unfold, or to a first child.
+        Right,
+        Left,
+        Back,
+        Value,
+        Path,
+    }
+
+    /// Presses `key` as the look writes it: the arrows, Home, End and the
+    /// copy chords, or the terminal look's letters.
+    fn json_key(harness: &mut Harness, key: JsonKey) {
+        let terminal = harness.app.look.terminal;
+        let mac = crate::keymap::Layout::of(&harness.app.look) == crate::keymap::Layout::Mac;
+        let none = Modifiers::NONE;
+        match (key, terminal) {
+            (JsonKey::Up, false) => harness.press(Key::ArrowUp, none),
+            (JsonKey::Up, true) => type_key(harness, Key::K, "k"),
+            (JsonKey::Down, false) => harness.press(Key::ArrowDown, none),
+            (JsonKey::Down, true) => type_key(harness, Key::J, "j"),
+            (JsonKey::First, false) => harness.press(Key::Home, none),
+            (JsonKey::First, true) => {
+                type_key(harness, Key::G, "g");
+                type_key(harness, Key::G, "g");
+            }
+            (JsonKey::Last, false) => harness.press(Key::End, none),
+            (JsonKey::Last, true) => type_key(harness, Key::G, "G"),
+            (JsonKey::Right, false) => harness.press(Key::ArrowRight, none),
+            (JsonKey::Right, true) => type_key(harness, Key::L, "l"),
+            (JsonKey::Left, false) => harness.press(Key::ArrowLeft, none),
+            (JsonKey::Left, true) => type_key(harness, Key::H, "h"),
+            (JsonKey::Back, _) => harness.press(Key::Escape, none),
+            (JsonKey::Value, false) => harness.copy(false),
+            (JsonKey::Value, true) => {
+                type_key(harness, Key::Y, "y");
+                type_key(harness, Key::Y, "y");
+            }
+            // ⌥⌘C on a Mac, Ctrl+Shift+C on Windows: the window's copy.
+            (JsonKey::Path, false) if mac => {
+                harness.settle();
+                let held = Modifiers {
+                    alt: true,
+                    ..Modifiers::COMMAND
+                };
+                harness.frame(vec![egui::Event::ModifiersChanged(held), egui::Event::Copy]);
+                harness.frame(vec![egui::Event::ModifiersChanged(none)]);
+                harness.settle();
+            }
+            (JsonKey::Path, false) => harness.copy(true),
+            (JsonKey::Path, true) => {
+                type_key(harness, Key::Y, "y");
+                type_key(harness, Key::P, "p");
+            }
+        }
+    }
+
+    #[test]
+    fn the_keys_go_into_a_json_fields_tree_and_back() {
+        for look in crate::theme::Look::ALL {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro","seats":[3,4]}"#);
+            // Right (`l`) on the field: the root's line has the keys.
+            json_key(&mut harness, JsonKey::Right);
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            assert!(line_ringed(&harness, "{"), "{}", look.name);
+            // Esc: the field, and again the grid.
+            json_key(&mut harness, JsonKey::Back);
+            assert!(!in_tree(&harness, tab, id), "{}", look.name);
+            assert!(field_focused(&harness, tab, id, 2), "{}", look.name);
+            assert!(!line_ringed(&harness, "{"), "{}", look.name);
+            json_key(&mut harness, JsonKey::Back);
+            assert!(!field_focused(&harness, tab, id, 2), "{}", look.name);
+            // Left on the open root folds it, and on the folded root goes
+            // back to the field.
+            focus_field(&mut harness, tab, id, 2);
+            json_key(&mut harness, JsonKey::Right);
+            json_key(&mut harness, JsonKey::Left);
+            assert!(harness.has("{ 2 keys }"), "{}", look.name);
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            json_key(&mut harness, JsonKey::Left);
+            assert!(!in_tree(&harness, tab, id), "{}", look.name);
+            assert!(field_focused(&harness, tab, id, 2), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn a_field_whose_value_is_no_json_tree_takes_no_way_into_one() {
+        for look in crate::theme::Look::ALL {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro"}"#);
+            focus_field(&mut harness, tab, id, 1);
+            json_key(&mut harness, JsonKey::Right);
+            assert!(field_focused(&harness, tab, id, 1), "{}", look.name);
+            assert!(!in_tree(&harness, tab, id), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn the_keys_move_by_line_through_a_json_tree_and_fold_it() {
+        for look in crate::theme::Look::ALL {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro","seats":[3,4]}"#);
+            json_key(&mut harness, JsonKey::Right);
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            // Every line, the closing ones too, and no further.
+            let lines = [
+                "{",
+                r#""plan": "pro","#,
+                r#""seats": ["#,
+                "3,",
+                "4",
+                "]",
+                "}",
+            ];
+            for line in &lines[1..] {
+                json_key(&mut harness, JsonKey::Down);
+                assert!(line_ringed(&harness, line), "{line} {}", look.name);
+            }
+            json_key(&mut harness, JsonKey::Down);
+            assert!(line_ringed(&harness, "}"), "{}", look.name);
+            json_key(&mut harness, JsonKey::Up);
+            assert!(line_ringed(&harness, "]"), "{}", look.name);
+            json_key(&mut harness, JsonKey::First);
+            assert!(line_ringed(&harness, "{"), "{}", look.name);
+            json_key(&mut harness, JsonKey::Last);
+            assert!(line_ringed(&harness, "}"), "{}", look.name);
+            // Right on an open array's first line: its first item. Left
+            // on that: up to the array, and there it folds.
+            json_key(&mut harness, JsonKey::First);
+            json_key(&mut harness, JsonKey::Down);
+            json_key(&mut harness, JsonKey::Down);
+            json_key(&mut harness, JsonKey::Right);
+            assert!(line_ringed(&harness, "3,"), "{}", look.name);
+            json_key(&mut harness, JsonKey::Left);
+            assert!(line_ringed(&harness, r#""seats": ["#), "{}", look.name);
+            json_key(&mut harness, JsonKey::Left);
+            assert!(harness.has(r#""seats": [ 2 items ]"#), "{}", look.name);
+            assert!(
+                line_ringed(&harness, r#""seats": [ 2 items ]"#),
+                "{}",
+                look.name
+            );
+            // Right unfolds it, and the keys stay on it.
+            json_key(&mut harness, JsonKey::Right);
+            assert!(harness.has("3,"), "{}", look.name);
+            assert!(line_ringed(&harness, r#""seats": ["#), "{}", look.name);
+            // The terminal look's `za` folds the line's node, or a value's
+            // parent.
+            if look.terminal {
+                json_key(&mut harness, JsonKey::Down);
+                type_key(&mut harness, Key::Z, "z");
+                type_key(&mut harness, Key::A, "a");
+                assert!(harness.has(r#""seats": [ 2 items ]"#), "{}", look.name);
+                type_key(&mut harness, Key::Z, "z");
+                type_key(&mut harness, Key::A, "a");
+                assert!(harness.has("3,"), "{}", look.name);
+            }
+        }
+    }
+
+    #[test]
+    fn a_json_trees_keys_copy_a_lines_value_or_its_path() {
+        for look in crate::theme::Look::ALL {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro","seats":[3,4]}"#);
+            let say = |text: &str| look.label(text);
+            let said = |harness: &Harness| crate::ui::toast::said(&harness.ctx);
+            json_key(&mut harness, JsonKey::Right);
+            json_key(&mut harness, JsonKey::Down);
+            json_key(&mut harness, JsonKey::Value);
+            assert_eq!(harness.copied.as_deref(), Some("pro"), "{}", look.name);
+            assert_eq!(
+                said(&harness),
+                Some(say("Copied meta.plan")),
+                "{}",
+                look.name
+            );
+            json_key(&mut harness, JsonKey::Path);
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some("meta->>'$.plan'"),
+                "{}",
+                look.name
+            );
+            assert_eq!(
+                said(&harness),
+                Some(say("Copied the path to meta.plan")),
+                "{}",
+                look.name
+            );
+            // The keys stayed in the tree, on that line.
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            // An array from its closing line: its value and its path.
+            json_key(&mut harness, JsonKey::Last);
+            json_key(&mut harness, JsonKey::Up);
+            json_key(&mut harness, JsonKey::Value);
+            assert_eq!(harness.copied.as_deref(), Some("[3,4]"), "{}", look.name);
+            json_key(&mut harness, JsonKey::Path);
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some("meta->'$.seats'"),
+                "{}",
+                look.name
+            );
+            // The whole document has no path: nothing is copied.
+            json_key(&mut harness, JsonKey::First);
+            json_key(&mut harness, JsonKey::Path);
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some("meta->'$.seats'"),
+                "{}",
+                look.name
+            );
+            assert_eq!(
+                said(&harness),
+                Some(say("The whole document has no path")),
+                "{}",
+                look.name
+            );
+            // No row was yanked by the terminal look's `yy`.
+            let object = harness.app.workspace(tab).unwrap().object_tab(id).unwrap();
+            assert!(object.yanked.is_none(), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn shift_f10_opens_a_json_lines_menu_whose_items_name_their_keys() {
+        for look in desktop_looks() {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro","seats":[3,4]}"#);
+            json_key(&mut harness, JsonKey::Right);
+            json_key(&mut harness, JsonKey::Down);
+            harness.press(Key::F10, Modifiers::SHIFT);
+            assert!(egui::Popup::is_any_open(&harness.ctx), "{}", look.name);
+            assert!(line_tinted(&harness, r#""plan": "pro","#), "{}", look.name);
+            assert_eq!(
+                focused_name(&harness.settle()),
+                "Copy value",
+                "{}",
+                look.name
+            );
+            let key = |command| {
+                crate::ui::keys::written_in(
+                    &harness.ctx,
+                    &look,
+                    command,
+                    crate::keymap::Scope::Inspector,
+                )
+            };
+            let (value, path) = (
+                key(crate::keymap::Command::CopyJsonValue),
+                key(crate::keymap::Command::CopyJsonPath),
+            );
+            assert!(
+                harness.painted_rect(value.as_str()).is_some(),
+                "{}",
+                look.name
+            );
+            assert!(
+                harness.painted_rect(path.as_str()).is_some(),
+                "{}",
+                look.name
+            );
+            // Down and Enter: the path, and the keys are back on the line.
+            harness.press(Key::ArrowDown, Modifiers::NONE);
+            harness.press(Key::Enter, Modifiers::NONE);
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some("meta->>'$.plan'"),
+                "{}",
+                look.name
+            );
+            assert!(!egui::Popup::is_any_open(&harness.ctx), "{}", look.name);
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            // Esc closes it and leaves the keys on the line too.
+            harness.press(Key::F10, Modifiers::SHIFT);
+            assert!(egui::Popup::is_any_open(&harness.ctx), "{}", look.name);
+            harness.press(Key::Escape, Modifiers::NONE);
+            assert!(!egui::Popup::is_any_open(&harness.ctx), "{}", look.name);
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            assert!(line_ringed(&harness, r#""plan": "pro","#), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn the_terminal_looks_json_picker_names_the_yanks() {
+        let look = crate::theme::Look::omarchy();
+        let (mut harness, _, _) = json_field(look, r#"{"plan":"pro"}"#);
+        right_click_line(&mut harness, r#""plan": "pro""#);
+        assert!(harness.painted_rect("yy").is_some());
+        assert!(harness.painted_rect("yp").is_some());
+    }
+
+    #[test]
+    fn the_keys_leave_a_json_tree_when_another_row_shows() {
+        for look in crate::theme::Look::ALL {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro"}"#);
+            json_key(&mut harness, JsonKey::Right);
+            json_key(&mut harness, JsonKey::Down);
+            select(&mut harness, tab, id, (1, 2));
+            assert!(harness.has(r#""plan": "max""#), "{}", look.name);
+            assert!(!in_tree(&harness, tab, id), "{}", look.name);
+            assert!(field_focused(&harness, tab, id, 2), "{}", look.name);
+            // Back on the first row, the keys come back to its root.
+            select(&mut harness, tab, id, (0, 2));
+            json_key(&mut harness, JsonKey::Right);
+            assert!(line_ringed(&harness, r#""plan": "pro""#), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn text_selected_in_a_json_line_copies_as_that_text() {
+        for look in desktop_looks() {
+            let (mut harness, _, _) = json_field(look, r#"{"plan":"pro"}"#);
+            let tree = harness.settle();
+            let line =
+                crate::testing::bounds(&tree, r#""plan": "pro""#, egui::accesskit::Role::TreeItem)
+                    .expect("the line");
+            let (from, to) = (
+                line.left_center() + egui::vec2(1.0, 0.0),
+                line.right_center() - egui::vec2(1.0, 0.0),
+            );
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            harness.frame(vec![egui::Event::PointerMoved(from)]);
+            harness.frame(vec![button(from, true)]);
+            harness.frame(vec![egui::Event::PointerMoved(to)]);
+            harness.frame(vec![button(to, false)]);
+            harness.copy(false);
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some(r#""plan": "pro""#),
+                "{}",
+                look.name
+            );
+        }
+    }
+
+    #[test]
+    fn a_screen_reader_hears_the_json_line_the_keys_are_on() {
+        let (mut harness, _, _) =
+            json_field(crate::theme::Look::macos(), r#"{"plan":"pro","seats":[3]}"#);
+        json_key(&mut harness, JsonKey::Right);
+        json_key(&mut harness, JsonKey::Down);
+        let tree = harness.settle();
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == egui::accesskit::Role::Tree && node.label() == Some("meta")
+            })
+            .expect("the tree");
+        let line = node.active_descendant().expect("the cursor's line");
+        let (_, line) = tree.nodes.iter().find(|(id, _)| *id == line).unwrap();
+        assert_eq!(line.role(), egui::accesskit::Role::TreeItem);
+        assert_eq!(line.value(), Some(r#""plan": "pro","#));
+        assert_eq!(line.description(), Some("meta.plan"));
+        assert_eq!(line.level(), Some(2));
+        // A closing line says it ends its node.
+        json_key(&mut harness, JsonKey::Last);
+        json_key(&mut harness, JsonKey::Up);
+        let tree = harness.settle();
+        let (_, end) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.value() == Some("]"))
+            .unwrap();
+        assert_eq!(end.description(), Some("meta.seats, end"));
+        let (_, seats) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.value() == Some(r#""seats": ["#))
+            .unwrap();
+        assert_eq!(seats.is_expanded(), Some(true));
+    }
+
+    #[test]
+    fn the_terminal_looks_json_field_and_tree_name_their_keys() {
+        let look = crate::theme::Look::omarchy();
+        let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro"}"#);
+        harness.settle();
+        assert!(harness.painted_rect("l tree · za fold").is_some());
+        json_key(&mut harness, JsonKey::Right);
+        assert!(in_tree(&harness, tab, id));
+        let tree = harness.settle();
+        let labels = crate::testing::labels(&tree);
+        for hint in ["j/k line", "h/l fold", "yy value", "yp path", "esc field"] {
+            assert!(
+                harness.painted_rect(hint).is_some() || labels.iter().any(|label| label == hint),
+                "{hint}"
+            );
+        }
     }
 
     #[test]

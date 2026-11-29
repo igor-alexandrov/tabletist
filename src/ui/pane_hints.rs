@@ -19,6 +19,8 @@ pub type Owned = (Written, String);
 pub enum Held {
     /// The filter field above the tree.
     Filter,
+    /// The JSON tree of a field of the row panel of the table on screen.
+    Json,
     /// A field of the row panel of the table on screen.
     Panel,
     /// The tree.
@@ -35,9 +37,13 @@ impl Held {
         let panel = workspace.active_tab.and_then(|id| {
             let object = workspace.object_tab(id)?;
             let columns = object.rows.value.as_ref()?.columns.len();
-            crate::ui::row_panel::focused_field(ctx, tab, id, columns)
+            let col = crate::ui::row_panel::focused_field(ctx, tab, id, columns)?;
+            Some(crate::ui::row_panel::field_stop(tab, id, col))
         });
-        if panel.is_some() {
+        if let Some(stop) = panel {
+            if crate::ui::json_view::has_keys(ctx, stop) {
+                return Self::Json;
+            }
             return Self::Panel;
         }
         if workspace.pane == Pane::Tree && !ctx.text_edit_focused() {
@@ -84,7 +90,7 @@ impl Named {
         }
         match Held::of(ctx, tab, workspace) {
             Held::Filter | Held::Tree => return Some(Self::Tables),
-            Held::Panel => return Some(Self::RowPanel),
+            Held::Panel | Held::Json => return Some(Self::RowPanel),
             Held::View => {}
         }
         let sql = workspace.active_sql_tab();
@@ -268,6 +274,25 @@ pub fn panel(
         ),
     ]);
     hints.extend(panes(ctx, keymap, layout, locale, Region::Panel));
+    hints.retain(|(key, _)| !key.is_empty());
+    hints
+}
+
+/// A field's JSON tree's, while it has the keyboard:
+/// j/k line · h/l fold · yy value · yp path · esc field.
+pub fn json_tree(keymap: &Keymap, layout: Layout, locale: Locale) -> Vec<Owned> {
+    let tree = |command| keymap.key(layout, command);
+    let word = |word: Msgid| word.say(locale).into_owned();
+    let mut hints = vec![
+        (tree(Command::MoveInJson), word(msgid("line"))),
+        (tree(Command::StepInJson), word(msgid("fold"))),
+        (tree(Command::CopyJsonValue), word(msgid("value"))),
+        (tree(Command::CopyJsonPath), word(msgid("path"))),
+        (
+            keymap.own_key_in(layout, Command::BackToGrid, Scope::Inspector),
+            word(msgid("field")),
+        ),
+    ];
     hints.retain(|(key, _)| !key.is_empty());
     hints
 }

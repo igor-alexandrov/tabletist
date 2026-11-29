@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-29 09:43-0500\n"
+"POT-Creation-Date: 2026-11-29 11:50-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1134,6 +1134,34 @@ msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Fold the documents"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Go into a JSON value's tree"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Move by line in a JSON tree"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Fold, or go in or up, in a JSON tree"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Fold the JSON line's node"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Copy the JSON line's value"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Copy the JSON line's path"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Open the JSON line's menu"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
@@ -6545,6 +6573,20 @@ msgstr ""
 
 #: src/ui/json_view.rs
 #, rust-format
+msgid "Copied {path}"
+msgstr ""
+
+#: src/ui/json_view.rs
+#, rust-format
+msgid "Copied the path to {path}"
+msgstr ""
+
+#: src/ui/json_view.rs
+msgid "The whole document has no path"
+msgstr ""
+
+#: src/ui/json_view.rs
+#, rust-format
 msgid "{n} item"
 msgid_plural "{n} items"
 msgstr[0] ""
@@ -6568,21 +6610,16 @@ msgid "Expand {name}"
 msgstr ""
 
 #: src/ui/json_view.rs
+#, rust-format
+msgid "{path}, end"
+msgstr ""
+
+#: src/ui/json_view.rs
 msgid "Copy value"
 msgstr ""
 
 #: src/ui/json_view.rs
 msgid "Copy path"
-msgstr ""
-
-#: src/ui/json_view.rs
-#, rust-format
-msgid "Copied {path}"
-msgstr ""
-
-#: src/ui/json_view.rs
-#, rust-format
-msgid "Copied the path to {path}"
 msgstr ""
 
 #: src/ui/key_picker.rs
@@ -6991,6 +7028,18 @@ msgstr ""
 
 #: src/ui/pane_hints.rs
 msgid "grid"
+msgstr ""
+
+#: src/ui/pane_hints.rs src/ui/workspace.rs
+msgid "line"
+msgstr ""
+
+#: src/ui/pane_hints.rs
+msgid "value"
+msgstr ""
+
+#: src/ui/pane_hints.rs
+msgid "path"
 msgstr ""
 
 #: src/ui/partial.rs
@@ -10919,10 +10968,6 @@ msgstr ""
 
 #: src/ui/workspace.rs
 msgid "use as label"
-msgstr ""
-
-#: src/ui/workspace.rs
-msgid "line"
 msgstr ""
 
 #: src/ui/workspace.rs

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-29 09:43-0500\n"
+"POT-Creation-Date: 2026-11-29 11:50-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1021,6 +1021,14 @@ msgid "Copy the DDL"
 msgstr "Копировать DDL"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Copy the JSON line's path"
+msgstr "Копировать путь строки JSON"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Copy the JSON line's value"
+msgstr "Копировать значение строки JSON"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Copy the command that connects an agent"
 msgstr "Копировать команду, которая подключает агента"
 
@@ -1227,8 +1235,16 @@ msgid "Fold or open the group"
 msgstr "Свернуть или раскрыть группу"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Fold the JSON line's node"
+msgstr "Свернуть узел строки JSON"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Fold the documents"
 msgstr "Свернуть документы"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Fold, or go in or up, in a JSON tree"
+msgstr "Свернуть или перейти внутрь или вверх в дереве JSON"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Forget the saved password"
@@ -1245,6 +1261,10 @@ msgstr "Вернуть клавиатуру из уведомления"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Global"
 msgstr "Общие"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Go into a JSON value's tree"
+msgstr "Перейти в дерево значения JSON"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Go to connection window"
@@ -1383,6 +1403,10 @@ msgstr "Перемещаться по столбцам в «Структуре»
 #: crates/tabletist-core/src/keymap.rs
 msgid "Move by field"
 msgstr "Перемещаться по полям"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Move by line in a JSON tree"
+msgstr "Перемещаться по строкам дерева JSON"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Move by line in the DDL"
@@ -1567,6 +1591,10 @@ msgstr "Открыть DDL в редакторе SQL"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Open the DDL view"
 msgstr "Открыть просмотр DDL"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Open the JSON line's menu"
+msgstr "Открыть меню строки JSON"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Open the connection again"
@@ -6781,6 +6809,10 @@ msgid "Expand {name}"
 msgstr "Развернуть {name}"
 
 #: src/ui/json_view.rs
+msgid "The whole document has no path"
+msgstr "У всего документа нет пути"
+
+#: src/ui/json_view.rs
 #, rust-format
 msgid "{n} item"
 msgid_plural "{n} items"
@@ -6795,6 +6827,11 @@ msgid_plural "{n} keys"
 msgstr[0] "{n} ключ"
 msgstr[1] "{n} ключа"
 msgstr[2] "{n} ключей"
+
+#: src/ui/json_view.rs
+#, rust-format
+msgid "{path}, end"
+msgstr "{path}, конец"
 
 #: src/ui/key_picker.rs
 msgid "Esc cancels"
@@ -7185,6 +7222,10 @@ msgstr "свернуть"
 msgid "grid"
 msgstr "таблица"
 
+#: src/ui/pane_hints.rs src/ui/workspace.rs
+msgid "line"
+msgstr "строка"
+
 #: src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
 #: src/ui/workspace.rs
 msgctxt "key hint"
@@ -7194,6 +7235,10 @@ msgstr "открыть"
 #: src/ui/pane_hints.rs
 msgid "panes"
 msgstr "панели"
+
+#: src/ui/pane_hints.rs
+msgid "path"
+msgstr "путь"
 
 #: src/ui/pane_hints.rs src/ui/workspace.rs
 msgid "review"
@@ -7207,6 +7252,10 @@ msgstr "строка"
 #: src/ui/pane_hints.rs src/ui/settings/mod.rs src/ui/sidebar.rs
 msgid "tree"
 msgstr "дерево"
+
+#: src/ui/pane_hints.rs
+msgid "value"
+msgstr "значение"
 
 #: src/ui/pane_hints.rs src/ui/review.rs src/ui/workspace.rs
 #: src/ui/write_prompts.rs
@@ -11271,10 +11320,6 @@ msgstr "инспектор"
 #: src/ui/workspace.rs
 msgid "leave editor"
 msgstr "выйти из редактора"
-
-#: src/ui/workspace.rs
-msgid "line"
-msgstr "строка"
 
 #: src/ui/workspace.rs
 msgid "log"
