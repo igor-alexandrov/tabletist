@@ -325,11 +325,15 @@ fn rename_group(
         Some(_) => crate::i18n::msgid("{group} holds connections the list put there itself"),
         None => crate::i18n::msgid("{connection} has no group of its own to rename"),
     };
-    let said = app
-        .look
-        .label(&words.say(app.locale))
-        .replace("{connection}", &connection.name)
-        .replace("{group}", &heading.title);
+    // The look's case for the words, and the names as they are, filled in
+    // one pass: a name that writes `{group}` stays as it is.
+    let said = crate::i18n::fill(
+        &app.look.label(&words.say(app.locale)),
+        &[
+            ("{connection}", &connection.name),
+            ("{group}", &heading.title),
+        ],
+    );
     crate::ui::toast::say(ctx, &said);
     None
 }
@@ -2648,6 +2652,12 @@ fn letters(
         let on = |command: Command| {
             ctx.input_mut(|input| asked(input, &app.keymap, layout, command, scope, true))
         };
+        // A group being named has the keys, its field or not yet: the
+        // field is drawn after this, and letters typed right after `R`
+        // are the name's, not the list's (`dd`), as with the `:` prompt.
+        if picker.naming.is_some() {
+            return;
+        }
         // While the list asks whether to delete a connection, its answers
         // are the only keys: nothing connects, moves or deletes meanwhile.
         // A connection gone some other way (connections.toml read again)

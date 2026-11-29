@@ -418,3 +418,36 @@ fn a_search_leaves_a_row_under_its_heading_and_a_rename_where_it_shows() {
     assert!(!harness.has("Rename group…"));
     assert_eq!(group_of(&harness, &reports).as_deref(), Some("Local"));
 }
+
+#[test]
+fn letters_right_after_r_are_the_names_not_the_lists() {
+    let (mut harness, play, _) = bookshop(Look::omarchy());
+    select(&mut harness, &play);
+    // `R`, then `e` in the very next frame, before the status line's field
+    // has taken the keyboard: `e` would open the connection's form.
+    harness.frame(vec![
+        crate::testing::key(Key::R, Modifiers::SHIFT),
+        egui::Event::Text("R".into()),
+    ]);
+    harness.frame(vec![
+        crate::testing::key(Key::E, Modifiers::NONE),
+        egui::Event::Text("e".into()),
+    ]);
+    harness.frame(vec![crate::testing::release(Key::E, Modifiers::NONE)]);
+    assert!(harness.app.dialog.is_none(), "e opened no form");
+    let tab = harness.app.active_tab_id();
+    assert!(harness.app.picker_mut(tab).unwrap().naming.is_some());
+}
+
+#[test]
+fn a_name_that_writes_a_placeholder_is_said_as_it_is() {
+    let (mut harness, _, _) = bookshop(Look::omarchy());
+    let odd = add(&mut harness, "Test {group}", None, "/srv/odd.db");
+    harness.settle();
+    select(&mut harness, &odd);
+    letter(&mut harness, Key::R, "R");
+    assert_eq!(
+        crate::ui::toast::said(&harness.ctx).as_deref(),
+        Some("Test {group} has no group of its own to rename")
+    );
+}
