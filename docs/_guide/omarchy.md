@@ -87,6 +87,7 @@ numbered; once you type, it lists what matches. Its commands stay on `:`.
 | `/` | Filter the list |
 | `m` | Move the connection to a group: `j` `k`, Enter to pick one, Esc. **new group…** asks for its name in the status line |
 | `R` | Rename the connection's group in the status line: Enter renames, Esc keeps. A connection with no group of its own says so |
+| `g` | Head the list by group or by environment |
 | `a` | What agents may do on the connection: `j` `k`, Enter to set it, `t` for its Agents tab, Esc |
 | Esc | Cancel connecting |
 

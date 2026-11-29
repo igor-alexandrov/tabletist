@@ -36,6 +36,16 @@ under the heading, and Esc keeps the name. Renaming a group to the name of
 another puts the two together. Local, Remote and a shared name are not
 groups you named, and have nothing to rename.
 
+The switch after **Find connection…**, **Groups** or **Environment**,
+heads the list by environment instead: Production, Staging, Dev, Local,
+then No environment, each connection in the order you saved it, and an
+environment with none left out. In the Omarchy look the switch is
+`groups` `env` at the right of the filter line, and `g` flips it. The
+picker remembers the choice. Folding a heading keeps to its view, so a
+group named Production and the Production environment fold apart, and
+an environment's heading has nothing to rename: a row's menu, `m` and `R`
+still act on its group.
+
 A connection can be open more than once. Enter shows a connection that is
 already open, and Shift+Enter, or **Open another** in its row's menu,
 opens one more window of it, on its saved database.
