@@ -357,3 +357,36 @@ fn the_status_lines_field_stays_in_the_window_for_a_long_title() {
         "{field:?} in {window:?}"
     );
 }
+
+#[test]
+fn enter_then_a_move_in_one_frame_choose_the_row_shown() {
+    let (mut harness, play, _) = bookshop(Look::omarchy());
+    select(&mut harness, &play);
+    letter(&mut harness, Key::M, "m");
+    // Enter on Experiments, the Playground's own, then `k`, in one frame.
+    harness.frame(vec![
+        crate::testing::key(Key::Enter, Modifiers::NONE),
+        crate::testing::key(Key::K, Modifiers::NONE),
+        egui::Event::Text("k".into()),
+    ]);
+    harness.frame(vec![
+        crate::testing::release(Key::Enter, Modifiers::NONE),
+        crate::testing::release(Key::K, Modifiers::NONE),
+    ]);
+    harness.settle();
+    assert!(harness.app.dialog.is_none());
+    assert_eq!(group_of(&harness, &play).as_deref(), Some("Experiments"));
+}
+
+#[test]
+fn a_search_that_hides_the_rules_rows_offers_no_rename() {
+    let (mut harness, _, _) = bookshop(Look::macos());
+    // Put in Local by hand, beside the Rails test the rule put there.
+    add(&mut harness, "Reports", Some("Local"), "/srv/reports.db");
+    let tab = harness.app.active_tab_id();
+    harness.app.picker_mut(tab).unwrap().search = "reports".into();
+    let tree = harness.settle();
+    assert!(bounds(&tree, "Rails test", Role::Button).is_none());
+    right_click(&mut harness, "Local");
+    assert!(!harness.has("Rename group…"));
+}

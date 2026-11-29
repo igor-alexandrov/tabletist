@@ -30,34 +30,59 @@ pub fn show(
         return vec![Action::CloseDialog];
     }
     let mut actions = Vec::new();
-    // The letters, as typed text: the list's own, by the keymap.
     let (keymap, layout) = (crate::ui::keys::published(ctx), Layout::of(&look));
-    let typed = ctx.input_mut(|input| {
-        let mut typed = Vec::new();
-        input.events.retain(|event| match event {
-            egui::Event::Text(text) => {
-                match crate::ui::keys::prompt_letter(&keymap, layout, When::GroupList, text) {
-                    Some(command) => {
-                        typed.push((command, text.clone()));
-                        false
+    let chords = |command| -> Vec<&'static str> {
+        keymap
+            .chords_now(layout, command, Scope::Prompt, true)
+            .collect()
+    };
+    let (choose_keys, close_keys) = (
+        chords(Command::ChooseGroup),
+        chords(Command::CloseGroupList),
+    );
+    // The frame's keys in the order they came: a move then Enter chooses
+    // the row moved to, Enter then a move the row the list showed. Once
+    // the list is answered the rest are left to whatever is under it.
+    let mut lit = list.lit;
+    let (mut chosen, mut closed) = (None, false);
+    ctx.input_mut(|input| {
+        let held = input.modifiers;
+        input.events.retain(|event| {
+            if chosen.is_some() || closed {
+                return true;
+            }
+            let pressed = |keys: &[&'static str]| {
+                keys.iter()
+                    .find_map(|keys| crate::ui::keys::press_of(layout, held, event, keys))
+            };
+            match event {
+                egui::Event::Text(text) => {
+                    let letter =
+                        crate::ui::keys::prompt_letter(&keymap, layout, When::GroupList, text);
+                    if letter != Some(Command::MoveInGroupList) {
+                        return true;
                     }
-                    None => true,
+                    let step = if text == "k" { -1 } else { 1 };
+                    lit = lit.saturating_add_signed(step).min(list.titles.len());
+                    actions.push(Action::MoveGroupList(step));
+                    false
+                }
+                _ => {
+                    if let Some(fresh) = pressed(&choose_keys) {
+                        // A press of its own: an Enter held from before
+                        // chooses nothing.
+                        chosen = fresh.then_some(lit);
+                        return false;
+                    }
+                    if pressed(&close_keys).is_some() {
+                        closed = true;
+                        return false;
+                    }
+                    true
                 }
             }
-            _ => true,
         });
-        typed
     });
-    // Where this frame's moves leave the cursor: an Enter in the same
-    // frame chooses that row, not the one the list was drawn with.
-    let mut lit = list.lit;
-    for (command, text) in typed {
-        if command == Command::MoveInGroupList {
-            let step = if text == "k" { -1 } else { 1 };
-            lit = lit.saturating_add_signed(step).min(list.titles.len());
-            actions.push(Action::MoveGroupList(step));
-        }
-    }
     let choose = |actions: &mut Vec<Action>, row: usize| {
         actions.push(Action::CloseDialog);
         match list.titles.get(row) {
@@ -72,16 +97,10 @@ pub fn show(
             }),
         }
     };
-    let presses = |command: Command| {
-        ctx.input_mut(|input| {
-            crate::ui::keys::asked(input, &keymap, layout, command, Scope::Prompt, true)
-        })
-    };
-    // A press of its own: an Enter held from before chooses nothing.
-    if presses(Command::ChooseGroup).fresh {
-        choose(&mut actions, lit);
+    if let Some(row) = chosen {
+        choose(&mut actions, row);
     }
-    if presses(Command::CloseGroupList).count > 0 {
+    if closed {
         actions.push(Action::CloseDialog);
     }
     let frame = widgets::modal_frame(&look, &palette).inner_margin(Margin::ZERO);

@@ -639,6 +639,7 @@ fn body(
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 // macOS: 20 above the groups and between them. Terminal: 8.
                 ui.add_space(if look.terminal { 8.0 } else { 20.0 });
+                let named = renamable(saved);
                 for (number, group) in groups(&found).into_iter().enumerate() {
                     if number > 0 && !look.terminal {
                         ui.add_space(20.0);
@@ -650,6 +651,7 @@ fn body(
                         open,
                         side,
                         tab,
+                        renamable: named.iter().any(|title| same(title, &group.title)),
                     };
                     group_header(ui, heading, naming, (&look, &palette, locale), &mut actions);
                     if !open {
@@ -720,9 +722,23 @@ fn body(
     actions
 }
 
+/// The titles of the headings that can be renamed, judged on every saved
+/// connection under each: a search can hide the rows the rule put there.
+fn renamable(saved: &SavedConnections) -> Vec<String> {
+    let all: Vec<&SavedConnection> = saved.connections.iter().collect();
+    groups(&all)
+        .into_iter()
+        .filter(crate::connections::groups::renamable)
+        .map(|group| group.title)
+        .collect()
+}
+
 /// What a heading shows.
 #[derive(Clone, Copy)]
 struct Heading<'g, 'a> {
+    /// Whether the heading's group, whole and not only what the search
+    /// shows of it, is the person's to rename.
+    renamable: bool,
     group: &'g Group<'a>,
     open: bool,
     side: f32,
@@ -744,6 +760,7 @@ fn group_header(
         open,
         side,
         tab,
+        renamable,
     } = heading;
     // macOS: the heading's line and 8 below it. Terminal: 4 above a 30 pt
     // row.
@@ -814,7 +831,7 @@ fn group_header(
         });
     }
     // Only a group the person named is theirs to rename.
-    if !look.terminal && crate::connections::groups::renamable(group) {
+    if !look.terminal && renamable {
         menu::context(&response, look, palette, |ui| {
             let rename = msgid("Rename group…").say(locale);
             if menu::Item::action(&rename)
