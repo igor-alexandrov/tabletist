@@ -2783,6 +2783,10 @@ fn letters(
                 (Some(Command::ChangeAgentAccess), Some(conn)) if crate::endpoint::AVAILABLE => {
                     actions.push(Action::OpenAgentAccess(conn.clone()));
                 }
+                (Some(Command::ToggleConnectionsBy), _) => {
+                    let by = app.settings.connections_by.other();
+                    actions.push(Action::SetConnectionsBy(by));
+                }
                 (Some(Command::MoveToGroup), Some(conn)) => {
                     actions.push(Action::OpenGroupList(conn.clone()));
                 }

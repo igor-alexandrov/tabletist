@@ -10,6 +10,7 @@ use crate::connections::{ConnectionId, SavedConnection, SavedConnections};
 use crate::i18n::{Msgid, fill, gettext, msgid, pmsgid};
 use crate::keymap::Command;
 use crate::model::{Action, ConnTabContent, GroupNaming, Naming, PickerState};
+use crate::settings::ConnectionsBy;
 use crate::style::Icon;
 use crate::theme::{Look, Palette};
 use crate::typography::{Text, TextRole};
@@ -65,15 +66,79 @@ fn is_local(connection: &SavedConnection) -> bool {
     crate::connections::groups::stays_on_this_machine(spec.driver, &spec.host, spec.ssh.is_some())
 }
 
-/// The connections the picker lists, in its order: grouped and filtered by
-/// the search. Keys move through this list.
-pub fn visible(connections: &SavedConnections, search: &str) -> Vec<ConnectionId> {
+/// The connections the picker lists, in its order: headed as `by` says
+/// and filtered by the search. Keys move through this list.
+pub fn visible(
+    connections: &SavedConnections,
+    search: &str,
+    by: ConnectionsBy,
+) -> Vec<ConnectionId> {
     let found = connections.search(search);
-    let all: Vec<&SavedConnection> = connections.connections.iter().collect();
-    crate::connections::groups::found(&all, &found)
+    sections(connections, &found, by)
         .into_iter()
-        .flat_map(|group| group.connections.into_iter().map(|c| c.id.clone()))
+        .flat_map(|section| section.group.connections.into_iter().map(|c| c.id.clone()))
         .collect()
+}
+
+/// A heading of the list and its rows, in either view, and what folds it.
+struct Section<'a> {
+    /// The heading's title is the group's, or the environment's name.
+    group: Group<'a>,
+    fold: Fold,
+}
+
+/// What a heading folds by: a group's title, or an environment, which
+/// fold apart.
+#[derive(Debug, Clone, PartialEq)]
+enum Fold {
+    Group,
+    Environment(crate::env::Environment),
+}
+
+/// The rows of `found`, a search's of `saved`, under the headings `by`
+/// gives them. An environment's heading is named in English but No
+/// environment, as the window says it, by [`environment_title`].
+fn sections<'a>(
+    saved: &'a SavedConnections,
+    found: &[&'a SavedConnection],
+    by: ConnectionsBy,
+) -> Vec<Section<'a>> {
+    use crate::connections::groups;
+    let all: Vec<&SavedConnection> = saved.connections.iter().collect();
+    match by {
+        // Each row under the heading it has without the search.
+        ConnectionsBy::Groups => groups::found(&all, found)
+            .into_iter()
+            .map(|group| Section {
+                group,
+                fold: Fold::Group,
+            })
+            .collect(),
+        ConnectionsBy::Environment => groups::by_environment(&all, found)
+            .into_iter()
+            .map(|(environment, connections)| Section {
+                group: Group {
+                    title: String::new(),
+                    connections,
+                },
+                fold: Fold::Environment(environment),
+            })
+            .collect(),
+    }
+}
+
+/// An environment's heading: its English name, or No environment in the
+/// window's language, in the look's case.
+fn environment_title(
+    environment: crate::env::Environment,
+    look: &Look,
+    locale: crate::i18n::Locale,
+) -> String {
+    let title = match environment.heading() {
+        Some(name) => name.to_owned(),
+        None => msgid("No environment").say(locale).into_owned(),
+    };
+    look.label(&title)
 }
 
 /// How a connection's TLS reads in the list, and whether it is fine.
@@ -129,6 +194,8 @@ struct Asked {
     tab: crate::model::ConnTabId,
     /// Where each saved connection opens, and what agents may do on it.
     openings: HashMap<ConnectionId, Opening>,
+    /// How the list heads its connections.
+    by: ConnectionsBy,
 }
 
 impl Asked {
@@ -163,7 +230,11 @@ fn asked(app: &App) -> Asked {
             (connection.id.clone(), opening)
         })
         .collect();
-    Asked { tab, openings }
+    Asked {
+        tab,
+        openings,
+        by: app.settings.connections_by,
+    }
 }
 
 /// A picker tab's router: the backdrop and the header's frame, the
@@ -386,21 +457,33 @@ fn body(
     );
     let agent_access = key(Command::ChangeAgentAccess);
     let (to_group, rename_group) = (key(Command::MoveToGroup), key(Command::RenameGroup));
+    let switch_view = key(Command::ToggleConnectionsBy);
     let again = key(Command::ConnectAgain);
     let answers = (
         key(Command::ConfirmDeleteConnection),
         key(Command::KeepConnection),
     );
-    // Search.
+    // Search, and the switch of the view after it.
     let focus = std::mem::take(&mut picker.focus_search);
+    let switch = ViewSwitch::new(ui, asked.by, &look, locale);
     let (field, style, hint) = if look.terminal {
-        // The terminal filters on its own line under the header.
+        // The terminal filters on its own line under the header, the
+        // switch and its key at the line's right.
         let line = Rect::from_min_size(pos2(full.left(), below), vec2(full.width(), FILTER_LINE));
         widgets::hline(ui, line.x_range(), line.bottom() - 0.5, palette.outline);
+        let right = line.right() - side;
+        let at = switch.show(
+            ui,
+            (right, line.center().y),
+            &key(Command::ToggleConnectionsBy),
+            &look,
+            &palette,
+        );
+        actions.extend(at.1);
         (
             Rect::from_min_max(
                 pos2(line.left() + side - 8.0, line.top()),
-                pos2(line.right() - side, line.bottom() - 1.0),
+                pos2((at.0 - 16.0).max(line.left() + side), line.bottom() - 1.0),
             ),
             widgets::FieldStyle {
                 fill: None,
@@ -413,8 +496,18 @@ fn body(
         // 24 past the count (and the header's 12 gap).
         let left = x + 12.0 + 24.0;
         // The design's 320 is its content: with 10 of padding and a
-        // 1 pt border each side the box is 342 by 36.
-        let right = (left + 342.0).min(line.new_left - 16.0);
+        // 1 pt border each side the box is 342 by 36. The switch follows
+        // it, 12 on, and the box gives up its width first.
+        let right = (left + 342.0).min(line.new_left - 16.0 - switch.width - 12.0);
+        let after = right.max(left) + 12.0;
+        let at = switch.show(
+            ui,
+            (after + switch.width, y),
+            &key(Command::ToggleConnectionsBy),
+            &look,
+            &palette,
+        );
+        actions.extend(at.1);
         (
             Rect::from_min_max(pos2(left, y - 18.0), pos2(right.max(left), y + 18.0)),
             widgets::FieldStyle {
@@ -443,6 +536,7 @@ fn body(
         search,
         selected,
         folded,
+        folded_environments,
         deleting,
         naming,
         ..
@@ -498,6 +592,7 @@ fn body(
                 msgid("edit"),
                 pmsgid("key hint", "group"),
                 msgid("rename group"),
+                msgid("groups/env"),
                 msgid("new"),
                 msgid("duplicate"),
                 msgid("delete"),
@@ -512,14 +607,15 @@ fn body(
                 (&edit, &*words[3], true),
                 (&to_group, &*words[4], true),
                 (&rename_group, &*words[5], true),
-                (&new_key, &*words[6], true),
-                (&duplicate, &*words[7], true),
-                (&delete, &*words[8], true),
-                (&filter, &*words[9], true),
+                (&switch_view, &*words[6], true),
+                (&new_key, &*words[7], true),
+                (&duplicate, &*words[8], true),
+                (&delete, &*words[9], true),
+                (&filter, &*words[10], true),
             ];
             // Where agents can reach the app.
             if crate::endpoint::AVAILABLE {
-                hints.push((&agent_access, &*words[10], true));
+                hints.push((&agent_access, &*words[11], true));
             }
             // What does not fit beside the keyring's note gives way, from the
             // end: the window may be as narrow as 720.
@@ -641,21 +737,31 @@ fn body(
                 // macOS: 20 above the groups and between them. Terminal: 8.
                 ui.add_space(if look.terminal { 8.0 } else { 20.0 });
                 let named = renamable(saved);
-                // Each row under the heading it has without the search.
-                let all: Vec<&SavedConnection> = saved.connections.iter().collect();
-                let shown = crate::connections::groups::found(&all, &found);
-                for (number, group) in shown.into_iter().enumerate() {
+                for (number, section) in sections(saved, &found, asked.by).into_iter().enumerate() {
                     if number > 0 && !look.terminal {
                         ui.add_space(20.0);
                     }
-                    // Folded by its title in any case, as the groups are merged.
-                    let open = !folded.iter().any(|title| same(title, &group.title));
+                    let Section { mut group, fold } = section;
+                    let (open, renamable) = match &fold {
+                        // Folded by its title in any case, as the groups
+                        // are merged.
+                        Fold::Group => (
+                            !folded.iter().any(|title| same(title, &group.title)),
+                            named.iter().any(|title| same(title, &group.title)),
+                        ),
+                        // An environment is no group of the person's.
+                        Fold::Environment(environment) => {
+                            group.title = environment_title(*environment, &look, locale);
+                            (!folded_environments.contains(environment), false)
+                        }
+                    };
                     let heading = Heading {
                         group: &group,
+                        fold,
                         open,
                         side,
                         tab,
-                        renamable: named.iter().any(|title| same(title, &group.title)),
+                        renamable,
                     };
                     group_header(ui, heading, naming, (&look, &palette, locale), &mut actions);
                     if !open {
@@ -737,13 +843,113 @@ fn renamable(saved: &SavedConnections) -> Vec<String> {
         .collect()
 }
 
+/// The switch between the list by groups and by environment: the
+/// segmented control after the search on macOS and Windows, `groups` and
+/// `env` and their key at the right of the terminal's filter line.
+struct ViewSwitch {
+    by: ConnectionsBy,
+    names: [String; 2],
+    /// Each segment's width on macOS: the longer name's, padded.
+    segment: f32,
+    width: f32,
+    /// What screen readers call the control.
+    label: String,
+}
+
+impl ViewSwitch {
+    fn new(ui: &egui::Ui, by: ConnectionsBy, look: &Look, locale: crate::i18n::Locale) -> Self {
+        let names = if look.terminal {
+            [msgid("groups"), pmsgid("view", "env")]
+        } else {
+            [msgid("Groups"), msgid("Environment")]
+        }
+        .map(|name| name.say(locale).into_owned());
+        let role = TextRole::pick(look, TextRole::FieldLabel, TextRole::OCaption);
+        let measure = |text: &str| role.width(ui.ctx(), look.faces, text);
+        let (segment, width) = if look.terminal {
+            // As `segmented` lays them out: each word 6 in from its sides,
+            // and the frame's 1.
+            let cells: f32 = names.iter().map(|name| measure(name) + 12.0).sum();
+            (0.0, cells + 2.0)
+        } else {
+            let segment = names.iter().map(|name| measure(name)).fold(0.0, f32::max) + 20.0;
+            (segment, 2.0 * segment + 4.0)
+        };
+        let label = msgid("Group connections by").say(locale).into_owned();
+        Self {
+            by,
+            names,
+            segment,
+            width,
+            label,
+        }
+    }
+
+    /// Draws it with its right end at `right`, centred on `y`, and the
+    /// terminal's key after it. Returns where its left end is, and the
+    /// view it asks for.
+    fn show(
+        &self,
+        ui: &mut egui::Ui,
+        (right, y): (f32, f32),
+        key: &crate::keymap::Written,
+        look: &Look,
+        palette: &Palette,
+    ) -> (f32, Vec<Action>) {
+        let mut right = right;
+        if look.terminal {
+            right -= widgets::paint_text_right(
+                ui,
+                right,
+                y,
+                Text::one(look, TextRole::OBody, key.as_str(), palette.dim),
+            ) + 8.0;
+        }
+        let height = if look.terminal { 20.0 } else { 26.0 };
+        let pad = if look.terminal { 1.0 } else { 2.0 };
+        let place = Rect::from_min_size(
+            pos2(right - self.width, y - (height + 2.0 * pad) / 2.0),
+            vec2(self.width, height + 2.0 * pad),
+        );
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
+        let segments = [
+            widgets::Segment::Text(&self.names[0]),
+            widgets::Segment::Text(&self.names[1]),
+        ];
+        let chosen = match self.by {
+            ConnectionsBy::Groups => 0,
+            ConnectionsBy::Environment => 1,
+        };
+        let group = widgets::Group {
+            name: &self.label,
+            description: None,
+        };
+        let clicked = widgets::segmented(
+            &mut child,
+            &segments,
+            chosen,
+            vec2(self.segment, height),
+            Some(group),
+            look,
+            palette,
+        );
+        let asks = match clicked {
+            Some(0) if chosen != 0 => vec![Action::SetConnectionsBy(ConnectionsBy::Groups)],
+            Some(1) if chosen != 1 => vec![Action::SetConnectionsBy(ConnectionsBy::Environment)],
+            _ => Vec::new(),
+        };
+        (place.left(), asks)
+    }
+}
+
 /// What a heading shows.
-#[derive(Clone, Copy)]
 struct Heading<'g, 'a> {
     /// Whether the heading's group, whole and not only what the search
     /// shows of it, is the person's to rename.
     renamable: bool,
     group: &'g Group<'a>,
+    /// What a click on it folds.
+    fold: Fold,
     open: bool,
     side: f32,
     tab: crate::model::ConnTabId,
@@ -761,6 +967,7 @@ fn group_header(
 ) {
     let Heading {
         group,
+        fold,
         open,
         side,
         tab,
@@ -829,9 +1036,12 @@ fn group_header(
         );
     }
     if response.clicked() {
-        actions.push(Action::FoldConnectionGroup {
-            tab,
-            group: group.title.clone(),
+        actions.push(match fold {
+            Fold::Group => Action::FoldConnectionGroup {
+                tab,
+                group: group.title.clone(),
+            },
+            Fold::Environment(environment) => Action::FoldEnvironment { tab, environment },
         });
     }
     // Only a group the person named is theirs to rename.

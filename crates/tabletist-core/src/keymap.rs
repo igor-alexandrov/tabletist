@@ -495,6 +495,7 @@ commands! {
     MoveInConnections = "move_in_connections",
     FilterConnections = "filter_connections",
     MoveToGroup = "move_to_group",
+    ToggleConnectionsBy = "toggle_connections_by",
     RenameGroup = "rename_group",
     MoveInGroupList = "move_in_group_list",
     ChooseGroup = "choose_group",
@@ -909,6 +910,11 @@ impl Command {
                 Window,
             ),
             C::RenameGroup => info(msgid("Rename the connection's group"), "", Window),
+            C::ToggleConnectionsBy => info(
+                msgid("Group the connections by group or by environment"),
+                "",
+                Window,
+            ),
             C::MoveInGroupList => info(msgid("Move among the groups"), "", Prompts),
             C::ChooseGroup => info(
                 msgid("Put the connection in the highlighted group"),
@@ -1719,6 +1725,7 @@ pub const BINDINGS: &[Binding] = {
         bind(C::FilterConnections, CONNECTIONS, NONE, keys(&[k("/")])),
         bind(C::MoveToGroup, CONNECTIONS, NONE, keys(&[k("m")])),
         bind(C::RenameGroup, CONNECTIONS, NONE, keys(&[k("R")])),
+        bind(C::ToggleConnectionsBy, CONNECTIONS, NONE, keys(&[k("g")])),
         bind(
             C::MoveInGroupList,
             PROMPT,

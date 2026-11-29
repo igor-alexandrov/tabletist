@@ -1234,7 +1234,12 @@ impl App {
                     .picker_mut(tab)
                     .map(|picker| picker.search.clone())
                     .unwrap_or_default();
-                let shown = crate::ui::picker::visible(&self.connections, &search).contains(&conn);
+                let shown = crate::ui::picker::visible(
+                    &self.connections,
+                    &search,
+                    self.settings.connections_by,
+                )
+                .contains(&conn);
                 let search = if shown { search } else { String::new() };
                 let found = self.connections.search(&search);
                 let group = crate::ui::picker::groups(&found)
@@ -1274,7 +1279,11 @@ impl App {
                 let Some(search) = search else {
                     return;
                 };
-                let order = crate::ui::picker::visible(&self.connections, &search);
+                let order = crate::ui::picker::visible(
+                    &self.connections,
+                    &search,
+                    self.settings.connections_by,
+                );
                 if let Some(picker) = self.picker_mut(tab)
                     && !order.is_empty()
                 {
@@ -1297,6 +1306,20 @@ impl App {
                     };
                     picker.selected = Some(order[next].clone());
                 }
+            }
+            Action::FoldEnvironment { tab, environment } => {
+                if let Some(picker) = self.picker_mut(tab) {
+                    let folded = &mut picker.folded_environments;
+                    match folded.iter().position(|each| *each == environment) {
+                        Some(index) => {
+                            folded.remove(index);
+                        }
+                        None => folded.push(environment),
+                    }
+                }
+            }
+            Action::SetConnectionsBy(by) => {
+                self.change_settings(|settings| settings.connections_by = by);
             }
             Action::FoldConnectionGroup { tab, group } => {
                 if let Some(picker) = self.picker_mut(tab) {
