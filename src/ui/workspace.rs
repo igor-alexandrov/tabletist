@@ -418,7 +418,8 @@ fn ddl_footer(app: &App, ui: &mut egui::Ui, tab: ConnTabId, object_tab: TabId) {
         return;
     };
     if let Some(object) = workspace.object_tab(object_tab) {
-        super::ddl::footer(ui, paint, tab, object, workspace.driver);
+        let named = super::pane_hints::Named::of(ui.ctx(), tab, workspace);
+        super::ddl::footer(ui, paint, tab, (object, workspace.driver), named);
     }
 }
 

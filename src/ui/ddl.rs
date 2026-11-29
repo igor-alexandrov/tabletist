@@ -22,6 +22,7 @@ use crate::model::{Action, ConnTabId, ObjectTab, TabId};
 use crate::style::Icon;
 use crate::theme::{self, Look, Palette};
 use crate::typography::{Text, TextRole};
+use crate::ui::pane_hints::Named;
 use crate::ui::{Paint, focus, sql_text, states, widgets};
 
 /// The text's role, and its line numbers': the SQL editor's.
@@ -919,9 +920,16 @@ fn left_out_lines(driver: Driver, locale: Locale) -> Option<[String; 2]> {
     }
 }
 
-/// The macOS footer of the DDL view: how many lines and whose, what the
-/// text leaves out, and how to copy part of it.
-pub fn footer(ui: &mut egui::Ui, paint: Paint, tab: ConnTabId, object: &ObjectTab, driver: Driver) {
+/// The desktop looks' footer of the DDL view: the pane the shortcuts
+/// reach (`named`), how many lines and whose, what the text leaves out
+/// (where it has the room), and how to copy part of it.
+pub fn footer(
+    ui: &mut egui::Ui,
+    paint: Paint,
+    tab: ConnTabId,
+    (object, driver): (&ObjectTab, Driver),
+    named: Option<Named>,
+) {
     let Paint {
         locale,
         palette,
@@ -942,19 +950,27 @@ pub fn footer(ui: &mut egui::Ui, paint: Paint, tab: ConnTabId, object: &ObjectTa
         .show(ui, |ui| {
             let rect = ui.max_rect();
             widgets::hline(ui, rect.x_range(), rect.top() + 0.5, palette.surface_hover);
+            let center = rect.center().y;
+            let mut x = rect.left() + 24.0;
+            // The pane the shortcuts reach leads the bar.
+            if let Some(named) = named {
+                let word = named.word().say(locale);
+                x += widgets::paint_pane_pill(ui, x, center, &word, &look, &palette) + 16.0;
+            }
             let Some(lines) = lines else {
                 return;
             };
-            let center = rect.center().y;
             let role = widgets::secondary(&look);
             let count = crate::i18n::ngettext(locale, "{n} line", "{n} lines", lines)
                 .replace("{n}", &crate::i18n::number(locale, lines));
             let count = format!("{count} · {}", engine(driver));
-            let mut x = rect.left() + 24.0;
             x += widgets::paint_label(ui, x, center, Text::one(&look, role, &count, palette.dim));
+            // What the definition leaves out, where it has the room.
             if let Some(left_out) = left_out(driver, locale) {
-                let said = Text::one(&look, role, &left_out, palette.dim);
-                x += 12.0 + widgets::paint_label(ui, x + 12.0, center, said);
+                let said = || Text::one(&look, role, &left_out, palette.dim);
+                if x + 12.0 + widgets::measure(ui, said()) <= rect.right() - 24.0 {
+                    x += 12.0 + widgets::paint_label(ui, x + 12.0, center, said());
+                }
             }
             // Where there is room for it after the rest.
             let hint = gettext(locale, "Select text to copy part of it");

@@ -251,7 +251,13 @@ pub fn show(
             widgets::announce(ui, full, &format!("{said} · {access}"));
         });
     if !look.terminal {
-        status_bar(ui, tab, (&here, &show_key), (&look, &palette, locale));
+        let named = super::pane_hints::Named::of(ui.ctx(), tab, workspace);
+        status_bar(
+            ui,
+            (tab, named),
+            (&here, &show_key),
+            (&look, &palette, locale),
+        );
     }
     egui::CentralPanel::default()
         .frame(Frame::new().fill(palette.window))
@@ -407,11 +413,11 @@ pub fn show(
     actions
 }
 
-/// The macOS look's status bar: who is here, the server, and the key that
-/// shows the tab.
+/// The desktop looks' status bar: the pane the shortcuts reach (`named`),
+/// who is here, the server, and the key that shows the tab.
 fn status_bar(
     ui: &mut egui::Ui,
-    tab: ConnTabId,
+    (tab, named): (ConnTabId, Option<super::pane_hints::Named>),
     (here, key): (&AgentsHere, &crate::keymap::Written),
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) {
@@ -442,19 +448,19 @@ fn status_bar(
             let status = palette.secondary.lerp_to_gamma(palette.dim, 0.5);
             let role = widgets::secondary(look);
             let left = format!("{people} · {server}");
-            widgets::paint_text(
-                ui,
-                full.left() + 16.0,
-                full.center().y,
-                Text::one(look, role, &left, status),
-            );
+            let mut x = full.left() + 16.0;
+            if let Some(named) = named {
+                let word = named.word().say(locale);
+                x += widgets::paint_pane_pill(ui, x, full.center().y, &word, look, palette) + 16.0;
+            }
+            x += widgets::paint_text(ui, x, full.center().y, Text::one(look, role, &left, status));
             widgets::announce(ui, full, &left);
+            // The key that shows the tab, where it has the room.
             let laid = Text::one(look, role, &shows, status).layout(ui.ctx());
-            laid.paint_left(
-                ui.painter(),
-                full.right() - 16.0 - laid.width(),
-                full.center().y,
-            );
+            let at = full.right() - 16.0 - laid.width();
+            if x + 16.0 <= at {
+                laid.paint_left(ui.painter(), at, full.center().y);
+            }
         });
 }
 

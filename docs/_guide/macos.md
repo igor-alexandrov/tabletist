@@ -90,6 +90,11 @@ dialogs and of the lists that open in an editor.
 Keys written with Ctrl are the Control key, not Cmd. Backspace is the key
 a Mac keyboard labels Delete.
 
+The left end of the status bar names the part of the window your keys go
+to: Tables, Data, Structure, DDL, SQL editor, Results, Row panel, Agents or
+Start. It follows a click, F6 or a key alike, and shows nothing while a
+dialog is open.
+
 These are the defaults. **Settings › Keyboard** changes any key that is
 not dimmed there:
 [Changing a key]({% link _reference/keyboard-shortcuts.md %}#changing-a-key).
