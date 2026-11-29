@@ -555,6 +555,24 @@ mod tests {
         ];
         let all: Vec<&SavedConnection> = mixed.iter().collect();
         assert!(!super::renamable(&groups(&all)[0]));
+        // As a row's menu puts them there: a remote row moved into Local,
+        // and the Playground into the Bookshops' shared name. Neither
+        // heading becomes the person's.
+        let mut moving = vec![
+            saved("Reports", None, server("db.example.com")),
+            saved("Rails test", None, server("localhost")),
+            saved("Bookshop", None, server("localhost")),
+            saved("Bookshop", None, server("db.example.com")),
+            saved("Playground", None, file("/p.db")),
+        ];
+        moving[0].group = moved(&moving[0], "Local", &moving);
+        moving[4].group = moved(&moving[4], "Bookshop", &moving);
+        assert_eq!(moving[0].group.as_deref(), Some("Local"));
+        assert_eq!(moving[4].group.as_deref(), Some("Bookshop"));
+        let all: Vec<&SavedConnection> = moving.iter().collect();
+        let headings = groups(&all);
+        assert_eq!(headings.len(), 2);
+        assert!(headings.iter().all(|group| !super::renamable(group)));
         // Every row of it put there by hand: the person's to rename.
         let named = [
             saved("Reports", Some("Local"), server("db.example.com")),
