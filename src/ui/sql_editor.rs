@@ -1291,6 +1291,9 @@ fn footer(
     let mode = vim_mode(ui.ctx(), &look, tab, workspace, settings)
         .and_then(crate::vim::Mode::label)
         .map(|label| label.say(locale).into_owned());
+    // And before it, the pane the shortcuts reach.
+    let named = super::pane_hints::Named::of(ui.ctx(), tab, workspace)
+        .map(|named| named.word().say(locale).into_owned());
     egui::Panel::bottom(Id::new(("sql-footer", tab.0, id.0)))
         .exact_size(33.0)
         .resizable(false)
@@ -1304,6 +1307,9 @@ fn footer(
             let status = palette.secondary.lerp_to_gamma(palette.dim, 0.5);
             let role = widgets::secondary(&look);
             let width = |text: &str| role.width(ui.ctx(), look.faces, text);
+            let pill = named.as_deref().map_or(0.0, |named| {
+                widgets::pane_pill_width(ui, named, &look, &palette) + 16.0
+            });
             // 20 in from the ends, everything 16 apart. What gives way as
             // the room runs out: the transaction, the server, the result.
             let (left, right, gap) = (rect.left() + 20.0, rect.right() - 20.0, 16.0);
@@ -1323,6 +1329,7 @@ fn footer(
                     .chain(mode.as_deref())
                     .map(|text| width(text) + gap)
                     .sum::<f32>()
+                    + pill
                     + width(&cursor)
             };
             let keep = (0..=3)
@@ -1340,6 +1347,9 @@ fn footer(
                 x -= gap;
             }
             let mut x = left;
+            if let Some(named) = &named {
+                x += widgets::paint_pane_pill(ui, x, center, named, &look, &palette) + gap;
+            }
             if let Some(mode) = &mode {
                 let text = Text::one(&look, role, mode, palette.accent);
                 x += widgets::paint_label(ui, x, center, text) + gap;

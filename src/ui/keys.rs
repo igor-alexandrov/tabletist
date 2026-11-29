@@ -77,17 +77,6 @@ pub fn written_in(
     published(ctx).key_in(Layout::of(look), command, scope)
 }
 
-/// What a pointer over a button reads: the command's `name`, and beside
-/// it the `key` that does the same where the button is ("Reload · ⌘R").
-/// The name alone where there is no such key.
-pub fn tip(name: &str, key: &Written) -> String {
-    if key.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{name} · {key}")
-    }
-}
-
 /// The first keys of `commands` as one hint, as `look` writes them.
 pub fn written_together(
     ctx: &egui::Context,
@@ -2782,6 +2771,10 @@ fn letters(
                 }
                 (Some(Command::ChangeAgentAccess), Some(conn)) if crate::endpoint::AVAILABLE => {
                     actions.push(Action::OpenAgentAccess(conn.clone()));
+                }
+                (Some(Command::ToggleConnectionsBy), _) => {
+                    let by = app.settings.connections_by.other();
+                    actions.push(Action::SetConnectionsBy(by));
                 }
                 (Some(Command::MoveToGroup), Some(conn)) => {
                     actions.push(Action::OpenGroupList(conn.clone()));

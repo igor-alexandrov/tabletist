@@ -648,8 +648,8 @@ fn agents_button(
         .padding(10.0)
         .gap(8.0)
         .justified()
-        .show_at(ui, rect, look, palette)
-        .on_hover_text(format!("{label} · {}", key.as_str()));
+        .show_at(ui, rect, look, palette);
+    let response = widgets::Tip::keyed(&label, key).on(response, look);
     // Lit while the tab is in front.
     if front {
         ui.painter().rect_stroke(
@@ -1049,7 +1049,7 @@ fn schema_header(
             // key that reloads the tree: a table's is another.
             (
                 &gettext(locale, "Reload objects"),
-                &crate::ui::keys::tip(
+                widgets::Tip::keyed(
                     &gettext(locale, "Reload"),
                     &crate::ui::keys::written_in(ui.ctx(), look, Command::Reload, Scope::Sidebar),
                 ),

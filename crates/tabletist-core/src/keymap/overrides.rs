@@ -725,6 +725,38 @@ mod tests {
         }
     }
 
+    /// The Connections list reads its group keys as typed letters only, so
+    /// no look takes a chord for them: Omarchy's are letters, and macOS and
+    /// Windows have none to give another.
+    #[test]
+    fn the_lists_group_keys_take_no_chord_in_any_look() {
+        for command in [
+            Command::MoveToGroup,
+            Command::RenameGroup,
+            Command::ToggleConnectionsBy,
+        ] {
+            let row = row(command, Scope::Connections);
+            let refused =
+                |layout, keys: &str| refuse_key(layout, row, &spell(intern(keys)).unwrap());
+            assert_eq!(
+                refused(Layout::Omarchy, "ctrl+g"),
+                Some(Why::Kind(vec![Press::Typed])),
+                "{command:?}"
+            );
+            assert_eq!(refused(Layout::Omarchy, "x"), None, "{command:?}");
+            assert_eq!(
+                refused(Layout::Mac, "cmd+g"),
+                Some(Why::Kind(Vec::new())),
+                "{command:?}"
+            );
+            assert_eq!(
+                refused(Layout::Windows, "ctrl+alt+g"),
+                Some(Why::Kind(Vec::new())),
+                "{command:?}"
+            );
+        }
+    }
+
     fn bind(scope: Scope, keys: &str, command: Command) -> Bind {
         Bind {
             scope,

@@ -119,6 +119,50 @@ fn padded<'a>(
         .vertical_align(egui::Align::Center)
 }
 
+/// What a pointer over a control reads: its command's name, and after it
+/// the key that does the same where the control is, dimmed as the
+/// design's tooltip has it ("Reload ⌘R", the key at 65%). The name alone
+/// where there is no such key.
+#[derive(Clone, Copy)]
+pub struct Tip<'a> {
+    name: &'a str,
+    key: Option<&'a Written>,
+}
+
+impl<'a> Tip<'a> {
+    /// The key's share of the tooltip's ink.
+    const KEY_INK: f32 = 0.65;
+
+    /// A tooltip that names no key.
+    pub fn plain(name: &'a str) -> Self {
+        Self { name, key: None }
+    }
+
+    /// `name`, then `key` as the keymap wrote it: none when it is empty.
+    pub fn keyed(name: &'a str, key: &'a Written) -> Self {
+        Self {
+            name,
+            key: Some(key),
+        }
+    }
+
+    /// Shows the tooltip while the pointer is over `response`, in
+    /// `look`'s body text, as the tooltip's plain text is.
+    pub fn on(self, response: Response, look: &Look) -> Response {
+        let Some(key) = self.key.filter(|key| !key.is_empty()) else {
+            return response.on_hover_text(self.name);
+        };
+        response.on_hover_ui(|ui| {
+            let ink = ui.visuals().text_color();
+            Text::new(look)
+                .add(body(look), &format!("{} ", self.name), ink)
+                .add(body(look), key, ink.gamma_multiply(Self::KEY_INK))
+                .layout(ui.ctx())
+                .label(ui);
+        })
+    }
+}
+
 /// A square icon button. `label` is its accessible name and tooltip, so it
 /// is reachable by screen readers and by the headless tests.
 pub fn icon_button(
@@ -128,17 +172,17 @@ pub fn icon_button(
     look: &Look,
     palette: &Palette,
 ) -> Response {
-    icon_button_tipped(ui, icon, (label, label), look, palette)
+    icon_button_tipped(ui, icon, (label, Tip::plain(label)), look, palette)
 }
 
 /// [`icon_button`] whose tooltip is not its accessible name: `label` is
 /// the name, which must tell it from the other buttons on screen, and
-/// `tip` what a pointer over it reads (a command's name, shared with the
-/// key that does the same).
+/// `tip` what a pointer over it reads (a command's name, with the key
+/// that does the same).
 pub fn icon_button_tipped(
     ui: &mut Ui,
     icon: Icon,
-    (label, tip): (&str, &str),
+    (label, tip): (&str, Tip<'_>),
     look: &Look,
     palette: &Palette,
 ) -> Response {
@@ -163,7 +207,7 @@ pub fn icon_button_tipped(
             egui::Rect::from_center_size(rect.center(), vec2(16.0, 16.0)),
         );
     }
-    response.on_hover_text(tip)
+    tip.on(response, look)
 }
 
 /// [`icon_button`] at `size`, its icon `icon_size` points. `label` is its
@@ -172,7 +216,7 @@ pub fn icon_button_tipped(
 pub fn icon_button_sized(
     ui: &mut Ui,
     icon: Icon,
-    (label, tip): (&str, &str),
+    (label, tip): (&str, Tip<'_>),
     size: egui::Vec2,
     icon_size: f32,
     look: &Look,
@@ -200,7 +244,7 @@ pub fn icon_button_sized(
             Rect::from_center_size(rect.center(), vec2(icon_size, icon_size)),
         );
     }
-    response.on_hover_text(tip)
+    tip.on(response, look)
 }
 
 /// Lays out only the rows that intersect the visible area of the enclosing
@@ -816,6 +860,45 @@ pub fn paint_label(ui: &Ui, x: f32, y: f32, text: Text) -> f32 {
         laid.galley.text(),
     );
     width
+}
+
+/// How tall the pill is that names the pane with the keyboard.
+const PILL_HEIGHT: f32 = 20.0;
+/// How far its word stands in from its ends.
+const PILL_SIDE: f32 = 8.0;
+
+/// The pill's word, laid out: the accent's strong tone.
+fn pill_word(ui: &Ui, word: &str, look: &Look, palette: &Palette) -> crate::typography::Laid {
+    Text::one(look, TextRole::Tag, word, palette.accent_hover).layout(ui.ctx())
+}
+
+/// How wide the pill naming `word` is.
+pub fn pane_pill_width(ui: &Ui, word: &str, look: &Look, palette: &Palette) -> f32 {
+    pill_word(ui, word, look, palette).width() + 2.0 * PILL_SIDE
+}
+
+/// The pill at a status bar's left end that names the pane with the
+/// keyboard: `word` on the accent's soft tone, its left end at `x`,
+/// centred on `y`. Returns its width.
+pub fn paint_pane_pill(ui: &Ui, x: f32, y: f32, word: &str, look: &Look, palette: &Palette) -> f32 {
+    let laid = pill_word(ui, word, look, palette);
+    let width = laid.width() + 2.0 * PILL_SIDE;
+    let rect = Rect::from_min_size(
+        egui::pos2(x, y - PILL_HEIGHT / 2.0),
+        vec2(width, PILL_HEIGHT),
+    );
+    // As round as the look's controls, and no rounder than a chip.
+    let radius = f32::from(look.radius.min(6));
+    ui.painter().rect_filled(rect, radius, palette.selection);
+    laid.paint_left(ui.painter(), x + PILL_SIDE, rect.center().y);
+    width
+}
+
+/// [`paint_pane_pill`], laid out as the next item of `ui`'s row.
+pub fn pane_pill(ui: &mut Ui, word: &str, look: &Look, palette: &Palette) {
+    let width = pane_pill_width(ui, word, look, palette);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, PILL_HEIGHT), Sense::hover());
+    paint_pane_pill(ui, rect.left(), rect.center().y, word, look, palette);
 }
 
 /// The width of `text` laid out.

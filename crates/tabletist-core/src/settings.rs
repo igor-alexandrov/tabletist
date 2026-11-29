@@ -252,6 +252,40 @@ impl TableList {
     }
 }
 
+/// How the Connections list heads its connections: by the groups they
+/// are in, or by their environments.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConnectionsBy {
+    #[default]
+    Groups,
+    Environment,
+}
+
+impl ConnectionsBy {
+    /// As the file says it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Groups => "groups",
+            Self::Environment => "environment",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Groups, Self::Environment]
+            .into_iter()
+            .find(|choice| choice.name() == name)
+    }
+
+    /// The other one: what the switch's key turns to.
+    pub fn other(self) -> Self {
+        match self {
+            Self::Groups => Self::Environment,
+            Self::Environment => Self::Groups,
+        }
+    }
+}
+
 /// How much of its environment's colour the connection bar takes: the
 /// tint and the stripe or label, or the stripe or label alone. Production
 /// is tinted either way.
@@ -908,6 +942,8 @@ pub struct Settings {
     pub table_list: TableList,
     /// How the connection bar shows a connection's environment.
     pub env_bar: EnvBar,
+    /// How the Connections list heads its connections.
+    pub connections_by: ConnectionsBy,
     /// How often a check for a newer release runs on its own.
     #[serde(skip)]
     pub update_check: UpdateCheck,
@@ -977,13 +1013,14 @@ pub enum Key {
     EnvBar,
     UpdatesCheck,
     UpdatesSkip,
+    ConnectionsGroupBy,
 }
 
 impl Key {
     /// In the order the file has them: a table's keys together.
     /// An old key comes before the one that took its place: the new one
     /// is read over it.
-    pub const ALL: [Key; 46] = [
+    pub const ALL: [Key; 47] = [
         Self::Language,
         Self::OnLaunch,
         Self::RestoreTabs,
@@ -1030,6 +1067,7 @@ impl Key {
         Self::EnvBar,
         Self::UpdatesCheck,
         Self::UpdatesSkip,
+        Self::ConnectionsGroupBy,
     ];
 
     /// The key's table and its name there.
@@ -1081,6 +1119,7 @@ impl Key {
             Self::EnvBar => ("appearance.env", "bar"),
             Self::UpdatesCheck => ("updates", "check"),
             Self::UpdatesSkip => ("updates", "skip"),
+            Self::ConnectionsGroupBy => ("connections", "group_by"),
         }
     }
 
@@ -1121,6 +1160,7 @@ impl Key {
             Self::EnvBar => Some("tint | label"),
             Self::UpdatesCheck => Some("daily | weekly | never"),
             Self::UpdatesSkip => Some("a version to stop offering"),
+            Self::ConnectionsGroupBy => Some("groups | environment"),
             Self::UiScale => Some("0.9 | 1.0 | 1.1 | 1.25 | 1.5 | 1.75 | 2.0 | 2.5"),
             // The terminal look's one size, where it is the look drawn with
             // none chosen; the others' data has 11 to 16. A file that
@@ -2788,6 +2828,7 @@ impl Settings {
             Key::EnvBar => toml_string(self.env_bar.name()),
             Key::UpdatesCheck => toml_string(self.update_check.name()),
             Key::UpdatesSkip => toml_string(self.update_skip.as_deref()?),
+            Key::ConnectionsGroupBy => toml_string(self.connections_by.name()),
         })
     }
 
@@ -3205,6 +3246,9 @@ impl Settings {
                 .map(|version| {
                     self.update_skip = (!version.is_empty()).then(|| version.to_owned());
                 }),
+            Key::ConnectionsGroupBy => text
+                .and_then(ConnectionsBy::from_name)
+                .map(|by| self.connections_by = by),
         }
         .is_some()
     }
@@ -3379,6 +3423,7 @@ impl Settings {
             Key::EnvBar => self.env_bar = other.env_bar,
             Key::UpdatesCheck => self.update_check = other.update_check,
             Key::UpdatesSkip => self.update_skip = other.update_skip.clone(),
+            Key::ConnectionsGroupBy => self.connections_by = other.connections_by,
         }
     }
 
@@ -3465,6 +3510,7 @@ impl Default for Settings {
             column_types: true,
             table_list: TableList::Tree,
             env_bar: EnvBar::Tint,
+            connections_by: ConnectionsBy::Groups,
             update_check: UpdateCheck::Daily,
             update_skip: None,
             keys: crate::keymap::Overrides::default(),
@@ -3932,6 +3978,7 @@ mod tests {
             column_types: false,
             table_list: TableList::Flat,
             env_bar: EnvBar::Label,
+            connections_by: ConnectionsBy::Environment,
             update_check: UpdateCheck::Weekly,
             update_skip: Some("0.4.0".into()),
             keys: crate::keymap::Overrides::default(),
@@ -4024,6 +4071,9 @@ bar = \"label\"  # tint | label
 [updates]
 check = \"weekly\"  # daily | weekly | never
 skip = \"0.4.0\"  # a version to stop offering
+
+[connections]
+group_by = \"environment\"  # groups | environment
 "
             )
         );
@@ -4080,6 +4130,28 @@ skip = \"0.4.0\"  # a version to stop offering
     }
 
     #[test]
+    fn the_connections_view_is_written_only_by_environment_and_read_back() {
+        let by_environment = written("", |settings| {
+            settings.connections_by = ConnectionsBy::Environment;
+        });
+        assert!(
+            by_environment
+                .contains("[connections]\ngroup_by = \"environment\"  # groups | environment\n"),
+            "{by_environment}"
+        );
+        let read = Settings::from_toml(&by_environment).settings;
+        assert_eq!(read.connections_by, ConnectionsBy::Environment);
+        // Back to groups, the default: the key goes.
+        let back = written(&by_environment, |settings| {
+            settings.connections_by = ConnectionsBy::Groups;
+        });
+        assert!(!back.contains("group_by"), "{back}");
+        // A value this version does not know keeps the default.
+        let odd = Settings::from_toml("[connections]\ngroup_by = \"product\"\n");
+        assert_eq!(odd.settings.connections_by, ConnectionsBy::Groups);
+    }
+
+    #[test]
     fn each_key_is_found_on_its_line() {
         let loaded = Settings::from_toml(&all_set().to_toml());
         assert_eq!(
@@ -4128,6 +4200,7 @@ skip = \"0.4.0\"  # a version to stop offering
                 (Key::EnvBar, 67),
                 (Key::UpdatesCheck, 70),
                 (Key::UpdatesSkip, 71),
+                (Key::ConnectionsGroupBy, 74),
             ]
         );
     }

@@ -1,7 +1,7 @@
-//! A button's tooltip names its command's key beside the command's name,
-//! as the keymap writes it for the look, and the key that holds in the
-//! pane the button is in. A command with no key there keeps its name
-//! alone (#377).
+//! A button's tooltip names its command's key after the command's name,
+//! as the keymap writes it for the look (dimmed, as the design has it),
+//! and the key that holds in the pane the button is in. A command with no
+//! key there keeps its name alone (#377).
 
 use egui::accesskit::Role;
 use tabletist_db::{ObjectKind, ObjectRef};
@@ -54,8 +54,8 @@ fn paged(look: Look) -> (Harness, ConnTabId, TabId) {
 fn the_trees_reload_names_the_key_that_reloads_the_tree() {
     // The terminal look draws no reload button: `R` is in its status line.
     for (look, tip) in [
-        (Look::macos(), "Reload · ⌘R"),
-        (Look::standard(), "Reload · Ctrl+R"),
+        (Look::macos(), "Reload ⌘R"),
+        (Look::standard(), "Reload Ctrl+R"),
     ] {
         let (mut harness, _, _) = covers_in(look);
         reads(&mut harness, "Reload objects", tip);
@@ -79,7 +79,7 @@ fn a_key_of_your_own_is_the_one_the_tooltip_names() {
     let (keymap, refused) = Keymap::with(Layout::Mac, &overrides);
     assert!(refused.is_empty(), "{refused:?}");
     harness.app.keymap = std::sync::Arc::new(keymap);
-    reads(&mut harness, "Reload objects", "Reload · F5");
+    reads(&mut harness, "Reload objects", "Reload F5");
 }
 
 /// The macOS and Windows looks' row panel. The terminal look's header
@@ -87,8 +87,8 @@ fn a_key_of_your_own_is_the_one_the_tooltip_names() {
 #[test]
 fn the_row_panels_close_names_the_rows_key_and_its_arrows_have_none() {
     for (look, close) in [
-        (Look::macos(), "Close the row panel · ⇧⌘R"),
-        (Look::standard(), "Close the row panel · Ctrl+Shift+R"),
+        (Look::macos(), "Close the row panel ⇧⌘R"),
+        (Look::standard(), "Close the row panel Ctrl+Shift+R"),
     ] {
         let (mut harness, tab, id) = covers_in(look);
         select(&mut harness, tab, id, (0, 0));
@@ -99,7 +99,7 @@ fn the_row_panels_close_names_the_rows_key_and_its_arrows_have_none() {
         // are no key of the buttons': their names stand alone.
         let said = under_pointer(&mut harness, "Next row");
         assert!(
-            !said.iter().any(|label| label.starts_with("Next row ·")),
+            !said.iter().any(|label| label.starts_with("Next row ")),
             "{}: {said:?}",
             look.name
         );
@@ -112,18 +112,18 @@ fn the_panel_toggles_name_their_keys() {
     reads(
         &mut harness,
         "Show or hide the sidebar",
-        "Show or hide the sidebar · ctrl+b",
+        "Show or hide the sidebar ctrl+b",
     );
     reads(
         &mut harness,
         "Show or hide the row panel",
-        "Show or hide the row panel · ctrl+shift+r",
+        "Show or hide the row panel ctrl+shift+r",
     );
     let (mut harness, _, _) = covers_in(Look::macos());
     reads(
         &mut harness,
         "Show or hide the row panel",
-        "Show or hide the row panel · ⇧⌘R",
+        "Show or hide the row panel ⇧⌘R",
     );
 }
 
@@ -137,7 +137,7 @@ fn only_the_tab_in_front_names_the_key_that_closes_it() {
         pin: true,
     });
     harness.settle();
-    reads(&mut harness, "Close authors", "Close authors · ⌘W");
+    reads(&mut harness, "Close authors", "Close authors ⌘W");
     // The pointer over the tab behind shows its ×, which ⌘W does not
     // close.
     let behind = harness.painted_rect("book_covers").unwrap().center();
@@ -147,17 +147,17 @@ fn only_the_tab_in_front_names_the_key_that_closes_it() {
         said.iter().any(|label| label == "Close book_covers"),
         "{said:?}"
     );
-    assert!(!said.iter().any(|label| label == "Close book_covers · ⌘W"));
+    assert!(!said.iter().any(|label| label == "Close book_covers ⌘W"));
 }
 
 #[test]
 fn the_page_arrows_name_their_keys() {
     for (look, next, previous) in [
-        (Look::macos(), "Next page · ⌥⌘→", "Previous page · ⌥⌘←"),
+        (Look::macos(), "Next page ⌥⌘→", "Previous page ⌥⌘←"),
         (
             Look::standard(),
-            "Next page · Ctrl+Alt+Right",
-            "Previous page · Ctrl+Alt+Left",
+            "Next page Ctrl+Alt+Right",
+            "Previous page Ctrl+Alt+Left",
         ),
     ] {
         let (mut harness, tab, object_tab) = paged(look);
@@ -174,20 +174,52 @@ fn the_page_arrows_name_their_keys() {
 fn cancel_query_names_the_key_that_cancels() {
     let (mut harness, tab, object_tab) = paged(Look::macos());
     harness.app.apply(Action::CountRows { tab, object_tab });
-    reads(&mut harness, "Cancel query", "Cancel query · ⌘.");
+    reads(&mut harness, "Cancel query", "Cancel query ⌘.");
 }
 
 #[test]
 fn the_connection_dialogs_close_names_its_key() {
     // The terminal look's dialog has no ×: its line says esc.
     for (look, tip) in [
-        (Look::macos(), "Close · esc"),
-        (Look::standard(), "Close · Esc"),
+        (Look::macos(), "Close esc"),
+        (Look::standard(), "Close Esc"),
     ] {
         let mut harness = Harness::new();
         harness.set_look(look);
         harness.app.apply(Action::NewConnection);
         let name = look.label("Close");
         reads(&mut harness, &name, tip);
+    }
+}
+
+#[test]
+fn the_view_switch_names_the_key_of_each_view() {
+    for (look, tip) in [
+        (Look::macos(), "Structure ⌃⌘2"),
+        (Look::standard(), "Structure Alt+2"),
+    ] {
+        let (mut harness, _, _) = covers_in(look);
+        let tree = harness.settle();
+        let at = bounds(&tree, "Structure", Role::Tab).expect("the Structure view's tab");
+        let said = hover(&mut harness, at.center());
+        assert!(said.iter().any(|label| label == tip), "{said:?}");
+    }
+}
+
+#[test]
+fn the_agents_button_names_its_key() {
+    let (mut harness, _, _) = covers_in(Look::macos());
+    reads(&mut harness, "Agents, Server off", "Agents ⌥⌘A");
+}
+
+#[test]
+fn the_connections_button_names_its_key() {
+    // The terminal look lowers the name, and the keymap writes its key.
+    for (look, tip) in [
+        (Look::macos(), "Connections ⌘O"),
+        (Look::omarchy(), "connections ctrl+shift+c"),
+    ] {
+        let (mut harness, _, _) = covers_in(look);
+        reads(&mut harness, "Connections", tip);
     }
 }

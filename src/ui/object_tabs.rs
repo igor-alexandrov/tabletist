@@ -134,7 +134,7 @@ pub fn show(
                     if widgets::icon_button_tipped(
                         &mut child,
                         Icon::PanelLeft,
-                        (&label, &crate::ui::keys::tip(&label, &key)),
+                        (&label, widgets::Tip::keyed(&label, &key)),
                         &look,
                         &palette,
                     )
@@ -207,11 +207,11 @@ pub fn show(
                                         ui.new_child(egui::UiBuilder::new().max_rect(close_rect));
                                     let close = format!("{} {name}", gettext(locale, "Close"));
                                     let tip = match is_active {
-                                        true => crate::ui::keys::tip(&close, &close_key),
-                                        false => close.clone(),
+                                        true => widgets::Tip::keyed(&close, &close_key),
+                                        false => widgets::Tip::plain(&close),
                                     };
                                     let drawn = over || !*unsaved;
-                                    let named = (close.as_str(), tip.as_str());
+                                    let named = (close.as_str(), tip);
                                     if small_close(&mut close_ui, named, drawn, &look, &palette)
                                         .clicked()
                                     {
@@ -245,11 +245,10 @@ pub fn show(
             );
             let label = gettext(locale, "Show or hide the row panel");
             let key = key_in(Command::ToggleInspector, Scope::Grid);
-            let tip = crate::ui::keys::tip(&label, &key);
             let response = widgets::icon_button_tipped(
                 &mut child,
                 Icon::PanelRight,
-                (&label, &tip),
+                (&label, widgets::Tip::keyed(&label, &key)),
                 &look,
                 &palette,
             );
@@ -490,7 +489,7 @@ fn terminal_tab(
 /// place.
 fn small_close(
     ui: &mut egui::Ui,
-    (label, tip): (&str, &str),
+    (label, tip): (&str, widgets::Tip<'_>),
     drawn: bool,
     look: &Look,
     palette: &Palette,
@@ -509,7 +508,7 @@ fn small_close(
             .image(palette.dim, 13.0)
             .paint_at(ui, Rect::from_center_size(rect.center(), vec2(13.0, 13.0)));
     }
-    response.on_hover_text(tip)
+    tip.on(response, look)
 }
 
 #[cfg(test)]

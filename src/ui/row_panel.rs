@@ -932,12 +932,12 @@ fn draw(
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
                     let name = label.say(locale);
                     let key = crate::ui::keys::written_in(ui.ctx(), &look, command, scope);
-                    let tip = crate::ui::keys::tip(&name, &key);
+                    let tip = widgets::Tip::keyed(&name, &key);
                     child.add_enabled_ui(enabled, |ui| {
                         let button = widgets::icon_button_sized(
                             ui,
                             icon,
-                            (&name, &tip),
+                            (&name, tip),
                             vec2(30.0, 30.0),
                             14.0,
                             &look,

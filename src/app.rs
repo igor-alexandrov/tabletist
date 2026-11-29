@@ -1234,13 +1234,23 @@ impl App {
                     .picker_mut(tab)
                     .map(|picker| picker.search.clone())
                     .unwrap_or_default();
-                let shown = crate::ui::picker::visible(&self.connections, &search).contains(&conn);
+                let shown = crate::ui::picker::visible(
+                    &self.connections,
+                    &search,
+                    self.settings.connections_by,
+                )
+                .contains(&conn);
                 let search = if shown { search } else { String::new() };
+                // Its heading in either view: the group the list shows it
+                // under (as the whole list heads it), and its environment.
                 let found = self.connections.search(&search);
-                let group = crate::ui::picker::groups(&found)
+                let all: Vec<&crate::connections::SavedConnection> =
+                    self.connections.connections.iter().collect();
+                let group = crate::connections::groups::found(&all, &found)
                     .into_iter()
                     .find(|group| group.connections.iter().any(|saved| saved.id == conn))
                     .map(|group| group.title);
+                let environment = self.connections.get(&conn).map(|saved| saved.environment);
                 if let Some(picker) = self.picker_mut(tab) {
                     picker.search = search;
                     picker.folded.retain(|title| {
@@ -1248,6 +1258,9 @@ impl App {
                             .as_ref()
                             .is_some_and(|name| crate::connections::groups::same(title, name))
                     });
+                    picker
+                        .folded_environments
+                        .retain(|each| Some(*each) != environment);
                     picker.selected = Some(conn.clone());
                     picker.deleting = Some(conn);
                     picker.form = form;
@@ -1274,7 +1287,11 @@ impl App {
                 let Some(search) = search else {
                     return;
                 };
-                let order = crate::ui::picker::visible(&self.connections, &search);
+                let order = crate::ui::picker::visible(
+                    &self.connections,
+                    &search,
+                    self.settings.connections_by,
+                );
                 if let Some(picker) = self.picker_mut(tab)
                     && !order.is_empty()
                 {
@@ -1297,6 +1314,20 @@ impl App {
                     };
                     picker.selected = Some(order[next].clone());
                 }
+            }
+            Action::FoldEnvironment { tab, environment } => {
+                if let Some(picker) = self.picker_mut(tab) {
+                    let folded = &mut picker.folded_environments;
+                    match folded.iter().position(|each| *each == environment) {
+                        Some(index) => {
+                            folded.remove(index);
+                        }
+                        None => folded.push(environment),
+                    }
+                }
+            }
+            Action::SetConnectionsBy(by) => {
+                self.change_settings(|settings| settings.connections_by = by);
             }
             Action::FoldConnectionGroup { tab, group } => {
                 if let Some(picker) = self.picker_mut(tab) {

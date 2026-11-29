@@ -15,15 +15,21 @@ clear.
 The menu bar on macOS and Windows shows the keys of this page, and your
 own from **Settings › Keyboard**.
 
-A button with a key says it in its tooltip, beside its name: the key
-that does the same in the pane the button is in. The tree's reload
-button says **Reload · ⌘R** on macOS and **Reload · Ctrl+R** on Windows:
+A button with a key says it in its tooltip, dimmed after its name: the
+key that does the same in the pane the button is in. The tree's reload
+button says **Reload ⌘R** on macOS and **Reload Ctrl+R** on Windows:
 that key reloads the tree while the tree has the keyboard, and the rows
 while a table has it. A tab's close button names Mod+W on the tab in
 front only, the one that key closes.
 
 In this page, **Mod** is Cmd on macOS and Ctrl on Windows and Linux. Keys
 written with Ctrl are Ctrl on every system.
+
+The left end of the status bar names the part of the window that takes a
+shortcut now: Tables, Data, Structure, DDL, SQL editor, Results, Row panel,
+Agents or Start. It says the same after a click, F6 or a key, and shows
+nothing while a dialog is open. The Omarchy look names that part's keys on
+its status line instead.
 
 The same keys are written out for one system in
 [Tabletist on macOS]({% link _guide/macos.md %}#the-keyboard) and

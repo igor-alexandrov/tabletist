@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-29 07:17-0500\n"
+"POT-Creation-Date: 2026-11-29 09:43-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -734,8 +734,8 @@ msgstr "Adicionar linha após a última"
 #: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
 #: src/app/commands.rs src/menu.rs src/ui/agent_access.rs
 #: src/ui/connect_dialog/agents.rs src/ui/history.rs src/ui/object_tabs.rs
-#: src/ui/picker.rs src/ui/quick_open.rs src/ui/settings/agents.rs
-#: src/ui/sidebar.rs
+#: src/ui/pane_hints.rs src/ui/picker.rs src/ui/quick_open.rs
+#: src/ui/settings/agents.rs src/ui/sidebar.rs
 msgid "Agents"
 msgstr "Agentes"
 
@@ -1259,6 +1259,10 @@ msgstr "Ir para a linha"
 #: crates/tabletist-core/src/keymap.rs src/ui/help.rs
 msgid "Grid and editing"
 msgstr "Grade e edição"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Group the connections by group or by environment"
+msgstr "Agrupar as conexões por grupo ou por ambiente"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Help, all keys"
@@ -1816,7 +1820,8 @@ msgstr ""
 msgid "Reset the option"
 msgstr "Redefinir a opção"
 
-#: crates/tabletist-core/src/keymap.rs src/ui/sql_results.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/pane_hints.rs
+#: src/ui/sql_results.rs
 msgid "Results"
 msgstr "Resultados"
 
@@ -1853,7 +1858,7 @@ msgid "Run without timeout"
 msgstr "Executar sem tempo limite"
 
 #: crates/tabletist-core/src/keymap.rs src/ui/help.rs src/ui/history.rs
-#: src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
+#: src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
 msgid "SQL editor"
 msgstr "Editor SQL"
 
@@ -2244,7 +2249,8 @@ msgstr "Agente"
 msgid "Appearance"
 msgstr "Aparência"
 
-#: crates/tabletist-core/src/model.rs src/ui/settings/terminal.rs
+#: crates/tabletist-core/src/model.rs src/ui/pane_hints.rs
+#: src/ui/settings/terminal.rs
 msgid "Data"
 msgstr "Dados"
 
@@ -3161,8 +3167,8 @@ msgid_plural "Stopped {n} agents. Access is now Off for {name}."
 msgstr[0] "{n} agente parado. O acesso agora está Desativado para {name}."
 msgstr[1] "{n} agentes parados. O acesso agora está Desativado para {name}."
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/quick_open.rs
-#: src/ui/start.rs
+#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/pane_hints.rs
+#: src/ui/quick_open.rs src/ui/start.rs
 msgid "Tables"
 msgstr "Tabelas"
 
@@ -4606,7 +4612,7 @@ msgid "Delete"
 msgstr "Excluir"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/settings/terminal.rs
+#: src/ui/picker.rs src/ui/settings/terminal.rs
 msgid "Environment"
 msgstr "Ambiente"
 
@@ -4897,7 +4903,7 @@ msgstr "Contar as linhas com exatidão"
 msgid "Counting…"
 msgstr "Contando…"
 
-#: src/ui/data_view.rs src/ui/sidebar.rs
+#: src/ui/data_view.rs src/ui/pane_hints.rs src/ui/sidebar.rs
 msgid "DDL"
 msgstr "DDL"
 
@@ -4992,7 +4998,7 @@ msgstr "Executando a consulta…"
 msgid "Sort"
 msgstr "Ordenação"
 
-#: src/ui/data_view.rs src/ui/sidebar.rs
+#: src/ui/data_view.rs src/ui/pane_hints.rs src/ui/sidebar.rs
 msgid "Structure"
 msgstr "Estrutura"
 
@@ -7093,6 +7099,14 @@ msgstr "Aba {name}"
 msgid "{name} tab, unsaved"
 msgstr "Aba {name}, não salva"
 
+#: src/ui/pane_hints.rs
+msgid "Row panel"
+msgstr "Painel da linha"
+
+#: src/ui/pane_hints.rs src/ui/start.rs
+msgid "Start"
+msgstr "Início"
+
 #: src/ui/pane_hints.rs src/ui/workspace.rs
 msgid "copy as"
 msgstr "copiar como"
@@ -7574,9 +7588,17 @@ msgid "Find connection…"
 msgstr "Localizar conexão…"
 
 #: src/ui/picker.rs
+msgid "Group connections by"
+msgstr "Agrupar conexões por"
+
+#: src/ui/picker.rs
 #, rust-format
 msgid "Group {group}"
 msgstr "Grupo {group}"
+
+#: src/ui/picker.rs
+msgid "Groups"
+msgstr "Grupos"
 
 #: src/ui/picker.rs
 #, rust-format
@@ -7600,6 +7622,10 @@ msgstr "Nenhuma conexão corresponde"
 #: src/ui/picker.rs
 msgid "No connections yet"
 msgstr "Nenhuma conexão ainda"
+
+#: src/ui/picker.rs
+msgid "No environment"
+msgstr "Sem ambiente"
 
 #: src/ui/picker.rs
 msgid "No joins"
@@ -7678,6 +7704,11 @@ msgid "duplicate"
 msgstr "duplicar"
 
 #: src/ui/picker.rs
+msgctxt "view"
+msgid "env"
+msgstr "amb."
+
+#: src/ui/picker.rs
 msgid "filter connections"
 msgstr "filtrar conexões"
 
@@ -7685,6 +7716,14 @@ msgstr "filtrar conexões"
 msgctxt "key hint"
 msgid "group"
 msgstr "grupo"
+
+#: src/ui/picker.rs
+msgid "groups"
+msgstr "grupos"
+
+#: src/ui/picker.rs
+msgid "groups/env"
+msgstr "grupos/amb."
 
 #: src/ui/picker.rs
 msgid "key's passphrase"
@@ -10647,10 +10686,6 @@ msgstr "Recentes nesta conexão"
 #: src/ui/start.rs
 msgid "Restart"
 msgstr "Reiniciar"
-
-#: src/ui/start.rs
-msgid "Start"
-msgstr "Início"
 
 #: src/ui/start.rs
 msgid "Start typing to search"
