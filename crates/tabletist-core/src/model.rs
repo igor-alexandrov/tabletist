@@ -39,6 +39,10 @@ pub struct PickerState {
     pub selected: Option<ConnectionId>,
     /// Groups the user folded, by title.
     pub folded: Vec<String>,
+    /// The environments folded while the list is by environment: apart
+    /// from the groups', so a group named Production and the Production
+    /// environment fold apart.
+    pub folded_environments: Vec<crate::env::Environment>,
     /// Focus the search on the next frame.
     pub focus_search: bool,
     /// Delete was asked for this connection: the footer asks whether to,
@@ -102,6 +106,15 @@ pub enum Action {
         tab: ConnTabId,
         group: String,
     },
+    /// Fold or unfold an environment's heading, while the list is by
+    /// environment.
+    FoldEnvironment {
+        tab: ConnTabId,
+        environment: crate::env::Environment,
+    },
+    /// Head the Connections list by groups or by environments, and keep
+    /// the choice in the settings.
+    SetConnectionsBy(crate::settings::ConnectionsBy),
     /// Put a connection in a group, from its row's menus or the terminal
     /// look's list: the rule's own group chosen clears the saved one.
     SetConnectionGroup {

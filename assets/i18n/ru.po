@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-28 22:34-0500\n"
+"POT-Creation-Date: 2026-11-29 07:24-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1257,6 +1257,10 @@ msgstr "Перейти к строке"
 #: crates/tabletist-core/src/keymap.rs src/ui/help.rs
 msgid "Grid and editing"
 msgstr "Таблица и правка"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Group the connections by group or by environment"
+msgstr "Группировать подключения по группам или по средам"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Help, all keys"
@@ -4626,7 +4630,7 @@ msgid "Delete"
 msgstr "Удалить"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/settings/terminal.rs
+#: src/ui/picker.rs src/ui/settings/terminal.rs
 msgid "Environment"
 msgstr "Среда"
 
@@ -7652,9 +7656,17 @@ msgid "Find connection…"
 msgstr "Найти подключение…"
 
 #: src/ui/picker.rs
+msgid "Group connections by"
+msgstr "Группировать подключения по"
+
+#: src/ui/picker.rs
 #, rust-format
 msgid "Group {group}"
 msgstr "Группа {group}"
+
+#: src/ui/picker.rs
+msgid "Groups"
+msgstr "Группы"
 
 #: src/ui/picker.rs
 #, rust-format
@@ -7678,6 +7690,10 @@ msgstr "Нет подходящих подключений"
 #: src/ui/picker.rs
 msgid "No connections yet"
 msgstr "Подключений пока нет"
+
+#: src/ui/picker.rs
+msgid "No environment"
+msgstr "Без среды"
 
 #: src/ui/picker.rs
 msgid "No joins"
@@ -7756,6 +7772,11 @@ msgid "duplicate"
 msgstr "дублировать"
 
 #: src/ui/picker.rs
+msgctxt "view"
+msgid "env"
+msgstr "среда"
+
+#: src/ui/picker.rs
 msgid "filter connections"
 msgstr "фильтр подключений"
 
@@ -7763,6 +7784,14 @@ msgstr "фильтр подключений"
 msgctxt "key hint"
 msgid "group"
 msgstr "группа"
+
+#: src/ui/picker.rs
+msgid "groups"
+msgstr "группы"
+
+#: src/ui/picker.rs
+msgid "groups/env"
+msgstr "группы/среда"
 
 #: src/ui/picker.rs
 msgid "key's passphrase"

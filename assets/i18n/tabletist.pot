@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-28 22:34-0500\n"
+"POT-Creation-Date: 2026-11-29 07:24-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -829,6 +829,10 @@ msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Rename the connection's group"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Group the connections by group or by environment"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
@@ -4511,7 +4515,7 @@ msgid "Group"
 msgstr ""
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/settings/terminal.rs
+#: src/ui/picker.rs src/ui/settings/terminal.rs
 msgid "Environment"
 msgstr ""
 
@@ -7318,6 +7322,10 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: src/ui/picker.rs
+msgid "No environment"
+msgstr ""
+
+#: src/ui/picker.rs
 msgid "secrets: keychain"
 msgstr ""
 
@@ -7353,6 +7361,10 @@ msgstr ""
 
 #: src/ui/picker.rs
 msgid "rename group"
+msgstr ""
+
+#: src/ui/picker.rs
+msgid "groups/env"
 msgstr ""
 
 #: src/ui/picker.rs src/ui/row_panel.rs
@@ -7396,6 +7408,23 @@ msgstr ""
 
 #: src/ui/picker.rs
 msgid "No connections match"
+msgstr ""
+
+#: src/ui/picker.rs
+msgctxt "view"
+msgid "env"
+msgstr ""
+
+#: src/ui/picker.rs
+msgid "groups"
+msgstr ""
+
+#: src/ui/picker.rs
+msgid "Groups"
+msgstr ""
+
+#: src/ui/picker.rs
+msgid "Group connections by"
 msgstr ""
 
 #: src/ui/picker.rs

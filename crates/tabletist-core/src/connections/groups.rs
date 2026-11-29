@@ -6,6 +6,7 @@
 use tabletist_db::Driver;
 
 use super::SavedConnection;
+use crate::env::Environment;
 
 /// The rule's group of connections that stay on this machine.
 pub const LOCAL: &str = "Local";
@@ -96,6 +97,28 @@ pub fn found<'a>(all: &[&'a SavedConnection], found: &[&'a SavedConnection]) -> 
     }
     shown.retain(|group| !group.connections.is_empty());
     shown
+}
+
+/// The connections of `found` (a search's, of `all`) under their
+/// environments, riskiest first ([`Environment::BY_RISK`]), each in the
+/// file's order. An environment none of them has is left out.
+pub fn by_environment<'a>(
+    all: &[&'a SavedConnection],
+    found: &[&'a SavedConnection],
+) -> Vec<(Environment, Vec<&'a SavedConnection>)> {
+    Environment::BY_RISK
+        .into_iter()
+        .map(|environment| {
+            let under = all
+                .iter()
+                .copied()
+                .filter(|connection| connection.environment == environment)
+                .filter(|connection| found.iter().any(|each| each.id == connection.id))
+                .collect();
+            (environment, under)
+        })
+        .filter(|(_, under): &(Environment, Vec<&SavedConnection>)| !under.is_empty())
+        .collect()
 }
 
 /// The groups a connection can be put in: those `connections` are in,
@@ -547,6 +570,47 @@ mod tests {
                 heading("Bookshop", &["Bookshop"]),
                 heading("Clients", &["Bolt"])
             ]
+        );
+    }
+
+    #[test]
+    fn by_environment_the_riskiest_come_first_and_empty_ones_are_left_out() {
+        let with = |name: &str, environment: Environment| SavedConnection {
+            environment,
+            ..saved(name, None, server("localhost"))
+        };
+        let connections = [
+            with("Rails test", Environment::None),
+            with("Bookshop dev", Environment::Dev),
+            with("Bookshop prod", Environment::Production),
+            with("Playground", Environment::None),
+            with("Reports prod", Environment::Production),
+        ];
+        let all: Vec<&SavedConnection> = connections.iter().collect();
+        let names = |found: &[&SavedConnection]| -> Vec<(Environment, Vec<String>)> {
+            by_environment(&all, found)
+                .into_iter()
+                .map(|(environment, under)| {
+                    (environment, under.iter().map(|c| c.name.clone()).collect())
+                })
+                .collect()
+        };
+        let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        assert_eq!(
+            names(&all),
+            vec![
+                (
+                    Environment::Production,
+                    owned(&["Bookshop prod", "Reports prod"])
+                ),
+                (Environment::Dev, owned(&["Bookshop dev"])),
+                (Environment::None, owned(&["Rails test", "Playground"])),
+            ]
+        );
+        // A search's rows only.
+        assert_eq!(
+            names(&[&connections[3]]),
+            vec![(Environment::None, owned(&["Playground"]))]
         );
     }
 

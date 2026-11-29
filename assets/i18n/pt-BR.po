@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-28 22:34-0500\n"
+"POT-Creation-Date: 2026-11-29 07:24-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1259,6 +1259,10 @@ msgstr "Ir para a linha"
 #: crates/tabletist-core/src/keymap.rs src/ui/help.rs
 msgid "Grid and editing"
 msgstr "Grade e edição"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Group the connections by group or by environment"
+msgstr "Agrupar as conexões por grupo ou por ambiente"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Help, all keys"
@@ -4608,7 +4612,7 @@ msgid "Delete"
 msgstr "Excluir"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/settings/terminal.rs
+#: src/ui/picker.rs src/ui/settings/terminal.rs
 msgid "Environment"
 msgstr "Ambiente"
 
@@ -7566,9 +7570,17 @@ msgid "Find connection…"
 msgstr "Localizar conexão…"
 
 #: src/ui/picker.rs
+msgid "Group connections by"
+msgstr "Agrupar conexões por"
+
+#: src/ui/picker.rs
 #, rust-format
 msgid "Group {group}"
 msgstr "Grupo {group}"
+
+#: src/ui/picker.rs
+msgid "Groups"
+msgstr "Grupos"
 
 #: src/ui/picker.rs
 #, rust-format
@@ -7592,6 +7604,10 @@ msgstr "Nenhuma conexão corresponde"
 #: src/ui/picker.rs
 msgid "No connections yet"
 msgstr "Nenhuma conexão ainda"
+
+#: src/ui/picker.rs
+msgid "No environment"
+msgstr "Sem ambiente"
 
 #: src/ui/picker.rs
 msgid "No joins"
@@ -7670,6 +7686,11 @@ msgid "duplicate"
 msgstr "duplicar"
 
 #: src/ui/picker.rs
+msgctxt "view"
+msgid "env"
+msgstr "amb."
+
+#: src/ui/picker.rs
 msgid "filter connections"
 msgstr "filtrar conexões"
 
@@ -7677,6 +7698,14 @@ msgstr "filtrar conexões"
 msgctxt "key hint"
 msgid "group"
 msgstr "grupo"
+
+#: src/ui/picker.rs
+msgid "groups"
+msgstr "grupos"
+
+#: src/ui/picker.rs
+msgid "groups/env"
+msgstr "grupos/amb."
 
 #: src/ui/picker.rs
 msgid "key's passphrase"

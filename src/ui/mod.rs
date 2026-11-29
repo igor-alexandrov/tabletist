@@ -95,6 +95,8 @@ pub mod group_list;
 mod group_move_tests;
 #[cfg(test)]
 mod group_tests;
+#[cfg(test)]
+mod group_view_tests;
 pub mod help;
 #[cfg(test)]
 mod help_tests;
@@ -9839,8 +9841,15 @@ value_tags   = true
         let mut harness = Harness::new();
         new_connection(&mut harness);
         harness.click("URL");
+        // The form's Environment, by its label: the Connections list
+        // behind the dialog has a switch of that name.
+        let environment = |harness: &mut Harness| {
+            let tree = harness.settle();
+            let label = egui::accesskit::Role::Label;
+            crate::testing::node(&tree, "Environment", label).is_some()
+        };
         assert!(
-            !harness.has("Environment"),
+            !environment(&mut harness),
             "the URL tab shows the URL alone"
         );
         if let Some(crate::model::Dialog::Connection(form)) = &mut harness.app.dialog {
@@ -9849,7 +9858,7 @@ value_tags   = true
         harness.click("Fill");
         assert!(!form(&harness).url_mode);
         assert_eq!(form(&harness).host, "db.example.com");
-        assert!(harness.has("Environment"));
+        assert!(environment(&mut harness));
     }
 
     #[test]
