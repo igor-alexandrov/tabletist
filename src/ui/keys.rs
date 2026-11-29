@@ -1879,8 +1879,9 @@ fn json_keys(app: &App, ctx: &egui::Context, field: Option<usize>, normal: bool)
     if egui::Popup::is_any_open(ctx) {
         return true;
     }
-    // Each chord its way: by line, then in and up. Letters are read with
-    // the letters.
+    // Each chord its ask, and whether a held key repeats it: the moves
+    // do, the copies, the menu and Esc do not. Letters are read with the
+    // letters.
     let ways = [
         (Command::MoveInJson, [("up", Ask::Up), ("down", Ask::Down)]),
         (
@@ -1888,20 +1889,18 @@ fn json_keys(app: &App, ctx: &egui::Context, field: Option<usize>, normal: bool)
             [("left", Ask::Left), ("right", Ask::Right)],
         ),
     ];
-    for (command, chords) in ways {
+    let mut chords: Vec<(&'static str, Ask, bool)> = Vec::new();
+    for (command, named) in ways {
         for keys in keymap.chords_now(layout, command, scope, normal) {
             let way = match keys {
                 "home" => Ask::First,
                 "end" => Ask::Last,
-                _ => match chords.iter().find(|(chord, _)| *chord == keys) {
+                _ => match named.iter().find(|(chord, _)| *chord == keys) {
                     Some((_, way)) => *way,
                     None => continue,
                 },
             };
-            let count = ctx.input_mut(|input| presses(input, layout, keys).count);
-            for _ in 0..count {
-                json_view::ask(ctx, stop, way);
-            }
+            chords.push((keys, way, true));
         }
     }
     let once = [
@@ -1911,9 +1910,30 @@ fn json_keys(app: &App, ctx: &egui::Context, field: Option<usize>, normal: bool)
         (Command::BackToGrid, Ask::Leave),
     ];
     for (command, ask) in once {
-        if on(command).fresh {
-            json_view::ask(ctx, stop, ask);
+        for keys in keymap.chords_now(layout, command, scope, normal) {
+            chords.push((keys, ask, false));
         }
+    }
+    // The asks in the order the keys came, however many came this frame.
+    let mut asks = Vec::new();
+    ctx.input_mut(|input| {
+        let held = input.modifiers;
+        input.events.retain(|event| {
+            let pressed = chords.iter().find_map(|&(keys, ask, repeats)| {
+                press_of(layout, held, event, keys).map(|fresh| (ask, repeats || fresh))
+            });
+            match pressed {
+                Some((ask, true)) => {
+                    asks.push(ask);
+                    false
+                }
+                Some((_, false)) => false,
+                None => true,
+            }
+        });
+    });
+    for ask in asks {
+        json_view::ask(ctx, stop, ask);
     }
     true
 }

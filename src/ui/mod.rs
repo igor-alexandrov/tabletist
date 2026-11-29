@@ -9014,6 +9014,68 @@ value_tags   = true
     }
 
     #[test]
+    fn a_json_trees_cursor_hidden_by_a_fold_rings_the_folded_line() {
+        for look in crate::theme::Look::ALL {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro","seats":[3,4]}"#);
+            // The cursor on `3,`, then the keys back on the field.
+            json_key(&mut harness, JsonKey::Right);
+            for _ in 0..2 {
+                json_key(&mut harness, JsonKey::Down);
+            }
+            json_key(&mut harness, JsonKey::Right);
+            assert!(line_ringed(&harness, "3,"), "{}", look.name);
+            json_key(&mut harness, JsonKey::Back);
+            // `seats` folds by its toggle, and the tree takes the keys
+            // again: the folded line its cursor is under is the cursor's.
+            harness.click("Collapse meta.seats");
+            assert!(!harness.has("3,"), "{}", look.name);
+            focus_field(&mut harness, tab, id, 2);
+            json_key(&mut harness, JsonKey::Right);
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            assert!(!line_ringed(&harness, "{"), "{}", look.name);
+            assert!(
+                line_ringed(&harness, r#""seats": [ 2 items ]"#),
+                "{}",
+                look.name
+            );
+        }
+    }
+
+    #[test]
+    fn a_json_trees_keys_in_one_frame_are_answered_in_their_order() {
+        for look in desktop_looks() {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro","seats":[3,4]}"#);
+            json_key(&mut harness, JsonKey::Right);
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            let none = Modifiers::NONE;
+            // Down then Up, in one frame: back on the root.
+            harness.frame(vec![
+                crate::testing::key(Key::ArrowDown, none),
+                crate::testing::key(Key::ArrowUp, none),
+            ]);
+            harness.frame(vec![
+                crate::testing::release(Key::ArrowDown, none),
+                crate::testing::release(Key::ArrowUp, none),
+            ]);
+            harness.settle();
+            assert!(line_ringed(&harness, "{"), "{}", look.name);
+            // Down, End and Up: the last line but one.
+            harness.frame(vec![
+                crate::testing::key(Key::ArrowDown, none),
+                crate::testing::key(Key::End, none),
+                crate::testing::key(Key::ArrowUp, none),
+            ]);
+            harness.frame(vec![
+                crate::testing::release(Key::ArrowDown, none),
+                crate::testing::release(Key::End, none),
+                crate::testing::release(Key::ArrowUp, none),
+            ]);
+            harness.settle();
+            assert!(line_ringed(&harness, "]"), "{}", look.name);
+        }
+    }
+
+    #[test]
     fn a_field_whose_value_is_no_json_tree_takes_no_way_into_one() {
         for look in crate::theme::Look::ALL {
             let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro"}"#);

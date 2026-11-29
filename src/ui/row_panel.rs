@@ -1913,18 +1913,18 @@ fn field(
             let role = TextRole::OCaption;
             let key = |command| crate::ui::keys::written(ui.ctx(), look, command);
             let (fold, into) = (key(Command::FoldDocuments), key(Command::EnterJson));
-            let word = |text: &'static str| look.label(&gettext(locale, text));
+            let word = |text: Msgid| look.label(&text.say(locale));
             let mut hints = Text::new(look);
             if part != Part::Read {
                 hints = hints
                     .add(role, &into, palette.text)
                     .space(role, " ")
-                    .add(role, &format!("{} ·", word("tree")), palette.dim)
+                    .add(role, &format!("{} ·", word(msgid("tree"))), palette.dim)
                     .space(role, " ");
             }
             let hints = hints.add(role, &fold, palette.text).space(role, " ").add(
                 role,
-                &word("fold"),
+                &word(msgid("fold")),
                 palette.dim,
             );
             let hints = widgets::paint_text_right(ui, line.right(), line.center().y, hints);

@@ -465,6 +465,15 @@ pub fn show(
                         }
                     }
                 }
+                // A fold the keys did not make (a click on a toggle, or
+                // Collapse all) can hide the cursor's line: the line of the
+                // folded node it is under takes the cursor.
+                if has_keys {
+                    let at = shown_at(&lines, &cursor);
+                    if lines[at].spot != cursor {
+                        cursor = lines[at].spot.clone();
+                    }
+                }
                 // What a fold left waits for its lines: the next frame.
                 let left: Vec<Ask> = asks.collect();
                 if has_keys && !left.is_empty() {
@@ -663,16 +672,10 @@ fn give_back(ctx: &egui::Context, stop: Id, field: Id) {
     ctx.memory_mut(|memory| memory.request_focus(field));
 }
 
-/// Answers one ask of the keys, over the `lines` last drawn.
-fn answer(
-    ctx: &egui::Context,
-    lines: &[Seen],
-    cursor: &mut Spot,
-    ask: Ask,
-    part: &Part<'_>,
-) -> Answer {
-    // The cursor's line, or the line of the folded node it is under.
-    let at = lines
+/// Where `cursor` is among the `lines` drawn: its own line, or the line of
+/// the folded node it is under.
+fn shown_at(lines: &[Seen], cursor: &Spot) -> usize {
+    lines
         .iter()
         .position(|line| line.spot == *cursor)
         .or_else(|| {
@@ -684,7 +687,18 @@ fn answer(
                 lines.iter().position(|line| line.spot == spot)
             })
         })
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+/// Answers one ask of the keys, over the `lines` last drawn.
+fn answer(
+    ctx: &egui::Context,
+    lines: &[Seen],
+    cursor: &mut Spot,
+    ask: Ask,
+    part: &Part<'_>,
+) -> Answer {
+    let at = shown_at(lines, cursor);
     let line = &lines[at];
     let last = lines.len() - 1;
     let go = |cursor: &mut Spot, to: usize| *cursor = lines[to].spot.clone();
@@ -797,6 +811,9 @@ fn tree_keys(ui: &mut Ui, stop: Id, rect: egui::Rect, view: &View<'_>, name: &st
         return;
     }
     let response = ui.interact(rect, stop, Sense::focusable_noninteractive());
+    // Its focus is the ring on the cursor's line, as the sidebar's tree
+    // draws it: none round the whole tree.
+    crate::ui::focus::hint(ui, &response, rect, crate::ui::focus::Ring::Own);
     // The tree's keys are read in `ui/keys.rs`: egui neither moves the
     // keyboard off it with the arrows nor drops it with Esc.
     let keys = egui::EventFilter {
