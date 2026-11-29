@@ -87,6 +87,18 @@ left it.
 A very large value is shown up to 256 KiB. Copying it gives the whole
 value.
 
+Right-click a line of a JSON document for one part of it. **Copy value**
+copies that part: a string without its quotes, a number as it is stored,
+an object or an array as the database wrote it. **Copy path** copies an
+expression that reads it, ready to paste into a query:
+`image_data->'metadata'->>'filename'` on PostgreSQL,
+`image_data->>'$.metadata.filename'` on MySQL and SQLite,
+`image_data->>'/metadata/filename'` on a Files connection (DuckDB), and
+`JSON_VALUE(image_data, '$.metadata.filename')` on MariaDB and BigQuery.
+An object or an array reads as JSON (`->`, `JSON_QUERY`), a value as
+text. On PostgreSQL a text column that holds JSON is cast to `jsonb` first.
+The whole document's first and last lines offer only **Copy value**.
+
 A foreign key has a link next to it that opens the row it points to.
 
 ## Structure
