@@ -154,7 +154,7 @@ pub fn show(
             if widgets::icon_button_sized(
                 &mut child,
                 Icon::X,
-                &label,
+                (&label, &label),
                 button.size(),
                 12.0,
                 look,

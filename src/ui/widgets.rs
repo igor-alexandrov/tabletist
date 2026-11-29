@@ -166,11 +166,13 @@ pub fn icon_button_tipped(
     response.on_hover_text(tip)
 }
 
-/// [`icon_button`] at `size`, its icon `icon_size` points.
+/// [`icon_button`] at `size`, its icon `icon_size` points. `label` is its
+/// accessible name and `tip` what a pointer over it reads, as in
+/// [`icon_button_tipped`].
 pub fn icon_button_sized(
     ui: &mut Ui,
     icon: Icon,
-    label: &str,
+    (label, tip): (&str, &str),
     size: egui::Vec2,
     icon_size: f32,
     look: &Look,
@@ -198,7 +200,7 @@ pub fn icon_button_sized(
             Rect::from_center_size(rect.center(), vec2(icon_size, icon_size)),
         );
     }
-    response.on_hover_text(label)
+    response.on_hover_text(tip)
 }
 
 /// Lays out only the rows that intersect the visible area of the enclosing

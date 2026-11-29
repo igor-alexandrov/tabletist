@@ -25,10 +25,11 @@ const MAY: [&str; 3] = [
 
 /// The files that are tests and nothing else, or scenes for screenshots: a
 /// test says what the user presses and sees, in its own words.
-const TESTS: [&str; 17] = [
+const TESTS: [&str; 18] = [
     "src/app/keyboard_tests.rs",
     "src/testing.rs",
     "src/shots.rs",
+    "src/ui/button_keys_tests.rs",
     "src/ui/complete_tests.rs",
     "src/ui/delete_many_tests.rs",
     "src/ui/delete_tests.rs",
