@@ -1338,7 +1338,15 @@ pub fn footer(
                     } else {
                         width(&state) + 16.0
                     };
-                    let timing_width = timing.as_ref().map_or(0.0, |query| 16.0 + width(query));
+                    // The right end's own piece: while a count runs, the
+                    // Cancel query button (24 pt) and its spinner, which stay;
+                    // otherwise the time. The gap before it is the one after
+                    // the last note, already counted in the notes.
+                    let end_width = if counting {
+                        24.0 + 16.0 + ui.spacing().interact_size.y
+                    } else {
+                        timing.as_ref().map_or(0.0, |query| width(query))
+                    };
                     // The notes the left side draws after the columns.
                     let notes = [
                         filtered.then(|| gettext(locale, "Filtered")),
@@ -1355,11 +1363,12 @@ pub fn footer(
                         .map(|note| width(note) + 16.0)
                         .sum::<f32>();
                     // Where the room runs out the right end gives way: what
-                    // is selected first, then the time.
+                    // is selected first, then the time. A running count's
+                    // button and spinner stay.
                     let room = ui.available_width() - notes_width;
-                    keep_timing = timing_width <= room;
-                    keep_state = keep_timing && state_width + timing_width <= room;
-                    let taken = [(keep_state, state_width), (keep_timing, timing_width)]
+                    keep_timing = counting || end_width <= room;
+                    keep_state = keep_timing && state_width + end_width <= room;
+                    let taken = [(keep_state, state_width), (keep_timing, end_width)]
                         .iter()
                         .filter(|(kept, _)| *kept)
                         .map(|(_, width)| width)

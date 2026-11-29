@@ -6,7 +6,7 @@ use egui::accesskit::Role;
 use egui::{Key, Modifiers, Rect};
 use tabletist_db::{Driver, ObjectKind, ObjectRef};
 
-use super::ddl_tests::{ddl_view, set_view};
+use super::ddl_tests::{book_covers as covers_ddl, covers, ddl_view, set_view};
 use super::insert_audit_tests::{covers_in, select};
 use super::pane_keys_tests::ran;
 use crate::model::{Action, ConnTabId, ObjectView, Pane};
@@ -245,6 +245,12 @@ fn a_narrow_footer_keeps_the_pill_and_drops_the_selection_first() {
 /// The pieces of text in the window's last `bar` points that overlap each
 /// other or run past the window's edge, the pill counted as one piece.
 fn overlaps(harness: &Harness, bar: f32) -> Vec<(String, String)> {
+    overlaps_with(harness, bar, Vec::new())
+}
+
+/// [`overlaps`], with `more` pieces that draw no text (a button, a
+/// spinner) counted too.
+fn overlaps_with(harness: &Harness, bar: f32, more: Vec<(String, Rect)>) -> Vec<(String, String)> {
     let top = harness.size.y - bar;
     let foot = harness.size.y - 40.0;
     let selection = harness.app.palette.selection;
@@ -261,6 +267,7 @@ fn overlaps(harness: &Harness, bar: f32) -> Vec<(String, String)> {
         .cloned()
         .collect();
     pieces.extend(pill.map(|pill| ("pill".to_string(), pill)));
+    pieces.extend(more);
     let mut found = Vec::new();
     for (at, (a, a_rect)) in pieces.iter().enumerate() {
         for (b, b_rect) in &pieces[at + 1..] {
@@ -271,6 +278,9 @@ fn overlaps(harness: &Harness, bar: f32) -> Vec<(String, String)> {
         }
         if a_rect.right() > harness.size.x + 0.5 {
             found.push((a.clone(), "the window's edge".to_string()));
+        }
+        if a_rect.left() < -0.5 {
+            found.push((a.clone(), "the window's left edge".to_string()));
         }
     }
     found
@@ -315,6 +325,89 @@ fn nothing_in_the_tables_footer_overlaps() {
     }
 }
 
+/// While a count runs, the footer's right end is the Cancel query button
+/// and a spinner, not the time, and the selection gives way against them.
+/// After a slow page, whose time is far wider than the button, the
+/// selection stays wherever it fits beside the spinner and never runs into
+/// it, from the narrowest window up, with the row panel shut and open.
+#[test]
+fn a_running_count_keeps_the_selection_where_it_fits_beside_its_cancel() {
+    let selected = "1 row selected";
+    for look in DESKTOP {
+        for panel in [false, true] {
+            let mut harness = Harness::with_size(egui::vec2(1400.0, 650.0));
+            harness.set_look(look);
+            let (tab, id) = harness.book_covers();
+            {
+                let workspace = harness.app.workspace_mut(tab).unwrap();
+                workspace.pane = Pane::Grid;
+                let object = workspace.object_tab_mut(id).unwrap();
+                object.query.raw_where = Some("id > 0".into());
+                let page = object.rows.value.as_mut().unwrap();
+                page.has_more = true;
+                page.elapsed = std::time::Duration::from_secs(123_456);
+            }
+            select(&mut harness, tab, id, (0, 1));
+            if panel {
+                harness.app.apply(Action::ToggleRowPanel(tab));
+            }
+            harness.app.apply(Action::CountRows {
+                tab,
+                object_tab: id,
+            });
+            let spinner = harness.ctx.global_style().spacing.interact_size.y;
+            let (mut kept, mut dropped) = (false, false);
+            for width in (720..=1400).rev().step_by(8) {
+                harness.size = egui::vec2(width as f32, 650.0);
+                let tree = harness.settle();
+                let cancel = crate::testing::bounds(&tree, "Cancel query", Role::Button)
+                    .expect("the Cancel query button");
+                let spun = Rect::from_min_size(
+                    egui::pos2(cancel.left() - 16.0 - spinner, cancel.top()),
+                    egui::vec2(spinner, cancel.height()),
+                );
+                let bar = harness.size.y - 33.0;
+                let in_bar = harness
+                    .text_rects
+                    .iter()
+                    .filter(|(text, rect)| rect.top() >= bar - 1.0 && !text.trim().is_empty());
+                let state = in_bar.clone().find(|(text, _)| text == selected);
+                // Where the left side's text ends.
+                let left = in_bar
+                    .filter(|(text, rect)| text != selected && rect.left() < spun.left())
+                    .map(|(_, rect)| rect.right())
+                    .fold(f32::MIN, f32::max);
+                let at = format!("{} at {width}, panel {panel}", look.name);
+                match state {
+                    Some((_, rect)) => {
+                        kept = true;
+                        assert!(
+                            rect.right() <= spun.left() + 0.5 && rect.left() >= left,
+                            "{at}: the selection {rect:?} runs into the spinner {spun:?}"
+                        );
+                    }
+                    None => {
+                        dropped = true;
+                        // A 16 pt gap on each side of the selection.
+                        let width = selected_width(&harness, look, selected);
+                        assert!(
+                            spun.left() - left < width + 32.0 + 1.0,
+                            "{at}: the selection was dropped with {} pt for its {width}",
+                            spun.left() - left - 32.0
+                        );
+                    }
+                }
+            }
+            assert!(kept && dropped, "{}, panel {panel}", look.name);
+        }
+    }
+}
+
+/// How wide `text` is in the status bar's tone, in `look`.
+fn selected_width(harness: &Harness, look: Look, text: &str) -> f32 {
+    crate::ui::widgets::secondary(&look).width(&harness.ctx, look.faces, text)
+}
+
 /// A dialog takes the pill away; closing it brings back the one before.
 #[test]
 fn a_dialog_takes_the_pill_away() {
@@ -348,6 +441,28 @@ fn the_ddl_view_is_named() {
     for look in DESKTOP {
         let (mut harness, _, _) = ddl_view(look, Driver::Postgres);
         expect(&mut harness, look, "DDL");
+        reach(&mut harness, "Objects", Role::Tree);
+        expect(&mut harness, look, "Tables");
+        reach(&mut harness, "DDL of book_covers", Role::MultilineTextInput);
+        expect(&mut harness, look, "DDL");
+    }
+}
+
+/// A definition far taller than the view: its text's full rectangle runs
+/// past the window's foot, and the keyboard in it still names the DDL.
+#[test]
+fn a_long_ddl_is_named_where_it_shows() {
+    for look in DESKTOP {
+        let (mut harness, tab, id) = covers(look, Driver::Postgres);
+        set_view(&mut harness, tab, id, ObjectView::Ddl);
+        let mut ddl = covers_ddl(Driver::Postgres);
+        let columns: String = (0..400)
+            .map(|at| format!("    note_{at} text,\n"))
+            .collect();
+        ddl.parts[0].statements[0] =
+            format!("CREATE TABLE public.book_covers (\n{columns}    id integer NOT NULL\n);");
+        harness.answer_ddl(Ok(ddl));
+        harness.settle();
         reach(&mut harness, "Objects", Role::Tree);
         expect(&mut harness, look, "Tables");
         reach(&mut harness, "DDL of book_covers", Role::MultilineTextInput);

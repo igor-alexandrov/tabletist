@@ -46,7 +46,10 @@ end gives way:
 
 - the table's footer: what is selected ("1 row selected", "read-only")
   first, then the query's time, counting the notes the left side draws
-  (Filtered, Count, Unordered), before anything overlaps;
+  (Filtered, Count, Unordered), before anything overlaps. While a count
+  runs, the right end is the Cancel query button and its spinner, which
+  stay, so the selection gives way against them. Where the notes that stay
+  leave no room even for those, they meet, as before the pill;
 - the DDL footer: what the definition leaves out ("Not included: …");
 - the SQL editor's footer: its own order, with the pill counted in;
 - the Agents tab's bar: "{key} shows this tab".

@@ -130,19 +130,21 @@ fn round(regions: &[(Region, Rect)], at: egui::Pos2) -> Option<Region> {
         .map(|(region, _)| *region)
 }
 
-/// Where the widget that has the keyboard is: the middle of it, as this
-/// frame or the one before laid it out. (Not its response: working one
-/// out reads the frame's clicks, and a click elsewhere takes the widget's
-/// focus away.)
+/// Where the widget that has the keyboard is: the middle of what shows of
+/// it, as this frame or the one before laid it out. A long text in a
+/// scroll area runs far past its region, so the whole of it would centre
+/// outside; one scrolled out of sight shows nothing, and its whole rect
+/// stands in. (Not its response: working one out reads the frame's
+/// clicks, and a click elsewhere takes the widget's focus away.)
 fn focused_at(ctx: &egui::Context) -> Option<egui::Pos2> {
     let id = ctx.memory(|memory| memory.focused())?;
+    let usable = |rect: &Rect| rect.is_positive() && rect.is_finite();
     ctx.viewport(|viewport| {
         let widgets = [&viewport.this_pass.widgets, &viewport.prev_pass.widgets];
         widgets
             .into_iter()
             .filter_map(|widgets| widgets.get(id))
-            .map(|widget| widget.rect)
-            .find(|rect| rect.is_positive() && rect.is_finite())
+            .find_map(|widget| [widget.interact_rect, widget.rect].into_iter().find(usable))
     })
     .map(|rect| rect.center())
 }
