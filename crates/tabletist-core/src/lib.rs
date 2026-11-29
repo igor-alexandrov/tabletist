@@ -23,6 +23,7 @@ pub mod format;
 pub mod history;
 pub mod i18n;
 pub mod json;
+pub mod json_part;
 pub mod key_picker;
 pub mod keymap;
 pub mod known_hosts;
