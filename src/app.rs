@@ -6907,10 +6907,11 @@ impl App {
         }
     }
 
-    /// The footer of a SQL editor names the server: asked for once a
-    /// session is up, where an editor is open and it is not known (a new
-    /// session, see `Workspace::forget_session_requests`, or an editor
-    /// opened while the session was closed for being idle).
+    /// The server's version (a SQL editor's footer names it, and the row
+    /// panel tells MariaDB from MySQL by it): asked for once a session is
+    /// up, whether an editor is open or not, where it is not known (a new
+    /// session, see `Workspace::forget_session_requests`, or one woken
+    /// after it was closed for being idle).
     fn ask_server_version(&mut self, tab: ConnTabId) {
         if let Some(workspace) = self.workspace(tab)
             && workspace.server_version.needs_load()

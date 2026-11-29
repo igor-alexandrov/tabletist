@@ -8731,6 +8731,153 @@ value_tags   = true
         );
     }
 
+    /// A secondary click on the middle of the line of a document that
+    /// reads `line`.
+    fn right_click_line(harness: &mut Harness, line: &str) {
+        let tree = harness.settle();
+        let at = crate::testing::bounds(&tree, line, egui::accesskit::Role::Label)
+            .unwrap_or_else(|| panic!("no line reads {line:?}"))
+            .center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        harness.frame(vec![egui::Event::PointerMoved(at)]);
+        harness.frame(vec![button(true)]);
+        harness.frame(vec![button(false)]);
+        harness.settle();
+    }
+
+    #[test]
+    fn a_line_of_a_document_copies_its_value_or_its_path() {
+        for look in crate::theme::Look::ALL {
+            let mut harness = Harness::new();
+            harness.set_look(look);
+            with_json(&mut harness, r#"{"plan":"pro","seats":[3,4]}"#);
+            let say = |text: &str| look.label(text);
+            let said = |harness: &Harness| crate::ui::toast::said(&harness.ctx);
+            // A value: a string without its quotes.
+            right_click_line(&mut harness, r#""plan": "pro","#);
+            harness.click(&say("Copy value"));
+            assert_eq!(harness.copied.as_deref(), Some("pro"), "{}", look.name);
+            assert_eq!(
+                said(&harness),
+                Some(say("Copied meta.plan")),
+                "{}",
+                look.name
+            );
+            // An item's path, as the fake connection's SQLite reads it.
+            right_click_line(&mut harness, "3,");
+            harness.click(&say("Copy path"));
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some("meta->>'$.seats[0]'"),
+                "{}",
+                look.name
+            );
+            assert_eq!(
+                said(&harness),
+                Some(say("Copied the path to meta.seats[0]")),
+                "{}",
+                look.name
+            );
+            // An array, from its first line: as the document writes it.
+            right_click_line(&mut harness, r#""seats": ["#);
+            harness.click(&say("Copy value"));
+            assert_eq!(harness.copied.as_deref(), Some("[3,4]"), "{}", look.name);
+            // Its closing line is its too, and its path reads JSON.
+            right_click_line(&mut harness, "]");
+            harness.click(&say("Copy path"));
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some("meta->'$.seats'"),
+                "{}",
+                look.name
+            );
+            // The whole document: its path would be the column.
+            right_click_line(&mut harness, "{");
+            assert!(harness.has(&say("Copy value")), "{}", look.name);
+            assert!(!harness.has(&say("Copy path")), "{}", look.name);
+            harness.click(&say("Copy value"));
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some(r#"{"plan":"pro","seats":[3,4]}"#),
+                "{}",
+                look.name
+            );
+        }
+    }
+
+    /// Whether the line of a document that reads `line` is painted over
+    /// the tint a line takes while its node's menu is open.
+    fn line_tinted(harness: &Harness, line: &str) -> bool {
+        let palette = harness.app.palette;
+        let tint = if harness.app.look.terminal {
+            palette.selection
+        } else {
+            palette.surface_hover
+        };
+        let text = harness
+            .painted_rect(line)
+            .unwrap_or_else(|| panic!("nothing painted reads {line:?}"));
+        harness
+            .fills
+            .iter()
+            .any(|(fill, color)| *color == tint && fill.contains(text.center()))
+    }
+
+    #[test]
+    fn a_line_s_node_is_tinted_on_both_its_lines_while_its_menu_is_open() {
+        for look in crate::theme::Look::ALL {
+            let mut harness = Harness::new();
+            harness.set_look(look);
+            with_json(&mut harness, r#"{"plan":"pro","seats":[3,4]}"#);
+            harness.settle();
+            assert!(!line_tinted(&harness, r#""seats": ["#), "{}", look.name);
+            // From its closing line: its first line takes the tint too, and
+            // its items do not.
+            right_click_line(&mut harness, "]");
+            assert!(line_tinted(&harness, "]"), "{}", look.name);
+            assert!(line_tinted(&harness, r#""seats": ["#), "{}", look.name);
+            assert!(!line_tinted(&harness, "3,"), "{}", look.name);
+            assert!(!line_tinted(&harness, r#""plan": "pro","#), "{}", look.name);
+            // Closed, the tint goes.
+            harness.press(Key::Escape, Modifiers::NONE);
+            harness.settle();
+            assert!(!line_tinted(&harness, "]"), "{}", look.name);
+            assert!(!line_tinted(&harness, r#""seats": ["#), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn a_line_s_menu_closes_on_a_pick_by_a_screen_reader_and_with_its_row() {
+        let mut harness = Harness::new();
+        harness.connect_fake();
+        harness.click("users");
+        let mut page = crate::testing::page(2, false);
+        page.rows[0][2] = tabletist_db::Value::Text(r#"{"plan":"pro"}"#.into());
+        page.rows[1][2] = tabletist_db::Value::Text(r#"{"plan":"max"}"#.into());
+        harness.answer_rows(page);
+        harness.click("Row 1");
+        // A pick through the accessibility tree, as a screen reader or a
+        // key makes it, closes the menu as a click does.
+        right_click_line(&mut harness, r#""plan": "pro""#);
+        harness.click("Copy value");
+        harness.settle();
+        assert_eq!(harness.copied.as_deref(), Some("pro"));
+        assert!(!egui::Popup::is_any_open(&harness.ctx));
+        // The menu is its row's: the next row's document, in the same
+        // place, does not take it over.
+        right_click_line(&mut harness, r#""plan": "pro""#);
+        assert!(egui::Popup::is_any_open(&harness.ctx));
+        harness.press(Key::ArrowDown, Modifiers::NONE);
+        assert!(harness.has(r#""plan": "max""#));
+        assert!(!egui::Popup::is_any_open(&harness.ctx));
+        assert!(!harness.has("Copy value"));
+    }
+
     #[test]
     fn a_fold_toggle_keeps_the_keyboard_after_it_is_pressed() {
         let mut harness = Harness::new();

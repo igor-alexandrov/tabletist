@@ -1467,7 +1467,7 @@ pub struct Workspace {
     pub tabs: Vec<Tab>,
     /// The number the next SQL editor gets ("Query 1", "Query 2", ...).
     pub next_query: u32,
-    /// "PostgreSQL 17.2", asked for when the first SQL editor opens.
+    /// "PostgreSQL 17.2", asked for once the session is up.
     pub server_version: Fetch<String>,
     /// The zone a MySQL session moves its `TIMESTAMP` values to and from,
     /// asked for once the session is up: `Some(None)` where the server
