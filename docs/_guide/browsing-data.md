@@ -104,6 +104,10 @@ text; on SQLite a number reads as a number, `true` and `false` as 1 and
 0, and `null` as NULL. On PostgreSQL a text column that holds JSON is cast
 to `jsonb` first.
 The whole document's first and last lines offer only **Copy value**.
+From the keyboard, press Right on a JSON field to go into its tree (`l`
+in the Omarchy look), move to a line, and copy its value with Mod+C or its
+path with Cmd+Alt+C on macOS and Ctrl+Shift+C on Windows (`yy` and `yp`);
+Shift+F10 opens its menu.
 
 A foreign key has a link next to it that opens the row it points to.
 

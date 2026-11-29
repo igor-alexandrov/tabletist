@@ -150,6 +150,18 @@ takes what you type (Mod+P opens the same search from anywhere):
 | Mod+Shift+C | Copy the selected rows |
 | Ctrl+Cmd+1, 2, 3 on macOS, Alt+1, 2, 3 on Windows | Show the rows, the structure, the DDL |
 
+On a JSON field of the row panel, Right goes into its tree. There:
+
+| Keys | Do |
+| --- | --- |
+| Up, Down, Home, End | Move by line, the closing `}` and `]` lines too |
+| Right | Open a folded node, or go to an open one's first child |
+| Left | Fold an open node, or go up to its parent. On the folded root, back to the field |
+| Mod+C | [Copy the line's value]({% link _guide/browsing-data.md %}#the-row-panel) |
+| Cmd+Alt+C on macOS, Ctrl+Shift+C on Windows | Copy the line's path |
+| Shift+F10 | Open the line's menu |
+| Esc | Back to the field |
+
 In a table's [Structure view]({% link _guide/browsing-data.md %}#structure):
 
 | Keys | Do |
