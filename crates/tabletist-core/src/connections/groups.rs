@@ -127,6 +127,17 @@ impl Choices {
         }
     }
 
+    /// For `connection`, one of the saved `connections`: what its row's
+    /// menus and the terminal look's list offer.
+    pub fn for_row(connection: &SavedConnection, connections: &[SavedConnection]) -> Self {
+        Self::of(
+            &connection.name,
+            stays_local(&connection.spec),
+            Some(&connection.id),
+            connections,
+        )
+    }
+
     /// The title the Group shows for `chosen`, the form's own group: as
     /// the list writes it, else as chosen, else the rule's.
     pub fn shown<'a>(&'a self, chosen: Option<&'a str>) -> &'a str {
@@ -158,6 +169,61 @@ pub fn keep(connection: &SavedConnection, connections: &[SavedConnection]) -> Op
 pub fn kept(chosen: Option<&str>, automatic: &str) -> Option<String> {
     let chosen = chosen.map(str::trim).filter(|group| !group.is_empty())?;
     (!same(chosen, automatic)).then(|| chosen.to_owned())
+}
+
+/// The group to save for `connection` once `chosen` is picked for it from
+/// its row: none for the one the rule gives it anyway.
+pub fn moved(
+    connection: &SavedConnection,
+    chosen: &str,
+    connections: &[SavedConnection],
+) -> Option<String> {
+    let automatic = Choices::for_row(connection, connections).automatic;
+    kept(Some(chosen), &automatic)
+}
+
+/// Whether `group`'s heading can be renamed: a connection under it saves
+/// its title. The rule's own groups (Local, Remote, a shared name) are
+/// not the person's to rename.
+pub fn renamable(group: &Group<'_>) -> bool {
+    group
+        .connections
+        .iter()
+        .any(|connection| own(connection).is_some_and(|own| same(own, &group.title)))
+}
+
+/// Renames the heading `from` to `to`: every connection under it is put
+/// in `to`, and keeps it only where it differs from the group the rule
+/// gives it, so a rename onto Local or a shared name leaves those to the
+/// rule, and one onto another group merges the two. A blank `to` renames
+/// nothing. Returns how many connections changed.
+pub fn rename(connections: &mut [SavedConnection], from: &str, to: &str) -> usize {
+    let to = to.trim();
+    if to.is_empty() {
+        return 0;
+    }
+    let under: Vec<super::ConnectionId> = {
+        let all: Vec<&SavedConnection> = connections.iter().collect();
+        all.iter()
+            .filter(|connection| same(&of(connection, &all), from))
+            .map(|connection| connection.id.clone())
+            .collect()
+    };
+    for connection in connections.iter_mut() {
+        if under.contains(&connection.id) {
+            connection.group = Some(to.to_owned());
+        }
+    }
+    let mut changed = 0;
+    for at in 0..connections.len() {
+        if !under.contains(&connections[at].id) {
+            continue;
+        }
+        let group = keep(&connections[at], connections);
+        connections[at].group = group;
+        changed += 1;
+    }
+    changed
 }
 
 /// Whether two titles name one group.
@@ -434,6 +500,90 @@ mod tests {
         assert_eq!(kept(Some("Local"), "Remote"), Some("Local".into()));
         assert_eq!(kept(Some("   "), "Local"), None);
         assert_eq!(kept(None, "Local"), None);
+    }
+
+    #[test]
+    fn a_row_moved_to_the_rules_own_group_has_none_of_its_own() {
+        let connections = [
+            saved("Bookshop", None, server("localhost")),
+            saved("Bookshop", None, server("db.example.com")),
+            saved("Playground", Some("Experiments"), file("/p.db")),
+        ];
+        let play = &connections[2];
+        let offered = Choices::for_row(play, &connections);
+        assert_eq!(offered.titles, ["Bookshop", "Experiments", "Local"]);
+        assert_eq!(offered.shown(own(play)), "Experiments");
+        assert_eq!(
+            moved(play, "Bookshop", &connections),
+            Some("Bookshop".into())
+        );
+        assert_eq!(moved(play, "local", &connections), None);
+        // A Bookshop moved to its own name stays with the rule.
+        assert_eq!(moved(&connections[0], "Bookshop", &connections), None);
+    }
+
+    #[test]
+    fn only_a_heading_a_connection_saves_is_renamable() {
+        let connections = [
+            saved("Bookshop", None, server("localhost")),
+            saved("Bookshop", None, server("db.example.com")),
+            saved("Playground", Some("experiments"), file("/p.db")),
+            saved("Rails test", None, server("localhost")),
+        ];
+        let all: Vec<&SavedConnection> = connections.iter().collect();
+        let renamable: Vec<(String, bool)> = groups(&all)
+            .iter()
+            .map(|group| (group.title.clone(), renamable(group)))
+            .collect();
+        assert_eq!(
+            renamable,
+            [
+                ("Bookshop".to_owned(), false),
+                ("experiments".to_owned(), true),
+                ("Local".to_owned(), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rename_puts_every_row_under_the_heading_in_the_new_group() {
+        let mut connections = vec![
+            saved("Acme", Some("Clients"), server("db.acme.com")),
+            saved("Bolt", Some("clients"), server("db.bolt.com")),
+            saved("Playground", Some("Experiments"), file("/p.db")),
+        ];
+        assert_eq!(rename(&mut connections, "CLIENTS", " Customers "), 2);
+        let groups: Vec<Option<&str>> = connections.iter().map(|c| c.group.as_deref()).collect();
+        assert_eq!(
+            groups,
+            [Some("Customers"), Some("Customers"), Some("Experiments")]
+        );
+        // Onto another group: the two are one.
+        assert_eq!(rename(&mut connections, "Experiments", "customers"), 1);
+        assert_eq!(
+            shown(&connections),
+            [heading("Customers", &["Acme", "Bolt", "Playground"])]
+        );
+        // A blank title renames nothing.
+        assert_eq!(rename(&mut connections, "Customers", "  "), 0);
+        assert_eq!(connections[0].group.as_deref(), Some("Customers"));
+    }
+
+    #[test]
+    fn a_rename_onto_the_rules_own_group_leaves_the_rows_to_the_rule() {
+        let mut connections = vec![
+            saved("Playground", Some("Experiments"), file("/p.db")),
+            saved("Reports", Some("Experiments"), server("db.example.com")),
+        ];
+        rename(&mut connections, "Experiments", "Local");
+        // The Playground stays on this machine: Local is the rule's.
+        // Reports is remote, and keeps Local as its own.
+        assert_eq!(connections[0].group, None);
+        assert_eq!(connections[1].group.as_deref(), Some("Local"));
+        assert_eq!(
+            shown(&connections),
+            [heading("Local", &["Playground", "Reports"])]
+        );
     }
 
     #[test]
