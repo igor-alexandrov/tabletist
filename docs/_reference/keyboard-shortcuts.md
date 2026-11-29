@@ -15,9 +15,9 @@ clear.
 The menu bar on macOS and Windows shows the keys of this page, and your
 own from **Settings › Keyboard**.
 
-A button with a key says it in its tooltip, beside its name: the key
-that does the same in the pane the button is in. The tree's reload
-button says **Reload · ⌘R** on macOS and **Reload · Ctrl+R** on Windows:
+A button with a key says it in its tooltip, dimmed after its name: the
+key that does the same in the pane the button is in. The tree's reload
+button says **Reload ⌘R** on macOS and **Reload Ctrl+R** on Windows:
 that key reloads the tree while the tree has the keyboard, and the rows
 while a table has it. A tab's close button names Mod+W on the tab in
 front only, the one that key closes.

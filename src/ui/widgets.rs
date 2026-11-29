@@ -119,6 +119,48 @@ fn padded<'a>(
         .vertical_align(egui::Align::Center)
 }
 
+/// What a pointer over a control reads: its command's name, and after it
+/// the key that does the same where the control is, dimmed as the
+/// design's tooltip has it ("Reload ⌘R", the key at 65%). The name alone
+/// where there is no such key.
+#[derive(Clone, Copy)]
+pub struct Tip<'a> {
+    name: &'a str,
+    key: &'a str,
+}
+
+impl<'a> Tip<'a> {
+    /// The key's share of the tooltip's ink.
+    const KEY_INK: f32 = 0.65;
+
+    /// A tooltip that names no key.
+    pub fn plain(name: &'a str) -> Self {
+        Self { name, key: "" }
+    }
+
+    /// `name`, then `key` as the keymap wrote it: none when it is empty.
+    pub fn keyed(name: &'a str, key: &'a str) -> Self {
+        Self { name, key }
+    }
+
+    /// Shows the tooltip while the pointer is over `response`.
+    pub fn on(self, response: Response) -> Response {
+        if self.key.is_empty() {
+            return response.on_hover_text(self.name);
+        }
+        response.on_hover_ui(|ui| {
+            // The tooltip's own ink and face, as its plain text has them.
+            let ink = ui.visuals().text_color();
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let mut job = egui::text::LayoutJob::default();
+            let format = |color| egui::TextFormat::simple(font.clone(), color);
+            job.append(&format!("{} ", self.name), 0.0, format(ink));
+            job.append(self.key, 0.0, format(ink.gamma_multiply(Self::KEY_INK)));
+            ui.label(job);
+        })
+    }
+}
+
 /// A square icon button. `label` is its accessible name and tooltip, so it
 /// is reachable by screen readers and by the headless tests.
 pub fn icon_button(
@@ -128,17 +170,17 @@ pub fn icon_button(
     look: &Look,
     palette: &Palette,
 ) -> Response {
-    icon_button_tipped(ui, icon, (label, label), look, palette)
+    icon_button_tipped(ui, icon, (label, Tip::plain(label)), look, palette)
 }
 
 /// [`icon_button`] whose tooltip is not its accessible name: `label` is
 /// the name, which must tell it from the other buttons on screen, and
-/// `tip` what a pointer over it reads (a command's name, shared with the
-/// key that does the same).
+/// `tip` what a pointer over it reads (a command's name, with the key
+/// that does the same).
 pub fn icon_button_tipped(
     ui: &mut Ui,
     icon: Icon,
-    (label, tip): (&str, &str),
+    (label, tip): (&str, Tip<'_>),
     look: &Look,
     palette: &Palette,
 ) -> Response {
@@ -163,7 +205,7 @@ pub fn icon_button_tipped(
             egui::Rect::from_center_size(rect.center(), vec2(16.0, 16.0)),
         );
     }
-    response.on_hover_text(tip)
+    tip.on(response)
 }
 
 /// [`icon_button`] at `size`, its icon `icon_size` points. `label` is its
@@ -172,7 +214,7 @@ pub fn icon_button_tipped(
 pub fn icon_button_sized(
     ui: &mut Ui,
     icon: Icon,
-    (label, tip): (&str, &str),
+    (label, tip): (&str, Tip<'_>),
     size: egui::Vec2,
     icon_size: f32,
     look: &Look,
@@ -200,7 +242,7 @@ pub fn icon_button_sized(
             Rect::from_center_size(rect.center(), vec2(icon_size, icon_size)),
         );
     }
-    response.on_hover_text(tip)
+    tip.on(response)
 }
 
 /// Lays out only the rows that intersect the visible area of the enclosing

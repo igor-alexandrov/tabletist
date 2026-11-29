@@ -567,10 +567,10 @@ pub fn header(
                     WidgetInfo::selected(WidgetType::Button, true, selected, label.as_ref())
                 });
                 view_tab(ui, &response, selected);
-                // "Rows · ⌃⌘1" under the pointer.
+                // "Rows ⌃⌘1" under the pointer, the key dimmed.
                 let response = match key.is_empty() {
                     true => response,
-                    false => response.on_hover_text(format!("{label} · {}", &**key)),
+                    false => widgets::Tip::keyed(label.as_ref(), key).on(response),
                 };
                 let radius = look.radius.saturating_sub(2);
                 focus::hint(ui, &response, cell, focus::Ring::Edge { radius });
@@ -1313,7 +1313,7 @@ pub fn footer(
                     ] {
                         let name = label.say(locale);
                         let key = keymap.key_in(paint.layout(), command, Scope::Grid);
-                        let named = (name.as_ref(), crate::ui::keys::tip(&name, &key));
+                        let named = (name.as_ref(), widgets::Tip::keyed(&name, &key));
                         ui.add_enabled_ui(enabled, |ui| {
                             if pager(ui, icon, named, enabled, &palette).clicked() {
                                 actions.push(action);
@@ -1385,7 +1385,7 @@ pub fn footer(
                         if widgets::icon_button_tipped(
                             ui,
                             Icon::CircleX,
-                            (&label, &crate::ui::keys::tip(&label, &key)),
+                            (&label, widgets::Tip::keyed(&label, &key)),
                             &look,
                             &palette,
                         )
@@ -1410,7 +1410,7 @@ pub fn footer(
 fn pager(
     ui: &mut egui::Ui,
     icon: Icon,
-    (label, tip): (&str, String),
+    (label, tip): (&str, widgets::Tip<'_>),
     enabled: bool,
     palette: &Palette,
 ) -> egui::Response {
@@ -1429,7 +1429,7 @@ fn pager(
     };
     icon.image(tint, 12.0)
         .paint_at(ui, Rect::from_center_size(rect.center(), vec2(12.0, 12.0)));
-    response.on_hover_text(tip)
+    tip.on(response)
 }
 
 /// What the grid's header says under a column's name, and whether the
