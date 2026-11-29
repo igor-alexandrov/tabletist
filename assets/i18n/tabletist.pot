@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-27 11:14-0500\n"
+"POT-Creation-Date: 2026-11-28 22:34-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -820,6 +820,26 @@ msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Filter the connections"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Move the connection to a group, or a new one"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Rename the connection's group"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Move among the groups"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Put the connection in the highlighted group"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Close the groups"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
@@ -3460,9 +3480,9 @@ msgstr ""
 msgid "one key picks"
 msgstr ""
 
-#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/help.rs
-#: src/ui/quick_open.rs src/ui/review.rs src/ui/settings/terminal.rs
-#: src/ui/workspace.rs
+#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/group_list.rs
+#: src/ui/help.rs src/ui/quick_open.rs src/ui/review.rs
+#: src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "close"
 msgstr ""
 
@@ -4009,11 +4029,11 @@ msgstr ""
 msgid "Add"
 msgstr ""
 
-#: src/ui/connect_dialog/group.rs
+#: src/ui/connect_dialog/group.rs src/ui/picker.rs
 msgid "Group name"
 msgstr ""
 
-#: src/ui/connect_dialog/group.rs
+#: src/ui/connect_dialog/group.rs src/ui/group_list.rs src/ui/picker.rs
 msgid "New group…"
 msgstr ""
 
@@ -4484,6 +4504,7 @@ msgid "Name"
 msgstr ""
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/group_list.rs src/ui/picker.rs
 msgid "Group"
 msgstr ""
 
@@ -4611,8 +4632,8 @@ msgstr ""
 msgid "next"
 msgstr ""
 
-#: src/ui/connect_dialog/terminal.rs src/ui/export.rs src/ui/structure.rs
-#: src/ui/workspace.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/export.rs src/ui/group_list.rs
+#: src/ui/structure.rs src/ui/workspace.rs
 msgid "choose"
 msgstr ""
 
@@ -6123,6 +6144,12 @@ msgstr ""
 msgid "Clear"
 msgstr ""
 
+#: src/ui/group_list.rs src/ui/pane_hints.rs src/ui/picker.rs
+#: src/ui/quick_open.rs src/ui/settings/terminal.rs src/ui/sql_complete.rs
+#: src/ui/start.rs src/ui/workspace.rs
+msgid "move"
+msgstr ""
+
 #: src/ui/help.rs src/ui/start.rs src/ui/workspace.rs
 msgid "clear"
 msgstr ""
@@ -6725,6 +6752,16 @@ msgid "Esc cancels"
 msgstr ""
 
 #: src/ui/keys.rs
+#, rust-format
+msgid "{group} holds connections the list put there itself"
+msgstr ""
+
+#: src/ui/keys.rs
+#, rust-format
+msgid "{connection} has no group of its own to rename"
+msgstr ""
+
+#: src/ui/keys.rs
 msgid "Row yanked"
 msgstr ""
 
@@ -6872,12 +6909,6 @@ msgstr ""
 
 #: src/ui/pane_hints.rs
 msgid "panes"
-msgstr ""
-
-#: src/ui/pane_hints.rs src/ui/picker.rs src/ui/quick_open.rs
-#: src/ui/settings/terminal.rs src/ui/sql_complete.rs src/ui/start.rs
-#: src/ui/workspace.rs
-msgid "move"
 msgstr ""
 
 #: src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
@@ -7305,6 +7336,15 @@ msgctxt "key hint"
 msgid "another"
 msgstr ""
 
+#: src/ui/picker.rs
+msgctxt "key hint"
+msgid "group"
+msgstr ""
+
+#: src/ui/picker.rs
+msgid "rename group"
+msgstr ""
+
 #: src/ui/picker.rs src/ui/row_panel.rs
 msgid "duplicate"
 msgstr ""
@@ -7346,6 +7386,27 @@ msgstr ""
 
 #: src/ui/picker.rs
 msgid "No connections match"
+msgstr ""
+
+#: src/ui/picker.rs
+msgid "Rename group…"
+msgstr ""
+
+#: src/ui/picker.rs
+msgid "-- GROUP --"
+msgstr ""
+
+#: src/ui/picker.rs
+msgid "new group:"
+msgstr ""
+
+#: src/ui/picker.rs
+msgid "-- RENAME --"
+msgstr ""
+
+#: src/ui/picker.rs
+#, rust-format
+msgid "rename {group}:"
 msgstr ""
 
 #: src/ui/picker.rs
@@ -7398,6 +7459,11 @@ msgstr ""
 #: src/ui/picker.rs
 #, rust-format
 msgid "password and {secret}"
+msgstr ""
+
+#: src/ui/picker.rs
+#, rust-format
+msgid "Group {group}"
 msgstr ""
 
 #: src/ui/picker.rs

@@ -90,6 +90,9 @@ mod format_settings_tests;
 pub mod grid;
 #[cfg(test)]
 mod grid_keys_tests;
+pub mod group_list;
+#[cfg(test)]
+mod group_move_tests;
 #[cfg(test)]
 mod group_tests;
 pub mod help;
@@ -362,6 +365,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .get(&prompt.conn)
             .map(|saved| app.agents_access(saved));
         let asked = agent_access::show(&ui.ctx().clone(), paint, prompt, current);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::GroupList(list)) = &app.dialog {
+        let gone = app.connections.get(&list.conn).is_none();
+        let tab = app.active_tab_id();
+        let asked = group_list::show(&ui.ctx().clone(), paint, list, tab, gone);
         app.actions.extend(asked);
     }
     if let Some(Dialog::CopyAs(open)) = &app.dialog {

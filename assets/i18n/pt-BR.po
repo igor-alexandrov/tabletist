@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-27 11:14-0500\n"
+"POT-Creation-Date: 2026-11-28 22:34-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -903,6 +903,10 @@ msgid "Close the exports to cancel"
 msgstr "Fechar a lista de exportações a cancelar"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Close the groups"
+msgstr "Fechar a lista de grupos"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Close the history's filter line, and keep it"
 msgstr "Fechar a linha de filtro do histórico, mantendo o filtro"
 
@@ -1359,6 +1363,10 @@ msgid "List the commands alone"
 msgstr "Listar só os comandos"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Move among the groups"
+msgstr "Mover entre os grupos"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Move among what agents may do"
 msgstr "Navegar pelo que os agentes podem fazer"
 
@@ -1428,6 +1436,10 @@ msgstr "Mover a coluna para baixo"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Move the column up"
 msgstr "Mover a coluna para cima"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Move the connection to a group, or a new one"
+msgstr "Mover a conexão para um grupo, ou para um novo"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Move to the toast"
@@ -1727,6 +1739,10 @@ msgid "Put away a failed export's line"
 msgstr "Ocultar a linha de uma exportação que falhou"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Put the connection in the highlighted group"
+msgstr "Colocar a conexão no grupo destacado"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Read the column a Files connection's Test could not read as text"
 msgstr ""
 "Ler como texto a coluna que o teste de uma conexão de arquivos não conseguiu "
@@ -1782,6 +1798,10 @@ msgstr "Refazer uma célula"
 #: src/ui/sidebar.rs
 msgid "Reload"
 msgstr "Recarregar"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Rename the connection's group"
+msgstr "Renomear o grupo da conexão"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Reopen closed tabs"
@@ -3498,9 +3518,9 @@ msgstr "{weekday}, {day} de {month} de {year}"
 msgid "Cancel export"
 msgstr "Cancelar exportação"
 
-#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/help.rs
-#: src/ui/quick_open.rs src/ui/review.rs src/ui/settings/terminal.rs
-#: src/ui/workspace.rs
+#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/group_list.rs
+#: src/ui/help.rs src/ui/quick_open.rs src/ui/review.rs
+#: src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "close"
 msgstr "fechar"
 
@@ -4086,11 +4106,11 @@ msgstr "nenhum · {key} adiciona arquivos"
 msgid "pick"
 msgstr "escolher"
 
-#: src/ui/connect_dialog/group.rs
+#: src/ui/connect_dialog/group.rs src/ui/picker.rs
 msgid "Group name"
 msgstr "Nome do grupo"
 
-#: src/ui/connect_dialog/group.rs
+#: src/ui/connect_dialog/group.rs src/ui/group_list.rs src/ui/picker.rs
 msgid "New group…"
 msgstr "Novo grupo…"
 
@@ -4600,6 +4620,7 @@ msgid ""
 msgstr "Preenche os parâmetros. Uma senha na URL vai para o campo de senha."
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/group_list.rs src/ui/picker.rs
 msgid "Group"
 msgstr "Grupo"
 
@@ -4770,8 +4791,8 @@ msgstr ""
 "as alterações esperam {key}; os arquivos .duckdb mudam no lugar, em uma "
 "transação"
 
-#: src/ui/connect_dialog/terminal.rs src/ui/export.rs src/ui/structure.rs
-#: src/ui/workspace.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/export.rs src/ui/group_list.rs
+#: src/ui/structure.rs src/ui/workspace.rs
 msgid "choose"
 msgstr "selecionar"
 
@@ -6259,6 +6280,12 @@ msgstr "não é NULL"
 msgid "starts with"
 msgstr "começa com"
 
+#: src/ui/group_list.rs src/ui/pane_hints.rs src/ui/picker.rs
+#: src/ui/quick_open.rs src/ui/settings/terminal.rs src/ui/sql_complete.rs
+#: src/ui/start.rs src/ui/workspace.rs
+msgid "move"
+msgstr "mover"
+
 #: src/ui/help.rs src/ui/settings/keyboard_sheet.rs
 #, rust-format
 msgid "Commands bound to {keys}"
@@ -6890,6 +6917,16 @@ msgstr "{table} correspondendo a “{text}”"
 msgid "Row yanked"
 msgstr "Linha copiada"
 
+#: src/ui/keys.rs
+#, rust-format
+msgid "{connection} has no group of its own to rename"
+msgstr "{connection} não tem um grupo próprio para renomear"
+
+#: src/ui/keys.rs
+#, rust-format
+msgid "{group} holds connections the list put there itself"
+msgstr "{group} tem conexões que a lista colocou lá por conta própria"
+
 #: src/ui/label_chooser.rs src/ui/settings/updates.rs
 #: src/ui/settings/updates_terminal.rs
 msgid "Automatic"
@@ -7063,12 +7100,6 @@ msgstr "recolher"
 #: src/ui/pane_hints.rs
 msgid "grid"
 msgstr "grade"
-
-#: src/ui/pane_hints.rs src/ui/picker.rs src/ui/quick_open.rs
-#: src/ui/settings/terminal.rs src/ui/sql_complete.rs src/ui/start.rs
-#: src/ui/workspace.rs
-msgid "move"
-msgstr "mover"
 
 #: src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
 #: src/ui/workspace.rs
@@ -7476,6 +7507,14 @@ msgstr[0] "{n} valor é obrigatório"
 msgstr[1] "{n} valores são obrigatórios"
 
 #: src/ui/picker.rs
+msgid "-- GROUP --"
+msgstr "-- GRUPO --"
+
+#: src/ui/picker.rs
+msgid "-- RENAME --"
+msgstr "-- RENOMEAR --"
+
+#: src/ui/picker.rs
 msgid ""
 "Add a PostgreSQL, MySQL or SQLite database, or a folder of data files, to "
 "start browsing."
@@ -7518,6 +7557,11 @@ msgstr "Localizar conexão…"
 
 #: src/ui/picker.rs
 #, rust-format
+msgid "Group {group}"
+msgstr "Grupo {group}"
+
+#: src/ui/picker.rs
+#, rust-format
 msgid "Joins {name}"
 msgstr "Cruza com {name}"
 
@@ -7554,6 +7598,10 @@ msgstr "As senhas ficam guardadas no Acesso às Chaves do macOS"
 #: src/ui/picker.rs
 msgid "Passwords are stored in the system keyring"
 msgstr "As senhas ficam guardadas no chaveiro do sistema"
+
+#: src/ui/picker.rs
+msgid "Rename group…"
+msgstr "Renomear grupo…"
 
 #: src/ui/picker.rs
 msgid "SSH secret"
@@ -7616,8 +7664,17 @@ msgid "filter connections"
 msgstr "filtrar conexões"
 
 #: src/ui/picker.rs
+msgctxt "key hint"
+msgid "group"
+msgstr "grupo"
+
+#: src/ui/picker.rs
 msgid "key's passphrase"
 msgstr "frase secreta da chave"
+
+#: src/ui/picker.rs
+msgid "new group:"
+msgstr "novo grupo:"
 
 #: src/ui/picker.rs
 msgid "open"
@@ -7631,6 +7688,15 @@ msgstr "senha"
 #, rust-format
 msgid "password and {secret}"
 msgstr "senha e {secret}"
+
+#: src/ui/picker.rs
+msgid "rename group"
+msgstr "renomear grupo"
+
+#: src/ui/picker.rs
+#, rust-format
+msgid "rename {group}:"
+msgstr "renomear {group}:"
 
 #: src/ui/picker.rs
 msgid "secrets: keychain"

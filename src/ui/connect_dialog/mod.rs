@@ -414,6 +414,9 @@ pub fn show(
     // it again on each one, and a last time on the first frame shown.
     let focus_name = form.focus_name;
     form.focus_name &= measuring;
+    // So with Group's field, when the form opens at it (New group… in a
+    // row's menu): its ask is kept for the first frame shown.
+    let keep_group = form.focus_group && measuring;
     let mut actions: Vec<Action> = wanted.into_iter().collect();
     // The names under a Files path line, while they show: their keys come
     // before the form's Enter and Esc, and are not the line's to move its
@@ -521,6 +524,7 @@ pub fn show(
                     body(ui, form, &skin, focus_name, &mut actions);
                 }
             });
+        form.focus_group |= keep_group;
         messages.show(ui, &skin, &mut actions);
         if look.terminal {
             terminal_footer(ui, form, &skin, &mut actions);
