@@ -1302,12 +1302,17 @@ fn windows_strokes() -> Vec<(Command, Mods, Key)> {
 }
 
 #[test]
-fn no_windows_key_is_f10() {
+fn no_windows_key_is_f10_alone() {
     // With a menu, Windows opens it on F10 (and on a lone Alt, which the
-    // keymap cannot spell).
-    for (command, _, key) in windows_strokes() {
-        assert_ne!(key, Key::F10, "{command:?}");
+    // keymap cannot spell). Shift+F10 is its key for a context menu.
+    for (command, mods, key) in windows_strokes() {
+        assert!(key != Key::F10 || mods != Mods::default(), "{command:?}");
     }
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    assert!(windows_strokes().contains(&(Command::OpenJsonMenu, shift, Key::F10)));
 }
 
 #[test]

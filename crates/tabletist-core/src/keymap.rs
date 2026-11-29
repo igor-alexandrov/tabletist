@@ -295,6 +295,9 @@ pub enum When {
     /// keys that move among the matches, open one and clear the search are
     /// read then, and only then.
     StartSearch,
+    /// A line of the row panel's JSON tree has the keys: its own keys
+    /// come before the field's.
+    JsonTree,
 }
 
 /// The mode a chord holds in: with the keyboard in a text field (insert),
@@ -574,6 +577,13 @@ commands! {
     PreviousRow = "previous_row",
     NextRow = "next_row",
     FoldDocuments = "fold_documents",
+    EnterJson = "enter_json",
+    MoveInJson = "move_in_json",
+    StepInJson = "step_in_json",
+    FoldJsonNode = "fold_json_node",
+    CopyJsonValue = "copy_json_value",
+    CopyJsonPath = "copy_json_path",
+    OpenJsonMenu = "open_json_menu",
     EditCell = "edit_cell",
     ReplaceCell = "replace_cell",
     CommitDown = "commit_down",
@@ -1069,6 +1079,13 @@ impl Command {
             C::PreviousRow => info(msgid("Previous row in inspector"), INSPECTOR_ROWS, Editing),
             C::NextRow => info(msgid("Next row in inspector"), INSPECTOR_ROWS, Editing),
             C::FoldDocuments => info(msgid("Fold the documents"), "", Editing),
+            C::EnterJson => info(msgid("Go into a JSON value's tree"), "", Editing),
+            C::MoveInJson => info(msgid("Move by line in a JSON tree"), "", Editing),
+            C::StepInJson => info(msgid("Fold, or go in or up, in a JSON tree"), "", Editing),
+            C::FoldJsonNode => info(msgid("Fold the JSON line's node"), "", Editing),
+            C::CopyJsonValue => info(msgid("Copy the JSON line's value"), "", Editing),
+            C::CopyJsonPath => info(msgid("Copy the JSON line's path"), "", Editing),
+            C::OpenJsonMenu => info(msgid("Open the JSON line's menu"), "", Editing),
             C::EditCell => info(msgid("Edit cell"), "Edit cell", Editing),
             C::ReplaceCell => info(msgid("Edit cell from nothing"), "Edit cell", Editing),
             C::CommitDown => info(msgid("Commit cell and move down"), COMMIT, Editing),
@@ -2035,6 +2052,58 @@ pub const BINDINGS: &[Binding] = {
             NONE,
             keys(&[k("za")]),
         ),
+        // The row panel's JSON tree: Right (`l`) on its field goes in, and
+        // there its own keys come before the field's.
+        bind(
+            C::EnterJson,
+            INSPECTOR,
+            keys(&[k("right")]),
+            keys(&[k("l"), k("right")]).shown("l"),
+        ),
+        bind(
+            C::MoveInJson,
+            INSPECTOR,
+            keys(&[k("up"), k("down"), k("home"), k("end")]),
+            keys(&[
+                k("j"),
+                k("k"),
+                k("gg"),
+                k("G"),
+                k("up"),
+                k("down"),
+                k("home"),
+                k("end"),
+            ])
+            .shown("j/k"),
+        )
+        .when(When::JsonTree),
+        bind(
+            C::StepInJson,
+            INSPECTOR,
+            keys(&[k("left"), k("right")]),
+            keys(&[k("h"), k("l"), k("left"), k("right")]).shown("h/l"),
+        )
+        .when(When::JsonTree),
+        bind(C::FoldJsonNode, INSPECTOR, NONE, keys(&[k("za")])).when(When::JsonTree),
+        // As a Mac's Finder copies a path (Copy as Pathname), and Windows'
+        // Explorer (Copy as path).
+        bind(
+            C::CopyJsonValue,
+            INSPECTOR,
+            keys(&[k("cmd+c")]),
+            keys(&[k("yy")]),
+        )
+        .when(When::JsonTree),
+        bind(
+            C::CopyJsonPath,
+            INSPECTOR,
+            keys(&[k("cmd+alt+c")]),
+            keys(&[k("yp")]),
+        )
+        .when(When::JsonTree)
+        .windows(keys(&[k("cmd+shift+c")])),
+        // Windows' key for a context menu: egui has none for the menu key.
+        bind(C::OpenJsonMenu, INSPECTOR, keys(&[k("shift+f10")]), NONE).when(When::JsonTree),
         bind(
             C::EditCell,
             GRID,
@@ -4251,7 +4320,7 @@ pub enum Fixed {
 }
 
 /// The commands whose key says which way to go.
-const DIRECTIONS: [Command; 9] = [
+const DIRECTIONS: [Command; 11] = [
     Command::MoveRow,
     Command::MoveColumn,
     Command::MovePage,
@@ -4261,6 +4330,8 @@ const DIRECTIONS: [Command; 9] = [
     Command::MoveInAgentSessions,
     Command::MoveInHistory,
     Command::MoveInStructure,
+    Command::MoveInJson,
+    Command::StepInJson,
 ];
 
 /// The commands read where nothing asks the keymap for another key.
@@ -5138,6 +5209,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_json_trees_keys_come_before_its_fields_while_it_has_them() {
+        let keymap = Keymap::default();
+        let in_tree = |when: When| when == When::JsonTree;
+        let on_field = |_: When| false;
+        let typed = |holds: &dyn Fn(When) -> bool, keys: &str| {
+            keymap.typed(Layout::Omarchy, Scope::Inspector, holds, keys)
+        };
+        for (keys, tree, field) in [
+            ("yy", Command::CopyJsonValue, Command::YankRow),
+            ("j", Command::MoveInJson, Command::MoveField),
+            ("l", Command::StepInJson, Command::EnterJson),
+            ("za", Command::FoldJsonNode, Command::FoldDocuments),
+        ] {
+            assert_eq!(typed(&in_tree, keys), Typed::Command(tree), "{keys}");
+            assert_eq!(typed(&on_field, keys), Typed::Command(field), "{keys}");
+        }
+        assert_eq!(typed(&in_tree, "yp"), Typed::Command(Command::CopyJsonPath));
+        assert_eq!(typed(&in_tree, "G"), Typed::Command(Command::MoveInJson));
+        // The chords: Finder's and Explorer's copy of a path, and Windows'
+        // key for a context menu, which the terminal look has no need of.
+        let chords = |layout, command| -> Vec<&str> {
+            keymap
+                .chords_now(layout, command, Scope::Inspector, true)
+                .collect()
+        };
+        assert_eq!(chords(Layout::Mac, Command::CopyJsonValue), ["cmd+c"]);
+        assert_eq!(chords(Layout::Mac, Command::CopyJsonPath), ["cmd+alt+c"]);
+        assert_eq!(
+            chords(Layout::Windows, Command::CopyJsonPath),
+            ["cmd+shift+c"]
+        );
+        assert_eq!(chords(Layout::Mac, Command::OpenJsonMenu), ["shift+f10"]);
+        assert_eq!(
+            chords(Layout::Windows, Command::OpenJsonMenu),
+            ["shift+f10"]
+        );
+        assert!(chords(Layout::Omarchy, Command::OpenJsonMenu).is_empty());
+        assert_eq!(chords(Layout::Mac, Command::EnterJson), ["right"]);
     }
 
     #[test]
