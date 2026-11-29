@@ -211,3 +211,15 @@ fn the_agents_button_names_its_key() {
     let (mut harness, _, _) = covers_in(Look::macos());
     reads(&mut harness, "Agents, Server off", "Agents ⌥⌘A");
 }
+
+#[test]
+fn the_connections_button_names_its_key() {
+    // The terminal look lowers the name, and the keymap writes its key.
+    for (look, tip) in [
+        (Look::macos(), "Connections ⌘O"),
+        (Look::omarchy(), "connections ctrl+shift+c"),
+    ] {
+        let (mut harness, _, _) = covers_in(look);
+        reads(&mut harness, "Connections", tip);
+    }
+}
