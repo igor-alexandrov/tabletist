@@ -120,11 +120,10 @@ pub(super) fn header(
         crate::keymap::Command::FormCancel,
         crate::keymap::Scope::Prompt,
     );
-    let tip = crate::ui::keys::tip(&close, &key);
     if widgets::icon_button_sized(
         &mut close_ui,
         Icon::X,
-        (&close, &tip),
+        (&close, widgets::Tip::keyed(&close, &key)),
         vec2(30.0, 30.0),
         14.0,
         look,

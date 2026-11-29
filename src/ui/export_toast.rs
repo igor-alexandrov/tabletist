@@ -290,7 +290,7 @@ fn one_toast(
                     let hidden = widgets::icon_button_tipped(
                         ui,
                         crate::style::Icon::X,
-                        (&hide, &hide),
+                        (&hide, widgets::Tip::plain(&hide)),
                         &look,
                         &palette,
                     );
@@ -396,7 +396,7 @@ fn one_toast(
                 let dismissed = widgets::icon_button_tipped(
                     ui,
                     crate::style::Icon::X,
-                    (&dismiss, &dismiss),
+                    (&dismiss, widgets::Tip::plain(&dismiss)),
                     &look,
                     &palette,
                 );

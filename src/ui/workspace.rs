@@ -1626,8 +1626,9 @@ fn mac_bar(
             ui,
             Rect::from_center_size(connections.center(), vec2(16.0, 16.0)),
         );
-        if response
-            .on_hover_text(connections_hint(look, locale, &info.connections_key))
+        let name = connections_name(look, locale);
+        if widgets::Tip::keyed(&name, &info.connections_key)
+            .on(response, look)
             .clicked()
         {
             actions.push(Action::ShowConnections);
@@ -1901,8 +1902,9 @@ fn terminal_bar(
             StrokeKind::Inside,
         );
         text.paint_left(ui.painter(), button.left() + 9.0, center);
-        if response
-            .on_hover_text(connections_hint(look, locale, &info.connections_key))
+        let name = connections_name(look, locale);
+        if widgets::Tip::keyed(&name, &info.connections_key)
+            .on(response, look)
             .clicked()
         {
             actions.push(Action::ShowConnections);
@@ -2126,15 +2128,11 @@ fn label_copy(look: &Look, role: TextRole, text: &str) -> Text {
 
 /// The Connections button's tooltip: its name and the key that does the
 /// same, as the look spells both.
-fn connections_hint(
-    look: &Look,
-    locale: crate::i18n::Locale,
-    key: &crate::keymap::Written,
-) -> String {
-    // The key is written by the keymap, in the look's own case: only the
-    // name is the look's to lower.
-    let name = look.label(&gettext(locale, "Connections"));
-    format!("{name} · {key}")
+/// The name the Connections button's tooltip reads before its key. The
+/// key is written by the keymap, in the look's own case: only the name is
+/// the look's to lower.
+fn connections_name(look: &Look, locale: crate::i18n::Locale) -> String {
+    look.label(&gettext(locale, "Connections"))
 }
 
 /// How an environment badge draws.
@@ -4437,17 +4435,12 @@ mod tests {
     }
 
     #[test]
-    fn the_connections_hint_names_the_key_as_the_look_spells_it() {
+    fn the_connections_tooltip_lowers_its_name_and_not_its_key() {
+        // The key after the name is the keymap's, as the look writes it
+        // (`ctrl+shift+c`): only the name is the look's to lower.
         let locale = crate::i18n::Locale::default();
-        let keymap = crate::keymap::Keymap::default();
-        let hint = |look: Look| {
-            let layout = crate::keymap::Layout::of(&look);
-            let key = keymap.key(layout, Command::Connections);
-            connections_hint(&look, locale, &key)
-        };
-        assert_eq!(hint(Look::macos()), "Connections · ⌘O");
-        assert_eq!(hint(Look::standard()), "Connections · Ctrl+O");
-        assert_eq!(hint(Look::omarchy()), "connections · ctrl+shift+c");
+        assert_eq!(connections_name(&Look::macos(), locale), "Connections");
+        assert_eq!(connections_name(&Look::omarchy(), locale), "connections");
     }
 
     #[test]
