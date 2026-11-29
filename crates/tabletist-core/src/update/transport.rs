@@ -1,11 +1,14 @@
-//! The updater's HTTP client: one GET at a time, as fastframe-update asks
-//! of a transport. For a download it waits while the network is away,
+//! The updater's HTTP client: one GET per request, as fastframe-update asks
+//! of a transport, and several at once when it sends them so (a release's
+//! checksums and their signature come together). For a download it waits
+//! while the network is away,
 //! from the first request on; its bodies go on where they stopped when the
 //! connection drops or goes quiet, with `Range`; and everything fails at
 //! once when the download is cancelled. fastframe-update has none of
 //! that, and to it the reconnects are one unbroken stream, whose whole
 //! hash it still checks.
 
+use std::collections::HashMap;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -192,8 +195,8 @@ impl Get {
 }
 
 /// A redirect the updater was given: where its chain of redirects began,
-/// and the hosts on the way, which the updater allowed. The updater asks
-/// for where it leads next, in its own form of the address.
+/// and the hosts on the way, which the updater allowed. It is kept until
+/// the updater asks for where it leads, the address [`next`] gives.
 #[derive(Clone, Debug)]
 struct Chain {
     start: String,
@@ -209,8 +212,10 @@ pub struct UreqTransport {
     client: Arc<Client>,
     /// The download it is for, where it is for one: its bodies resume.
     download: Option<Arc<Download>>,
-    /// The last redirect handed back.
-    chain: Mutex<Option<Chain>>,
+    /// The redirects handed back that the updater has not followed yet,
+    /// by the address it asks for next: two requests at once each find
+    /// their own.
+    chains: Mutex<HashMap<String, Chain>>,
 }
 
 impl UreqTransport {
@@ -243,7 +248,7 @@ impl UreqTransport {
                 user_agent,
             }),
             download,
-            chain: Mutex::new(None),
+            chains: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -297,10 +302,10 @@ impl Transport for UreqTransport {
         let status = response.status().as_u16();
         let location = header(&response, "location");
         // Where this request's chain began: a reconnect starts there, for
-        // a redirect's address may be signed for a few minutes only. The
-        // updater follows a redirect with its very next request.
-        let mut chain = self.chain.lock().unwrap_or_else(PoisonError::into_inner);
-        let (start, mut hosts) = match chain.take() {
+        // a redirect's address may be signed for a few minutes only. A
+        // request that follows a redirect asks for the address it led to.
+        let mut chains = self.chains.lock().unwrap_or_else(PoisonError::into_inner);
+        let (start, mut hosts) = match chains.remove(request.url) {
             Some(chain) => (chain.start, chain.hosts),
             None => (request.url.to_owned(), Vec::new()),
         };
@@ -308,15 +313,17 @@ impl Transport for UreqTransport {
         if (300..400).contains(&status)
             && let Some(location) = &location
         {
-            *chain = Some(Chain { start, hosts });
-            drop(chain);
+            if let Some(next) = next(request.url, location) {
+                chains.insert(next, Chain { start, hosts });
+            }
+            drop(chains);
             return Ok(Response {
                 status,
                 location: Some(location.clone()),
                 body: Box::new(io::empty()),
             });
         }
-        drop(chain);
+        drop(chains);
         let download = match (&self.download, status) {
             (Some(download), 200..=299) => Arc::clone(download),
             _ => {
@@ -360,6 +367,14 @@ fn header<B>(response: &ureq::http::Response<B>, name: &str) -> Option<String> {
         .get(name)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned)
+}
+
+/// The address the updater asks for after a redirect to `location` from
+/// `url`, in its form (`url` resolves `..`): none where it cannot read it,
+/// and the updater stops there too.
+fn next(url: &str, location: &str) -> Option<String> {
+    let next = url::Url::parse(url).ok()?.join(location).ok()?;
+    Some(next.into())
 }
 
 /// The host of `url`, with its port: `github.com`, `127.0.0.1:8123`.
@@ -1275,6 +1290,49 @@ mod tests {
             lines.get(2).map(String::as_str),
             Some("GET /download/v99.0.0/tabletist.tar.gz HTTP/1.1"),
             "{lines:?}"
+        );
+    }
+
+    /// fastframe-update fetches a release's checksums and their signature
+    /// at once: each request's reconnect starts where its own redirects
+    /// began, however the two interleave.
+    #[test]
+    fn two_requests_at_once_keep_their_own_redirects() {
+        let (base, _, asked) = serve_each(|_, line, range, stream| {
+            if let Some(rest) = line.strip_prefix("GET /download/") {
+                let name = &rest[..1];
+                let _ = stream.write_all(
+                    format!("HTTP/1.1 302 Found\r\nLocation: /signed-{name}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes(),
+                );
+            } else {
+                let from = range.unwrap_or(0);
+                let rest = &file()[usize::try_from(from).unwrap()..];
+                let _ = stream.write_all(head(range).as_bytes());
+                // The first answer for a's file drops partway.
+                let dropped = line.starts_with("GET /signed-a ") && range.is_none();
+                let send = if dropped { 70_000 } else { rest.len() };
+                let _ = stream.write_all(&rest[..send]);
+            }
+            let _ = stream.flush();
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        });
+        let (transport, _download, _waited) = downloading(QUICK);
+        assert_eq!(get(&transport, &format!("{base}/download/a")).status, 302);
+        assert_eq!(get(&transport, &format!("{base}/download/b")).status, 302);
+        let b = read_all(get(&transport, &format!("{base}/signed-b"))).unwrap();
+        let a = read_all(get(&transport, &format!("{base}/signed-a"))).unwrap();
+        assert!(a == file() && b == file(), "the bytes differ");
+        let lines: Vec<String> = asked.try_iter().collect();
+        assert_eq!(
+            lines,
+            [
+                "GET /download/a HTTP/1.1",
+                "GET /download/b HTTP/1.1",
+                "GET /signed-b HTTP/1.1",
+                "GET /signed-a HTTP/1.1",
+                "GET /download/a HTTP/1.1",
+                "GET /signed-a HTTP/1.1",
+            ]
         );
     }
 

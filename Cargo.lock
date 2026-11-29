@@ -6737,6 +6737,7 @@ dependencies = [
  "tokio-util",
  "toml",
  "ureq",
+ "url",
  "uuid",
  "windows-native-keyring-store",
  "zbus",
