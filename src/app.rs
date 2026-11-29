@@ -7605,9 +7605,7 @@ impl App {
     /// Renames the Connections list's heading `from` to `to`, every
     /// connection under it, and saves them.
     fn rename_connection_group(&mut self, from: &str, to: &str) {
-        let before = self.connections.connections.clone();
-        crate::connections::groups::rename(&mut self.connections.connections, from, to);
-        if self.connections.connections != before {
+        if crate::connections::groups::rename(&mut self.connections.connections, from, to) > 0 {
             self.save_connections();
         }
     }

@@ -785,7 +785,14 @@ fn group_header(
             Rect::from_center_size(pos2(x + 6.0, y), vec2(12.0, 12.0)),
         );
         let width = match renaming {
-            Some(renaming) => rename_field(ui, pos2(x + 20.0, y), renaming, tab, look, actions),
+            Some(renaming) => rename_field(
+                ui,
+                pos2(x + 20.0, y),
+                renaming,
+                tab,
+                (look, locale),
+                actions,
+            ),
             None => widgets::paint_text(
                 ui,
                 x + 20.0,
@@ -831,7 +838,7 @@ fn rename_field(
     at: egui::Pos2,
     renaming: &mut GroupNaming,
     tab: crate::model::ConnTabId,
-    look: &Look,
+    (look, locale): (&Look, crate::i18n::Locale),
     actions: &mut Vec<Action>,
 ) -> f32 {
     let size = vec2(170.0, 26.0);
@@ -849,7 +856,8 @@ fn rename_field(
         )
         .id(ui.id().with("rename-group")),
     );
-    field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "Group name"));
+    let name = msgid("Group name").say(locale);
+    field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, &name));
     answer_naming(ui, &field, renaming, tab, actions);
     size.x
 }

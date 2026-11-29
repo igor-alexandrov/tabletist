@@ -196,32 +196,34 @@ pub fn renamable(group: &Group<'_>) -> bool {
 /// in `to`, and keeps it only where it differs from the group the rule
 /// gives it, so a rename onto Local or a shared name leaves those to the
 /// rule, and one onto another group merges the two. A blank `to` renames
-/// nothing. Returns how many connections changed.
+/// nothing. Returns how many connections' saved group changed.
 pub fn rename(connections: &mut [SavedConnection], from: &str, to: &str) -> usize {
     let to = to.trim();
     if to.is_empty() {
         return 0;
     }
-    let under: Vec<super::ConnectionId> = {
+    // Each connection under the heading, with the group it saved.
+    let under: Vec<(super::ConnectionId, Option<String>)> = {
         let all: Vec<&SavedConnection> = connections.iter().collect();
         all.iter()
             .filter(|connection| same(&of(connection, &all), from))
-            .map(|connection| connection.id.clone())
+            .map(|connection| (connection.id.clone(), connection.group.clone()))
             .collect()
     };
+    let was = |id: &super::ConnectionId| under.iter().find(|(each, _)| each == id);
     for connection in connections.iter_mut() {
-        if under.contains(&connection.id) {
+        if was(&connection.id).is_some() {
             connection.group = Some(to.to_owned());
         }
     }
     let mut changed = 0;
     for at in 0..connections.len() {
-        if !under.contains(&connections[at].id) {
+        let Some((_, before)) = was(&connections[at].id) else {
             continue;
-        }
+        };
         let group = keep(&connections[at], connections);
+        changed += usize::from(group != *before);
         connections[at].group = group;
-        changed += 1;
     }
     changed
 }
@@ -564,8 +566,11 @@ mod tests {
             shown(&connections),
             [heading("Customers", &["Acme", "Bolt", "Playground"])]
         );
-        // A blank title renames nothing.
+        // A blank title renames nothing, and one in another case only
+        // the rows that wrote it otherwise.
         assert_eq!(rename(&mut connections, "Customers", "  "), 0);
+        connections[2].group = Some("customers".into());
+        assert_eq!(rename(&mut connections, "Customers", "Customers"), 1);
         assert_eq!(connections[0].group.as_deref(), Some("Customers"));
     }
 

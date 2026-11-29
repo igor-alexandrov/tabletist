@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-28 21:51-0500\n"
+"POT-Creation-Date: 2026-11-28 22:26-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -4116,7 +4116,7 @@ msgstr "нет · {key} добавляет файлы"
 msgid "pick"
 msgstr "выбрать"
 
-#: src/ui/connect_dialog/group.rs
+#: src/ui/connect_dialog/group.rs src/ui/picker.rs
 msgid "Group name"
 msgstr "Название группы"
 
