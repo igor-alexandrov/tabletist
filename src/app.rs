@@ -1241,11 +1241,16 @@ impl App {
                 )
                 .contains(&conn);
                 let search = if shown { search } else { String::new() };
+                // Its heading in either view: the group the list shows it
+                // under (as the whole list heads it), and its environment.
                 let found = self.connections.search(&search);
-                let group = crate::ui::picker::groups(&found)
+                let all: Vec<&crate::connections::SavedConnection> =
+                    self.connections.connections.iter().collect();
+                let group = crate::connections::groups::found(&all, &found)
                     .into_iter()
                     .find(|group| group.connections.iter().any(|saved| saved.id == conn))
                     .map(|group| group.title);
+                let environment = self.connections.get(&conn).map(|saved| saved.environment);
                 if let Some(picker) = self.picker_mut(tab) {
                     picker.search = search;
                     picker.folded.retain(|title| {
@@ -1253,6 +1258,9 @@ impl App {
                             .as_ref()
                             .is_some_and(|name| crate::connections::groups::same(title, name))
                     });
+                    picker
+                        .folded_environments
+                        .retain(|each| Some(*each) != environment);
                     picker.selected = Some(conn.clone());
                     picker.deleting = Some(conn);
                     picker.form = form;

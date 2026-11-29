@@ -205,3 +205,33 @@ fn an_environments_heading_has_nothing_to_rename() {
     harness.frame(vec![button(false)]);
     assert!(!harness.has("Rename group…"));
 }
+
+#[test]
+fn deleting_a_row_under_a_folded_environment_unfolds_it() {
+    let mut harness = bookshop(Look::omarchy());
+    harness
+        .app
+        .apply(Action::SetConnectionsBy(ConnectionsBy::Environment));
+    let tab = harness.app.active_tab_id();
+    harness.app.apply(Action::FoldEnvironment {
+        tab,
+        environment: Environment::Production,
+    });
+    assert!(!row_shown(&mut harness, "Shop prod"));
+    // The keys still reach it: the first row is production's.
+    harness
+        .app
+        .apply(Action::MovePickerSelection { tab, step: 1 });
+    let conn = harness
+        .app
+        .picker_mut(tab)
+        .unwrap()
+        .selected
+        .clone()
+        .unwrap();
+    harness.app.apply(Action::AskDeleteConnection(conn.clone()));
+    let picker = harness.app.picker_mut(tab).unwrap();
+    assert_eq!(picker.deleting.as_ref(), Some(&conn));
+    assert!(picker.folded_environments.is_empty());
+    assert!(row_shown(&mut harness, "Shop prod"));
+}
