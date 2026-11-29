@@ -349,7 +349,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 3213 filtered out; f
 
 - [ ] **Step 5: Run the full check**
 
-Expected: every step passes. Nothing answers the new keys yet.
+Expected: every step passes but the last: `assets/i18n/update.sh --check` says `ru.po` is out of date, as the new commands' names are not in the catalogs yet. Task 2's Step 4 makes them, with the tree's own messages. Nothing answers the new keys yet.
 
 - [ ] **Step 6: Commit**
 
