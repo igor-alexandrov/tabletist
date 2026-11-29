@@ -818,6 +818,45 @@ pub fn paint_label(ui: &Ui, x: f32, y: f32, text: Text) -> f32 {
     width
 }
 
+/// How tall the pill is that names the pane with the keyboard.
+const PILL_HEIGHT: f32 = 20.0;
+/// How far its word stands in from its ends.
+const PILL_SIDE: f32 = 8.0;
+
+/// The pill's word, laid out: the accent's strong tone.
+fn pill_word(ui: &Ui, word: &str, look: &Look, palette: &Palette) -> crate::typography::Laid {
+    Text::one(look, TextRole::Tag, word, palette.accent_hover).layout(ui.ctx())
+}
+
+/// How wide the pill naming `word` is.
+pub fn pane_pill_width(ui: &Ui, word: &str, look: &Look, palette: &Palette) -> f32 {
+    pill_word(ui, word, look, palette).width() + 2.0 * PILL_SIDE
+}
+
+/// The pill at a status bar's left end that names the pane with the
+/// keyboard: `word` on the accent's soft tone, its left end at `x`,
+/// centred on `y`. Returns its width.
+pub fn paint_pane_pill(ui: &Ui, x: f32, y: f32, word: &str, look: &Look, palette: &Palette) -> f32 {
+    let laid = pill_word(ui, word, look, palette);
+    let width = laid.width() + 2.0 * PILL_SIDE;
+    let rect = Rect::from_min_size(
+        egui::pos2(x, y - PILL_HEIGHT / 2.0),
+        vec2(width, PILL_HEIGHT),
+    );
+    // As round as the look's controls, and no rounder than a chip.
+    let radius = f32::from(look.radius.min(6));
+    ui.painter().rect_filled(rect, radius, palette.selection);
+    laid.paint_left(ui.painter(), x + PILL_SIDE, rect.center().y);
+    width
+}
+
+/// [`paint_pane_pill`], laid out as the next item of `ui`'s row.
+pub fn pane_pill(ui: &mut Ui, word: &str, look: &Look, palette: &Palette) {
+    let width = pane_pill_width(ui, word, look, palette);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, PILL_HEIGHT), Sense::hover());
+    paint_pane_pill(ui, rect.left(), rect.center().y, word, look, palette);
+}
+
 /// The width of `text` laid out.
 pub fn measure(ui: &Ui, text: Text) -> f32 {
     text.layout(ui.ctx()).width()

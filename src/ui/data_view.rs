@@ -1262,6 +1262,9 @@ pub fn footer(
     } else {
         None
     };
+    // The pane the shortcuts reach leads the bar.
+    let named = super::pane_hints::Named::of(ui.ctx(), tab, workspace)
+        .map(|named| named.word().say(locale).into_owned());
     let mut actions = Vec::new();
     egui::Panel::bottom(Id::new(("object-footer", tab.0, object_tab.0)))
         .exact_size(33.0)
@@ -1281,6 +1284,11 @@ pub fn footer(
             ui.add_space(1.0);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
+                // Whether the right end keeps what is selected and the time.
+                let (mut keep_state, mut keep_timing) = (true, true);
+                if let Some(named) = &named {
+                    widgets::pane_pill(ui, named, &look, &palette);
+                }
                 if view == ObjectView::Data {
                     let range = range
                         .clone()
@@ -1322,23 +1330,46 @@ pub fn footer(
                     }
                     ui.spacing_mut().item_spacing.x = 16.0;
                     ui.add_space(14.0);
+                    let width =
+                        |text: &str| widgets::secondary(&look).width(ui.ctx(), look.faces, text);
+                    // A state with nothing to say takes no room.
+                    let state_width = if state.is_empty() {
+                        0.0
+                    } else {
+                        width(&state) + 16.0
+                    };
+                    let timing_width = timing.as_ref().map_or(0.0, |query| 16.0 + width(query));
+                    // The notes the left side draws after the columns.
+                    let notes = [
+                        filtered.then(|| gettext(locale, "Filtered")),
+                        if counting {
+                            Some(gettext(locale, "Counting…"))
+                        } else {
+                            can_count.then(|| gettext(locale, "Count"))
+                        },
+                        unordered.then(|| gettext(locale, "Unordered")),
+                    ];
+                    let notes_width = notes
+                        .iter()
+                        .flatten()
+                        .map(|note| width(note) + 16.0)
+                        .sum::<f32>();
+                    // Where the room runs out the right end gives way: what
+                    // is selected first, then the time.
+                    let room = ui.available_width() - notes_width;
+                    keep_timing = timing_width <= room;
+                    keep_state = keep_timing && state_width + timing_width <= room;
+                    let taken = [(keep_state, state_width), (keep_timing, timing_width)]
+                        .iter()
+                        .filter(|(kept, _)| *kept)
+                        .map(|(_, width)| width)
+                        .sum::<f32>();
                     // The columns in view, where the footer has the room: what
                     // its right end says comes first.
-                    if let Some(columns) = &columns {
-                        let width = |text: &str| {
-                            widgets::secondary(&look).width(ui.ctx(), look.faces, text)
-                        };
-                        let query = timing.as_ref();
-                        // A state with nothing to say takes no room.
-                        let state_width = if state.is_empty() {
-                            0.0
-                        } else {
-                            width(&state) + 16.0
-                        };
-                        let taken = state_width + query.map_or(0.0, |query| 16.0 + width(query));
-                        if ui.available_width() >= width(columns) + 16.0 + taken {
-                            note(ui, columns, status, &look);
-                        }
+                    if let Some(columns) = &columns
+                        && room >= width(columns) + 16.0 + taken
+                    {
+                        note(ui, columns, status, &look);
                     }
                     if filtered {
                         note(ui, &gettext(locale, "Filtered"), palette.accent, &look)
@@ -1394,10 +1425,10 @@ pub fn footer(
                             actions.push(Action::CancelQuery(tab));
                         }
                         ui.spinner();
-                    } else if let Some(timing) = &timing {
+                    } else if let Some(timing) = timing.as_ref().filter(|_| keep_timing) {
                         note(ui, timing, status, &look);
                     }
-                    if !state.is_empty() {
+                    if !state.is_empty() && keep_state {
                         note(ui, &state, status, &look);
                     }
                 });

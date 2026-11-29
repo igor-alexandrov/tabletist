@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-27 11:14-0500\n"
+"POT-Creation-Date: 2026-11-28 21:38-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -705,7 +705,8 @@ msgstr ""
 msgid "Editor"
 msgstr ""
 
-#: crates/tabletist-core/src/keymap.rs src/ui/sql_results.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/pane_hints.rs
+#: src/ui/sql_results.rs
 msgid "Results"
 msgstr ""
 
@@ -716,8 +717,8 @@ msgstr ""
 #: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
 #: src/app/commands.rs src/menu.rs src/ui/agent_access.rs
 #: src/ui/connect_dialog/agents.rs src/ui/history.rs src/ui/object_tabs.rs
-#: src/ui/picker.rs src/ui/quick_open.rs src/ui/settings/agents.rs
-#: src/ui/sidebar.rs
+#: src/ui/pane_hints.rs src/ui/picker.rs src/ui/quick_open.rs
+#: src/ui/settings/agents.rs src/ui/sidebar.rs
 msgid "Agents"
 msgstr ""
 
@@ -2071,7 +2072,7 @@ msgid "sql"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs src/ui/help.rs src/ui/history.rs
-#: src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
+#: src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
 msgid "SQL editor"
 msgstr ""
 
@@ -2234,7 +2235,8 @@ msgstr ""
 msgid "Startup"
 msgstr ""
 
-#: crates/tabletist-core/src/model.rs src/ui/settings/terminal.rs
+#: crates/tabletist-core/src/model.rs src/ui/pane_hints.rs
+#: src/ui/settings/terminal.rs
 msgid "Data"
 msgstr ""
 
@@ -3177,8 +3179,8 @@ msgstr ""
 msgid "Params"
 msgstr ""
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/quick_open.rs
-#: src/ui/start.rs
+#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/pane_hints.rs
+#: src/ui/quick_open.rs src/ui/start.rs
 msgid "Tables"
 msgstr ""
 
@@ -4753,11 +4755,11 @@ msgid_plural "{n} cols"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/ui/data_view.rs src/ui/sidebar.rs
+#: src/ui/data_view.rs src/ui/pane_hints.rs src/ui/sidebar.rs
 msgid "Structure"
 msgstr ""
 
-#: src/ui/data_view.rs src/ui/sidebar.rs
+#: src/ui/data_view.rs src/ui/pane_hints.rs src/ui/sidebar.rs
 msgid "DDL"
 msgstr ""
 
@@ -4834,11 +4836,6 @@ msgstr ""
 msgid "Filtered"
 msgstr ""
 
-#: src/ui/data_view.rs
-#, rust-format
-msgid "{key} edits the filter"
-msgstr ""
-
 #: src/ui/data_view.rs src/ui/export.rs
 msgid "Counting…"
 msgstr ""
@@ -4847,12 +4844,17 @@ msgstr ""
 msgid "Count"
 msgstr ""
 
-#: src/ui/data_view.rs src/ui/export.rs
-msgid "Count the rows exactly"
+#: src/ui/data_view.rs
+msgid "Unordered"
 msgstr ""
 
 #: src/ui/data_view.rs
-msgid "Unordered"
+#, rust-format
+msgid "{key} edits the filter"
+msgstr ""
+
+#: src/ui/data_view.rs src/ui/export.rs
+msgid "Count the rows exactly"
 msgstr ""
 
 #: src/ui/data_view.rs
@@ -6868,6 +6870,14 @@ msgstr ""
 
 #: src/ui/object_tabs.rs src/ui/sidebar.rs
 msgid "New SQL editor"
+msgstr ""
+
+#: src/ui/pane_hints.rs
+msgid "Row panel"
+msgstr ""
+
+#: src/ui/pane_hints.rs src/ui/start.rs
+msgid "Start"
 msgstr ""
 
 #: src/ui/pane_hints.rs
@@ -10240,10 +10250,6 @@ msgstr ""
 
 #: src/ui/sql_text.rs
 msgid "Editor preview"
-msgstr ""
-
-#: src/ui/start.rs
-msgid "Start"
 msgstr ""
 
 #: src/ui/start.rs

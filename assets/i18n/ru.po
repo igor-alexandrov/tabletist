@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-27 11:14-0500\n"
+"POT-Creation-Date: 2026-11-28 21:38-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -735,8 +735,8 @@ msgstr "Добавить строку после последней"
 #: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
 #: src/app/commands.rs src/menu.rs src/ui/agent_access.rs
 #: src/ui/connect_dialog/agents.rs src/ui/history.rs src/ui/object_tabs.rs
-#: src/ui/picker.rs src/ui/quick_open.rs src/ui/settings/agents.rs
-#: src/ui/sidebar.rs
+#: src/ui/pane_hints.rs src/ui/picker.rs src/ui/quick_open.rs
+#: src/ui/settings/agents.rs src/ui/sidebar.rs
 msgid "Agents"
 msgstr "Агенты"
 
@@ -1790,7 +1790,8 @@ msgstr "Сбросить переопределение CSV под курсор�
 msgid "Reset the option"
 msgstr "Сбросить параметр"
 
-#: crates/tabletist-core/src/keymap.rs src/ui/sql_results.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/pane_hints.rs
+#: src/ui/sql_results.rs
 msgid "Results"
 msgstr "Результаты"
 
@@ -1827,7 +1828,7 @@ msgid "Run without timeout"
 msgstr "Выполнить без тайм-аута"
 
 #: crates/tabletist-core/src/keymap.rs src/ui/help.rs src/ui/history.rs
-#: src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
+#: src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
 msgid "SQL editor"
 msgstr "Редактор SQL"
 
@@ -2215,7 +2216,8 @@ msgstr "Агент"
 msgid "Appearance"
 msgstr "Оформление"
 
-#: crates/tabletist-core/src/model.rs src/ui/settings/terminal.rs
+#: crates/tabletist-core/src/model.rs src/ui/pane_hints.rs
+#: src/ui/settings/terminal.rs
 msgid "Data"
 msgstr "Данные"
 
@@ -3138,8 +3140,8 @@ msgstr[0] "Остановлен {n} агент. Доступ к {name} тепе�
 msgstr[1] "Остановлено {n} агента. Доступ к {name} теперь выключен."
 msgstr[2] "Остановлено {n} агентов. Доступ к {name} теперь выключен."
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/quick_open.rs
-#: src/ui/start.rs
+#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/pane_hints.rs
+#: src/ui/quick_open.rs src/ui/start.rs
 msgid "Tables"
 msgstr "Таблицы"
 
@@ -4895,7 +4897,7 @@ msgstr "Точно посчитать строки"
 msgid "Counting…"
 msgstr "Подсчёт…"
 
-#: src/ui/data_view.rs src/ui/sidebar.rs
+#: src/ui/data_view.rs src/ui/pane_hints.rs src/ui/sidebar.rs
 msgid "DDL"
 msgstr "DDL"
 
@@ -4992,7 +4994,7 @@ msgstr "Выполнение запроса…"
 msgid "Sort"
 msgstr "Сортировка"
 
-#: src/ui/data_view.rs src/ui/sidebar.rs
+#: src/ui/data_view.rs src/ui/pane_hints.rs src/ui/sidebar.rs
 msgid "Structure"
 msgstr "Структура"
 
@@ -7089,6 +7091,14 @@ msgstr "Вкладка {name}"
 #, rust-format
 msgid "{name} tab, unsaved"
 msgstr "Вкладка {name}, не сохранена"
+
+#: src/ui/pane_hints.rs
+msgid "Row panel"
+msgstr "Панель строки"
+
+#: src/ui/pane_hints.rs src/ui/start.rs
+msgid "Start"
+msgstr "Начало"
 
 #: src/ui/pane_hints.rs src/ui/workspace.rs
 msgid "copy as"
@@ -10670,10 +10680,6 @@ msgstr "Недавние в этом подключении"
 #: src/ui/start.rs
 msgid "Restart"
 msgstr "Перезапустить"
-
-#: src/ui/start.rs
-msgid "Start"
-msgstr "Начало"
 
 #: src/ui/start.rs
 msgid "Start typing to search"

@@ -1,11 +1,12 @@
-//! The terminal look's status line names the keys of the pane that has
-//! the keyboard: the tree's, its filter field's, the row panel's. The
-//! grid's, a SQL editor's and the views' sets are drawn by the line itself,
-//! with the pane keys added where they move.
+//! The pane that has the keyboard, as the status bars show it. The
+//! terminal look's status line names that pane's keys: the tree's, its
+//! filter field's, the row panel's (the grid's, a SQL editor's and the
+//! views' sets are drawn by the line itself, with the pane keys added where
+//! they move). The other looks' status bars name the pane itself.
 
 use crate::i18n::{Locale, Msgid, gettext, msgid, pmsgid};
 use crate::keymap::{Command, Keymap, Layout, Scope, Written};
-use crate::model::{ConnTabId, Pane, Workspace};
+use crate::model::{ConnTabId, ObjectView, Pane, Workspace};
 use crate::ui::focus::{self, Region};
 use crate::ui::widgets::Hint;
 
@@ -43,6 +44,96 @@ impl Held {
             return Self::Tree;
         }
         Self::View
+    }
+}
+
+/// The pane a desktop look's status bar names: the one the app's shortcuts
+/// reach, read as [`Held`] reads it, then by the view in front.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Named {
+    /// The tree, or the filter field above it.
+    Tables,
+    /// A table's rows.
+    Data,
+    Structure,
+    Ddl,
+    /// A SQL editor's script, or the editor with no result grid to show.
+    SqlEditor,
+    /// The result grid under a SQL editor's script.
+    Results,
+    /// A field of the row panel.
+    RowPanel,
+    Agents,
+    /// The start screen: no tab open.
+    Start,
+}
+
+impl Named {
+    /// The pane of `workspace`, the connection tab `tab`, that has the
+    /// keyboard, or that the shortcuts reach from the control that has it.
+    /// None while a dialog has the keyboard, and in the History tab (which
+    /// has no status bar to ask) unless the tree has the keys.
+    pub fn of(ctx: &egui::Context, tab: ConnTabId, workspace: &Workspace) -> Option<Self> {
+        if focus::dialog_open(ctx) {
+            return None;
+        }
+        // The start screen's search and rows take the keyboard from the
+        // tree without taking its keys.
+        if workspace.on_start() && focus::focused_region(ctx) == Some(Region::Start) {
+            return Some(Self::Start);
+        }
+        match Held::of(ctx, tab, workspace) {
+            Held::Filter | Held::Tree => return Some(Self::Tables),
+            Held::Panel => return Some(Self::RowPanel),
+            Held::View => {}
+        }
+        let sql = workspace.active_sql_tab();
+        let script = sql.map(|sql| crate::ui::sql_text::editor_id(tab, sql.id));
+        if script.is_some_and(|script| ctx.memory(|memory| memory.has_focus(script))) {
+            return Some(Self::SqlEditor);
+        }
+        // A text field in the view's own region names the view: the DDL
+        // text takes the keyboard without taking the tree's keys.
+        let in_view = focus::focused_region(ctx) == Some(Region::Grid);
+        if workspace.pane == Pane::Tree && !in_view {
+            return Some(Self::Tables);
+        }
+        if let Some(sql) = sql {
+            return Some(if crate::ui::keys::shows_grid(sql) {
+                Self::Results
+            } else {
+                Self::SqlEditor
+            });
+        }
+        if workspace.agents_in_front() {
+            return Some(Self::Agents);
+        }
+        if workspace.history_in_front() {
+            return None;
+        }
+        Some(
+            match workspace.active_object_tab().map(|object| object.view) {
+                Some(ObjectView::Data) => Self::Data,
+                Some(ObjectView::Structure) => Self::Structure,
+                Some(ObjectView::Ddl) => Self::Ddl,
+                None => Self::Start,
+            },
+        )
+    }
+
+    /// The pane's name, as the screen shows it.
+    pub fn word(self) -> Msgid {
+        match self {
+            Self::Tables => msgid("Tables"),
+            Self::Data => msgid("Data"),
+            Self::Structure => msgid("Structure"),
+            Self::Ddl => msgid("DDL"),
+            Self::SqlEditor => msgid("SQL editor"),
+            Self::Results => msgid("Results"),
+            Self::RowPanel => msgid("Row panel"),
+            Self::Agents => msgid("Agents"),
+            Self::Start => msgid("Start"),
+        }
     }
 }
 
