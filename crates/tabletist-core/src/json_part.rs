@@ -21,6 +21,9 @@ pub enum Engine {
     Postgres,
     MySql,
     MariaDb,
+    /// A MySQL session whose server has not said yet which it is (its
+    /// version is not known: not asked yet, or the asking failed).
+    MySqlOrMariaDb,
     Sqlite,
     BigQuery,
     DuckDb,
@@ -28,25 +31,24 @@ pub enum Engine {
 
 impl Engine {
     /// The engine of a session on `driver` whose server named itself
-    /// `version` (`MariaDB 11.4.2`), where that is known yet. Until it is,
-    /// a MySQL session is taken for MySQL.
+    /// `version` (`MariaDB 11.4.2`), where that is known. Until it is, a
+    /// MySQL session's paths are written in the form both servers read.
     pub fn of(driver: Driver, version: Option<&str>) -> Self {
-        match driver {
-            Driver::Postgres => Self::Postgres,
-            Driver::MySql if version.is_some_and(|version| version.starts_with("MariaDB")) => {
-                Self::MariaDb
-            }
-            Driver::MySql => Self::MySql,
-            Driver::Sqlite => Self::Sqlite,
-            Driver::BigQuery => Self::BigQuery,
-            Driver::Files => Self::DuckDb,
+        match (driver, version) {
+            (Driver::Postgres, _) => Self::Postgres,
+            (Driver::MySql, Some(version)) if version.starts_with("MariaDB") => Self::MariaDb,
+            (Driver::MySql, Some(_)) => Self::MySql,
+            (Driver::MySql, None) => Self::MySqlOrMariaDb,
+            (Driver::Sqlite, _) => Self::Sqlite,
+            (Driver::BigQuery, _) => Self::BigQuery,
+            (Driver::Files, _) => Self::DuckDb,
         }
     }
 
     fn dialect(self) -> Dialect {
         match self {
             Self::Postgres => Dialect::Postgres,
-            Self::MySql | Self::MariaDb => Dialect::MySql,
+            Self::MySql | Self::MariaDb | Self::MySqlOrMariaDb => Dialect::MySql,
             Self::Sqlite => Dialect::Sqlite,
             Self::BigQuery => Dialect::BigQuery,
             Self::DuckDb => Dialect::DuckDb,
@@ -136,6 +138,15 @@ pub fn path(
         Engine::MariaDb | Engine::BigQuery => {
             let function = if document { "JSON_QUERY" } else { "JSON_VALUE" };
             format!("{function}({name}, {})", literal(&json_path(&steps)))
+        }
+        // What MySQL's arrows stand for, which MariaDB reads too.
+        Engine::MySqlOrMariaDb => {
+            let extract = format!("JSON_EXTRACT({name}, {})", literal(&json_path(&steps)));
+            if document {
+                extract
+            } else {
+                format!("JSON_UNQUOTE({extract})")
+            }
         }
     })
 }
@@ -522,8 +533,24 @@ mod tests {
             Engine::of(Driver::MySql, Some("MySQL 8.4.3")),
             Engine::MySql
         );
-        // Not known yet: MySQL.
-        assert_eq!(Engine::of(Driver::MySql, None), Engine::MySql);
+        // Not known (not asked yet, or the asking failed): the form both
+        // servers read.
+        assert_eq!(Engine::of(Driver::MySql, None), Engine::MySqlOrMariaDb);
+        let unknown = |place: &[usize]| {
+            path(
+                COVER,
+                place,
+                Engine::MySqlOrMariaDb,
+                "image_data",
+                ValueKind::Json,
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            unknown(&[1, 4]),
+            "JSON_UNQUOTE(JSON_EXTRACT(image_data, '$.metadata.filename'))"
+        );
+        assert_eq!(unknown(&[1]), "JSON_EXTRACT(image_data, '$.metadata')");
         assert_eq!(
             Engine::of(Driver::Postgres, Some("PostgreSQL 17.2")),
             Engine::Postgres
