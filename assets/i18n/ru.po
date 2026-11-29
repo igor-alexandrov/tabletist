@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-27 11:14-0500\n"
+"POT-Creation-Date: 2026-11-28 21:41-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -6719,6 +6719,24 @@ msgstr "Свернуть все"
 #, rust-format
 msgid "Collapse {name}"
 msgstr "Свернуть {name}"
+
+#: src/ui/json_view.rs
+#, rust-format
+msgid "Copied the path to {path}"
+msgstr "Скопирован путь к {path}"
+
+#: src/ui/json_view.rs
+#, rust-format
+msgid "Copied {path}"
+msgstr "Скопировано: {path}"
+
+#: src/ui/json_view.rs
+msgid "Copy path"
+msgstr "Копировать путь"
+
+#: src/ui/json_view.rs
+msgid "Copy value"
+msgstr "Копировать значение"
 
 #: src/ui/json_view.rs
 msgid "Expand all"

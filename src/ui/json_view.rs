@@ -44,6 +44,9 @@ pub struct Doc {
     root: Json,
     lines: usize,
     containers: usize,
+    /// The text it was parsed from, which a part of it is copied from:
+    /// the tree's strings are cut and their hidden characters written out.
+    source: Box<str>,
 }
 
 pub fn parse(text: &str) -> Option<Doc> {
@@ -53,6 +56,7 @@ pub fn parse(text: &str) -> Option<Doc> {
         root,
         lines,
         containers,
+        source: text.into(),
     })
 }
 
@@ -296,13 +300,27 @@ struct Folding {
     all: Option<bool>,
 }
 
-/// Draws `doc`. `id` identifies the value; `name` (the column) is the root's
-/// accessible name.
+/// The field a document is the value of: what its tree's names start with,
+/// and what a part's path is written from.
+#[derive(Clone, Copy)]
+pub struct Field<'a> {
+    /// Its column's name as the screen shows it: the root's accessible
+    /// name, and the start of every node's.
+    pub name: &'a str,
+    /// Its column's name as the database has it.
+    pub column: &'a str,
+    /// What the column holds: a text column holding JSON is cast to it on
+    /// PostgreSQL.
+    pub kind: ValueKind,
+    pub engine: crate::json_part::Engine,
+}
+
+/// Draws `doc`, the value of `field`. `id` identifies the value.
 pub fn show(
     ui: &mut Ui,
     id: Id,
     doc: &Doc,
-    name: &str,
+    field: Field<'_>,
     locale: Locale,
     palette: &Palette,
     look: &theme::Look,
@@ -310,6 +328,10 @@ pub fn show(
     let folding: Folding = ui.data(|data| data.get_temp(id)).unwrap_or_default();
     let role = TextRole::pick(look, TextRole::Json, TextRole::OJson);
     let keys = key_color(look, palette);
+    // The node whose menu was open last frame: its lines keep their tint,
+    // the first line of an object as well as its closing one.
+    let menu = id.with("menu");
+    let menu_was: Option<Id> = ui.data(|data| data.get_temp(menu));
     let mut view = View {
         locale,
         palette,
@@ -320,17 +342,32 @@ pub fn show(
         open_all: doc.lines <= OPEN_LINES,
         rows: 0,
         folded: 0,
+        source: &doc.source,
+        field,
+        place: Vec::new(),
+        menu_was,
+        menu_now: None,
     };
     ui.scope(|ui| {
         // The role carries the design's line height.
         ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
         let slot = Slot {
             key: None,
-            name,
+            name: field.name,
             comma: false,
         };
         view.node(ui, 0, slot, &doc.root, id.with(folding.generation));
     });
+    if view.menu_now != menu_was {
+        ui.data_mut(|data| match view.menu_now {
+            Some(node) => {
+                data.insert_temp(menu, node);
+            }
+            None => data.remove::<Id>(menu),
+        });
+        // The lines drawn before the one whose menu opened take its tint.
+        ui.ctx().request_repaint();
+    }
     if view.rows >= MAX_ROWS {
         Text::one(
             look,
@@ -432,6 +469,30 @@ struct View<'a> {
     rows: usize,
     /// Folded objects and arrays drawn, so Expand all has work to do.
     folded: usize,
+    /// The document's text, which a copy reads.
+    source: &'a str,
+    field: Field<'a>,
+    /// Where the node being drawn sits: its index in each object or array
+    /// on the way down to it. Empty for the root.
+    place: Vec<usize>,
+    /// The node whose menu was open last frame, and the one open now.
+    menu_was: Option<Id>,
+    menu_now: Option<Id>,
+}
+
+/// What a line's menu copies.
+#[derive(Clone, Copy)]
+enum Pick {
+    Value,
+    Path,
+}
+
+/// The node a line is of, for its menu: its id, and its name, a path from
+/// the column (`meta.tags[0]`).
+#[derive(Clone, Copy)]
+struct Target<'s> {
+    id: Id,
+    name: &'s str,
 }
 
 /// The colour a member's name is written in: the tree's, and the editor's
@@ -450,6 +511,7 @@ impl View<'_> {
             return;
         }
         let Slot { key, name, comma } = slot;
+        let target = Target { id, name };
         let mut job = self.line();
         if let Some(key) = key {
             self.push(&mut job, key, self.keys);
@@ -486,7 +548,7 @@ impl View<'_> {
                 if comma {
                     self.push(&mut job, ",", self.palette.text);
                 }
-                self.row(ui, depth, None, job);
+                self.row(ui, depth, None, job, target);
                 return;
             }
         };
@@ -508,7 +570,7 @@ impl View<'_> {
             gettext(self.locale, "Expand {name}")
         };
         let toggle = crate::i18n::fill(&verb, &[("{name}", name)]);
-        if self.row(ui, depth, Some((open, &toggle, id)), job) {
+        if self.row(ui, depth, Some((open, &toggle, id)), job, target) {
             ui.data_mut(|data| data.insert_temp(id, !open));
         }
         if !open {
@@ -522,7 +584,9 @@ impl View<'_> {
                         name: &format!("{name}[{index}]"),
                         comma: index + 1 < items.len(),
                     };
+                    self.place.push(index);
                     self.node(ui, depth + 1, slot, item, id.with(index));
+                    self.place.pop();
                 }
             }
             Json::Object(entries) => {
@@ -533,7 +597,9 @@ impl View<'_> {
                         name: &format!("{name}.{}", &key[1..key.len() - 1]),
                         comma: index + 1 < entries.len(),
                     };
+                    self.place.push(index);
                     self.node(ui, depth + 1, slot, item, id.with(index));
+                    self.place.pop();
                 }
             }
             _ => {}
@@ -544,7 +610,8 @@ impl View<'_> {
             if comma {
                 self.push(&mut job, ",", self.palette.text);
             }
-            self.row(ui, depth, None, job);
+            // The closing line is its object's, and opens its menu.
+            self.row(ui, depth, None, job, target);
         }
     }
 
@@ -567,45 +634,132 @@ impl View<'_> {
         }
     }
 
-    /// One line: indent, then `job`; a fold toggle (whether its node is
-    /// open, its accessible name and its node's id) sits in the indent to
-    /// its left, drawn while the pointer is over the line. Returns whether
-    /// the toggle was clicked.
+    /// One line of the node `target`: indent, then `job`; a fold toggle
+    /// (whether its node is open, its accessible name and its node's id)
+    /// sits in the indent to its left, drawn while the pointer is over the
+    /// line. A secondary click opens the node's menu, and the line is
+    /// tinted while it is open. Returns whether the toggle was clicked.
     fn row(
         &mut self,
         ui: &mut Ui,
         depth: usize,
         toggle: Option<(bool, &str, Id)>,
         job: Line,
+        target: Target<'_>,
     ) -> bool {
         self.rows += 1;
         let height = self.role.row_height(ui.ctx(), self.look.faces);
-        ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            // Two characters per level, as the design's `pre` indents.
-            let indent = depth as f32 * self.role.width(ui.ctx(), self.look.faces, "  ");
-            ui.add_space(indent);
-            let left = ui.cursor().left();
-            // Long strings (paths, hashes) break anywhere, as the design
-            // wraps them, not at the last space.
-            let mut text = job.text.unwrap_or_else(|| Text::new(self.look));
-            text.job_mut().wrap.max_width = ui.available_width().max(1.0);
-            text.job_mut().wrap.break_anywhere = true;
-            let laid = text.layout(ui.ctx());
-            let label = ui.add(Label::new(laid.galley).selectable(true));
-            match toggle {
-                Some((open, text, id)) => {
-                    let rect = egui::Rect::from_min_size(
-                        egui::pos2(left - TOGGLE, label.rect.top()),
-                        vec2(TOGGLE, height),
-                    );
-                    let near = ui.rect_contains_pointer(label.rect.union(rect));
-                    self.toggle(ui, rect, id, open, text, near)
+        let (clicked, picked) = ui
+            .with_layout(Layout::left_to_right(Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                // The tint goes behind the line's text, once it is known
+                // whether its menu is open.
+                let behind = ui.painter().add(egui::Shape::Noop);
+                let edge = ui.max_rect().left();
+                // Two characters per level, as the design's `pre` indents.
+                let indent = depth as f32 * self.role.width(ui.ctx(), self.look.faces, "  ");
+                ui.add_space(indent);
+                let left = ui.cursor().left();
+                // Long strings (paths, hashes) break anywhere, as the design
+                // wraps them, not at the last space.
+                let mut text = job.text.unwrap_or_else(|| Text::new(self.look));
+                text.job_mut().wrap.max_width = ui.available_width().max(1.0);
+                text.job_mut().wrap.break_anywhere = true;
+                let laid = text.layout(ui.ctx());
+                let label = ui.add(Label::new(laid.galley).selectable(true));
+                // The menu is the node's: the label's id is its place, and
+                // the next row's document draws its lines in the same places.
+                let menu = crate::ui::menu::context_id(
+                    &label,
+                    label.id.with(target.id),
+                    self.look,
+                    self.palette,
+                    |ui| self.menu(ui),
+                );
+                if menu.is_some() {
+                    self.menu_now = Some(target.id);
                 }
-                None => false,
+                if menu.is_some() || self.menu_was == Some(target.id) {
+                    let line = egui::Rect::from_x_y_ranges(
+                        edge..=ui.max_rect().right(),
+                        label.rect.y_range(),
+                    );
+                    let tint = if self.look.terminal {
+                        self.palette.selection
+                    } else {
+                        self.palette.surface_hover
+                    };
+                    ui.painter()
+                        .set(behind, egui::Shape::rect_filled(line, 0.0, tint));
+                }
+                let clicked = match toggle {
+                    Some((open, text, id)) => {
+                        let rect = egui::Rect::from_min_size(
+                            egui::pos2(left - TOGGLE, label.rect.top()),
+                            vec2(TOGGLE, height),
+                        );
+                        let near = ui.rect_contains_pointer(label.rect.union(rect));
+                        self.toggle(ui, rect, id, open, text, near)
+                    }
+                    None => false,
+                };
+                (clicked, menu.flatten())
+            })
+            .inner;
+        if let Some(pick) = picked {
+            self.copy(ui.ctx(), pick, target.name);
+        }
+        clicked
+    }
+
+    /// A line's menu: Copy value, and Copy path but on the root, whose
+    /// path is its column. Returns what was picked.
+    fn menu(&self, ui: &mut Ui) -> Option<Pick> {
+        let mut picked = None;
+        let value = self.look.label(&gettext(self.locale, "Copy value"));
+        let item = crate::ui::menu::Item::action(&value);
+        if item.show(ui, self.look, self.palette).clicked() {
+            picked = Some(Pick::Value);
+        }
+        if !self.place.is_empty() {
+            let path = self.look.label(&gettext(self.locale, "Copy path"));
+            let item = crate::ui::menu::Item::action(&path);
+            if item.show(ui, self.look, self.palette).clicked() {
+                picked = Some(Pick::Path);
             }
-        })
-        .inner
+        }
+        // egui closes the menu on a pointer's click; a pick by key or by a
+        // screen reader closes it here.
+        if picked.is_some() {
+            ui.close();
+        }
+        picked
+    }
+
+    /// Copies the value of the node drawn now, or its path, and says so,
+    /// naming the node by `name`.
+    fn copy(&self, ctx: &egui::Context, pick: Pick, name: &str) {
+        let Field {
+            column,
+            kind,
+            engine,
+            ..
+        } = self.field;
+        let (text, said) = match pick {
+            Pick::Value => (
+                crate::json_part::value(self.source, &self.place),
+                gettext(self.locale, "Copied {path}"),
+            ),
+            Pick::Path => (
+                crate::json_part::path(self.source, &self.place, engine, column, kind),
+                gettext(self.locale, "Copied the path to {path}"),
+            ),
+        };
+        if let Some(text) = text {
+            ctx.copy_text(text);
+            let said = crate::i18n::fill(&self.look.label(&said), &[("{path}", name)]);
+            crate::ui::toast::say(ctx, &said);
+        }
     }
 
     /// The fold toggle of the node `id`. The id is the node's, not the

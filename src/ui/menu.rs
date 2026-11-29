@@ -485,7 +485,22 @@ pub fn context<R>(
     palette: &Palette,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
+    let id = egui::Popup::default_response_id(target);
+    context_id(target, id, look, palette, add)
+}
+
+/// [`context`] with the pop-up's id given: one that names what the menu
+/// is for, where `target`'s own id names only its place (a line of a
+/// document, which the next row's document draws in the same place).
+pub fn context_id<R>(
+    target: &Response,
+    id: egui::Id,
+    look: &Look,
+    palette: &Palette,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
     egui::Popup::context_menu(target)
+        .id(id)
         .frame(frame(look, palette))
         .show(|ui| rows(ui, 0.0, add))
         .map(|shown| shown.inner)

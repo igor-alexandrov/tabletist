@@ -1219,6 +1219,10 @@ fn draw(
                 texts,
                 copy_key: source.table,
                 fresh: fresh.as_ref(),
+                engine: crate::json_part::Engine::of(
+                    workspace.driver,
+                    workspace.server_version.value.as_deref(),
+                ),
             };
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -1487,6 +1491,8 @@ struct FieldSkin<'a> {
     /// The form of the new row the panel shows. `None` for a row that is
     /// loaded: a page's, a result's.
     fresh: Option<&'a Fresh>,
+    /// The engine a document's paths are written for.
+    engine: crate::json_part::Engine,
 }
 
 /// What is pending in the column `col` of the row `texts` is of.
@@ -2740,8 +2746,14 @@ fn value_of(
             ui.add_space(if look.terminal { 10.0 } else { 6.0 });
         }
         let id = Id::new(("row-panel-json", tab, tab_id, request, row, col));
+        let field = json_view::Field {
+            name: &column_name,
+            column: &column.name,
+            kind: column.kind,
+            engine: skin.engine,
+        };
         if look.terminal {
-            json_view::show(ui, id, &doc, &column_name, locale, palette, look);
+            json_view::show(ui, id, &doc, field, locale, palette, look);
         } else {
             Frame::new()
                 .fill(palette.window)
@@ -2752,7 +2764,7 @@ fn value_of(
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    json_view::show(ui, id, &doc, &column_name, locale, palette, look);
+                    json_view::show(ui, id, &doc, field, locale, palette, look);
                 });
         }
         return shown;
