@@ -451,3 +451,22 @@ fn a_name_that_writes_a_placeholder_is_said_as_it_is() {
         Some("Test {group} has no group of its own to rename")
     );
 }
+
+#[test]
+fn enter_on_a_blank_new_group_keeps_the_rows_group() {
+    let (mut harness, play, _) = bookshop(Look::omarchy());
+    let before = saves(&harness);
+    select(&mut harness, &play);
+    letter(&mut harness, Key::M, "m");
+    // Experiments, Local, then new group….
+    for _ in 0..2 {
+        letter(&mut harness, Key::J, "j");
+    }
+    harness.press(Key::Enter, Modifiers::NONE);
+    assert!(harness.has("new group:"));
+    typed(&mut harness, "   ");
+    harness.press(Key::Enter, Modifiers::NONE);
+    assert!(!harness.has("new group:"));
+    assert_eq!(group_of(&harness, &play).as_deref(), Some("Experiments"));
+    assert_eq!(saves(&harness), before);
+}

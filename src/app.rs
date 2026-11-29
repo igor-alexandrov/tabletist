@@ -3411,6 +3411,9 @@ impl App {
                 };
                 if keep {
                     match naming.what {
+                        // A blank name is no group: the row keeps its own,
+                        // as a blank rename renames nothing.
+                        crate::model::Naming::New(_) if naming.typed.trim().is_empty() => {}
                         crate::model::Naming::New(conn) => {
                             self.set_connection_group(&conn, &naming.typed);
                         }
