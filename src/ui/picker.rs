@@ -9,7 +9,7 @@ use crate::app::App;
 use crate::connections::{ConnectionId, SavedConnection, SavedConnections};
 use crate::i18n::{Msgid, fill, gettext, msgid, pmsgid};
 use crate::keymap::Command;
-use crate::model::{Action, ConnTabContent, PickerState};
+use crate::model::{Action, ConnTabContent, GroupNaming, Naming, PickerState};
 use crate::style::Icon;
 use crate::theme::{Look, Palette};
 use crate::typography::{Text, TextRole};
@@ -384,6 +384,7 @@ fn body(
         key(Command::FilterConnections),
     );
     let agent_access = key(Command::ChangeAgentAccess);
+    let (to_group, rename_group) = (key(Command::MoveToGroup), key(Command::RenameGroup));
     let again = key(Command::ConnectAgain);
     let answers = (
         key(Command::ConfirmDeleteConnection),
@@ -442,8 +443,9 @@ fn body(
         selected,
         folded,
         deleting,
+        naming,
         ..
-    } = &*picker;
+    } = picker;
 
     // Footer. While the list asks whether to delete a connection, the
     // question stands in place of the keys, and the footer grows to hold
@@ -467,6 +469,16 @@ fn body(
     let footer_y = footer.top() + 1.0 + (footer.height() - 1.0) / 2.0;
     if let Some(question) = question {
         question.show(ui, (footer, footer_side, footer_y), tab, skin, &mut actions);
+    } else if let Some(asking) = naming.as_mut().filter(|_| look.terminal) {
+        let place = (footer, footer_side, footer_y);
+        status_prompt(
+            ui,
+            place,
+            asking,
+            tab,
+            (&look, &palette, locale),
+            &mut actions,
+        );
     } else {
         let small = widgets::secondary(&look);
         // The terminal look floats no toast: what was just done (the font
@@ -483,6 +495,8 @@ fn body(
                 msgid("connect / show"),
                 pmsgid("key hint", "another"),
                 msgid("edit"),
+                pmsgid("key hint", "group"),
+                msgid("rename group"),
                 msgid("new"),
                 msgid("duplicate"),
                 msgid("delete"),
@@ -495,14 +509,16 @@ fn body(
                 (&connect, &*words[1], true),
                 (&again, &*words[2], true),
                 (&edit, &*words[3], true),
-                (&new_key, &*words[4], true),
-                (&duplicate, &*words[5], true),
-                (&delete, &*words[6], true),
-                (&filter, &*words[7], true),
+                (&to_group, &*words[4], true),
+                (&rename_group, &*words[5], true),
+                (&new_key, &*words[6], true),
+                (&duplicate, &*words[7], true),
+                (&delete, &*words[8], true),
+                (&filter, &*words[9], true),
             ];
             // Where agents can reach the app.
             if crate::endpoint::AVAILABLE {
-                hints.push((&agent_access, &*words[8], true));
+                hints.push((&agent_access, &*words[10], true));
             }
             // What does not fit beside the keyring's note gives way, from the
             // end: the window may be as narrow as 720.
@@ -629,7 +645,13 @@ fn body(
                     }
                     // Folded by its title in any case, as the groups are merged.
                     let open = !folded.iter().any(|title| same(title, &group.title));
-                    group_header(ui, &group, open, side, &look, &palette, &mut actions, tab);
+                    let heading = Heading {
+                        group: &group,
+                        open,
+                        side,
+                        tab,
+                    };
+                    group_header(ui, heading, naming, (&look, &palette, locale), &mut actions);
                     if !open {
                         continue;
                     }
@@ -698,18 +720,31 @@ fn body(
     actions
 }
 
-/// A group's heading: a chevron that folds it, its title and count.
-#[allow(clippy::too_many_arguments)] // one call site per look
-fn group_header(
-    ui: &mut egui::Ui,
-    group: &Group<'_>,
+/// What a heading shows.
+#[derive(Clone, Copy)]
+struct Heading<'g, 'a> {
+    group: &'g Group<'a>,
     open: bool,
     side: f32,
-    look: &Look,
-    palette: &Palette,
-    actions: &mut Vec<Action>,
     tab: crate::model::ConnTabId,
+}
+
+/// A group's heading: a chevron that folds it, its title and count. On
+/// macOS and Windows a group the person named is renamed from its
+/// right-click menu, and while it is its title is a field (`naming`).
+fn group_header(
+    ui: &mut egui::Ui,
+    heading: Heading<'_, '_>,
+    naming: &mut Option<GroupNaming>,
+    (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
+    actions: &mut Vec<Action>,
 ) {
+    let Heading {
+        group,
+        open,
+        side,
+        tab,
+    } = heading;
     // macOS: the heading's line and 8 below it. Terminal: 4 above a 30 pt
     // row.
     let height = if look.terminal { 34.0 } else { 16.0 + 8.0 };
@@ -718,6 +753,11 @@ fn group_header(
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &group.title));
     let title = &group.title;
     let count = group.connections.len().to_string();
+    // The heading being renamed, here: macOS and Windows only, as the
+    // terminal look asks in its status line.
+    let renaming = naming.as_mut().filter(|naming| {
+        !look.terminal && matches!(&naming.what, Naming::Rename(from) if same(from, title))
+    });
     if look.terminal {
         let y = rect.top() + 4.0 + 15.0;
         let x = rect.left() + side;
@@ -744,12 +784,15 @@ fn group_header(
             ui,
             Rect::from_center_size(pos2(x + 6.0, y), vec2(12.0, 12.0)),
         );
-        let width = widgets::paint_text(
-            ui,
-            x + 20.0,
-            y,
-            Text::one(look, TextRole::GroupLabel, title, palette.secondary),
-        );
+        let width = match renaming {
+            Some(renaming) => rename_field(ui, pos2(x + 20.0, y), renaming, tab, look, actions),
+            None => widgets::paint_text(
+                ui,
+                x + 20.0,
+                y,
+                Text::one(look, TextRole::GroupLabel, title, palette.secondary),
+            ),
+        };
         widgets::paint_text(
             ui,
             x + 20.0 + width + 8.0,
@@ -763,6 +806,116 @@ fn group_header(
             group: group.title.clone(),
         });
     }
+    // Only a group the person named is theirs to rename.
+    if !look.terminal && crate::connections::groups::renamable(group) {
+        menu::context(&response, look, palette, |ui| {
+            let rename = msgid("Rename group…").say(locale);
+            if menu::Item::action(&rename)
+                .show(ui, look, palette)
+                .clicked()
+            {
+                actions.push(Action::NameGroup {
+                    tab,
+                    what: Naming::Rename(title.clone()),
+                });
+            }
+        });
+    }
+}
+
+/// The field a heading's title becomes while it is renamed, its left end
+/// at `at`'s x and centred on its y. Enter renames, Esc or a click away
+/// keeps the title. Returns its width.
+fn rename_field(
+    ui: &mut egui::Ui,
+    at: egui::Pos2,
+    renaming: &mut GroupNaming,
+    tab: crate::model::ConnTabId,
+    look: &Look,
+    actions: &mut Vec<Action>,
+) -> f32 {
+    let size = vec2(170.0, 26.0);
+    let place = Rect::from_min_size(pos2(at.x, at.y - size.y / 2.0), size);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
+    let field = child.add_sized(
+        size,
+        widgets::field(
+            &child,
+            &mut renaming.typed,
+            look,
+            TextRole::GroupLabel,
+            size.y,
+            8,
+        )
+        .id(ui.id().with("rename-group")),
+    );
+    field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "Group name"));
+    answer_naming(ui, &field, renaming, tab, actions);
+    size.x
+}
+
+/// Gives a naming's field the keyboard when it was asked for, and answers
+/// it once the field lets the keyboard go: Enter keeps what was typed,
+/// anything else (Esc, a click away) leaves everything as it was.
+fn answer_naming(
+    ui: &egui::Ui,
+    field: &egui::Response,
+    naming: &mut GroupNaming,
+    tab: crate::model::ConnTabId,
+    actions: &mut Vec<Action>,
+) {
+    if std::mem::take(&mut naming.focus) {
+        field.request_focus();
+    } else if field.lost_focus() {
+        let keep = ui.input_mut(crate::ui::keys::take_enter);
+        actions.push(Action::AnswerGroupName { tab, keep });
+    }
+}
+
+/// The terminal look's status line while a group is named: the mode, what
+/// is asked ("new group:", "rename Experiments:"), and the field.
+fn status_prompt(
+    ui: &mut egui::Ui,
+    (footer, side, y): (Rect, f32, f32),
+    asking: &mut GroupNaming,
+    tab: crate::model::ConnTabId,
+    (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
+    actions: &mut Vec<Action>,
+) {
+    let small = widgets::secondary(look);
+    let (mode, asked) = match &asking.what {
+        Naming::New(_) => (
+            msgid("-- GROUP --"),
+            msgid("new group:").say(locale).into_owned(),
+        ),
+        Naming::Rename(from) => (
+            msgid("-- RENAME --"),
+            fill(&msgid("rename {group}:").say(locale), &[("{group}", from)]),
+        ),
+    };
+    let mut x = footer.left() + side;
+    let mode = mode.say(locale);
+    x += widgets::paint_text(
+        ui,
+        x,
+        y,
+        Text::one(look, TextRole::OGroup, &mode, palette.accent),
+    ) + 16.0;
+    x += widgets::paint_text(ui, x, y, Text::one(look, small, &asked, palette.text)) + 6.0;
+    let height = 22.0;
+    let place = Rect::from_min_max(
+        pos2(x, y - height / 2.0),
+        pos2((footer.right() - side).max(x + 80.0), y + height / 2.0),
+    );
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
+    let field = child.add_sized(
+        place.size(),
+        widgets::field(&child, &mut asking.typed, look, small, height, 4)
+            .frame(egui::Frame::NONE)
+            .id(ui.id().with("name-group")),
+    );
+    field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, &asked));
+    answer_naming(ui, &field, asking, tab, actions);
 }
 
 /// How rows draw.
@@ -1006,10 +1159,12 @@ pub(crate) fn terminal_files_line(
 /// click, Enter or a screen reader by choosing it: an open connection
 /// shows, another connects. `selected` is whether the row is the list's
 /// selection, which the keys act on.
+#[allow(clippy::too_many_arguments)] // one call site per look
 fn row_response(
     ui: &mut egui::Ui,
     rect: Rect,
     connection: &SavedConnection,
+    store: &SavedConnections,
     selected: bool,
     opening: Opening,
     skin: RowSkin<'_>,
@@ -1083,6 +1238,7 @@ fn row_response(
         if item(ui, msgid("Delete")) {
             actions.push(Action::AskDeleteConnection(id.clone()));
         }
+        group_part(ui, connection, store, tab, (look, palette, locale), actions);
         if let Some(access) = opening.agents {
             agents_part(ui, &id, access, (look, palette, locale), actions);
         }
@@ -1220,6 +1376,55 @@ fn question_button<'a>(label: &'a str, deletes: bool, look: &Look) -> ButtonSpec
     if deletes { button.danger() } else { button }
 }
 
+/// The Group part of a row's menus: the groups `connection` can be put
+/// in, of the saved connections in `store`, its own ticked, and New
+/// group…, which opens its form at Group (macOS, Windows) or asks in the
+/// status line (the terminal look).
+fn group_part(
+    ui: &mut egui::Ui,
+    connection: &SavedConnection,
+    store: &SavedConnections,
+    tab: crate::model::ConnTabId,
+    (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
+    actions: &mut Vec<Action>,
+) {
+    use crate::connections::groups;
+    menu::heading(ui, &gettext(locale, "Group"), look, palette);
+    let choices = groups::Choices::for_row(connection, &store.connections);
+    let current = choices.shown(groups::own(connection)).to_owned();
+    for title in &choices.titles {
+        let ticked = same(title, &current);
+        let name = fill(&msgid("Group {group}").say(locale), &[("{group}", title)]);
+        if menu::Item::choice(title, ticked)
+            .name(&name)
+            .show(ui, look, palette)
+            .clicked()
+            && !ticked
+        {
+            actions.push(Action::SetConnectionGroup {
+                conn: connection.id.clone(),
+                group: title.clone(),
+            });
+        }
+    }
+    let more = msgid("New group…").say(locale);
+    if menu::Item::choice(&more, false)
+        .show(ui, look, palette)
+        .clicked()
+    {
+        // It opens a form, or asks in the status line: the menu goes.
+        ui.close();
+        let conn = connection.id.clone();
+        actions.push(match look.terminal {
+            true => Action::NameGroup {
+                tab,
+                what: Naming::New(conn),
+            },
+            false => Action::NewGroupFor(conn),
+        });
+    }
+}
+
 /// The Agents part of a row's menus: what agents may do on it, the
 /// editor at its Agents part, and its Agents tab.
 fn agents_part(
@@ -1323,7 +1528,16 @@ fn mac_row(
         pos2(card.right(), rect.bottom()),
     );
     let is_selected = selected == Some(&connection.id);
-    let response = row_response(ui, rect, connection, is_selected, opening, skin, actions);
+    let response = row_response(
+        ui,
+        rect,
+        connection,
+        store,
+        is_selected,
+        opening,
+        skin,
+        actions,
+    );
     let rows = (card.height() / height).round() as usize;
     // The card's inner corners: its 10 less its border.
     let round = |on: bool| if on { 9 } else { 0 };
@@ -1618,6 +1832,8 @@ fn mac_row(
         {
             actions.push(Action::AskDeleteConnection(id.clone()));
         }
+        let tab = opening.tab;
+        group_part(ui, connection, store, tab, (look, palette, locale), actions);
         if let Some(access) = opening.agents {
             agents_part(ui, &id, access, (look, palette, locale), actions);
         }
@@ -1650,7 +1866,16 @@ fn terminal_row(
     let (rect, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), row_height(look)), Sense::hover());
     let is_selected = selected == Some(&connection.id);
-    let response = row_response(ui, rect, connection, is_selected, opening, skin, actions);
+    let response = row_response(
+        ui,
+        rect,
+        connection,
+        store,
+        is_selected,
+        opening,
+        skin,
+        actions,
+    );
     let center = rect.center().y;
     if is_selected {
         ui.painter()

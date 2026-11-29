@@ -297,6 +297,39 @@ pub(crate) fn digit_asked(
     found
 }
 
+/// `R` on the Connections list's row `conn`: the status line asks for
+/// a new title of its group, one the person named. A row with no group
+/// of its own says so instead, for the toast's while.
+fn rename_group(
+    ctx: &egui::Context,
+    app: &App,
+    tab: crate::model::ConnTabId,
+    conn: &crate::connections::ConnectionId,
+) -> Option<Action> {
+    use crate::connections::groups;
+    let connection = app.connections.get(conn)?;
+    let all: Vec<&crate::connections::SavedConnection> =
+        app.connections.connections.iter().collect();
+    let shown = groups::groups(&all);
+    let heading = shown
+        .iter()
+        .find(|group| group.connections.iter().any(|each| each.id == *conn))?;
+    if groups::own(connection).is_some() && groups::renamable(heading) {
+        return Some(Action::NameGroup {
+            tab,
+            what: crate::model::Naming::Rename(heading.title.clone()),
+        });
+    }
+    let said = app
+        .look
+        .label(
+            &crate::i18n::msgid("{connection} has no group of its own to rename").say(app.locale),
+        )
+        .replace("{connection}", &connection.name);
+    crate::ui::toast::say(ctx, &said);
+    None
+}
+
 /// The characters this frame typed with nothing held but Shift: the text
 /// events where there are any, else the keys that went down, as the
 /// characters they type on a US keyboard (a test's bare key press sends
@@ -2735,6 +2768,12 @@ fn letters(
                 }
                 (Some(Command::ChangeAgentAccess), Some(conn)) if crate::endpoint::AVAILABLE => {
                     actions.push(Action::OpenAgentAccess(conn.clone()));
+                }
+                (Some(Command::MoveToGroup), Some(conn)) => {
+                    actions.push(Action::OpenGroupList(conn.clone()));
+                }
+                (Some(Command::RenameGroup), Some(conn)) => {
+                    actions.extend(rename_group(ctx, app, tab, conn));
                 }
                 _ => {}
             }

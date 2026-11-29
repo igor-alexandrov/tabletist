@@ -3381,6 +3381,75 @@ impl App {
                     }
                 }
             }
+            Action::NewGroupFor(conn) => {
+                self.apply(Action::EditConnection(conn));
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    // The keyboard goes to Group's field, not to Name.
+                    form.group_typed = Some(String::new());
+                    form.focus_group = true;
+                    form.focus_name = false;
+                }
+            }
+            Action::SetConnectionGroup { conn, group } => self.set_connection_group(&conn, &group),
+            Action::NameGroup { tab, what } => {
+                let typed = match &what {
+                    crate::model::Naming::New(_) => String::new(),
+                    crate::model::Naming::Rename(title) => title.clone(),
+                };
+                if let Some(picker) = self.picker_mut(tab) {
+                    picker.naming = Some(crate::model::GroupNaming {
+                        what,
+                        typed,
+                        focus: true,
+                    });
+                }
+            }
+            Action::AnswerGroupName { tab, keep } => {
+                let Some(naming) = self.picker_mut(tab).and_then(|picker| picker.naming.take())
+                else {
+                    return;
+                };
+                if keep {
+                    match naming.what {
+                        crate::model::Naming::New(conn) => {
+                            self.set_connection_group(&conn, &naming.typed);
+                        }
+                        crate::model::Naming::Rename(from) => {
+                            self.rename_connection_group(&from, &naming.typed);
+                        }
+                    }
+                }
+            }
+            Action::OpenGroupList(conn) => {
+                let saved = &self.connections.connections;
+                let names = crate::backend::agent_names(saved);
+                let found = saved.iter().zip(&names).find(|(saved, _)| saved.id == conn);
+                if let Some((connection, name)) = found {
+                    let choices = crate::connections::groups::Choices::for_row(connection, saved);
+                    let current = choices
+                        .shown(crate::connections::groups::own(connection))
+                        .to_owned();
+                    let lit = choices
+                        .titles
+                        .iter()
+                        .position(|title| crate::connections::groups::same(title, &current))
+                        .unwrap_or_default();
+                    self.dialog = Some(Dialog::GroupList(Box::new(crate::model::GroupList {
+                        conn,
+                        name: name.clone(),
+                        titles: choices.titles,
+                        current,
+                        lit,
+                    })));
+                }
+            }
+            Action::MoveGroupList(step) => {
+                if let Some(Dialog::GroupList(list)) = &mut self.dialog {
+                    // The titles, then new group….
+                    let last = list.titles.len();
+                    list.lit = list.lit.saturating_add_signed(step).min(last);
+                }
+            }
             Action::SetAgentAccess { conn, access } => self.set_agent_access(&conn, access),
             Action::OpenAgentAccess(conn) => {
                 let saved = &self.connections.connections;
@@ -7511,6 +7580,36 @@ impl App {
         saved.agents.access = access;
         self.connections.upsert(saved);
         self.save_connections();
+    }
+
+    /// Puts `conn` in `group`, as its row chose it: the rule's own group,
+    /// or a blank one, clears what it saved. Saved where it changed.
+    fn set_connection_group(&mut self, conn: &crate::connections::ConnectionId, group: &str) {
+        let Some(mut saved) = self.connections.get(conn).cloned() else {
+            return;
+        };
+        let group = match group.trim() {
+            "" => None,
+            group => {
+                crate::connections::groups::moved(&saved, group, &self.connections.connections)
+            }
+        };
+        if saved.group == group {
+            return;
+        }
+        saved.group = group;
+        self.connections.upsert(saved);
+        self.save_connections();
+    }
+
+    /// Renames the Connections list's heading `from` to `to`, every
+    /// connection under it, and saves them.
+    fn rename_connection_group(&mut self, from: &str, to: &str) {
+        let before = self.connections.connections.clone();
+        crate::connections::groups::rename(&mut self.connections.connections, from, to);
+        if self.connections.connections != before {
+            self.save_connections();
+        }
     }
 
     /// Stops one agent's session. Its line goes when the backend says the

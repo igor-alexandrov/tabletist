@@ -47,6 +47,28 @@ pub struct PickerState {
     /// The connection's form the question was asked from, as it was:
     /// keeping the connection opens it again, edits and all.
     pub form: Option<Box<ConnectionForm>>,
+    /// A group being named: a heading's title being renamed (macOS and
+    /// Windows draw the field in the heading), or, in the terminal look,
+    /// the status line asking for a new group or a new title.
+    pub naming: Option<GroupNaming>,
+}
+
+/// A group being named in the Connections list, and what is typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupNaming {
+    pub what: Naming,
+    pub typed: String,
+    /// Put the keyboard in the field on the next frame.
+    pub focus: bool,
+}
+
+/// What a name typed in the Connections list is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Naming {
+    /// A new group, for this connection.
+    New(ConnectionId),
+    /// The heading with this title, renamed.
+    Rename(String),
 }
 
 /// Everything that changes application state. Views push these; `App::apply`
@@ -80,6 +102,31 @@ pub enum Action {
         tab: ConnTabId,
         group: String,
     },
+    /// Put a connection in a group, from its row's menus or the terminal
+    /// look's list: the rule's own group chosen clears the saved one.
+    SetConnectionGroup {
+        conn: ConnectionId,
+        group: String,
+    },
+    /// New group… in a row's menu: the connection's form, with Group's
+    /// field open and the keyboard in it.
+    NewGroupFor(ConnectionId),
+    /// Start naming a group in the picker: a heading's Rename group…,
+    /// `R`, and the terminal look's new group….
+    NameGroup {
+        tab: ConnTabId,
+        what: Naming,
+    },
+    /// The answer to the naming: Enter (`keep`) renames or moves, Esc
+    /// leaves everything as it was.
+    AnswerGroupName {
+        tab: ConnTabId,
+        keep: bool,
+    },
+    /// Open the terminal look's list of the groups a connection can go in.
+    OpenGroupList(ConnectionId),
+    /// Move the list's cursor.
+    MoveGroupList(isize),
     /// Open the connection dialog for a new connection.
     NewConnection,
     EditConnection(ConnectionId),
@@ -3472,6 +3519,8 @@ pub enum Dialog {
     Conflict(Box<ConflictPrompt>),
     /// What agents may do on a connection, in the terminal look's box.
     AgentAccess(Box<AgentAccessBox>),
+    /// The groups a connection can be put in, in the terminal look's list.
+    GroupList(Box<GroupList>),
     /// The Copy as menu: ⌥⌘C, `gy`, or the row panel's Copy row ▾.
     CopyAs(Box<CopyAsMenu>),
     /// The Export sheet (the terminal look's float) over a table's tab.
@@ -3577,6 +3626,21 @@ pub struct AgentAccessBox {
     pub name: String,
     /// The level the box's cursor is on.
     pub chosen: crate::connections::AgentAccess,
+}
+
+/// The terminal look's list of the groups a connection can be put in:
+/// `m` on a row of the Connections list.
+#[derive(Debug)]
+pub struct GroupList {
+    pub conn: ConnectionId,
+    /// As the list's title names it: "Bookshop · staging".
+    pub name: String,
+    /// The groups, in the list's order: new group… comes after them.
+    pub titles: Vec<String>,
+    /// The connection's group, ticked.
+    pub current: String,
+    /// The row the cursor is on: one past the titles is new group….
+    pub lit: usize,
 }
 
 /// What waits for the user's answer about pending changes.

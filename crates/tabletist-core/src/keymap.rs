@@ -238,6 +238,8 @@ pub enum When {
     Conflict,
     /// The box of what agents may do on a connection, in the terminal look.
     AgentAccess,
+    /// The list of the groups a connection can go in, in the terminal look.
+    GroupList,
     /// The question about leaving with pending changes.
     Leaving,
     /// The question before a run that changes every row of a table.
@@ -492,6 +494,11 @@ commands! {
     ConnectAgain = "connect_again",
     MoveInConnections = "move_in_connections",
     FilterConnections = "filter_connections",
+    MoveToGroup = "move_to_group",
+    RenameGroup = "rename_group",
+    MoveInGroupList = "move_in_group_list",
+    ChooseGroup = "choose_group",
+    CloseGroupList = "close_group_list",
     // Navigation.
     FindObject = "find_object",
     FilterObjects = "filter_objects",
@@ -896,6 +903,19 @@ impl Command {
             C::ConnectAgain => info(msgid("Open the connection again"), "", Window),
             C::MoveInConnections => info(msgid("Move in the connections"), "", Window),
             C::FilterConnections => info(msgid("Filter the connections"), "", Window),
+            C::MoveToGroup => info(
+                msgid("Move the connection to a group, or a new one"),
+                "",
+                Window,
+            ),
+            C::RenameGroup => info(msgid("Rename the connection's group"), "", Window),
+            C::MoveInGroupList => info(msgid("Move among the groups"), "", Prompts),
+            C::ChooseGroup => info(
+                msgid("Put the connection in the highlighted group"),
+                "",
+                Prompts,
+            ),
+            C::CloseGroupList => info(msgid("Close the groups"), "", Prompts),
             C::FindObject => info(msgid("Find any object"), "Find any object", Navigation),
             C::FilterObjects => info(msgid("Filter the sidebar's objects"), "", Navigation),
             C::LeaveFilter => info(msgid("Leave the filter for the tree"), "", Navigation),
@@ -1697,6 +1717,17 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("j"), k("k"), k("up"), k("down")]).shown("j/k"),
         ),
         bind(C::FilterConnections, CONNECTIONS, NONE, keys(&[k("/")])),
+        bind(C::MoveToGroup, CONNECTIONS, NONE, keys(&[k("m")])),
+        bind(C::RenameGroup, CONNECTIONS, NONE, keys(&[k("R")])),
+        bind(
+            C::MoveInGroupList,
+            PROMPT,
+            NONE,
+            keys(&[k("j"), k("k")]).shown("j/k"),
+        )
+        .when(When::GroupList),
+        bind(C::ChooseGroup, PROMPT, NONE, keys(&[k("enter")])).when(When::GroupList),
+        bind(C::CloseGroupList, PROMPT, NONE, keys(&[k("esc")])).when(When::GroupList),
         // Navigation.
         // Quick open, from anywhere in a connection's window. The Omarchy
         // `/` filters the sidebar's tree where it is.
