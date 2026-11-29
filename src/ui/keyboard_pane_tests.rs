@@ -204,6 +204,22 @@ fn the_row_panel_is_named_while_its_fields_have_the_keyboard() {
     }
 }
 
+/// A JSON field's tree is the row panel's: the pill says Row panel while
+/// the tree has the keys, and again once Esc gives them back to the field.
+#[test]
+fn the_row_panel_is_named_while_a_json_fields_tree_has_the_keys() {
+    for look in DESKTOP {
+        let (mut harness, tab, id) = super::tests::json_field(look, r#"{"plan":"pro"}"#);
+        expect(&mut harness, look, "Row panel");
+        harness.press(Key::ArrowRight, Modifiers::NONE);
+        assert!(super::tests::in_tree(&harness, tab, id), "{}", look.name);
+        expect(&mut harness, look, "Row panel");
+        harness.press(Key::Escape, Modifiers::NONE);
+        assert!(!super::tests::in_tree(&harness, tab, id), "{}", look.name);
+        expect(&mut harness, look, "Row panel");
+    }
+}
+
 /// The Structure view names itself.
 #[test]
 fn the_structure_view_is_named() {

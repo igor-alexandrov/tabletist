@@ -265,6 +265,7 @@ cursor is on.
 | Enter, `i` | Edit the field |
 | `[` `]` | Previous and next row, while the panel shows. Where there is an error to go to, the bracket waits for the key after it: `e` goes to the error, and any other key steps the row. A key that moves then moves on from there; a key that edits, and `:`, are dropped, so the edit never lands on the row you left: press it again |
 | `za` | Fold the documents in it |
+| `l` | On a JSON field, go into its tree: there `j` `k` move by line, `gg` `G` go to the first and last, `h` `l` fold or go up and in, `za` folds the line's node, `yy` copies the line's value and `yp` its path, and Esc goes back to the field |
 | `cc`, `x`, `D`, `u` | Work on the field as they do on its cell |
 | `E` | [Export]({% link _guide/browsing-data.md %}#exporting) the panel's row alone: the float |
 | Ctrl+H | Back to the grid, on that field's cell |

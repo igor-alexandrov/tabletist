@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use egui::cache::{ComputerMut, FrameCache};
-use egui::{Align, Color32, Id, Label, Layout, Sense, Ui, WidgetInfo, vec2};
+use egui::{Align, Color32, CornerRadius, Id, Label, Layout, Sense, Ui, WidgetInfo, vec2};
 use serde::de::{MapAccess, SeqAccess, Visitor};
 use tabletist_db::{Value, ValueKind};
 
@@ -313,6 +313,103 @@ pub struct Field<'a> {
     /// PostgreSQL.
     pub kind: ValueKind,
     pub engine: crate::json_part::Engine,
+    /// The field's keyboard stop, where the field takes the keys: its tree
+    /// takes them from there ([`enter`]). None where it takes none.
+    pub stop: Option<Id>,
+}
+
+/// The keyboard stop of the tree of the field whose stop is `field`: one
+/// per field, as the field's is.
+pub fn tree_stop(field: Id) -> Id {
+    field.with("json-tree")
+}
+
+/// What a key asked of a tree, which it does as it is drawn next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    Up,
+    Down,
+    First,
+    Last,
+    /// Unfold, or go to the first child.
+    Right,
+    /// Fold, or go up to the parent; from the folded root, the field.
+    Left,
+    /// Fold or unfold the line's node.
+    Fold,
+    CopyValue,
+    CopyPath,
+    Menu,
+    /// Back to the field.
+    Leave,
+}
+
+fn asks_id(stop: Id) -> Id {
+    stop.with("asks")
+}
+
+/// Leaves `ask` for the tree of the field `field`, to answer as it is
+/// drawn: the keys are read before the panel is.
+pub fn ask(ctx: &egui::Context, field: Id, ask: Ask) {
+    let id = asks_id(tree_stop(field));
+    ctx.data_mut(|data| data.get_temp_mut_or_default::<Vec<Ask>>(id).push(ask));
+}
+
+/// Gives the keys to the tree of the field `field`, if its value was
+/// drawn as one last frame. Returns whether it was.
+pub fn enter(ctx: &egui::Context, field: Id) -> bool {
+    if !drawn(ctx, field) {
+        return false;
+    }
+    let stop = tree_stop(field);
+    ctx.data_mut(|data| {
+        data.remove::<Id>(stop.with("doc"));
+        data.remove::<Vec<Ask>>(asks_id(stop));
+    });
+    ctx.memory_mut(|memory| memory.request_focus(stop));
+    true
+}
+
+/// Whether the value of the field `field` was drawn as a tree last frame,
+/// where the field takes the keys.
+pub fn drawn(ctx: &egui::Context, field: Id) -> bool {
+    let at: Option<u64> = ctx.data(|data| data.get_temp(tree_stop(field).with("drawn")));
+    at.is_some_and(|pass| pass + 1 >= ctx.cumulative_pass_nr())
+}
+
+/// Whether the tree of the field `field` has the keys.
+pub fn has_keys(ctx: &egui::Context, field: Id) -> bool {
+    ctx.memory(|memory| memory.has_focus(tree_stop(field)))
+}
+
+/// Where the keys are in a tree: a node, by its place, on its first line
+/// or its closing one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Spot {
+    place: Vec<usize>,
+    closing: bool,
+}
+
+/// A line as it was drawn, for the keys to move over.
+#[derive(Clone)]
+struct Seen {
+    spot: Spot,
+    /// An object's or array's: its fold's id, and whether it is open.
+    fold: Option<(Id, bool)>,
+    /// Its node's name, a path from the column (`meta.tags[0]`).
+    name: String,
+    /// Its menu's pop-up.
+    menu: Id,
+}
+
+/// What answering an ask came to.
+enum Answer {
+    /// Go on with the next ask.
+    Next,
+    /// A fold changed the lines: the asks left wait for them to be drawn.
+    Redraw,
+    /// The keys went back to the field.
+    Left,
 }
 
 /// Draws `doc`, the value of `field`. `id` identifies the value.
@@ -332,6 +429,63 @@ pub fn show(
     // the first line of an object as well as its closing one.
     let menu = id.with("menu");
     let menu_was: Option<Id> = ui.data(|data| data.get_temp(menu));
+    let stop = field.stop.map(tree_stop);
+    let cursor_id = id.with("cursor");
+    let mut cursor: Spot = ui.data(|data| data.get_temp(cursor_id)).unwrap_or_default();
+    let before = cursor.clone();
+    let mut has_keys = stop.is_some_and(|stop| ui.memory(|memory| memory.has_focus(stop)));
+    if let (Some(stop), Some(field_stop), true) = (stop, field.stop, has_keys) {
+        // The keys are this document's: another under the stop (the next
+        // row's, or this one saved or reloaded) gives them to the field.
+        let had: Option<Id> = ui.data(|data| data.get_temp(stop.with("doc")));
+        if had.is_some_and(|had| had != id) {
+            give_back(ui.ctx(), stop, field_stop);
+            has_keys = false;
+        } else {
+            ui.data_mut(|data| data.insert_temp(stop.with("doc"), id));
+            let lines: Option<Arc<Vec<Seen>>> = ui.data(|data| data.get_temp(id.with("lines")));
+            let asks: Vec<Ask> =
+                ui.data_mut(|data| data.remove_temp(asks_id(stop)).unwrap_or_default());
+            if let Some(lines) = lines.filter(|lines| !lines.is_empty()) {
+                let part = Part {
+                    source: &doc.source,
+                    field,
+                    locale,
+                    look,
+                };
+                let mut asks = asks.into_iter();
+                for ask in asks.by_ref() {
+                    match answer(ui.ctx(), &lines, &mut cursor, ask, &part) {
+                        Answer::Next => {}
+                        Answer::Redraw => break,
+                        Answer::Left => {
+                            give_back(ui.ctx(), stop, field_stop);
+                            has_keys = false;
+                            break;
+                        }
+                    }
+                }
+                // A fold the keys did not make (a click on a toggle, or
+                // Collapse all) can hide the cursor's line: the line of the
+                // folded node it is under takes the cursor.
+                if has_keys {
+                    let at = shown_at(&lines, &cursor);
+                    if lines[at].spot != cursor {
+                        cursor = lines[at].spot.clone();
+                    }
+                }
+                // What a fold left waits for its lines: the next frame.
+                let left: Vec<Ask> = asks.collect();
+                if has_keys && !left.is_empty() {
+                    ui.data_mut(|data| data.insert_temp(asks_id(stop), left));
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
+    }
+    if cursor != before {
+        ui.data_mut(|data| data.insert_temp(cursor_id, cursor.clone()));
+    }
     let mut view = View {
         locale,
         palette,
@@ -347,8 +501,14 @@ pub fn show(
         place: Vec::new(),
         menu_was,
         menu_now: None,
+        stop: stop.filter(|_| has_keys),
+        cursor,
+        moved: false,
+        seen: Vec::new(),
+        cursor_line: None,
     };
-    ui.scope(|ui| {
+    view.moved = view.cursor != before;
+    let drawn = ui.scope(|ui| {
         // The role carries the design's line height.
         ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
         let slot = Slot {
@@ -358,6 +518,12 @@ pub fn show(
         };
         view.node(ui, 0, slot, &doc.root, id.with(folding.generation));
     });
+    // A tree its field can give the keys to keeps its lines for them.
+    if let Some(stop) = stop {
+        tree_keys(ui, stop, drawn.response.rect, &view, field.name);
+        let seen = std::mem::take(&mut view.seen);
+        ui.data_mut(|data| data.insert_temp(id.with("lines"), Arc::new(seen)));
+    }
     if view.menu_now != menu_was {
         ui.data_mut(|data| match view.menu_now {
             Some(node) => {
@@ -478,6 +644,194 @@ struct View<'a> {
     /// The node whose menu was open last frame, and the one open now.
     menu_was: Option<Id>,
     menu_now: Option<Id>,
+    /// The tree's keyboard stop, while it has the keys.
+    stop: Option<Id>,
+    /// Where the keys are, and whether a key moved them this frame.
+    cursor: Spot,
+    moved: bool,
+    /// The lines drawn, in order.
+    seen: Vec<Seen>,
+    /// The cursor's line's label, for a screen reader.
+    cursor_line: Option<Id>,
+}
+
+/// What a copy reads: the document's text, its field, and how to say it.
+struct Part<'a> {
+    source: &'a str,
+    field: Field<'a>,
+    locale: Locale,
+    look: &'a theme::Look,
+}
+
+/// Gives the keys back from the tree `stop` to its field.
+fn give_back(ctx: &egui::Context, stop: Id, field: Id) {
+    ctx.data_mut(|data| {
+        data.remove::<Id>(stop.with("doc"));
+        data.remove::<Vec<Ask>>(asks_id(stop));
+    });
+    ctx.memory_mut(|memory| memory.request_focus(field));
+}
+
+/// Where `cursor` is among the `lines` drawn: its own line, or the line of
+/// the folded node it is under. A closing line its node's fold hid gives
+/// way to its node's line.
+fn shown_at(lines: &[Seen], cursor: &Spot) -> usize {
+    lines
+        .iter()
+        .position(|line| line.spot == *cursor)
+        .or_else(|| {
+            (0..=cursor.place.len()).rev().find_map(|depth| {
+                let spot = Spot {
+                    place: cursor.place[..depth].to_vec(),
+                    closing: false,
+                };
+                lines.iter().position(|line| line.spot == spot)
+            })
+        })
+        .unwrap_or(0)
+}
+
+/// Answers one ask of the keys, over the `lines` last drawn.
+fn answer(
+    ctx: &egui::Context,
+    lines: &[Seen],
+    cursor: &mut Spot,
+    ask: Ask,
+    part: &Part<'_>,
+) -> Answer {
+    let at = shown_at(lines, cursor);
+    let line = &lines[at];
+    let last = lines.len() - 1;
+    let go = |cursor: &mut Spot, to: usize| *cursor = lines[to].spot.clone();
+    // The node's parent's first line, where there is one.
+    let parent = |spot: &Spot| {
+        let (_, up) = spot.place.split_last()?;
+        let spot = Spot {
+            place: up.to_vec(),
+            closing: false,
+        };
+        lines.iter().find(|line| line.spot == spot)
+    };
+    let fold = |fold: Id, open: bool| ctx.data_mut(|data| data.insert_temp(fold, open));
+    match ask {
+        Ask::Up => go(cursor, at.saturating_sub(1)),
+        Ask::Down => go(cursor, (at + 1).min(last)),
+        Ask::First => go(cursor, 0),
+        Ask::Last => go(cursor, last),
+        Ask::Right => match line.fold {
+            Some((id, false)) => {
+                fold(id, true);
+                *cursor = line.spot.clone();
+                return Answer::Redraw;
+            }
+            Some((_, true)) if !line.spot.closing && at < last => go(cursor, at + 1),
+            _ => *cursor = line.spot.clone(),
+        },
+        Ask::Left => match (line.fold, parent(&line.spot)) {
+            (Some((id, true)), _) => {
+                fold(id, false);
+                *cursor = Spot {
+                    place: line.spot.place.clone(),
+                    closing: false,
+                };
+                return Answer::Redraw;
+            }
+            (_, Some(up)) => *cursor = up.spot.clone(),
+            (_, None) => return Answer::Left,
+        },
+        Ask::Fold => {
+            // A value's fold is its parent's.
+            let node = if line.fold.is_some() {
+                Some(line)
+            } else {
+                parent(&line.spot)
+            };
+            if let Some((node, (id, open))) = node.and_then(|node| Some((node, node.fold?))) {
+                fold(id, !open);
+                *cursor = Spot {
+                    place: node.spot.place.clone(),
+                    closing: false,
+                };
+                return Answer::Redraw;
+            }
+        }
+        Ask::CopyValue => copy(ctx, part, &line.spot.place, Pick::Value, &line.name),
+        Ask::CopyPath => copy(ctx, part, &line.spot.place, Pick::Path, &line.name),
+        Ask::Menu => {
+            *cursor = line.spot.clone();
+            egui::Popup::open_id(ctx, line.menu);
+            ctx.data_mut(|data| data.insert_temp(line.menu.with("by key"), true));
+        }
+        Ask::Leave => return Answer::Left,
+    }
+    Answer::Next
+}
+
+/// Copies the value of the node at `place`, or its path, and says so,
+/// naming the node by `name`. The whole document has no path.
+fn copy(ctx: &egui::Context, part: &Part<'_>, place: &[usize], pick: Pick, name: &str) {
+    let Field {
+        column,
+        kind,
+        engine,
+        ..
+    } = part.field;
+    let (text, said) = match pick {
+        Pick::Value => (
+            crate::json_part::value(part.source, place),
+            gettext(part.locale, "Copied {path}"),
+        ),
+        Pick::Path => (
+            crate::json_part::path(part.source, place, engine, column, kind),
+            gettext(part.locale, "Copied the path to {path}"),
+        ),
+    };
+    match text {
+        Some(text) => {
+            ctx.copy_text(text);
+            let said = crate::i18n::fill(&part.look.label(&said), &[("{path}", name)]);
+            crate::ui::toast::say(ctx, &said);
+        }
+        None if place.is_empty() => {
+            let said = gettext(part.locale, "The whole document has no path");
+            crate::ui::toast::say(ctx, &part.look.label(&said));
+        }
+        None => {}
+    }
+}
+
+/// The tree's keyboard stop, over the lines it drew in `rect`: it takes
+/// the keys only from its field ([`enter`]), never by Tab, so it is a
+/// stop only while it has them. A screen reader hears it as a tree, named
+/// by its column, at the cursor's line.
+fn tree_keys(ui: &mut Ui, stop: Id, rect: egui::Rect, view: &View<'_>, name: &str) {
+    let ctx = ui.ctx().clone();
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| data.insert_temp(stop.with("drawn"), pass));
+    if view.stop.is_none() {
+        return;
+    }
+    let response = ui.interact(rect, stop, Sense::focusable_noninteractive());
+    // Its focus is the ring on the cursor's line, as the sidebar's tree
+    // draws it: none round the whole tree.
+    crate::ui::focus::hint(ui, &response, rect, crate::ui::focus::Ring::Own);
+    // The tree's keys are read in `ui/keys.rs`: egui neither moves the
+    // keyboard off it with the arrows nor drops it with Esc.
+    let keys = egui::EventFilter {
+        vertical_arrows: true,
+        horizontal_arrows: true,
+        escape: true,
+        ..Default::default()
+    };
+    ctx.memory_mut(|memory| memory.set_focus_lock_filter(stop, keys));
+    let line = view.cursor_line;
+    ctx.accesskit_node_builder(response.id, |node| {
+        node.set_role(egui::accesskit::Role::Tree);
+        node.set_label(name);
+        if let Some(line) = line {
+            node.set_active_descendant(line.accesskit_id());
+        }
+    });
 }
 
 /// What a line's menu copies.
@@ -488,11 +842,14 @@ enum Pick {
 }
 
 /// The node a line is of, for its menu: its id, and its name, a path from
-/// the column (`meta.tags[0]`).
+/// the column (`meta.tags[0]`). An object's or array's lines have its
+/// fold (its id, and whether it is open), and its last is its closing one.
 #[derive(Clone, Copy)]
 struct Target<'s> {
     id: Id,
     name: &'s str,
+    fold: Option<(Id, bool)>,
+    closing: bool,
 }
 
 /// The colour a member's name is written in: the tree's, and the editor's
@@ -511,7 +868,12 @@ impl View<'_> {
             return;
         }
         let Slot { key, name, comma } = slot;
-        let target = Target { id, name };
+        let target = Target {
+            id,
+            name,
+            fold: None,
+            closing: false,
+        };
         let mut job = self.line();
         if let Some(key) = key {
             self.push(&mut job, key, self.keys);
@@ -555,6 +917,10 @@ impl View<'_> {
         let open = ui
             .data(|data| data.get_temp(id))
             .unwrap_or(self.all.unwrap_or(depth == 0 || self.open_all));
+        let target = Target {
+            fold: Some((id, open)),
+            ..target
+        };
         self.push(&mut job, open_bracket, self.palette.text);
         if !open {
             self.folded += 1;
@@ -611,6 +977,10 @@ impl View<'_> {
                 self.push(&mut job, ",", self.palette.text);
             }
             // The closing line is its object's, and opens its menu.
+            let target = Target {
+                closing: true,
+                ..target
+            };
             self.row(ui, depth, None, job, target);
         }
     }
@@ -667,23 +1037,23 @@ impl View<'_> {
                 text.job_mut().wrap.break_anywhere = true;
                 let laid = text.layout(ui.ctx());
                 let label = ui.add(Label::new(laid.galley).selectable(true));
+                let line =
+                    egui::Rect::from_x_y_ranges(edge..=ui.max_rect().right(), label.rect.y_range());
                 // The menu is the node's: the label's id is its place, and
                 // the next row's document draws its lines in the same places.
-                let menu = crate::ui::menu::context_id(
-                    &label,
-                    label.id.with(target.id),
-                    self.look,
-                    self.palette,
-                    |ui| self.menu(ui),
-                );
+                let popup = label.id.with(target.id);
+                // Opened by a key, under the line's text, not at the pointer.
+                let by_key = popup.with("by key");
+                let keyed = ui.data(|data| data.get_temp::<bool>(by_key)).is_some();
+                let at = keyed.then(|| label.rect.left_bottom());
+                let menu =
+                    crate::ui::menu::context_at(&label, popup, at, self.look, self.palette, |ui| {
+                        self.menu(ui, popup)
+                    });
                 if menu.is_some() {
                     self.menu_now = Some(target.id);
                 }
                 if menu.is_some() || self.menu_was == Some(target.id) {
-                    let line = egui::Rect::from_x_y_ranges(
-                        edge..=ui.max_rect().right(),
-                        label.rect.y_range(),
-                    );
                     let tint = if self.look.terminal {
                         self.palette.selection
                     } else {
@@ -691,6 +1061,64 @@ impl View<'_> {
                     };
                     ui.painter()
                         .set(behind, egui::Shape::rect_filled(line, 0.0, tint));
+                }
+                // A menu a key opened gives the keys back to the tree as
+                // it closes, and forgets that it lit its first item, so the
+                // next key that opens it lights it again.
+                if menu.is_none() && keyed {
+                    ui.data_mut(|data| {
+                        data.remove::<bool>(by_key);
+                        data.remove::<bool>(popup.with("given"));
+                    });
+                    if let Some(stop) = self.stop.or(self.field.stop.map(tree_stop)) {
+                        ui.memory_mut(|memory| memory.request_focus(stop));
+                    }
+                }
+                let spot = Spot {
+                    place: self.place.clone(),
+                    closing: target.closing,
+                };
+                // The line the keys are on takes the ring a focused row
+                // takes, as the sidebar's tree draws its cursor.
+                if self.stop.is_some() && spot == self.cursor {
+                    ui.painter().rect_stroke(
+                        line,
+                        CornerRadius::same(self.look.radius.saturating_sub(2)),
+                        egui::Stroke::new(2.0, self.palette.accent),
+                        egui::StrokeKind::Inside,
+                    );
+                    if self.moved {
+                        ui.scroll_to_rect(line, None);
+                    }
+                    self.cursor_line = Some(label.id);
+                }
+                // A screen reader hears the line as an item of the tree:
+                // its text, then its node's path.
+                let closing = target.closing;
+                let said = if closing {
+                    crate::i18n::fill(
+                        &gettext(self.locale, "{path}, end"),
+                        &[("{path}", target.name)],
+                    )
+                } else {
+                    target.name.to_owned()
+                };
+                let expanded = target.fold.filter(|_| !closing).map(|(_, open)| open);
+                ui.ctx().accesskit_node_builder(label.id, |node| {
+                    node.set_role(egui::accesskit::Role::TreeItem);
+                    node.set_level(depth + 1);
+                    if let Some(open) = expanded {
+                        node.set_expanded(open);
+                    }
+                    node.set_description(said);
+                });
+                if self.field.stop.is_some() {
+                    self.seen.push(Seen {
+                        spot,
+                        fold: target.fold,
+                        name: target.name.to_owned(),
+                        menu: popup,
+                    });
                 }
                 let clicked = match toggle {
                     Some((open, text, id)) => {
@@ -707,23 +1135,49 @@ impl View<'_> {
             })
             .inner;
         if let Some(pick) = picked {
-            self.copy(ui.ctx(), pick, target.name);
+            let part = Part {
+                source: self.source,
+                field: self.field,
+                locale: self.locale,
+                look: self.look,
+            };
+            copy(ui.ctx(), &part, &self.place, pick, target.name);
         }
         clicked
     }
 
-    /// A line's menu: Copy value, and Copy path but on the root, whose
-    /// path is its column. Returns what was picked.
-    fn menu(&self, ui: &mut Ui) -> Option<Pick> {
+    /// A line's menu, `popup`: Copy value, and Copy path but on the root,
+    /// whose path is its column. Each names its key in the tree. Opened by
+    /// a key, its first row takes the keys. Returns what was picked.
+    fn menu(&self, ui: &mut Ui, popup: Id) -> Option<Pick> {
+        use crate::keymap::{Command, Scope};
         let mut picked = None;
+        let key =
+            |command| crate::ui::keys::written_in(ui.ctx(), self.look, command, Scope::Inspector);
+        let (value_key, path_key) = (key(Command::CopyJsonValue), key(Command::CopyJsonPath));
         let value = self.look.label(&gettext(self.locale, "Copy value"));
-        let item = crate::ui::menu::Item::action(&value);
-        if item.show(ui, self.look, self.palette).clicked() {
+        let item = crate::ui::menu::Item::action(&value)
+            .hint("", &value_key)
+            .hint_shown(true);
+        let first = item.show(ui, self.look, self.palette);
+        let given = popup.with("given");
+        let by_key = ui
+            .data(|data| data.get_temp::<bool>(popup.with("by key")))
+            .is_some();
+        if by_key && ui.data(|data| data.get_temp::<bool>(given)).is_none() {
+            first.request_focus();
+            ui.data_mut(|data| data.insert_temp(given, true));
+        } else if !by_key {
+            ui.data_mut(|data| data.remove::<bool>(given));
+        }
+        if first.clicked() {
             picked = Some(Pick::Value);
         }
         if !self.place.is_empty() {
             let path = self.look.label(&gettext(self.locale, "Copy path"));
-            let item = crate::ui::menu::Item::action(&path);
+            let item = crate::ui::menu::Item::action(&path)
+                .hint("", &path_key)
+                .hint_shown(true);
             if item.show(ui, self.look, self.palette).clicked() {
                 picked = Some(Pick::Path);
             }
@@ -734,32 +1188,6 @@ impl View<'_> {
             ui.close();
         }
         picked
-    }
-
-    /// Copies the value of the node drawn now, or its path, and says so,
-    /// naming the node by `name`.
-    fn copy(&self, ctx: &egui::Context, pick: Pick, name: &str) {
-        let Field {
-            column,
-            kind,
-            engine,
-            ..
-        } = self.field;
-        let (text, said) = match pick {
-            Pick::Value => (
-                crate::json_part::value(self.source, &self.place),
-                gettext(self.locale, "Copied {path}"),
-            ),
-            Pick::Path => (
-                crate::json_part::path(self.source, &self.place, engine, column, kind),
-                gettext(self.locale, "Copied the path to {path}"),
-            ),
-        };
-        if let Some(text) = text {
-            ctx.copy_text(text);
-            let said = crate::i18n::fill(&self.look.label(&said), &[("{path}", name)]);
-            crate::ui::toast::say(ctx, &said);
-        }
     }
 
     /// The fold toggle of the node `id`. The id is the node's, not the

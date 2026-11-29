@@ -499,8 +499,26 @@ pub fn context_id<R>(
     palette: &Palette,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
-    egui::Popup::context_menu(target)
-        .id(id)
+    context_at(target, id, None, look, palette, add)
+}
+
+/// [`context_id`], at `at` where it is given: a menu a key opened (with
+/// [`egui::Popup::open_id`]) stands by what it is for, as there is no
+/// pointer to stand at.
+pub fn context_at<R>(
+    target: &Response,
+    id: egui::Id,
+    at: Option<egui::Pos2>,
+    look: &Look,
+    palette: &Palette,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    let popup = egui::Popup::context_menu(target).id(id);
+    let popup = match at {
+        Some(at) => popup.at_position(at),
+        None => popup,
+    };
+    popup
         .frame(frame(look, palette))
         .show(|ui| rows(ui, 0.0, add))
         .map(|shown| shown.inner)

@@ -52,7 +52,11 @@ pub fn focused_field(
     columns: usize,
 ) -> Option<usize> {
     let focused = ctx.memory(|memory| memory.focused())?;
-    (0..columns).find(|col| field_stop(tab, id, *col) == focused)
+    // A field's JSON tree is the field's too.
+    (0..columns).find(|col| {
+        let stop = field_stop(tab, id, *col);
+        stop == focused || json_view::tree_stop(stop) == focused
+    })
 }
 /// The most it can be dragged to.
 const WIDEST: f32 = 560.0;
@@ -1217,7 +1221,6 @@ fn draw(
                 locale,
                 fold,
                 texts,
-                copy_key: source.table,
                 fresh: fresh.as_ref(),
                 engine: crate::json_part::Engine::of(
                     workspace.driver,
@@ -1486,8 +1489,6 @@ struct FieldSkin<'a> {
     fold: bool,
     /// The selected row's text, formatted by the app.
     texts: Option<&'a crate::model::RowFields>,
-    /// Whether `y` copies the selected cell: in a table, not in a result.
-    copy_key: bool,
     /// The form of the new row the panel shows. `None` for a row that is
     /// loaded: a page's, a result's.
     fresh: Option<&'a Fresh>,
@@ -1595,7 +1596,6 @@ fn field(
         palette,
         locale,
         texts,
-        copy_key,
         fresh,
         ..
     } = skin;
@@ -1907,24 +1907,26 @@ fn field(
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(copy));
         if look.terminal {
-            // "za fold · v y copy", keys in the text colour, at the right. A
-            // SQL result has no `y`: the hint offers only the fold.
+            // "l tree · za fold", keys in the text colour, at the right. A
+            // field that takes no keys (a SQL result's) has no way into its
+            // tree: the hint offers only the fold.
             let role = TextRole::OCaption;
             let key = |command| crate::ui::keys::written(ui.ctx(), look, command);
-            let (fold, copy) = (key(Command::FoldDocuments), key(Command::CopyCells));
-            let hints = Text::new(look)
-                .add(role, &fold, palette.text)
-                .space(role, " ");
-            let hints = if copy_key {
-                hints
-                    .add(role, "fold ·", palette.dim)
+            let (fold, into) = (key(Command::FoldDocuments), key(Command::EnterJson));
+            let word = |text: Msgid| look.label(&text.say(locale));
+            let mut hints = Text::new(look);
+            if part != Part::Read {
+                hints = hints
+                    .add(role, &into, palette.text)
                     .space(role, " ")
-                    .add(role, &copy, palette.text)
-                    .space(role, " ")
-                    .add(role, "copy", palette.dim)
-            } else {
-                hints.add(role, "fold", palette.dim)
-            };
+                    .add(role, &format!("{} ·", word(msgid("tree"))), palette.dim)
+                    .space(role, " ");
+            }
+            let hints = hints.add(role, &fold, palette.text).space(role, " ").add(
+                role,
+                &word(msgid("fold")),
+                palette.dim,
+            );
             let hints = widgets::paint_text_right(ui, line.right(), line.center().y, hints);
             if caption_button(&mut child, Icon::Copy, &copy_label, false, look, palette).clicked() {
                 ui.ctx().copy_text(format::plain_text(value));
@@ -2051,6 +2053,8 @@ fn field(
                 // box of a plain value does: the design's pending
                 // document has the amber line round it.
                 edge: tone.map(|tone| tone.edge(look, palette)),
+                // A row the form has no part in takes no keys.
+                stop: (part != Part::Read).then_some(stop),
             };
             value_of(
                 ui, tab, tab_id, row, col, column, value, info, tag, skin, read, actions,
@@ -2675,6 +2679,9 @@ struct Reading<'a> {
     /// The line round a document's frame, where its cell is pending or in
     /// trouble.
     edge: Option<egui::Color32>,
+    /// The field's keyboard stop, where the field takes the keys: a
+    /// document's tree takes them from it.
+    stop: Option<Id>,
 }
 
 /// What a field's value came to on screen.
@@ -2719,6 +2726,7 @@ fn value_of(
         pad,
         color,
         edge,
+        stop,
     } = read;
     let request = texts.and_then(|texts| texts.request);
     let column_name = format::display_safe(&column.name);
@@ -2751,6 +2759,7 @@ fn value_of(
             column: &column.name,
             kind: column.kind,
             engine: skin.engine,
+            stop,
         };
         if look.terminal {
             json_view::show(ui, id, &doc, field, locale, palette, look);
