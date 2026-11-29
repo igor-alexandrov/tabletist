@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-28 22:26-0500\n"
+"POT-Creation-Date: 2026-11-28 22:34-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -6749,6 +6749,11 @@ msgstr ""
 
 #: src/ui/key_picker.rs
 msgid "Esc cancels"
+msgstr ""
+
+#: src/ui/keys.rs
+#, rust-format
+msgid "{group} holds connections the list put there itself"
 msgstr ""
 
 #: src/ui/keys.rs

@@ -909,11 +909,18 @@ fn status_prompt(
         y,
         Text::one(look, TextRole::OGroup, &mode, palette.accent),
     ) + 16.0;
-    x += widgets::paint_text(ui, x, y, Text::one(look, small, &asked, palette.text)) + 6.0;
+    // The field keeps 240 of the line, or what there is: a long title
+    // in what is asked is cut short, not the field pushed past the edge.
+    let right = footer.right() - side;
+    let room = (right - x - 6.0 - 240.0).max(40.0);
+    let shown = crate::ui::grid::ellipsize(&asked, room, false, |text| {
+        small.width(ui.ctx(), look.faces, text)
+    });
+    x += widgets::paint_text(ui, x, y, Text::one(look, small, &shown, palette.text)) + 6.0;
     let height = 22.0;
     let place = Rect::from_min_max(
         pos2(x, y - height / 2.0),
-        pos2((footer.right() - side).max(x + 80.0), y + height / 2.0),
+        pos2(right.max(x + 80.0), y + height / 2.0),
     );
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
     let field = child.add_sized(

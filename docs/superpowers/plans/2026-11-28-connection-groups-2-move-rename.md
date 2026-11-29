@@ -19,7 +19,7 @@ already.
 - `moved(connection, chosen, connections)`: the group to save after a
   choice, `kept` against the row's automatic group, so the rule's own
   clears it.
-- `renamable(group)`: a heading where a connection saves the title.
+- `renamable(group)`: a heading where every connection saves the title.
 - `rename(connections, from, to)`: writes `to` to every connection under
   the heading `from`, then keeps only what differs from the rule's group,
   so a rename onto Local, or onto a shared name, leaves those to the rule.
@@ -61,6 +61,7 @@ group of its own says so in the status line for 4 s.
 | A click away from the heading's field | Keeps, as Esc | Nothing changes without Enter |
 | The terminal look's right-click row menu | Has the Group section too; its New group… asks in the status line, as `m` does | The menu is one function for both looks |
 | The groups offered | Every saved connection's, not the search's | As the form offers them |
+| A heading the rule fills in part (one row put in Local by hand, beside rows the rule put there) | Not renamable; `R` there says the list put connections there itself | The spec offered a rename where at least one row saves the title, which would sweep the rule's rows into the new group (review of #397) |
 
 ## Tests
 

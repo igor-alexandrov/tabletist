@@ -182,14 +182,16 @@ pub fn moved(
     kept(Some(chosen), &automatic)
 }
 
-/// Whether `group`'s heading can be renamed: a connection under it saves
-/// its title. The rule's own groups (Local, Remote, a shared name) are
-/// not the person's to rename.
+/// Whether `group`'s heading can be renamed: every connection under it
+/// saves its title. A heading the rule fills, even in part (Local,
+/// Remote, a shared name, where one row was also put there by hand), is
+/// not the person's to rename: a rename would sweep up the rows the rule
+/// put there.
 pub fn renamable(group: &Group<'_>) -> bool {
     group
         .connections
         .iter()
-        .any(|connection| own(connection).is_some_and(|own| same(own, &group.title)))
+        .all(|connection| own(connection).is_some_and(|own| same(own, &group.title)))
 }
 
 /// Renames the heading `from` to `to`: every connection under it is put
@@ -545,6 +547,21 @@ mod tests {
                 ("Local".to_owned(), false),
             ]
         );
+        // A remote row put in Local by hand shares the heading with the
+        // rows the rule put there: that heading is the rule's still.
+        let mixed = [
+            saved("Reports", Some("Local"), server("db.example.com")),
+            saved("Rails test", None, server("localhost")),
+        ];
+        let all: Vec<&SavedConnection> = mixed.iter().collect();
+        assert!(!super::renamable(&groups(&all)[0]));
+        // Every row of it put there by hand: the person's to rename.
+        let named = [
+            saved("Reports", Some("Local"), server("db.example.com")),
+            saved("Billing", Some("local"), server("db.example.com")),
+        ];
+        let all: Vec<&SavedConnection> = named.iter().collect();
+        assert!(super::renamable(&groups(&all)[0]));
     }
 
     #[test]

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-28 22:26-0500\n"
+"POT-Creation-Date: 2026-11-28 22:34-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -6973,6 +6973,11 @@ msgstr "Строка скопирована"
 #, rust-format
 msgid "{connection} has no group of its own to rename"
 msgstr "У подключения {connection} нет своей группы для переименования"
+
+#: src/ui/keys.rs
+#, rust-format
+msgid "{group} holds connections the list put there itself"
+msgstr "В группе {group} есть подключения, которые список поместил туда сам"
 
 #: src/ui/label_chooser.rs src/ui/settings/updates.rs
 #: src/ui/settings/updates_terminal.rs

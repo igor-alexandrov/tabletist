@@ -320,12 +320,16 @@ fn rename_group(
             what: crate::model::Naming::Rename(heading.title.clone()),
         });
     }
+    // A row of its own group, under a heading the rule fills too.
+    let words = match groups::own(connection) {
+        Some(_) => crate::i18n::msgid("{group} holds connections the list put there itself"),
+        None => crate::i18n::msgid("{connection} has no group of its own to rename"),
+    };
     let said = app
         .look
-        .label(
-            &crate::i18n::msgid("{connection} has no group of its own to rename").say(app.locale),
-        )
-        .replace("{connection}", &connection.name);
+        .label(&words.say(app.locale))
+        .replace("{connection}", &connection.name)
+        .replace("{group}", &heading.title);
     crate::ui::toast::say(ctx, &said);
     None
 }

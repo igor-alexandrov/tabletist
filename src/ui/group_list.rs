@@ -48,9 +48,13 @@ pub fn show(
         });
         typed
     });
+    // Where this frame's moves leave the cursor: an Enter in the same
+    // frame chooses that row, not the one the list was drawn with.
+    let mut lit = list.lit;
     for (command, text) in typed {
         if command == Command::MoveInGroupList {
             let step = if text == "k" { -1 } else { 1 };
+            lit = lit.saturating_add_signed(step).min(list.titles.len());
             actions.push(Action::MoveGroupList(step));
         }
     }
@@ -75,7 +79,7 @@ pub fn show(
     };
     // A press of its own: an Enter held from before chooses nothing.
     if presses(Command::ChooseGroup).fresh {
-        choose(&mut actions, list.lit);
+        choose(&mut actions, lit);
     }
     if presses(Command::CloseGroupList).count > 0 {
         actions.push(Action::CloseDialog);
@@ -112,36 +116,51 @@ pub fn show(
                 .iter()
                 .map(String::as_str)
                 .chain(std::iter::once(new_group.as_str()));
-            for (at, words) in rows.enumerate() {
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), row), Sense::click());
-                if at == list.lit {
-                    ui.painter().rect_filled(rect, 0.0, palette.selection);
-                    let edge = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
-                    ui.painter().rect_filled(edge, 0.0, palette.accent);
-                }
-                // The connection's own group is ticked: painted, as not
-                // every face has the glyph.
-                if list.titles.get(at) == Some(&list.current) {
-                    let place = Rect::from_center_size(
-                        egui::pos2(rect.left() + 24.0, rect.center().y),
-                        vec2(12.0, 12.0),
-                    );
-                    crate::style::Icon::Check
-                        .image(palette.accent, 12.0)
-                        .paint_at(ui, place);
-                }
-                widgets::paint_text(
-                    ui,
-                    rect.left() + 38.0,
-                    rect.center().y,
-                    Text::one(&look, TextRole::OBody, words, palette.text),
-                );
-                widgets::announce(ui, rect, words);
-                if response.clicked() {
-                    choose(&mut actions, at);
-                }
-            }
+            // The cursor's row is brought into sight when it moves, and as
+            // the list opens.
+            let seen_id = Id::new("group-list-lit");
+            let seen: Option<usize> = ui.data(|data| data.get_temp(seen_id));
+            ui.data_mut(|data| data.insert_temp(seen_id, list.lit));
+            let reveal = seen != Some(list.lit);
+            // Ten rows, then it scrolls.
+            egui::ScrollArea::vertical()
+                .max_height(row * 10.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for (at, words) in rows.enumerate() {
+                        let (rect, response) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), row), Sense::click());
+                        if at == list.lit {
+                            if reveal {
+                                response.scroll_to_me(None);
+                            }
+                            ui.painter().rect_filled(rect, 0.0, palette.selection);
+                            let edge = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
+                            ui.painter().rect_filled(edge, 0.0, palette.accent);
+                        }
+                        // The connection's own group is ticked: painted, as not
+                        // every face has the glyph.
+                        if list.titles.get(at) == Some(&list.current) {
+                            let place = Rect::from_center_size(
+                                egui::pos2(rect.left() + 24.0, rect.center().y),
+                                vec2(12.0, 12.0),
+                            );
+                            crate::style::Icon::Check
+                                .image(palette.accent, 12.0)
+                                .paint_at(ui, place);
+                        }
+                        widgets::paint_text(
+                            ui,
+                            rect.left() + 38.0,
+                            rect.center().y,
+                            Text::one(&look, TextRole::OBody, words, palette.text),
+                        );
+                        widgets::announce(ui, rect, words);
+                        if response.clicked() {
+                            choose(&mut actions, at);
+                        }
+                    }
+                });
             ui.add_space(8.0);
             let foot = terminal_dialog::foot(ui, radius, &palette);
             let key = |command| crate::ui::keys::written(ui.ctx(), &look, command);

@@ -294,3 +294,66 @@ fn r_on_a_row_with_no_group_of_its_own_says_so() {
         Some("Rails test has no group of its own to rename")
     );
 }
+
+#[test]
+fn a_move_and_enter_in_one_frame_choose_the_row_moved_to() {
+    let (mut harness, play, _) = bookshop(Look::omarchy());
+    select(&mut harness, &play);
+    letter(&mut harness, Key::M, "m");
+    // `k` and Enter in one frame, as a fast typist sends them.
+    harness.frame(vec![
+        crate::testing::key(Key::K, Modifiers::NONE),
+        egui::Event::Text("k".into()),
+        crate::testing::key(Key::Enter, Modifiers::NONE),
+    ]);
+    harness.frame(vec![
+        crate::testing::release(Key::K, Modifiers::NONE),
+        crate::testing::release(Key::Enter, Modifiers::NONE),
+    ]);
+    harness.settle();
+    assert!(harness.app.dialog.is_none());
+    assert_eq!(group_of(&harness, &play).as_deref(), Some("Bookshop"));
+}
+
+#[test]
+fn a_heading_the_rule_fills_in_part_is_not_renamed() {
+    let (mut harness, _, _) = bookshop(Look::omarchy());
+    // Put in Local by hand, beside the Rails test the rule put there.
+    let reports = add(&mut harness, "Reports", Some("Local"), "/srv/reports.db");
+    harness.settle();
+    select(&mut harness, &reports);
+    letter(&mut harness, Key::R, "R");
+    let tab = harness.app.active_tab_id();
+    assert!(harness.app.picker_mut(tab).unwrap().naming.is_none());
+    assert_eq!(
+        crate::ui::toast::said(&harness.ctx).as_deref(),
+        Some("Local holds connections the list put there itself")
+    );
+    // Nor from its heading's menu on macOS.
+    harness.set_look(Look::macos());
+    right_click(&mut harness, "Local");
+    assert!(!harness.has("Rename group…"));
+}
+
+#[test]
+fn the_status_lines_field_stays_in_the_window_for_a_long_title() {
+    let (mut harness, _, _) = bookshop(Look::omarchy());
+    let tab = harness.app.active_tab_id();
+    let long = "Experiments ".repeat(30);
+    harness.app.apply(Action::NameGroup {
+        tab,
+        what: Naming::Rename(long.trim().into()),
+    });
+    let tree = harness.settle();
+    let field = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == Role::TextInput)
+        .and_then(|(_, node)| node.bounds())
+        .expect("the field");
+    let window = harness.ctx.content_rect();
+    assert!(
+        f64::from(window.right()) - field.x0 >= 200.0,
+        "{field:?} in {window:?}"
+    );
+}
