@@ -25,6 +25,12 @@ front only, the one that key closes.
 In this page, **Mod** is Cmd on macOS and Ctrl on Windows and Linux. Keys
 written with Ctrl are Ctrl on every system.
 
+The left end of the status bar names the part of the window that takes a
+shortcut now: Tables, Data, Structure, DDL, SQL editor, Results, Row panel,
+Agents or Start. It says the same after a click, F6 or a key, and shows
+nothing while a dialog is open. The Omarchy look names that part's keys on
+its status line instead.
+
 The same keys are written out for one system in
 [Tabletist on macOS]({% link _guide/macos.md %}#the-keyboard) and
 [The Omarchy Look]({% link _guide/omarchy.md %}#the-keyboard).

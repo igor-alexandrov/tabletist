@@ -4,10 +4,11 @@
 
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, Rect};
-use tabletist_db::{ObjectKind, ObjectRef};
+use tabletist_db::{Driver, ObjectKind, ObjectRef};
 
-use super::ddl_tests::set_view;
+use super::ddl_tests::{ddl_view, set_view};
 use super::insert_audit_tests::{covers_in, select};
+use super::pane_keys_tests::ran;
 use crate::model::{Action, ConnTabId, ObjectView, Pane};
 use crate::testing::{Harness, bookshop_objects, fixture_connection};
 use crate::theme::Look;
@@ -88,6 +89,16 @@ fn reach(harness: &mut Harness, name: &str, role: Role) {
         assert!(seen.len() <= 12, "{name} not reached: {seen:?}");
         harness.press(Key::F6, Modifiers::NONE);
         seen.push(focused(harness));
+    }
+}
+
+/// Steps with F6 until the pill says `word`.
+fn walk_to(harness: &mut Harness, word: &str) {
+    let mut seen = vec![pill(harness)];
+    while !shows(harness, word) {
+        assert!(seen.len() <= 12, "{word} not reached: {seen:?}");
+        harness.press(Key::F6, Modifiers::NONE);
+        seen.push(pill(harness));
     }
 }
 
@@ -327,4 +338,107 @@ fn the_terminal_look_draws_no_pill() {
     let (mut harness, _, _) = covers_in(Look::omarchy());
     harness.settle();
     assert_eq!(pill(&harness), None);
+}
+
+/// The DDL view names itself on its own footer, and again once F6 brings
+/// the keyboard from the tree to its text, which takes no keys from the
+/// tree.
+#[test]
+fn the_ddl_view_is_named() {
+    for look in DESKTOP {
+        let (mut harness, _, _) = ddl_view(look, Driver::Postgres);
+        expect(&mut harness, look, "DDL");
+        reach(&mut harness, "Objects", Role::Tree);
+        expect(&mut harness, look, "Tables");
+        reach(&mut harness, "DDL of book_covers", Role::MultilineTextInput);
+        expect(&mut harness, look, "DDL");
+    }
+}
+
+/// A SQL editor's script is named while it has the keyboard, and its
+/// result grid once F6 brings the keyboard there.
+#[test]
+fn the_script_and_its_results_are_named() {
+    for look in DESKTOP {
+        let (mut harness, _, _) = ran(look, "select * from book_covers");
+        expect(&mut harness, look, "SQL editor");
+        walk_to(&mut harness, "Results");
+    }
+}
+
+/// The Agents tab names itself once shown, and the tree once it takes the
+/// keys back.
+#[test]
+fn the_agents_tab_is_named() {
+    for look in DESKTOP {
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        let tab = harness.connect_with(fixture_connection(), bookshop_objects());
+        harness.app.apply(Action::ShowAgents(tab));
+        expect(&mut harness, look, "Agents");
+        reach(&mut harness, "Objects", Role::Tree);
+        expect(&mut harness, look, "Tables");
+    }
+}
+
+/// The start screen names itself while its search or a row of it has the
+/// keyboard, and the tree while the tree has it.
+#[test]
+fn the_start_screen_is_named() {
+    for look in DESKTOP {
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        harness.connect_with(fixture_connection(), bookshop_objects());
+        reach(&mut harness, "Objects", Role::Tree);
+        expect(&mut harness, look, "Tables");
+        walk_to(&mut harness, "Start");
+        reach(&mut harness, "Objects", Role::Tree);
+        expect(&mut harness, look, "Tables");
+    }
+}
+
+/// Every other desktop status bar, from the narrowest window up, in every
+/// language: nothing in it overlaps or runs past the window's edge. Their
+/// right ends give way where the room runs out.
+#[test]
+fn nothing_in_the_other_bars_overlaps() {
+    let languages = [
+        crate::i18n::Locale::English,
+        crate::i18n::Locale::Russian,
+        crate::i18n::Locale::BrazilianPortuguese,
+    ];
+    for look in DESKTOP {
+        for locale in languages {
+            let mut bars: Vec<(&str, Harness, f32)> = Vec::new();
+            for driver in [Driver::Postgres, Driver::Sqlite] {
+                let (harness, _, _) = ddl_view(look, driver);
+                bars.push(("DDL", harness, 36.0));
+            }
+            let (harness, _, _) = ran(look, "select * from book_covers");
+            bars.push(("SQL editor", harness, 33.0));
+            let mut harness = Harness::new();
+            harness.set_look(look);
+            let tab = harness.connect_with(fixture_connection(), bookshop_objects());
+            let mut agents = Harness::new();
+            agents.set_look(look);
+            let agents_tab = agents.connect_with(fixture_connection(), bookshop_objects());
+            agents.app.apply(Action::ShowAgents(agents_tab));
+            bars.push(("Agents", agents, 33.0));
+            assert!(harness.app.workspace(tab).unwrap().on_start());
+            bars.push(("Start", harness, 32.0));
+            for (bar, mut harness, height) in bars {
+                harness.app.locale = locale;
+                for width in (720..=1400).step_by(40) {
+                    harness.size = egui::vec2(width as f32, 650.0);
+                    harness.settle();
+                    let found = overlaps(&harness, height);
+                    assert!(
+                        found.is_empty(),
+                        "{bar}, {} in {locale:?} at {width}: {found:?}",
+                        look.name
+                    );
+                }
+            }
+        }
+    }
 }
