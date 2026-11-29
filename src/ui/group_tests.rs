@@ -336,9 +336,10 @@ fn group_sits_beside_the_name_on_macos_and_under_it_in_the_terminal() {
     }
 }
 
-/// A group folded under one spelling stays folded when a search shows it
-/// under another, and its heading clicked there unfolds it: titles in
-/// another case are one group, and one fold.
+/// A group folded under one spelling stays folded under a search, which
+/// shows its heading as the whole list writes it, and a fold given in
+/// another case unfolds it: titles in another case are one group, and one
+/// fold.
 #[test]
 fn a_group_folds_as_one_whichever_case_its_heading_shows() {
     for look in looks() {
@@ -354,13 +355,14 @@ fn a_group_folds_as_one_whichever_case_its_heading_shows() {
         });
         harness.app.picker_mut(tab).unwrap().search = "bolt".into();
         let tree = harness.settle();
+        // Bolt alone writes "clients": the heading is Acme's still.
         assert!(
-            bounds(&tree, "clients", Role::Button).is_some(),
+            bounds(&tree, "Clients", Role::Button).is_some(),
             "{look:?}: {:?}",
             crate::testing::labels(&tree)
         );
         assert!(bounds(&tree, "Bolt", Role::Button).is_none(), "{look:?}");
-        // Its heading, clicked as the search shows it.
+        // Unfolded as Bolt writes it.
         harness.app.apply(Action::FoldConnectionGroup {
             tab,
             group: "clients".into(),

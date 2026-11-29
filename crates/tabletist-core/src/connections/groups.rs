@@ -83,6 +83,21 @@ pub fn groups<'a>(connections: &[&'a SavedConnection]) -> Vec<Group<'a>> {
     groups
 }
 
+/// The groups of `all` with only the connections of `found` (a search's)
+/// left in them, and those left empty dropped: a connection is under the
+/// heading it has without the search, so a search shows each row where
+/// the list puts it, and a heading holds what a rename of it changes.
+pub fn found<'a>(all: &[&'a SavedConnection], found: &[&'a SavedConnection]) -> Vec<Group<'a>> {
+    let mut shown = groups(all);
+    for group in &mut shown {
+        group
+            .connections
+            .retain(|connection| found.iter().any(|each| each.id == connection.id));
+    }
+    shown.retain(|group| !group.connections.is_empty());
+    shown
+}
+
 /// The groups a connection can be put in: those `connections` are in,
 /// and `automatic`, the one it falls under without one of its own, in the
 /// list's order.
@@ -504,6 +519,35 @@ mod tests {
         assert_eq!(kept(Some("Local"), "Remote"), Some("Local".into()));
         assert_eq!(kept(Some("   "), "Local"), None);
         assert_eq!(kept(None, "Local"), None);
+    }
+
+    #[test]
+    fn a_search_shows_each_row_under_the_heading_it_has_without_one() {
+        let connections = [
+            saved("Bookshop", None, server("localhost")),
+            saved("Bookshop", None, server("db.example.com")),
+            saved("Reports", Some("Local"), server("db.example.com")),
+            saved("Acme", Some("Clients"), server("db.acme.com")),
+            saved("Bolt", Some("clients"), server("db.bolt.com")),
+        ];
+        let all: Vec<&SavedConnection> = connections.iter().collect();
+        // One Bookshop and Bolt found: the Bookshop stays under its shared
+        // name, not Local, and Bolt under Clients as Acme writes it.
+        let search = [&connections[0], &connections[4]];
+        let shown: Vec<(String, Vec<String>)> = found(&all, &search)
+            .into_iter()
+            .map(|group| {
+                let names = group.connections.iter().map(|c| c.name.clone()).collect();
+                (group.title, names)
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                heading("Bookshop", &["Bookshop"]),
+                heading("Clients", &["Bolt"])
+            ]
+        );
     }
 
     #[test]

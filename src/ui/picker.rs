@@ -69,7 +69,8 @@ fn is_local(connection: &SavedConnection) -> bool {
 /// the search. Keys move through this list.
 pub fn visible(connections: &SavedConnections, search: &str) -> Vec<ConnectionId> {
     let found = connections.search(search);
-    groups(&found)
+    let all: Vec<&SavedConnection> = connections.connections.iter().collect();
+    crate::connections::groups::found(&all, &found)
         .into_iter()
         .flat_map(|group| group.connections.into_iter().map(|c| c.id.clone()))
         .collect()
@@ -640,7 +641,10 @@ fn body(
                 // macOS: 20 above the groups and between them. Terminal: 8.
                 ui.add_space(if look.terminal { 8.0 } else { 20.0 });
                 let named = renamable(saved);
-                for (number, group) in groups(&found).into_iter().enumerate() {
+                // Each row under the heading it has without the search.
+                let all: Vec<&SavedConnection> = saved.connections.iter().collect();
+                let shown = crate::connections::groups::found(&all, &found);
+                for (number, group) in shown.into_iter().enumerate() {
                     if number > 0 && !look.terminal {
                         ui.add_space(20.0);
                     }

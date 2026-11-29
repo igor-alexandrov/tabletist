@@ -390,3 +390,31 @@ fn a_search_that_hides_the_rules_rows_offers_no_rename() {
     right_click(&mut harness, "Local");
     assert!(!harness.has("Rename group…"));
 }
+
+#[test]
+fn a_search_leaves_a_row_under_its_heading_and_a_rename_where_it_shows() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    add(&mut harness, "Bookshop", None, "/srv/bookshop_dev.db");
+    add(&mut harness, "Bookshop", None, "/srv/bookshop_staging.db");
+    // Every row of Local put there by hand: Local is the person's.
+    let reports = add(&mut harness, "Reports", Some("Local"), "/srv/reports.db");
+    harness.settle();
+    let tab = harness.app.active_tab_id();
+    harness.app.picker_mut(tab).unwrap().search = "staging".into();
+    // The Bookshop found stays under its shared name, not Local, so the
+    // Local heading the search hides is not one it could be renamed under.
+    let tree = harness.settle();
+    let named = |label: &str| {
+        tree.nodes
+            .iter()
+            .filter(|(_, node)| node.role() == Role::Button && node.label() == Some(label))
+            .count()
+    };
+    // Its heading and its row.
+    assert_eq!(named("Bookshop"), 2, "{:?}", crate::testing::labels(&tree));
+    assert_eq!(named("Local"), 0);
+    right_click(&mut harness, "Bookshop");
+    assert!(!harness.has("Rename group…"));
+    assert_eq!(group_of(&harness, &reports).as_deref(), Some("Local"));
+}
