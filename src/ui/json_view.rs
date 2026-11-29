@@ -673,13 +673,14 @@ fn give_back(ctx: &egui::Context, stop: Id, field: Id) {
 }
 
 /// Where `cursor` is among the `lines` drawn: its own line, or the line of
-/// the folded node it is under.
+/// the folded node it is under. A closing line its node's fold hid gives
+/// way to its node's line.
 fn shown_at(lines: &[Seen], cursor: &Spot) -> usize {
     lines
         .iter()
         .position(|line| line.spot == *cursor)
         .or_else(|| {
-            (0..cursor.place.len()).rev().find_map(|depth| {
+            (0..=cursor.place.len()).rev().find_map(|depth| {
                 let spot = Spot {
                     place: cursor.place[..depth].to_vec(),
                     closing: false,

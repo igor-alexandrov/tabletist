@@ -9038,6 +9038,26 @@ value_tags   = true
                 "{}",
                 look.name
             );
+            // The cursor on `seats`' closing line, then `seats` folds: its
+            // folded line takes the cursor, not the root.
+            harness.click("Expand meta.seats");
+            focus_field(&mut harness, tab, id, 2);
+            json_key(&mut harness, JsonKey::Right);
+            json_key(&mut harness, JsonKey::First);
+            for _ in 0..5 {
+                json_key(&mut harness, JsonKey::Down);
+            }
+            assert!(line_ringed(&harness, "]"), "{}", look.name);
+            json_key(&mut harness, JsonKey::Back);
+            harness.click("Collapse meta.seats");
+            focus_field(&mut harness, tab, id, 2);
+            json_key(&mut harness, JsonKey::Right);
+            assert!(!line_ringed(&harness, "{"), "{}", look.name);
+            assert!(
+                line_ringed(&harness, r#""seats": [ 2 items ]"#),
+                "{}",
+                look.name
+            );
         }
     }
 
@@ -9306,32 +9326,42 @@ value_tags   = true
     #[test]
     fn text_selected_in_a_json_line_copies_as_that_text() {
         for look in desktop_looks() {
-            let (mut harness, _, _) = json_field(look, r#"{"plan":"pro"}"#);
-            let tree = harness.settle();
-            let line =
-                crate::testing::bounds(&tree, r#""plan": "pro""#, egui::accesskit::Role::TreeItem)
-                    .expect("the line");
-            let (from, to) = (
-                line.left_center() + egui::vec2(1.0, 0.0),
-                line.right_center() - egui::vec2(1.0, 0.0),
-            );
-            let button = |pos, pressed| egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            };
-            harness.frame(vec![egui::Event::PointerMoved(from)]);
-            harness.frame(vec![button(from, true)]);
-            harness.frame(vec![egui::Event::PointerMoved(to)]);
-            harness.frame(vec![button(to, false)]);
-            harness.copy(false);
-            assert_eq!(
-                harness.copied.as_deref(),
-                Some(r#""plan": "pro""#),
-                "{}",
-                look.name
-            );
+            // From the field, and from the tree with the keys on the root.
+            for from_tree in [false, true] {
+                let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro"}"#);
+                if from_tree {
+                    json_key(&mut harness, JsonKey::Right);
+                    assert!(in_tree(&harness, tab, id), "{}", look.name);
+                }
+                let tree = harness.settle();
+                let line = crate::testing::bounds(
+                    &tree,
+                    r#""plan": "pro""#,
+                    egui::accesskit::Role::TreeItem,
+                )
+                .expect("the line");
+                let (from, to) = (
+                    line.left_center() + egui::vec2(1.0, 0.0),
+                    line.right_center() - egui::vec2(1.0, 0.0),
+                );
+                let button = |pos, pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                };
+                harness.frame(vec![egui::Event::PointerMoved(from)]);
+                harness.frame(vec![button(from, true)]);
+                harness.frame(vec![egui::Event::PointerMoved(to)]);
+                harness.frame(vec![button(to, false)]);
+                harness.copy(false);
+                assert_eq!(
+                    harness.copied.as_deref(),
+                    Some(r#""plan": "pro""#),
+                    "{} {from_tree}",
+                    look.name
+                );
+            }
         }
     }
 

@@ -1909,7 +1909,18 @@ fn json_keys(app: &App, ctx: &egui::Context, field: Option<usize>, normal: bool)
         (Command::OpenJsonMenu, Ask::Menu),
         (Command::BackToGrid, Ask::Leave),
     ];
+    // Text a drag selected in a line copies as that text: the tree keeps
+    // the keys through the drag, and its copies leave the chord to egui.
+    let selected = ctx
+        .with_plugin(|labels: &mut egui::text_selection::LabelSelectionState| {
+            labels.has_selection()
+        })
+        .unwrap_or(false);
     for (command, ask) in once {
+        let copy = matches!(command, Command::CopyJsonPath | Command::CopyJsonValue);
+        if copy && selected {
+            continue;
+        }
         for keys in keymap.chords_now(layout, command, scope, normal) {
             chords.push((keys, ask, false));
         }
