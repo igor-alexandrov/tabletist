@@ -9198,9 +9198,16 @@ value_tags   = true
             );
             assert!(!egui::Popup::is_any_open(&harness.ctx), "{}", look.name);
             assert!(in_tree(&harness, tab, id), "{}", look.name);
-            // Esc closes it and leaves the keys on the line too.
+            // Opened again on the same line, it lights its first item
+            // again; Esc closes it and leaves the keys on the line too.
             harness.press(Key::F10, Modifiers::SHIFT);
             assert!(egui::Popup::is_any_open(&harness.ctx), "{}", look.name);
+            assert_eq!(
+                focused_name(&harness.settle()),
+                "Copy value",
+                "{}",
+                look.name
+            );
             harness.press(Key::Escape, Modifiers::NONE);
             assert!(!egui::Popup::is_any_open(&harness.ctx), "{}", look.name);
             assert!(in_tree(&harness, tab, id), "{}", look.name);

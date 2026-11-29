@@ -1045,9 +1045,13 @@ impl View<'_> {
                         .set(behind, egui::Shape::rect_filled(line, 0.0, tint));
                 }
                 // A menu a key opened gives the keys back to the tree as
-                // it closes.
+                // it closes, and forgets that it lit its first item, so the
+                // next key that opens it lights it again.
                 if menu.is_none() && keyed {
-                    ui.data_mut(|data| data.remove::<bool>(by_key));
+                    ui.data_mut(|data| {
+                        data.remove::<bool>(by_key);
+                        data.remove::<bool>(popup.with("given"));
+                    });
                     if let Some(stop) = self.stop.or(self.field.stop.map(tree_stop)) {
                         ui.memory_mut(|memory| memory.request_focus(stop));
                     }

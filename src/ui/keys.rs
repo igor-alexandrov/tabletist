@@ -1855,19 +1855,6 @@ fn inserts_text(event: &egui::Event) -> bool {
         || matches!(event, egui::Event::Paste(text) if !text.is_empty())
 }
 
-/// The chords that edit the cells of the table on screen: they open an
-/// editor on the selected cell, act on it without one, and save or drop
-/// what is pending. Which chord does what is the keymap's to say, for the
-/// look in use: Omarchy has few of them, and edits with letters (see
-/// `letters`). `keyboard` says the grid's keys are the grid's: no field or
-/// button has them, nor the tree. A save does not wait for that, in any
-/// look: it is read from wherever the table's tab shows, and so are the
-/// chords the keymap gives to any mode. A SQL editor's result takes none
-/// of them.
-///
-/// `field` is the column of the row panel's field that has the keyboard:
-/// the same keys then act on its cell, and open its editor in the panel.
-/// Its own keys step the fields and give the keyboard back to the grid.
 /// The keys of the row panel's JSON tree, where the field `field` of the
 /// table on screen has it: they are left for the tree to answer as it is
 /// drawn (`json_view::ask`). On the field itself, the key that goes into
@@ -1931,6 +1918,19 @@ fn json_keys(app: &App, ctx: &egui::Context, field: Option<usize>, normal: bool)
     true
 }
 
+/// The chords that edit the cells of the table on screen: they open an
+/// editor on the selected cell, act on it without one, and save or drop
+/// what is pending. Which chord does what is the keymap's to say, for the
+/// look in use: Omarchy has few of them, and edits with letters (see
+/// `letters`). `keyboard` says the grid's keys are the grid's: no field or
+/// button has them, nor the tree. A save does not wait for that, in any
+/// look: it is read from wherever the table's tab shows, and so are the
+/// chords the keymap gives to any mode. A SQL editor's result takes none
+/// of them.
+///
+/// `field` is the column of the row panel's field that has the keyboard:
+/// the same keys then act on its cell, and open its editor in the panel.
+/// Its own keys step the fields and give the keyboard back to the grid.
 fn editing_keys(
     app: &App,
     ctx: &egui::Context,
