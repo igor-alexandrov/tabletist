@@ -12,7 +12,9 @@ cask "tabletist" do
     strategy :github_latest
   end
 
-  auto_updates true
+  # No auto_updates: a copy a cask installed never updates itself (the
+  # updater sees the Caskroom and says `brew upgrade --cask tabletist`), so
+  # Homebrew must not skip it in `brew upgrade`.
   depends_on :macos
 
   app "Tabletist.app"

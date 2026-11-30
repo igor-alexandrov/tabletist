@@ -27,8 +27,9 @@ Or download `tabletist-v<version>-macos-universal.dmg`, open it and drag
 To update, choose **Tabletist → Check for Updates…**, then **Download and
 install**: the new version goes in when you restart. Tabletist updates
 itself only when it runs from **Applications**, not from the disk image.
-Installed with Homebrew, it updates itself the same way, and
-`brew upgrade --greedy` updates it too.
+Installed with Homebrew, it does not update itself:
+`brew upgrade --cask tabletist` updates it, and **Settings › Updates** shows
+that command.
 
 To build the `tabletist` program from source with Homebrew's Rust instead,
 install the formula of the same name, without `--cask`:
