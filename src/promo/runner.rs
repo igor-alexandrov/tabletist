@@ -147,6 +147,7 @@ impl Film {
             spec,
             name,
             environment,
+            read_only,
         } = opened;
         let at = format!("{}, the start", file.display());
         let look = scenario.look;
@@ -224,14 +225,12 @@ impl Film {
                 agents: Default::default(),
             });
         }
-        // A Files connection opens read-only, as a new one does.
-        let files = spec.driver == tabletist_db::Driver::Files;
         let saved = SavedConnection {
             id: ConnectionId::new(),
             name,
             group: None,
             environment,
-            read_only: Some(files),
+            read_only: Some(read_only),
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             spec,
@@ -580,6 +579,8 @@ struct Opened {
     spec: tabletist_db::ConnectSpec,
     name: String,
     environment: Environment,
+    /// Saved read-only: the exports are, as a new Files connection is.
+    read_only: bool,
 }
 
 /// What the scenario at `file` names.
@@ -588,6 +589,7 @@ fn database(file: &Path, database: &Database) -> Opened {
         spec: tabletist_db::ConnectSpec::sqlite(path),
         name: name.into(),
         environment: Environment::Dev,
+        read_only: false,
     };
     match database {
         Database::Bookshop => {
@@ -601,15 +603,33 @@ fn database(file: &Path, database: &Database) -> Opened {
         }
         Database::BookshopExports => {
             // A short path too, the folder's own: the fixture refuses one
-            // that holds its files.
+            // that holds its files, so an earlier run's are removed. A
+            // folder holding anything else is not the runner's to remove.
             let folder = bookshop_dir().join("bookshop-exports");
-            let _ = std::fs::remove_dir_all(&folder);
+            if folder.exists() {
+                let theirs = std::fs::read_dir(&folder)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name())
+                    .filter(|name| {
+                        !tabletist_db::fixtures::BOOKSHOP_FILES
+                            .iter()
+                            .any(|file| name == file)
+                    })
+                    .collect::<Vec<_>>();
+                assert!(
+                    theirs.is_empty(),
+                    "{} holds {theirs:?}, which are not the Bookshop's exports: move them away",
+                    folder.display()
+                );
+                std::fs::remove_dir_all(&folder).unwrap();
+            }
             std::fs::create_dir(&folder).unwrap();
             tabletist_db::fixtures::write_bookshop_files(&folder).unwrap();
             Opened {
                 spec: tabletist_db::ConnectSpec::files(tabletist_db::files::Source::Folder(folder)),
                 name: "Bookshop exports".into(),
                 environment: Environment::Local,
+                read_only: true,
             }
         }
         Database::File(path) => {

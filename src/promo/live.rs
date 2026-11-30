@@ -51,7 +51,9 @@ impl Live {
                 Access::ReadOnly,
                 None,
             ))?,
-            _ => runtime.block_on(Connection::connect(spec, &Secrets::default()))?,
+            Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery => {
+                runtime.block_on(Connection::connect(spec, &Secrets::default()))?
+            }
         };
         Ok(Self {
             runtime,
