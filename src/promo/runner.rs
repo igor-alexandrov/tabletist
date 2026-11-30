@@ -608,8 +608,16 @@ fn database(file: &Path, database: &Database) -> Opened {
             // A short path too, the folder's own: the fixture refuses one
             // that holds its files, so an earlier run's are removed, file
             // by file. Anything else in the folder, a folder named as a
-            // file included, is not the runner's: the run stops.
+            // file included, is not the runner's: the run stops, as it does
+            // when the folder is a link to another.
             let folder = bookshop_dir().join("bookshop-exports");
+            if let Ok(there) = std::fs::symlink_metadata(&folder) {
+                assert!(
+                    there.is_dir(),
+                    "{} is not a folder of the Bookshop's exports: move it away",
+                    folder.display()
+                );
+            }
             std::fs::create_dir_all(&folder).unwrap();
             let (ours, theirs): (Vec<_>, Vec<_>) = std::fs::read_dir(&folder)
                 .unwrap()
