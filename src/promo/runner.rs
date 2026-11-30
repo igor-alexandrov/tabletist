@@ -606,27 +606,32 @@ fn database(file: &Path, database: &Database) -> Opened {
         }
         Database::BookshopExports => {
             // A short path too, the folder's own: the fixture refuses one
-            // that holds its files, so an earlier run's are removed. A
-            // folder holding anything else is not the runner's to remove.
+            // that holds its files, so an earlier run's are removed, file
+            // by file. Anything else in the folder, a folder named as a
+            // file included, is not the runner's: the run stops.
             let folder = bookshop_dir().join("bookshop-exports");
-            if folder.exists() {
-                let theirs = std::fs::read_dir(&folder)
-                    .unwrap()
-                    .map(|entry| entry.unwrap().file_name())
-                    .filter(|name| {
-                        !tabletist_db::fixtures::BOOKSHOP_FILES
+            std::fs::create_dir_all(&folder).unwrap();
+            let (ours, theirs): (Vec<_>, Vec<_>) = std::fs::read_dir(&folder)
+                .unwrap()
+                .map(Result::unwrap)
+                .partition(|entry| {
+                    entry.file_type().unwrap().is_file()
+                        && tabletist_db::fixtures::BOOKSHOP_FILES
                             .iter()
-                            .any(|file| name == file)
-                    })
-                    .collect::<Vec<_>>();
-                assert!(
-                    theirs.is_empty(),
-                    "{} holds {theirs:?}, which are not the Bookshop's exports: move them away",
-                    folder.display()
-                );
-                std::fs::remove_dir_all(&folder).unwrap();
+                            .any(|file| entry.file_name() == *file)
+                });
+            assert!(
+                theirs.is_empty(),
+                "{} holds {:?}, which are not the Bookshop's exports: move them away",
+                folder.display(),
+                theirs
+                    .iter()
+                    .map(|entry| entry.file_name())
+                    .collect::<Vec<_>>()
+            );
+            for entry in ours {
+                std::fs::remove_file(entry.path()).unwrap();
             }
-            std::fs::create_dir(&folder).unwrap();
             tabletist_db::fixtures::write_bookshop_files(&folder).unwrap();
             Opened {
                 spec: tabletist_db::ConnectSpec::files(tabletist_db::files::Source::Folder(folder)),
