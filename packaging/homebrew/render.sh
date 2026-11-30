@@ -1,12 +1,12 @@
 #!/bin/bash
-# Fill a Homebrew template for one release: the cask or the formula.
+# Fill the Homebrew formula's template for one release.
 #
-#   packaging/homebrew/render.sh <tabletist.rb.in> <version> <checksums.txt> > Casks/tabletist.rb
 #   packaging/homebrew/render.sh <tabletist-formula.rb.in> <version> <checksums.txt> > Formula/tabletist.rb
 #
-# <version> has no leading v. The checksums come from the release's
-# checksums.txt (sha256sum format): @SHA256@ is the DMG's, @SOURCE_SHA256@
-# the source archive's. Both files go to igor-alexandrov/homebrew-tabletist.
+# <version> has no leading v. The checksum comes from the release's
+# checksums.txt (sha256sum format): @SOURCE_SHA256@ is the source archive's.
+# The formula goes to igor-alexandrov/homebrew-tabletist. The app's cask is
+# Homebrew's own (Casks/t/tabletist.rb in Homebrew/homebrew-cask).
 set -euo pipefail
 
 template="$1"
@@ -21,14 +21,6 @@ sum() {
   printf '%s' "$found"
 }
 
-dmg=""
-source=""
-if grep -q '@SHA256@' "$template"; then
-  dmg="$(sum "tabletist-v${version}-macos-universal.dmg")"
-fi
-if grep -q '@SOURCE_SHA256@' "$template"; then
-  source="$(sum "tabletist-v${version}-source.tar.gz")"
-fi
+source="$(sum "tabletist-v${version}-source.tar.gz")"
 
-sed -e "s/@VERSION@/${version}/g" -e "s/@SHA256@/${dmg}/g" \
-  -e "s/@SOURCE_SHA256@/${source}/g" "$template"
+sed -e "s/@VERSION@/${version}/g" -e "s/@SOURCE_SHA256@/${source}/g" "$template"

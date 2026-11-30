@@ -293,19 +293,19 @@ Optional secrets (each step skips with a notice without its own):
   host key is pinned in `release.yml`; update it there if the AUR rotates it.
 - `HOMEBREW_TAP_SSH_KEY`: the private half of a deploy key with write
   access on `igor-alexandrov/homebrew-tabletist`, and on nothing else.
-  The job renders `packaging/homebrew/tabletist.rb.in` and
-  `packaging/homebrew/tabletist-formula.rb.in` with
-  `packaging/homebrew/render.sh` and pushes them as `Casks/tabletist.rb`
-  (the app) and `Formula/tabletist.rb` (built from the release's source
-  archive), so change them here, never in the tap. GitHub's host key is pinned in
-  `release.yml` beside the AUR's. A re-run of an older tag leaves the tap as
-  it is where its cask or its formula is newer.
+  The job renders `packaging/homebrew/tabletist-formula.rb.in` with
+  `packaging/homebrew/render.sh` and pushes it as `Formula/tabletist.rb`
+  (built from the release's source archive), so change it here, never in
+  the tap. GitHub's host key is pinned in `release.yml` beside the AUR's. A
+  re-run of an older tag leaves the tap as it is where its formula is newer.
+  The app's cask is Homebrew's own, `Casks/t/tabletist.rb` in
+  Homebrew/homebrew-cask: Homebrew's autobump updates it, and a change to it
+  is a pull request there.
 
 Dry run without publishing: `gh workflow run release.yml -f tag=v0.0.0-dry`.
 `packaging.yml` builds and installs the DMG, the Windows installer and the
-source AUR package, builds and runs the AppImage, installs the Homebrew
-cask and builds the Homebrew formula on macOS and Linux (both rendered for
-the latest release), whenever `packaging/` changes. `packaging/linux/appimage.sh` pins appimagetool and the AppImage
+source AUR package, builds and runs the AppImage, and builds the Homebrew
+formula on macOS and Linux (rendered for the latest release), whenever `packaging/` changes. `packaging/linux/appimage.sh` pins appimagetool and the AppImage
 runtime by version and SHA-256; move them together. Locally,
 `packaging/arch/render.sh` fills a PKGBUILD from a release's checksums.
 
