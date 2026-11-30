@@ -1160,26 +1160,26 @@ impl App {
             }
             Action::Reconnect(tab) => self.reconnect(tab),
             Action::Disconnect(tab) => {
-                if let Some(workspace) = self.workspace(tab) {
-                    let session = workspace.session;
-                    if self.picker_index().is_some() {
-                        // The saved connections have a tab already: this
-                        // one closes, and that one shows.
-                        self.close_tab(tab);
-                        self.apply(Action::ShowConnections);
-                    } else {
-                        let kept = self.keep_tabs(tab);
-                        self.close_editors(tab);
-                        if let Some(entry) = self.tabs.iter_mut().find(|t| t.id == tab) {
-                            entry.content = ConnTabContent::Picker(PickerState::default());
-                        }
-                        if kept {
-                            self.save_session();
-                        }
-                        self.backend.send(Command::Close { session });
+                if self.workspace(tab).is_none() {
+                    return;
+                }
+                let others = self.open_connections().any(|(other, _)| other != tab);
+                if others {
+                    // Other connections are open: the tab closes, as
+                    // closing it does, and the connection next to it
+                    // shows, not the picker.
+                    let shown = self.active_tab_id() == tab;
+                    self.close_tab(tab);
+                    if shown {
+                        self.show_next_connection();
                     }
+                } else {
+                    self.back_to_picker(tab);
                 }
             }
+            // The connect was chosen in the picker: giving it up goes back
+            // there, whatever else is open.
+            Action::CancelConnecting(tab) => self.back_to_picker(tab),
             Action::ToggleSchema { tab, schema } => {
                 let expanded = self
                     .workspace(tab)
@@ -3873,6 +3873,47 @@ impl App {
             .map(|sql| (tab, sql.id))
             .collect();
         self.closed_editors.extend(editors);
+    }
+
+    /// Closes the connection in `tab` and shows the picker: the picker's
+    /// own tab when one is open, and `tab` closes; otherwise `tab` becomes
+    /// the picker.
+    fn back_to_picker(&mut self, tab: ConnTabId) {
+        let Some(workspace) = self.workspace(tab) else {
+            return;
+        };
+        let session = workspace.session;
+        if self.picker_index().is_some() {
+            self.close_tab(tab);
+            self.apply(Action::ShowConnections);
+            return;
+        }
+        let kept = self.keep_tabs(tab);
+        self.close_editors(tab);
+        if let Some(entry) = self.tabs.iter_mut().find(|t| t.id == tab) {
+            entry.content = ConnTabContent::Picker(PickerState::default());
+        }
+        if kept {
+            self.save_session();
+        }
+        self.backend.send(Command::Close { session });
+    }
+
+    /// When the picker is what shows after a tab closed, shows the open
+    /// connection after it instead, or the nearest one before it when none
+    /// is after it. With no connection open, the picker stays.
+    fn show_next_connection(&mut self) {
+        if !matches!(self.active_tab().content, ConnTabContent::Picker(_)) {
+            return;
+        }
+        let connection =
+            |index: &usize| matches!(self.tabs[*index].content, ConnTabContent::Workspace(_));
+        let next = (self.active + 1..self.tabs.len())
+            .find(connection)
+            .or_else(|| (0..self.active).rev().find(connection));
+        if let Some(index) = next {
+            self.active = index;
+        }
     }
 
     fn close_tab(&mut self, id: ConnTabId) {
@@ -11364,21 +11405,99 @@ mod tests {
         assert!(
             matches!(app.backend.sent.last(), Some(Command::Close { session: s }) if *s == session)
         );
-        // With the picker open in a tab of its own, the connection's tab
-        // closes and the picker shows.
+        // The last one, with the picker open in a tab of its own: the
+        // connection's tab closes and the picker shows.
         let (first, session, _) = connect(&mut app);
-        let second = connect_another(&mut app);
         app.apply(Action::ShowConnections);
         let picker = app.active_tab_id();
+        app.apply(Action::ActivateConnTab(first));
         app.apply(Action::Disconnect(first));
-        assert_eq!(ids(&app), [second.0, picker.0]);
+        assert_eq!(ids(&app), [picker.0]);
         assert_eq!(app.active_tab_id(), picker);
-        assert!(
-            app.backend
-                .sent
-                .iter()
-                .any(|command| matches!(command, Command::Close { session: s } if *s == session))
-        );
+        assert!(closed(&app, session));
+    }
+
+    fn closed(app: &App, session: SessionId) -> bool {
+        app.backend
+            .sent
+            .iter()
+            .any(|command| matches!(command, Command::Close { session: s } if *s == session))
+    }
+
+    #[test]
+    fn disconnecting_with_another_connection_open_closes_the_tab_and_shows_it() {
+        let (mut app, _dir) = app();
+        let (first, _, _) = connect(&mut app);
+        let second = connect_another(&mut app);
+        let session = app.workspace(second).unwrap().session;
+        app.apply(Action::Disconnect(second));
+        assert_eq!(ids(&app), [first.0], "no picker opened");
+        assert_eq!(app.active_tab_id(), first);
+        assert!(closed(&app, session));
+        // Disconnected, the last connection's tab becomes the picker.
+        app.apply(Action::Disconnect(first));
+        assert_eq!(ids(&app), [first.0]);
+        assert!(matches!(
+            app.active_tab().content,
+            ConnTabContent::Picker(_)
+        ));
+    }
+
+    #[test]
+    fn cancelling_a_connect_goes_back_to_the_picker_with_others_open() {
+        let (mut app, _dir) = app();
+        let (first, _, _) = connect(&mut app);
+        // No picker open: the tab connecting becomes the picker again.
+        let (second, session, _) = {
+            app.apply(Action::ShowConnections);
+            connect(&mut app)
+        };
+        app.apply(Action::CancelConnecting(second));
+        assert_eq!(ids(&app), [first.0, second.0]);
+        assert_eq!(app.active_tab_id(), second);
+        assert!(matches!(
+            app.active_tab().content,
+            ConnTabContent::Picker(_)
+        ));
+        assert!(closed(&app, session));
+        // With the picker in a tab of its own, the tab closes and the
+        // picker shows, not the other connection.
+        let third = connect_another(&mut app);
+        assert_eq!(third, second, "the picker's tab connects");
+        app.apply(Action::ShowConnections);
+        let picker = app.active_tab_id();
+        app.apply(Action::ActivateConnTab(third));
+        app.apply(Action::CancelConnecting(third));
+        assert_eq!(ids(&app), [first.0, picker.0]);
+        assert_eq!(app.active_tab_id(), picker);
+    }
+
+    #[test]
+    fn disconnecting_shows_the_next_connection_and_not_the_picker() {
+        let (mut app, _dir) = app();
+        let (first, _, _) = connect(&mut app);
+        let second = connect_another(&mut app);
+        let third = connect_another(&mut app);
+        // The one after it shows, as closing the tab shows it.
+        app.apply(Action::ActivateConnTab(second));
+        app.apply(Action::Disconnect(second));
+        assert_eq!(ids(&app), [first.0, third.0]);
+        assert_eq!(app.active_tab_id(), third);
+        // With the picker after it, the connection before it shows.
+        app.apply(Action::ShowConnections);
+        let picker = app.active_tab_id();
+        app.apply(Action::ActivateConnTab(third));
+        let session = app.workspace(third).unwrap().session;
+        app.apply(Action::Disconnect(third));
+        assert_eq!(ids(&app), [first.0, picker.0]);
+        assert_eq!(app.active_tab_id(), first);
+        assert!(closed(&app, session));
+        // A connection disconnected behind the one shown leaves it shown.
+        let fourth = connect_another(&mut app);
+        assert_eq!(fourth, picker, "the picker's tab connects");
+        app.apply(Action::Disconnect(first));
+        assert_eq!(ids(&app), [fourth.0]);
+        assert_eq!(app.active_tab_id(), fourth);
     }
 
     #[test]

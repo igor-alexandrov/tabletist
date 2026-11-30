@@ -835,7 +835,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         // A fresh press only: an Esc held to close a dialog over the tab
         // repeats after the dialog is gone.
         if give_up && on(input, Command::CancelConnecting, Scope::Global).fresh {
-            actions.push(Action::Disconnect(active));
+            actions.push(Action::CancelConnecting(active));
         }
         // A fresh press only: held down, it would add a row a frame.
         if let Some((tab, id)) = adds

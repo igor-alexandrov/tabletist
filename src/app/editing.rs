@@ -325,6 +325,7 @@ impl App {
                 .unwrap_or_default(),
             Action::CloseConnTab(tab)
             | Action::Disconnect(tab)
+            | Action::CancelConnecting(tab)
             | Action::SwitchDatabase { tab, .. }
             | Action::Connect { tab, .. } => all(*tab),
             _ => Vec::new(),

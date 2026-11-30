@@ -230,8 +230,11 @@ pub enum Action {
         conn: ConnectionId,
     },
     Reconnect(ConnTabId),
-    /// Close the connection and turn the tab back into a picker.
+    /// Close the connection. With other connections open, its tab closes
+    /// and the next connection shows; the last one shows the picker.
     Disconnect(ConnTabId),
+    /// Give up a connect under way and show the picker it was chosen in.
+    CancelConnecting(ConnTabId),
     ToggleSchema {
         tab: ConnTabId,
         schema: String,

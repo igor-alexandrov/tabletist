@@ -621,7 +621,7 @@ fn connecting(
     if let Some(cancel) = cancel
         && cancel.show_at(ui, button, &look, &palette).clicked()
     {
-        actions.push(Action::Disconnect(tab));
+        actions.push(Action::CancelConnecting(tab));
     }
     actions
 }
