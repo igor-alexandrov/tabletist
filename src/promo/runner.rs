@@ -586,6 +586,52 @@ struct Opened {
     read_only: bool,
 }
 
+/// Makes `folder` an empty folder for the Bookshop's exports, which the
+/// fixture refuses to write over: an earlier run's are removed, file by
+/// file. Anything else there, a folder named as a file or `folder` a link
+/// to another included, is not the runner's: it stays, and is the error.
+fn clear_exports(folder: &Path) -> Result<(), String> {
+    if let Ok(there) = std::fs::symlink_metadata(folder)
+        && !there.is_dir()
+    {
+        return Err(format!(
+            "{} is not a folder of the Bookshop's exports: move it away",
+            folder.display()
+        ));
+    }
+    std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    let mut ours = Vec::new();
+    let mut theirs = Vec::new();
+    for entry in std::fs::read_dir(folder).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let file = entry
+            .file_type()
+            .map_err(|error| error.to_string())?
+            .is_file();
+        let name = entry.file_name();
+        if file
+            && tabletist_db::fixtures::BOOKSHOP_FILES
+                .iter()
+                .any(|ours| name == *ours)
+        {
+            ours.push(entry.path());
+        } else {
+            theirs.push(name);
+        }
+    }
+    if !theirs.is_empty() {
+        theirs.sort();
+        return Err(format!(
+            "{} holds {theirs:?}, which are not the Bookshop's exports: move them away",
+            folder.display()
+        ));
+    }
+    for path in ours {
+        std::fs::remove_file(path).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 /// What the scenario at `file` names.
 fn database(file: &Path, database: &Database) -> Opened {
     let sqlite = |path: PathBuf, name: &str| Opened {
@@ -605,40 +651,10 @@ fn database(file: &Path, database: &Database) -> Opened {
             sqlite(path, "Bookshop")
         }
         Database::BookshopExports => {
-            // A short path too, the folder's own: the fixture refuses one
-            // that holds its files, so an earlier run's are removed, file
-            // by file. Anything else in the folder, a folder named as a
-            // file included, is not the runner's: the run stops, as it does
-            // when the folder is a link to another.
+            // A short path too, the folder's own.
             let folder = bookshop_dir().join("bookshop-exports");
-            if let Ok(there) = std::fs::symlink_metadata(&folder) {
-                assert!(
-                    there.is_dir(),
-                    "{} is not a folder of the Bookshop's exports: move it away",
-                    folder.display()
-                );
-            }
-            std::fs::create_dir_all(&folder).unwrap();
-            let (ours, theirs): (Vec<_>, Vec<_>) = std::fs::read_dir(&folder)
-                .unwrap()
-                .map(Result::unwrap)
-                .partition(|entry| {
-                    entry.file_type().unwrap().is_file()
-                        && tabletist_db::fixtures::BOOKSHOP_FILES
-                            .iter()
-                            .any(|file| entry.file_name() == *file)
-                });
-            assert!(
-                theirs.is_empty(),
-                "{} holds {:?}, which are not the Bookshop's exports: move them away",
-                folder.display(),
-                theirs
-                    .iter()
-                    .map(|entry| entry.file_name())
-                    .collect::<Vec<_>>()
-            );
-            for entry in ours {
-                std::fs::remove_file(entry.path()).unwrap();
+            if let Err(error) = clear_exports(&folder) {
+                panic!("{error}");
             }
             tabletist_db::fixtures::write_bookshop_files(&folder).unwrap();
             Opened {
@@ -755,4 +771,70 @@ fn film() {
         record.events.len(),
         dir.display()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clear_exports;
+    use tabletist_db::fixtures::{BOOKSHOP_FILES, write_bookshop_files};
+
+    #[test]
+    fn an_earlier_runs_exports_are_removed_and_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("bookshop-exports");
+        clear_exports(&folder).unwrap();
+        write_bookshop_files(&folder).unwrap();
+        clear_exports(&folder).unwrap();
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+        write_bookshop_files(&folder).unwrap();
+        assert_eq!(
+            std::fs::read_dir(&folder).unwrap().count(),
+            BOOKSHOP_FILES.len()
+        );
+    }
+
+    #[test]
+    fn a_folder_named_as_an_export_stops_the_run_and_keeps_what_it_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("bookshop-exports");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("orders.csv"), "id\n").unwrap();
+        std::fs::create_dir(folder.join("returns.csv")).unwrap();
+        std::fs::write(folder.join("returns.csv").join("notes.txt"), "mine").unwrap();
+        let error = clear_exports(&folder).unwrap_err();
+        assert!(error.contains("[\"returns.csv\"]"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(folder.join("returns.csv").join("notes.txt")).unwrap(),
+            "mine"
+        );
+        assert!(folder.join("orders.csv").is_file());
+    }
+
+    #[test]
+    fn a_file_of_someone_elses_stops_the_run_and_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("bookshop-exports");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("notes.txt"), "mine").unwrap();
+        let error = clear_exports(&folder).unwrap_err();
+        assert!(error.contains("[\"notes.txt\"]"), "{error}");
+        assert!(folder.join("notes.txt").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_another_folder_stops_the_run_and_its_files_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("returns.csv"), "mine").unwrap();
+        let folder = dir.path().join("bookshop-exports");
+        std::os::unix::fs::symlink(&elsewhere, &folder).unwrap();
+        let error = clear_exports(&folder).unwrap_err();
+        assert!(error.contains("is not a folder"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(elsewhere.join("returns.csv")).unwrap(),
+            "mine"
+        );
+    }
 }
