@@ -2484,7 +2484,7 @@ mod tests {
         };
         harness.answer_sql(Ok(script_outcome(vec![flags])), None);
         harness.settle();
-        // A false flag is the second tag; the same word as text is no flag.
+        // A false flag is the first tag; the same word as text is no flag.
         let palette = harness.app.palette;
         let colors: Vec<egui::Color32> = harness
             .painted
@@ -2492,7 +2492,7 @@ mod tests {
             .filter(|(piece, _)| piece == "false")
             .map(|(_, color)| *color)
             .collect();
-        let (tag, _) = crate::ui::value_tags::slot_colors(1, &harness.app.look, &palette);
+        let (tag, _) = crate::ui::value_tags::slot_colors(0, &harness.app.look, &palette);
         assert_eq!(colors, [tag, palette.text]);
     }
 

@@ -3598,7 +3598,7 @@ mod tests {
         );
         assert_eq!(
             style(&Value::Bool(true), ValueKind::Bool, &Tags::Bool),
-            (false, Style::Tag(0))
+            (false, Style::Tag(1))
         );
     }
 
