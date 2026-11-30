@@ -247,9 +247,10 @@ pub fn parse(text: &str, dir: &Path) -> Result<Scenario, String> {
         if attached.name.trim().is_empty() || attached.connection.trim().is_empty() {
             return Err(format!("attach {number} needs a name and a connection"));
         }
+        // DuckDB folds an unquoted name's ASCII case, not the rest.
         if file.attach[..index]
             .iter()
-            .any(|earlier| earlier.name == attached.name)
+            .any(|earlier| earlier.name.eq_ignore_ascii_case(&attached.name))
         {
             return Err(format!("two attached are called {:?}", attached.name));
         }
@@ -872,6 +873,14 @@ steps = [{ hold = 1 }]
                     attach("shop", pg)
                 ),
                 "two attached are called \"shop\"",
+            ),
+            (
+                format!(
+                    "database = \"bookshop-exports\"\n{}{}",
+                    attach("shop", pg),
+                    attach("SHOP", pg)
+                ),
+                "two attached are called \"SHOP\"",
             ),
             (
                 format!("database = \"bookshop-exports\"\n{}", attach(" ", pg)),
