@@ -4356,6 +4356,37 @@ value_tags   = true
     }
 
     #[test]
+    fn cancelling_a_connect_returns_to_the_picker_with_another_connection_open() {
+        for look in crate::theme::Look::ALL {
+            for by_key in [false, true] {
+                let mut harness = Harness::new();
+                harness.set_look(look);
+                add_saved(&mut harness, "Production");
+                add_saved(&mut harness, "Staging");
+                harness.click("Connect to Production");
+                harness.app.apply(crate::model::Action::ShowConnections);
+                harness.click("Connect to Staging");
+                let tab = harness.app.active_tab_id();
+                if by_key {
+                    harness.press(Key::Escape, Modifiers::NONE);
+                } else {
+                    harness.click("Cancel connecting");
+                }
+                assert_eq!(harness.app.tabs.len(), 2, "{} {by_key}", look.name);
+                assert_eq!(harness.app.active_tab_id(), tab, "{} {by_key}", look.name);
+                assert!(
+                    matches!(
+                        harness.app.active_tab().content,
+                        crate::model::ConnTabContent::Picker(_)
+                    ),
+                    "{} {by_key}",
+                    look.name
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_first_step_names_the_server_and_its_tunnel() {
         let mut harness = Harness::new();
         harness.set_look(crate::theme::Look::macos());
