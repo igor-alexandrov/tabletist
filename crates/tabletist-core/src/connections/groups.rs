@@ -285,8 +285,19 @@ pub fn stays_on_this_machine(driver: Driver, host: &str, tunnel: bool) -> bool {
     }
 }
 
-fn stays_local(spec: &tabletist_db::ConnectSpec) -> bool {
-    stays_on_this_machine(spec.driver, &spec.host, spec.ssh.is_some())
+/// [`stays_on_this_machine`] for a saved connection: an Oracle alias or
+/// descriptor carries an address the list does not read, so it is not
+/// taken for this machine.
+pub fn stays_local(spec: &tabletist_db::ConnectSpec) -> bool {
+    match spec.oracle {
+        Some(
+            tabletist_db::OracleTarget::Alias { .. }
+            | tabletist_db::OracleTarget::Descriptor { .. },
+        ) => false,
+        Some(tabletist_db::OracleTarget::Sid { .. }) | None => {
+            stays_on_this_machine(spec.driver, &spec.host, spec.ssh.is_some())
+        }
+    }
 }
 
 /// Where a title sorts: the person's and the shared names by their words,
@@ -319,6 +330,7 @@ mod tests {
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            wallet_secret: PasswordMode::None,
             spec,
             agents: Default::default(),
         }
@@ -748,5 +760,17 @@ mod tests {
             false
         ));
         assert!(!stays_on_this_machine(Driver::BigQuery, "", false));
+        let mut alias = tabletist_db::ConnectSpec {
+            driver: Driver::Oracle,
+            ..Default::default()
+        };
+        alias.oracle = Some(tabletist_db::OracleTarget::Alias {
+            name: "PRODDB".into(),
+            tns_admin: None,
+        });
+        assert!(!stays_local(&alias), "an alias has an address of its own");
+        alias.oracle = None;
+        alias.host = "localhost".into();
+        assert!(stays_local(&alias));
     }
 }

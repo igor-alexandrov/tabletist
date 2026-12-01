@@ -122,6 +122,8 @@ struct Entry {
     password: PasswordMode,
     #[serde(default)]
     ssh_secret: PasswordMode,
+    #[serde(default)]
+    wallet_password: PasswordMode,
     driver: Driver,
     #[serde(default)]
     host: String,
@@ -562,6 +564,12 @@ impl Entry {
                 self.name
             ));
         }
+        if self.wallet_password != PasswordMode::None && self.wallet.is_none() {
+            return Err(format!(
+                "connection {:?}: wallet_password goes with a wallet",
+                self.name
+            ));
+        }
         // A blank group is none: the connection goes by the rule.
         let group = self
             .group
@@ -575,6 +583,7 @@ impl Entry {
             read_only: self.read_only,
             password: self.password,
             ssh_secret: self.ssh_secret,
+            wallet_secret: self.wallet_password,
             spec: ConnectSpec {
                 driver: self.driver,
                 host: self.host,
@@ -978,6 +987,10 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
         }
         if let Some(path) = &spec.wallet {
             lines.path("wallet", path)?;
+            // Where it is kept, never the password itself.
+            if connection.wallet_secret != PasswordMode::None {
+                lines.text("wallet_password", password(connection.wallet_secret));
+            }
         }
         out.push_str("\n[[connections]]\n");
         lines.write(&mut out);
@@ -1097,6 +1110,7 @@ mod tests {
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            wallet_secret: PasswordMode::None,
             spec,
             agents: Default::default(),
         }
@@ -1121,6 +1135,7 @@ mod tests {
             read_only: Some(true),
             password: PasswordMode::Keyring,
             ssh_secret: PasswordMode::Ask,
+            wallet_secret: PasswordMode::None,
             spec: ConnectSpec {
                 tls: TlsMode::VerifyFull,
                 ca_file: Some("/etc/ssl/bookshop-ca.pem".into()),

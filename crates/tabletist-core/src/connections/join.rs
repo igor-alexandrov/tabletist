@@ -153,6 +153,7 @@ mod tests {
             read_only: None,
             password: PasswordMode::Keyring,
             ssh_secret: PasswordMode::None,
+            wallet_secret: PasswordMode::None,
             spec,
             agents: Agents::default(),
         }

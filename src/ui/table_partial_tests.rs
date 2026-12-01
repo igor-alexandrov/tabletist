@@ -59,6 +59,7 @@ fn exports() -> SavedConnection {
         read_only: Some(true),
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec: ConnectSpec::files(Source::Folder(FOLDER.into())),
         agents: Default::default(),
     }

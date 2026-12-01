@@ -27,7 +27,7 @@ use super::{CANCEL_AGAIN, Outbox, lock, longer, send_cancel};
 use crate::connections::{AgentAccess, ConnectionId, PasswordMode, SavedConnection};
 use crate::env::Platform;
 use crate::model::SecretKind;
-use crate::secrets::{Keyring, password_account, ssh_account};
+use crate::secrets::{Keyring, password_account, ssh_account, wallet_account};
 
 #[cfg(any(unix, windows))]
 mod listen;
@@ -46,6 +46,8 @@ pub struct Agentable {
     pub spec: ConnectSpec,
     pub password: PasswordMode,
     pub ssh_secret: PasswordMode,
+    /// How an Oracle wallet's password is kept.
+    pub wallet_secret: PasswordMode,
     pub limits: Limits,
     /// What agents may not read of it, and the columns whose values they
     /// get masked: the person's, and each matching rule's of the
@@ -93,6 +95,7 @@ pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
             spec: saved.spec.clone(),
             password: saved.password,
             ssh_secret: saved.ssh_secret,
+            wallet_secret: saved.wallet_secret,
             limits: Limits {
                 rows: saved.agents.rows,
                 timeout: Duration::from_secs(u64::from(saved.agents.timeout_secs)),
@@ -1062,6 +1065,14 @@ async fn opened(
             },
             ssh_account(&agentable.id),
         ),
+        (
+            SecretKind::Wallet,
+            match SecretKind::for_wallet(&agentable.spec) {
+                Some(_) => agentable.wallet_secret,
+                None => PasswordMode::None,
+            },
+            wallet_account(&agentable.id),
+        ),
     ];
     for (kind, mode, account) in needed {
         match mode {
@@ -1249,6 +1260,7 @@ mod tests {
             read_only: Some(false),
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            wallet_secret: PasswordMode::None,
             spec,
             agents: AgentSettings {
                 access: AgentAccess::Read,

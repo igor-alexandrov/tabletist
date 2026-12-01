@@ -58,6 +58,7 @@ fn bookshop(harness: &mut Harness) -> [ConnectionId; 4] {
             read_only: None,
             password,
             ssh_secret: PasswordMode::None,
+            wallet_secret: PasswordMode::None,
             spec,
             agents: Default::default(),
         };
@@ -440,6 +441,7 @@ fn an_open_sends_what_is_attached() {
         read_only: Some(true),
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec,
         agents: Default::default(),
     };

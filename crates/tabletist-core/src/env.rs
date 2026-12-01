@@ -7,7 +7,7 @@
 
 use egui::Color32;
 use serde::{Deserialize, Serialize};
-use tabletist_db::{ConnectSpec, Driver};
+use tabletist_db::{ConnectSpec, Driver, OracleTarget};
 
 use crate::theme::{Look, Palette, mix};
 
@@ -61,6 +61,11 @@ impl Environment {
     /// file or a server on this machine reached directly, else `None`.
     /// Through an SSH tunnel `localhost` is the far host's, so not local.
     pub fn for_spec(spec: &ConnectSpec) -> Self {
+        // An alias or a descriptor carries its own address, which is not
+        // known here: not this machine as far as anyone can tell.
+        if let Some(OracleTarget::Alias { .. } | OracleTarget::Descriptor { .. }) = spec.oracle {
+            return Self::None;
+        }
         Self::for_target(spec.driver, &spec.host, spec.ssh.is_some())
     }
 

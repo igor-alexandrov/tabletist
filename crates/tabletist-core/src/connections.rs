@@ -122,6 +122,10 @@ pub struct SavedConnection {
     /// How the SSH password or key passphrase is kept, when there is one.
     #[serde(default)]
     pub ssh_secret: PasswordMode,
+    /// How an Oracle wallet's password is kept, when the connection has a
+    /// wallet.
+    #[serde(default)]
+    pub wallet_secret: PasswordMode,
     pub spec: ConnectSpec,
     /// What agents may do on it. The JSON of older versions has none, and
     /// reads as Off.
@@ -246,6 +250,8 @@ struct StoredConnection {
     password: PasswordMode,
     #[serde(default)]
     ssh_secret: PasswordMode,
+    #[serde(default)]
+    wallet_secret: PasswordMode,
     spec: ConnectSpec,
 }
 
@@ -344,6 +350,7 @@ impl StoredConnection {
             read_only: self.read_only,
             password: self.password,
             ssh_secret: self.ssh_secret,
+            wallet_secret: self.wallet_secret,
             spec: self.spec,
             agents: Default::default(),
         };
@@ -750,6 +757,7 @@ mod tests {
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            wallet_secret: PasswordMode::None,
             spec: ConnectSpec::sqlite(file),
             agents: Default::default(),
         }

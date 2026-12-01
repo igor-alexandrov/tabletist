@@ -359,6 +359,7 @@ fn cancel_keeps_how_the_saved_connection_reads_csv() {
         read_only: Some(true),
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec,
         agents: Default::default(),
     };
@@ -394,6 +395,7 @@ fn a_reset_before_delete_in_one_frame_is_kept_by_keep() {
         read_only: Some(true),
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec,
         agents: Default::default(),
     };
@@ -466,6 +468,7 @@ fn agents_on_files_is_a_closed_row_that_says_the_access() {
         read_only: Some(true),
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec: ConnectSpec::files(Source::Folder("/data/bookshop-exports".into())),
         agents: Default::default(),
     };

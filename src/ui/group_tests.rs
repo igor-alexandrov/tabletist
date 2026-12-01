@@ -27,6 +27,7 @@ fn add(harness: &mut Harness, name: &str, group: Option<&str>, path: &str) -> Co
         read_only: None,
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec: tabletist_db::ConnectSpec::sqlite(path),
         agents: Default::default(),
     };
