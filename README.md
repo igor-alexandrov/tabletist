@@ -255,4 +255,5 @@ MariaDB and SSH integration tests against `compose.yaml`) and the release proces
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The fonts and icons Tabletist bundles keep
+their own licences, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

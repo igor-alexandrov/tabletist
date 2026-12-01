@@ -22,6 +22,7 @@ package() {
   local dir="${srcdir}/tabletist-v${pkgver}-${CARCH}-unknown-linux-gnu"
   install -Dm755 "${dir}/tabletist" "${pkgdir}/usr/bin/tabletist"
   install -Dm644 "${dir}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "${dir}/THIRD_PARTY_NOTICES.md" "${pkgdir}/usr/share/licenses/${pkgname}/THIRD_PARTY_NOTICES.md"
   install -Dm644 "${dir}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
   install -Dm644 "${dir}/packaging/linux/dev.tabletist.Tabletist.desktop" \
     "${pkgdir}/usr/share/applications/dev.tabletist.Tabletist.desktop"
