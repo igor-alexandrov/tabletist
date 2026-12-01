@@ -1,0 +1,36 @@
+# Vendored oracledb
+
+- Crate: `oracledb` (thin-mode Oracle Database driver in pure Rust)
+- Version: `26.0.0-beta.6`, exactly as published on crates.io
+  (`.crate` checksum is in the registry index; upstream commit
+  `f1a0d1890d13128c73ba26034d9da70677f3df6c` per `.cargo_vcs_info.json`)
+- Upstream: <https://github.com/oracle/rust-oracledb>
+- Licence: `UPL-1.0 OR Apache-2.0` (`LICENSE.txt`, `NOTICE.txt`)
+
+Removed from the published package: `.cargo-ok`, `.github/`, `Cargo.lock`.
+Nothing else is changed in the commit that adds this directory.
+
+## Patch
+
+The next commit applies `docs/plan/spike/oracledb-ring-cancel-nne.patch`
+(`patch -p1` inside this directory). It changes:
+
+1. TLS: `rustls` without default features (`ring`, `std`, `tls12`,
+   `logging`), the fallback provider is `ring` instead of `aws-lc-rs`, and
+   the root store is `rustls-native-certs` (the OS roots) instead of
+   `webpki-roots`. The workspace must not build aws-lc.
+2. Cancel: the socket has a 100 ms read timeout, and
+   `Connection::cancel_handle() -> CancelHandle` (`Clone + Send + Sync`)
+   sets a flag that makes the running call stop through the driver's own
+   call-timeout recovery (`ErrorKind::CallTimeoutExceeded`). The flag is
+   cleared when the next request starts.
+3. NNE: a server that requires native network encryption returns
+   `ErrorKind::NativeNetworkEncryptionRequired` instead of reaching a
+   `todo!()` panic.
+
+## Rules
+
+- Only `crates/tabletist-db/src/oracle*` calls this crate.
+- The workspace `exclude`s this directory: fmt and clippy do not lint it.
+- To move to a newer beta, copy it in as its own commit, then reapply the
+  patch and fix the rejects.
