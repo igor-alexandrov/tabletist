@@ -73,7 +73,6 @@ impl LowLevelTransport {
         }
     }
 
-
     /// Neogtiate TLS
     fn negotiate_tls(
         self,

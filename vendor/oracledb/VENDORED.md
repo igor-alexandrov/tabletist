@@ -44,3 +44,8 @@ vendored sources must stay rustfmt-clean).
 `LowLevelTransport::get_read_timeout`: nothing calls it once the patch
 sets the socket's read timeout itself, and the workspace's
 `clippy -D warnings` reaches this path dependency and refuses dead code.
+
+`tests/`, `examples/` and `src/bin/`, and their entries and the
+dev-dependencies in `Cargo.toml`: they need a live database, and
+`cargo clippy --workspace --all-targets` lints every target of a path
+dependency (one test already fails `clippy::too_many_arguments`).
