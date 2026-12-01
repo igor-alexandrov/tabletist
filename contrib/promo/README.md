@@ -115,7 +115,9 @@ is also a column header: the menu's item is taken, see Labels).
   `connections` opens it at the Connections list with nothing connected,
   for the New connection dialog to be filmed opening the Bookshop's
   exports: only `bookshop-exports` starts there, and it has no
-  `[[attach]]`, since the dialog attaches.
+  `[[attach]]`, since the dialog attaches. Its exports then have one more,
+  the promo's own `shipments.csv`: 30,000 rows a Test reads as dated, then
+  one whose date is `N/A`, which only the check in full finds.
 - `[[saved]]`: with `start = "connections"`, a saved connection the dialog
   may attach: its name in the list (`connection`), its `environment` and
   its `url`, with its login, as `[[attach]]` has them.
