@@ -722,7 +722,7 @@ Downloaded
 `https://download.oracle.com/otn_software/mac/instantclient/2326300/instantclient-basiclite-macos.arm64-23.26.3.0.0.dmg`
 (66.6 MB; `instantclient-basic-...` is the larger one) with `curl`, mounted
 with `hdiutil attach -nobrowse`, and copied to
-`/Users/giovanni/oracle-instantclient/instantclient_23_26` (118 MB with the
+`~/oracle-instantclient/instantclient_23_26` (118 MB with the
 JDBC jars; the needed libraries are `libclntsh.dylib.23.1` 58 MB,
 `libclntshcore.dylib.23.1` 3.6 MB and `libnnz.dylib` 8.2 MB, and the
 `libclntsh.dylib` link). The libraries are arm64, signed by Oracle with the
@@ -885,7 +885,7 @@ match e.kind() {
 Thick (`spike/thick_oracle_crate.rs`):
 
 ```rust
-oracle::InitParams::new().oracle_client_lib_dir("/Users/giovanni/oracle-instantclient/instantclient_23_26")?.init()?;
+oracle::InitParams::new().oracle_client_lib_dir("~/oracle-instantclient/instantclient_23_26")?.init()?;
 let conn = std::sync::Arc::new(oracle::Connection::connect("tabletist", "tabletist", "127.0.0.1:51522/FREEPDB1")?);
 let c2 = conn.clone();
 std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(1500)); c2.break_execution() });

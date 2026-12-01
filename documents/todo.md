@@ -47,7 +47,7 @@ connect and browse the catalog but not open a table.
   fallback (ORA-31603). Covers view text, which `Structure` has no field for.
 - [ ] **Thick mode**: optional `oracle-thick` cargo feature on the `oracle`
   crate, with the "Client library folder" setting. Instant Client is in
-  `/Users/giovanni/oracle-instantclient/instantclient_23_26`.
+  `~/oracle-instantclient/instantclient_23_26`.
 
 ## Provisional bits left by the dialect work
 
