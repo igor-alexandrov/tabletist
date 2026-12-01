@@ -535,7 +535,7 @@
   // under a keycap (none in a cut), a soft bell as a slide comes in, a bell on the outro,
   // and in a reel a hit with it. In a cut, typing is heard a key every
   // KEY_GAP at most. The camera's moves are silent.
-  function sounds(timed, outro, slides, random, reel) {
+  function sounds(timed, outro, slides, random, reel, calm) {
     const all = [];
     let key = -Infinity;
     for (const e of timed) {
@@ -550,9 +550,12 @@
       if (e.kind === "press" || e.kind === "command") key = e.at;
       if (e.kind === "click") all.push({ at: e.at, kind: "click", gain: 1 });
     }
-    for (const card of slides) all.push({ at: card.from, kind: "bell", gain: 0.45 });
-    all.push({ at: outro, kind: "bell", gain: 1 });
-    if (reel) all.push({ at: outro, kind: "hit", gain: 1 });
+    // A calm video has no bell and no hit: its bed is the pad alone.
+    if (!calm) {
+      for (const card of slides) all.push({ at: card.from, kind: "bell", gain: 0.45 });
+      all.push({ at: outro, kind: "bell", gain: 1 });
+      if (reel) all.push({ at: outro, kind: "hit", gain: 1 });
+    }
     return all.sort((a, b) => a.at - b.at);
   }
 
@@ -591,7 +594,7 @@
       clicks: timed.filter(e => e.kind === "click").map(e => ({ at: e.at, x: e.where.x, y: e.where.y })),
       // A cut has no keycap: its label stands alone.
       keycaps: timed.filter(e => e.kind === "command" && !e.cut).map(e => ({ at: e.at, until: e.at + KEYCAP, keys: e.keys })),
-      sounds: sounds(timed, outro, slides.filter(card => !card.beats), seeded(`${record.title} keys`), reel),
+      sounds: sounds(timed, outro, slides.filter(card => !card.beats), seeded(`${record.title} keys`), reel, record.music === "calm"),
       reel,
       cuts,
       voices: voices.filter(v => v.file).map(({ at, file, seconds, text }) => ({ at, file, seconds, text })),

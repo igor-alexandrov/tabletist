@@ -45,6 +45,8 @@ function installed() {
 // AIFF), and measured with ffprobe. Each line's owner (a scene, the intro,
 // the outro) gets `speech`: the WAV's file:// URL and its seconds.
 function speak(record, work) {
+  // An unspoken video makes no speech, and keeps its lines as subtitles.
+  if (record.speak === false) return;
   const owners = [record.intro, ...record.scenes, record.outro].filter(owner => owner && owner.say);
   if (owners.length === 0) return;
   // Off a Mac there is no voice: the video is made without its lines,
@@ -94,18 +96,20 @@ function subframes(frame, fps, cuts) {
 
 // The loudness the sound is set to, and its highest true peak, in LUFS
 // and dBTP.
-const TARGET = -14, PEAK = -1.5;
-const LOUDNESS = `I=${TARGET}:TP=${PEAK}:LRA=11`;
+const PEAK = -1.5;
+// A calm video's bed is a pad alone, so it is set quieter: -20 LUFS, not -14.
+const TARGET_BAND = -14, TARGET_CALM = -20;
+
 // How far under PEAK the limiter keeps the samples' peaks, for the true
 // peaks between them.
 const HEADROOM = 1;
 
 // The loudness of a sound file, with `before` (filters, each ending in a
 // comma) applied, measured by loudnorm's first pass.
-function measure(file, before = "") {
+function measure(file, loudness, before = "") {
   const result = spawnSync("ffmpeg", [
     "-hide_banner", "-nostats", "-i", file,
-    "-af", `${before}loudnorm=${LOUDNESS}:print_format=json`, "-f", "null", "-",
+    "-af", `${before}loudnorm=${loudness}:print_format=json`, "-f", "null", "-",
   ], { encoding: "utf8" });
   if (result.status !== 0) throw new Error(`ffmpeg could not measure ${file}: ${result.stderr}`);
   const json = /\{[^{}]*"input_i"[^{}]*\}/.exec(result.stderr);
@@ -160,13 +164,15 @@ async function main() {
   // The second pass applies what the first measured, with one gain. A
   // gain that would lift the true peaks past PEAK would make loudnorm give
   // up on one gain, so the peaks are limited first, and measured again.
-  let limit = "", loud = measure(audio);
-  const gain = TARGET - Number(loud.input_i);
+  const target = timeline.music === "calm" ? TARGET_CALM : TARGET_BAND;
+  const LOUDNESS = `I=${target}:TP=${PEAK}:LRA=11`;
+  let limit = "", loud = measure(audio, LOUDNESS);
+  const gain = target - Number(loud.input_i);
   if (Number(loud.input_tp) + gain > PEAK) {
     const most = Math.pow(10, (PEAK - HEADROOM - gain) / 20);
     limit = `alimiter=limit=${most.toFixed(4)}:attack=2:release=60:level=false:latency=true,`;
     console.log(`the mix: ${loud.input_i} LUFS, ${loud.input_tp} dBTP; its peaks limited to ${(PEAK - HEADROOM - gain).toFixed(2)} dBFS`);
-    loud = measure(audio, limit);
+    loud = measure(audio, LOUDNESS, limit);
   }
   // linear=true comes before the measures: ffmpeg 8 reads "offset=0.01:linear"
   // as one value of offset.
