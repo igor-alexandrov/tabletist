@@ -87,12 +87,12 @@ MySQL, SQLite) on egui/eframe and fastframe. The design lives in
     cargo test --locked --workspace --all-targets
     RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --no-deps
 
-Database integration tests need servers: `docker compose up -d --build --wait postgres mysql ssh`, then
-`TABLETIST_TEST_PG_URL=postgres://tabletist:tabletist@localhost:55432/tabletist TABLETIST_TEST_MYSQL_URL=mysql://tabletist:tabletist@localhost:53306/tabletist TABLETIST_TEST_SSH_URL=ssh://tabletist:tabletist@localhost:52222 cargo test --workspace`.
+Database integration tests need servers: `docker compose up -d --build --wait postgres mysql ssh oracle`, then
+`TABLETIST_TEST_PG_URL=postgres://tabletist:tabletist@localhost:55432/tabletist TABLETIST_TEST_MYSQL_URL=mysql://tabletist:tabletist@localhost:53306/tabletist TABLETIST_TEST_SSH_URL=ssh://tabletist:tabletist@localhost:52222 TABLETIST_TEST_ORACLE_URL=oracle://tabletist:tabletist@localhost:51521/FREEPDB1 cargo test --workspace`.
 SSH agent tests also need `TABLETIST_TEST_SSH_AGENT=1` and the test key in a running agent:
 `chmod 600 crates/tabletist-db/tests/ssh/id_ed25519 && ssh-add crates/tabletist-db/tests/ssh/id_ed25519`
 (then `cargo test -p tabletist-db --lib ssh::tests::the_agent_lists_its_keys -- --ignored`).
-Without the variables those tests print "skipped" and pass; CI runs all three suites on Linux.
+Without the variables (the Oracle one too) those tests print "skipped" and pass; CI runs all three suites on Linux.
 The MySQL tests also run against MariaDB: `docker compose up -d --wait mariadb`, then the same
 command with `TABLETIST_TEST_MYSQL_URL=mysql://tabletist:tabletist@localhost:53307/tabletist`
 (CI's `mariadb` job). A test that expects what only one of them does asks the server's version.
