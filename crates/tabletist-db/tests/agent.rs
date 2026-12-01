@@ -93,6 +93,7 @@ fn text(text: &str) -> Value {
 fn placed(connection: &Connection, sql: &str) -> String {
     match connection.dialect() {
         Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => sql.to_owned(),
+        Dialect::Oracle => unreachable!("no Oracle connection opens yet"),
         Dialect::Postgres => {
             let mut number = 0;
             sql.chars()
@@ -276,7 +277,7 @@ async fn a_read_checked_for_another_database_is_not_run(connection: &Connection,
     let other = match connection.dialect() {
         Dialect::Postgres => Dialect::MySql,
         Dialect::MySql => Dialect::Sqlite,
-        Dialect::Sqlite | Dialect::BigQuery => Dialect::Postgres,
+        Dialect::Sqlite | Dialect::BigQuery | Dialect::Oracle => Dialect::Postgres,
         Dialect::DuckDb => Dialect::Sqlite,
     };
     let read = agent::check_read(other, "SELECT title FROM books", &[]).unwrap();
@@ -347,7 +348,9 @@ async fn a_hidden_table_is_never_read(connection: &Connection, on: &str) {
     // table expression, and through a view.
     let quoted = match connection.dialect() {
         Dialect::MySql | Dialect::BigQuery => "SELECT * FROM `CUSTOMERS`",
-        Dialect::Postgres | Dialect::Sqlite | Dialect::DuckDb => "SELECT * FROM \"CUSTOMERS\"",
+        Dialect::Postgres | Dialect::Sqlite | Dialect::DuckDb | Dialect::Oracle => {
+            "SELECT * FROM \"CUSTOMERS\""
+        }
     };
     for sql in [
         "SELECT * FROM customers",
@@ -383,6 +386,7 @@ async fn a_hidden_table_is_never_read(connection: &Connection, on: &str) {
             "SELECT count(*) FROM information_schema.tables"
         }
         Dialect::BigQuery => "SELECT count(*) FROM bookshop.INFORMATION_SCHEMA.TABLES",
+        Dialect::Oracle => "SELECT count(*) FROM sys.all_tables",
     };
     let error = hiding(connection, &customers, catalog).await.unwrap_err();
     assert_eq!(error, Error::Agent(Refusal::SystemCatalog), "{on}");
@@ -481,14 +485,14 @@ async fn a_hidden_table_is_never_read(connection: &Connection, on: &str) {
             let error = hiding(connection, &customers, hinted).await.unwrap_err();
             assert_eq!(error, hidden_refusal("customers", None), "{on}");
         }
-        Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {}
+        Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb | Dialect::Oracle => {}
     }
     // What is hidden, asked outside a statement, as the server asks it to
     // leave hidden tables out of what it says of the schema.
     let home = match connection.dialect() {
         Dialect::Sqlite | Dialect::DuckDb => "main",
         Dialect::Postgres => "public",
-        Dialect::MySql | Dialect::BigQuery => "bookshop",
+        Dialect::MySql | Dialect::BigQuery | Dialect::Oracle => "bookshop",
     };
     let hidden = connection
         .agent_hidden(&Sources::person(customers.clone(), Vec::new()))
@@ -606,6 +610,7 @@ async fn a_masked_column_is_used_only_as_it_is(connection: &Connection, on: &str
         Dialect::Sqlite => "SELECT count(*) FROM sqlite_master",
         Dialect::BigQuery => "SELECT count(*) FROM bookshop.INFORMATION_SCHEMA.TABLES",
         Dialect::DuckDb => "SELECT count(*) FROM duckdb_tables()",
+        Dialect::Oracle => "SELECT count(*) FROM sys.all_tables",
     };
     assert_eq!(
         masking(connection, &email, catalog).await.unwrap_err(),

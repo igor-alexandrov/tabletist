@@ -22,7 +22,7 @@ use std::fmt;
 
 use sqlparser::ast::{Query, SetExpr, Statement, UtilityOption};
 use sqlparser::dialect::{
-    BigQueryDialect, DuckDbDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect,
+    BigQueryDialect, DuckDbDialect, MySqlDialect, OracleDialect, PostgreSqlDialect, SQLiteDialect,
 };
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, Tokenizer, Whitespace};
@@ -322,6 +322,7 @@ impl fmt::Display for Refusal {
             Self::InvalidParams(ParamFault::Placeholder { written, dialect }) => {
                 let own = match dialect {
                     Dialect::Postgres => "$1, $2 and so on",
+                    Dialect::Oracle => ":1, :2 and so on",
                     Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => "?",
                 };
                 write!(
@@ -533,6 +534,7 @@ fn read_parsed(dialect: Dialect, text: &str, params: &[Param]) -> Result<bool, R
         Dialect::Sqlite => &SQLiteDialect {},
         Dialect::BigQuery => &BigQueryDialect {},
         Dialect::DuckDb => &DuckDbDialect {},
+        Dialect::Oracle => &OracleDialect {},
     };
     let unread = || unread(dialect, text);
     let tokens = Tokenizer::new(parser, text)
@@ -595,7 +597,11 @@ fn read_parsed(dialect: Dialect, text: &str, params: &[Param]) -> Result<bool, R
 fn hints_read(dialect: Dialect, tokens: &[Token], text: &str) -> Result<(), Refusal> {
     match dialect {
         Dialect::MySql => {}
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => return Ok(()),
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => return Ok(()),
     }
     let parsed = tokens.iter().any(|token| match token {
         Token::Whitespace(Whitespace::MultiLineComment(body)) => body.starts_with('+'),
@@ -822,7 +828,11 @@ fn words_read(dialect: Dialect, pieces: &[Piece]) -> Result<(), Refusal> {
                 Dialect::MySql => {
                     return Err(Refusal::NotAllowed("An assignment to a variable".into()));
                 }
-                Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
+                Dialect::Postgres
+                | Dialect::Sqlite
+                | Dialect::BigQuery
+                | Dialect::DuckDb
+                | Dialect::Oracle => {
                     continue;
                 }
             },
@@ -887,7 +897,11 @@ fn pragma_table(dialect: Dialect, name: &str) -> bool {
         Dialect::Sqlite => name
             .get(..7)
             .is_some_and(|start| start.eq_ignore_ascii_case("pragma_")),
-        Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => false,
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => false,
     }
 }
 
@@ -1010,6 +1024,9 @@ fn effects(dialect: Dialect) -> (&'static [&'static str], &'static [&'static str
         // The fence keeps every file but the connection's out of reach,
         // and the session's settings locked: what is left runs SQL held in
         // a string, or changes what the session answers next.
+        // Not built yet: refuses what runs other SQL, takes a lock, sleeps,
+        // or reaches a file, a socket or a mail server.
+        Dialect::Oracle => (&["sys_context", "xmltype"], &["dbms_", "utl_", "sys_"]),
         Dialect::DuckDb => (
             &[
                 "query",
@@ -1033,13 +1050,14 @@ fn named_placeholder(dialect: Dialect, sign: char, next: Option<&Token>) -> Opti
         return None;
     };
     let named = match (dialect, sign) {
-        (Dialect::MySql | Dialect::Sqlite, ':') | (Dialect::Sqlite, '@') => true,
+        (Dialect::MySql | Dialect::Sqlite | Dialect::Oracle, ':') | (Dialect::Sqlite, '@') => true,
         (
             Dialect::Postgres
             | Dialect::MySql
             | Dialect::Sqlite
             | Dialect::BigQuery
-            | Dialect::DuckDb,
+            | Dialect::DuckDb
+            | Dialect::Oracle,
             _,
         ) => false,
     };
@@ -1058,6 +1076,10 @@ fn params_match(
             // `$1` may stand twice; the highest number is the count.
             Dialect::Postgres => written
                 .strip_prefix('$')
+                .and_then(|number| number.parse::<usize>().ok())
+                .filter(|number| *number > 0),
+            Dialect::Oracle => written
+                .strip_prefix(':')
                 .and_then(|number| number.parse::<usize>().ok())
                 .filter(|number| *number > 0),
             Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {

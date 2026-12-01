@@ -824,7 +824,7 @@ impl Hidden {
                     self.check_function(name)?;
                 }
             }
-            Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => {}
+            Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::Oracle => {}
         }
         masked::check(read, &self.masks_known())
     }
@@ -1169,6 +1169,8 @@ fn system_catalog(dialect: Dialect, schema: Option<&str>, name: &str) -> bool {
         Dialect::Sqlite => fold(name).starts_with("sqlite_") || same(name, "dbstat"),
         // DuckDB's catalog is its `duckdb_` functions and views, and the
         // two schemas it keeps for PostgreSQL's and the standard's names.
+        // Oracle's dictionary is the SYS and SYSTEM schemas' views.
+        Dialect::Oracle => in_schema(&["sys", "system"]),
         Dialect::DuckDb => {
             in_schema(&["information_schema", "pg_catalog"])
                 || fold(name).starts_with("duckdb_")

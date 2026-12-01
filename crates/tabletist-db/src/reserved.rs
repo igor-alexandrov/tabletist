@@ -651,6 +651,8 @@ pub fn is_reserved(dialect: Dialect, name: &str) -> bool {
         Dialect::MySql => MYSQL,
         Dialect::Sqlite => SQLITE,
         Dialect::BigQuery => BIGQUERY,
+        // Oracle's list is not written yet.
+        Dialect::Oracle => &[],
     };
     crate::sql::is_keyword(dialect, name)
         || words.iter().any(|word| word.eq_ignore_ascii_case(name))

@@ -143,6 +143,9 @@ const DUCKDB_KEYWORDS: &[&str] = &[
     "UNPIVOT",
 ];
 
+/// Oracle's own keywords, past the common ones: not written yet.
+const ORACLE_KEYWORDS: &[&str] = &[];
+
 /// The keywords `dialect` highlights, in upper case: the words the editor
 /// completes too. A keyword worth completing is worth colouring, so there
 /// is one list.
@@ -153,6 +156,7 @@ pub fn keywords(dialect: Dialect) -> impl Iterator<Item = &'static str> {
         Dialect::Sqlite => SQLITE_KEYWORDS,
         Dialect::BigQuery => BIGQUERY_KEYWORDS,
         Dialect::DuckDb => DUCKDB_KEYWORDS,
+        Dialect::Oracle => ORACLE_KEYWORDS,
     };
     KEYWORDS.iter().chain(own).copied()
 }
@@ -170,7 +174,7 @@ impl Dialect {
     fn bom_is_space(self) -> bool {
         match self {
             Self::Sqlite => true,
-            Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb => false,
+            Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb | Self::Oracle => false,
         }
     }
 
@@ -178,7 +182,7 @@ impl Dialect {
     fn hash_comments(self) -> bool {
         match self {
             Self::MySql | Self::BigQuery => true,
-            Self::Postgres | Self::Sqlite | Self::DuckDb => false,
+            Self::Postgres | Self::Sqlite | Self::DuckDb | Self::Oracle => false,
         }
     }
 
@@ -186,7 +190,7 @@ impl Dialect {
     fn runs_comments(self) -> bool {
         match self {
             Self::MySql => true,
-            Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::Oracle => false,
         }
     }
 
@@ -194,7 +198,7 @@ impl Dialect {
     fn nests_comments(self) -> bool {
         match self {
             Self::Postgres | Self::DuckDb => true,
-            Self::MySql | Self::Sqlite | Self::BigQuery => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::Oracle => false,
         }
     }
 
@@ -202,7 +206,7 @@ impl Dialect {
     fn backslash_escapes(self) -> bool {
         match self {
             Self::MySql | Self::BigQuery => true,
-            Self::Postgres | Self::Sqlite | Self::DuckDb => false,
+            Self::Postgres | Self::Sqlite | Self::DuckDb | Self::Oracle => false,
         }
     }
 
@@ -210,7 +214,7 @@ impl Dialect {
     fn escape_strings(self) -> bool {
         match self {
             Self::Postgres | Self::DuckDb => true,
-            Self::MySql | Self::Sqlite | Self::BigQuery => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::Oracle => false,
         }
     }
 
@@ -218,7 +222,7 @@ impl Dialect {
     pub fn backtick_names(self) -> bool {
         match self {
             Self::MySql | Self::Sqlite | Self::BigQuery => true,
-            Self::Postgres | Self::DuckDb => false,
+            Self::Postgres | Self::DuckDb | Self::Oracle => false,
         }
     }
 
@@ -226,7 +230,7 @@ impl Dialect {
     fn bracket_names(self) -> bool {
         match self {
             Self::Sqlite => true,
-            Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb => false,
+            Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb | Self::Oracle => false,
         }
     }
 
@@ -234,14 +238,14 @@ impl Dialect {
     fn dollar_quotes(self) -> bool {
         match self {
             Self::Postgres | Self::DuckDb => true,
-            Self::MySql | Self::Sqlite | Self::BigQuery => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::Oracle => false,
         }
     }
 
     /// `$` can stand inside a word.
     fn dollar_in_words(self) -> bool {
         match self {
-            Self::Postgres | Self::MySql | Self::DuckDb => true,
+            Self::Postgres | Self::MySql | Self::DuckDb | Self::Oracle => true,
             Self::Sqlite | Self::BigQuery => false,
         }
     }
@@ -307,7 +311,7 @@ fn next(dialect: Dialect, text: &str, start: usize) -> (TokenKind, usize) {
             // GoogleSQL reads "..." as a string with backslash escapes,
             // never as a name.
             Dialect::BigQuery => (TokenKind::String, quoted_end(bytes, start, b'"', true)),
-            Dialect::Postgres | Dialect::Sqlite | Dialect::DuckDb => (
+            Dialect::Postgres | Dialect::Sqlite | Dialect::DuckDb | Dialect::Oracle => (
                 TokenKind::QuotedIdentifier,
                 quoted_end(bytes, start, b'"', false),
             ),
@@ -364,7 +368,11 @@ fn next(dialect: Dialect, text: &str, start: usize) -> (TokenKind, usize) {
 fn dash_comment(dialect: Dialect, after: Option<u8>) -> bool {
     match dialect {
         Dialect::MySql => after.is_none_or(|b| is_space(b) || b.is_ascii_control()),
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => true,
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => true,
     }
 }
 
@@ -398,7 +406,7 @@ fn is_space(byte: u8) -> bool {
 fn line_end(dialect: Dialect, bytes: &[u8], from: usize) -> usize {
     let cr_ends = match dialect {
         Dialect::Postgres | Dialect::DuckDb => true,
-        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => false,
+        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::Oracle => false,
     };
     scan(bytes, from, |b| b != b'\n' && !(cr_ends && b == b'\r'))
 }
@@ -715,6 +723,8 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
         Dialect::Sqlite => refused_pragma(statement, &tokens).map(|name| format!("PRAGMA {name}")),
         // GoogleSQL has neither executable comments, escape names nor pragmas.
         Dialect::BigQuery => None,
+        // Not built yet: the dialect's own hiding places are not listed.
+        Dialect::Oracle => None,
     };
     if hidden.is_some() {
         return hidden;
@@ -731,7 +741,11 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
                 words.drain(1..3);
             }
         }
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {}
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => {}
     }
     let word = |index: usize| words.get(index).map(String::as_str).unwrap_or_default();
     match dialect {
@@ -753,7 +767,11 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
                 return Some(format!("EXPLAIN {named}"));
             }
         }
-        Dialect::Postgres | Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => {}
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::Oracle => {}
     }
     let guarded_name = || words.iter().skip(1).find(|name| is_guarded_setting(name));
     match word(0) {
@@ -765,8 +783,9 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
             Dialect::Postgres if first == "PREPARE" && word(1) == "TRANSACTION" => {
                 return Some("PREPARE TRANSACTION".into());
             }
-            // BigQuery's EXECUTE IMMEDIATE runs SQL the guard cannot read.
-            Dialect::Postgres | Dialect::MySql | Dialect::DuckDb => {
+            // BigQuery's EXECUTE IMMEDIATE and Oracle's EXECUTE run SQL the
+            // guard cannot read.
+            Dialect::Postgres | Dialect::MySql | Dialect::DuckDb | Dialect::Oracle => {
                 return Some(first.to_owned());
             }
             Dialect::BigQuery if first == "EXECUTE" => return Some(first.to_owned()),
@@ -786,7 +805,7 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
             }
             // Refused above, whatever it resets.
             Dialect::DuckDb => return Some("RESET".into()),
-            Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery => {
+            Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::Oracle => {
                 if word(1) == "ALL" {
                     return Some("RESET ALL".into());
                 }
@@ -798,7 +817,7 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
         "DISCARD" if word(1) == "ALL" => return Some("DISCARD ALL".into()),
         "COPY" => match dialect {
             Dialect::Postgres | Dialect::DuckDb => return Some("COPY".into()),
-            Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => {}
+            Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::Oracle => {}
         },
         _ => {}
     }
@@ -814,6 +833,8 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
         // BigQuery has no session settings to guard, no USE: what remains
         // is MySQL's.
         Dialect::BigQuery => return None,
+        // Not built yet: no session setting of Oracle's is guarded.
+        Dialect::Oracle => return None,
         // The rest is MySQL's.
         Dialect::MySql => {}
     }
@@ -993,7 +1014,11 @@ fn set_refusal(
                 return Some("SET STATEMENT".into());
             }
         }
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {}
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => {}
     }
     let has = |wanted: &str| words.iter().skip(1).any(|word| word == wanted);
     if has("CHARACTERISTICS") {
@@ -1033,7 +1058,7 @@ fn set_refusal(
             .map(|scope| format!("SET {scope}")),
         // Every DuckDB SET is refused before this is asked.
         Dialect::DuckDb => Some("SET".into()),
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery => None,
+        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::Oracle => None,
     }
 }
 
@@ -1182,7 +1207,9 @@ pub fn kind(dialect: Dialect, statement: &str) -> StatementKind {
                             "FROM" | "DESCRIBE" | "SUMMARIZE" | "PIVOT" | "UNPIVOT"
                         )
                     }
-                    Dialect::Postgres | Dialect::MySql | Dialect::BigQuery => false,
+                    Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::Oracle => {
+                        false
+                    }
                 }
         }
         None => &statement[first.range.clone()] == "(",
@@ -1222,7 +1249,7 @@ pub fn changes_catalog(dialect: Dialect, statement: &str) -> bool {
     DEFINES.contains(&first.as_str())
         || match dialect {
             Dialect::Sqlite | Dialect::DuckDb => first == "ATTACH" || first == "DETACH",
-            Dialect::Postgres | Dialect::MySql | Dialect::BigQuery => false,
+            Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::Oracle => false,
         }
 }
 
@@ -1376,7 +1403,11 @@ fn unbounded_at(dialect: Dialect, statement: &str, tokens: &[Token]) -> Option<(
 fn joins_target(dialect: Dialect, verb: &Word, words: &[&Word]) -> bool {
     match dialect {
         Dialect::MySql => {}
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => return false,
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => return false,
     }
     words.iter().enumerate().any(|(at, word)| {
         if word.text != "ON" {
@@ -1470,7 +1501,11 @@ fn code_of(tokens: &[Token]) -> Vec<&Token> {
 /// the dialect has the statement.
 fn truncate_at(dialect: Dialect, statement: &str, tokens: &[Token]) -> Option<usize> {
     let truncates = match dialect {
-        Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => true,
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => true,
         Dialect::Sqlite => false,
     };
     let (at, first) = tokens

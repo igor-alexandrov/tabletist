@@ -728,9 +728,11 @@ impl<'a> Layout<'a> {
     fn structure(&self, index: usize) -> bool {
         match self.dialect {
             Dialect::MySql => false,
-            Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
-                self.word(index, STRUCTURE)
-            }
+            Dialect::Postgres
+            | Dialect::Sqlite
+            | Dialect::BigQuery
+            | Dialect::DuckDb
+            | Dialect::Oracle => self.word(index, STRUCTURE),
         }
     }
 
@@ -822,7 +824,11 @@ impl<'a> Layout<'a> {
                     && self.items[index - 1].space.is_empty()
                     && minus(index - 2)
             }
-            Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => false,
+            Dialect::Postgres
+            | Dialect::Sqlite
+            | Dialect::BigQuery
+            | Dialect::DuckDb
+            | Dialect::Oracle => false,
         }
     }
 

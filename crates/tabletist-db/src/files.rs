@@ -630,7 +630,7 @@ pub fn attach_name(spec: &crate::ConnectSpec) -> String {
             .unwrap_or_default()
             .to_owned(),
         Driver::Postgres if spec.database.is_empty() => spec.user.clone(),
-        Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files => {
+        Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files | Driver::Oracle => {
             spec.database.clone()
         }
     };
@@ -646,6 +646,8 @@ pub fn attached_schema(spec: &crate::ConnectSpec) -> String {
         Driver::Postgres => "public".into(),
         Driver::MySql => spec.database.clone(),
         Driver::Sqlite | Driver::BigQuery | Driver::Files => "main".into(),
+        // Never attached: DuckDB has no reader for Oracle.
+        Driver::Oracle => spec.database.clone(),
     }
 }
 
@@ -674,7 +676,7 @@ impl Reader {
             Driver::Postgres => Some(Self::Postgres),
             Driver::MySql => Some(Self::MySql),
             Driver::Sqlite => Some(Self::Sqlite),
-            Driver::BigQuery | Driver::Files => None,
+            Driver::BigQuery | Driver::Files | Driver::Oracle => None,
         }
     }
 

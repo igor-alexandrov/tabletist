@@ -19,6 +19,8 @@ pub enum Driver {
     BigQuery,
     /// Data files read as tables, through DuckDB in the app's process.
     Files,
+    /// Oracle Database (19c and later).
+    Oracle,
 }
 
 impl Driver {
@@ -26,6 +28,7 @@ impl Driver {
         match self {
             Self::Postgres => 5432,
             Self::MySql => 3306,
+            Self::Oracle => 1521,
             Self::Sqlite | Self::BigQuery | Self::Files => 0,
         }
     }
@@ -37,6 +40,7 @@ impl Driver {
             Self::Sqlite => "SQLite",
             Self::BigQuery => "BigQuery",
             Self::Files => "Files",
+            Self::Oracle => "Oracle",
         }
     }
 
@@ -48,6 +52,7 @@ impl Driver {
             Self::Sqlite => crate::Dialect::Sqlite,
             Self::BigQuery => crate::Dialect::BigQuery,
             Self::Files => crate::Dialect::DuckDb,
+            Self::Oracle => crate::Dialect::Oracle,
         }
     }
 }
@@ -341,7 +346,8 @@ impl ConnectSpec {
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Files,
+                | Driver::Files
+                | Driver::Oracle,
                 tls,
                 _,
             ) => tls,
@@ -369,7 +375,7 @@ impl ConnectSpec {
                     .map(crate::files::Source::summary)
                     .unwrap_or_default();
             }
-            Driver::Postgres | Driver::MySql => {}
+            Driver::Postgres | Driver::MySql | Driver::Oracle => {}
         }
         let mut text = String::new();
         if !self.user.is_empty() {
@@ -403,6 +409,32 @@ mod tests {
         assert_eq!(Driver::MySql.dialect(), crate::Dialect::MySql);
         assert_eq!(Driver::Sqlite.dialect(), crate::Dialect::Sqlite);
         assert_eq!(Driver::Files.dialect(), crate::Dialect::DuckDb);
+        assert_eq!(Driver::Oracle.dialect(), crate::Dialect::Oracle);
+    }
+
+    #[test]
+    fn oracle_has_its_port_label_and_saved_name() {
+        assert_eq!(Driver::Oracle.default_port(), 1521);
+        assert_eq!(Driver::Oracle.label(), "Oracle");
+        assert_eq!(
+            serde_json::to_string(&Driver::Oracle).unwrap(),
+            "\"oracle\""
+        );
+        let read: Driver = serde_json::from_str("\"oracle\"").unwrap();
+        assert_eq!(read, Driver::Oracle);
+    }
+
+    #[test]
+    fn an_oracle_spec_summarises_like_a_server_spec() {
+        let spec = ConnectSpec {
+            driver: Driver::Oracle,
+            host: "db.example".into(),
+            port: 1521,
+            user: "app".into(),
+            database: "FREEPDB1".into(),
+            ..ConnectSpec::default()
+        };
+        assert_eq!(spec.summary(), "app@db.example:1521/FREEPDB1");
     }
 
     #[test]

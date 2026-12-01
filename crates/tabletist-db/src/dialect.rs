@@ -17,6 +17,9 @@ pub enum Dialect {
     /// DuckDB's, for Files connections. Its parser is PostgreSQL's: it
     /// quotes, comments and nests strings as PostgreSQL does.
     DuckDb,
+    /// Oracle Database's: double-quoted names, single-quoted strings,
+    /// `OFFSET n ROWS FETCH NEXT m ROWS ONLY` paging.
+    Oracle,
 }
 
 /// SQL text with its bound parameters.
@@ -269,7 +272,7 @@ impl Dialect {
             Self::BigQuery => {
                 format!("`{}`", ident.replace('\\', "\\\\").replace('`', "\\`"))
             }
-            Self::Postgres | Self::Sqlite | Self::DuckDb => {
+            Self::Postgres | Self::Sqlite | Self::DuckDb | Self::Oracle => {
                 format!("\"{}\"", ident.replace('"', "\"\""))
             }
         }
@@ -288,6 +291,8 @@ impl Dialect {
             Self::MySql | Self::Sqlite | Self::BigQuery => {
                 byte.is_ascii_alphabetic() || byte == b'_'
             }
+            // Oracle folds a bare name to upper case.
+            Self::Oracle => byte.is_ascii_uppercase() || byte == b'_',
         };
         let mut bytes = name.bytes();
         let plain =
@@ -317,13 +322,14 @@ impl Dialect {
             Self::MySql => format!("CAST({column} AS CHAR)"),
             Self::BigQuery => format!("CAST({column} AS STRING)"),
             Self::Postgres | Self::Sqlite | Self::DuckDb => format!("CAST({column} AS TEXT)"),
+            Self::Oracle => format!("CAST({column} AS VARCHAR2(4000))"),
         }
     }
 
     fn like(self) -> &'static str {
         match self {
             Self::Postgres | Self::DuckDb => "ILIKE",
-            Self::MySql | Self::Sqlite | Self::BigQuery => "LIKE",
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::Oracle => "LIKE",
         }
     }
 
@@ -332,7 +338,7 @@ impl Dialect {
     /// told.
     fn like_escape(self) -> &'static str {
         match self {
-            Self::Sqlite | Self::DuckDb => " ESCAPE '\\'",
+            Self::Sqlite | Self::DuckDb | Self::Oracle => " ESCAPE '\\'",
             Self::Postgres | Self::MySql | Self::BigQuery => "",
         }
     }
@@ -347,6 +353,12 @@ impl Dialect {
             Self::BigQuery => {
                 format!("LOWER({}) LIKE LOWER({placeholder})", self.as_text(column))
             }
+            // LIKE is case-sensitive in Oracle too.
+            Self::Oracle => format!(
+                "LOWER({}) LIKE LOWER({placeholder}){}",
+                self.as_text(column),
+                self.like_escape()
+            ),
             Self::Postgres | Self::MySql | Self::Sqlite | Self::DuckDb => format!(
                 "{} {} {placeholder}{}",
                 self.as_text(column),
@@ -365,7 +377,8 @@ impl Dialect {
     fn bind(self, binds: &mut Binds, value: String) -> String {
         match self {
             Self::Postgres => quote_literal(&value),
-            Self::BigQuery => self.literal(&value),
+            // Until the `:n` placeholders are built, Oracle's are written in.
+            Self::BigQuery | Self::Oracle => self.literal(&value),
             Self::MySql | Self::Sqlite | Self::DuckDb if binds.inline => self.literal(&value),
             Self::MySql | Self::Sqlite | Self::DuckDb => {
                 binds.params.push(Value::Text(value.into()));
@@ -385,7 +398,7 @@ impl Dialect {
                 }
                 quote_literal(&hex)
             }
-            Self::BigQuery => self.bytes_literal(&bytes),
+            Self::BigQuery | Self::Oracle => self.bytes_literal(&bytes),
             Self::MySql | Self::Sqlite | Self::DuckDb if binds.inline => self.bytes_literal(&bytes),
             Self::MySql | Self::Sqlite | Self::DuckDb => {
                 binds.params.push(Value::Bytes(bytes.into()));
@@ -463,7 +476,9 @@ impl Dialect {
                 };
             }
             (Self::BigQuery, Some(_)) | (Self::BigQuery, None) => return Ok(None),
-            (Self::Postgres | Self::MySql | Self::Sqlite | Self::DuckDb, _) => return Ok(None),
+            (Self::Postgres | Self::MySql | Self::Sqlite | Self::DuckDb | Self::Oracle, _) => {
+                return Ok(None);
+            }
         };
         Ok(Some(operand))
     }
@@ -592,7 +607,7 @@ impl Dialect {
         match self {
             Self::Postgres if text.contains('\\') => quote_literal(text),
             // DuckDB's strings are standard: a backslash is itself.
-            Self::Postgres | Self::Sqlite | Self::DuckDb => {
+            Self::Postgres | Self::Sqlite | Self::DuckDb | Self::Oracle => {
                 format!("'{}'", text.replace('\'', "''"))
             }
             // GoogleSQL's strings read a backslash as an escape in every
@@ -633,6 +648,7 @@ impl Dialect {
                 format!("b'{escaped}'")
             }
             Self::MySql | Self::Sqlite => format!("x'{hex}'"),
+            Self::Oracle => format!("HEXTORAW('{hex}')"),
             Self::DuckDb => {
                 let mut escaped = String::new();
                 for byte in bytes {
@@ -683,6 +699,11 @@ impl Dialect {
                 "CURRENT_DATE"
             }
             (Self::BigQuery, Temporal::Date) => "CURRENT_DATE()",
+            // Oracle has no time of day apart from a date: its clock
+            // answers a TIMESTAMP WITH TIME ZONE.
+            (Self::Oracle, Temporal::Date | Temporal::Time | Temporal::Timestamp) => {
+                "CURRENT_TIMESTAMP"
+            }
             (Self::Postgres | Self::Sqlite | Self::DuckDb, Temporal::Time) => "CURRENT_TIME",
             (Self::BigQuery, Temporal::Time) => "CURRENT_TIME()",
             (Self::Postgres | Self::DuckDb, Temporal::Timestamp) => "now()",
@@ -700,7 +721,9 @@ impl Dialect {
     /// bound value elsewhere. NULL is written out in both.
     fn sent(self, operand: &Operand, params: &mut Vec<Value>) -> String {
         match self {
-            Self::Postgres | Self::BigQuery => return self.shown(operand),
+            // Oracle's `:n` placeholders are not built yet: its values are
+            // written in.
+            Self::Postgres | Self::BigQuery | Self::Oracle => return self.shown(operand),
             Self::MySql | Self::Sqlite | Self::DuckDb => {}
         }
         params.push(match operand {
@@ -723,7 +746,8 @@ impl Dialect {
         let operand = match (self, value) {
             (_, Value::Null) => Operand::Null,
             (_, Value::Int(number)) => Operand::Int(*number),
-            (Self::Sqlite, Value::Bool(flag)) => Operand::Int(i64::from(*flag)),
+            // Oracle 19c has no boolean column; 23ai reads 1 and 0 as one.
+            (Self::Sqlite | Self::Oracle, Value::Bool(flag)) => Operand::Int(i64::from(*flag)),
             (Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb, Value::Bool(flag)) => {
                 Operand::Raw(if *flag { "TRUE" } else { "FALSE" }.to_owned())
             }
@@ -753,10 +777,23 @@ impl Dialect {
                 let sign = if number.is_sign_positive() { "" } else { "-" };
                 Operand::Raw(format!("{sign}9e999"))
             }
+            (Self::Oracle, Value::Float(number)) if !number.is_finite() => {
+                let word = match number {
+                    number if number.is_nan() => "nan",
+                    number if number.is_sign_positive() => "inf",
+                    _ => "-inf",
+                };
+                Operand::Raw(format!("TO_BINARY_DOUBLE('{word}')"))
+            }
             // MySQL keeps neither a NaN nor an infinity.
             (Self::MySql, Value::Float(number)) if !number.is_finite() => Operand::Null,
             (
-                Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb,
+                Self::Postgres
+                | Self::MySql
+                | Self::Sqlite
+                | Self::BigQuery
+                | Self::DuckDb
+                | Self::Oracle,
                 Value::Float(number),
             ) => Operand::Float(*number),
             (_, Value::Text(text))
@@ -778,9 +815,10 @@ impl Dialect {
             NewValue::Null | NewValue::Text(_) => return None,
             // As `new_operand` writes it: SQLite has no DEFAULT among VALUES.
             NewValue::Default { expression } => Operand::Raw(match (self, expression) {
-                (Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb, _) => {
-                    "DEFAULT".to_owned()
-                }
+                (
+                    Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb | Self::Oracle,
+                    _,
+                ) => "DEFAULT".to_owned(),
                 (Self::Sqlite, Some(expression)) => format!("({expression})"),
                 (Self::Sqlite, None) => "NULL".to_owned(),
             }),
@@ -805,8 +843,10 @@ impl Dialect {
             (Self::Postgres | Self::BigQuery, Value::Float(number)) => {
                 Operand::Text(number.to_string())
             }
-            (Self::MySql | Self::Sqlite, Value::Bool(flag)) => Operand::Int(i64::from(*flag)),
-            (Self::MySql | Self::Sqlite | Self::DuckDb, Value::Float(number)) => {
+            (Self::MySql | Self::Sqlite | Self::Oracle, Value::Bool(flag)) => {
+                Operand::Int(i64::from(*flag))
+            }
+            (Self::MySql | Self::Sqlite | Self::DuckDb | Self::Oracle, Value::Float(number)) => {
                 Operand::Float(*number)
             }
             // DuckDB casts the text to the column's boolean.
@@ -852,7 +892,7 @@ impl Dialect {
             NewValue::Null => return Ok(Operand::Null),
             NewValue::Default { expression } => {
                 return Ok(Operand::Raw(match self {
-                    Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb => {
+                    Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb | Self::Oracle => {
                         "DEFAULT".to_owned()
                     }
                     // SQLite has no DEFAULT to write in an UPDATE or among
@@ -884,7 +924,9 @@ impl Dialect {
         match (self, class) {
             // BigQuery never reaches a save (a session opens read-only),
             // but its server coerces a literal to the column's type too.
-            (Self::Postgres | Self::BigQuery, _) => Ok(Operand::Text(text.clone())),
+            // Saving is not built for Oracle yet; its server converts text
+            // to the column's type as well.
+            (Self::Postgres | Self::BigQuery | Self::Oracle, _) => Ok(Operand::Text(text.clone())),
             // A tinyint(1) holds any tinyint, and some tables keep more
             // than a flag in one.
             (Self::MySql, ColumnClass::Boolean) => match typed.to_ascii_lowercase().as_str() {
@@ -1039,12 +1081,12 @@ impl Dialect {
         let table = self.qualified(object);
         let back = match self {
             Self::Postgres | Self::Sqlite | Self::DuckDb => " RETURNING *",
-            Self::MySql | Self::BigQuery => "",
+            Self::MySql | Self::BigQuery | Self::Oracle => "",
         };
         let lead = format!("INSERT INTO {table}");
         if row.set.is_empty() {
             let (text, values) = match self {
-                Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
+                Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::Oracle => {
                     (format!("{lead} DEFAULT VALUES"), lead.len() + 1)
                 }
                 Self::MySql => (format!("{lead} () VALUES ()"), lead.len() + 4),
@@ -1098,7 +1140,7 @@ impl Dialect {
         // in a message: see `update_row`.
         let refused = match self {
             Self::Postgres => text.contains('\0'),
-            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::Oracle => false,
         };
         if refused {
             return Err(Error::query("PostgreSQL text cannot hold a NUL character"));
@@ -1138,7 +1180,7 @@ impl Dialect {
         // in a message: see `update_row`.
         let refused = match self {
             Self::Postgres => text.contains('\0'),
-            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::Oracle => false,
         };
         if refused {
             return Err(Error::query("PostgreSQL text cannot hold a NUL character"));
@@ -1198,10 +1240,15 @@ impl Dialect {
         // `VALUES`.
         let open = match (self, several) {
             (
-                Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb,
+                Self::Postgres
+                | Self::MySql
+                | Self::Sqlite
+                | Self::BigQuery
+                | Self::DuckDb
+                | Self::Oracle,
                 false,
             ) => " IN (",
-            (Self::Postgres | Self::MySql | Self::BigQuery, true) => ") IN (",
+            (Self::Postgres | Self::MySql | Self::BigQuery | Self::Oracle, true) => ") IN (",
             (Self::Sqlite | Self::DuckDb, true) => ") IN (VALUES ",
         };
         shown.push_str(open);
@@ -1236,7 +1283,7 @@ impl Dialect {
         // PostgreSQL text cannot hold a NUL: see `delete_row`.
         let refused = match self {
             Self::Postgres => sent.contains('\0'),
-            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::Oracle => false,
         };
         if refused {
             return Err(Error::query("PostgreSQL text cannot hold a NUL character"));
@@ -1273,6 +1320,10 @@ impl Dialect {
             // One session in the app's own process: nothing else holds a
             // lock it could wait for.
             Self::DuckDb => false,
+            // ORA-00060 deadlock, ORA-00054 and ORA-00051 resource busy
+            // or timed out, ORA-30006 wait timeout. Not built yet: no
+            // Oracle statement runs, so none is waited for.
+            Self::Oracle => false,
         }
     }
 
@@ -1288,12 +1339,18 @@ impl Dialect {
         // BigQuery has none at all.
         let locks = match self {
             Self::Postgres | Self::MySql => true,
-            Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::Oracle => false,
         };
         let lock = if lock && locks { " FOR UPDATE" } else { "" };
+        let two = match self {
+            Self::Oracle => "FETCH FIRST 2 ROWS ONLY",
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
+                "LIMIT 2"
+            }
+        };
         Sql {
             text: format!(
-                "SELECT * FROM {}{clause} LIMIT 2{lock}",
+                "SELECT * FROM {}{clause} {two}{lock}",
                 self.qualified(object)
             ),
             params,
@@ -1331,6 +1388,10 @@ impl Dialect {
             Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
                 text.push_str(&format!(" LIMIT {limit} OFFSET {}", query.offset));
             }
+            Self::Oracle => text.push_str(&format!(
+                " OFFSET {} ROWS FETCH NEXT {limit} ROWS ONLY",
+                query.offset
+            )),
         }
         Ok(Sql {
             text,
@@ -1806,6 +1867,25 @@ mod tests {
     }
 
     #[test]
+    fn oracle_pages_with_offset_and_fetch() {
+        let mut q = query();
+        q.offset = 600;
+        let sql = Dialect::Oracle
+            .select_rows(&q, &["id".into()], &[])
+            .expect("a test's filters read");
+        assert_eq!(
+            sql.text,
+            r#"SELECT * FROM "public"."users" ORDER BY "id" ASC OFFSET 600 ROWS FETCH NEXT 301 ROWS ONLY"#
+        );
+        assert!(sql.params.is_empty());
+        let one = Dialect::Oracle.select_row(&books(), &[("id".to_owned(), Value::Int(2))], true);
+        assert_eq!(
+            one.text,
+            r#"SELECT * FROM "public"."books" WHERE "id" = 2 FETCH FIRST 2 ROWS ONLY"#
+        );
+    }
+
+    #[test]
     fn without_a_key_there_is_no_order() {
         let mut q = query();
         q.offset = 600;
@@ -2100,9 +2180,11 @@ mod tests {
             // MySQL binds the page's LIMIT and OFFSET after them.
             let page = match dialect {
                 Dialect::MySql => vec![Value::Int(301), Value::Int(0)],
-                Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
-                    Vec::new()
-                }
+                Dialect::Postgres
+                | Dialect::Sqlite
+                | Dialect::BigQuery
+                | Dialect::DuckDb
+                | Dialect::Oracle => Vec::new(),
             };
             assert_eq!(
                 sql.params,
@@ -2783,7 +2865,7 @@ mod tests {
                 assert!(update.sql.text.contains(literal), "{dialect:?}: {literal}");
             }
             let bound = match dialect {
-                Dialect::Postgres | Dialect::BigQuery => 0,
+                Dialect::Postgres | Dialect::BigQuery | Dialect::Oracle => 0,
                 Dialect::MySql | Dialect::Sqlite | Dialect::DuckDb => 1,
             };
             assert_eq!(update.sql.params.len(), bound, "{dialect:?}");
@@ -2871,7 +2953,7 @@ mod tests {
                     assert_eq!(after, ") RETURNING *");
                     assert_eq!(back, Some("RETURNING *"));
                 }
-                Dialect::MySql | Dialect::BigQuery => {
+                Dialect::MySql | Dialect::BigQuery | Dialect::Oracle => {
                     assert_eq!(after, ")");
                     assert_eq!(back, None);
                 }
@@ -2887,7 +2969,7 @@ mod tests {
                     assert_eq!(clause, "DEFAULT VALUES RETURNING *");
                     assert_eq!(parts.back.map(|at| &shown[at..]), Some("RETURNING *"));
                 }
-                Dialect::BigQuery => {
+                Dialect::BigQuery | Dialect::Oracle => {
                     assert_eq!(clause, "DEFAULT VALUES");
                     assert_eq!(parts.back, None);
                 }

@@ -132,6 +132,7 @@ impl Inner {
             Driver::BigQuery => Ok(Self::BigQuery(Box::new(
                 bigquery::Conn::connect(spec, access).await?,
             ))),
+            Driver::Oracle => Err(Error::Unsupported("connecting to Oracle yet")),
             Driver::Files => {
                 let source = spec
                     .files
@@ -164,14 +165,16 @@ impl Connection {
         // BigQuery's API is HTTPS to Google: no tunnel runs to it.
         let ssh = match spec.driver {
             Driver::Sqlite | Driver::BigQuery | Driver::Files => None,
-            Driver::Postgres | Driver::MySql => spec.ssh.as_ref(),
+            Driver::Postgres | Driver::MySql | Driver::Oracle => spec.ssh.as_ref(),
         };
         // BigQuery has no transactions or row locks to save rows with,
         // and no read-only one to fence a script's writes: a session is
         // read-only whatever was asked, and its adapter runs only reads.
         let access = match spec.driver {
             Driver::BigQuery => Access::ReadOnly,
-            Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::Files => access,
+            Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::Files | Driver::Oracle => {
+                access
+            }
         };
         let Some(ssh) = ssh else {
             return Ok(Self {
@@ -694,7 +697,7 @@ impl Connection {
         let mut tunnels = Vec::new();
         for attaching in attaching {
             let ssh = match attaching.spec.driver {
-                Driver::Postgres | Driver::MySql => attaching.spec.ssh.as_ref(),
+                Driver::Postgres | Driver::MySql | Driver::Oracle => attaching.spec.ssh.as_ref(),
                 Driver::Sqlite | Driver::BigQuery | Driver::Files => None,
             };
             let via = match ssh {
