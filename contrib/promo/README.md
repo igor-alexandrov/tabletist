@@ -104,7 +104,13 @@ is also a column header: the menu's item is taken, see Labels).
   url = "postgres://tabletist:tabletist@localhost:55432/bookshop?sslmode=disable"
   ```
 
-  `scenarios/files-join.toml` uses it.
+  The test PostgreSQL (`compose.yaml`, on port 55432) holds it once the
+  Bookshop is loaded, as the integration tests load it:
+
+  ```sh
+  psql postgres://tabletist:tabletist@localhost:55432/bookshop \
+    -f crates/tabletist-db/fixtures/bookshop/postgres.sql
+  ```
 - `tempo`: 80 to 160.
 - `[[connection]]`: another saved connection to the same database, with a
   `name` and an `environment` (`local`, `dev`, `staging`, `production` or
