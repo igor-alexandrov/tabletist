@@ -61,6 +61,7 @@ fn entry(listed: &Listed) -> Json {
         Dialect::BigQuery => ("BigQuery", "?"),
         // A Files connection: its files are DuckDB's tables.
         Dialect::DuckDb => ("DuckDB", "?"),
+        Dialect::Oracle => ("Oracle", ":1, :2"),
     };
     let mut entry = Map::new();
     entry.insert("name".into(), json!(listed.name));
