@@ -67,7 +67,7 @@
   .card svg { width: 140px; height: 140px; filter: drop-shadow(0 24px 40px rgba(15,23,42,.35)); }
   .name { font-size: 88px; font-weight: 700; letter-spacing: -.035em; line-height: 1.04;
     margin-top: 26px; max-width: 1600px; text-wrap: balance; }
-  .tag { font-size: 32px font-weight: 500; color: rgba(255,255,255,.86); margin-top: 18px; letter-spacing: -.01em; }
+  .tag { font-size: 32px; font-weight: 500; color: rgba(255,255,255,.86); margin-top: 18px; letter-spacing: -.01em; }
   .small { font-size: 26px; margin-top: 8px; color: rgba(255,255,255,.74); }
   .url { font-family: "Plex Mono", monospace; font-size: 30px; margin-top: 32px;
     padding: 12px 28px 13px; border-radius: 999px; color: var(--deep); background: #fff;
@@ -511,6 +511,25 @@ function drawFlash(t) {
   $("phrase").style.transform = `scale(${mix(1.06, 1, k)})`;
 }
 
+// The tallest subtitle over each scene, measured once, so that its label
+// stands above every line of it and stays put: 0 where none is over it.
+const tallest = new Map();
+function subtitleRoom(scene) {
+  if (!tallest.has(scene)) {
+    const sub = $("sub"), was = sub.textContent;
+    let most = 0;
+    for (const each of T.subtitles) {
+      if (each.from < scene.to && each.to + .2 > scene.from) {
+        sub.textContent = each.text;
+        most = Math.max(most, sub.offsetHeight);
+      }
+    }
+    sub.textContent = was;
+    tallest.set(scene, most);
+  }
+  return tallest.get(scene);
+}
+
 // A shot's label: it snaps in on the cut, from a little too big and soft
 // to sharp, and goes with the cut (or, in a scene that is not one, fades).
 let labelled = null;
@@ -524,8 +543,8 @@ function drawLabel(t) {
   el.style.visibility = scene ? "visible" : "hidden";
   if (!scene) return;
   // Over a subtitle the label stands above it, for all of its scene.
-  const high = T.subtitles.some(sub => sub.from < scene.to && sub.to + .2 > scene.from);
-  el.style.bottom = `${high ? 52 + $("sub").offsetHeight + 16 : 17}px`;
+  const room = subtitleRoom(scene);
+  el.style.bottom = `${room ? 52 + room + 16 : 17}px`;
   const k = span(t, scene.from, .15);
   el.style.opacity = clamp(k * 3) * (scene.beats ? 1 : 1 - span(t, scene.to - .25, .2));
   el.style.transform = `scale(${mix(1.12, 1, out(k))})`;

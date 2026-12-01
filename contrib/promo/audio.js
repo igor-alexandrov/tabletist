@@ -71,7 +71,7 @@
     const effect = mixer(ctx, fx);
     for (const sound of timeline.sounds) {
       EFFECTS[sound.kind](tools, effect, sound.at, sound.gain);
-      duck(music.gain, sound.at, sound.kind);
+      duck(music.gain, sound.at, sound.kind, calm ? MUSIC_CALM : MUSIC);
     }
     await speak(ctx, mix, timeline.voices, timeline.reel ? REEL_VOICE : VOICE, Director.seeded(`${timeline.title} voice`));
     beneath(under.gain, timeline.voices, timeline.reel ? REEL_UNDER : UNDER);
@@ -198,10 +198,10 @@
   }
 
   // The music ducks a little under each effect, and more under the big ones.
-  function duck(gain, at, kind) {
+  function duck(gain, at, kind, level) {
     const depth = kind === "key" ? 0.92 : 0.7;
-    gain.setTargetAtTime(MUSIC * depth, at, 0.01);
-    gain.setTargetAtTime(MUSIC, at + 0.06, 0.15);
+    gain.setTargetAtTime(level * depth, at, 0.01);
+    gain.setTargetAtTime(level, at + 0.06, 0.15);
   }
 
   // A room: noise that dies away over `seconds`, each side its own.
