@@ -274,7 +274,8 @@ with it, with no keycap. If you want the keycap, write a `command`.
 
 - A `click` names an accessibility node's label, or else text painted on
   screen, for example a grid cell's value.
-- An `open` takes only an item of the sidebar tree.
+- An `open` takes only an item of the sidebar tree, by its name alone: the
+  tree's items are called "books, table", and `open = "books"` takes that.
 - When several nodes share a label, a click takes the only one that sits in
   a popup or menu over the window. Otherwise the run stops, and lists each
   candidate's role and rect. Name another label to tell them apart.
