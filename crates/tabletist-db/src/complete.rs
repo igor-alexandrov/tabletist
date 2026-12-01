@@ -1269,6 +1269,49 @@ mod tests {
     }
 
     #[test]
+    fn oracle_offers_nothing_in_its_strings_and_quoted_names() {
+        let oracle = |marked: &str| at(Dialect::Oracle, marked);
+        for marked in [
+            "SELECT 'us|ers' FROM dual",
+            "SELECT q'[us|ers; x]' FROM dual",
+            "SELECT nq'{us|}' FROM dual",
+            "SELECT \"Us|ers\" FROM dual",
+            "SELECT 1 FROM dual -- us|",
+            "SELECT /* us| */ 1 FROM dual",
+        ] {
+            assert_eq!(oracle(marked), None, "{marked}");
+        }
+        // A name typed with its opening quote only is still a name.
+        assert_eq!(
+            oracle("SELECT | FROM \"Order").expect("a site").sources,
+            [source(None, "Order", None)]
+        );
+        // A word with `#` or `$` in it is one word.
+        assert_eq!(oracle("SELECT emp#i|").expect("a site").word, 7..12);
+        assert_eq!(oracle("SELECT a$b|").expect("a site").word, 7..10);
+    }
+
+    #[test]
+    fn oracle_reads_its_sources_with_quoted_and_upper_case_names() {
+        let site = at(
+            Dialect::Oracle,
+            "SELECT o.| FROM shop.\"Orders\" o JOIN items i ON i.id = o.id",
+        )
+        .expect("a site");
+        assert_eq!(site.qualifier, ["o"]);
+        assert_eq!(
+            site.sources,
+            [
+                source(Some("shop"), "Orders", Some("o")),
+                source(None, "items", Some("i")),
+            ]
+        );
+        // A table of a statement ends at its `;`, a block's included.
+        let site = at(Dialect::Oracle, "SELECT 1 FROM a; SELECT x FROM b WHERE |").expect("a site");
+        assert_eq!(site.sources, [source(None, "b", None)]);
+    }
+
+    #[test]
     fn an_executable_comment_is_code() {
         // MySQL runs what is inside: the word after it starts no statement.
         let after = at(Dialect::MySql, "/*!40101 x */ sel|").expect("a site");
