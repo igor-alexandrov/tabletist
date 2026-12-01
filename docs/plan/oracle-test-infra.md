@@ -1,0 +1,144 @@
+# Oracle support: test infrastructure
+
+Companion to [oracle-support.md](oracle-support.md).
+
+## The image
+
+`gvenzl/oracle-free` (Oracle Database 23ai / "26ai" Free, packaged by
+Gerald Venzl, an Oracle employee; the images Oracle's own driver projects
+test with: rust-oracledb's benchmark used `gvenzl/oracle-free:23-slim`).
+**[V]** <https://github.com/MuhDur/rust-oracledb/blob/main/docs/PERFORMANCE.md>
+
+| Tag | amd64 compressed | arm64 compressed | Notes |
+| --- | --- | --- | --- |
+| `slim` | 814 MB | 682 MB | smallest; fewer options (no Java, no Text, ...) |
+| `slim-faststart` | 1.24 GB | 1.13 GB | database already expanded in the image: faster start |
+| `latest` | 1.11 GB | 961 MB | "recommended for most use cases" |
+| `latest-faststart` / `23-faststart` | 1.56 GB | 1.41 GB | |
+| `full` | 2.09 GB | 1.87 GB | everything |
+
+**[V]** <https://hub.docker.com/r/gvenzl/oracle-free/tags> (pushed about
+2026-11-18).
+
+- **Apple Silicon**: native arm64 images since 23.5; multi-arch tags pick
+  the right one. **[V]**
+  <https://www.geraldonit.com/oracle-database-free-for-arm-and-multi-platform-images-now-available/>
+- **Licence**: Oracle Database Free is free to use, including for
+  development and testing and (within its limits: 2 CPUs, 2 GB RAM, 12 GB
+  user data) production, under the "Oracle Free Use Terms and Conditions".
+  **[U]** (not re-read for this plan; the limits matter only for a
+  heavier test). Pulling it in CI is what thousands of projects do.
+- **Start-up**: the container is healthy only after the database is open;
+  `healthcheck.sh` in the image reports it. Non-faststart images expand
+  the data files on first start. Expect roughly 1 to 3 minutes with
+  `slim` and under a minute with `slim-faststart` on a GitHub runner
+  **[U]**: measure in phase 0 and pick the tag on the numbers.
+- **What it does not test**: Oracle 19c and 21c (no Free image for them in
+  this repository; `gvenzl/oracle-xe:21-slim` exists for 21c XE **[U]**),
+  12c, NNE, RAC. 19c is the most common production version: test it at
+  least by hand before release (open question: a 19c instance for the
+  owner, e.g. a free Autonomous Database in Oracle Cloud, which is 19c or
+  23ai and needs a wallet: that also tests mTLS).
+
+## compose.yaml
+
+Add, beside `postgres`, `mysql`, `mariadb` and `ssh` (ports follow the
+`5xxxx` pattern, published on 127.0.0.1 only, public credentials):
+
+```yaml
+  # Oracle Database Free (23ai), for TABLETIST_TEST_ORACLE_URL. The app
+  # user tabletist owns the Bookshop schema in the FREEPDB1 PDB.
+  oracle:
+    image: gvenzl/oracle-free:${ORACLE_TAG:-23-slim-faststart}
+    environment:
+      ORACLE_PASSWORD: tabletist-sys
+      APP_USER: tabletist
+      APP_USER_PASSWORD: tabletist
+    ports:
+      - "127.0.0.1:51521:1521"
+    volumes:
+      # Run once at first start, as the app user: a second schema with a
+      # table, so schema listing has more than one, and the grants tests need.
+      - ./compose/oracle-init:/container-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+```
+
+Pin the tag to a digest-stable version tag in the end (for example
+`23.26.1-slim-faststart` if published **[U]**), as `postgres:17` and
+`mysql:8.4` are pinned to a major.
+
+`compose/oracle-init/` (new): an `.sql` that creates a second user
+(`billing`) with one table, grants `SELECT` on it to `tabletist`, and
+grants `tabletist` `SELECT_CATALOG_ROLE` only in a separate user
+(`tabletist_dba`) so both "DBMS_METADATA works" and "falls back to
+catalog-built DDL" can be tested. The Bookshop fixture itself is written
+by the tests, as the other engines' are (`crates/tabletist-db/src/fixtures.rs`).
+
+## The test URL
+
+Existing pattern (`AGENTS.md`, `compose.yaml` header, `ci.yml`):
+`TABLETIST_TEST_PG_URL`, `TABLETIST_TEST_MYSQL_URL`, `TABLETIST_TEST_SSH_URL`.
+Without the variable a test prints "skipped" and passes.
+
+New: `TABLETIST_TEST_ORACLE_URL=oracle://tabletist:tabletist@localhost:51521/FREEPDB1`
+
+The `oracle://user:password@host:port/service` form is the same URL the
+connection dialog accepts (phase 1 adds it to `spec.rs`'s URL parser), so
+the tests parse it with the app's own code. Optional second variable for
+the DDL-privileged user: `TABLETIST_TEST_ORACLE_DBA_URL`.
+
+New test file `crates/tabletist-db/tests/oracle.rs`, with the same helper
+shape as `tests/postgres.rs` and `tests/mysql.rs` (read the variable, else
+print "skipped" and return). The cross-engine suites (`tests/agent.rs`,
+`tests/ddl.rs`, `tests/insert_audit.rs`, `tests/lookup.rs`,
+`tests/delete_rows.rs`, `tests/export.rs`) gain an Oracle arm the same way.
+
+## CI job
+
+Add to `.github/workflows/ci.yml`, mirroring the `postgres` job (lines
+129-162): `ubuntu-latest` only (the setup-oracle-free action supports only
+Linux runners **[V]** <https://github.com/marketplace/actions/setup-oracle-db-free>;
+`compose` is used here instead, to keep one definition):
+
+```yaml
+  oracle:
+    name: oracle integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Drop DuckDB's cached sources
+        shell: bash
+        run: rm -rf target/duckdb-sources
+      - name: Start Oracle
+        run: docker compose up -d --wait oracle
+      - run: cargo test --locked -p tabletist-db --lib --test oracle --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export
+        env:
+          TABLETIST_TEST_ORACLE_URL: oracle://tabletist:tabletist@localhost:51521/FREEPDB1
+```
+
+Cost: a ~1.2 GB pull per run (GitHub runners have no layer cache across
+jobs; the hosted runner has ~14 GB free disk, enough) plus start-up.
+Option: run the Oracle job only when `crates/tabletist-db/**` or the
+Oracle paths change, and nightly. Decide after measuring in phase 0.
+
+The macOS and Windows CI jobs build and run the unit tests only, as for the
+other servers; nothing Oracle-specific runs there, but the crate compiles
+there, which is the platform check for a pure-Rust driver.
+
+## Local runs on Apple Silicon
+
+```bash
+docker compose up -d --wait oracle
+TABLETIST_TEST_ORACLE_URL=oracle://tabletist:tabletist@localhost:51521/FREEPDB1 \
+  cargo test -p tabletist-db --test oracle
+```
+
+Colima / Docker Desktop need at least 2 GB of memory for the container
+(Oracle Free's own floor) **[U]**.
