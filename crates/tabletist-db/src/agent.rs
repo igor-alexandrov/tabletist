@@ -751,6 +751,10 @@ enum Piece {
     Open,
     /// `:=`
     Assign,
+    /// `)`
+    Close,
+    /// `,`
+    Comma,
     /// `.`
     Dot,
     /// `+`
@@ -782,6 +786,8 @@ fn tokens_read(dialect: Dialect, tokens: &[Token]) -> Result<Vec<String>, Refusa
             },
             Token::LParen => Piece::Open,
             Token::Assignment => Piece::Assign,
+            Token::RParen => Piece::Close,
+            Token::Comma => Piece::Comma,
             Token::Period => Piece::Dot,
             Token::Plus => Piece::Plus,
             _ => Piece::Other,
@@ -822,6 +828,8 @@ fn own_words(dialect: Dialect, text: &str) -> Vec<Piece> {
                 quoted: true,
             },
             TokenKind::Punctuation if written(token) == "(" => Piece::Open,
+            TokenKind::Punctuation if written(token) == ")" => Piece::Close,
+            TokenKind::Punctuation if written(token) == "," => Piece::Comma,
             TokenKind::Punctuation | TokenKind::Operator if written(token) == "." => Piece::Dot,
             TokenKind::Operator if written(token) == "+" => Piece::Plus,
             // `:=` is two tokens here, with nothing between them.
@@ -869,7 +877,9 @@ fn words_read(dialect: Dialect, pieces: &[Piece]) -> Result<(), Refusal> {
                     continue;
                 }
             },
-            Piece::Open | Piece::Dot | Piece::Plus | Piece::Other => continue,
+            Piece::Open | Piece::Close | Piece::Comma | Piece::Dot | Piece::Plus | Piece::Other => {
+                continue;
+            }
         };
         match dialect {
             Dialect::Oracle => oracle::word_read(pieces, index)?,
@@ -1065,9 +1075,23 @@ fn effects(dialect: Dialect) -> (&'static [&'static str], &'static [&'static str
         // The fence keeps every file but the connection's out of reach,
         // and the session's settings locked: what is left runs SQL held in
         // a string, or changes what the session answers next.
-        // Not built yet: refuses what runs other SQL, takes a lock, sleeps,
-        // or reaches a file, a socket or a mail server.
-        Dialect::Oracle => (&["sys_context", "xmltype"], &["dbms_", "utl_", "sys_"]),
+        // Refuses what runs other SQL, takes a lock, sleeps, or reaches a
+        // file, a socket or a mail server. `oracle` keeps the list of what
+        // may be called: this is the second reading of the same names.
+        Dialect::Oracle => (
+            &[
+                "sys_context",
+                "sys_dburigen",
+                "sys_xmlgen",
+                "xmltype",
+                "httpuritype",
+                "dburitype",
+                "xdburitype",
+                "uritype",
+                "bfilename",
+            ],
+            &["dbms_", "utl_"],
+        ),
         Dialect::DuckDb => (
             &[
                 "query",
