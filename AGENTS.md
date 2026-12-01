@@ -92,7 +92,8 @@ Database integration tests need servers: `docker compose up -d --build --wait po
 SSH agent tests also need `TABLETIST_TEST_SSH_AGENT=1` and the test key in a running agent:
 `chmod 600 crates/tabletist-db/tests/ssh/id_ed25519 && ssh-add crates/tabletist-db/tests/ssh/id_ed25519`
 (then `cargo test -p tabletist-db --lib ssh::tests::the_agent_lists_its_keys -- --ignored`).
-Without the variables (the Oracle one too) those tests print "skipped" and pass; CI runs all three suites on Linux.
+Without the variables (the Oracle one too) those tests print "skipped" and pass; CI runs all four suites on Linux (the
+Oracle job also fails if `aws-lc-rs` is in the dependency tree).
 The MySQL tests also run against MariaDB: `docker compose up -d --wait mariadb`, then the same
 command with `TABLETIST_TEST_MYSQL_URL=mysql://tabletist:tabletist@localhost:53307/tabletist`
 (CI's `mariadb` job). A test that expects what only one of them does asks the server's version.
