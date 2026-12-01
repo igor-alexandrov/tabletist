@@ -285,6 +285,14 @@ impl Dialect {
         }
     }
 
+    /// `BEGIN` opens a block of code, not a transaction.
+    fn begin_opens_a_block(self) -> bool {
+        match self {
+            Self::Oracle => true,
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+        }
+    }
+
     /// `$` can stand inside a word.
     fn dollar_in_words(self) -> bool {
         match self {
@@ -903,6 +911,50 @@ fn word_of(text: &str, token: &Token) -> Option<String> {
     }
 }
 
+/// The words that start a SQL*Plus command, which Oracle's server does not
+/// read. `SET` is one (`SET LINESIZE 80`): the `SET`s of SQL are `SET
+/// TRANSACTION` and `SET ROLE`, and a script's transaction refuses those
+/// as well.
+const SQLPLUS: [&str; 24] = [
+    "ACCEPT",
+    "BREAK",
+    "BTITLE",
+    "CLEAR",
+    "COLUMN",
+    "COMPUTE",
+    "DEFINE",
+    "DESC",
+    "DESCRIBE",
+    "DISCONNECT",
+    "EXEC",
+    "EXIT",
+    "HOST",
+    "PAUSE",
+    "PRINT",
+    "PROMPT",
+    "QUIT",
+    "REMARK",
+    "SET",
+    "SHOW",
+    "SPOOL",
+    "TIMING",
+    "TTITLE",
+    "VARIABLE",
+];
+
+/// The SQL*Plus command `statement` is, for the sentence that refuses it:
+/// a command by its word, `@` and `@@` as a script include.
+fn sqlplus_command(statement: &str, tokens: &[Token]) -> Option<String> {
+    let first = tokens.iter().find(|token| is_code(token.kind))?;
+    if &statement[first.range.clone()] == "@" {
+        return Some("@ (a SQL*Plus script include)".to_owned());
+    }
+    let word = bare_word(statement, first)?;
+    SQLPLUS
+        .contains(&word.as_str())
+        .then(|| format!("{word} (a SQL*Plus command)"))
+}
+
 /// Why `statement` must not run in a script's transaction, which
 /// Tabletist begins and ends itself, read-only or not: the statement kind
 /// it is, for the message. `None` when it may run. Matched on tokens, so
@@ -922,8 +974,9 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
         Dialect::Sqlite => refused_pragma(statement, &tokens).map(|name| format!("PRAGMA {name}")),
         // GoogleSQL has neither executable comments, escape names nor pragmas.
         Dialect::BigQuery => None,
-        // Not built yet: the dialect's own hiding places are not listed.
-        Dialect::Oracle => None,
+        // SQL*Plus's commands run in the client, not on the server, and
+        // `@file` includes a script: none of them is SQL.
+        Dialect::Oracle => sqlplus_command(statement, &tokens),
     };
     if hidden.is_some() {
         return hidden;
@@ -974,6 +1027,8 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
     }
     let guarded_name = || words.iter().skip(1).find(|name| is_guarded_setting(name));
     match word(0) {
+        // An Oracle `BEGIN` opens a PL/SQL block, a statement of its own.
+        "BEGIN" if dialect.begin_opens_a_block() => {}
         first @ ("BEGIN" | "START" | "COMMIT" | "END" | "ROLLBACK" | "ABORT" | "SAVEPOINT"
         | "RELEASE") => return Some(first.to_owned()),
         // The SQL they run is a string the guard cannot read, and prepared
@@ -1382,6 +1437,9 @@ pub fn kind(dialect: Dialect, statement: &str) -> StatementKind {
     let Some(first) = first else {
         return StatementKind::Read;
     };
+    if dialect == Dialect::Oracle {
+        return oracle_kind(statement, &tokens, first);
+    }
     let words: Vec<String> = tokens
         .iter()
         .filter_map(|token| bare_word(statement, token))
@@ -1417,6 +1475,113 @@ pub fn kind(dialect: Dialect, statement: &str) -> StatementKind {
         StatementKind::Read
     } else {
         StatementKind::Write
+    }
+}
+
+/// Whether the words of a `WITH` statement declare a function or procedure
+/// (`WITH FUNCTION f ...`) and do not merely name a query `function`
+/// (`WITH function AS (...)`).
+fn declares_in_with(words: &[String]) -> bool {
+    let word = |at: usize| words.get(at).map(String::as_str);
+    word(0) == Some("WITH")
+        && matches!(word(1), Some("FUNCTION" | "PROCEDURE"))
+        && word(2) != Some("AS")
+}
+
+/// What an Oracle statement reads as to [`kind`]: a query with no word in
+/// it that changes data, and nothing else. Not `WITH FUNCTION` (a PL/SQL
+/// function may write and commit on its own), not `SELECT .. FOR UPDATE`
+/// (it locks rows, and `UPDATE` is one of the words), not `EXPLAIN PLAN`
+/// (it inserts into `PLAN_TABLE`), and not a SQL*Plus command such as
+/// `DESC` or `SHOW`, which the server does not know.
+fn oracle_kind(statement: &str, tokens: &[Token], first: &Token) -> StatementKind {
+    let words: Vec<String> = tokens
+        .iter()
+        .filter_map(|token| bare_word(statement, token))
+        .collect();
+    let word = |at: usize| words.get(at).map(String::as_str);
+    let queries = match word(0) {
+        Some("SELECT" | "VALUES") => true,
+        Some("WITH") => !declares_in_with(&words),
+        Some(_) => false,
+        None => &statement[first.range.clone()] == "(",
+    };
+    if queries && !words.iter().any(|word| CHANGES.contains(&word.as_str())) {
+        StatementKind::Read
+    } else {
+        StatementKind::Write
+    }
+}
+
+/// What a statement is, by its first words. Oracle's DDL commits by
+/// itself before and after it runs, which ends the transaction a write
+/// script holds, so the editor warns before a script that has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatementClass {
+    /// `SELECT`, `VALUES`, `WITH`, or a parenthesised query, with no word
+    /// in it that changes or locks data.
+    Query,
+    /// `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `LOCK`, `CALL`, `EXPLAIN
+    /// PLAN`, and a query that locks (`SELECT .. FOR UPDATE`).
+    Dml,
+    /// `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `COMMENT`, `GRANT` and the
+    /// like: a change of the schema.
+    Ddl,
+    /// An anonymous `BEGIN` or `DECLARE` block, or a query that declares a
+    /// function in its `WITH`: code the guard cannot read. Oracle's alone.
+    Block,
+    /// Anything else: a transaction command, a SQL*Plus command, a word
+    /// not known.
+    Other,
+}
+
+/// The words that start DDL.
+const DDL_WORDS: [&str; 15] = [
+    "ALTER",
+    "ANALYZE",
+    "ASSOCIATE",
+    "AUDIT",
+    "COMMENT",
+    "CREATE",
+    "DISASSOCIATE",
+    "DROP",
+    "FLASHBACK",
+    "GRANT",
+    "NOAUDIT",
+    "PURGE",
+    "RENAME",
+    "REVOKE",
+    "TRUNCATE",
+];
+
+/// The [`StatementClass`] of `statement`.
+pub fn class(dialect: Dialect, statement: &str) -> StatementClass {
+    let tokens = tokenize(dialect, statement);
+    let words: Vec<String> = tokens
+        .iter()
+        .filter_map(|token| bare_word(statement, token))
+        .collect();
+    let first = tokens.iter().find(|token| is_code(token.kind));
+    let word = |at: usize| words.get(at).map(String::as_str);
+    let query = || {
+        if words.iter().any(|word| CHANGES.contains(&word.as_str())) {
+            StatementClass::Dml
+        } else {
+            StatementClass::Query
+        }
+    };
+    match (word(0), first) {
+        (Some("BEGIN" | "DECLARE"), _) if dialect.begin_opens_a_block() => StatementClass::Block,
+        (Some("WITH"), _) if dialect.begin_opens_a_block() && declares_in_with(&words) => {
+            StatementClass::Block
+        }
+        (Some("SELECT" | "VALUES" | "WITH"), _) => query(),
+        (None, Some(first)) if &statement[first.range.clone()] == "(" => query(),
+        (Some("INSERT" | "UPDATE" | "DELETE" | "MERGE" | "LOCK" | "CALL" | "EXPLAIN"), _) => {
+            StatementClass::Dml
+        }
+        (Some(word), _) if DDL_WORDS.contains(&word) => StatementClass::Ddl,
+        _ => StatementClass::Other,
     }
 }
 
@@ -2211,6 +2376,128 @@ mod tests {
         );
         assert_eq!(found[0].end, script.find("\n/").expect("slash") + 2);
         assert_eq!(found[1].start_line, 5);
+    }
+
+    #[test]
+    fn oracle_statements_are_a_query_dml_ddl_or_a_block() {
+        use StatementClass::*;
+        let oracle = |text: &str| class(Dialect::Oracle, text);
+        for (text, expected) in [
+            ("SELECT * FROM t", Query),
+            ("  -- c\nselect 1 from dual", Query),
+            ("WITH x AS (SELECT 1 a FROM dual) SELECT a FROM x", Query),
+            ("(SELECT 1 FROM dual)", Query),
+            ("VALUES (1)", Query),
+            ("SELECT * FROM t FOR UPDATE", Dml),
+            ("SELECT * FROM t FOR UPDATE NOWAIT", Dml),
+            ("INSERT INTO t VALUES (1)", Dml),
+            ("update t set a = 1", Dml),
+            ("DELETE FROM t", Dml),
+            (
+                "MERGE INTO t USING s ON (t.a = s.a) WHEN MATCHED THEN UPDATE SET t.b = 1",
+                Dml,
+            ),
+            ("LOCK TABLE t IN EXCLUSIVE MODE", Dml),
+            ("CALL p(1)", Dml),
+            ("EXPLAIN PLAN FOR SELECT 1 FROM dual", Dml),
+            ("CREATE TABLE t (a NUMBER)", Ddl),
+            ("create or replace view v as select 1 a from dual", Ddl),
+            ("ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY'", Ddl),
+            ("DROP TABLE t", Ddl),
+            ("TRUNCATE TABLE t", Ddl),
+            ("COMMENT ON TABLE t IS 'x'", Ddl),
+            ("GRANT SELECT ON t TO u", Ddl),
+            ("BEGIN NULL; END;", Block),
+            ("declare n number; begin n := 1; end;", Block),
+            (
+                "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual",
+                Block,
+            ),
+            ("COMMIT", Other),
+            ("ROLLBACK", Other),
+            ("DESC t", Other),
+            ("", Other),
+            ("-- nothing", Other),
+        ] {
+            assert_eq!(oracle(text), expected, "{text}");
+        }
+        // A CTE called `function` is a query, and a column named update too.
+        assert_eq!(
+            oracle("WITH function AS (SELECT 1 a FROM dual) SELECT a FROM function"),
+            Query
+        );
+        assert_eq!(oracle("SELECT 'UPDATE', \"update\" FROM t"), Query);
+    }
+
+    #[test]
+    fn oracle_reads_only_a_query_that_changes_and_locks_nothing() {
+        let oracle = |text: &str| kind(Dialect::Oracle, text);
+        for text in [
+            "SELECT * FROM t",
+            "select a from t where b = 'for update'",
+            "WITH x AS (SELECT 1 a FROM dual) SELECT a FROM x",
+            "(SELECT 1 FROM dual) UNION (SELECT 2 FROM dual)",
+            "SELECT 1 FROM dual -- FOR UPDATE",
+            "-- only a comment",
+        ] {
+            assert_eq!(oracle(text), StatementKind::Read, "{text}");
+        }
+        for text in [
+            "SELECT * FROM t FOR UPDATE",
+            "SELECT * FROM t FOR UPDATE OF a NOWAIT SKIP LOCKED",
+            "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual",
+            "EXPLAIN PLAN FOR SELECT 1 FROM dual",
+            "CALL p()",
+            "BEGIN NULL; END;",
+            "DECLARE n NUMBER; BEGIN NULL; END;",
+            "INSERT INTO t VALUES (1)",
+            "CREATE TABLE t (a NUMBER)",
+            "DESC t",
+            "SHOW USER",
+            "COMMIT",
+            "SET TRANSACTION READ ONLY",
+        ] {
+            assert_eq!(oracle(text), StatementKind::Write, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_oracle_script_may_hold_a_block_but_not_a_client_command() {
+        let oracle = |text: &str| refusal(Dialect::Oracle, text);
+        for text in [
+            "SELECT 1 FROM dual",
+            "BEGIN NULL; END;",
+            "begin\n  null;\nend;",
+            "DECLARE n NUMBER; BEGIN NULL; END;",
+            "CREATE OR REPLACE PROCEDURE p IS BEGIN NULL; END;",
+            "SELECT 'COMMIT' FROM dual",
+            "SELECT \"SET\" FROM t",
+            "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual",
+        ] {
+            assert_eq!(oracle(text), None, "{text}");
+        }
+        for (text, what) in [
+            ("COMMIT", "COMMIT"),
+            ("ROLLBACK", "ROLLBACK"),
+            ("SAVEPOINT a", "SAVEPOINT"),
+            ("EXECUTE IMMEDIATE 'x'", "EXECUTE"),
+            ("EXEC p(1)", "EXEC (a SQL*Plus command)"),
+            ("desc t", "DESC (a SQL*Plus command)"),
+            ("SET LINESIZE 80", "SET (a SQL*Plus command)"),
+            ("SHOW USER", "SHOW (a SQL*Plus command)"),
+            ("SPOOL out.txt", "SPOOL (a SQL*Plus command)"),
+            ("PROMPT hi", "PROMPT (a SQL*Plus command)"),
+            ("@script.sql", "@ (a SQL*Plus script include)"),
+            ("@@script.sql", "@ (a SQL*Plus script include)"),
+        ] {
+            assert_eq!(oracle(text).as_deref(), Some(what), "{text}");
+        }
+        // Other dialects still refuse BEGIN as a transaction.
+        assert_eq!(
+            refusal(Dialect::Postgres, "BEGIN").as_deref(),
+            Some("BEGIN")
+        );
+        assert_eq!(refusal(Dialect::Postgres, "DESC t"), None);
     }
 
     #[test]
