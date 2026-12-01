@@ -225,6 +225,12 @@ fn laid_out(
     style: Style,
 ) -> Option<(Range<usize>, String)> {
     let region = region(dialect, script, tokens, selection)?;
+    // PL/SQL is left as typed (a block formatter is for later), and so is
+    // a script whose statements end at a `/` line: the river layout does
+    // not know that line.
+    if dialect == Dialect::Oracle && holds_plsql(script, tokens, &region) {
+        return None;
+    }
     // The indentation of its first line is Format's to set.
     let region = line_start(script, region.start)..region.end;
     // A statement that does not start its line goes on from where it
@@ -272,6 +278,18 @@ fn region(
             Some(first.range.start..last.end)
         }
     }
+}
+
+/// Whether an Oracle statement in `region` is a PL/SQL unit, or ends at a
+/// `/` line, as the script's tokens read it.
+fn holds_plsql(script: &str, tokens: &[Token], region: &Range<usize>) -> bool {
+    statements_from(Dialect::Oracle, script, tokens)
+        .iter()
+        .filter(|statement| statement.range.start < region.end && region.start < statement.end)
+        .any(|statement| {
+            script[statement.range.end..statement.end].trim_start() == "/"
+                || super::is_plsql_unit_text(&statement.text)
+        })
 }
 
 /// The start of the line `at` is on, when only blanks stand between; else
@@ -1657,6 +1675,54 @@ mod tests {
                 "VALUES (1), (2)",
             ])
         );
+    }
+
+    #[test]
+    fn oracle_sql_is_laid_out_as_postgresql_lays_it() {
+        let oracle = |script: &str| formatted(Dialect::Oracle, script);
+        assert_eq!(
+            oracle("select a, b from t where c = 1 and d = 'x;y' order by a"),
+            lines(&[
+                "SELECT a,",
+                "       b",
+                "  FROM t",
+                " WHERE c = 1",
+                "   AND d = 'x;y'",
+                " ORDER BY a",
+            ])
+        );
+        // Names, q-strings and binds stay as typed.
+        assert_eq!(
+            oracle("select \"Mixed\", q'[it's; ok]', :id from dual where n < :1"),
+            lines(&[
+                "SELECT \"Mixed\",",
+                "       q'[it's; ok]',",
+                "       :id",
+                "  FROM dual",
+                " WHERE n < :1",
+            ])
+        );
+        // Two statements keep their `;`.
+        assert_eq!(
+            oracle("select 1 from dual;select 2 from dual;"),
+            lines(&["SELECT 1", "  FROM dual;", "", "SELECT 2", "  FROM dual;"])
+        );
+    }
+
+    #[test]
+    fn oracle_plsql_and_slash_scripts_are_left_as_typed() {
+        for script in [
+            "begin\n  update t set a=1;\n  commit;\nend;\n/",
+            "declare n number; begin n:=1; end;",
+            "create or replace procedure p is begin null; end;\n/\nselect 1 from dual;",
+            "select 1 from dual\n/",
+            "select a from t;\nbegin null; end;\n/",
+        ] {
+            assert!(
+                format(Dialect::Oracle, script, None, 0).is_none(),
+                "{script}"
+            );
+        }
     }
 
     #[test]

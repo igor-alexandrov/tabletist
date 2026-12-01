@@ -796,7 +796,7 @@ const PLSQL_OBJECTS: [&str; 6] = [
 /// `CREATE [OR REPLACE] FUNCTION | PROCEDURE | PACKAGE [BODY] | TRIGGER |
 /// TYPE [BODY]` (with its `EDITIONABLE` options), or a query that opens
 /// with `WITH FUNCTION` or `WITH PROCEDURE`.
-fn plsql_block(script: &str, tokens: &[Token]) -> bool {
+pub(crate) fn plsql_block(script: &str, tokens: &[Token]) -> bool {
     let mut words = tokens
         .iter()
         .filter(|token| is_code(token.kind))
@@ -835,6 +835,13 @@ fn plsql_block(script: &str, tokens: &[Token]) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether `statement` is an Oracle PL/SQL unit (an anonymous block, a
+/// stored unit, a query that declares a function): code the layout of
+/// Format does not know, which it therefore leaves as typed.
+pub(crate) fn is_plsql_unit_text(statement: &str) -> bool {
+    plsql_block(statement, &tokenize(Dialect::Oracle, statement))
 }
 
 /// [`statements`] of a `script` already tokenized into `tokens`, for a
