@@ -8,7 +8,7 @@
 
 use sqlparser::tokenizer::Token;
 
-use super::{Piece, Refusal};
+use super::{Param, Piece, Read, Refusal};
 use crate::Dialect;
 use crate::sql::{self, TokenKind};
 
@@ -526,6 +526,68 @@ const BUILTINS: &[&str] = &[
     "xmlserialize",
 ];
 
+/// A value an agent sent, as Oracle's driver binds it to a placeholder.
+/// It leaves out what the values are in its `Debug` output, as [`Param`]
+/// does.
+#[derive(Clone, PartialEq)]
+pub enum Bind {
+    /// A NULL, which the driver binds with no type of its own. An empty
+    /// text is this one: Oracle does not tell `''` from NULL.
+    Null,
+    /// A number as decimal text (`19.5`, `-3`, `1e300`, `1` and `0` for a
+    /// boolean, which a 19c column has no type for): bound as a NUMBER, so
+    /// that it compares with a NUMBER column as a number, and not as a text
+    /// or a BINARY_DOUBLE, which the column would be converted to.
+    Number(String),
+    /// A text, bound as VARCHAR2 or NVARCHAR2 by the driver.
+    Text(String),
+}
+
+impl std::fmt::Debug for Bind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Null => "Null",
+            Self::Number(_) => "Number(..)",
+            Self::Text(_) => "Text(..)",
+        })
+    }
+}
+
+impl Bind {
+    fn of(param: &Param) -> Self {
+        match param {
+            Param::Null => Self::Null,
+            Param::Bool(flag) => Self::Number(u8::from(*flag).to_string()),
+            Param::Int(number) => Self::Number(number.to_string()),
+            // The shortest text that reads back as the same f64. The check
+            // already refused NaN and the infinities.
+            Param::Float(number) => Self::Number(number.to_string()),
+            Param::Text(text) if text.is_empty() => Self::Null,
+            Param::Text(text) => Self::Text(text.clone()),
+        }
+    }
+}
+
+/// The values of `read` for Oracle, one for each distinct `:n` of its text,
+/// by that number, in the order the numbers first stand in the text: `:2,
+/// :1, :2` is `[(2, …), (1, …)]`, which is the order a driver that binds by
+/// position takes, and the numbers are the names of one that binds by name.
+/// A value no placeholder takes is not in it (the check refuses one).
+pub fn binds(read: &Read) -> Vec<(usize, Bind)> {
+    let mut seen = Vec::new();
+    for &position in read.positions() {
+        if !seen.contains(&position) {
+            seen.push(position);
+        }
+    }
+    seen.into_iter()
+        .filter_map(|position| {
+            let param = read.params().get(position - 1)?;
+            Some((position, Bind::of(param)))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{Param, check_read};
@@ -763,5 +825,33 @@ mod tests {
         }
         assert_eq!(kept(Dialect::Oracle, &Sources::default()), Ok(()));
         assert_eq!(Refusal::NotKeptOnOracle.code(), "connection_unavailable");
+    }
+
+    #[test]
+    fn values_bind_to_their_numbers_by_type() {
+        let read = check_read(
+            Dialect::Oracle,
+            "SELECT * FROM t WHERE a = :2 OR b = :1 OR c = :2 OR d = :3 OR e = :4 OR f = :5",
+            &[
+                Param::Text("it's".into()),
+                Param::Float(19.5),
+                Param::Bool(true),
+                Param::Text(String::new()),
+                Param::Int(-3),
+            ],
+        );
+        let read = read.unwrap_or_else(|refusal| panic!("{refusal:?}"));
+        assert_eq!(read.positions(), [2, 1, 2, 3, 4, 5]);
+        assert_eq!(
+            binds(&read),
+            [
+                (2, Bind::Number("19.5".into())),
+                (1, Bind::Text("it's".into())),
+                (3, Bind::Number("1".into())),
+                (4, Bind::Null),
+                (5, Bind::Number("-3".into())),
+            ]
+        );
+        assert_eq!(format!("{:?}", Bind::Text("secret".into())), "Text(..)");
     }
 }

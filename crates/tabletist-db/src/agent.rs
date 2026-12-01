@@ -40,6 +40,7 @@ pub use hidden::{
     By, Catalog, ColumnName, ColumnRead, Hidden, Relation, Source, Sources, TableName, Tables,
 };
 pub(crate) use hidden::{calls_a_refused_function, named_relations, planned};
+pub use oracle::{Bind as OracleBind, binds as oracle_binds};
 pub use run::{Answer, Limits, MASKED};
 pub(crate) use run::{Sent, answer, count_mismatch, masked, over_its_time};
 
@@ -91,6 +92,9 @@ pub struct Read {
     text: String,
     params: Vec<Param>,
     explains: bool,
+    /// For each placeholder in the text, in the text's order, the 1-based
+    /// position of the value it takes.
+    positions: Vec<usize>,
 }
 
 impl Read {
@@ -107,6 +111,12 @@ impl Read {
     /// The values for its placeholders, in the placeholders' order.
     pub fn params(&self) -> &[Param] {
         &self.params
+    }
+
+    /// For each placeholder in the text, in the text's order, the 1-based
+    /// position of the value it takes: `[2, 1, 2]` for `:2, :1, :2`.
+    pub fn positions(&self) -> &[usize] {
+        &self.positions
     }
 
     /// Whether it is an `EXPLAIN` of a query, which answers with a plan
@@ -535,12 +545,13 @@ pub fn check_read(dialect: Dialect, sql: &str, params: &[Param]) -> Result<Read,
         return Err(Refusal::NotAllowed(what));
     }
     let text = statement.text.as_str();
-    let explains = on_a_deep_stack(|| read_parsed(dialect, text, params))??;
+    let (explains, positions) = on_a_deep_stack(|| read_parsed(dialect, text, params))??;
     Ok(Read {
         dialect,
         text: text.to_owned(),
         params: params.to_vec(),
         explains,
+        positions,
     })
 }
 
@@ -562,7 +573,11 @@ fn on_a_deep_stack<T: Send>(check: impl FnOnce() -> T + Send) -> Result<T, Refus
 
 /// Parses `text` and checks it. Says whether it is an `EXPLAIN`. The tree
 /// is built and dropped here, on the deep stack.
-fn read_parsed(dialect: Dialect, text: &str, params: &[Param]) -> Result<bool, Refusal> {
+fn read_parsed(
+    dialect: Dialect,
+    text: &str,
+    params: &[Param],
+) -> Result<(bool, Vec<usize>), Refusal> {
     let parser: &dyn sqlparser::dialect::Dialect = match dialect {
         Dialect::Postgres => &PostgreSqlDialect {},
         Dialect::MySql => &MySqlDialect {},
@@ -643,8 +658,8 @@ fn read_parsed(dialect: Dialect, text: &str, params: &[Param]) -> Result<bool, R
     // The second reading, by the tokenizer written to agree with each
     // database on where a string, a comment and a dollar quote end.
     words_read(dialect, &own_words(dialect, text))?;
-    params_match(dialect, &placeholders, params)?;
-    Ok(explains)
+    let positions = params_match(dialect, &placeholders, params)?;
+    Ok((explains, positions))
 }
 
 /// Refuses a MySQL statement with an optimizer hint, in either reading of
@@ -1175,8 +1190,9 @@ fn params_match(
     dialect: Dialect,
     placeholders: &[String],
     params: &[Param],
-) -> Result<(), Refusal> {
+) -> Result<Vec<usize>, Refusal> {
     let mut expected = 0;
+    let mut positions = Vec::with_capacity(placeholders.len());
     for written in placeholders {
         let position = match dialect {
             // `$1` may stand twice; the highest number is the count.
@@ -1199,6 +1215,7 @@ fn params_match(
             }));
         };
         expected = expected.max(position);
+        positions.push(position);
     }
     if expected != params.len() {
         return Err(Refusal::InvalidParams(ParamFault::Count {
@@ -1216,7 +1233,7 @@ fn params_match(
         };
         return Err(Refusal::InvalidParams(fault));
     }
-    Ok(())
+    Ok(positions)
 }
 
 #[cfg(test)]
