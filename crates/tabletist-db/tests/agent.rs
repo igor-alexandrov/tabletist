@@ -2419,13 +2419,14 @@ mod oracle_gate {
             "CALL do_it()",
             "EXPLAIN PLAN FOR SELECT 1 FROM dual",
             "ALTER SESSION SET CURRENT_SCHEMA = hr",
+            "BEGIN NULL; END;",
         ] {
             assert!(matches!(refused(sql), Refusal::NotAllowed(_)), "{sql}");
         }
-        // A block's own semicolons split it, and it is refused as many.
-        for sql in ["SELECT 1 FROM dual; SELECT 2 FROM dual", "BEGIN NULL; END;"] {
-            assert_eq!(refused(sql), Refusal::TooManyStatements, "{sql}");
-        }
+        assert_eq!(
+            refused("SELECT 1 FROM dual; SELECT 2 FROM dual"),
+            Refusal::TooManyStatements
+        );
     }
 
     #[test]
