@@ -1,6 +1,9 @@
 [workspace]
 members = [".", "crates/tabletist-appkit", "crates/tabletist-core", "crates/tabletist-db", "crates/tabletist-mcp", "crates/tabletist-menubar", "crates/tabletist-sqlite-ffi"]
 resolver = "3"
+# The vendored oracledb is a patched copy of someone else's crate (see
+# vendor/oracledb/VENDORED.md): fmt and clippy do not lint it.
+exclude = ["vendor/oracledb"]
 
 [workspace.package]
 # The app's version, which every release bumps (AGENTS.md, Releasing).
