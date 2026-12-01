@@ -6,15 +6,17 @@
 
 #![allow(clippy::unwrap_used)]
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use egui::accesskit::{Role, TreeUpdate};
 use serde::Serialize;
+use tabletist_db::Secrets;
 
 use super::changed::changed;
 use super::live::Live;
 use super::pick;
-use super::scenario::{self, Database, Keys, Look, Scenario, Scene, Step};
+use super::scenario::{self, Attachable, Database, Keys, Look, Scenario, Scene, Start, Step};
 use crate::connections::{ConnectionId, PasswordMode, SavedConnection};
 use crate::env::Environment;
 use crate::keymap::{self, Stroke};
@@ -135,20 +137,16 @@ impl Film {
     /// names, its tree showing, nothing open, the row panel hidden, the
     /// scenario's other connections saved (of the files, those they
     /// attach), and what changed meanwhile on a copy of the file in `dir`.
-    /// Set up directly, and none of it filmed. `file` is the scenario's,
-    /// for its errors.
+    /// Or, where the scenario starts at the connections, the Connections
+    /// list with nothing connected and the saved connections the dialog
+    /// may attach. Set up directly, and none of it filmed. `file` is the
+    /// scenario's, for its errors.
     ///
     /// macOS is filmed in the light theme, as a Mac shows it by default,
     /// under its title bar; Omarchy in Tokyo Night, its default theme, as
     /// the site's screenshots show it, with no title bar: Hyprland draws
     /// none.
     fn start(file: &Path, scenario: &Scenario, opened: Opened, dir: PathBuf) -> Self {
-        let Opened {
-            spec,
-            name,
-            environment,
-            read_only,
-        } = opened;
         let at = format!("{}, the start", file.display());
         let look = scenario.look;
         let mut harness = match look {
@@ -170,94 +168,14 @@ impl Film {
                 harness
             }
         };
-        // The saved connections the files attach, each with its login,
-        // which only the session is given: the app's saved connection keeps
-        // no password, and asks for none.
-        let mut attach = Vec::new();
-        let mut attaching = Vec::new();
-        for attached in &scenario.attach {
-            let (spec, secrets) = tabletist_db::ConnectSpec::from_url(&attached.url).unwrap();
-            let saved = SavedConnection {
-                id: ConnectionId::new(),
-                name: attached.connection.clone(),
-                group: None,
-                environment: attached.environment,
-                read_only: None,
-                password: PasswordMode::None,
-                ssh_secret: PasswordMode::None,
-                password_command: Vec::new(),
-                spec: spec.clone(),
-                agents: Default::default(),
-            };
-            attach.push(tabletist_db::files::Attach {
-                connection: saved.id.0.clone(),
-                name: attached.name.clone(),
-            });
-            attaching.push(tabletist_db::files::Attaching {
-                name: attached.name.clone(),
-                spec,
-                secrets,
-            });
-            harness.app.connections.upsert(saved);
-        }
-        let mut spec = spec;
-        spec.attach = attach;
-        let mut live = Live::open(&spec, &attaching)
-            .unwrap_or_else(|error| panic!("{at}: {} does not open: {error}", spec.summary()));
-        // The SQLite file, which meanwhile and the other connections are
-        // of: the scenario gives the Bookshop's exports neither.
-        let database = spec.sqlite_path.clone().unwrap_or_default();
-        if let Some(sql) = &scenario.meanwhile {
-            live.meanwhile(&database, &dir.join("server.sqlite"), sql)
-                .unwrap_or_else(|error| panic!("{at}: {error}"));
-        }
-        // Opened writable, each: Open read-only unticked, production's too,
-        // or nothing could be saved there.
-        for other in &scenario.connections {
-            harness.app.connections.upsert(SavedConnection {
-                id: ConnectionId::new(),
-                name: other.name.clone(),
-                group: None,
-                environment: other.environment,
-                read_only: Some(false),
-                password: PasswordMode::None,
-                ssh_secret: PasswordMode::None,
-                password_command: Vec::new(),
-                spec: tabletist_db::ConnectSpec::sqlite(&database),
-                agents: Default::default(),
-            });
-        }
-        let saved = SavedConnection {
-            id: ConnectionId::new(),
-            name,
-            group: None,
-            environment,
-            read_only: Some(read_only),
-            password: PasswordMode::None,
-            ssh_secret: PasswordMode::None,
-            password_command: Vec::new(),
-            spec,
-            agents: Default::default(),
+        let live = match scenario.start {
+            Start::Connected => connect(&mut harness, scenario, opened, &dir, &at),
+            Start::Connections => {
+                let logins = save(&mut harness, &scenario.saved);
+                harness.app.apply(Action::ShowConnections);
+                Live::idle(logins)
+            }
         };
-        let conn = saved.id.clone();
-        harness.app.connections.upsert(saved);
-        let tab = harness.app.active_tab_id();
-        harness.app.apply(Action::Connect { tab, conn });
-        live.pump(&mut harness)
-            .unwrap_or_else(|error| panic!("{at}: {error}"));
-        assert_eq!(
-            live.access(),
-            tabletist_db::Access::ReadOnly,
-            "{at}: the session is not read-only"
-        );
-        // The grid has the window's width.
-        if harness
-            .app
-            .workspace(tab)
-            .is_some_and(|workspace| workspace.row_panel)
-        {
-            harness.app.apply(Action::ToggleRowPanel(tab));
-        }
         let mut film = Self {
             harness,
             look,
@@ -551,6 +469,138 @@ impl Film {
             })?;
         Some(egui::Rect::from_x_y_ranges(header.x_range(), row.y_range()))
     }
+}
+
+/// Connects the window to what `opened` names, as [`Film::start`] says,
+/// and the session that answers it. `at` is where the run is, for its
+/// errors.
+fn connect(
+    harness: &mut Harness,
+    scenario: &Scenario,
+    opened: Opened,
+    dir: &Path,
+    at: &str,
+) -> Live {
+    let Opened {
+        spec,
+        name,
+        environment,
+        read_only,
+    } = opened;
+    // The saved connections the files attach, each with its login,
+    // which only the session is given: the app's saved connection keeps
+    // no password, and asks for none.
+    let mut attach = Vec::new();
+    let mut attaching = Vec::new();
+    for attached in &scenario.attach {
+        let (spec, secrets) = tabletist_db::ConnectSpec::from_url(&attached.url).unwrap();
+        let saved = SavedConnection {
+            id: ConnectionId::new(),
+            name: attached.connection.clone(),
+            group: None,
+            environment: attached.environment,
+            read_only: None,
+            password: PasswordMode::None,
+            ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
+            spec: spec.clone(),
+            agents: Default::default(),
+        };
+        attach.push(tabletist_db::files::Attach {
+            connection: saved.id.0.clone(),
+            name: attached.name.clone(),
+        });
+        attaching.push(tabletist_db::files::Attaching {
+            name: attached.name.clone(),
+            spec,
+            secrets,
+        });
+        harness.app.connections.upsert(saved);
+    }
+    let mut spec = spec;
+    spec.attach = attach;
+    let mut live = Live::open(&spec, &attaching)
+        .unwrap_or_else(|error| panic!("{at}: {} does not open: {error}", spec.summary()));
+    // The SQLite file, which meanwhile and the other connections are
+    // of: the scenario gives the Bookshop's exports neither.
+    let database = spec.sqlite_path.clone().unwrap_or_default();
+    if let Some(sql) = &scenario.meanwhile {
+        live.meanwhile(&database, &dir.join("server.sqlite"), sql)
+            .unwrap_or_else(|error| panic!("{at}: {error}"));
+    }
+    // Opened writable, each: Open read-only unticked, production's too,
+    // or nothing could be saved there.
+    for other in &scenario.connections {
+        harness.app.connections.upsert(SavedConnection {
+            id: ConnectionId::new(),
+            name: other.name.clone(),
+            group: None,
+            environment: other.environment,
+            read_only: Some(false),
+            password: PasswordMode::None,
+            ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
+            spec: tabletist_db::ConnectSpec::sqlite(&database),
+            agents: Default::default(),
+        });
+    }
+    let saved = SavedConnection {
+        id: ConnectionId::new(),
+        name,
+        group: None,
+        environment,
+        read_only: Some(read_only),
+        password: PasswordMode::None,
+        ssh_secret: PasswordMode::None,
+        password_command: Vec::new(),
+        spec,
+        agents: Default::default(),
+    };
+    let conn = saved.id.clone();
+    harness.app.connections.upsert(saved);
+    let tab = harness.app.active_tab_id();
+    harness.app.apply(Action::Connect { tab, conn });
+    live.pump(harness)
+        .unwrap_or_else(|error| panic!("{at}: {error}"));
+    assert_eq!(
+        live.access(),
+        Some(tabletist_db::Access::ReadOnly),
+        "{at}: the session is not read-only"
+    );
+    // The grid has the window's width.
+    if harness
+        .app
+        .workspace(tab)
+        .is_some_and(|workspace| workspace.row_panel)
+    {
+        harness.app.apply(Action::ToggleRowPanel(tab));
+    }
+    live
+}
+
+/// Saves each of `saved`, which the dialog may attach, and the login of
+/// each by its id, which only the session is given: the app's saved
+/// connection keeps no password, and asks for none.
+fn save(harness: &mut Harness, saved: &[Attachable]) -> HashMap<ConnectionId, Secrets> {
+    let mut logins = HashMap::new();
+    for one in saved {
+        let (spec, secrets) = tabletist_db::ConnectSpec::from_url(&one.url).unwrap();
+        let saved = SavedConnection {
+            id: ConnectionId::new(),
+            name: one.connection.clone(),
+            group: None,
+            environment: one.environment,
+            read_only: None,
+            password: PasswordMode::None,
+            ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
+            spec,
+            agents: Default::default(),
+        };
+        logins.insert(saved.id.clone(), secrets);
+        harness.app.connections.upsert(saved);
+    }
+    logins
 }
 
 fn rect_of(rect: egui::accesskit::Rect) -> egui::Rect {
