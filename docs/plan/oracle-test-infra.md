@@ -142,3 +142,55 @@ TABLETIST_TEST_ORACLE_URL=oracle://tabletist:tabletist@localhost:51521/FREEPDB1 
 
 Colima / Docker Desktop need at least 2 GB of memory for the container
 (Oracle Free's own floor) **[U]**.
+
+## Verified locally (2026-12-01)
+
+Apple Silicon Mac, OrbStack docker (linux/arm64), run with the files in
+this branch.
+
+- **Tag used:** `gvenzl/oracle-free:23-slim-faststart` (digest
+  `sha256:cebd977833411a42170777d8e9ccf616a028a2bb137ae96498354ab6c7510268`).
+  It is a native arm64 image, no emulation. `ORACLE_TAG` in the
+  environment picks another.
+- **Size:** 1.22 GB content, 6.1 GB on disk (OrbStack's figure, expanded).
+- **Start:** `docker compose up -d --wait oracle` on a fresh container
+  (image already pulled) took 26 s to healthy, init scripts included.
+- **URL:** `oracle://tabletist:tabletist@localhost:51521/FREEPDB1`.
+  Passwords: `tabletist` (app user), `tabletist-sys` (SYS/SYSTEM),
+  `billing`, `tabletist_dba`, `writer` (same as the user name).
+- **Init scripts** (`compose/oracle-init/`, mounted at
+  `/container-entrypoint-initdb.d`): `01-users.sql` (billing with
+  `invoices` and a SELECT grant to tabletist, `tabletist_dba` with
+  `SELECT_CATALOG_ROLE`, `writer` with only CREATE SESSION),
+  `02-bookshop.sql` (the Bookshop: same 7 tables, 12 books, 40 order
+  items, indexes, comments, views `recent_orders`, `customer_names`,
+  `in_stock`), `03-extras.sql` (sequence `order_numbers`, identity table
+  `price_changes`, synonym `books_syn`, materialized view
+  `publisher_totals`, quoted tables `"MixedCase"` and `"Mixed Case"`,
+  `all_types`, `nulls_and_empties`), `04-oracle-23.sql` (`flags_23` with
+  BOOLEAN, 23ai only).
+
+Gotchas:
+
+- The init scripts run as SYS in the **root container (CDB$ROOT)**, not in
+  the PDB: every script starts with `ALTER SESSION SET CONTAINER =
+  FREEPDB1`. Without it, `tabletist` "does not exist" and the container
+  exits with code 1 (so `--wait` fails with "exited (1)").
+- A failing script stops the whole init and the container exits; check
+  `docker logs`. Scripts run only on a container's first start; use
+  `docker compose down -v` then `up` to rerun them. They are also safe to
+  rerun by hand (drop blocks first).
+- SYS cannot create a materialized view over another schema's tables
+  (ORA-01031), so `03-extras.sql` reconnects as `tabletist` with
+  `CONNECT` (inside the container, `localhost:1521`).
+- A materialized view also shows up in `USER_TABLES` (its container
+  table, here `PUBLISHER_TOTALS`): the driver must tell the two apart with
+  `USER_MVIEWS`.
+- `in_print` is `NUMBER(1)` (BOOLEAN needs 23ai; floor is 19c); only
+  `flags_23` uses BOOLEAN.
+- Empty strings are stored as NULL (`nulls_and_empties` row 3); a single
+  space is not NULL (row 4).
+- Only the port is published, on 127.0.0.1. The container keeps running
+  for the other worktrees; the data lives in the container, not a volume.
+- Not verified: the Docker memory floor (the OrbStack default was
+  enough), and 19c behaviour (no 19c image here).
