@@ -2,142 +2,131 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Lift the read-only fence of run 1: an Oracle connection edits rows in the grid, inserts and deletes, shows the review SQL, checks for conflicts, runs Write-mode scripts, and offers the DDL actions the other engines have.
+**Goal:** Lift run 1's read-only fence on Oracle: edit cells, insert and delete rows, run Write-mode scripts and the DDL actions the other engines have, with Oracle's own rules (`ROWID` keys, empty text is NULL, `FOR UPDATE NOWAIT`, DDL that commits).
 
-**Architecture:** `tabletist-db` gains `oracle/write.rs` and the write half of `dialect.rs` (`update_row`, `insert_row`, `delete_row`, `delete_run`, `select_row` with `FOR UPDATE NOWAIT`, `busy`, `value_literal`, `pending_literal`). `tabletist-core`'s `edit.rs` and `review.rs` learn Oracle's empty-string-is-NULL and a `ROWID` row key. `src/ui/ddl.rs` writes Oracle's syntax. The "read-only fixed on" of run 1 is lifted.
+**Architecture:** `Dialect::Oracle` gains its write SQL (`update_row`, `insert_row`, `delete_row`, `delete_run`, `select_row` with a lock, `busy`, `value_literal`, `pending_literal`); `crates/tabletist-db/src/oracle/write.rs` and `oracle/ddl.rs` (new) run it on the adapter; `edit.rs` and `review.rs` in `tabletist-core` learn Oracle's empty string and `ROWID`; `src/ui/ddl.rs` and `structure.rs` write Oracle's syntax.
 
-**Spec:** `docs/superpowers/specs/2026-12-01-oracle-connection-design.md` (what v1 does not do). **Research:** `docs/plan/oracle-support.md` section 5 (Phase 2), `docs/plan/oracle-sql-semantics.md`. **Needs:** run 1 merged (`docs/superpowers/plans/2026-12-01-oracle-1-read-only.md`). **Base:** the head of `oracle-support` after run 1.
+**Spec:** `docs/superpowers/specs/2026-12-01-oracle-connection-design.md` (run 2 is named there, its detail is here). **Base:** run 1 merged. **Plan:** `docs/plan/oracle-support.md`, Phase 2.
 
-**Status:** not started. This plan is cut from the plan's Phase 2 and the run 1 spec; it is to be refined (as the Files runs' plans were, "planned from what the one before merged") once run 1 is in, because it depends on what run 1's adapter looks like. Every file path below is as the codebase is on 2026-12-01.
+**Status:** not started. Plan to be re-read against what run 1 built before work begins; nothing in this run was measured in Phase 0, so every Oracle fact below marked **[K]** is known behaviour to be pinned by a test first.
 
 ---
 
-## Decided
+## What lifts, and what stays
 
-| Question | Decision |
-| --- | --- |
-| Local use only, no CI, release or packaging | As run 1 |
-| Safety | Run 2 lifts the forced read-only. Open read-only stays the default for production, as for the others. A save to production asks first, with its statements on screen |
-| 19c minimum | As run 1; tests on 23ai only; 19c not tested |
+- "Open read-only" is a real switch again for Oracle (it was ticked and fixed). A new Oracle connection stays read-only until the person unticks it; production stays careful as for the others (a save asks first).
+- The SQL editor's **Read-only** mode stays as run 1 has it: the app refuses every non-query itself, because `SET TRANSACTION READ ONLY` does not stop DDL and an autonomous-transaction function can write. **Write** mode runs scripts (below).
+- Agents stay Off or Read. Writes by agents are not a feature of any engine.
+- Not in this run: `DBMS_OUTPUT`, a plan view, program units in the tree, SYSDBA, hidden tables and masked columns for agents, PL/SQL formatter, anything else under "What v1 does not do" in the spec that this plan does not name.
+- Thin mode loses the original zone of a `TIMESTAMP WITH TIME ZONE` (spec, Values). An edit of such a cell in thin mode is refused with a sentence ("This column's time zone cannot be kept in thin mode. Set a Client library folder, or edit it in SQL."), because writing back the UTC reading would change the value.
 
-## Where Oracle differs, and what each means for editing
+## Oracle facts this run depends on
 
-| Oracle | Consequence |
-| --- | --- |
-| `''` is NULL in `VARCHAR2` and `CHAR` | An edit that sets a cell to empty text stores NULL, and the grid shows NULL. The review says so, and the conflict check compares with `IS NULL`, never `= ''` |
-| DDL commits implicitly | A Write-mode script holding DDL has already committed what ran before it; the editor warns before it runs (MySQL's wording in `crates/tabletist-db/src/mysql/script.rs` is the model: read it and reuse it) |
-| `ROWID` | The key of a table without a primary key: `SELECT ROWID, t.* ...`. It changes when a row moves (partition key update, shrink, export/import), which the review notes; a conflict check catches a moved row as "not found" |
-| LOBs cannot be compared with `=` | A CLOB or BLOB column is left out of the conflict check (`DBMS_LOB.COMPARE` is not used); a `LONG` is never edited |
-| `FOR UPDATE NOWAIT` | The conflict check locks the row: ORA-00054 means busy, as does ORA-30006 (`WAIT n` timeout); on 23ai ORA-00054 carries a second ORA-40097 line in its message |
-| `TIMESTAMP WITH TIME ZONE` is UTC in thin mode | A TSTZ column is not editable in thin mode (the offset would be lost on write back); thick mode keeps it. The grid says why |
-| No `LIMIT`, binds `:n` | As run 1, in the write SQL |
+| Fact | Consequence | Status |
+| --- | --- | --- |
+| `''` is NULL in `VARCHAR2` and `CHAR` | Saving empty text stores NULL; the review says so; the conflict check compares `IS NULL` | [K] |
+| A table without a primary key has `ROWID` | `SELECT ROWID, t.*` and `WHERE ROWID = :n` key such a table; invalid after row movement (a partition key update, `ALTER TABLE ... MOVE`, shrink) | [K], and `ROWID` reads as text **[V]** |
+| `SELECT ... FOR UPDATE NOWAIT` raises `ORA-00054`; `WAIT n` times out with `ORA-30006` | `Dialect::busy` says "row is locked" for both; on 23ai the message has a second `ORA-40097` line **[V]** | [K] / [V] |
+| DDL commits implicitly before and after | A Write script holding DDL warns that what ran before it is already committed | [K] |
+| CLOB, BLOB, LONG, `LONG RAW` cannot be compared with `=` | Out of the conflict check; a LOB cell edits through `DBMS_LOB` or is read-only (decided in Task 4) | [K] |
+| `DATE` has a time to the second | The cell editor is a moment's, not a date's | [K] |
+| 23ai identity and `DEFAULT ON NULL` | Insert leaves them out | [K] |
 
 ## Checks
 
-As run 1, with the Oracle suite:
+As run 1, plus the write suite:
 
 ```bash
 docker compose up -d --wait oracle
 TABLETIST_TEST_ORACLE_URL=oracle://tabletist:tabletist@localhost:51521/FREEPDB1 \
-  cargo test --locked -p tabletist-db --lib --test oracle --test agent --test ddl --test export --test lookup --test insert_audit --test delete_rows
+  cargo test --locked -p tabletist-db --test oracle --test insert_audit --test delete_rows --test agent --test ddl
 ```
 
-A write test uses its own table (made and dropped by the test) and never the Bookshop's, so tests do not depend on order; the compose `writer` user (no `CREATE`) is for the "not allowed to create" case.
+The `writer` user from `compose/oracle-init/` (CREATE SESSION only) is for the privilege failures. Tests that write use tables the test creates in the `tabletist` schema and drops after.
 
 ## File structure
 
-- `crates/tabletist-db/src/oracle/write.rs` (new): the write adapter, one transaction per save, commit when every statement succeeded, rollback after the first error.
-- `crates/tabletist-db/src/dialect.rs`: the write SQL, `busy`, the literals.
-- `crates/tabletist-db/src/oracle/script.rs`: Write mode (run 1's read-only gate stays for Read-only mode).
-- `crates/tabletist-db/src/{ddl,write,class}.rs`, `agent.rs` (agents stay Read, unchanged: say so in a test).
-- `crates/tabletist-core/src/{edit,review,dates,model,backend}.rs`: empty is NULL, the `ROWID` key, the date kinds, the form's box.
-- `src/ui/{ddl,structure,cell_editor,date_line,calendar}.rs`, `src/ui/connect_dialog/*`: the DDL actions, the comment edit, the open-read-only box.
-- `crates/tabletist-db/tests/{oracle,insert_audit,delete_rows}.rs`, `src/ui/{ddl_tests,ddl_act_tests,comment_tests,oracle_tests}.rs`.
-- `docs/_guide/editing-data.md`, `docs/_reference/connections.md`, `docs/_guide/speed-and-security.md`.
+- `crates/tabletist-db/src/dialect.rs`: Oracle's write SQL and `busy`.
+- `crates/tabletist-db/src/oracle/{write,ddl}.rs` (new), `oracle.rs`, `oracle/script.rs`: the adapter's writes and Write-mode scripts.
+- `crates/tabletist-db/src/{write,catalog}.rs`: the row key.
+- `crates/tabletist-core/src/{edit,review,dates,model}.rs`: empty text is NULL, the `ROWID` key, the date kind, Write mode on.
+- `src/ui/{ddl,structure,sql_results,workspace}.rs`, `src/ui/connect_dialog/{sheet,terminal}.rs`: the DDL actions, the read-only box, the warnings.
+- `crates/tabletist-db/tests/{oracle,insert_audit,delete_rows,ddl}.rs`, `src/ui/{ddl_tests,ddl_act_tests,comment_tests}.rs`: tests.
+- `docs/_guide/editing-data.md`, `docs/_reference/connections.md`, `docs/_guide/speed-and-security.md`, `README.md`: the website.
 
 ---
 
 ### Task 1: `ROWID` as a row key
 
-**Files:**
-- Modify: `crates/tabletist-db/src/dialect.rs`, `crates/tabletist-db/src/oracle/catalog.rs`, `crates/tabletist-core/src/edit.rs`, `crates/tabletist-core/src/model.rs`, `crates/tabletist-db/tests/oracle.rs`
+**Files:** `crates/tabletist-db/src/catalog.rs`, `crates/tabletist-db/src/oracle/catalog.rs`, `crates/tabletist-core/src/model.rs`, `crates/tabletist-core/src/edit.rs`.
 
-- [ ] Tests first: a table with no primary key reads a hidden `ROWID` with each page and its edits address `WHERE ROWID = :n`; a table with a key uses the key; a view has neither and is not editable (the grid says why); a unique key that is not the primary one is not used.
-- [ ] Select `ROWID` beside the columns for a keyless table (the column is not shown), carry it as the row's key, and write it with `CHARTOROWID` or as a bind of the driver's `Rowid` type (decide against the driver: the spec's types table says it reads as a string).
-- [ ] Checks. Commit: "Use ROWID as the key of an Oracle table without a primary key".
+- [ ] A table with a primary or unique key keys by it; one without keys by `ROWID`, fetched as `SELECT ROWID AS "TABLETIST$ROWID", t.*` and kept off the shown columns. A view, an index-organised table without `ROWID` support and an external table are read-only with a sentence.
+- [ ] Tests (server): a keyless table edits one row by `ROWID`; two identical rows stay apart; a `ROWID` that moved (after `ALTER TABLE ... ENABLE ROW MOVEMENT` and a partition key update) is a conflict, not a wrong-row write.
+- [ ] Commit: "Key an Oracle table without a primary key by ROWID".
 
 ### Task 2: Update, insert and delete SQL
 
-**Files:**
-- Modify: `crates/tabletist-db/src/dialect.rs`, `crates/tabletist-db/src/oracle/write.rs` (new), `crates/tabletist-db/src/write.rs`, `crates/tabletist-db/src/lib.rs`, `crates/tabletist-db/tests/{oracle,insert_audit,delete_rows}.rs`
+**Files:** `crates/tabletist-db/src/dialect.rs` (`update_row`, `insert_row`, `delete_row`, `delete_run`, `value_literal`, `pending_literal`).
 
-- [ ] Unit tests in `dialect.rs` with the exact SQL text: `update_row` (`UPDATE "T" SET "C" = :1 WHERE "ID" = :2`), `insert_row` (a `RETURNING` of the new key into a bind where the table has an identity or sequence default, else a plain insert), `delete_row`, `delete_run` (a range or a list, in chunks of at most 1,000 values in an `IN`, Oracle's limit on `IN` lists), `value_literal` and `pending_literal` for each type of the run 1 table (numbers as given, `DATE '2026-12-01'` and `TIMESTAMP '...'`, `TO_TIMESTAMP_TZ` for a TSTZ in thick mode, `HEXTORAW('..')` for RAW, `'' ` as `NULL`).
-- [ ] `oracle/write.rs`: one transaction per save; commit when every statement succeeded, rollback after the first error; a write on a read-only connection is `Error::ReadOnly` (the session itself is not read-only: the app's gate is, as in run 1). `Connection::connect_with` stops forcing read-only for Oracle.
-- [ ] Server tests: update, insert (with an identity column), delete by key, by `ROWID`, a run of deletes; the save is atomic (a failing second statement leaves the first rolled back); `tests/insert_audit.rs` and `tests/delete_rows.rs` get Oracle arms.
-- [ ] Checks. Commits: "Write Oracle's update, insert and delete SQL"; "Save Oracle edits in one transaction".
+- [ ] Binds `:1`..; quoting from run 1; literals for the review SQL: strings with `''`, `DATE '2026-12-01'` and `TIMESTAMP '...'`, `HEXTORAW('...')` for RAW, `NULL`; `INSERT` leaves out identity and defaults; `delete_run` for a selection by key or `ROWID` list in batches of at most 1000 (Oracle's limit of 1000 expressions in an `IN` list).
+- [ ] Unit tests with the exact SQL text for each; a test per kind of literal.
+- [ ] Commit: "Write Oracle's update, insert and delete SQL".
 
-### Task 3: The conflict check and busy errors
+### Task 3: Conflict check and busy errors
 
-**Files:**
-- Modify: `crates/tabletist-db/src/dialect.rs`, `crates/tabletist-db/src/oracle/write.rs`, `crates/tabletist-core/src/edit.rs`, `crates/tabletist-db/tests/oracle.rs`
+**Files:** `crates/tabletist-db/src/dialect.rs` (`select_row` with `lock`, `busy`), `crates/tabletist-db/src/oracle/write.rs`, `crates/tabletist-db/tests/oracle.rs`.
 
-- [ ] `select_row` with `lock = true`: `FETCH FIRST 2 ROWS ONLY` may not combine with `FOR UPDATE` on Oracle (unverified: test it on 23ai first); if it does not, write `SELECT ... FROM t WHERE key = :1 FOR UPDATE NOWAIT`, checking the count in the app. Test the exact SQL on 23ai.
-- [ ] `Dialect::busy` is true for ORA-00054 and ORA-30006 (also read ORA-00054's second ORA-40097 line on 23ai: match the code, not the text). LOB columns are left out of the comparison; a `LONG` never compared.
-- [ ] Tests: two sessions, the first edits a row and does not commit, the second's save reports "busy" (and does not hang: `NOWAIT`); a row changed by another session after it was read is reported as a conflict with the review's three choices, as for the other engines; a row deleted by another session is "not found".
-- [ ] Checks. Commit: "Check Oracle rows for conflicts with FOR UPDATE NOWAIT".
+- [ ] `select_row(lock: true)` ends `FOR UPDATE NOWAIT`; `busy` is true for ORA-00054 and ORA-30006; the save is one transaction (`commit` on success, `rollback` on any failure).
+- [ ] Tests (two sessions): a row locked by another session says it is busy and writes nothing; a row changed by another session is a conflict; a clean save commits.
+- [ ] Commit: "Check for conflicts on Oracle with FOR UPDATE NOWAIT".
 
-### Task 4: Empty text is NULL
+### Task 4: Empty string is NULL, LOBs and the date kind
 
-**Files:**
-- Modify: `crates/tabletist-core/src/edit.rs`, `crates/tabletist-core/src/review.rs`, `src/ui/cell_editor.rs`, `crates/tabletist-db/tests/oracle.rs`
+**Files:** `crates/tabletist-core/src/edit.rs`, `review.rs`, `dates.rs`, `src/ui/date_line.rs`, `src/ui/calendar.rs`.
 
-- [ ] Tests first: saving `''` in a `VARCHAR2` or `CHAR` column reads back NULL; the review SQL shows `NULL`, not `''`, with a line "Oracle stores empty text as NULL"; a column that is `NOT NULL` refuses `''` with that reason before the server sees it (ORA-01400 otherwise); the grid shows the cell as NULL after the save; the conflict check compares with `IS NULL`.
-- [ ] `edit.rs` and `review.rs` take Oracle's rule where they take the other dialects'.
-- [ ] Checks. Commit: "Treat empty text as NULL when editing Oracle rows".
+- [ ] Empty text on a `VARCHAR2` or `CHAR` column is written as NULL, and the review says "Saved as NULL: Oracle stores an empty string as NULL." The conflict check compares `IS NULL`, never `= ''`.
+- [ ] A `NOT NULL` column refuses an empty cell before the server does.
+- [ ] LOB columns, `LONG`, `LONG RAW`, intervals, `XMLTYPE`, `VECTOR`, object types: read-only cells (decision, to be confirmed with the owner before this task: the alternative is `DBMS_LOB`-based CLOB editing).
+- [ ] `DATE` edits as a moment without a zone; `TIMESTAMP WITH TIME ZONE` is refused in thin mode (above).
+- [ ] Tests: saving `''` reads back NULL and the review says so; a `NOT NULL` refusal; `DATE` keeps its time; the `dates.rs` per-dialect match names Oracle.
+- [ ] Commit: "Handle Oracle's empty string, LOBs and DATE in edits".
 
-### Task 5: Write-mode scripts and the implicit-commit warning
+### Task 5: Write-mode scripts
 
-**Files:**
-- Modify: `crates/tabletist-db/src/oracle/script.rs`, `crates/tabletist-db/src/script.rs`, `crates/tabletist-db/src/sql.rs`, `src/ui/sql_results.rs`, `crates/tabletist-db/tests/oracle.rs`
+**Files:** `crates/tabletist-db/src/oracle/script.rs`, `script.rs`, `src/ui/sql_results.rs`.
 
-- [ ] `ScriptMode::Write` for Oracle: committed when every statement succeeded, rolled back after the first error; PL/SQL blocks and `CREATE ... PACKAGE` run (the run 1 splitter already reads them), `/` ends a block; SQL*Plus commands stay refused; Read-only mode still refuses everything but a query.
-- [ ] A write script holding DDL warns before it runs: "DDL on Oracle commits what ran before it. ..." with MySQL's wording as the model; the script's earlier statements are already committed when the DDL runs, and the result says where it stopped.
-- [ ] A run that would change every row (`UPDATE`/`DELETE` with no `WHERE`, `TRUNCATE`) asks first, as on every connection.
-- [ ] Tests: a block with a `DELETE` is committed; an error halfway rolls back the DML before it and does not undo a DDL before it; the warning appears for `CREATE TABLE`, `DROP`, `TRUNCATE`, `ALTER`; Read-only mode refuses all of them still.
-- [ ] Checks. Commit: "Run Oracle scripts in Write mode and warn about DDL's implicit commit".
+- [ ] `ScriptMode::Write`: each statement and PL/SQL block runs; committed when all succeed, rolled back after the first error. A script holding DDL warns before it runs: "DDL commits on Oracle. What ran before it is already saved." (check `mysql/script.rs` for MySQL's wording on the same implicit commit and reuse it).
+- [ ] A `;` is not sent for SQL, and is for a block ending `END;`. `UPDATE` or `DELETE` with no `WHERE` and `TRUNCATE` ask first, as on the others.
+- [ ] Tests: a script with an insert and an error rolls back; a script with `CREATE TABLE` then an error keeps the table and says so; a block runs; the warning text.
+- [ ] Commit: "Run Oracle scripts in Write mode, warning about DDL's commit".
 
 ### Task 6: DDL actions
 
-**Files:**
-- Modify: `src/ui/ddl.rs`, `src/ui/structure.rs`, `crates/tabletist-db/src/ddl.rs`, `crates/tabletist-db/tests/ddl.rs`, `src/ui/{ddl_tests,ddl_act_tests}.rs`
+**Files:** `src/ui/ddl.rs`, `src/ui/ddl_tests.rs`, `src/ui/ddl_act_tests.rs`, `crates/tabletist-db/src/ddl.rs`, `oracle/ddl.rs`.
 
-- [ ] The actions the other engines have (read `src/ui/ddl.rs` for the list), with Oracle's syntax: `ALTER TABLE t ADD (...)`, `ALTER TABLE t MODIFY (...)`, `ALTER TABLE t DROP COLUMN c`, `ALTER TABLE t RENAME COLUMN a TO b`, `ALTER TABLE t RENAME TO u`, `CREATE INDEX`, `DROP INDEX`, `ALTER TABLE t ADD CONSTRAINT ...`, `DROP TABLE t` (with `PURGE` only if asked). Each is previewed as the statement and runs through Write mode, so the implicit-commit warning is moot (one statement); no statement is wrapped in a transaction that cannot hold it.
-- [ ] Oracle-specific: `MODIFY` cannot change a column's type when it holds data (ORA-01439), the form says so; a `NOT NULL` add on a non-empty table without a default is refused by the server (ORA-01758), the review says why; an identity column is shown, not created, in v2.
-- [ ] Tests: `tests/ddl.rs` Oracle arm per action on a scratch table; `ddl_tests.rs` and `ddl_act_tests.rs` Oracle cases (41 and 40 lines name a dialect each today, so each loop over the dialects gets Oracle).
-- [ ] Checks. Commit: "Add the DDL actions to Oracle connections".
+- [ ] The actions the other engines have, in Oracle's syntax: `ALTER TABLE ... ADD`, `MODIFY` (type, nullability, default), `DROP COLUMN`, `RENAME COLUMN`, `RENAME TO`, `ADD CONSTRAINT`, `DROP CONSTRAINT`, `CREATE INDEX`, `DROP INDEX`, `DROP TABLE [PURGE]`, `TRUNCATE TABLE`. Names are quoted by run 1's rule. Each shows its statement before running, and says it commits.
+- [ ] A type change that Oracle refuses on a non-empty column (ORA-01439) shows the server's words.
+- [ ] Tests: `ddl_tests.rs` and `ddl_act_tests.rs` Oracle cases for each action's text; `tests/ddl.rs` runs each against the server and reads the structure back.
+- [ ] Commit: "Add Oracle's DDL actions".
 
 ### Task 7: Comment edits
 
-**Files:**
-- Modify: `crates/tabletist-db/src/dialect.rs`, `src/ui/structure.rs`, `src/ui/comment_tests.rs`
+**Files:** `src/ui/structure.rs`, `src/ui/comment_tests.rs`, `crates/tabletist-db/src/oracle/ddl.rs`.
 
-- [ ] `COMMENT ON TABLE t IS '...'` and `COMMENT ON COLUMN t.c IS '...'` (quote doubled; an empty comment is `''`, which Oracle stores as removing it); read back from `ALL_TAB_COMMENTS` and `ALL_COL_COMMENTS`.
-- [ ] Tests: set, change, clear a table and a column comment, a comment with a quote.
-- [ ] Checks. Commit: "Edit Oracle table and column comments".
+- [ ] `COMMENT ON TABLE` and `COMMENT ON COLUMN`; an empty comment is written `''`, which Oracle stores as an empty comment (check: `[U]`, it may also read back NULL).
+- [ ] Tests: set, change and clear a table's and a column's comment, read back through `ALL_TAB_COMMENTS` and `ALL_COL_COMMENTS`.
+- [ ] Commit: "Edit Oracle comments".
 
-### Task 8: The form and the website
+### Task 8: Lift the read-only fence
 
-**Files:**
-- Modify: `src/ui/connect_dialog/oracle.rs`, `src/ui/oracle_tests.rs`, `docs/_guide/editing-data.md`, `docs/_reference/connections.md`, `docs/_guide/speed-and-security.md`, `docs/_guide/what-is-tabletist.md`, `README.md`
+**Files:** `crates/tabletist-db/src/spec.rs` (or `Connection::connect_with`), `src/ui/connect_dialog/{sheet,terminal}.rs`, `tests/{insert_audit,delete_rows}.rs`.
 
-- [ ] The **Open read-only** box is a switch again (ticked by default for production, as for the others); the note "Oracle connections open read-only in this version." goes. A connection saved by run 1 (read-only forced) keeps `read_only = true`.
-- [ ] The pages: Oracle's editing notes (empty text is NULL, `ROWID` keys, a conflict check that locks the row and says busy, DDL commits, the TSTZ limit in thin mode), and the pages' "reads only" wording from run 1 removed or changed. `cd docs && bin/check`.
-- [ ] Tests: the box toggles and saves, `connections.toml` round trips `read_only = false`.
-- [ ] Checks. Commits: "Let Oracle connections open read-write"; "Document editing on Oracle".
+- [ ] Oracle connections open with the access the connection asks, not always read-only; the box in the dialog works; production's rules apply; the "Oracle connections open read-only in this version." note goes (a new note says what editing does, in the Files form's manner: "Oracle stores an empty string as NULL. DDL commits at once.").
+- [ ] Tests: `tests/insert_audit.rs` and `tests/delete_rows.rs` get an Oracle arm; a read-only connection still refuses a write at the adapter; the form saves `read_only = false` and reloads.
+- [ ] Run `assets/i18n/update.sh`.
+- [ ] Commit: "Let Oracle connections be edited".
 
----
+### Task 9: Website
 
-### After Task 8
-
-- [ ] Re-run the whole Oracle suite on a clean container; `git log --oneline` reads like the story.
-- [ ] Update the spec's "What v1 does not do" and "Measured, and not" for what run 2 learned; say which parts are still unverified (19c, thick mode on TSTZ writes, any non-macOS platform).
+- [ ] `docs/_guide/editing-data.md` (Oracle notes: empty string, `ROWID`, DDL commits, thin's time zones), `docs/_reference/connections.md` ("Oracle" section: Open read-only now switchable), `docs/_guide/speed-and-security.md`, `README.md`; take out the "reads only" wording of run 1's pages. `cd docs && bin/check`.
+- [ ] Commit: "Document editing on Oracle".
