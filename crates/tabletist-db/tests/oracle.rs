@@ -211,7 +211,10 @@ async fn what_is_not_built_yet_says_so() {
     let Some(connection) = open().await else {
         return;
     };
-    let error = connection.list_schemas().await.unwrap_err();
+    let error = connection
+        .ddl(&tabletist_db::ObjectRef::new("TABLETIST", "BOOKS"))
+        .await
+        .unwrap_err();
     assert!(matches!(error, Error::Unsupported(_)), "{error}");
 }
 
