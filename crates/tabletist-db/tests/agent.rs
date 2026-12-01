@@ -2327,3 +2327,168 @@ mod mysql {
         assert_eq!(rows_of(&connection, limit, on).await, none);
     }
 }
+
+/// What an agent may send on Oracle is decided on the text alone, so these
+/// need no server. The reads that run on a live Oracle (the Bookshop in
+/// `TABLETIST_TEST_ORACLE_URL`) come with the driver's adapter.
+mod oracle_gate {
+    use tabletist_db::Dialect;
+    use tabletist_db::agent::{
+        self, OracleBind, Param, ParamFault, Refusal, Sources, TableName, Tables, Writes,
+    };
+
+    fn check(sql: &str) -> Result<agent::Read, Refusal> {
+        agent::check_read(Dialect::Oracle, sql, &[])
+    }
+
+    fn refused(sql: &str) -> Refusal {
+        check(sql).expect_err(sql)
+    }
+
+    #[test]
+    fn the_reads_a_person_writes_pass() {
+        for sql in [
+            "SELECT * FROM books",
+            "SELECT title FROM books WHERE price > 10 ORDER BY title FETCH FIRST 5 ROWS ONLY;",
+            "WITH b AS (SELECT * FROM books) SELECT count(*) FROM b",
+            "SELECT /*+ INDEX(b ix_books) */ * FROM books b",
+            "SELECT/**/1 FROM dual",
+            "SELECT 'dbms_lock.sleep(5) and utl_http.request(x)' AS note FROM dual",
+            "SELECT * FROM books MINUS SELECT * FROM old_books",
+            "SELECT a.name, b.title FROM authors a, books b WHERE a.id = b.author_id(+)",
+            "SELECT LEVEL, name FROM authors CONNECT BY PRIOR id = parent_id START WITH parent_id IS NULL",
+            "SELECT * FROM (SELECT t.*, ROW_NUMBER() OVER (ORDER BY id) rn FROM books t) WHERE rn <= 3",
+        ] {
+            check(sql).unwrap_or_else(|refusal| panic!("{sql}: {refusal}"));
+        }
+    }
+
+    #[test]
+    fn packages_links_and_inline_plsql_are_refused() {
+        for sql in [
+            "SELECT dbms_lock.sleep(5) FROM dual",
+            "SELECT utl_http.request('http://example.com') FROM dual",
+            "SELECT UTL_FILE.fopen('D', 'f', 'r') FROM dual",
+            "SELECT * FROM books@other_db",
+            "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1 END SELECT f FROM dual",
+            "SELECT my_schema.my_function(1) FROM dual",
+            "SELECT my_function(1) FROM dual",
+            "SELECT sys_context('USERENV', 'SESSION_USER') FROM dual",
+            "SELECT seq.NEXTVAL FROM dual",
+        ] {
+            let refusal = refused(sql);
+            assert!(
+                matches!(
+                    refusal,
+                    Refusal::FunctionNotAllowed(_) | Refusal::NotAllowed(_)
+                ),
+                "{sql}: {refusal:?}"
+            );
+            // Named for the agent, so it can act on it.
+            assert!(
+                refusal.to_string().ends_with("not available to agents."),
+                "{sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_writes_or_is_not_a_query_is_refused() {
+        assert_eq!(
+            refused("INSERT INTO books (id) VALUES (1)"),
+            Refusal::NotReadOnly(Writes::Insert)
+        );
+        assert_eq!(
+            refused("DELETE FROM books"),
+            Refusal::NotReadOnly(Writes::Delete)
+        );
+        assert_eq!(
+            refused("SELECT * FROM books FOR UPDATE"),
+            Refusal::NotReadOnly(Writes::Lock)
+        );
+        assert_eq!(
+            refused("SELECT id INTO v FROM books"),
+            Refusal::NotReadOnly(Writes::Into)
+        );
+        for sql in [
+            "CREATE TABLE t (a NUMBER)",
+            "DROP TABLE books",
+            "TRUNCATE TABLE books",
+            "BEGIN NULL END",
+            "DECLARE v NUMBER BEGIN NULL END",
+            "CALL do_it()",
+            "EXPLAIN PLAN FOR SELECT 1 FROM dual",
+            "ALTER SESSION SET CURRENT_SCHEMA = hr",
+        ] {
+            assert!(matches!(refused(sql), Refusal::NotAllowed(_)), "{sql}");
+        }
+        // A block's own semicolons split it, and it is refused as many.
+        for sql in ["SELECT 1 FROM dual; SELECT 2 FROM dual", "BEGIN NULL; END;"] {
+            assert_eq!(refused(sql), Refusal::TooManyStatements, "{sql}");
+        }
+    }
+
+    #[test]
+    fn what_the_parser_cannot_read_is_refused_and_a_rewrite_is_suggested() {
+        assert_eq!(refused("SELECT FROM WHERE ("), Refusal::NotParsed);
+        for sql in [
+            "SELECT MAX(x) KEEP (DENSE_RANK LAST ORDER BY d) FROM t",
+            "SELECT id FROM t CONNECT BY PRIOR id = p ORDER SIBLINGS BY id",
+            "SELECT * FROM t AS OF TIMESTAMP SYSTIMESTAMP",
+        ] {
+            let refusal = refused(sql);
+            assert!(matches!(refusal, Refusal::Unsupported { .. }), "{sql}");
+            assert_eq!(refusal.code(), "not_parsed");
+        }
+    }
+
+    #[test]
+    fn placeholders_are_numbered_and_their_values_typed() {
+        let sql = "SELECT * FROM books WHERE price > :1 AND title = :2";
+        let params = [Param::Float(9.5), Param::Text("Dune".into())];
+        let read = agent::check_read(Dialect::Oracle, sql, &params).expect("a read");
+        assert_eq!(
+            agent::oracle_binds(&read),
+            [
+                (1, OracleBind::Number("9.5".into())),
+                (2, OracleBind::Text("Dune".into()))
+            ]
+        );
+        for (sql, written) in [
+            ("SELECT :name FROM dual", ":name"),
+            ("SELECT ? FROM dual", "?"),
+            ("SELECT $1 FROM dual", "$1"),
+        ] {
+            let refusal = agent::check_read(Dialect::Oracle, sql, &[Param::Int(1)]);
+            assert!(
+                matches!(
+                    refusal,
+                    Err(Refusal::InvalidParams(ParamFault::Placeholder { .. }))
+                ),
+                "{written}: {refusal:?}"
+            );
+        }
+        assert_eq!(
+            agent::check_read(Dialect::Oracle, sql, &params[..1]).unwrap_err(),
+            Refusal::InvalidParams(ParamFault::Count {
+                expected: 2,
+                sent: 1
+            })
+        );
+    }
+
+    #[test]
+    fn a_rule_that_hides_or_masks_makes_the_connection_unavailable() {
+        let hides = Sources::person(
+            Tables::AllExcept(vec![TableName {
+                schema: None,
+                name: "salaries".into(),
+            }]),
+            Vec::new(),
+        );
+        let refusal = agent::kept(Dialect::Oracle, &hides).unwrap_err();
+        assert_eq!(refusal, Refusal::NotKeptOnOracle);
+        assert_eq!(refusal.code(), "connection_unavailable");
+        assert!(agent::kept(Dialect::Oracle, &Sources::default()).is_ok());
+    }
+}

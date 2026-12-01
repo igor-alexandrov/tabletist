@@ -596,7 +596,17 @@ fn read_parsed(
     match dialect {
         Dialect::Oracle => {
             oracle::links(&tokens, text)?;
-            words_read(dialect, &own_words(dialect, text))?;
+            let first = sql::words(dialect, text).into_iter().next();
+            match words_read(dialect, &own_words(dialect, text)) {
+                // What is no query is named for what it is, not for the call
+                // inside it: `CALL f()`.
+                Err(Refusal::FunctionNotAllowed(_))
+                    if !matches!(first.as_deref(), Some("SELECT" | "WITH") | None) =>
+                {
+                    return Err(Refusal::NotAllowed(named(dialect, text)));
+                }
+                done => done?,
+            }
         }
         Dialect::Postgres
         | Dialect::MySql
