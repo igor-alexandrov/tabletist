@@ -8,7 +8,8 @@
 //!
 //! A save is answered only where the scenario says what someone else
 //! changed meanwhile, by [`Server`]: with the rows the change touched,
-//! changed on the server. The file itself is never written.
+//! changed on the server. Elsewhere it stops the run. The file itself is
+//! never written.
 
 #![allow(clippy::unwrap_used)]
 
@@ -21,20 +22,21 @@ use tabletist_db::{Access, ConnectSpec, Connection, Driver, HostKeys, Secrets, S
 use super::server::Server;
 
 use crate::backend::attach::AttachTo;
-use crate::backend::{Command, Event, HistoryCommand, HistoryEvent, RequestId};
+use crate::backend::{Command, Event, HistoryCommand, HistoryEvent, RequestId, SessionId};
 use crate::connections::ConnectionId;
 use crate::history::Entry;
 use crate::model::Action;
 use crate::testing::Harness;
 
-/// The session the last Connect opened, how many of the app's commands it
-/// answered, the statements the history was given, oldest first, and the
-/// server a save is answered from.
+/// The session the last Connect opened, with the id the app gave it, how
+/// many of the app's commands it answered, the statements the history
+/// was given, oldest first, and the server a save is answered from.
 pub struct Live {
     runtime: tokio::runtime::Runtime,
     /// None until a Connect opens one: the video may start at the
-    /// Connections list, nothing connected.
-    connection: Option<Connection>,
+    /// Connections list, nothing connected. A command for any other
+    /// session is one the runner closed, and stops the run.
+    connection: Option<(SessionId, Connection)>,
     /// Why the last Connect did not open, for the runner's errors.
     refused: Option<String>,
     /// The login of each saved connection a session may attach, which
@@ -71,7 +73,9 @@ impl Live {
 
     /// The session's access, None where nothing is connected.
     pub fn access(&self) -> Option<Access> {
-        self.connection.as_ref().map(Connection::access)
+        self.connection
+            .as_ref()
+            .map(|(_, connection)| connection.access())
     }
 
     /// Why the last Connect did not open, None where it did.
@@ -82,9 +86,10 @@ impl Live {
     /// Answers every command the app sent since the last call, and those
     /// the answers make it send, each with its events in order. A save
     /// that the server would not answer with a conflict stops it, as does
-    /// a command a session answers sent before one is open, or a saved
-    /// connection to attach that is gone: what it would answer, the
-    /// runner cannot.
+    /// a save where the scenario says nothing changed meanwhile, a command
+    /// a session answers sent before one is open or to one the runner
+    /// closed, or a saved connection to attach that is gone: what it
+    /// would answer, the runner cannot.
     pub fn pump(&mut self, harness: &mut Harness) -> Result<(), String> {
         while let Some(command) = harness.app.backend.sent.get(self.answered) {
             self.answered += 1;
@@ -111,13 +116,13 @@ impl Live {
                 let attaching = attaching_of(attach, &self.logins)?;
                 // One session at a time: the one before is closed first,
                 // so that its files are let go.
-                if let Some(earlier) = self.connection.take() {
+                if let Some((_, earlier)) = self.connection.take() {
                     let _ = self.runtime.block_on(earlier.close());
                 }
                 match self.runtime.block_on(open(spec, secrets, &attaching)) {
                     Ok(connection) => {
                         let driver = connection.driver();
-                        self.connection = Some(connection);
+                        self.connection = Some((*session, connection));
                         self.refused = None;
                         vec![Event::Connected {
                             session: *session,
@@ -163,7 +168,7 @@ impl Live {
                 request: *request,
                 result: self
                     .runtime
-                    .block_on(opened(&self.connection, command)?.list_schemas()),
+                    .block_on(opened(&self.connection, *session, command)?.list_schemas()),
             }],
             Command::ListObjects {
                 session,
@@ -175,7 +180,7 @@ impl Live {
                 schema: schema.clone(),
                 result: self
                     .runtime
-                    .block_on(opened(&self.connection, command)?.list_objects(schema)),
+                    .block_on(opened(&self.connection, *session, command)?.list_objects(schema)),
             }],
             // Answered as the backend answers it: the schemas, then the
             // objects.
@@ -187,7 +192,7 @@ impl Live {
             } => {
                 let (listed, tables) = self
                     .runtime
-                    .block_on(opened(&self.connection, command)?.list_tree(schema));
+                    .block_on(opened(&self.connection, *session, command)?.list_tree(schema));
                 vec![
                     Event::Schemas {
                         session: *session,
@@ -211,7 +216,7 @@ impl Live {
                 request: *request,
                 result: self
                     .runtime
-                    .block_on(opened(&self.connection, command)?.describe(object)),
+                    .block_on(opened(&self.connection, *session, command)?.describe(object)),
             }],
             Command::FetchRows {
                 session,
@@ -222,7 +227,7 @@ impl Live {
                 request: *request,
                 result: self
                     .runtime
-                    .block_on(opened(&self.connection, command)?.fetch_rows(query)),
+                    .block_on(opened(&self.connection, *session, command)?.fetch_rows(query)),
             }],
             // Answered as the backend answers it: rows, then the
             // structure.
@@ -235,7 +240,7 @@ impl Live {
             } => {
                 let (described, page) =
                     self.runtime
-                        .block_on(opened(&self.connection, command)?.open(
+                        .block_on(opened(&self.connection, *session, command)?.open(
                             object,
                             query,
                             &StopFlag::new(),
@@ -262,7 +267,7 @@ impl Live {
                 request: *request,
                 result: self
                     .runtime
-                    .block_on(opened(&self.connection, command)?.count_rows(query)),
+                    .block_on(opened(&self.connection, *session, command)?.count_rows(query)),
             }],
             Command::Lookup {
                 session,
@@ -273,7 +278,7 @@ impl Live {
                 request: *request,
                 result: self
                     .runtime
-                    .block_on(opened(&self.connection, command)?.lookup(lookup)),
+                    .block_on(opened(&self.connection, *session, command)?.lookup(lookup)),
             }],
             Command::ReadDdl {
                 session,
@@ -284,7 +289,7 @@ impl Live {
                 request: *request,
                 result: self
                     .runtime
-                    .block_on(opened(&self.connection, command)?.ddl(object)),
+                    .block_on(opened(&self.connection, *session, command)?.ddl(object)),
             }],
             // The zone database is read here, as the backend does.
             Command::SessionZone { session, request } => vec![Event::SessionZone {
@@ -292,7 +297,7 @@ impl Live {
                 request: *request,
                 result: self
                     .runtime
-                    .block_on(opened(&self.connection, command)?.session_zone())
+                    .block_on(opened(&self.connection, *session, command)?.session_zone())
                     .map(|named| named.as_deref().and_then(crate::zones::session)),
             }],
             Command::ListDatabases { session, request } => vec![Event::Databases {
@@ -300,14 +305,14 @@ impl Live {
                 request: *request,
                 result: self
                     .runtime
-                    .block_on(opened(&self.connection, command)?.list_databases()),
+                    .block_on(opened(&self.connection, *session, command)?.list_databases()),
             }],
             Command::ServerVersion { session, request } => vec![Event::ServerVersion {
                 session: *session,
                 request: *request,
                 result: self
                     .runtime
-                    .block_on(opened(&self.connection, command)?.server_version()),
+                    .block_on(opened(&self.connection, *session, command)?.server_version()),
             }],
             Command::RunSql {
                 session,
@@ -319,28 +324,35 @@ impl Live {
             } => vec![Event::SqlRan {
                 session: *session,
                 request: *request,
-                result: self
-                    .runtime
-                    .block_on(opened(&self.connection, command)?.run_script(
+                result: self.runtime.block_on(
+                    opened(&self.connection, *session, command)?.run_script(
                         statements,
                         *limit,
                         *mode,
                         &StopFlag::new(),
-                    )),
+                    ),
+                ),
                 cancel: None,
             }],
             Command::Write {
                 session,
                 request,
                 changes,
-            } => match &self.server {
-                None => Vec::new(),
-                Some(server) => vec![Event::Written {
-                    session: *session,
-                    request: *request,
-                    result: Ok(server.answer(&self.runtime, changes)?),
-                }],
-            },
+            } => {
+                opened(&self.connection, *session, command)?;
+                match &self.server {
+                    None => {
+                        return Err("the app saved, and a promo answers a save only where the \
+                             scenario says what changed meanwhile"
+                            .into());
+                    }
+                    Some(server) => vec![Event::Written {
+                        session: *session,
+                        request: *request,
+                        result: Ok(server.answer(&self.runtime, changes)?),
+                    }],
+                }
+            }
             // No names, as for a folder that cannot be read: a folder on
             // this machine is never read into a video. The answer lets the
             // float ask again for the line as it is then.
@@ -398,15 +410,21 @@ impl Live {
     }
 }
 
-/// The session open now, or the error that `command`, which a session
-/// answers, came before any was.
+/// The session open now, which `command` asks of `session`, or the error
+/// that it came before any was open, or to a session the runner closed:
+/// the one open now would answer what another was asked.
 fn opened<'a>(
-    connection: &'a Option<Connection>,
+    connection: &'a Option<(SessionId, Connection)>,
+    session: SessionId,
     command: &Command,
 ) -> Result<&'a Connection, String> {
-    connection
-        .as_ref()
-        .ok_or_else(|| format!("the app asked {command:?} before it connected"))
+    match connection {
+        None => Err(format!("the app asked {command:?} before it connected")),
+        Some((open, connection)) if *open == session => Ok(connection),
+        Some(_) => Err(format!(
+            "the app asked {command:?} of a session the runner closed"
+        )),
+    }
 }
 
 /// What `spec` names, opened read-only with `attaching` attached, as a
@@ -518,11 +536,74 @@ fn runtime() -> tokio::runtime::Runtime {
 
 #[cfg(test)]
 mod tests {
-    use tabletist_db::ConnectSpec;
-    use tabletist_db::files::Source;
+    use std::collections::HashMap;
 
-    use super::test_files;
-    use crate::backend::{Event, RequestId};
+    use tabletist_db::files::Source;
+    use tabletist_db::{Access, ChangeSet, ConnectSpec, HostKeys, ObjectRef, Secrets};
+
+    use super::{Live, test_files};
+    use crate::backend::{Command, Event, RequestId, SessionId};
+
+    /// A Connect of session `id` to the Bookshop's exports in `folder`.
+    fn connect(folder: &std::path::Path, id: u64) -> Command {
+        Command::Connect {
+            session: SessionId(id),
+            request: RequestId(id),
+            spec: ConnectSpec::files(Source::Folder(folder.into())),
+            secrets: Secrets::default(),
+            host_keys: HostKeys::default(),
+            access: Access::ReadOnly,
+            attach: Vec::new(),
+        }
+    }
+
+    fn schemas(id: u64) -> Command {
+        Command::ListSchemas {
+            session: SessionId(id),
+            request: RequestId(100 + id),
+        }
+    }
+
+    #[test]
+    fn only_the_session_open_now_is_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        tabletist_db::fixtures::write_bookshop_files(dir.path()).unwrap();
+        let mut live = Live::new(HashMap::new());
+        let error = live.answer(&schemas(1)).unwrap_err();
+        assert!(error.contains("before it connected"), "{error}");
+        let events = live.answer(&connect(dir.path(), 1)).unwrap();
+        assert!(
+            matches!(events[..], [Event::Connected { .. }]),
+            "{events:?}"
+        );
+        let events = live.answer(&schemas(1)).unwrap();
+        assert!(matches!(events[..], [Event::Schemas { .. }]), "{events:?}");
+        // The next Connect closes the first session.
+        live.answer(&connect(dir.path(), 2)).unwrap();
+        let error = live.answer(&schemas(1)).unwrap_err();
+        assert!(error.contains("of a session the runner closed"), "{error}");
+        assert!(live.answer(&schemas(2)).is_ok());
+    }
+
+    #[test]
+    fn a_save_where_nothing_changed_meanwhile_stops_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        tabletist_db::fixtures::write_bookshop_files(dir.path()).unwrap();
+        let mut live = Live::new(HashMap::new());
+        live.answer(&connect(dir.path(), 1)).unwrap();
+        let save = Command::Write {
+            session: SessionId(1),
+            request: RequestId(9),
+            changes: ChangeSet {
+                object: ObjectRef::new("main", "books"),
+                inserts: Vec::new(),
+                rows: Vec::new(),
+                deletes: Vec::new(),
+            },
+        };
+        let error = live.answer(&save).unwrap_err();
+        assert!(error.contains("the app saved"), "{error}");
+    }
 
     #[test]
     fn a_files_test_says_what_it_read_and_then_each_check() {

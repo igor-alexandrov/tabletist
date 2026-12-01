@@ -21,7 +21,7 @@ use crate::backend::Event as Answer;
 use crate::connections::{ConnectionId, PasswordMode, SavedConnection};
 use crate::env::Environment;
 use crate::keymap::{self, Stroke};
-use crate::model::{Action, ConnectionForm, Dialog, FilesFound, Pane};
+use crate::model::{Action, ConnectionForm, Dialog, FilesFound, Pane, PickTarget};
 use crate::testing::{self, Harness};
 
 /// The window, in points, and its pixels to a point.
@@ -31,12 +31,14 @@ const SCALE: f32 = 2.0;
 /// A scroll's swipe, in points a frame: it turns at most STEP, from rest
 /// RAMP faster each frame, and a third of what is left, but not under
 /// SLOWEST, so it starts and arrives gently. It leaves ROOM past what it
-/// brings into view.
+/// brings into view. A scroll that has not landed after MOST frames stops
+/// the run.
 const SCROLL: Swipe = Swipe {
     step: 40.0,
     ramp: 10.0,
     slowest: 4.0,
     room: 12.0,
+    most: 200,
 };
 
 struct Swipe {
@@ -44,6 +46,50 @@ struct Swipe {
     ramp: f32,
     slowest: f32,
     room: f32,
+    most: usize,
+}
+
+impl Swipe {
+    /// How far what is at `rect` has to move for `view` to show it with
+    /// ROOM past it: up, positive; down, negative; 0 where it is there.
+    /// What is too tall for that has its top brought to ROOM under the
+    /// top of the view, and only its top.
+    fn left(&self, view: egui::Rect, rect: egui::Rect) -> f32 {
+        let room = self.room;
+        let left = if rect.height() + 2.0 * room > view.height() {
+            rect.top() - view.top() - room
+        } else if rect.bottom() > view.bottom() - room {
+            rect.bottom() - view.bottom() + room
+        } else if rect.top() < view.top() + room {
+            rect.top() - view.top() - room
+        } else {
+            0.0
+        };
+        // Less than a pixel is there.
+        if left.abs() < 0.5 { 0.0 } else { left }
+    }
+
+    /// The next frame's swipe, `speed` the last one's and `left` as
+    /// [`Self::left`] says: points down, negative to move what scrolls
+    /// up.
+    fn next(&self, speed: f32, left: f32) -> f32 {
+        let speed = (speed.abs() + self.ramp)
+            .min(self.step)
+            .min((left.abs() / 3.0).max(self.slowest))
+            .min(left.abs());
+        -speed * left.signum()
+    }
+
+    /// Whether `view` shows enough of what is at `rect` where what holds
+    /// it scrolls no further: all of it, or of what is too tall for the
+    /// view with ROOM each side, its top.
+    fn landed(&self, view: egui::Rect, rect: egui::Rect) -> bool {
+        if rect.height() + 2.0 * self.room > view.height() {
+            view.y_range().contains(rect.top())
+        } else {
+            shows(view, rect)
+        }
+    }
 }
 
 fn promo() -> PathBuf {
@@ -409,13 +455,15 @@ impl Film {
     /// into view as a trackpad's swipe scrolls it: the pointer goes over
     /// what scrolls, then it moves a little a frame ([`SCROLL`]), each
     /// frame a "scroll", until it is in view with some room past it, or
-    /// in view at the end of what scrolls. A label already in view is a
-    /// step that changes nothing.
+    /// in view at the end of what scrolls. What is too tall for that is
+    /// scrolled to its top. A label already in view is a step that
+    /// changes nothing; one that a swipe does not move, or that is not in
+    /// view after the most swipes [`SCROLL`] takes, stops the run too.
     fn scroll(&mut self, label: &str) {
         let tree = self.harness.settle();
         let mut rect = self.found(&tree, label);
         let view = self.view(&tree, label, rect);
-        if shows(view, rect) {
+        if shows(view, rect) || SCROLL.left(view, rect) == 0.0 {
             panic!(
                 "{}: {label:?} is in view already: the step changed nothing on screen",
                 self.at
@@ -431,29 +479,25 @@ impl Film {
         self.harness
             .frame(vec![swipe(egui::TouchPhase::Start, 0.0)]);
         let mut speed = 0.0;
+        let mut swipes = 0;
         loop {
-            // How far what it brings in has to move: up, positive; down,
-            // negative.
-            let left = if rect.bottom() > view.bottom() - SCROLL.room {
-                rect.bottom() - view.bottom() + SCROLL.room
-            } else if rect.top() < view.top() + SCROLL.room {
-                rect.top() - view.top() - SCROLL.room
-            } else {
-                0.0
-            };
-            // Less than a pixel is there.
-            if left.abs() < 0.5 {
+            let left = SCROLL.left(view, rect);
+            if left == 0.0 {
                 break;
             }
-            speed = (speed + SCROLL.ramp)
-                .min(SCROLL.step)
-                .min((left.abs() / 3.0).max(SCROLL.slowest))
-                .min(left.abs());
+            if swipes == SCROLL.most {
+                panic!(
+                    "{}: {label:?} is not in view after {} swipes",
+                    self.at, SCROLL.most
+                );
+            }
+            swipes += 1;
+            speed = SCROLL.next(speed, left);
             self.harness
-                .frame(vec![swipe(egui::TouchPhase::Move, -speed * left.signum())]);
+                .frame(vec![swipe(egui::TouchPhase::Move, speed)]);
             if !self.take() {
                 // The end of what scrolls, with less room past it.
-                if shows(view, rect) {
+                if SCROLL.landed(view, rect) {
                     break;
                 }
                 panic!(
@@ -462,7 +506,21 @@ impl Film {
                 );
             }
             self.record("scroll").rect = Some(corners(area));
+            let before = rect;
             rect = self.called(label);
+            // The frame changed, and what it brings in did not move: the
+            // end of what scrolls, as above, or a swipe that went to
+            // something else.
+            if rect == before {
+                if SCROLL.landed(view, rect) {
+                    break;
+                }
+                panic!(
+                    "{}: {label:?} did not move with the swipe: the pointer is over \
+                     something else that scrolls, or what holds it scrolls no further",
+                    self.at
+                );
+            }
         }
         self.harness.frame(vec![swipe(egui::TouchPhase::End, 0.0)]);
     }
@@ -553,11 +611,20 @@ impl Film {
     /// until it is answered, and its frame is the folder chosen.
     fn pick(&mut self, label: &str) {
         let rect = self.called(label);
+        // A picker asked for before the press is not this one's.
+        let earlier = match &self.harness.app.dialog {
+            Some(Dialog::Connection(form)) => form.pick_request,
+            _ => None,
+        };
         self.press(rect);
-        let request = self
-            .form()
+        let form = self.form();
+        let request = form
             .pick_request
+            .filter(|request| Some(*request) != earlier)
             .unwrap_or_else(|| panic!("{}: {label:?} asked for no folder", self.at));
+        if form.pick_target != PickTarget::Folder {
+            panic!("{}: {label:?} opens no folder picker", self.at);
+        }
         let exports = self.exports.clone().unwrap_or_else(|| {
             panic!(
                 "{}: a pick answers with the Bookshop's exports, and there are none",
@@ -936,7 +1003,7 @@ const SHIPMENTS: &str = "shipments.csv";
 
 /// Writes [`SHIPMENTS`] to `folder`, for the dialog's check to fail on.
 pub(super) fn write_shipments(folder: &Path) -> std::io::Result<()> {
-    let carriers = ["Royal Mail", "DHL", "UPS", "La Poste"];
+    let carriers = ["Post", "Courier", "Freight", "Pickup"];
     let mut text = String::from("order_id,shipped_on,carrier\n");
     for id in 1..=30_000u32 {
         let day = (id % 28) + 1;
@@ -950,8 +1017,9 @@ pub(super) fn write_shipments(folder: &Path) -> std::io::Result<()> {
 
 /// Makes `folder` an empty folder for the Bookshop's exports, which the
 /// fixture refuses to write over: an earlier run's are removed, file by
-/// file, [`SHIPMENTS`] with them. Anything else there, a folder named as a file or `folder` a link
-/// to another included, is not the runner's: it stays, and is the error.
+/// file, [`SHIPMENTS`] with them. Anything else there, a folder named as
+/// a file or `folder` a link to another included, is not the runner's: it
+/// stays, and is the error.
 fn clear_exports(folder: &Path) -> Result<(), String> {
     if let Ok(there) = std::fs::symlink_metadata(folder)
         && !there.is_dir()
@@ -1142,8 +1210,84 @@ fn film() {
 
 #[cfg(test)]
 mod tests {
-    use super::{clear_exports, write_shipments};
+    use super::{SCROLL, clear_exports, write_shipments};
     use tabletist_db::fixtures::{BOOKSHOP_FILES, write_bookshop_files};
+
+    /// The view of the scroll tests: 400 points from 100 down.
+    fn view() -> egui::Rect {
+        egui::Rect::from_x_y_ranges(0.0..=600.0, 100.0..=500.0)
+    }
+
+    /// A node `height` tall from `top` down.
+    fn node(top: f32, height: f32) -> egui::Rect {
+        egui::Rect::from_x_y_ranges(10.0..=200.0, top..=top + height)
+    }
+
+    /// `rect` swiped as the runner swipes it, each frame moving it all of
+    /// the swipe: where it lands, and the swipes it took. A swipe faster
+    /// than the step, or one past the most, fails the test.
+    fn swiped(mut rect: egui::Rect) -> (egui::Rect, Vec<f32>) {
+        let mut speed = 0.0;
+        let mut swipes = Vec::new();
+        loop {
+            let left = SCROLL.left(view(), rect);
+            if left == 0.0 {
+                return (rect, swipes);
+            }
+            assert!(swipes.len() < SCROLL.most, "{rect:?} never lands");
+            speed = SCROLL.next(speed, left);
+            assert!(speed.abs() <= SCROLL.step, "{speed}");
+            swipes.push(speed);
+            rect = rect.translate(egui::vec2(0.0, speed));
+        }
+    }
+
+    #[test]
+    fn a_node_below_the_view_is_swiped_up_to_room_above_its_bottom() {
+        let (rect, swipes) = swiped(node(900.0, 20.0));
+        assert!(
+            (rect.bottom() - (500.0 - SCROLL.room)).abs() < 0.5,
+            "{rect:?}"
+        );
+        assert!(swipes.iter().all(|by| *by < 0.0), "{swipes:?}");
+        assert_eq!(swipes[0], -SCROLL.ramp);
+        assert!(swipes.last().unwrap().abs() <= SCROLL.slowest, "{swipes:?}");
+    }
+
+    #[test]
+    fn a_node_above_the_view_is_swiped_down_to_room_under_its_top() {
+        let (rect, swipes) = swiped(node(-400.0, 20.0));
+        assert!((rect.top() - (100.0 + SCROLL.room)).abs() < 0.5, "{rect:?}");
+        assert!(swipes.iter().all(|by| *by > 0.0), "{swipes:?}");
+    }
+
+    #[test]
+    fn a_node_taller_than_the_view_is_brought_to_its_top_from_either_side() {
+        for top in [900.0, -1200.0] {
+            let (rect, _) = swiped(node(top, 700.0));
+            assert!((rect.top() - (100.0 + SCROLL.room)).abs() < 0.5, "{rect:?}");
+        }
+        // One that fits only without the room each side.
+        let (rect, _) = swiped(node(900.0, 390.0));
+        assert!((rect.top() - (100.0 + SCROLL.room)).abs() < 0.5, "{rect:?}");
+    }
+
+    #[test]
+    fn a_node_in_view_with_room_has_nothing_left_to_scroll() {
+        assert_eq!(SCROLL.left(view(), node(200.0, 20.0)), 0.0);
+        assert_eq!(SCROLL.left(view(), node(100.0 + SCROLL.room, 700.0)), 0.0);
+    }
+
+    #[test]
+    fn the_end_of_what_scrolls_lands_a_node_in_view_or_a_tall_ones_top() {
+        // In view, with less room than asked past it.
+        assert!(SCROLL.landed(view(), node(495.0 - 20.0, 20.0)));
+        // Partly out of view.
+        assert!(!SCROLL.landed(view(), node(490.0, 20.0)));
+        // Taller than the view: its top in view will do; above, not.
+        assert!(SCROLL.landed(view(), node(300.0, 700.0)));
+        assert!(!SCROLL.landed(view(), node(50.0, 700.0)));
+    }
 
     #[test]
     fn the_shipments_read_their_first_rows_and_fail_past_them() {
@@ -1152,6 +1296,7 @@ mod tests {
         let text = std::fs::read_to_string(dir.path().join("shipments.csv")).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "order_id,shipped_on,carrier");
+        assert_eq!(lines[1], "1,2026-02-02,Courier");
         assert_eq!(lines.len(), 30_002);
         assert_eq!(lines[30_001], "30001,N/A,lost in the post");
     }
