@@ -317,6 +317,7 @@ check = "daily"
 | `mcp.log_days` | 1 to 3650 days. How long the log of agents' calls keeps a call | `30` |
 | `mcp.notify` | `true` tells you when an agent connects: a notification on Linux, the Dock icon bouncing on macOS, the taskbar button flashing on Windows | `true` |
 | `updates.check` | `"daily"`, `"weekly"` or `"never"`. `"never"` checks only when you ask | `"daily"` |
+| `oracle.client_library` | A folder with Oracle's Instant Client (the one that holds `libclntsh`), for Oracle's thick mode. Only a Tabletist built with the `oracle-thick` feature reads it, at its next start; in any other build an Oracle connection says there is no thick mode when it is set. Empty is thin mode, which needs nothing installed. See [Thin and thick mode]({% link _reference/connections.md %}#thin-and-thick-mode) | Not set |
 | `updates.skip` | A version, `"0.4.0"` (a `v` before it is read too): the one **Skip this version** stops offering. An empty string skips none | Not set |
 | `connections.group_by` | `"groups"` or `"environment"`: how the connection picker heads its connections. Tabletist sets it when you switch the picker between **Groups** and **Environment** (`g` in the Omarchy look) | `"groups"` |
 
@@ -546,10 +547,10 @@ Files connection has one. A file that holds a Files connection says
 | `read_only` | `true`, `false` | As the environment has it: read-only on production. A Files connection: read-only |
 | `password` | `none`, `keyring`, `ask` | `none` |
 | `ssh_secret` | `none`, `keyring`, `ask` | `none` |
-| `driver` | `postgres`, `mysql`, `sqlite`, `files` | Required |
+| `driver` | `postgres`, `mysql`, `oracle`, `sqlite`, `files` | Required |
 | `host`, `user`, `database` | Text | Empty |
-| `port` | A number up to 65535 | 5432 for PostgreSQL, 3306 for MySQL |
-| `tls` | `disable`, `prefer`, `require`, `verify-ca`, `verify-full` | `prefer` |
+| `port` | A number up to 65535 | 5432 for PostgreSQL, 3306 for MySQL, 1521 for Oracle |
+| `tls` | `disable`, `prefer`, `require`, `verify-ca`, `verify-full`. An Oracle connection takes all but `prefer` | `prefer` |
 | `ca_file` | The path of a certificate file, PEM or DER | None |
 | `sqlite_path` | The path of a SQLite file | None |
 
@@ -604,6 +605,39 @@ No password is kept here: each comes from the keyring when the Files
 connection opens. A connection the file attaches that was deleted since
 is said when the Files connection opens, and let go the next time it is
 edited. A file that holds one says `version = 10`.
+
+An Oracle connection names how it is reached in an `[connections.oracle]`
+table of its own, and is always read-only in this version:
+
+```toml
+[[connections]]
+id          = "5d0e6a1c-3f2b-4e0d-9a57-1c8b7e2f4a90"
+name        = "Bookshop on Oracle"
+environment = "local"
+read_only   = true
+driver      = "oracle"
+host        = "localhost"
+port        = 1521
+user        = "tabletist"
+password    = "keyring"
+tls         = "disable"
+
+[connections.oracle]
+service = "FREEPDB1"
+```
+
+| Key | Values | Without it |
+| --- | --- | --- |
+| `service` | The service name | One of `service`, `sid` and `alias` is required, and only one |
+| `sid` | The SID of an old database | |
+| `alias` | A TNS alias, with `tns_admin` | The alias carries its own host and port: the connection has no `host`, `port` or SSH tunnel |
+| `tns_admin` | The folder that holds `tnsnames.ora`, `~` for home | The `TNS_ADMIN` environment variable |
+| `wallet` | The folder that holds `ewallet.pem` | None |
+| `wallet_password` | `none`, `keyring`, `ask` | `none` |
+
+The wallet's password is never in the file. A file that holds an Oracle
+connection says `version = 11`, so a Tabletist that does not know Oracle
+refuses the file instead of dropping the entry.
 
 A tunnel is the connection's `[connections.ssh]` table: `host`, and
 optionally `port` and `user`, `auth` (`password`, `key-file` or `agent`),

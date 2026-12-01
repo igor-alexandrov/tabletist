@@ -1,6 +1,6 @@
 ---
 title: Connections
-description: Every field of a connection, connection URLs, TLS modes, SSH tunnels, host keys, passwords and read-only connections.
+description: Every field of a connection, connection URLs, Oracle, TLS modes, SSH tunnels, host keys, passwords and read-only connections.
 nav_order: 0
 ---
 
@@ -82,14 +82,15 @@ window opens again on its own database, with its own tables where
 | Field | Notes |
 | --- | --- |
 | **Name** | Left empty, it becomes `user@host:port/database`, the file's name or the BigQuery project |
-| **Type** | SQLite, PostgreSQL, MySQL, BigQuery or Files, as radio buttons in rows above the name. In the Omarchy look each type is a Tab stop and Enter or Space picks it; in the other looks the type is one Tab stop and the arrow keys choose. MySQL is also for [MariaDB](#mariadb). Changing it keeps the name, the environment and whatever was typed for the other types until the dialog closes. Saving a connection you have used under another type asks first |
+| **Type** | SQLite, PostgreSQL, MySQL, Oracle, BigQuery or Files, as radio buttons in rows above the name. In the Omarchy look each type is a Tab stop and Enter or Space picks it; in the other looks the type is one Tab stop and the arrow keys choose. MySQL is also for [MariaDB](#mariadb). Changing it keeps the name, the environment and whatever was typed for the other types until the dialog closes. Saving a connection you have used under another type asks first |
 | **Group** | The group the picker lists it under: one the picker shows, or **New group…**, which turns the box into a field for a new group's name (Esc goes back). A connection put in the group it would be in anyway, the name it shares, Local or Remote, has none of its own, and follows its name and server. See [The picker](#the-picker) |
 | **Environment** | local, dev, staging, production or none. Sets the connection's color |
 | **File** | SQLite only |
 | **Project**, **Key file** | BigQuery only. See [BigQuery](#bigquery) |
 | **Source** | Files only. See [Files](#files) |
-| **Host**, **Port** | The port defaults to 5432 for PostgreSQL and 3306 for MySQL |
-| **Database** | Left empty, PostgreSQL uses the user's name and MySQL selects no database |
+| **Service name**, **Advanced** | Oracle only. See [Oracle](#oracle) |
+| **Host**, **Port** | The port defaults to 5432 for PostgreSQL, 3306 for MySQL and 1521 for Oracle |
+| **Database** | Left empty, PostgreSQL uses the user's name and MySQL selects no database. Oracle has **Service name** instead: see [Oracle](#oracle) |
 | **User**, **Password** | See [Passwords](#passwords) |
 | **SSL mode**, **CA certificate** | See [TLS](#tls) |
 | **Connect through SSH tunnel** | See [SSH tunnels](#ssh-tunnels) |
@@ -259,6 +260,77 @@ and DuckDB files (`.duckdb`). DuckDB reads them, inside Tabletist.
   connection over it. A SQLite database's path (`.db`, `.sqlite`,
   `.sqlite3`, `.db3`) opens as SQLite.
 
+## Oracle
+
+An Oracle connection opens Oracle Database 19c or later, **read-only**:
+this version browses and queries and never writes. Tabletist was tried
+against Oracle Database 23ai Free only; 19c is the stated minimum and was
+not tested.
+
+- **Service name** is the way in: `FREEPDB1`, `orclpdb1`. Host and Port
+  are the listener's (1521 unless you say otherwise).
+- **Advanced**, closed until you open it, has the other ways in, one at a
+  time under **Connect with**:
+  - **SID**, for an old database with no service name. On a container
+    database a SID connects to the root (`CDB$ROOT`), where the users of a
+    pluggable database are not: use a service name when you have one.
+  - **TNS alias**, with the **Folder with tnsnames.ora** that holds it
+    (the folder `$TNS_ADMIN` names, when you leave it empty). The alias
+    carries its own host and port, so Host and Port are not shown, and
+    **Connect through SSH tunnel** is off.
+  - **Wallet folder** and **Wallet password**, for a folder with
+    `ewallet.pem`, as Autonomous Database gives one. The password is kept
+    like the others: in the keyring or asked for, never in a file.
+- Every schema the user can see is listed, Oracle's own (`SYS`, `XDB` and
+  the like) included. The tables, views, materialized views, sequences and
+  synonyms of the chosen one are in the sidebar, and **Structure** shows a
+  table's columns, keys, indexes, constraints and comments. The DDL view
+  asks Oracle for it (`DBMS_METADATA`), and builds it from the catalog when
+  your user may not.
+- The SQL editor runs **queries**. Everything else is refused before it is
+  sent: DML, DDL, PL/SQL blocks and SQL\*Plus commands (`SET`, `DESC`,
+  `EXEC`, `@script`). Oracle's read-only transaction does not stop DDL, so
+  Tabletist does not rely on it: see
+  [Open read-only](#open-read-only).
+- Oracle stores an empty string as NULL, and a `DATE` has a time, so it
+  shows as a moment. A time stamp with a time zone shows in UTC when you
+  run your own SQL in thin mode (below), and keeps its zone in a table's
+  rows. Long text and binary columns show their start, with a way to load
+  more.
+- **Stop** cancels a running statement. If Oracle does not answer in 10
+  seconds, Tabletist drops the session and connects again, and says so.
+- An Oracle URL is `oracle://user@host:1521/service`, with `?sid=ORCL`
+  for a SID, `?wallet=/path/to/wallet` for a wallet folder, and
+  `oracle:ALIAS?tns_admin=/path` for a TNS alias. `sslmode` and
+  `sslrootcert` work as for the others. See [Connection URLs](#connection-urls).
+- Agents can read an Oracle connection while it hides no table and
+  masks no column: those two cannot be kept on Oracle yet, so a rule
+  that sets either refuses every agent read, with the reason. See
+  [Agents](#agents).
+
+### Thin and thick mode
+
+Tabletist talks to Oracle itself, in its own process, with no Oracle
+software to install: that is **thin** mode, and what you get by default.
+Thin mode cannot connect to a server that **requires Oracle Native
+Network Encryption** (not the same as TLS), and says so, naming TLS as the
+way round.
+
+**Thick** mode uses Oracle's Instant Client, which you download and
+install yourself (Oracle's Basic Light package is enough; on an Apple
+Silicon Mac, the arm64 one). It is a build option, so it is only there
+in a Tabletist built with the `oracle-thick` feature: `cargo build
+--features oracle-thick`. Then set **Client library folder** in Settings,
+or `oracle.client_library` in `settings.toml`, to the folder that holds
+`libclntsh`, and restart Tabletist: every Oracle connection then runs
+through it. Thick mode reaches Native Network Encryption servers and keeps a
+time stamp's time zone. An empty setting is thin mode. Tabletist
+never ships the Instant Client.
+
+Only thin mode on macOS (Apple Silicon) and thick mode there against
+Oracle Database 23ai Free were tried. TCPS, a wallet, a TNS alias and an
+SSH tunnel to Oracle were not.
+
 ## Connection URLs
 
 The **URL** tab of the dialog (`u` in the Omarchy look) takes a connection
@@ -269,13 +341,15 @@ password field.
 postgres://app@db.example.com:5432/shop?sslmode=verify-full
 mysql://app@127.0.0.1:3306/shop
 sqlite:///home/me/data/shop.db
+oracle://app@db.example.com:1521/ORCLPDB1?sslmode=verify-full
 bigquery:my-project?credentials=/home/me/keys/reader.json
 ```
 
 - The schemes are `postgres://`, `postgresql://`, `mysql://`, `mariadb://`,
-  `sqlite:` and `bigquery:`.
+  `oracle:`, `sqlite:` and `bigquery:`.
 - `sslmode` (also `ssl-mode` or `ssl_mode`) sets the SSL mode, and
-  `sslrootcert` (also `ssl-ca`) the CA certificate. For BigQuery,
+  `sslrootcert` (also `ssl-ca`) the CA certificate. For Oracle, `sid`, `wallet`
+  and `tns_admin` are read too. For BigQuery,
   `credentials` sets the key file. Other parameters are ignored.
 - A URL cannot be given on the command line.
 
@@ -311,6 +385,15 @@ The SSL modes are libpq's:
 | `verify-full` | Checks the certificate and the host name, against your CA certificate or the system's | Checks the certificate and the host name, against your CA certificate or the system's |
 
 In a URL, `allow` is read as `prefer`.
+
+Oracle's listener decides by its port whether a session is TLS (called
+TCPS there), so an Oracle connection offers four of the modes and no
+`prefer`: `disable` is plain TCP, `require` is TCPS with the certificate
+not checked, `verify-ca` checks it against your CA certificate or the
+system's, and `verify-full` checks the host name too. The CA certificate
+is a PEM file, a wallet's `ewallet.pem` among them. TCPS was not tried
+against a server yet. Oracle's own **Native Network Encryption** is a
+different thing: see [Thin and thick mode](#thin-and-thick-mode).
 
 The CA certificate file can be PEM (`.pem`, `.crt`) or one certificate
 in binary DER, as most `.cer` files are.
@@ -440,7 +523,7 @@ asks you for it again, and saves it in the keyring once it is accepted.
 What AI agents may do on a connection, through `tabletist mcp`. Every
 connection starts with agents **Off**: they do not see it at all. A new
 [Files](#files) connection starts with **Read**, and with **Off** on
-production.
+production. An [Oracle](#oracle) connection starts **Off**.
 **Read** lets them read it, in read-only transactions, while the agent
 server is on.
 
@@ -501,7 +584,17 @@ The file keeps this in the connection's `[connections.agents]` table: see
 A connection with **Open read-only** ticked blocks every write from
 Tabletist: the session itself is read-only on PostgreSQL and MySQL, and a
 SQLite file is opened read-only. A BigQuery connection is read-only with
-the box off too: see [BigQuery](#bigquery).
+the box off too: see [BigQuery](#bigquery), and so is an Oracle one: see
+[Oracle](#oracle).
+
+**Oracle does not keep read-only itself.** Its read-only transaction stops
+`INSERT`, `UPDATE` and `DELETE`, but not DDL, which commits on its own,
+and a function called from a `SELECT` can be written to write in a
+transaction of its own. So Tabletist runs only statements it can tell are
+queries on an Oracle connection, and refuses the rest before they are
+sent. That is its own check, not the database's. For a connection that
+cannot change anything whatever is asked, give it a database user that
+has only `SELECT` grants.
 
 An Amazon Aurora MySQL reader whose cluster does not forward writes keeps
 the session read-write whatever it is told, and refuses every write
