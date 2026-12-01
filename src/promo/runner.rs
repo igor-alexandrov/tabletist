@@ -17,10 +17,11 @@ use super::changed::changed;
 use super::live::Live;
 use super::pick;
 use super::scenario::{self, Attachable, Database, Keys, Look, Scenario, Scene, Start, Step};
+use crate::backend::Event as Answer;
 use crate::connections::{ConnectionId, PasswordMode, SavedConnection};
 use crate::env::Environment;
 use crate::keymap::{self, Stroke};
-use crate::model::{Action, Pane};
+use crate::model::{Action, ConnectionForm, Dialog, FilesFound, Pane};
 use crate::testing::{self, Harness};
 
 /// The window, in points, and its pixels to a point.
@@ -133,6 +134,10 @@ struct Film {
     /// Whether a session is open and was found read-only, its row panel
     /// hidden: at the start, or once the dialog connects.
     checked: bool,
+    /// The folder of the Bookshop's exports, which a pick answers with.
+    exports: Option<PathBuf>,
+    /// How many of the app's reads of a Files source are answered.
+    sources_answered: usize,
 }
 
 impl Film {
@@ -152,6 +157,10 @@ impl Film {
     fn start(file: &Path, scenario: &Scenario, opened: Opened, dir: PathBuf) -> Self {
         let at = format!("{}, the start", file.display());
         let look = scenario.look;
+        let exports = match &opened.spec.files {
+            Some(tabletist_db::files::Source::Folder(folder)) => Some(folder.clone()),
+            Some(tabletist_db::files::Source::Files(_)) | None => None,
+        };
         let mut harness = match look {
             Look::Macos => {
                 let mut harness =
@@ -192,6 +201,8 @@ impl Film {
             events: Vec::new(),
             at,
             checked,
+            exports,
+            sources_answered: 0,
         };
         film.must_take();
         film.record("start");
@@ -217,15 +228,61 @@ impl Film {
         true
     }
 
-    /// Answers what the app asked, or stops at the step that asked it.
-    /// The first session the dialog connects must be read-only.
+    /// Answers what the app asked, or stops at the step that asked it:
+    /// the commands, and the dialog's reads of a Files source, until the
+    /// answers ask nothing more. The first session the dialog connects
+    /// must be read-only.
     fn pump(&mut self) {
-        if let Err(error) = self.live.pump(&mut self.harness) {
-            panic!("{}: {error}", self.at);
+        loop {
+            if let Err(error) = self.live.pump(&mut self.harness) {
+                panic!("{}: {error}", self.at);
+            }
+            if !self.read_source() {
+                break;
+            }
         }
         if !self.checked && self.live.access().is_some() {
             connected(&mut self.harness, &self.live, &self.at);
             self.checked = true;
+        }
+    }
+
+    /// Answers the dialog's last read of a Files source as the backend
+    /// does, past the files its reading skips. A read the dialog asked for
+    /// again meanwhile has an answer it no longer waits for, so only the
+    /// last is answered. Whether there was one to answer.
+    fn read_source(&mut self) -> bool {
+        let read = &self.harness.app.backend.sources_read;
+        if read.len() == self.sources_answered {
+            return false;
+        }
+        self.sources_answered = read.len();
+        let source = read.last().unwrap().clone();
+        let Some(Dialog::Connection(form)) = &self.harness.app.dialog else {
+            return true;
+        };
+        let FilesFound::Reading(request) = form.files_found else {
+            return true;
+        };
+        let reading = form.files_csv.clone();
+        let result = tabletist_db::files::scan_past(&source, |file| reading.skips(file), false)
+            .map_err(|error| match error {
+                tabletist_db::Error::Connect(message)
+                | tabletist_db::Error::InvalidSpec(message) => message,
+                other => other.to_string(),
+            });
+        self.harness
+            .app
+            .apply(Action::Backend(Answer::SourceRead { request, result }));
+        true
+    }
+
+    /// The New connection dialog's form, which a step stops at where no
+    /// such dialog is open.
+    fn form(&self) -> &ConnectionForm {
+        match &self.harness.app.dialog {
+            Some(Dialog::Connection(form)) => form,
+            _ => panic!("{}: no connection dialog is open", self.at),
         }
     }
 
@@ -257,6 +314,7 @@ impl Film {
         match step {
             Step::Open(object) => self.open(object),
             Step::Click(label) => self.click(label),
+            Step::Pick(label) => self.pick(label),
             Step::Command { keys, times, .. } => self.keys("command", keys, *times),
             Step::Press { keys, times } => self.keys("press", keys, *times),
             Step::Type(text) => {
@@ -304,9 +362,14 @@ impl Film {
     /// several, the one in a popup, a menu or a dialog: [`pick::choose`]),
     /// or else, where no node has it, the first painted text that reads it.
     fn click(&mut self, label: &str) {
+        let rect = self.called(label);
+        self.press_at(rect);
+    }
+
+    /// Where what is called `label` is, as [`Self::click`] finds it.
+    fn called(&mut self, label: &str) -> egui::Rect {
         let tree = self.harness.settle();
-        let rect = self
-            .picked(label, pick::candidates(&tree, label))
+        self.picked(label, pick::candidates(&tree, label))
             .or_else(|| self.harness.painted_rect(label))
             .unwrap_or_else(|| {
                 panic!(
@@ -314,8 +377,32 @@ impl Film {
                     self.at,
                     testing::labels(&tree)
                 )
-            });
-        self.press_at(rect);
+            })
+    }
+
+    /// What is called `label` clicked, as [`Self::click`] does, and the
+    /// folder picker it opens answered with the Bookshop's exports. The
+    /// picker is the system's, not the window's: the click shows nothing
+    /// until it is answered, and its frame is the folder chosen.
+    fn pick(&mut self, label: &str) {
+        let rect = self.called(label);
+        self.press(rect);
+        let request = self
+            .form()
+            .pick_request
+            .unwrap_or_else(|| panic!("{}: {label:?} asked for no folder", self.at));
+        let exports = self.exports.clone().unwrap_or_else(|| {
+            panic!(
+                "{}: a pick answers with the Bookshop's exports, and there are none",
+                self.at
+            )
+        });
+        self.harness.app.apply(Action::Backend(Answer::FilePicked {
+            request,
+            path: Some(exports),
+        }));
+        self.must_take();
+        self.record("click").rect = Some(corners(rect));
     }
 
     /// The rect of the candidate [`pick::choose`] takes, None where there
@@ -346,6 +433,14 @@ impl Film {
     /// The pointer moved to the middle of `rect`, then a press and a
     /// release there: a frame of the hover, one of the click.
     fn press_at(&mut self, rect: egui::Rect) {
+        self.press(rect);
+        self.must_take();
+        self.record("click").rect = Some(corners(rect));
+    }
+
+    /// The pointer moved to the middle of `rect`, with a frame of the
+    /// hover, then a press and a release there, not yet filmed.
+    fn press(&mut self, rect: egui::Rect) {
         let pos = rect.center();
         self.harness.frame(vec![egui::Event::PointerMoved(pos)]);
         // A hover may change nothing on screen.
@@ -359,8 +454,6 @@ impl Film {
         };
         self.harness.frame(vec![press(true)]);
         self.harness.frame(vec![press(false)]);
-        self.must_take();
-        self.record("click").rect = Some(corners(rect));
     }
 
     /// The keys, `times` times, as the look's window sends them: a key
