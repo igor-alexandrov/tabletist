@@ -7,7 +7,7 @@ nav_order: 0
 ## Why Tabletist
 
 **A fast, native database client.** Tabletist connects to PostgreSQL, MySQL
-(and MariaDB), SQLite and BigQuery, and opens folders of CSV, Parquet, JSON
+(and MariaDB), SQLite, BigQuery and, read-only, Oracle, and opens folders of CSV, Parquet, JSON
 and Excel files as tables. It is written in Rust and draws its own
 window, so there is no browser inside. It runs on Linux (Omarchy and
 Hyprland first), macOS and Windows.
