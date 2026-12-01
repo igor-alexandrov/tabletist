@@ -1688,13 +1688,14 @@ impl Drop for SettingsReader {
 }
 
 /// Watches the settings file `path` and starts the task that reads it
-/// whenever it changes, and once at the start. Says too whether every
-/// place an edit can be made is watched (see [`SettingsWatcher::follow`]).
+/// whenever it changes, and once at the start. The task says first whether
+/// every place an edit can be made is watched (see
+/// [`SettingsWatcher::follow`]).
 fn watch_settings(
     path: PathBuf,
     outbox: Outbox,
     written: Written,
-) -> notify::Result<(SettingsReader, bool)> {
+) -> notify::Result<SettingsReader> {
     use notify::Watcher as _;
     let (changed, changes) = tokio_mpsc::unbounded_channel();
     // The file as it is now: it was loaded before there was a watch, and a
@@ -1745,7 +1746,7 @@ fn watch_settings(
     let follow = move || tokio::task::block_in_place(|| watch.follow());
     let read = move |path| read_file(path, Arc::clone(&written));
     let reader = tokio::spawn(read_settings(path, live, changes, outbox, follow, read));
-    Ok((SettingsReader(reader.abort_handle()), live))
+    Ok(SettingsReader(reader.abort_handle()))
 }
 
 /// The settings file as the reader found it.
@@ -1848,9 +1849,10 @@ const READ_AGAIN_MAX: Duration = Duration::from_secs(1);
 /// leads to: nothing that is watched says when that place appears.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 
-/// Sends the settings file's text each time it changes, once the changes
-/// have settled, and says so when it can no longer see every change, or
-/// can again ([`Event::SettingsWatch`]). A read that fails is tried again,
+/// Says whether it sees every change of the settings file, `live`, and
+/// then sends the file's text each time it changes, once the changes have
+/// settled, and says so when it can no longer see every change, or can
+/// again ([`Event::SettingsWatch`]). A read that fails is tried again,
 /// `READ_TRIES` times in all, and one the file changed under is not sent.
 /// Runs until it is stopped ([`SettingsReader`]) or nothing is left that
 /// could wake it. `follow` looks where the file is now
@@ -1868,6 +1870,11 @@ async fn read_settings<W, R, F>(
     R: Fn(PathBuf) -> F,
     F: Future<Output = std::io::Result<Found>>,
 {
+    // Before any text, here and not by the worker that started the task:
+    // on a busy machine the worker can be held up for longer than a change
+    // takes to settle, and the file's first text would then reach the app
+    // before it knew whether it sees every change.
+    outbox.emit(Event::SettingsWatch { live });
     // What was sent last: the same text is not news, whatever woke us.
     let mut sent: Option<String> = None;
     let mut look_again = tokio::time::Instant::now() + LOOK_AGAIN;
@@ -2593,17 +2600,15 @@ impl Worker {
             Command::Save { path, file } => self.saves.save(path, file, &self.outbox),
             Command::WatchSettings { path } => {
                 let written = Arc::clone(&self.saves.settings_written);
-                let live = match watch_settings(path, self.outbox.clone(), written) {
-                    Ok((reader, live)) => {
-                        self.settings_watch = Some(reader);
-                        live
-                    }
+                // The reader says whether the watch is live, before the
+                // first text it sends.
+                match watch_settings(path, self.outbox.clone(), written) {
+                    Ok(reader) => self.settings_watch = Some(reader),
                     Err(error) => {
                         log::warn!("could not watch the settings file: {error}");
-                        false
+                        self.outbox.emit(Event::SettingsWatch { live: false });
                     }
-                };
-                self.outbox.emit(Event::SettingsWatch { live });
+                }
             }
             Command::LoadZones => {
                 let outbox = self.outbox.clone();
@@ -8587,6 +8592,27 @@ mod tests {
     }
 
     const PAGE_500: &str = "[data]\npage_size = 500\n";
+
+    #[test]
+    fn the_reader_says_whether_it_is_live_before_any_text() {
+        paused().block_on(async {
+            // The file is there from the start, and read at once.
+            let (changed, events, _) = reader(|_| found(PAGE_500));
+            changed.send(()).unwrap();
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let events: Vec<_> = events.try_iter().collect();
+            assert!(
+                matches!(
+                    events.as_slice(),
+                    [
+                        Event::SettingsWatch { live: true },
+                        Event::SettingsFile { .. }
+                    ]
+                ),
+                "{events:?}"
+            );
+        });
+    }
 
     #[test]
     fn a_settings_file_that_cannot_be_read_is_tried_again() {
