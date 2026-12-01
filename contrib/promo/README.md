@@ -294,6 +294,7 @@ never do.
 |---|---|
 | `open = "<object>"` | The pointer goes to the object in the tree and clicks it. |
 | `click = "<text>"` | The pointer goes to the node with that label, or else to the painted text (a grid's cell is not a node), and clicks there. |
+| `pick = "<text>"` | Clicked as a `click` is, and the folder picker that button opens is answered with the Bookshop's exports: the window shows the folder chosen, and read. Only a `database = "bookshop-exports"` scenario picks. |
 | `command = "<id>"`, `key = "<keys>"`, `times = n` | The command's keys are pressed, `times` times (1 by default): one chord, a few keys one after another (`dd`), or a `:` line and Enter. The id is the one `settings.toml` uses. `key` picks one of the command's keys in the look, spelled as `settings.toml` spells keys; without it, the first. The keycap is shown. |
 | `press = "<keys>"`, `times = n` | Keys that no command holds where the keyboard is (Enter in a field, Backspace, vim's `==`), spelled as `settings.toml` spells keys. |
 | `type = "<text>"` | Typed into what has the keyboard, a character at a time. A newline is Enter. |
