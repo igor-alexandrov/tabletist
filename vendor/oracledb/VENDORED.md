@@ -49,3 +49,7 @@ sets the socket's read timeout itself, and the workspace's
 dev-dependencies in `Cargo.toml`: they need a live database, and
 `cargo clippy --workspace --all-targets` lints every target of a path
 dependency (one test already fails `clippy::too_many_arguments`).
+
+`src/lib.rs` allows `rustdoc::broken_intra_doc_links`: the docs link to
+items of the `arrow` feature, which is off, and the workspace's
+`RUSTDOCFLAGS='-D warnings' cargo doc --workspace` reaches this crate.

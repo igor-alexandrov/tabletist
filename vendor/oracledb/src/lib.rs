@@ -31,6 +31,9 @@
 #![crate_type = "lib"]
 #![crate_name = "oracledb"]
 #![forbid(unsafe_code)]
+// The docs link to items of the `arrow` feature, which is not built here:
+// `cargo doc --workspace` with `-D warnings` reaches this path dependency.
+#![allow(rustdoc::broken_intra_doc_links)]
 
 // deliberately restrict compilation to 64-bit architectures so that usize and
 // u64 can be freely interchanged without the need for conversion
