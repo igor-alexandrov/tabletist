@@ -715,7 +715,7 @@ impl<'a> Walker<'a> {
 }
 
 /// The statements of `script`, split on `;` tokens (Oracle: and on a line
-/// that holds only `/`, see [`pieces`]). Pieces holding only whitespace
+/// that holds only `/`, see [`statements_from`]). Pieces holding only whitespace
 /// and comments are dropped.
 pub fn statements(dialect: Dialect, script: &str) -> Vec<Statement> {
     statements_from(dialect, script, &tokenize(dialect, script))
