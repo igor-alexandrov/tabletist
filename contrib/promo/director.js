@@ -45,6 +45,9 @@
   // How long a click, a command or a key holds before the next step.
   const STEP = 0.25;
   const KEYCAP = 0.8;
+  // How long each frame of a scroll shows: the runner writes one each
+  // time what scrolls has moved a little.
+  const SCROLL_FRAME = 0.04;
   // The pause between the last typed character and a key (Enter, Run).
   const AFTER_TYPING = 0.3;
   // The spotlight lights an event a moment before it happens.
@@ -233,6 +236,10 @@
             own.push({ ...event, at: now });
             break;
           }
+          case "scroll":
+            now += SCROLL_FRAME;
+            own.push({ ...event, at: now });
+            break;
           case "hold":
             now += event.seconds;
             break;

@@ -256,6 +256,16 @@ test("the camera shows the whole window for a slide, and a bell marks it", () =>
   assert.ok(timeline.sounds.some(s => s.kind === "bell" && Math.abs(s.at - card.from) < 1e-9));
 });
 
+test("each frame of a scroll is shown, a moment apart, and makes no sound", () => {
+  const area = [270, 98, 930, 660];
+  const scrolled = [1, 2, 3, 4].map(frame => ({ scene: 0, frame, kind: "scroll", rect: area }));
+  const timeline = schedule(record(scrolled));
+  assert.deepEqual(timeline.frames.map(f => f[1]), [0, 1, 2, 3, 4]);
+  const at = timeline.frames.slice(1).map(f => f[0]);
+  for (let i = 1; i < at.length; i++) assert.ok(Math.abs(at[i] - at[i - 1] - 0.04) < 1e-9, at.join());
+  assert.ok(timeline.sounds.every(s => s.kind === "bell"), timeline.sounds.map(s => s.kind).join());
+});
+
 test("an event the director does not know stops it", () => {
   assert.throws(() => place(record([{ scene: 0, frame: 1, kind: "teleport" }])), /teleport/);
 });
