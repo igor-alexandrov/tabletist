@@ -1099,6 +1099,7 @@ mod tests {
             secrets: crate::Secrets {
                 password: Some("hunter2".into()),
                 ssh_password: Some("hunter3".into()),
+                wallet_password: Some("hunter5".into()),
                 ssh_passphrase: Some("hunter4".into()),
             },
         };

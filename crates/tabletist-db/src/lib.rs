@@ -66,7 +66,7 @@ pub use query::{Filter, FilterOp, Positions, RowPage, RowQuery, Sort, SortDir};
 pub use script::{
     ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StatementResult, StopFlag,
 };
-pub use spec::{ConnectSpec, Driver, ParsedUrl, Secrets, SshAuth, SshSpec, TlsMode};
+pub use spec::{ConnectSpec, Driver, OracleTarget, ParsedUrl, Secrets, SshAuth, SshSpec, TlsMode};
 pub use ssh::HostKeys;
 pub use stream::Streamed;
 pub use value::{ColumnMeta, Value, ValueKind, is_plain_number, value_from_pg_text};
