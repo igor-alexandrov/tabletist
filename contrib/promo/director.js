@@ -132,8 +132,13 @@
   // What the voice says of `owner` (a scene, the intro, the outro) and how
   // long it takes, or null where it says nothing. render.cjs measures each
   // line before the director runs.
-  function spoken(owner) {
+  // With `speak` off the line is only read: it has no file, and takes the
+  // time it takes to read.
+  function spoken(owner, record) {
     if (!owner || !owner.say) return null;
+    if (record && record.speak === false) {
+      return { text: owner.say, file: null, seconds: Math.max(READ_LEAST, READ_WORD * words(owner.say)) };
+    }
     if (!owner.speech) throw new Error(`a line to say was not measured: "${owner.say}"`);
     return { text: owner.say, file: owner.speech.file, seconds: owner.speech.seconds };
   }
@@ -164,7 +169,7 @@
     // The intro is a bar, or as long as its line and the beat its card
     // takes to leave; with beats, exactly that many, its line running on
     // into the first scene if it is longer.
-    const opening = spoken(record.intro);
+    const opening = spoken(record.intro, record);
     let t;
     if (fixed(record.intro)) {
       if (opening) voices.push({ at: HOOK_VOICE, ...opening });
@@ -182,7 +187,7 @@
     }
     record.scenes.forEach((scene, index) => {
       const from = t;
-      const voice = spoken(scene);
+      const voice = spoken(scene, record);
       // A flash card: exactly its beats, whatever it says.
       if (scene.slide && fixed(scene)) {
         if (voice) voices.push({ at: from + VOICE_IN, ...voice });
@@ -275,7 +280,7 @@
       scenes.push({ from, to, caption, label, slide: null, beats: null });
       t = to;
     });
-    const closing = spoken(record.outro);
+    const closing = spoken(record.outro, record);
     if (closing) voices.push({ at: t + CARD_VOICE, ...closing });
     // The outro is a bar and a half, or as long as its line and a breath;
     // with beats, exactly that many.
@@ -597,13 +602,16 @@
       sounds: sounds(timed, outro, slides.filter(card => !card.beats), seeded(`${record.title} keys`), reel),
       reel,
       cuts,
-      voices: voices.map(({ at, file, seconds, text }) => ({ at, file, seconds, text })),
-      // A reel's lines are heard, not read: its cards say the same.
-      subtitles: reel ? [] : subtitles(voices),
+      voices: voices.filter(v => v.file).map(({ at, file, seconds, text }) => ({ at, file, seconds, text })),
+      // A reel's lines are heard, not read: its cards say the same. An
+      // unspoken line is read, so it gets subtitles even in a reel.
+      subtitles: reel && record.speak !== false ? [] : subtitles(voices),
+      speak: record.speak !== false,
+      music: record.music || "band",
     };
   }
 
-  const api = { schedule, place, film, seeded, FPS, PICTURE, pull, REACH, WIDTH, HEIGHT };
+  const api = { schedule, place, film, seeded, READ_WORD, FPS, PICTURE, pull, REACH, WIDTH, HEIGHT };
   if (typeof module !== "undefined") module.exports = api;
   else globalThis.Director = api;
 })();
