@@ -31,6 +31,7 @@ use crate::sql::TokenKind;
 use crate::{Dialect, sql};
 
 mod hidden;
+mod oracle;
 mod run;
 pub(crate) mod views;
 
@@ -541,6 +542,19 @@ fn read_parsed(dialect: Dialect, text: &str, params: &[Param]) -> Result<bool, R
         .tokenize()
         .map_err(|_| unread())?;
     hints_read(dialect, &tokens, text)?;
+    // What the parser cannot read is still named for what it is: Oracle's
+    // statements and clauses it fails on are refused by their words first.
+    match dialect {
+        Dialect::Oracle => {
+            oracle::links(&tokens, text)?;
+            words_read(dialect, &own_words(dialect, text))?;
+        }
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => {}
+    }
     let statements = Parser::new(parser)
         .with_tokens(tokens.clone())
         .parse_statements()
@@ -550,6 +564,17 @@ fn read_parsed(dialect: Dialect, text: &str, params: &[Param]) -> Result<bool, R
     let [statement] = statements.as_slice() else {
         return Err(Refusal::TooManyStatements);
     };
+    // Oracle's is `EXPLAIN PLAN FOR`, which writes to a plan table.
+    if let Statement::Explain { .. } = statement {
+        match dialect {
+            Dialect::Oracle => return Err(Refusal::NotAllowed("EXPLAIN PLAN".into())),
+            Dialect::Postgres
+            | Dialect::MySql
+            | Dialect::Sqlite
+            | Dialect::BigQuery
+            | Dialect::DuckDb => {}
+        }
+    }
     let explains = match statement {
         Statement::Query(query) => {
             query_reads(query)?;
@@ -726,6 +751,10 @@ enum Piece {
     Open,
     /// `:=`
     Assign,
+    /// `.`
+    Dot,
+    /// `+`
+    Plus,
     Other,
 }
 
@@ -753,6 +782,8 @@ fn tokens_read(dialect: Dialect, tokens: &[Token]) -> Result<Vec<String>, Refusa
             },
             Token::LParen => Piece::Open,
             Token::Assignment => Piece::Assign,
+            Token::Period => Piece::Dot,
+            Token::Plus => Piece::Plus,
             _ => Piece::Other,
         });
         match token {
@@ -791,6 +822,8 @@ fn own_words(dialect: Dialect, text: &str) -> Vec<Piece> {
                 quoted: true,
             },
             TokenKind::Punctuation if written(token) == "(" => Piece::Open,
+            TokenKind::Punctuation | TokenKind::Operator if written(token) == "." => Piece::Dot,
+            TokenKind::Operator if written(token) == "+" => Piece::Plus,
             // `:=` is two tokens here, with nothing between them.
             TokenKind::Operator
                 if written(token) == ":"
@@ -836,8 +869,16 @@ fn words_read(dialect: Dialect, pieces: &[Piece]) -> Result<(), Refusal> {
                     continue;
                 }
             },
-            Piece::Open | Piece::Other => continue,
+            Piece::Open | Piece::Dot | Piece::Plus | Piece::Other => continue,
         };
+        match dialect {
+            Dialect::Oracle => oracle::word_read(pieces, index)?,
+            Dialect::Postgres
+            | Dialect::MySql
+            | Dialect::Sqlite
+            | Dialect::BigQuery
+            | Dialect::DuckDb => {}
+        }
         // A pragma read as a table is one by its name alone, whatever its
         // quotes: SQLite asks for no parenthesis after it.
         if pragma_table(dialect, text) {
@@ -1046,6 +1087,10 @@ fn effects(dialect: Dialect) -> (&'static [&'static str], &'static [&'static str
 /// (its colon stands in `tags[1:n]`), and to MySQL `@name` is a variable of
 /// the session, in one token.
 fn named_placeholder(dialect: Dialect, sign: char, next: Option<&Token>) -> Option<String> {
+    // Oracle's `:1`: the tokenizer gives the number apart from the colon.
+    if let (Dialect::Oracle, ':', Some(Token::Number(number, _))) = (dialect, sign, next) {
+        return Some(format!(":{number}"));
+    }
     let Some(Token::Word(name)) = next else {
         return None;
     };
