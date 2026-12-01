@@ -18,7 +18,7 @@ Tabletist needs macOS 11 or later, on Apple Silicon or Intel. With
 [Homebrew](https://brew.sh):
 
 ```sh
-brew install --cask igor-alexandrov/tabletist/tabletist
+brew install --cask tabletist
 ```
 
 Or download `tabletist-v<version>-macos-universal.dmg`, open it and drag

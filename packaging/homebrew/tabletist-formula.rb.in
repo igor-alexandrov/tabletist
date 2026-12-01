@@ -31,7 +31,7 @@ class Tabletist < Formula
     <<~EOS
       This formula builds the tabletist program from source. On macOS, the
       cask installs Tabletist.app instead, signed and notarized:
-        brew install --cask igor-alexandrov/tabletist/tabletist
+        brew install --cask tabletist
     EOS
   end
 
