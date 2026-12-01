@@ -141,6 +141,13 @@ is also a column header: the menu's item is taken, see Labels).
 
   `scenarios/edit-safely.toml` uses both.
 - `voice`: `Ava (Premium)` unless the scenario names another.
+- `speak`: `true` unless the scenario says `speak = false`. Then every
+  `say` is shown as subtitles and never spoken: no voice, even on a Mac,
+  so any machine renders it. A line lasts as long as reading it takes,
+  0.3 s a word and at least 1.6 s. Its subtitles show in a reel too.
+- `music`: `"band"` unless the scenario says `music = "calm"`. Then the
+  pad plays alone, quieter, for a video that is read, not heard (see
+  What a video looks and sounds like).
 - A scene has a `caption` (optional: a scene without one is a move between
   two), a `say` (optional) and its `steps`. The intro and outro cards are
   not scenes: every video has them, and `[intro]` and `[outro]` may each
@@ -222,7 +229,8 @@ beats = 8
   hook's words rise through masks one after another, a number in its
   title counts up from 0 and lands just before the voice says it, its
   `text` fades up a beat later, and the card pushes in 8%.
-- A reel's lines are heard, not captioned: its cards say the same.
+- A reel's lines are heard, not captioned: its cards say the same. With
+  `speak = false` they are not heard, so they show as subtitles.
 - The sound builds: the drums come in at the first cut, the music grows
   louder to the outro, the pad's filter opens, the kick goes to every beat
   and the hats to sixteenths at the first flash card, a snare roll runs
@@ -277,6 +285,11 @@ Esc goes to normal mode (a second Esc where the completions are open).
   -1.5 dBTP at most: where the gain would lift a peak past that, a
   limiter takes the few peaks down first. The same scenario always gives
   the same sound, to the sample.
+- `music = "calm"` keeps the pad alone: no bass, drums, claps, hats or
+  plucks, no snare roll or riser, no bells and no outro hit, and a reel's
+  lift and limiter are skipped. It plays at 0.5 instead of 0.85, and the
+  mix is set to -20 LUFS instead of -14 (the true peak is still at most
+  -1.5 dBTP). The clicks and keys still sound.
 
 ## Where a video starts
 

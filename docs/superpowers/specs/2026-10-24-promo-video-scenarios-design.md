@@ -82,6 +82,14 @@ say = "Tabletist is free. Download it today."
 - `tempo`: 80 to 160.
 - `voice`: the macOS voice that says the lines, `Ava (Premium)` unless the
   scenario names another. An empty one is an error.
+- `speak`: `true` unless `speak = false`. Then each `say` is shown as
+  subtitles and never spoken (no speech, even on a Mac), and lasts as long
+  as reading it takes: 0.3 s a word, at least 1.6 s. Its subtitles show in
+  a reel too, where a spoken line is normally not captioned.
+- `music`: `"band"` unless `music = "calm"`: the pad alone, with no bass,
+  drums, claps, hats, plucks, snare roll, riser, bells or outro hit, no
+  reel lift or limiter, at level 0.5 instead of 0.85 and a mix of -20 LUFS
+  instead of -14. Clicks and keys still sound.
 - A scene has a `caption` (optional: a scene without one is a move between
   two), a `say` (optional) and its `steps`. The intro and outro cards are
   not scenes: every video has them. `[intro]` and `[outro]` take a
@@ -421,8 +429,10 @@ decides time; the picture and the sound both read its output.
   thinned keys, a cut framed on its late events and inside the window,
   the reel's zoom limit against the narrated one, a cut framed on its
   last change on screen, no subtitles in a reel, every change of scene
-  in a reel a cut, the hook's count, and that a scenario without beats
-  is no reel.
+  in a reel a cut, the hook's count, that a scenario without beats
+  is no reel, that an unspoken line is read (subtitles, no voice, as long
+  as reading it), needs no speech file and in a reel still gives
+  subtitles, and that a calm video rings no bell and lands no hit.
 
 ### 3. The composer: `contrib/promo/index.html`, `render.cjs`, `audio.js`
 
@@ -459,14 +469,14 @@ The picture:
   MIT-licensed and free to download.
 - In a reel: at a hard cut no curtain moves, and nothing (the camera, the
   pointer) is blended across it, even in `--final`'s subframes (below).
-  The hook is the intro card in bigger type (172 px), with the intro's
+  The hook is the intro card in bigger type (112 px), with the intro's
   `title` and `text`: the icon pops in, the title's words rise through
   masks one after another, its number counting up in figures of one
   width (eased out, never past its value), and the tagline fades up a
-  beat after the count lands; the card pushes in by 8%. A label is 76 px
+  beat after the count lands; the card pushes in by 8%. A label is 44 px
   bold white in a blue pill at the lower left, under the window,
   snapping in from 1.12 and a blur to sharp in 0.15 s, alone. A flash
-  card is one 176 px phrase on the curtain, landing with a punch from
+  card is one 120 px phrase on the curtain, landing with a punch from
   1.06. The outro lands on the hit: its icon and big line at once, the
   rest a quarter beat apart. The end card pushes in by 4% while it is up.
 - Slides: the curtain rises over the app as for the outro; the headline
