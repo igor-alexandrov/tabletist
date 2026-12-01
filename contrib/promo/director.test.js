@@ -4,7 +4,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { schedule, place, film, FPS, REACH, WIDTH, HEIGHT } = require("./director.js");
+const { schedule, place, film, READ_WORD, FPS, REACH, WIDTH, HEIGHT } = require("./director.js");
 
 // A record as the runner writes one.
 const record = (events, scenes = [{ caption: "Open a table." }], tempo = 120) => ({
@@ -345,6 +345,35 @@ test("a spoken shot shows its line as subtitles, not its caption", () => {
   assert.equal(sub.text, "Open a table, and it is just there.");
   assert.equal(sub.from, timeline.voices[0].at);
   assert.ok(sub.to >= sub.from + 2, `${sub.to - sub.from} s`);
+});
+
+test("an unspoken line is read: subtitles, no voice, as long as reading it", () => {
+  const line = "Pick the folder: each file becomes a table.";
+  const timeline = schedule({
+    ...record([{ scene: 0, frame: 1, kind: "command", keys: "⌘F", rect }], [{ caption: null, say: line }]),
+    speak: false,
+  });
+  assert.deepEqual(timeline.voices, []);
+  assert.equal(timeline.subtitles.map(s => s.text).join(" "), line);
+  const scene = timeline.scenes[0];
+  assert.ok(scene.to - scene.from >= READ_WORD * 8, "the scene lasts while the line is read");
+  assert.equal(timeline.speak, false);
+});
+
+test("an unspoken line needs no speech file", () => {
+  assert.doesNotThrow(() => schedule({
+    ...record([{ scene: 0, frame: 1, kind: "command", keys: "⌘F", rect }], [{ caption: null, say: "Test it." }]),
+    speak: false,
+  }));
+});
+
+test("an unspoken line in a reel still gives subtitles", () => {
+  const timeline = schedule({
+    ...record([{ scene: 0, frame: 1, kind: "command", keys: "⌘F", rect }], [{ ...cut("Open", 4), say: "Open a table." }]),
+    speak: false,
+  });
+  assert.deepEqual(timeline.voices, []);
+  assert.equal(timeline.subtitles.map(s => s.text).join(" "), "Open a table.");
 });
 
 test("a scenario that says nothing keeps its captions", () => {
