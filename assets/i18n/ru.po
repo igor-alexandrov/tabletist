@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-29 13:17-0500\n"
+"POT-Creation-Date: 2026-12-01 12:22+0100\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -2260,6 +2260,12 @@ msgstr "«{name}» принимает другие клавиши"
 msgid "{name} takes typed keys"
 msgstr "«{name}» принимает вводимые клавиши"
 
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"A TNS alias or a descriptor names its own host: an SSH tunnel cannot go to "
+"it."
+msgstr ""
+
 #: crates/tabletist-core/src/model.rs src/ui/agents.rs src/ui/history.rs
 msgid "Agent"
 msgstr "Агент"
@@ -2272,6 +2278,10 @@ msgstr "Оформление"
 #: src/ui/settings/terminal.rs
 msgid "Data"
 msgstr "Данные"
+
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/oracle.rs
+msgid "Descriptor"
+msgstr ""
 
 #: crates/tabletist-core/src/model.rs
 msgid "Environment color"
@@ -2323,14 +2333,33 @@ msgstr "Пароль"
 msgid "Running queries"
 msgstr "Выполнение запросов"
 
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/oracle.rs
+msgid "SID"
+msgstr ""
+
 #: crates/tabletist-core/src/model.rs src/ui/connect_dialog/terminal.rs
 #: src/ui/settings/terminal.rs
 msgid "Safety"
 msgstr "Безопасность"
 
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/oracle.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+msgid "Service name"
+msgstr ""
+
 #: crates/tabletist-core/src/model.rs src/ui/settings/terminal.rs
 msgid "Startup"
 msgstr "Запуск"
+
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"TCPS cannot go through an SSH tunnel: the certificate is checked against the "
+"tunnel's address."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/oracle.rs
+msgid "TNS alias"
+msgstr ""
 
 #: crates/tabletist-core/src/model.rs src/ui/export.rs
 #: src/ui/settings/terminal.rs
@@ -3934,6 +3963,12 @@ msgstr ""
 "Для строгой изоляции используйте пользователя базы данных без доступа."
 
 #: src/ui/connect_dialog/agents.rs
+msgid ""
+"Agents can query Oracle, never change it. Hiding tables and masking columns "
+"are not available for Oracle yet: a rule that does either refuses every read."
+msgstr ""
+
+#: src/ui/connect_dialog/agents.rs
 msgid "Agents can query the files, never change them."
 msgstr "Агенты могут запрашивать файлы, но не изменять их."
 
@@ -4107,7 +4142,8 @@ msgid "Choose a folder"
 msgstr "Выбрать папку"
 
 #: src/ui/connect_dialog/files.rs src/ui/connect_dialog/mod.rs
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/connect_dialog/oracle.rs src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/terminal.rs
 msgid "Choose…"
 msgstr "Выбрать…"
 
@@ -4313,12 +4349,20 @@ msgid "Keychain for the SSH secret"
 msgstr "Связка ключей для секрета SSH"
 
 #: src/ui/connect_dialog/mod.rs
+msgid "Keychain for the wallet password"
+msgstr ""
+
+#: src/ui/connect_dialog/mod.rs
 msgid "Keyring"
 msgstr "Связка ключей"
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Keyring for the SSH secret"
 msgstr "Связка ключей для секрета SSH"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Keyring for the wallet password"
+msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
 msgid "None (not checked)"
@@ -4335,6 +4379,14 @@ msgstr "Один файл базы данных на этом компьютер
 #: src/ui/connect_dialog/mod.rs
 msgid "Opens CSV, Parquet, JSON, Excel and .duckdb files as tables"
 msgstr "Открывает файлы CSV, Parquet, JSON, Excel и .duckdb как таблицы"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Oracle Database 19c and later. Reads only in this version."
+msgstr ""
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Oracle connections open read-only in this version."
+msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Passphrase"
@@ -4415,6 +4467,12 @@ msgstr[1] "проверяются {n} файла…"
 msgstr[2] "проверяются {n} файлов…"
 
 #: src/ui/connect_dialog/mod.rs
+msgid ""
+"disable connects over plain TCP; the other modes use TCPS, a TLS listener "
+"(often port 2484)."
+msgstr ""
+
+#: src/ui/connect_dialog/mod.rs
 msgid "from ~/.ssh/config"
 msgstr "из ~/.ssh/config"
 
@@ -4449,6 +4507,82 @@ msgid_plural "{n} failed"
 msgstr[0] "{n} не прочитан"
 msgstr[1] "{n} не прочитаны"
 msgstr[2] "{n} не прочитаны"
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "(DESCRIPTION=(ADDRESS=…)(CONNECT_DATA=…))"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Advanced"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Choose the folder with tnsnames.ora"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Choose the wallet folder"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Connect with"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Folder with tnsnames.ora"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "How the target is named, and the wallet"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs src/ui/export.rs
+msgid "None"
+msgstr "Ни одного"
+
+#: src/ui/connect_dialog/oracle.rs
+msgid ""
+"On a container database a SID reaches the root, where the users of a "
+"pluggable database are not. Use a service name there."
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+#, rust-format
+msgid "SID {sid}"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+#, rust-format
+msgid "TNS alias {alias}"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "TNS_ADMIN when empty"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Target and wallet"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Wallet"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Wallet folder"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Wallet password"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "tnsnames.ora"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "wallet"
+msgstr ""
 
 #: src/ui/connect_dialog/reading.rs
 msgid "All rows"
@@ -4796,6 +4930,10 @@ msgstr "Хост : Порт"
 #: src/ui/connect_dialog/terminal.rs
 msgid "No URL for files"
 msgstr "У файлов нет URL"
+
+#: src/ui/connect_dialog/terminal.rs
+msgid "Oracle reads only in this version"
+msgstr ""
 
 #: src/ui/connect_dialog/terminal.rs
 msgid "Paste URL"
@@ -5925,10 +6063,6 @@ msgstr "NULL как"
 #: src/ui/export.rs
 msgid "Nested as JSON"
 msgstr "Вложенные как JSON"
-
-#: src/ui/export.rs
-msgid "None"
-msgstr "Ни одного"
 
 #: src/ui/export.rs
 msgid "Not for a result: no table to read"
@@ -7363,6 +7497,11 @@ msgstr "Пароль SSH для {connection}"
 msgid "Save in keyring"
 msgstr "Сохранить в связке ключей"
 
+#: src/ui/password_prompt.rs
+#, rust-format
+msgid "Wallet password for {connection}"
+msgstr ""
+
 #: src/ui/pending_bar.rs
 msgid "Cancel save"
 msgstr "Отменить сохранение"
@@ -7898,6 +8037,15 @@ msgstr "секреты: связка ключей"
 #: src/ui/picker.rs
 msgid "secrets: keyring"
 msgstr "секреты: связка ключей"
+
+#: src/ui/picker.rs
+msgid "wallet password"
+msgstr ""
+
+#: src/ui/picker.rs
+#, rust-format
+msgid "{secrets} and wallet password"
+msgstr ""
 
 #: src/ui/quick_open.rs
 msgid "All open connections"
