@@ -7,14 +7,14 @@ use tabletist_db::Driver;
 use crate::connections::PasswordMode;
 use crate::i18n::{Msgid, gettext, msgid};
 use crate::keymap::Command;
-use crate::model::{Action, ConnectionForm, SshAuthKind};
+use crate::model::{Action, ConnectionForm, OracleKind, SshAuthKind};
 use crate::typography::{Text, TextRole};
 use crate::ui::terminal_dialog::{self, Key};
 use crate::ui::widgets::{self, ButtonSpec};
 
 use super::choice::{Choice, Group, choose, driver_choice, driver_height, environment_choice};
 use super::{
-    Skin, StatusAt, TLS_MODES, ca_field, connection_line, field_with_button, file_field,
+    Skin, StatusAt, ca_field, connection_line, field_with_button, file_field,
     forget_saved_password, hint, input, intercept_warning, keeps, named, note, paint_status,
     set_keeps, show_url, ssh_host_field, ssh_host_note, ssh_key_hint, ssh_port_hint,
     ssh_secret_name, ssh_user_hint, subtitle, title, url_field,
@@ -270,7 +270,12 @@ pub(super) fn terminal_row_of(
 /// A cell `width` wide on a terminal row, for a field that would take the
 /// whole line otherwise. It is as tall as the field in it: the row centres
 /// what it holds, and a cell of no height would hang from the row's middle.
-fn cell(ui: &mut Ui, width: f32, skin: &Skin, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+pub(super) fn cell(
+    ui: &mut Ui,
+    width: f32,
+    skin: &Skin,
+    add: impl FnOnce(&mut Ui) -> Response,
+) -> Response {
     ui.allocate_ui_with_layout(
         vec2(width, skin.field_height()),
         egui::Layout::top_down(egui::Align::Min),
@@ -295,7 +300,7 @@ pub(super) fn terminal_section(ui: &mut Ui, text: &str, skin: &Skin) {
 
 /// The terminal look's check box: `[x]` and what it turns on. `mark` is
 /// the colour of a set mark.
-fn terminal_check(
+pub(super) fn terminal_check(
     ui: &mut Ui,
     checked: &mut bool,
     text: &str,
@@ -328,14 +333,14 @@ fn terminal_check(
 }
 
 /// The terminal look's "keyring" check after a secret; returns its width.
-fn terminal_keyring_width(ui: &Ui, skin: &Skin) -> f32 {
+pub(super) fn terminal_keyring_width(ui: &Ui, skin: &Skin) -> f32 {
     let text = format!("[x] {}", skin.say(skin.keyring()));
     TextRole::OBody.width(ui.ctx(), skin.look.faces, &text)
 }
 
 /// The terminal look's "keyring" check; screen readers hear `name`, which
 /// says whose secret it keeps.
-fn terminal_keyring(ui: &mut Ui, mode: &mut PasswordMode, name: Msgid, skin: &Skin) {
+pub(super) fn terminal_keyring(ui: &mut Ui, mode: &mut PasswordMode, name: Msgid, skin: &Skin) {
     let mut keep = keeps(*mode);
     let text = skin.say(skin.keyring());
     let name = name.say(skin.locale);
@@ -414,9 +419,16 @@ pub(super) fn terminal_body(
                     super::reading::section(ui, form, skin, actions);
                     super::join::section(ui, form, skin, actions);
                 }
-                Driver::Postgres | Driver::MySql | Driver::Oracle => {
+                Driver::Postgres | Driver::MySql => {
                     terminal_section(ui, &skin.say(msgid("Server")), skin);
                     terminal_server(ui, form, skin, actions);
+                    terminal_section(ui, &skin.say(msgid("Security")), skin);
+                    terminal_security(ui, form, skin, actions);
+                }
+                Driver::Oracle => {
+                    terminal_section(ui, &skin.say(msgid("Server")), skin);
+                    terminal_server(ui, form, skin, actions);
+                    super::oracle::section(ui, form, skin, actions);
                     terminal_section(ui, &skin.say(msgid("Security")), skin);
                     terminal_security(ui, form, skin, actions);
                 }
@@ -428,7 +440,14 @@ pub(super) fn terminal_body(
                 let name = gettext(skin.locale, "Open read-only");
                 // A Files connection's says what a save does to its files,
                 // and while it edits, in the warning's colour.
+                let oracle = super::is_oracle(form);
                 let (promise, note, tone) = match (super::is_files(form), form.read_only()) {
+                    // Fixed on for Oracle, which only reads in this version.
+                    _ if oracle => (
+                        skin.say(msgid("Block every write from this app")),
+                        format!("· {}", skin.say(msgid("Oracle reads only in this version"))),
+                        palette.dim,
+                    ),
                     // In the look's own case, as its board writes them.
                     (true, true) => (
                         look.label(&skin.say(msgid("Files open read-only"))),
@@ -474,9 +493,11 @@ pub(super) fn terminal_body(
                     // The environment's colour, as text can take it.
                     let mark = skin.env_ink(&skin.env);
                     let mut on = form.read_only();
-                    if terminal_check(ui, &mut on, &promise, &name, mark, skin).changed() {
-                        form.read_only = Some(on);
-                    }
+                    ui.add_enabled_ui(!oracle, |ui| {
+                        if terminal_check(ui, &mut on, &promise, &name, mark, skin).changed() {
+                            form.read_only = Some(on);
+                        }
+                    });
                     widgets::label(ui, role, &note, tone, look);
                 };
                 if one_line {
@@ -517,22 +538,35 @@ fn terminal_bigquery(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
 fn terminal_server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec<Action>) {
     let role = TextRole::OBody;
     let height = skin.field_height();
-    terminal_row(ui, &skin.say(msgid("Host : Port")), skin, |ui, _| {
-        let host = ui.available_width() - 88.0;
-        let field = cell(ui, host, skin, |ui| {
-            ui.add(input(ui, &mut form.host, role, height, skin))
+    // An Oracle alias or descriptor carries its own address; a SID is the
+    // name, and sits under Advanced.
+    let oracle = super::is_oracle(form);
+    if !(oracle && form.oracle_kind.has_own_address()) {
+        terminal_row(ui, &skin.say(msgid("Host : Port")), skin, |ui, _| {
+            let host = ui.available_width() - 88.0;
+            let field = cell(ui, host, skin, |ui| {
+                ui.add(input(ui, &mut form.host, role, height, skin))
+            });
+            named(&field, msgid("Host"), skin);
+            let field = cell(ui, 80.0, skin, |ui| {
+                ui.add(input(ui, &mut form.port, role, height, skin))
+            });
+            named(&field, msgid("Port"), skin);
         });
-        named(&field, msgid("Host"), skin);
-        let field = cell(ui, 80.0, skin, |ui| {
-            ui.add(input(ui, &mut form.port, role, height, skin))
+    }
+    if !oracle {
+        terminal_row(ui, &skin.say(msgid("Database")), skin, |ui, label| {
+            let hint = hint(ui, &skin.say(msgid("Same as the user")), role, skin);
+            ui.add(input(ui, &mut form.database, role, height, skin).hint_text(hint))
+                .labelled_by(label);
         });
-        named(&field, msgid("Port"), skin);
-    });
-    terminal_row(ui, &skin.say(msgid("Database")), skin, |ui, label| {
-        let hint = hint(ui, &skin.say(msgid("Same as the user")), role, skin);
-        ui.add(input(ui, &mut form.database, role, height, skin).hint_text(hint))
-            .labelled_by(label);
-    });
+    } else if form.oracle_kind == OracleKind::Service {
+        terminal_row(ui, &skin.say(msgid("Service name")), skin, |ui, label| {
+            let hint = hint(ui, super::ORACLE_SERVICE_HINT, role, skin);
+            ui.add(input(ui, &mut form.database, role, height, skin).hint_text(hint))
+                .labelled_by(label);
+        });
+    }
     terminal_row(ui, &skin.say(msgid("User")), skin, |ui, label| {
         ui.add(input(ui, &mut form.user, role, height, skin))
             .labelled_by(label);
@@ -571,13 +605,16 @@ fn terminal_security(
     let height = skin.field_height();
     let heading = skin.say(msgid("SSL mode"));
     terminal_row_of(ui, &heading, Group::Words.height(), skin, |ui, _| {
-        let options = TLS_MODES.map(|(mode, label)| (mode, Choice::plain(label.english())));
+        let options: Vec<_> = super::tls_modes(form)
+            .into_iter()
+            .map(|(mode, label)| (mode, Choice::plain(label.english())))
+            .collect();
         let clicked = choose(
             ui,
             "tls-mode",
             Some(&heading),
             &options,
-            form.tls,
+            super::shown_tls(form),
             Group::Words,
             skin,
         );
@@ -588,21 +625,51 @@ fn terminal_security(
     terminal_row(ui, &skin.say(msgid("CA cert")), skin, |ui, label| {
         ca_field(ui, form, label, skin, actions);
     });
+    if super::is_oracle(form) {
+        let line = widgets::secondary(skin.look).row_height(ui.ctx(), skin.look.faces);
+        terminal_row_of(ui, "", line, skin, |ui, _| {
+            note(
+                ui,
+                &skin.say(super::ORACLE_TLS_NOTE),
+                skin.palette.dim,
+                skin,
+            );
+        });
+    }
     if form.password_can_be_intercepted() {
         intercept_warning(ui, skin);
         ui.add_space(8.0);
     }
+    // An Oracle connection that cannot be tunnelled says why, beside a box
+    // that is off and fixed.
+    let refusal = form
+        .oracle_tunnel_refusal()
+        .filter(|_| super::is_oracle(form));
     terminal_row(ui, &skin.say(msgid("SSH tunnel")), skin, |ui, _| {
         let name = gettext(skin.locale, "Connect through SSH tunnel");
-        terminal_check(
-            ui,
-            &mut form.ssh,
-            &skin.say(msgid("Connect through SSH")),
-            &name,
-            skin.palette.success,
-            skin,
-        );
+        ui.add_enabled_ui(refusal.is_none(), |ui| {
+            let before = form.ssh_in_use();
+            let mut tunnel = before;
+            terminal_check(
+                ui,
+                &mut tunnel,
+                &skin.say(msgid("Connect through SSH")),
+                &name,
+                skin.palette.success,
+                skin,
+            );
+            if tunnel != before {
+                form.ssh = tunnel;
+            }
+        });
     });
+    if let Some(reason) = refusal {
+        let line = widgets::secondary(skin.look).row_height(ui.ctx(), skin.look.faces);
+        terminal_row_of(ui, "", line, skin, |ui, _| {
+            note(ui, &skin.say(reason), skin.palette.dim, skin);
+        });
+        return;
+    }
     if !form.ssh {
         return;
     }

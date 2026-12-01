@@ -15,12 +15,13 @@ use crate::ui::widgets;
 
 use super::Skin;
 
-const DRIVERS: [Driver; 5] = [
+const DRIVERS: [Driver; 6] = [
     Driver::Sqlite,
     Driver::Postgres,
     Driver::MySql,
     Driver::BigQuery,
     Driver::Files,
+    Driver::Oracle,
 ];
 
 /// One choice of a [`radio_group`] or a [`radio_grid`], as it is drawn.
@@ -571,7 +572,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_type_row_does_not_offer_oracle_yet() {
-        assert!(!DRIVERS.contains(&Driver::Oracle));
+    fn the_type_row_offers_every_driver() {
+        for driver in [
+            Driver::Sqlite,
+            Driver::Postgres,
+            Driver::MySql,
+            Driver::BigQuery,
+            Driver::Files,
+            Driver::Oracle,
+        ] {
+            assert!(DRIVERS.contains(&driver), "{driver:?}");
+        }
     }
 }

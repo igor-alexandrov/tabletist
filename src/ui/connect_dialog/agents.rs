@@ -82,15 +82,27 @@ const NOTE: Msgid = msgid(
 /// the files are never theirs to change.
 const FILES_NOTE: Msgid = msgid("Agents can query the files, never change them.");
 
+/// What an Oracle connection's part says under its rows: agents read, and
+/// the rules that would hide tables or mask columns are not offered.
+const ORACLE_NOTE: Msgid = msgid(
+    "Agents can query Oracle, never change it. Hiding tables and masking columns are not \
+     available for Oracle yet: a rule that does either refuses every read.",
+);
+
 /// Whether the connection keeps the Tables and Masked columns controls:
-/// a Files connection has no catalog that would hold them to a statement.
+/// a Files connection has no catalog that would hold them to a statement,
+/// and an Oracle one has no plan reading to enforce them by.
 fn guards_tables(form: &ConnectionForm) -> bool {
     match form.driver {
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Oracle => {
-            true
-        }
-        Driver::Files => false,
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => true,
+        Driver::Files | Driver::Oracle => false,
     }
+}
+
+/// Whether the part opens and closes, closed until it is opened: a Files
+/// connection's does, as it holds little.
+fn collapses(form: &ConnectionForm) -> bool {
+    super::is_files(form)
 }
 
 /// What a Files form's part says, under its note, of each saved
@@ -117,9 +129,10 @@ fn left_out(form: &ConnectionForm, skin: &Skin) -> Vec<String> {
 
 /// The note under the part's rows.
 fn note(form: &ConnectionForm) -> Msgid {
-    match guards_tables(form) {
-        true => NOTE,
-        false => FILES_NOTE,
+    match form.driver {
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => NOTE,
+        Driver::Files => FILES_NOTE,
+        Driver::Oracle => ORACLE_NOTE,
     }
 }
 
@@ -956,7 +969,7 @@ pub(super) fn sheet(
     let Skin { look, palette, .. } = *skin;
     let top = ui.cursor().top();
     let title = skin.say(msgid("Agents"));
-    if guards_tables(form) {
+    if !collapses(form) {
         super::sheet::fieldset(ui, &title, skin, |ui| {
             sheet_rows(ui, form, skin, actions);
         });
@@ -1080,7 +1093,7 @@ pub(super) fn terminal(
     let Skin { look, palette, .. } = *skin;
     let top = ui.cursor().top();
     let title = skin.say(msgid("Agents"));
-    if guards_tables(form) {
+    if !collapses(form) {
         super::terminal::terminal_section(ui, &title, skin);
         terminal_rows(ui, form, skin, actions);
     } else {
