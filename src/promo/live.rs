@@ -1,8 +1,10 @@
-//! The app's backend, answered by a real SQLite session reading the
-//! scenario's file, or a real Files session reading the Bookshop's exports
-//! with what it attaches. Every SQLite session is `query_only`, a Files
-//! session is read-only and attaches read-only: nothing is written, saved
-//! or stored. The query history is kept in memory.
+//! The app's backend, answered by real sessions: each Connect opens one of
+//! its own, from the spec and the attachments the app sends, a SQLite file
+//! or the Bookshop's exports with what they attach. Every SQLite session
+//! is `query_only`, a Files session is read-only and attaches read-only:
+//! nothing is written, saved or stored. A Files connection's Test is
+//! answered as the backend answers it. The query history is kept in
+//! memory.
 //!
 //! A save is answered only where the scenario says what someone else
 //! changed meanwhile, by [`Server`]: with the rows the change touched,
@@ -18,22 +20,25 @@ use tabletist_db::{Access, ConnectSpec, Connection, Driver, HostKeys, Secrets, S
 
 use super::server::Server;
 
-use crate::backend::{Command, Event, HistoryCommand, HistoryEvent};
+use crate::backend::attach::AttachTo;
+use crate::backend::{Command, Event, HistoryCommand, HistoryEvent, RequestId};
 use crate::connections::ConnectionId;
 use crate::history::Entry;
 use crate::model::Action;
 use crate::testing::Harness;
 
-/// The file's connection, how many of the app's commands it answered, the
-/// statements the history was given, oldest first, and the server a save
-/// is answered from.
+/// The session the last Connect opened, how many of the app's commands it
+/// answered, the statements the history was given, oldest first, and the
+/// server a save is answered from.
 pub struct Live {
     runtime: tokio::runtime::Runtime,
-    /// None while the video is at the Connections list, nothing connected.
+    /// None until a Connect opens one: the video may start at the
+    /// Connections list, nothing connected.
     connection: Option<Connection>,
-    /// The login of each saved connection the dialog may attach, which
+    /// Why the last Connect did not open, for the runner's errors.
+    refused: Option<String>,
+    /// The login of each saved connection a session may attach, which
     /// only the session is given: the app's saved connection keeps none.
-    #[expect(dead_code, reason = "read once a Connect is answered here")]
     logins: HashMap<ConnectionId, Secrets>,
     answered: usize,
     history: Vec<Entry>,
@@ -43,39 +48,13 @@ pub struct Live {
 }
 
 impl Live {
-    /// The SQLite file or the files `spec` names, opened read-only, with
-    /// `attaching` attached to files, or why it would not open.
-    pub fn open(spec: &ConnectSpec, attaching: &[Attaching]) -> tabletist_db::Result<Self> {
-        let runtime = runtime();
-        let connection = match spec.driver {
-            Driver::Files => runtime.block_on(Connection::connect_files(
-                spec,
-                attaching,
-                &HostKeys::default(),
-                Access::ReadOnly,
-                None,
-            ))?,
-            Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery => {
-                runtime.block_on(Connection::connect(spec, &Secrets::default()))?
-            }
-        };
-        Ok(Self {
-            runtime,
-            connection: Some(connection),
-            logins: HashMap::new(),
-            answered: 0,
-            history: Vec::new(),
-            server: None,
-        })
-    }
-
-    /// Nothing connected: the video starts at the Connections list, with
-    /// `logins` for the saved connections the dialog may attach. It
-    /// answers nothing yet.
-    pub fn idle(logins: HashMap<ConnectionId, Secrets>) -> Self {
+    /// Nothing connected yet: each Connect opens its own session, with
+    /// `logins` for the saved connections it attaches.
+    pub fn new(logins: HashMap<ConnectionId, Secrets>) -> Self {
         Self {
             runtime: runtime(),
             connection: None,
+            refused: None,
             logins,
             answered: 0,
             history: Vec::new(),
@@ -95,243 +74,436 @@ impl Live {
         self.connection.as_ref().map(Connection::access)
     }
 
+    /// Why the last Connect did not open, None where it did.
+    pub fn refused(&self) -> Option<&str> {
+        self.refused.as_deref()
+    }
+
     /// Answers every command the app sent since the last call, and those
-    /// the answers make it send. A save that the server would not answer
-    /// with a conflict stops it: what it would answer, the runner cannot.
+    /// the answers make it send, each with its events in order. A save
+    /// that the server would not answer with a conflict stops it, as does
+    /// a command a session answers sent before one is open, or a saved
+    /// connection to attach that is gone: what it would answer, the
+    /// runner cannot.
     pub fn pump(&mut self, harness: &mut Harness) -> Result<(), String> {
-        let Some(connection) = &self.connection else {
-            return Ok(());
-        };
         while let Some(command) = harness.app.backend.sent.get(self.answered) {
             self.answered += 1;
-            let run = &self.runtime;
-            let history = &mut self.history;
-            let server = &self.server;
-            // An `Open`'s rows, which answer before its structure, or a
-            // `ListTree`'s schemas, which answer before its objects.
-            let mut first = None;
-            let event = match command {
-                Command::Connect {
-                    session,
-                    request,
-                    access,
-                    ..
-                } => Some(Event::Connected {
-                    session: *session,
-                    request: *request,
-                    driver: connection.driver(),
-                    encrypted: false,
-                    access: *access,
-                }),
-                Command::ListSchemas { session, request } => Some(Event::Schemas {
-                    session: *session,
-                    request: *request,
-                    result: run.block_on(connection.list_schemas()),
-                }),
-                Command::ListObjects {
-                    session,
-                    request,
-                    schema,
-                } => Some(Event::Objects {
-                    session: *session,
-                    request: *request,
-                    schema: schema.clone(),
-                    result: run.block_on(connection.list_objects(schema)),
-                }),
-                // Answered as the backend answers it: the schemas, then
-                // the objects.
-                Command::ListTree {
-                    session,
-                    schemas,
-                    objects,
-                    schema,
-                } => {
-                    let (listed, tables) = run.block_on(connection.list_tree(schema));
-                    first = Some(Event::Schemas {
-                        session: *session,
-                        request: *schemas,
-                        result: listed,
-                    });
-                    Some(Event::Objects {
-                        session: *session,
-                        request: *objects,
-                        schema: schema.clone(),
-                        result: tables,
-                    })
-                }
-                Command::Describe {
-                    session,
-                    request,
-                    object,
-                } => Some(Event::Structure {
-                    session: *session,
-                    request: *request,
-                    result: run.block_on(connection.describe(object)),
-                }),
-                Command::FetchRows {
-                    session,
-                    request,
-                    query,
-                } => Some(Event::Rows {
-                    session: *session,
-                    request: *request,
-                    result: run.block_on(connection.fetch_rows(query)),
-                }),
-                // Answered as the backend answers it: rows, then the
-                // structure.
-                Command::Open {
-                    session,
-                    structure,
-                    rows,
-                    object,
-                    query,
-                } => {
-                    let (described, page) =
-                        run.block_on(connection.open(object, query, &StopFlag::new()));
-                    first = Some(Event::Rows {
-                        session: *session,
-                        request: *rows,
-                        result: page,
-                    });
-                    Some(Event::Structure {
-                        session: *session,
-                        request: *structure,
-                        result: described,
-                    })
-                }
-                Command::CountRows {
-                    session,
-                    request,
-                    query,
-                } => Some(Event::Count {
-                    session: *session,
-                    request: *request,
-                    result: run.block_on(connection.count_rows(query)),
-                }),
-                Command::Lookup {
-                    session,
-                    request,
-                    lookup,
-                } => Some(Event::Lookup {
-                    session: *session,
-                    request: *request,
-                    result: run.block_on(connection.lookup(lookup)),
-                }),
-                Command::ReadDdl {
-                    session,
-                    request,
-                    object,
-                } => Some(Event::Ddl {
-                    session: *session,
-                    request: *request,
-                    result: run.block_on(connection.ddl(object)),
-                }),
-                // The zone database is read here, as the backend does.
-                Command::SessionZone { session, request } => Some(Event::SessionZone {
-                    session: *session,
-                    request: *request,
-                    result: run
-                        .block_on(connection.session_zone())
-                        .map(|named| named.as_deref().and_then(crate::zones::session)),
-                }),
-                Command::ListDatabases { session, request } => Some(Event::Databases {
-                    session: *session,
-                    request: *request,
-                    result: run.block_on(connection.list_databases()),
-                }),
-                Command::ServerVersion { session, request } => Some(Event::ServerVersion {
-                    session: *session,
-                    request: *request,
-                    result: run.block_on(connection.server_version()),
-                }),
-                Command::RunSql {
-                    session,
-                    request,
-                    statements,
-                    limit,
-                    mode,
-                    ..
-                } => Some(Event::SqlRan {
-                    session: *session,
-                    request: *request,
-                    result: run.block_on(connection.run_script(
-                        statements,
-                        *limit,
-                        *mode,
-                        &StopFlag::new(),
-                    )),
-                    cancel: None,
-                }),
-                Command::Write {
-                    session,
-                    request,
-                    changes,
-                } => match server {
-                    None => None,
-                    Some(server) => Some(Event::Written {
-                        session: *session,
-                        request: *request,
-                        result: Ok(server.answer(run, changes)?),
-                    }),
-                },
-                // No names, as for a folder that cannot be read: a folder
-                // on this machine is never read into a video. The answer
-                // lets the float ask again for the line as it is then.
-                Command::ListFolder { asked, typed, .. } => Some(Event::FolderListed {
-                    asked: *asked,
-                    typed: typed.clone(),
-                    names: Vec::new(),
-                }),
-                Command::History(HistoryCommand::Append { entry, .. }) => {
-                    history.push(entry.as_ref().clone());
-                    None
-                }
-                Command::History(HistoryCommand::Load {
-                    connection,
-                    keep,
-                    asked,
-                    ..
-                }) => Some(Event::History(HistoryEvent::Loaded {
-                    asked: *asked,
-                    result: Ok(super::history::newest(history, connection, *keep)),
-                })),
-                // Nothing is written, saved, stored, watched, exported,
-                // revealed, notified or closed here.
-                Command::Test { .. }
-                | Command::StopCheck { .. }
-                | Command::Close { .. }
-                | Command::Cancel { .. }
-                | Command::Export(_)
-                | Command::CancelExport(_)
-                | Command::Reveal { .. }
-                | Command::OpenPrivacySettings
-                | Command::Notify { .. }
-                | Command::LoadSecret { .. }
-                | Command::StoreSecret { .. }
-                | Command::Save { .. }
-                | Command::WatchSettings { .. }
-                | Command::LoadZones
-                | Command::EditSettingsFile { .. }
-                | Command::RevealSettingsFile { .. }
-                | Command::OpenKeysList { .. }
-                | Command::ReadTheme { .. }
-                | Command::ReadFont { .. }
-                | Command::ListFonts
-                | Command::Flush { .. }
-                | Command::Agents(_)
-                | Command::Updates(_)
-                | Command::History(
-                    HistoryCommand::Clear { .. }
-                    | HistoryCommand::Trim { .. }
-                    | HistoryCommand::Held { .. },
-                ) => None,
-            };
-            for event in first.into_iter().chain(event) {
+            for event in self.answer(command)? {
                 harness.app.apply(Action::Backend(event));
             }
         }
         Ok(())
     }
+
+    /// The events that answer `command`, in the order the backend sends
+    /// them.
+    fn answer(&mut self, command: &Command) -> Result<Vec<Event>, String> {
+        Ok(match command {
+            Command::Connect {
+                session,
+                request,
+                spec,
+                secrets,
+                access,
+                attach,
+                ..
+            } => {
+                let attaching = attaching_of(attach, &self.logins)?;
+                // One session at a time: the one before is closed first,
+                // so that its files are let go.
+                if let Some(earlier) = self.connection.take() {
+                    let _ = self.runtime.block_on(earlier.close());
+                }
+                match self.runtime.block_on(open(spec, secrets, &attaching)) {
+                    Ok(connection) => {
+                        let driver = connection.driver();
+                        self.connection = Some(connection);
+                        self.refused = None;
+                        vec![Event::Connected {
+                            session: *session,
+                            request: *request,
+                            driver,
+                            encrypted: false,
+                            access: *access,
+                        }]
+                    }
+                    Err(error) => {
+                        self.refused = Some(error.to_string());
+                        vec![Event::ConnectFailed {
+                            session: *session,
+                            request: *request,
+                            error,
+                        }]
+                    }
+                }
+            }
+            // A Files connection's Test as the backend answers it; any
+            // other is said to connect.
+            Command::Test {
+                request,
+                spec,
+                attach,
+                ..
+            } => match spec.driver {
+                Driver::Files => test_files(
+                    &self.runtime,
+                    *request,
+                    spec,
+                    &attaching_of(attach, &self.logins)?,
+                ),
+                Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery => {
+                    vec![Event::Tested {
+                        request: *request,
+                        result: Ok(()),
+                    }]
+                }
+            },
+            Command::ListSchemas { session, request } => vec![Event::Schemas {
+                session: *session,
+                request: *request,
+                result: self
+                    .runtime
+                    .block_on(opened(&self.connection, command)?.list_schemas()),
+            }],
+            Command::ListObjects {
+                session,
+                request,
+                schema,
+            } => vec![Event::Objects {
+                session: *session,
+                request: *request,
+                schema: schema.clone(),
+                result: self
+                    .runtime
+                    .block_on(opened(&self.connection, command)?.list_objects(schema)),
+            }],
+            // Answered as the backend answers it: the schemas, then the
+            // objects.
+            Command::ListTree {
+                session,
+                schemas,
+                objects,
+                schema,
+            } => {
+                let (listed, tables) = self
+                    .runtime
+                    .block_on(opened(&self.connection, command)?.list_tree(schema));
+                vec![
+                    Event::Schemas {
+                        session: *session,
+                        request: *schemas,
+                        result: listed,
+                    },
+                    Event::Objects {
+                        session: *session,
+                        request: *objects,
+                        schema: schema.clone(),
+                        result: tables,
+                    },
+                ]
+            }
+            Command::Describe {
+                session,
+                request,
+                object,
+            } => vec![Event::Structure {
+                session: *session,
+                request: *request,
+                result: self
+                    .runtime
+                    .block_on(opened(&self.connection, command)?.describe(object)),
+            }],
+            Command::FetchRows {
+                session,
+                request,
+                query,
+            } => vec![Event::Rows {
+                session: *session,
+                request: *request,
+                result: self
+                    .runtime
+                    .block_on(opened(&self.connection, command)?.fetch_rows(query)),
+            }],
+            // Answered as the backend answers it: rows, then the
+            // structure.
+            Command::Open {
+                session,
+                structure,
+                rows,
+                object,
+                query,
+            } => {
+                let (described, page) =
+                    self.runtime
+                        .block_on(opened(&self.connection, command)?.open(
+                            object,
+                            query,
+                            &StopFlag::new(),
+                        ));
+                vec![
+                    Event::Rows {
+                        session: *session,
+                        request: *rows,
+                        result: page,
+                    },
+                    Event::Structure {
+                        session: *session,
+                        request: *structure,
+                        result: described,
+                    },
+                ]
+            }
+            Command::CountRows {
+                session,
+                request,
+                query,
+            } => vec![Event::Count {
+                session: *session,
+                request: *request,
+                result: self
+                    .runtime
+                    .block_on(opened(&self.connection, command)?.count_rows(query)),
+            }],
+            Command::Lookup {
+                session,
+                request,
+                lookup,
+            } => vec![Event::Lookup {
+                session: *session,
+                request: *request,
+                result: self
+                    .runtime
+                    .block_on(opened(&self.connection, command)?.lookup(lookup)),
+            }],
+            Command::ReadDdl {
+                session,
+                request,
+                object,
+            } => vec![Event::Ddl {
+                session: *session,
+                request: *request,
+                result: self
+                    .runtime
+                    .block_on(opened(&self.connection, command)?.ddl(object)),
+            }],
+            // The zone database is read here, as the backend does.
+            Command::SessionZone { session, request } => vec![Event::SessionZone {
+                session: *session,
+                request: *request,
+                result: self
+                    .runtime
+                    .block_on(opened(&self.connection, command)?.session_zone())
+                    .map(|named| named.as_deref().and_then(crate::zones::session)),
+            }],
+            Command::ListDatabases { session, request } => vec![Event::Databases {
+                session: *session,
+                request: *request,
+                result: self
+                    .runtime
+                    .block_on(opened(&self.connection, command)?.list_databases()),
+            }],
+            Command::ServerVersion { session, request } => vec![Event::ServerVersion {
+                session: *session,
+                request: *request,
+                result: self
+                    .runtime
+                    .block_on(opened(&self.connection, command)?.server_version()),
+            }],
+            Command::RunSql {
+                session,
+                request,
+                statements,
+                limit,
+                mode,
+                ..
+            } => vec![Event::SqlRan {
+                session: *session,
+                request: *request,
+                result: self
+                    .runtime
+                    .block_on(opened(&self.connection, command)?.run_script(
+                        statements,
+                        *limit,
+                        *mode,
+                        &StopFlag::new(),
+                    )),
+                cancel: None,
+            }],
+            Command::Write {
+                session,
+                request,
+                changes,
+            } => match &self.server {
+                None => Vec::new(),
+                Some(server) => vec![Event::Written {
+                    session: *session,
+                    request: *request,
+                    result: Ok(server.answer(&self.runtime, changes)?),
+                }],
+            },
+            // No names, as for a folder that cannot be read: a folder on
+            // this machine is never read into a video. The answer lets the
+            // float ask again for the line as it is then.
+            Command::ListFolder { asked, typed, .. } => vec![Event::FolderListed {
+                asked: *asked,
+                typed: typed.clone(),
+                names: Vec::new(),
+            }],
+            Command::History(HistoryCommand::Append { entry, .. }) => {
+                self.history.push(entry.as_ref().clone());
+                Vec::new()
+            }
+            Command::History(HistoryCommand::Load {
+                connection,
+                keep,
+                asked,
+                ..
+            }) => vec![Event::History(HistoryEvent::Loaded {
+                asked: *asked,
+                result: Ok(super::history::newest(&self.history, connection, *keep)),
+            })],
+            // A Test's checks ran to their end as it was answered: none is
+            // left to stop. Nothing is written, saved, stored, watched,
+            // exported, revealed, notified or closed here.
+            Command::StopCheck { .. }
+            | Command::Close { .. }
+            | Command::Cancel { .. }
+            | Command::Export(_)
+            | Command::CancelExport(_)
+            | Command::Reveal { .. }
+            | Command::OpenPrivacySettings
+            | Command::Notify { .. }
+            | Command::LoadSecret { .. }
+            | Command::StoreSecret { .. }
+            | Command::Save { .. }
+            | Command::WatchSettings { .. }
+            | Command::LoadZones
+            | Command::EditSettingsFile { .. }
+            | Command::RevealSettingsFile { .. }
+            | Command::OpenKeysList { .. }
+            | Command::ReadTheme { .. }
+            | Command::ReadFont { .. }
+            | Command::ListFonts
+            | Command::Flush { .. }
+            | Command::Agents(_)
+            | Command::Updates(_)
+            | Command::History(
+                HistoryCommand::Clear { .. }
+                | HistoryCommand::Trim { .. }
+                | HistoryCommand::Held { .. },
+            ) => Vec::new(),
+        })
+    }
+}
+
+/// The session open now, or the error that `command`, which a session
+/// answers, came before any was.
+fn opened<'a>(
+    connection: &'a Option<Connection>,
+    command: &Command,
+) -> Result<&'a Connection, String> {
+    connection
+        .as_ref()
+        .ok_or_else(|| format!("the app asked {command:?} before it connected"))
+}
+
+/// What `spec` names, opened read-only with `attaching` attached, as a
+/// Connect opens it: a Files connection never writes, nor what it
+/// attaches.
+async fn open(
+    spec: &ConnectSpec,
+    secrets: &Secrets,
+    attaching: &[Attaching],
+) -> tabletist_db::Result<Connection> {
+    match spec.driver {
+        Driver::Files => {
+            Connection::connect_files(
+                spec,
+                attaching,
+                &HostKeys::default(),
+                Access::ReadOnly,
+                None,
+            )
+            .await
+        }
+        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery => {
+            Connection::connect(spec, secrets).await
+        }
+    }
+}
+
+/// Each of `attach` with its login from `logins`, as the backend reads it
+/// from the keyring. One whose saved connection is gone stops the run:
+/// the scenario saved every connection the dialog may attach.
+fn attaching_of(
+    attach: &[AttachTo],
+    logins: &HashMap<ConnectionId, Secrets>,
+) -> Result<Vec<Attaching>, String> {
+    attach
+        .iter()
+        .map(|to| match &to.saved {
+            Some(saved) => Ok(Attaching {
+                name: to.name.clone(),
+                spec: saved.spec.clone(),
+                secrets: logins.get(&saved.id).cloned().unwrap_or_default(),
+            }),
+            None => Err(format!(
+                "the app attaches {}, whose saved connection is gone",
+                to.name
+            )),
+        })
+        .collect()
+}
+
+/// A Files connection's Test, as the backend answers it: what it read of
+/// every file, then each file checked to its end, one at a time.
+fn test_files(
+    runtime: &tokio::runtime::Runtime,
+    request: RequestId,
+    spec: &ConnectSpec,
+    attaching: &[Attaching],
+) -> Vec<Event> {
+    runtime.block_on(async {
+        let opened =
+            Connection::open_files_to_test_with(spec, attaching, &HostKeys::default(), None).await;
+        let connection = match opened {
+            Ok(connection) => connection,
+            Err(error) => {
+                return vec![Event::FilesTested {
+                    request,
+                    result: Err(error),
+                }];
+            }
+        };
+        let read = connection
+            .read_files()
+            .await
+            .unwrap_or(Err(tabletist_db::Error::Unsupported(
+                "only a Files connection reads files",
+            )));
+        let checks = match &read {
+            Ok(read) => read.checks.clone(),
+            Err(_) => Vec::new(),
+        };
+        let mut events = vec![Event::FilesTested {
+            request,
+            result: read,
+        }];
+        let mut left = checks.len();
+        for name in checks {
+            left -= 1;
+            // A check that cannot finish says nothing of the file: it is
+            // not a row the file has.
+            let failure = connection.check_file(&name).await.ok().flatten();
+            events.push(Event::FileChecked {
+                request,
+                failure,
+                left,
+            });
+        }
+        let _ = connection.close().await;
+        events
+    })
 }
 
 /// A runtime of its own for the session, on the runner's thread.
@@ -340,4 +512,45 @@ fn runtime() -> tokio::runtime::Runtime {
         .enable_all()
         .build()
         .unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use tabletist_db::ConnectSpec;
+    use tabletist_db::files::Source;
+
+    use super::test_files;
+    use crate::backend::{Event, RequestId};
+
+    #[test]
+    fn a_files_test_says_what_it_read_and_then_each_check() {
+        let dir = tempfile::tempdir().unwrap();
+        tabletist_db::fixtures::write_bookshop_files(dir.path()).unwrap();
+        super::super::runner::write_shipments(dir.path()).unwrap();
+        let spec = ConnectSpec::files(Source::Folder(dir.path().into()));
+        let runtime = super::runtime();
+        let events = test_files(&runtime, RequestId(7), &spec, &[]);
+        let Event::FilesTested {
+            request: RequestId(7),
+            result: Ok(read),
+        } = &events[0]
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!(read.failed, Vec::new());
+        let failures: Vec<_> = events[1..]
+            .iter()
+            .filter_map(|event| match event {
+                Event::FileChecked {
+                    failure: Some(failure),
+                    ..
+                } => Some(failure.file.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(failures, ["shipments.csv"]);
+        let Some(Event::FileChecked { left: 0, .. }) = events.last() else {
+            panic!("{events:?}")
+        };
+    }
 }
