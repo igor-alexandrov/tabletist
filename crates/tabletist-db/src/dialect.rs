@@ -244,6 +244,62 @@ fn bytes_from_text(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// `text` as an Oracle date or timestamp literal, when it is a moment in
+/// ISO form: `2024-05-01` is `DATE '2024-05-01'`, and a time of day, with
+/// fractions of a second and a zone offset or `Z` if it has them, is a
+/// `TIMESTAMP '..'`. `None` for any other text.
+fn oracle_moment(text: &str) -> Option<String> {
+    let text = text.trim();
+    let digits = |part: &str, count: usize| {
+        part.len() == count && part.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    let (date, rest) = match text.split_once([' ', 'T']) {
+        Some((date, rest)) => (date, Some(rest)),
+        None => (text, None),
+    };
+    let mut parts = date.split('-');
+    let day = [4, 2, 2]
+        .into_iter()
+        .all(|count| parts.next().is_some_and(|part| digits(part, count)))
+        && parts.next().is_none();
+    if !day {
+        return None;
+    }
+    let Some(rest) = rest else {
+        return Some(format!("DATE '{date}'"));
+    };
+    let (clock, zone) = match rest.find(['Z', '+', '-', ' ']) {
+        Some(at) => (&rest[..at], Some(rest[at..].trim_start())),
+        None => (rest, None),
+    };
+    let (whole, fraction) = match clock.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (clock, None),
+    };
+    let mut parts = whole.split(':');
+    let time =
+        (0..3).all(|_| parts.next().is_some_and(|part| digits(part, 2))) && parts.next().is_none();
+    let fraction_ok = fraction.is_none_or(|fraction| {
+        (1..=9).contains(&fraction.len()) && fraction.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    if !time || !fraction_ok {
+        return None;
+    }
+    let zone = match zone {
+        None => String::new(),
+        Some("Z") => " +00:00".to_owned(),
+        Some(offset) => {
+            let (sign, hours_minutes) = offset.split_at_checked(1)?;
+            let (hours, minutes) = hours_minutes.split_once(':')?;
+            if !matches!(sign, "+" | "-") || !digits(hours, 2) || !digits(minutes, 2) {
+                return None;
+            }
+            format!(" {offset}")
+        }
+    };
+    Some(format!("TIMESTAMP '{date} {clock}{zone}'"))
+}
+
 /// The values of an In filter: split on commas, blanks dropped.
 fn in_values(value: &str) -> impl Iterator<Item = &str> {
     value
@@ -822,6 +878,14 @@ impl Dialect {
                 | Self::Oracle,
                 Value::Float(number),
             ) => Operand::Float(*number),
+            // Oracle reads a plain string as a date by the session's
+            // NLS_DATE_FORMAT, so a moment is written as an ANSI literal.
+            (Self::Oracle, Value::Text(text)) if kind == crate::ValueKind::Temporal => {
+                match oracle_moment(text) {
+                    Some(literal) => Operand::Raw(literal),
+                    None => Operand::Text(text.to_string()),
+                }
+            }
             (_, Value::Text(text))
                 if kind == crate::ValueKind::Numeric && crate::value::is_plain_number(text) =>
             {
@@ -3954,6 +4018,74 @@ mod tests {
         assert_eq!(
             oracle.pending_literal(&default, "NUMBER").as_deref(),
             Some("DEFAULT")
+        );
+    }
+
+    #[test]
+    fn oracle_writes_a_moment_as_an_ansi_literal() {
+        let oracle = Dialect::Oracle;
+        let moment = |value: &str| oracle.value_literal(&text(value), crate::ValueKind::Temporal);
+        assert_eq!(moment("2024-05-01"), "DATE '2024-05-01'");
+        assert_eq!(
+            moment("2024-05-01 10:20:30"),
+            "TIMESTAMP '2024-05-01 10:20:30'"
+        );
+        assert_eq!(
+            moment("2024-05-01T10:20:30.123456"),
+            "TIMESTAMP '2024-05-01 10:20:30.123456'"
+        );
+        assert_eq!(
+            moment("2024-05-01T10:20:30Z"),
+            "TIMESTAMP '2024-05-01 10:20:30 +00:00'"
+        );
+        assert_eq!(
+            moment("2024-05-01 10:20:30 -05:30"),
+            "TIMESTAMP '2024-05-01 10:20:30 -05:30'"
+        );
+        assert_eq!(moment("tomorrow"), "'tomorrow'");
+        assert_eq!(moment("2024-5-1"), "'2024-5-1'");
+        assert_eq!(moment("2024-05-01 10:20"), "'2024-05-01 10:20'");
+        assert_eq!(
+            moment("2024-05-01 10:20:30 Europe/Paris"),
+            "'2024-05-01 10:20:30 Europe/Paris'"
+        );
+        assert_eq!(
+            oracle.value_literal(&text("2024-05-01"), crate::ValueKind::Text),
+            "'2024-05-01'"
+        );
+    }
+
+    #[test]
+    fn oracle_writes_values_no_digits_write_and_bytes() {
+        let oracle = Dialect::Oracle;
+        let float =
+            |number: f64| oracle.value_literal(&Value::Float(number), crate::ValueKind::Numeric);
+        assert_eq!(float(f64::NAN), "TO_BINARY_DOUBLE('nan')");
+        assert_eq!(float(f64::INFINITY), "TO_BINARY_DOUBLE('inf')");
+        assert_eq!(float(f64::NEG_INFINITY), "TO_BINARY_DOUBLE('-inf')");
+        assert_eq!(float(1.5), "1.5");
+        assert_eq!(
+            oracle.value_literal(
+                &Value::Bytes(vec![0, 0xab].into()),
+                crate::ValueKind::Binary
+            ),
+            "HEXTORAW('00ab')"
+        );
+        assert_eq!(
+            oracle.value_literal(&text("it's\\"), crate::ValueKind::Text),
+            "'it''s\\'"
+        );
+        assert_eq!(
+            oracle.value_literal(&Value::Bool(true), crate::ValueKind::Bool),
+            "1"
+        );
+        assert_eq!(
+            oracle.value_literal(&text("12.50"), crate::ValueKind::Numeric),
+            "12.50"
+        );
+        assert_eq!(
+            oracle.value_literal(&Value::Null, crate::ValueKind::Other),
+            "NULL"
         );
     }
 }
