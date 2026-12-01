@@ -1444,8 +1444,13 @@ pub fn kind(dialect: Dialect, statement: &str) -> StatementKind {
     let Some(first) = first else {
         return StatementKind::Read;
     };
-    if dialect == Dialect::Oracle {
-        return oracle_kind(statement, &tokens, first);
+    match dialect {
+        Dialect::Oracle => return oracle_kind(statement, &tokens, first),
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => {}
     }
     let words: Vec<String> = tokens
         .iter()

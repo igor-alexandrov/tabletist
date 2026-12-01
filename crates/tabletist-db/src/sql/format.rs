@@ -228,8 +228,14 @@ fn laid_out(
     // PL/SQL is left as typed (a block formatter is for later), and so is
     // a script whose statements end at a `/` line: the river layout does
     // not know that line.
-    if dialect == Dialect::Oracle && holds_plsql(script, tokens, &region) {
-        return None;
+    match dialect {
+        Dialect::Oracle if holds_plsql(script, tokens, &region) => return None,
+        Dialect::Oracle
+        | Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => {}
     }
     // The indentation of its first line is Format's to set.
     let region = line_start(script, region.start)..region.end;
