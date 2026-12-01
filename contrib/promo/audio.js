@@ -10,6 +10,8 @@
   const RATE = 48000;
   // The music's level, which the effects duck.
   const MUSIC = 0.85;
+  // A calm video's music is quieter: the pad alone, with no lift or limiter.
+  const MUSIC_CALM = 0.5;
   // The voice's level, and how far the music goes down under it: 10 dB.
   const VOICE = 0.9;
   const UNDER = Math.pow(10, -10 / 20);
@@ -39,7 +41,8 @@
     bus.ratio.value = 3;
     bus.attack.value = 0.005;
     bus.release.value = 0.2;
-    if (timeline.reel) bus.connect(limiter(ctx, ctx.destination));
+    const calm = timeline.music === "calm";
+    if (timeline.reel && !calm) bus.connect(limiter(ctx, ctx.destination));
     else bus.connect(ctx.destination);
     const mix = mixer(ctx, bus);
     const room = ctx.createConvolver();
@@ -51,9 +54,9 @@
     // The music: its level ducked a little under each effect, then the
     // whole of it ducked under the voice.
     const music = ctx.createGain();
-    music.gain.value = MUSIC;
+    music.gain.value = calm ? MUSIC_CALM : MUSIC;
     const under = ctx.createGain();
-    if (timeline.reel) music.connect(lift(ctx, timeline)).connect(under);
+    if (timeline.reel && !calm) music.connect(lift(ctx, timeline)).connect(under);
     else music.connect(under);
     under.connect(mix());
     under.connect(room);
@@ -64,7 +67,7 @@
     fxRoom.gain.value = 0.15;
     fx.connect(fxRoom).connect(room);
 
-    band(tools, music, timeline);
+    band(tools, music, timeline, calm);
     const effect = mixer(ctx, fx);
     for (const sound of timeline.sounds) {
       EFFECTS[sound.kind](tools, effect, sound.at, sound.gain);
@@ -216,7 +219,7 @@
   // from the first scene; the last chord ringing out over the outro. A
   // reel (a timeline with scenes of fixed length) builds from its first
   // cut to the outro: the build below.
-  function band(tools, into, timeline) {
+  function band(tools, into, timeline, calm) {
     const { ctx, random } = tools;
     const { beat, bar, duration, outro } = timeline;
     const bed = ctx.createGain();
@@ -230,7 +233,7 @@
     // hold it, a breath between two scenes. A flash card is no rest.
     const slides = timeline.scenes.filter(scene => scene.slide && !scene.beats);
     const rests = at => slides.some(card => at >= card.from - 1e-6 && at < card.to - 1e-6);
-    const build = timeline.reel ? rise(timeline) : null;
+    const build = timeline.reel && !calm ? rise(timeline) : null;
     // A scene ends on a half bar, so the outro may start in the middle of
     // one: the bar it starts in is cut there, and the last chord takes over.
     for (let at = 0; at < outro - 1e-6; at += bar) {
@@ -238,7 +241,7 @@
       const index = Math.round(at / bar) % CHORDS.length;
       const chord = CHORDS[index];
       pad(ctx, voice, chord, at, length, build ? build.open : () => 1);
-      if (at < timeline.intro.to - 1e-6) continue;
+      if (calm || at < timeline.intro.to - 1e-6) continue;
       for (let k = 0; k * beat < length - 1e-6; k++) {
         const on = at + k * beat, off = on + beat / 2;
         bass(ctx, voice, ROOTS[index], on, beat);
@@ -263,7 +266,7 @@
       riser(tools, voice, Math.max(build.from, outro - 2 * bar), outro, 0.16, 300, 9000);
     }
     pad(ctx, voice, LAST, outro, duration - outro, build ? build.open : () => 1);
-    bass(ctx, voice, ROOTS[0], outro, Math.min(bar, duration - outro));
+    if (!calm) bass(ctx, voice, ROOTS[0], outro, Math.min(bar, duration - outro));
   }
 
   // A reel's build: from its first cut (`from`) to the outro the pad's

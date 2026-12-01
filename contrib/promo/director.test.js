@@ -666,3 +666,14 @@ test("the hook's number counts up to land just before the voice says it", () => 
   const narrated = schedule(record(events));
   assert.ok(!("count" in narrated.intro) && !("words" in narrated.intro));
 });
+
+test("a calm video rings no bell and lands no hit", () => {
+  const events = [{ scene: 1, frame: 1, kind: "command", keys: "⌘F", rect }];
+  const scenes = [{ caption: null, slide: "Files", text: "Open a file." }, cut("Join", 4)];
+  const kindsOf = extra => schedule({ ...record(events, scenes), speak: false, ...extra }).sounds.map(s => s.kind);
+  const band = kindsOf({});
+  assert.ok(band.includes("bell") && band.includes("hit"), band.join(","));
+  const calm = kindsOf({ music: "calm" });
+  assert.ok(!calm.includes("bell") && !calm.includes("hit"), calm.join(","));
+  assert.ok(calm.includes("key"), calm.join(","));
+});
