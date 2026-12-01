@@ -10,6 +10,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use tabletist_db::files::Attaching;
@@ -18,6 +19,7 @@ use tabletist_db::{Access, ConnectSpec, Connection, Driver, HostKeys, Secrets, S
 use super::server::Server;
 
 use crate::backend::{Command, Event, HistoryCommand, HistoryEvent};
+use crate::connections::ConnectionId;
 use crate::history::Entry;
 use crate::model::Action;
 use crate::testing::Harness;
@@ -27,7 +29,12 @@ use crate::testing::Harness;
 /// is answered from.
 pub struct Live {
     runtime: tokio::runtime::Runtime,
-    connection: Connection,
+    /// None while the video is at the Connections list, nothing connected.
+    connection: Option<Connection>,
+    /// The login of each saved connection the dialog may attach, which
+    /// only the session is given: the app's saved connection keeps none.
+    #[expect(dead_code, reason = "read once a Connect is answered here")]
+    logins: HashMap<ConnectionId, Secrets>,
     answered: usize,
     history: Vec<Entry>,
     /// The copy of the file with what changed meanwhile: None where the
@@ -39,10 +46,7 @@ impl Live {
     /// The SQLite file or the files `spec` names, opened read-only, with
     /// `attaching` attached to files, or why it would not open.
     pub fn open(spec: &ConnectSpec, attaching: &[Attaching]) -> tabletist_db::Result<Self> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
+        let runtime = runtime();
         let connection = match spec.driver {
             Driver::Files => runtime.block_on(Connection::connect_files(
                 spec,
@@ -57,11 +61,26 @@ impl Live {
         };
         Ok(Self {
             runtime,
-            connection,
+            connection: Some(connection),
+            logins: HashMap::new(),
             answered: 0,
             history: Vec::new(),
             server: None,
         })
+    }
+
+    /// Nothing connected: the video starts at the Connections list, with
+    /// `logins` for the saved connections the dialog may attach. It
+    /// answers nothing yet.
+    pub fn idle(logins: HashMap<ConnectionId, Secrets>) -> Self {
+        Self {
+            runtime: runtime(),
+            connection: None,
+            logins,
+            answered: 0,
+            history: Vec::new(),
+            server: None,
+        }
     }
 
     /// Answers each save from a copy of the file at `path`, written to
@@ -71,17 +90,20 @@ impl Live {
         Ok(())
     }
 
-    pub fn access(&self) -> Access {
-        self.connection.access()
+    /// The session's access, None where nothing is connected.
+    pub fn access(&self) -> Option<Access> {
+        self.connection.as_ref().map(Connection::access)
     }
 
     /// Answers every command the app sent since the last call, and those
     /// the answers make it send. A save that the server would not answer
     /// with a conflict stops it: what it would answer, the runner cannot.
     pub fn pump(&mut self, harness: &mut Harness) -> Result<(), String> {
+        let Some(connection) = &self.connection else {
+            return Ok(());
+        };
         while let Some(command) = harness.app.backend.sent.get(self.answered) {
             self.answered += 1;
-            let connection = &self.connection;
             let run = &self.runtime;
             let history = &mut self.history;
             let server = &self.server;
@@ -310,4 +332,12 @@ impl Live {
         }
         Ok(())
     }
+}
+
+/// A runtime of its own for the session, on the runner's thread.
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
 }

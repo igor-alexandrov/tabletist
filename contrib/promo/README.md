@@ -111,6 +111,14 @@ is also a column header: the menu's item is taken, see Labels).
   psql postgres://tabletist:tabletist@localhost:55432/bookshop \
     -f crates/tabletist-db/fixtures/bookshop/postgres.sql
   ```
+- `start`: `connected` (the default) opens the video in its connection.
+  `connections` opens it at the Connections list with nothing connected,
+  for the New connection dialog to be filmed opening the Bookshop's
+  exports: only `bookshop-exports` starts there, and it has no
+  `[[attach]]`, since the dialog attaches.
+- `[[saved]]`: with `start = "connections"`, a saved connection the dialog
+  may attach: its name in the list (`connection`), its `environment` and
+  its `url`, with its login, as `[[attach]]` has them.
 - `tempo`: 80 to 160.
 - `[[connection]]`: another saved connection to the same database, with a
   `name` and an `environment` (`local`, `dev`, `staging`, `production` or
