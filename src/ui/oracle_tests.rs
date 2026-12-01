@@ -493,9 +493,12 @@ fn a_service_connection_is_saved_and_read_back() {
     }
 }
 
+/// A change to the form that names a target.
+type Fill = fn(&mut ConnectionForm);
+
 #[test]
 fn a_sid_an_alias_and_a_descriptor_are_saved_and_read_back() {
-    let cases: [(fn(&mut ConnectionForm), OracleTarget); 3] = [
+    let cases: [(Fill, OracleTarget); 3] = [
         (
             |form| {
                 form.oracle_kind = OracleKind::Sid;
