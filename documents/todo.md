@@ -34,17 +34,42 @@ or waiting on a decision. Delete an item when it is done.
 
 ## Not built yet (plan phase 1)
 
-- [ ] Rows: fetch, count, open, stream, export, lookup (`oracle/rows.rs`), with
-  `fetch_lobs()` and the type rendering table from the Phase 0 report.
-- [ ] Script execution and the read-only fence: refuse non-queries before the
-  server sees them (`oracle/script.rs`); cancel wiring in the editor.
-- [ ] DDL view with `DBMS_METADATA` and a catalog fallback (`oracle/ddl.rs`).
-- [ ] Thick mode: optional `oracle-thick` cargo feature on the `oracle` crate,
-  with the "Client library folder" setting. Instant Client is in
+These are the pieces that make Oracle usable. Until rows exist, you can
+connect and browse the catalog but not open a table.
+
+- [ ] **Rows** (`oracle/rows.rs`): fetch, count, open, stream, export, lookup.
+  Use `fetch_lobs()` and the type rendering table in the Phase 0 report.
+  Needs the `:n` placeholders and `OFFSET .. FETCH` text from `dialect.rs` (done).
+- [ ] **Script execution and the read-only fence** (`oracle/script.rs`): refuse
+  non-queries before the server sees them, using `StatementClass` from the
+  dialect work; `SET TRANSACTION READ ONLY`; wire cancel into the editor.
+- [ ] **DDL view** (`oracle/ddl.rs`): `DBMS_METADATA.GET_DDL` with a catalog
+  fallback (ORA-31603). Covers view text, which `Structure` has no field for.
+- [ ] **Thick mode**: optional `oracle-thick` cargo feature on the `oracle`
+  crate, with the "Client library folder" setting. Instant Client is in
   `/Users/giovanni/oracle-instantclient/instantclient_23_26`.
-- [ ] Settings page entry for the thick-mode client library folder.
-- [ ] Merge the dialect, agents, catalog and connect dialog branches, and run
-  the four `AGENTS.md` checks on the result.
+
+## Provisional bits left by the dialect work
+
+- [ ] `TO_CHAR` fails on a BLOB or a CLOB over 4000 bytes, so the contains
+  filter and lookup do not work on those.
+- [ ] `select_row` has no `FOR UPDATE` on Oracle (it cannot combine with
+  `FETCH FIRST`); run 2 needs a separate locking statement.
+- [ ] `INSERT` with no values still writes `DEFAULT VALUES`, which Oracle rejects (run 2).
+- [ ] `can_quote()` exists but nothing calls it; `quote_ident` still doubles a `"`.
+- [ ] `class.rs` has no Oracle type mapping (returns `Other`); belongs with rows.
+- [ ] `busy()` reads the ORA number from `named.number` or the text; the adapter must set one.
+- [ ] Region time zones (`Europe/Paris`) are not written as literals.
+- [ ] Formatter: no layout for `CONNECT BY`; scripts with PL/SQL are not formatted per statement.
+
+## Connect dialog leftovers
+
+- [ ] Nobody has looked at the GUI: layout, spacing, the four-segment "Connect with"
+  group, narrow windows, the single-line Descriptor field. Run the app and check.
+- [ ] No keyboard `FormPick` for Oracle's folders, only the Choose buttons.
+- [ ] An alias with no folder and no `TNS_ADMIN` is not caught by the form;
+  the driver's error shows on Test.
+- [ ] The Ask-mode wallet password prompt and the agents' read of it are untested.
 
 ## Not verified yet
 

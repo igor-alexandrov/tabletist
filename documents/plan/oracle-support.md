@@ -56,6 +56,37 @@ wherever the two disagree.
   Silicon, including that an arm64 macOS Instant Client exists and works
   with the `oracle` crate (not verified by the research).
 
+## Progress (2026-12-01, end of day 1)
+
+Branch `oracle-support`, 62 commits ahead of `main`, nothing pushed. All four
+`AGENTS.md` checks pass on the merged tree with the Oracle container running
+(6,000+ tests, no failures). Detail and open items: [../todo.md](../todo.md).
+
+| Piece | State |
+| --- | --- |
+| Research, plan, spike (phase 0) | Done. Driver `oracledb` patched and vendored, cancel works, thick mode proven on this Mac |
+| `Driver::Oracle` and `Dialect::Oracle` in every match | Done |
+| Vendored `oracledb`, spec fields, `oracle://` URLs, `connections.toml` | Done |
+| Connect, error mapping, cancel, 10 s floor | Done (TCPS, wallet, TNS alias, SSH tunnel not run against a server) |
+| Catalog: schemas, objects, structure | Done, except sequences (needs a decision) |
+| SQL dialect, tokenizer, `;` and `/` splitter, statement classes, reserved words, autocomplete, formatter | Done |
+| Agent (MCP) gate, Off or Read | Done at the gate level, not run against a live Oracle |
+| Connect dialog and connections list | Done, tested headless only, nobody has looked at it |
+| Compose service, init scripts, CI job | Done, the CI job has not run on GitHub |
+| Spec, run plans, website pages | Done |
+| **Rows: fetch, count, open, stream, export, lookup** | **Not built** (stubs return "not supported") |
+| **Script execution and the read-only fence** | **Not built** |
+| **DDL view** | **Not built** |
+| **Thick mode (`oracle-thick`) and its setting** | **Not built** |
+
+Deviations from this plan found in review (the code is right, the text above
+is not): the URL tab only accepts `oracle://` URLs and writes none; the alias
+form is `oracle:///?alias=NAME&tns_admin=DIR`; a plain service connection
+saves as `connections.toml` version 3 (version 11 only with a SID, alias,
+descriptor or wallet); the wallet password mode is a flat `wallet_password`
+key; Oracle sequences are not listed; a PL/SQL block sent by an agent is
+refused as a block (`NotAllowed`), not as several statements.
+
 ## 1. Summary and recommendation
 
 - **Driver: `oracledb`**, Oracle's own pure-Rust "thin" driver
