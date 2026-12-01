@@ -528,6 +528,14 @@ mod tests {
     }
 
     #[test]
+    fn oracle_reads_a_path_with_json_value_and_json_query() {
+        assert_eq!(Engine::of(Driver::Oracle, None), Engine::Oracle);
+        let value = path(COVER, &[0], Engine::Oracle, "image_data", ValueKind::Json).unwrap();
+        assert!(value.starts_with("JSON_"), "{value}");
+        assert!(value.contains("image_data"), "{value}");
+    }
+
+    #[test]
     fn mariadb_is_told_from_mysql_by_its_version() {
         assert_eq!(
             Engine::of(Driver::MySql, Some("MariaDB 11.4.2")),

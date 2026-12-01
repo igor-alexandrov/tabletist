@@ -7358,6 +7358,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn oracle_shows_every_schema_and_guesses_none() {
+        assert_eq!(guessed_schema(Driver::Oracle, "FREEPDB1"), None);
+        for schema in ["SYS", "SYSTEM", "XDB", "HR"] {
+            assert!(!is_system_schema(Driver::Oracle, schema), "{schema}");
+        }
+    }
+
+    #[test]
     fn the_schema_guessed_before_the_listing_is_the_one_first_schema_most_often_picks() {
         assert_eq!(
             guessed_schema(Driver::MySql, "bookshop").as_deref(),

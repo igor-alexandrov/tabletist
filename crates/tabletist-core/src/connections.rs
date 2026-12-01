@@ -694,6 +694,20 @@ mod tests {
     use tabletist_db::ConnectSpec;
 
     #[test]
+    fn an_oracle_connection_opens_read_only_in_every_environment() {
+        for environment in [
+            Environment::Local,
+            Environment::Dev,
+            Environment::Production,
+        ] {
+            assert!(
+                read_only_of(tabletist_db::Driver::Oracle, None, environment),
+                "{environment:?}"
+            );
+        }
+    }
+
+    #[test]
     fn last_use_reads_as_the_picker_says_it() {
         // 2026-09-29 12:00 UTC.
         let now = 1_790_683_200;

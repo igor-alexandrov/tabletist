@@ -1077,6 +1077,25 @@ access_max = "off"
         assert!(table.matches().is_ok());
     }
 
+    #[test]
+    fn a_rule_may_name_the_oracle_driver_and_it_matches_a_server() {
+        let table = MatchTable {
+            driver: Some("oracle".into()),
+            host: Some("db.example.com".into()),
+            port: None,
+            database: None,
+            path: None,
+        };
+        let rule = table.matches().unwrap();
+        let spec = ConnectSpec {
+            driver: Driver::Oracle,
+            host: "db.example.com".into(),
+            ..ConnectSpec::default()
+        };
+        assert!(rule.matches(&spec, None));
+        assert!(!rule.matches(&ConnectSpec::default(), None));
+    }
+
     #[cfg(unix)]
     #[test]
     fn only_root_holding_every_step_of_the_path_locks_it() {
