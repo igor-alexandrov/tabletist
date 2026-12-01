@@ -39,17 +39,17 @@
     display: flex; align-items: center; justify-content: center; }
   /* The line stays in the middle; the keycap hangs off its left. */
   #say { position: relative; display: flex; align-items: center; }
-  #line { font-size: 54px; font-weight: 600; letter-spacing: -.015em; white-space: nowrap;
-    padding: 10px 30px 14px; }
+  #line { font-size: 36px; font-weight: 600; letter-spacing: -.015em; white-space: nowrap;
+    padding: 7px 20px 9px; }
   #line:empty { display: none; }
   #line span { display: inline-block; white-space: pre; }
-  #key { position: absolute; right: calc(100% + 26px); font-family: "Plex", "Keys", sans-serif;
-    font-size: 44px; font-weight: 600; padding: 12px 26px; border-radius: 16px; color: #fff; white-space: nowrap;
+  #key { position: absolute; right: calc(100% + 18px); font-family: "Plex", "Keys", sans-serif;
+    font-size: 30px; font-weight: 600; padding: 8px 18px; border-radius: 16px; color: #fff; white-space: nowrap;
     background: linear-gradient(var(--blue), var(--deep));
     box-shadow: 0 0 0 3px #fff, 0 6px 0 3px #1e3a8a, 0 18px 36px rgba(15,23,42,.30); }
-  #sub { position: absolute; left: 50%; bottom: 52px; max-width: 1500px; width: max-content;
-    font-size: 44px; font-weight: 500; line-height: 1.25; letter-spacing: -.005em; text-align: center;
-    padding: 12px 30px 15px; transform: translateX(-50%); }
+  #sub { position: absolute; left: 50%; bottom: 52px; max-width: 1200px; width: max-content;
+    font-size: 32px; font-weight: 500; line-height: 1.25; letter-spacing: -.005em; text-align: center;
+    padding: 9px 22px 11px; transform: translateX(-50%); }
 
   #pointer { position: absolute; left: 0; top: 0; width: calc(22.3px * var(--s)); height: calc(32.6px * var(--s));
     transform-origin: calc(2px * var(--s)) calc(2px * var(--s)); filter: drop-shadow(0 2px 3px rgba(0,0,0,.3)); }
@@ -64,37 +64,37 @@
       linear-gradient(160deg, var(--blue), var(--deep)); }
   .card { position: absolute; inset: 0; display: flex; flex-direction: column;
     align-items: center; justify-content: center; text-align: center; padding-bottom: 40px; }
-  .card svg { width: 200px; height: 200px; filter: drop-shadow(0 24px 40px rgba(15,23,42,.35)); }
-  .name { font-size: 132px; font-weight: 700; letter-spacing: -.035em; line-height: 1.04;
-    margin-top: 40px; max-width: 1600px; text-wrap: balance; }
-  .tag { font-size: 46px; font-weight: 500; color: rgba(255,255,255,.86); margin-top: 28px; letter-spacing: -.01em; }
-  .small { font-size: 36px; margin-top: 12px; color: rgba(255,255,255,.74); }
-  .url { font-family: "Plex Mono", monospace; font-size: 42px; margin-top: 50px;
-    padding: 16px 40px 18px; border-radius: 999px; color: var(--deep); background: #fff;
+  .card svg { width: 140px; height: 140px; filter: drop-shadow(0 24px 40px rgba(15,23,42,.35)); }
+  .name { font-size: 88px; font-weight: 700; letter-spacing: -.035em; line-height: 1.04;
+    margin-top: 26px; max-width: 1600px; text-wrap: balance; }
+  .tag { font-size: 32px font-weight: 500; color: rgba(255,255,255,.86); margin-top: 18px; letter-spacing: -.01em; }
+  .small { font-size: 26px; margin-top: 8px; color: rgba(255,255,255,.74); }
+  .url { font-family: "Plex Mono", monospace; font-size: 30px; margin-top: 32px;
+    padding: 12px 28px 13px; border-radius: 999px; color: var(--deep); background: #fff;
     box-shadow: 0 16px 40px rgba(15,23,42,.28); }
   .word { display: inline-block; overflow: hidden; vertical-align: bottom; padding-bottom: .08em; }
   .word > span { display: inline-block; }
   /* A slide: a headline and the line under it. */
-  .headline { font-size: 124px; font-weight: 700; letter-spacing: -.035em; line-height: 1.08;
+  .headline { font-size: 84px; font-weight: 700; letter-spacing: -.035em; line-height: 1.08;
     max-width: 1560px; text-wrap: balance; }
-  #text { max-width: 1320px; margin-top: 40px; font-size: 52px; line-height: 1.3; text-wrap: balance; }
+  #text { max-width: 1320px; margin-top: 26px; font-size: 36px; line-height: 1.3; text-wrap: balance; }
   /* The hook: an intro with words of its own, in bigger type. */
-  #intro.hook svg { width: 150px; height: 150px; }
-  #intro.hook .name { font-size: 172px; letter-spacing: -.045em; line-height: 1; margin-top: 44px; max-width: 1500px; }
-  #intro.hook .tag { font-size: 54px; font-weight: 600; margin-top: 36px; }
+  #intro.hook svg { width: 100px; height: 100px; }
+  #intro.hook .name { font-size: 112px; letter-spacing: -.045em; line-height: 1; margin-top: 28px; max-width: 1500px; }
+  #intro.hook .tag { font-size: 36px; font-weight: 600; margin-top: 24px; }
   /* The hook's number counts up in figures of one width, centred in the
      width of the number it lands on. */
   #count { font-variant-numeric: tabular-nums; text-align: center; }
   /* A flash card: one big phrase, alone on the blue. */
-  #flash .phrase { font-size: 176px; font-weight: 700; letter-spacing: -.045em; line-height: 1;
+  #flash .phrase { font-size: 120px; font-weight: 700; letter-spacing: -.045em; line-height: 1;
     max-width: 1600px; text-wrap: balance; }
   /* A cut's label: big white words in a blue pill at the lower left, in
      the band under the window (above a subtitle, when the scene has one),
      so it hides none of what the cut shows. load() lines it up with the
      window's left edge. */
   #label { position: absolute; left: 240px; bottom: 17px; transform-origin: 0 100%;
-    font-size: 76px; font-weight: 700; letter-spacing: -.03em; line-height: 1; white-space: nowrap;
-    padding: 20px 46px 26px; border-radius: 999px; color: #fff;
+    font-size: 44px; font-weight: 700; letter-spacing: -.03em; line-height: 1; white-space: nowrap;
+    padding: 12px 28px 15px; border-radius: 999px; color: #fff;
     background: linear-gradient(160deg, var(--blue), var(--deep));
     box-shadow: 0 0 0 4px rgba(255,255,255,.9), 0 22px 50px rgba(29,78,216,.40), 0 6px 16px rgba(15,23,42,.18); }
 
@@ -125,19 +125,19 @@
       linear-gradient(160deg, var(--night), var(--deeper)); }
   .omarchy .card svg { filter: drop-shadow(0 24px 40px rgba(0,0,0,.45)); }
   .omarchy .name, .omarchy .headline, .omarchy #flash .phrase { letter-spacing: -.03em; }
-  .omarchy .name { font-size: 112px; }
-  .omarchy #intro.hook .name { font-size: 136px; letter-spacing: -.035em; line-height: 1.08; max-width: 1700px; }
-  .omarchy .headline { font-size: 104px; max-width: 1700px; }
-  .omarchy #flash .phrase { font-size: 140px; max-width: 1760px; }
-  .omarchy .tag { color: var(--muted); font-size: 40px; }
-  .omarchy #intro.hook .tag { color: var(--accent); font-size: 48px; }
-  .omarchy .small { color: var(--dim); font-size: 32px; }
+  .omarchy .name { font-size: 74px; }
+  .omarchy #intro.hook .name { font-size: 90px; letter-spacing: -.035em; line-height: 1.08; max-width: 1700px; }
+  .omarchy .headline { font-size: 70px; max-width: 1700px; }
+  .omarchy #flash .phrase { font-size: 96px; max-width: 1760px; }
+  .omarchy .tag { color: var(--muted); font-size: 28px; }
+  .omarchy #intro.hook .tag { color: var(--accent); font-size: 32px; }
+  .omarchy .small { color: var(--dim); font-size: 22px; }
   .omarchy #count { color: var(--accent); }
   .omarchy #phrase::after { content: ""; display: inline-block; width: .55em; height: .8em;
     margin-left: .12em; vertical-align: -.04em; background: var(--accent); }
   .omarchy .url { font-family: "JetBrains Mono", monospace; border-radius: 0; color: var(--accent);
     background: var(--night); box-shadow: 0 0 0 3px var(--accent), 0 16px 40px rgba(0,0,0,.40); }
-  .omarchy #label { font-size: 64px; letter-spacing: -.02em; border-radius: 0; color: var(--ink);
+  .omarchy #label { font-size: 38px; letter-spacing: -.02em; border-radius: 0; color: var(--ink);
     background: var(--night);
     box-shadow: 0 0 0 4px var(--accent), 0 22px 50px rgba(0,0,0,.45); }
 </style>
@@ -373,7 +373,7 @@ function drawCaption(t, below) {
     line.innerHTML = scene ? masked(scene.caption) : "";
   }
   // Over a subtitle, the keycap stands above it.
-  $("caption").style.bottom = `${below ? 52 + below + 26 : 56}px`;
+  $("caption").style.bottom = `${below ? 52 + below + 16 : 56}px`;
   if (scene) {
     const gone = span(t, scene.to - .35, .25);
     line.style.opacity = span(t, scene.from, .2) * (1 - gone);
@@ -525,7 +525,7 @@ function drawLabel(t) {
   if (!scene) return;
   // Over a subtitle the label stands above it, for all of its scene.
   const high = T.subtitles.some(sub => sub.from < scene.to && sub.to + .2 > scene.from);
-  el.style.bottom = `${high ? 52 + 82 + 24 : 17}px`;
+  el.style.bottom = `${high ? 52 + $("sub").offsetHeight + 16 : 17}px`;
   const k = span(t, scene.from, .15);
   el.style.opacity = clamp(k * 3) * (scene.beats ? 1 : 1 - span(t, scene.to - .25, .2));
   el.style.transform = `scale(${mix(1.12, 1, out(k))})`;
