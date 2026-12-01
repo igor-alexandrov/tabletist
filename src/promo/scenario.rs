@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::env::Environment;
 use crate::keymap::{self, Command, Keymap, Kind, Layout, Spelled, Stroke};
@@ -37,6 +37,16 @@ impl Look {
     }
 }
 
+/// The music under the video: the band, which builds, or a calm bed,
+/// the pad alone, for a video whose words are read, not heard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Music {
+    #[default]
+    Band,
+    Calm,
+}
+
 #[derive(Debug)]
 pub struct Scenario {
     /// What the end card says.
@@ -47,6 +57,11 @@ pub struct Scenario {
     pub tempo: u32,
     /// The voice that says the lines, as macOS `say -v` names it.
     pub voice: String,
+    /// Whether the lines are spoken. When they are not, they are shown
+    /// as subtitles.
+    pub speak: bool,
+    /// The music under the video.
+    pub music: Music,
     /// The intro card and the outro card.
     pub intro: Intro,
     pub outro: Outro,
@@ -240,6 +255,8 @@ pub fn parse(text: &str, dir: &Path) -> Result<Scenario, String> {
         look,
         tempo: file.tempo,
         voice,
+        speak: file.speak,
+        music: file.music,
         intro,
         outro,
         connections: file.connections,
@@ -258,6 +275,10 @@ struct File {
     #[serde(default = "tempo")]
     tempo: u32,
     voice: Option<String>,
+    #[serde(default = "yes")]
+    speak: bool,
+    #[serde(default)]
+    music: Music,
     intro: Option<RawIntro>,
     outro: Option<RawOutro>,
     #[serde(rename = "connection", default)]
@@ -301,6 +322,10 @@ fn length(beats: Option<f64>) -> Result<Option<f64>, String> {
         }
         beats => Ok(beats),
     }
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn tempo() -> u32 {
@@ -910,6 +935,26 @@ say = "Download it today."
         assert_eq!(scenario.voice, "Ava (Premium)");
         assert_eq!(scenario.intro, Intro::default());
         assert_eq!(scenario.outro, Outro::default());
+    }
+
+    #[test]
+    fn a_scenario_may_keep_its_lines_unspoken_and_its_music_calm() {
+        let scenario = read(
+            "title = \"T\"\nspeak = false\nmusic = \"calm\"\n[[scene]]\nsay = \"Open a folder.\"\nsteps = [{ hold = 1 }]\n",
+        )
+        .unwrap();
+        assert!(!scenario.speak);
+        assert_eq!(scenario.music, super::Music::Calm);
+        let spoken = read("title = \"T\"\n[[scene]]\nsteps = [{ hold = 1 }]\n").unwrap();
+        assert!(spoken.speak);
+        assert_eq!(spoken.music, super::Music::Band);
+    }
+
+    #[test]
+    fn the_music_is_the_band_or_calm() {
+        let error = read("title = \"T\"\nmusic = \"loud\"\n[[scene]]\nsteps = [{ hold = 1 }]\n")
+            .unwrap_err();
+        assert!(error.contains("music"), "{error}");
     }
 
     #[test]
