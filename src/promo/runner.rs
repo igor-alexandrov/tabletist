@@ -632,9 +632,28 @@ struct Opened {
     read_only: bool,
 }
 
+/// The promo's own export, not the fixture's: 30,000 shipments a Test
+/// reads as dated, then one whose date is `N/A`, which only the check in
+/// full finds. One click reads its column as text.
+const SHIPMENTS: &str = "shipments.csv";
+
+/// Writes [`SHIPMENTS`] to `folder`, for the dialog's check to fail on.
+fn write_shipments(folder: &Path) -> std::io::Result<()> {
+    let carriers = ["Royal Mail", "DHL", "UPS", "La Poste"];
+    let mut text = String::from("order_id,shipped_on,carrier\n");
+    for id in 1..=30_000u32 {
+        let day = (id % 28) + 1;
+        let month = (id % 12) + 1;
+        let carrier = carriers[id as usize % carriers.len()];
+        text.push_str(&format!("{id},2026-{month:02}-{day:02},{carrier}\n"));
+    }
+    text.push_str("30001,N/A,lost in the post\n");
+    std::fs::write(folder.join(SHIPMENTS), text)
+}
+
 /// Makes `folder` an empty folder for the Bookshop's exports, which the
 /// fixture refuses to write over: an earlier run's are removed, file by
-/// file. Anything else there, a folder named as a file or `folder` a link
+/// file, [`SHIPMENTS`] with them. Anything else there, a folder named as a file or `folder` a link
 /// to another included, is not the runner's: it stays, and is the error.
 fn clear_exports(folder: &Path) -> Result<(), String> {
     if let Ok(there) = std::fs::symlink_metadata(folder)
@@ -656,9 +675,10 @@ fn clear_exports(folder: &Path) -> Result<(), String> {
             .is_file();
         let name = entry.file_name();
         if file
-            && tabletist_db::fixtures::BOOKSHOP_FILES
-                .iter()
-                .any(|ours| name == *ours)
+            && (name == SHIPMENTS
+                || tabletist_db::fixtures::BOOKSHOP_FILES
+                    .iter()
+                    .any(|ours| name == *ours))
         {
             ours.push(entry.path());
         } else {
@@ -678,8 +698,9 @@ fn clear_exports(folder: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// What the scenario at `file` names.
-fn database(file: &Path, database: &Database) -> Opened {
+/// What the scenario at `file` names. Where the video starts at the
+/// connections, the exports have [`SHIPMENTS`] too, for the dialog.
+fn database(file: &Path, database: &Database, start: Start) -> Opened {
     let sqlite = |path: PathBuf, name: &str| Opened {
         spec: tabletist_db::ConnectSpec::sqlite(path),
         name: name.into(),
@@ -703,6 +724,9 @@ fn database(file: &Path, database: &Database) -> Opened {
                 panic!("{error}");
             }
             tabletist_db::fixtures::write_bookshop_files(&folder).unwrap();
+            if start == Start::Connections {
+                write_shipments(&folder).unwrap();
+            }
             Opened {
                 spec: tabletist_db::ConnectSpec::files(tabletist_db::files::Source::Folder(folder)),
                 name: "Bookshop exports".into(),
@@ -736,7 +760,7 @@ fn film() {
     let dir = promo().join(&name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("frames")).unwrap();
-    let opened = database(&file, &scenario.database);
+    let opened = database(&file, &scenario.database, scenario.start);
     let mut film = Film::start(&file, &scenario, opened, dir.clone());
     for (index, scene) in scenario.scenes.iter().enumerate() {
         film.scene = Some(index);
@@ -821,8 +845,40 @@ fn film() {
 
 #[cfg(test)]
 mod tests {
-    use super::clear_exports;
+    use super::{clear_exports, write_shipments};
     use tabletist_db::fixtures::{BOOKSHOP_FILES, write_bookshop_files};
+
+    #[test]
+    fn the_shipments_read_their_first_rows_and_fail_past_them() {
+        let dir = tempfile::tempdir().unwrap();
+        write_shipments(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join("shipments.csv")).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "order_id,shipped_on,carrier");
+        assert_eq!(lines.len(), 30_002);
+        assert_eq!(lines[30_001], "30001,N/A,lost in the post");
+    }
+
+    #[test]
+    fn an_earlier_runs_shipments_are_removed_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("bookshop-exports");
+        clear_exports(&folder).unwrap();
+        write_bookshop_files(&folder).unwrap();
+        write_shipments(&folder).unwrap();
+        clear_exports(&folder).unwrap();
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_folder_named_as_the_shipments_stops_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("bookshop-exports");
+        std::fs::create_dir_all(folder.join("shipments.csv")).unwrap();
+        let error = clear_exports(&folder).unwrap_err();
+        assert!(error.contains("[\"shipments.csv\"]"), "{error}");
+        assert!(folder.join("shipments.csv").is_dir());
+    }
 
     #[test]
     fn an_earlier_runs_exports_are_removed_and_written_again() {
