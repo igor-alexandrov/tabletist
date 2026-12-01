@@ -471,6 +471,15 @@ test("the camera cuts straight to a cut's framing, then pushes in slowly", () =>
   assert.ok(timeline.cuts.some(c => Math.abs(c - two.from) < 1e-9), "the cut is not listed");
 });
 
+test("a cut of a scroll frames all of what scrolls, not its left as a typed field's", () => {
+  const area = [40, 300, 1140, 360];
+  const events = [1, 2, 3, 4].map(frame => ({ scene: 0, frame, kind: "scroll", rect: area }));
+  const timeline = schedule(record(events, [cut("Scroll", 4)]));
+  const first = timeline.camera[Math.ceil(timeline.scenes[0].from * FPS - 1e-9)];
+  assert.ok(Math.abs(first.x - 590) < 20, `the camera looks at x ${first.x}, not the area's middle`);
+  assert.ok(first.zoom < 1.5, `zoomed in to ${first.zoom}, past the area's width`);
+});
+
 test("flash cards in a row cut hard on their beats, and the outro hits after them", () => {
   const events = [{ scene: 0, frame: 1, kind: "click", rect: corner }];
   const timeline = schedule({

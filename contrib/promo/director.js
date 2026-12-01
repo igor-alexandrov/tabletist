@@ -378,10 +378,11 @@
 
   // What a cut frames of an event: its rect, but of a key in a wide field
   // (the SQL editor: typing, Format, Run), only the left part, where the
-  // text is.
+  // text is. A pointer's event (a point, a click, a scroll) is framed whole.
   function near(event) {
     const [x0, y0, x1, y1] = event.rect;
-    return event.kind === "point" || event.kind === "click" ? event.rect : [x0, y0, Math.min(x1, x0 + TYPE_SPAN), y1];
+    const pointer = event.kind === "point" || event.kind === "click" || event.kind === "scroll";
+    return pointer ? event.rect : [x0, y0, Math.min(x1, x0 + TYPE_SPAN), y1];
   }
 
   // A cut's framing, `events` its own: its result. The rects of what it
