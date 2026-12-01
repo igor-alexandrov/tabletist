@@ -3185,6 +3185,16 @@ impl ConnectionForm {
                     database: self.database.trim().to_owned(),
                     sqlite_path: None,
                     bigquery_key: None,
+                    // The form has no fields for these yet: a saved
+                    // connection keeps what it had.
+                    oracle: self
+                        .saved_spec
+                        .as_ref()
+                        .and_then(|saved| saved.oracle.clone()),
+                    wallet: self
+                        .saved_spec
+                        .as_ref()
+                        .and_then(|saved| saved.wallet.clone()),
                     tls: self.tls,
                     ca_file: (!ca_file.is_empty()).then(|| ca_file.into()),
                     ssh,

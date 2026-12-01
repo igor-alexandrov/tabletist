@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use tabletist_db::agent::{ColumnName, TableName, Tables};
 use tabletist_db::files::{Attach, Change, Delimiter, Header, Override, Reading, Source, Types};
-use tabletist_db::{ConnectSpec, Driver, SshAuth, SshSpec, TlsMode};
+use tabletist_db::{ConnectSpec, Driver, OracleTarget, SshAuth, SshSpec, TlsMode};
 
 use super::{
     AgentAccess, Agents, ConnectionId, MAX_AGENT_ROWS, MAX_AGENT_TIMEOUT_SECS, PasswordMode,
@@ -31,9 +31,14 @@ use crate::util::toml_string;
 /// know a key refuses only a file it would lose it from, and one that
 /// would read agents' tables as all of them, or a masked column's values
 /// as they are, never reads the file. 9 has the group the person put a
-/// connection in (`group`), and 10 the saved connections a Files
-/// connection attaches (`[[connections.attach]]`).
-pub(super) const VERSION: u32 = 10;
+/// connection in (`group`), 10 the saved connections a Files
+/// connection attaches (`[[connections.attach]]`), and 11 what an Oracle
+/// connection names its target by (`oracle_sid`, `oracle_alias`,
+/// `oracle_descriptor`, `tns_admin`, `wallet`).
+pub(super) const VERSION: u32 = 11;
+
+/// The version that has attached connections and no Oracle target keys.
+const ATTACH_VERSION: u32 = 10;
 
 /// The version that has groups and no connection a Files one attaches.
 const GROUPS_VERSION: u32 = 9;
@@ -130,6 +135,11 @@ struct Entry {
     #[serde(default)]
     tls: TlsMode,
     ca_file: Option<PathBuf>,
+    oracle_sid: Option<String>,
+    oracle_alias: Option<String>,
+    oracle_descriptor: Option<String>,
+    tns_admin: Option<PathBuf>,
+    wallet: Option<PathBuf>,
     ssh: Option<Tunnel>,
     agents: Option<AgentsTable>,
     source: Option<SourceTable>,
@@ -418,6 +428,7 @@ impl Entry {
     /// The connection the entry describes. `named` is set when it had no
     /// id and was given one.
     fn connection(self, named: &mut bool) -> Result<SavedConnection, String> {
+        let oracle = self.oracle_target()?;
         let id = match self.id {
             Some(id) if !id.trim().is_empty() => ConnectionId(id),
             Some(_) => return Err(format!("connection {:?} has an empty id", self.name)),
@@ -537,6 +548,12 @@ impl Entry {
             | Driver::BigQuery
             | Driver::Oracle => Vec::new(),
         };
+        if self.wallet.is_some() && self.driver != Driver::Oracle {
+            return Err(format!(
+                "connection {:?}: only an Oracle connection has a wallet",
+                self.name
+            ));
+        }
         // A blank group is none: the connection goes by the rule.
         let group = self
             .group
@@ -558,6 +575,8 @@ impl Entry {
                 database: self.database,
                 sqlite_path: self.sqlite_path,
                 bigquery_key: self.bigquery_key,
+                oracle,
+                wallet: self.wallet,
                 tls: self.tls,
                 ca_file: self.ca_file,
                 ssh,
@@ -567,6 +586,56 @@ impl Entry {
             },
             agents,
         })
+    }
+}
+
+impl Entry {
+    /// What the Oracle keys say the connection is to, if anything: at most
+    /// one of a SID, an alias and a descriptor, and only on an Oracle
+    /// connection.
+    fn oracle_target(&self) -> Result<Option<OracleTarget>, String> {
+        let named = [
+            self.oracle_sid.is_some(),
+            self.oracle_alias.is_some(),
+            self.oracle_descriptor.is_some(),
+        ]
+        .into_iter()
+        .filter(|named| *named)
+        .count();
+        let tns_admin_alone = self.tns_admin.is_some() && self.oracle_alias.is_none();
+        if self.driver != Driver::Oracle && (named > 0 || self.tns_admin.is_some()) {
+            return Err(format!(
+                "connection {:?}: only an Oracle connection has a SID, an alias or a descriptor",
+                self.name
+            ));
+        }
+        if named > 1 {
+            return Err(format!(
+                "connection {:?}: it has one of oracle_sid, oracle_alias and oracle_descriptor, not several",
+                self.name
+            ));
+        }
+        if tns_admin_alone {
+            return Err(format!(
+                "connection {:?}: tns_admin goes with oracle_alias",
+                self.name
+            ));
+        }
+        Ok(
+            match (
+                &self.oracle_sid,
+                &self.oracle_alias,
+                &self.oracle_descriptor,
+            ) {
+                (Some(sid), _, _) => Some(OracleTarget::Sid { sid: sid.clone() }),
+                (_, Some(name), _) => Some(OracleTarget::Alias {
+                    name: name.clone(),
+                    tns_admin: self.tns_admin.clone(),
+                }),
+                (_, _, Some(text)) => Some(OracleTarget::Descriptor { text: text.clone() }),
+                (None, None, None) => None,
+            },
+        )
     }
 }
 
@@ -818,8 +887,12 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
     let attaches = connections
         .iter()
         .any(|saved| saved.spec.files.is_some() && !saved.spec.attach.is_empty());
+    let oracle = connections
+        .iter()
+        .any(|saved| saved.spec.oracle.is_some() || saved.spec.wallet.is_some());
     let version = match (attaches, groups, csv, files, masks, hides, agents) {
-        (true, _, _, _, _, _, _) => VERSION,
+        _ if oracle => VERSION,
+        (true, _, _, _, _, _, _) => ATTACH_VERSION,
         (false, true, _, _, _, _, _) => GROUPS_VERSION,
         (false, false, true, _, _, _, _) => CSV_VERSION,
         (false, false, false, true, _, _, _) => FILES_VERSION,
@@ -875,6 +948,20 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
         }
         if let Some(path) = &spec.ca_file {
             lines.path("ca_file", path)?;
+        }
+        match &spec.oracle {
+            Some(OracleTarget::Sid { sid }) => lines.text("oracle_sid", sid),
+            Some(OracleTarget::Alias { name, tns_admin }) => {
+                lines.text("oracle_alias", name);
+                if let Some(dir) = tns_admin {
+                    lines.path("tns_admin", dir)?;
+                }
+            }
+            Some(OracleTarget::Descriptor { text }) => lines.text("oracle_descriptor", text),
+            None => {}
+        }
+        if let Some(path) = &spec.wallet {
+            lines.path("wallet", path)?;
         }
         out.push_str("\n[[connections]]\n");
         lines.write(&mut out);
@@ -1387,8 +1474,8 @@ auth = "key-file"
         let said = |text: &str| read(text).unwrap_err().to_string();
         assert!(said("").contains("missing field `version`"), "{}", said(""));
         assert_eq!(
-            said("version = 11\n"),
-            "it is version 11 of the file, written by a newer Tabletist; this one reads version 10"
+            said("version = 12\n"),
+            "it is version 12 of the file, written by a newer Tabletist; this one reads version 11"
         );
         assert_eq!(
             said("version = 2\n"),
@@ -2035,6 +2122,106 @@ as         = "development"
         // Without one, the file is as it was.
         connections.last_mut().unwrap().spec.attach.clear();
         assert!(write(&connections).unwrap().contains("\nversion = 7\n"));
+    }
+
+    fn oracle_connection(id: &str, target: Option<OracleTarget>) -> SavedConnection {
+        let spec = ConnectSpec {
+            driver: Driver::Oracle,
+            host: "db.example".into(),
+            port: 1521,
+            user: "app".into(),
+            database: "FREEPDB1".into(),
+            oracle: target,
+            ..ConnectSpec::default()
+        };
+        saved(id, "Bookshop Oracle", spec)
+    }
+
+    /// An Oracle connection with a SID, an alias, a descriptor or a wallet
+    /// makes the file version 11; one that connects to a service name does
+    /// not, and an older Tabletist reads it.
+    #[test]
+    fn what_an_oracle_connection_is_to_is_written_in_version_eleven() {
+        let mut service = oracle_connection("ora", None);
+        let mut connections = bookshop();
+        connections.push(service.clone());
+        let text = write(&connections).unwrap();
+        assert!(text.contains("\nversion = 3\n"), "{text}");
+        assert!(text.contains("driver      = \"oracle\""), "{text}");
+        assert!(
+            !text.contains("oracle_") && !text.contains("wallet"),
+            "{text}"
+        );
+        assert_eq!(read(&text).unwrap().connections, connections);
+
+        service.spec.wallet = Some("/home/ada/wallet".into());
+        let with_wallet = {
+            let mut all = bookshop();
+            all.push(service);
+            all
+        };
+        let text = write(&with_wallet).unwrap();
+        assert!(text.contains("\nversion = 11\n"), "{text}");
+        assert!(
+            text.contains("wallet      = \"/home/ada/wallet\""),
+            "{text}"
+        );
+        assert_eq!(read(&text).unwrap().connections, with_wallet);
+
+        for (key, target) in [
+            ("oracle_sid", OracleTarget::Sid { sid: "FREE".into() }),
+            (
+                "oracle_alias",
+                OracleTarget::Alias {
+                    name: "PROD".into(),
+                    tns_admin: Some("/etc/oracle".into()),
+                },
+            ),
+            (
+                "oracle_descriptor",
+                OracleTarget::Descriptor {
+                    text: "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=h)(PORT=1521)))".into(),
+                },
+            ),
+        ] {
+            let mut all = bookshop();
+            all.push(oracle_connection("ora", Some(target)));
+            let text = write(&all).unwrap();
+            assert!(text.contains("\nversion = 11\n"), "{text}");
+            assert!(text.contains(key), "{text}");
+            assert_eq!(read(&text).unwrap().connections, all, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_oracle_keys_are_for_an_oracle_connection_and_one_target() {
+        let entry = |driver: &str, more: &str| {
+            format!(
+                "version = 11\n[[connections]]\nid = \"a\"\nname = \"A\"\n\
+                 driver = \"{driver}\"\n{more}"
+            )
+        };
+        for (text, says) in [
+            (
+                entry("postgres", "oracle_sid = \"FREE\"\n"),
+                "only an Oracle connection has a SID",
+            ),
+            (
+                entry("sqlite", "wallet = \"/w\"\n"),
+                "only an Oracle connection has a wallet",
+            ),
+            (
+                entry("oracle", "oracle_sid = \"A\"\noracle_alias = \"B\"\n"),
+                "not several",
+            ),
+            (
+                entry("oracle", "tns_admin = \"/x\"\n"),
+                "tns_admin goes with oracle_alias",
+            ),
+        ] {
+            let error = read(&text).unwrap_err().to_string();
+            assert!(error.contains(says), "{error}");
+        }
     }
 
     #[test]
