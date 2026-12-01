@@ -860,7 +860,7 @@ fn the_log_lists_the_calls_and_says_what_the_selected_one_came_to() {
         let at = crate::clock::of_millis(1_791_880_982_000);
         let row = format!(
             "{} · {} · run_query · SELECT id FROM books · 3 · 4 · ok",
-            look.label(&crate::clock::day(at)),
+            look.label(&crate::clock::day(crate::i18n::Locale::English, at)),
             look.label("Claude Code"),
         );
         assert!(harness.has(&row), "{}", look.name);
@@ -878,7 +878,7 @@ fn the_log_lists_the_calls_and_says_what_the_selected_one_came_to() {
         harness.settle();
         let detail = look.label(&format!(
             "Claude Code · {} · 3 rows, 2 columns returned · 4 ms · rows themselves are not logged",
-            crate::clock::moment(at),
+            crate::clock::moment(crate::i18n::Locale::English, at),
         ));
         assert_eq!(harness.has(&detail), look.terminal, "{}", look.name);
         assert_eq!(
@@ -2571,7 +2571,14 @@ fn the_agents_column_and_hint_step_back_where_the_window_has_no_room() {
     let (mut harness, _) = on_the_list(Look::omarchy());
     harness.size = egui::vec2(720.0, 600.0);
     harness.settle();
-    let note = harness.painted_rect("secrets: keyring").expect("the note");
+    // The Keychain's on macOS, the keyring's elsewhere.
+    let os = crate::update::release::Os::current();
+    let note = if Look::omarchy().keychain(os) {
+        "secrets: keychain"
+    } else {
+        "secrets: keyring"
+    };
+    let note = harness.painted_rect(note).expect("the note");
     let hints = harness
         .text_rects
         .iter()
@@ -2581,4 +2588,41 @@ fn the_agents_column_and_hint_step_back_where_the_window_has_no_room() {
         .map(|(_, rect)| rect.right())
         .fold(0.0_f32, f32::max);
     assert!(hints < note.left(), "{hints} {note:?}");
+}
+
+/// A connection whose name holds the join's placeholder is named as it is
+/// in the held bar, before the last change it lists.
+#[cfg(any(unix, windows))]
+#[test]
+fn the_held_bar_writes_a_braced_connection_name_as_it_is() {
+    use crate::agents_shown::Raised;
+    use crate::connections::ConnectionId;
+    let (mut harness, tab) = connected(Look::macos());
+    let first = harness.app.workspace(tab).unwrap().conn_id.clone();
+    let mut braced = harness.app.connections.get(&first).unwrap().clone();
+    braced.id = ConnectionId("braced".into());
+    braced.name = "{last}".into();
+    harness.app.connections.upsert(braced);
+    harness.app.agents_held = vec![
+        Raised::Access {
+            id: ConnectionId("braced".into()),
+            to: AgentAccess::Read,
+        },
+        Raised::Access {
+            id: first,
+            to: AgentAccess::Read,
+        },
+    ];
+    let said = crate::ui::agents_held_said(
+        harness.app.locale,
+        &harness.app.agents_held,
+        &harness.app.connections.connections,
+    )
+    .unwrap();
+    assert!(
+        said.contains("agents may read {last} · dev, and agents may read Fixture · dev"),
+        "{said}"
+    );
+    harness.settle();
+    assert!(harness.has(&said));
 }

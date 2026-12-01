@@ -1,7 +1,7 @@
 ---
 title: Download
 description: Download Tabletist for macOS, Windows or Linux, with the install steps for each.
-nav_order: 1
+nav_order: 2
 ---
 
 The newest stable version is on the
@@ -14,13 +14,33 @@ its signature by the Tabletist release key.
 
 ## macOS
 
-Download `tabletist-v<version>-macos-universal.dmg`. It is one file for both
-Apple Silicon and Intel, and needs macOS 11 or later. Open it and drag
+Tabletist needs macOS 11 or later, on Apple Silicon or Intel. With
+[Homebrew](https://brew.sh):
+
+```sh
+brew install --cask tabletist
+```
+
+Or download `tabletist-v<version>-macos-universal.dmg`, open it and drag
 **Tabletist** to **Applications**.
 
 To update, choose **Tabletist → Check for Updates…**, then **Download and
 install**: the new version goes in when you restart. Tabletist updates
 itself only when it runs from **Applications**, not from the disk image.
+Installed with Homebrew, it does not update itself:
+`brew upgrade --cask tabletist` updates it, and **Settings › Updates** shows
+that command.
+
+To build the `tabletist` program from source with Homebrew's Rust instead,
+install the formula of the same name, without `--cask`:
+
+```sh
+brew install igor-alexandrov/tabletist/tabletist
+```
+
+It installs the program, not the app in **Applications**.
+`brew upgrade tabletist` updates it, and **Settings › Updates** shows that
+command.
 
 ## Windows
 
@@ -59,6 +79,18 @@ An AppImage needs FUSE, which most desktops have. Without it, run it with
 
 The AppImage adds nothing to the app launcher. To start Tabletist from
 there, install it from the release archive instead.
+
+### Build it with Homebrew
+
+With [Homebrew](https://brew.sh) on Linux, the formula builds Tabletist from
+the release's source:
+
+```sh
+brew install igor-alexandrov/tabletist/tabletist
+```
+
+It adds nothing to the app launcher. `brew upgrade tabletist` updates it,
+and **Settings › Updates** shows that command.
 
 ### Install it: the release archive
 

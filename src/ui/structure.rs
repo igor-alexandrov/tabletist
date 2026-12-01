@@ -10,7 +10,7 @@ use egui::{CornerRadius, Frame, Rect, Sense, Stroke, WidgetInfo, WidgetType, vec
 use tabletist_db::Driver;
 
 use crate::format::{NAME_MAX_CHARS, display_safe, for_display, one_line};
-use crate::i18n::{Locale, gettext};
+use crate::i18n::{Locale, Msgid, gettext, msgid};
 use crate::keymap::{Command, Keymap, Scope};
 use crate::labels::{self, Refused, Resolved, Source};
 use crate::model::{Action, ConnTabId, ObjectTab, Pane, Workspace};
@@ -77,12 +77,12 @@ pub fn label_words(
         (_, Source::KeysOnly) => {
             return (super::key_picker::nothing_text(table, look, locale), None);
         }
-        (Some(_), Source::Automatic) => "{column} · Automatic",
-        (Some(_), Source::User) => "{column} · Set by you",
-        (None, Source::Automatic) => "Keys only · Automatic",
-        (None, Source::User) => "Keys only · Set by you",
+        (Some(_), Source::Automatic) => msgid("{column} · Automatic"),
+        (Some(_), Source::User) => msgid("{column} · Set by you"),
+        (None, Source::Automatic) => msgid("Keys only · Automatic"),
+        (None, Source::User) => msgid("Keys only · Set by you"),
     };
-    let words = look.label(&gettext(locale, words));
+    let words = look.label(&words.say(locale));
     let Some((column, at)) = label.column.as_deref().zip(words.find("{column}")) else {
         return (words, None);
     };
@@ -97,15 +97,16 @@ pub fn label_words(
 pub fn refused_text(name: &str, why: Refused, table: &str, look: &Look, locale: Locale) -> String {
     let name = display_safe(name);
     match why {
-        Refused::NoColumn => look
-            .label(&gettext(locale, "No column {column} in {table}"))
-            .replace("{column}", &name)
-            .replace("{table}", &display_safe(table)),
+        Refused::NoColumn => crate::i18n::fill(
+            &look.label(&gettext(locale, "No column {column} in {table}")),
+            &[("{column}", &name), ("{table}", &display_safe(table))],
+        ),
         Refused::Excluded(excluded) => {
             let reason = label_chooser::reason(excluded, look, locale);
-            look.label(&gettext(locale, "{column} cannot be the label ({reason})"))
-                .replace("{column}", &name)
-                .replace("{reason}", &reason)
+            crate::i18n::fill(
+                &look.label(&gettext(locale, "{column} cannot be the label ({reason})")),
+                &[("{column}", &name), ("{reason}", &reason)],
+            )
         }
     }
 }
@@ -119,6 +120,16 @@ const BUTTON: f32 = 26.0;
 /// table's comment wraps at it in every look.
 const HELP: f32 = 640.0;
 const NARROW: f32 = 240.0;
+
+/// The columns grid's titles; the last only where a column has a comment.
+const COLUMN_TITLES: &[Msgid] = &[
+    msgid("Name"),
+    msgid("Type"),
+    msgid("Nullable"),
+    msgid("Default"),
+    msgid("Key"),
+    msgid("Comment"),
+];
 
 /// The value tags' slot the label's tag is drawn in: their blue.
 const TAG: usize = 1;
@@ -140,7 +151,8 @@ fn keeps_comments(driver: Driver) -> bool {
     match driver {
         // BigQuery's column descriptions are its comments.
         Driver::Postgres | Driver::MySql | Driver::BigQuery => true,
-        Driver::Sqlite => false,
+        // A file keeps none.
+        Driver::Sqlite | Driver::Files => false,
     }
 }
 
@@ -310,12 +322,12 @@ fn label_part(
                 });
                 let (help, wrap) = if look.terminal {
                     (
-                        "Fields that point at {table} show and search the label column · on this computer only, nothing is written to the database",
+                        msgid("Fields that point at {table} show and search the label column · on this computer only, nothing is written to the database"),
                         HELP,
                     )
                 } else {
                     (
-                        "Fields that point at {table} show and search this column. On this computer only; nothing is written to the database.",
+                        msgid("Fields that point at {table} show and search this column. On this computer only; nothing is written to the database."),
                         room.max(NARROW),
                     )
                 };
@@ -326,7 +338,7 @@ fn label_part(
                     ui.spacing_mut().item_spacing.y = 2.0;
                 }
                 let help = look
-                    .label(&gettext(locale, help))
+                    .label(&help.say(locale))
                     .replace("{table}", &display_safe(table));
                 Text::one(look, small, &help, palette.secondary)
                     .wrap(wrap)
@@ -415,6 +427,42 @@ fn quiet(ui: &mut egui::Ui, text: &str, look: &Look, palette: &Palette) {
     widgets::label(ui, widgets::body(look), text, palette.secondary, look);
 }
 
+/// What a Files connection's table is read from, over its columns: the
+/// file's path, its size, its format, and how its reader is told to read
+/// it.
+fn file_part(
+    ui: &mut egui::Ui,
+    file: &tabletist_db::FileFacts,
+    look: &Look,
+    palette: &Palette,
+    locale: crate::i18n::Locale,
+) {
+    heading(ui, &gettext(locale, "File"), look, palette);
+    let mono = crate::ui::grid::data_role(look);
+    let rows = [
+        (msgid("Path"), tabletist_db::files::shown(&file.path)),
+        (
+            msgid("Size"),
+            crate::i18n::numbers::files_size(locale, file.size),
+        ),
+        (msgid("Format"), file.format.label().to_owned()),
+        (msgid("Read with"), file.options.clone()),
+    ];
+    egui::Grid::new("structure-file")
+        .spacing([16.0, 6.0])
+        .show(ui, |ui| {
+            for (name, value) in rows {
+                if value.is_empty() {
+                    continue;
+                }
+                quiet(ui, &name.say(locale), look, palette);
+                widgets::label(ui, mono, &value, palette.text, look);
+                ui.end_row();
+            }
+        });
+    ui.add_space(16.0);
+}
+
 /// The table's own comment, over everything else of the view: its
 /// author's words, wrapped at `HELP` or the view's width.
 fn table_comment(ui: &mut egui::Ui, comment: &str, look: &Look, palette: &Palette) {
@@ -493,6 +541,9 @@ pub fn show(
                         if let Some(comment) = comment.filter(|comment| !comment.is_empty()) {
                             table_comment(ui, comment, &look, &palette);
                         }
+                        if let Some(file) = &structure.file {
+                            file_part(ui, file, &look, &palette, locale);
+                        }
                         if let Some(label) = &label {
                             let table = (object.object.name.as_str(), refused.as_deref());
                             asked = label_part(ui, label, table, skin);
@@ -510,13 +561,13 @@ pub fn show(
                             .striped(true)
                             .spacing([16.0, 6.0])
                             .show(ui, |ui| {
-                                let titles: &[&str] = if comments {
-                                    &["Name", "Type", "Nullable", "Default", "Key", "Comment"]
+                                let titles = if comments {
+                                    COLUMN_TITLES
                                 } else {
-                                    &["Name", "Type", "Nullable", "Default", "Key"]
+                                    &COLUMN_TITLES[..5]
                                 };
                                 for title in titles {
-                                    quiet(ui, &gettext(locale, title), &look, &palette);
+                                    quiet(ui, &title.say(locale), &look, &palette);
                                 }
                                 ui.end_row();
                                 for (line, column) in structure.columns.iter().enumerate() {
@@ -699,8 +750,13 @@ pub fn show(
                                 .striped(true)
                                 .spacing([16.0, 6.0])
                                 .show(ui, |ui| {
-                                    for title in ["Name", "Columns", "Unique", "Method"] {
-                                        quiet(ui, &gettext(locale, title), &look, &palette);
+                                    for title in [
+                                        msgid("Name"),
+                                        msgid("Columns"),
+                                        msgid("Unique"),
+                                        msgid("Method"),
+                                    ] {
+                                        quiet(ui, &title.say(locale), &look, &palette);
                                     }
                                     ui.end_row();
                                     for index in &structure.indexes {
@@ -738,10 +794,14 @@ pub fn show(
                                 .striped(true)
                                 .spacing([16.0, 6.0])
                                 .show(ui, |ui| {
-                                    for title in
-                                        ["Name", "Columns", "References", "On update", "On delete"]
-                                    {
-                                        quiet(ui, &gettext(locale, title), &look, &palette);
+                                    for title in [
+                                        msgid("Name"),
+                                        msgid("Columns"),
+                                        msgid("References"),
+                                        msgid("On update"),
+                                        msgid("On delete"),
+                                    ] {
+                                        quiet(ui, &title.say(locale), &look, &palette);
                                     }
                                     ui.end_row();
                                     for key in &structure.foreign_keys {
@@ -865,6 +925,22 @@ fn heading(ui: &mut egui::Ui, text: &str, look: &Look, palette: &Palette) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A column or a table whose name holds the placeholder after it is
+    /// named as it is.
+    #[test]
+    fn a_refusal_writes_braced_names_as_they_are() {
+        let (look, locale) = (Look::macos(), Locale::English);
+        assert_eq!(
+            refused_text("{table}", Refused::NoColumn, "books", &look, locale),
+            "No column {table} in books"
+        );
+        let key = Refused::Excluded(crate::labels::Excluded::Key);
+        assert_eq!(
+            refused_text("{reason}", key, "books", &look, locale),
+            "{reason} cannot be the label (the key)"
+        );
+    }
 
     /// Eight points per character, "…" included.
     fn width(text: &str) -> f32 {

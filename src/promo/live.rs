@@ -72,6 +72,9 @@ impl Live {
             let run = &self.runtime;
             let history = &mut self.history;
             let server = &self.server;
+            // An `Open`'s rows, which answer before its structure, or a
+            // `ListTree`'s schemas, which answer before its objects.
+            let mut first = None;
             let event = match command {
                 Command::Connect {
                     session,
@@ -100,6 +103,27 @@ impl Live {
                     schema: schema.clone(),
                     result: run.block_on(connection.list_objects(schema)),
                 }),
+                // Answered as the backend answers it: the schemas, then
+                // the objects.
+                Command::ListTree {
+                    session,
+                    schemas,
+                    objects,
+                    schema,
+                } => {
+                    let (listed, tables) = run.block_on(connection.list_tree(schema));
+                    first = Some(Event::Schemas {
+                        session: *session,
+                        request: *schemas,
+                        result: listed,
+                    });
+                    Some(Event::Objects {
+                        session: *session,
+                        request: *objects,
+                        schema: schema.clone(),
+                        result: tables,
+                    })
+                }
                 Command::Describe {
                     session,
                     request,
@@ -118,6 +142,28 @@ impl Live {
                     request: *request,
                     result: run.block_on(connection.fetch_rows(query)),
                 }),
+                // Answered as the backend answers it: rows, then the
+                // structure.
+                Command::Open {
+                    session,
+                    structure,
+                    rows,
+                    object,
+                    query,
+                } => {
+                    let (described, page) =
+                        run.block_on(connection.open(object, query, &StopFlag::new()));
+                    first = Some(Event::Rows {
+                        session: *session,
+                        request: *rows,
+                        result: page,
+                    });
+                    Some(Event::Structure {
+                        session: *session,
+                        request: *structure,
+                        result: described,
+                    })
+                }
                 Command::CountRows {
                     session,
                     request,
@@ -193,6 +239,14 @@ impl Live {
                         result: Ok(server.answer(run, changes)?),
                     }),
                 },
+                // No names, as for a folder that cannot be read: a folder
+                // on this machine is never read into a video. The answer
+                // lets the float ask again for the line as it is then.
+                Command::ListFolder { asked, typed, .. } => Some(Event::FolderListed {
+                    asked: *asked,
+                    typed: typed.clone(),
+                    names: Vec::new(),
+                }),
                 Command::History(HistoryCommand::Append { entry, .. }) => {
                     history.push(entry.as_ref().clone());
                     None
@@ -207,13 +261,16 @@ impl Live {
                     result: Ok(super::history::newest(history, connection, *keep)),
                 })),
                 // Nothing is written, saved, stored, watched, exported,
-                // revealed or closed here.
+                // revealed, notified or closed here.
                 Command::Test { .. }
+                | Command::StopCheck { .. }
                 | Command::Close { .. }
                 | Command::Cancel { .. }
                 | Command::Export(_)
                 | Command::CancelExport(_)
                 | Command::Reveal { .. }
+                | Command::OpenPrivacySettings
+                | Command::Notify { .. }
                 | Command::LoadSecret { .. }
                 | Command::StoreSecret { .. }
                 | Command::Save { .. }
@@ -234,7 +291,7 @@ impl Live {
                     | HistoryCommand::Held { .. },
                 ) => None,
             };
-            if let Some(event) = event {
+            for event in first.into_iter().chain(event) {
                 harness.app.apply(Action::Backend(event));
             }
         }

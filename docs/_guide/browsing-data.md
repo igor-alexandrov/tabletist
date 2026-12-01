@@ -1,14 +1,18 @@
 ---
 title: Browsing Data
 description: The sidebar, the data grid, sorting, filters, the row panel, and the Structure and DDL views.
-nav_order: 3
+nav_order: 4
 ---
 
 ## The sidebar
 
 The sidebar shows the tables and views of one schema at a time. Tables
-that share a prefix, such as `book_`, fold into a group. You can also
-list them flat. On macOS and Windows, the objects you opened recently
+that share a prefix, such as `book_`, fold into a group. Inside an open
+group the prefix is dropped (`book_covers` shows as `covers`), the group's
+tables stand in from its name, and a line runs along them; the pointer
+over one shows its full name. Groups have
+one level: `book_cover_sizes` sits under `book_` as `cover_sizes`. You can
+also list them flat, with full names. On macOS and Windows, the objects you opened recently
 are listed above them.
 
 Quick open (Cmd+P on macOS, Ctrl+P on Windows and Omarchy) finds any
@@ -82,6 +86,28 @@ left it.
 
 A very large value is shown up to 256 KiB. Copying it gives the whole
 value.
+
+Right-click a line of a JSON document for one part of it. **Copy value**
+copies that part: a string without its quotes, a number as it is stored,
+an object or an array as the database wrote it. **Copy path** copies an
+expression that reads it, ready to paste into a query:
+`image_data->'metadata'->>'filename'` on PostgreSQL,
+`image_data->>'$.metadata.filename'` on MySQL and SQLite,
+`image_data->>'/metadata/filename'` on a Files connection (DuckDB), and
+`JSON_VALUE(image_data, '$.metadata.filename')` on MariaDB and BigQuery.
+Until a MySQL connection's server has said whether it is MySQL or
+MariaDB, the path is
+`JSON_UNQUOTE(JSON_EXTRACT(image_data, '$.metadata.filename'))`, which both
+read.
+An object or an array reads as JSON (`->`, `JSON_QUERY`), a value as
+text; on SQLite a number reads as a number, `true` and `false` as 1 and
+0, and `null` as NULL. On PostgreSQL a text column that holds JSON is cast
+to `jsonb` first.
+The whole document's first and last lines offer only **Copy value**.
+From the keyboard, press Right on a JSON field to go into its tree (`l`
+in the Omarchy look), move to a line, and copy its value with Mod+C or its
+path with Cmd+Alt+C on macOS and Ctrl+Shift+C on Windows (`yy` and `yp`).
+In the macOS and Windows looks, Shift+F10 opens its menu.
 
 A foreign key has a link next to it that opens the row it points to.
 
@@ -273,7 +299,13 @@ holds them, and a value the grid cuts off at 256 KiB is written whole.
 
 In the macOS look the system's save panel names the file (on Linux, the
 desktop's). In the Omarchy look the sheet's **save to** line does: your downloads folder
-first, and a name you type without a folder goes there too. Changing the
+first, and a name you type without a folder goes there too. As you type,
+the line lists up to eight names of its folder that start with what you
+typed, folders first: Ctrl+N and Ctrl+P (or Down and Up) move in the
+list, Enter takes a name (a folder then lists its own), and Esc closes
+the list. Names starting with a dot are listed once you type the dot.
+Ctrl+O opens the desktop's save dialog instead; the name you choose there
+fills the line, and nothing is written until you press Enter. Changing the
 format changes the name's ending, and typing a known ending changes the
 format. `:w ~/Downloads/reviews.csv` writes the table straight away, in
 the format of its ending, with the filter and the sort, and `:w!` replaces
@@ -290,15 +322,37 @@ look). A failure stays until you dismiss it,
 with what to do next: **Try again**, **Choose folder…** or **Review SQL**.
 In the Omarchy look `:export` does what the line offers: it tries again,
 shows the SQL after a timeout, or opens the float for another name, and
-Esc puts the line away. One export runs at a time: while it runs,
-Cmd/Ctrl+Shift+E and **File › Export…** cancel it. An export to the
-clipboard that turns out larger than the clipboard takes offers
-**Export…** to a file instead (`:export` in the Omarchy look).
+Esc puts the line away.
+
+Tabletist sets no time limit on an export, but the server's own still
+applies: on PostgreSQL an export is one statement, so a
+`statement_timeout` set for your role or database bounds the time until
+the server has sent the last row. The server waits while the file is
+written, so slow writing counts too, up to the last rows; writing them
+out after that does not. An export it ends fails with **Review SQL**;
+ask for a longer limit, or export fewer rows at a time.
+
+Several exports can run at once, each on its own connection. In the
+macOS and Windows looks their toasts stack at the bottom, the newest
+last, each with its own **Cancel** and ×, and each hidden one is a pill
+of its own at the bottom right. Cmd/Ctrl+Shift+E and **File › Export…**
+always open the sheet for one more, and quick open finds **Cancel
+exporting reviews.csv** (**Cancel copying** for the clipboard) for each
+one running, once you type a word or `>`. The Omarchy status line
+names them all while two or more run (`2 exports · reviews.csv 58% ·
+events.jsonl 4,000 rows · :export cancel`), and `:export cancel` then asks
+which: a digit, or Ctrl+N and Ctrl+P then Enter, cancels the one picked,
+and Esc closes it. An end takes the line while it shows, the last to end
+first, and `go`, Esc and `:export` act on that one.
+
+An export to the clipboard that turns out larger than the clipboard
+takes offers **Export…** to a file instead (`:export` in the Omarchy
+look).
 
 In the macOS and Windows looks Cmd/Ctrl+Shift+' moves the keyboard to
-the export's toast (or to Copy as's offer): Tab and Shift+Tab go round
-its buttons, Return or Space presses one, and Esc gives the keyboard back
-to where it was.
+the newest export's toast (or to Copy as's offer): Tab and Shift+Tab go
+round every toast's buttons, top to bottom, Return or Space presses one,
+and Esc gives the keyboard back to where it was.
 
 When an export to a file finishes while Tabletist is not the window in
 front, it tells you: a desktop notification on Linux ("Exported 31,400

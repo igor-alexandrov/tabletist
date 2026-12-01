@@ -1,7 +1,7 @@
 ---
 title: Getting Started
 description: Look around with the sample database, then save a connection to your own.
-nav_order: 2
+nav_order: 3
 ---
 
 ## Look around first
@@ -30,9 +30,13 @@ Omarchy look).
 
 {% include shot.html file="macos-connections" alt="The connection picker with five saved connections, each tagged with its environment and when it was last used" %}
 
-1. Give it a **Name** and pick its **Type**: SQLite, PostgreSQL or MySQL.
+1. Give it a **Name** and pick its **Type**: SQLite, PostgreSQL, MySQL,
+   BigQuery or Files (a folder of data files, see
+   [Files]({% link _reference/connections.md %}#files)).
 2. For SQLite, choose the file. For a server, fill in **Host**, **Port**,
-   **Database** and **User**.
+   **Database** and **User**. For BigQuery, fill in the **Project** and
+   the service-account **Key file**, or leave the key empty to use Google
+   Cloud's default credentials.
 3. Pick an **Environment**. It sets the connection's color, and production
    opens read-only unless you turn that off.
 4. Press **Test** to check it, then **Save & Connect**.
@@ -53,7 +57,9 @@ TLS, SSH tunnels and where passwords are kept are covered in
 
 - **The header** holds a chip for each open connection. Click one to
   switch, or press Cmd/Ctrl+1 to 9 (Ctrl+Shift+1 to 9 in the Omarchy
-  look).
+  look). The chip of the connection you are in lists the server's other
+  databases: pick one to switch to it, or Cmd/Ctrl-click it to open it in
+  a new window beside this one.
 - **The sidebar** lists the tables and views of one schema. On macOS and
   Windows the ones you opened recently are on top. Cmd/Ctrl+B shows or
   hides it.

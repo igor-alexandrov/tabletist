@@ -1,7 +1,7 @@
 ---
 title: SQL Editor
 description: Run statements, choose between read-only and read-write runs, and read the results and messages.
-nav_order: 5
+nav_order: 6
 ---
 
 Press Cmd/Ctrl+T for a new SQL editor. Each one is a tab named
@@ -39,7 +39,11 @@ look) sets what a run may do.
 - **Read-write.** A run that changes data is one transaction. It is
   committed when every statement succeeded, and rolled back on the first
   error, on cancel and on timeout. A run that only reads is still
-  read-only.
+  read-only, and the footer says it had nothing to commit.
+
+After a run the footer names the mode it ran in and how it ended:
+"Read-only · rolled back", "Read-write · committed", "Read-write ·
+nothing to commit".
 
 {% include shot.html file="macos-sql-committed" alt="A read-write run of two statements, with Messages saying how many rows each changed and that the run was committed" %}
 
@@ -66,6 +70,11 @@ would leave it are refused, and then nothing runs. `BEGIN`, `COMMIT`,
 On MySQL, statements such as `CREATE`, `ALTER` and `DROP` are committed by
 the server as they run, so they cannot be rolled back. The messages say
 which lines were written.
+
+A run that leaves a `CREATE`, `DROP`, `ALTER` or `RENAME` written (and,
+on SQLite, an `ATTACH` or `DETACH`) refreshes the sidebar when it ends,
+so a table you made or dropped shows there without a refresh by hand. A
+run that was rolled back leaves the sidebar as it is.
 
 ## Results and messages
 

@@ -106,9 +106,12 @@ pub struct Item<'a> {
     current: Option<bool>,
     role: Option<TextRole>,
     detail: Option<&'a str>,
+    hint: Option<(&'a str, &'a crate::keymap::Written)>,
+    hint_shown: Option<bool>,
     disabled: Option<&'a str>,
     note: Option<&'a str>,
     lit: Option<bool>,
+    badge: Option<crate::env::Environment>,
 }
 
 impl<'a> Item<'a> {
@@ -120,9 +123,12 @@ impl<'a> Item<'a> {
             current: None,
             role: None,
             detail: None,
+            hint: None,
+            hint_shown: None,
             disabled: None,
             note: None,
             lit: None,
+            badge: None,
         }
     }
 
@@ -152,6 +158,25 @@ impl<'a> Item<'a> {
         self
     }
 
+    /// What a key does on the row, at its right while the row is lit:
+    /// `words` and the `key` that does it, as the look writes them
+    /// (`New window ⌘↩`, the terminal's `ctrl+enter new window` with its
+    /// key in the accent). Give it to every row of the menu: each keeps
+    /// its room, so the menu keeps its width as the light moves. `words`
+    /// are empty where the row's own say what the key does (`Open another
+    /// ⇧↩`): the key goes alone.
+    pub fn hint(mut self, words: &'a str, key: &'a crate::keymap::Written) -> Self {
+        self.hint = Some((words, key));
+        self
+    }
+
+    /// Whether the hint is drawn, where it is not the lit row's: on the
+    /// row the key goes to.
+    pub fn hint_shown(mut self, shown: bool) -> Self {
+        self.hint_shown = Some(shown);
+        self
+    }
+
     /// Muted words that go on after the row's own, on its line: what a
     /// choice comes to (`Automatic · uses name`).
     pub fn note(mut self, note: &'a str) -> Self {
@@ -166,6 +191,13 @@ impl<'a> Item<'a> {
     /// the pointer is over.
     pub fn kept_out(mut self, lit: bool) -> Self {
         self.lit = Some(lit);
+        self
+    }
+
+    /// An environment's badge at the row's right, in the environment's
+    /// colours: the schema of an attached connection.
+    pub fn badge(mut self, environment: crate::env::Environment) -> Self {
+        self.badge = Some(environment);
         self
     }
 
@@ -202,11 +234,28 @@ impl<'a> Item<'a> {
         let noted = self
             .detail
             .map_or(0.0, |detail| DETAIL_GAP + measure(note, detail));
+        let hinted = self.hint.map_or(0.0, |(words, key)| {
+            // The words, where there are any, and the gap between them and
+            // the key.
+            let words = if words.is_empty() {
+                0.0
+            } else {
+                measure(note, words) + shape.gap
+            };
+            DETAIL_GAP + words + measure(note, key.as_str())
+        });
         let own = measure(role, self.text);
         let after = self
             .note
             .map_or(0.0, |words| shape.gap + measure(note, words));
-        let wanted = lead + own + after + noted + shape.inset;
+        let badge_style = match look.terminal {
+            true => super::workspace::Badge::Plain,
+            false => super::workspace::Badge::Mac,
+        };
+        let badged = self.badge.map_or(0.0, |environment| {
+            DETAIL_GAP + super::workspace::env_badge_width(ui, environment, badge_style, look)
+        });
+        let wanted = lead + own + after + noted + hinted + badged + shape.inset;
         // A row that cannot be picked answers no press, and still takes
         // the keyboard, as a button that cannot be pressed does: the
         // keyboard can then read why. In a menu the keyboard never comes
@@ -229,6 +278,17 @@ impl<'a> Item<'a> {
         if let Some(detail) = self.detail {
             ui.ctx().accesskit_node_builder(response.id, |node| {
                 node.set_description(detail);
+            });
+        }
+        if let Some(environment) = self.badge {
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_description(environment.label(crate::env::Platform::Native));
+            });
+        }
+        if let Some((words, key)) = self.hint {
+            let said = format!("{words} {}", key.as_str()).trim_start().to_owned();
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_description(said);
             });
         }
         if let Some(reason) = self.disabled {
@@ -298,6 +358,39 @@ impl<'a> Item<'a> {
                 .layout(ui.ctx())
                 .paint_right(painter, rect.right() - shape.inset, center);
         }
+        if let Some(environment) = self.badge {
+            let platform = crate::env::Platform::of(look);
+            let colors = crate::env::env_colors(environment, platform, palette);
+            let width = super::workspace::env_badge_width(ui, environment, badge_style, look);
+            let left = rect.right() - shape.inset - width;
+            super::workspace::env_badge(ui, left, center, environment, &colors, badge_style, look);
+        }
+        let hint_shown = self.hint_shown.unwrap_or(lit);
+        if let Some((words, key)) = self.hint.filter(|_| hint_shown) {
+            let key = key.as_str();
+            let right = rect.right() - shape.inset;
+            if look.terminal {
+                // The key leads, in the accent, as the footers write keys.
+                let alone = words.is_empty();
+                let words = Text::one(look, note, words, palette.dim).layout(ui.ctx());
+                let width = if alone {
+                    0.0
+                } else {
+                    words.width() + shape.gap
+                };
+                words.paint_right(painter, right, center);
+                Text::one(look, note, key, palette.accent)
+                    .layout(ui.ctx())
+                    .paint_right(painter, right - width, center);
+            } else {
+                let key = Text::one(look, note, key, palette.dim).layout(ui.ctx());
+                let width = key.width();
+                key.paint_right(painter, right, center);
+                Text::one(look, note, words, palette.dim)
+                    .layout(ui.ctx())
+                    .paint_right(painter, right - width - shape.gap, center);
+            }
+        }
         match self.disabled {
             Some(reason) => {
                 if focus::shown(&response) {
@@ -311,9 +404,15 @@ impl<'a> Item<'a> {
 }
 
 /// A rule between two parts of a menu: 1 pt, 4 above and below, 6 in from
-/// the panel's sides.
+/// the panel's sides. It asks for no width while egui measures the menu,
+/// as egui's own separator does, so the menu is as wide as its rows.
 pub fn separator(ui: &mut Ui, palette: &Palette) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+    let width = if ui.is_sizing_pass() {
+        0.0
+    } else {
+        ui.available_width()
+    };
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 9.0), Sense::hover());
     let sides = (rect.left() + 6.0)..=(rect.right() - 6.0);
     widgets::hline(ui, sides.into(), rect.center().y, palette.border);
 }
@@ -386,7 +485,40 @@ pub fn context<R>(
     palette: &Palette,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
-    egui::Popup::context_menu(target)
+    let id = egui::Popup::default_response_id(target);
+    context_id(target, id, look, palette, add)
+}
+
+/// [`context`] with the pop-up's id given: one that names what the menu
+/// is for, where `target`'s own id names only its place (a line of a
+/// document, which the next row's document draws in the same place).
+pub fn context_id<R>(
+    target: &Response,
+    id: egui::Id,
+    look: &Look,
+    palette: &Palette,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    context_at(target, id, None, look, palette, add)
+}
+
+/// [`context_id`], at `at` where it is given: a menu a key opened (with
+/// [`egui::Popup::open_id`]) stands by what it is for, as there is no
+/// pointer to stand at.
+pub fn context_at<R>(
+    target: &Response,
+    id: egui::Id,
+    at: Option<egui::Pos2>,
+    look: &Look,
+    palette: &Palette,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    let popup = egui::Popup::context_menu(target).id(id);
+    let popup = match at {
+        Some(at) => popup.at_position(at),
+        None => popup,
+    };
+    popup
         .frame(frame(look, palette))
         .show(|ui| rows(ui, 0.0, add))
         .map(|shown| shown.inner)
@@ -404,6 +536,10 @@ pub struct Choice {
     /// Why the choice cannot be picked: it is shown all the same, so the
     /// menu says what there is to choose (see [`Item::disabled`]).
     pub disabled: Option<String>,
+    /// An environment's badge at its right (see [`Item::badge`]).
+    pub badge: Option<crate::env::Environment>,
+    /// A rule above it: the choices after it are of another kind.
+    pub rule_before: bool,
 }
 
 /// The menu that `button` opens when clicked: `choices` under it, at least
@@ -447,6 +583,9 @@ fn pick(
     let mut picked = None;
     let open = under(button, min_width, look, palette, |ui| {
         for (index, choice) in choices().into_iter().enumerate() {
+            if choice.rule_before {
+                separator(ui, palette);
+            }
             let item = if marked {
                 Item::choice(&choice.text, choice.selected)
             } else {
@@ -458,6 +597,10 @@ fn pick(
             };
             let item = match &choice.disabled {
                 Some(reason) => item.disabled(reason),
+                None => item,
+            };
+            let item = match choice.badge {
+                Some(environment) => item.badge(environment),
                 None => item,
             };
             if item.show(ui, look, palette).clicked() {

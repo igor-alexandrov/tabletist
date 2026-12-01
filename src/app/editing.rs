@@ -325,6 +325,7 @@ impl App {
                 .unwrap_or_default(),
             Action::CloseConnTab(tab)
             | Action::Disconnect(tab)
+            | Action::CancelConnecting(tab)
             | Action::SwitchDatabase { tab, .. }
             | Action::Connect { tab, .. } => all(*tab),
             _ => Vec::new(),
@@ -1994,14 +1995,15 @@ impl App {
             // Export: the float, in a format, or at once to a path. Bare
             // `:w` is the line above, and never reaches these.
             (Typed::Command(Command::Export), _) if rows_here => {
-                // After a failure, the same export again.
-                if self.exporting.as_ref().is_some_and(|exporting| {
+                // After a failure, the same export again: the one whose
+                // line shows (spec 4, S14).
+                if self.shown_export().is_some_and(|exporting| {
                     matches!(
                         exporting.status,
                         crate::export_sheet::ExportStatus::Failed { .. }
                     )
                 }) {
-                    return self.export_failure_action();
+                    return self.export_failure_action(None);
                 }
                 Action::OpenExport { tab, format: None }
             }
@@ -2036,7 +2038,7 @@ impl App {
                 let replace = command == Command::ExportOver;
                 Action::ExportTo { tab, path, replace }
             }
-            (Typed::Command(Command::CancelExport), _) => Action::CancelExport,
+            (Typed::Command(Command::CancelExport), _) => Action::CancelExport(None),
             (Typed::Command(Command::DiscardChanges), Some((id, _))) => {
                 Action::DiscardEdits { tab, id }
             }
@@ -2377,6 +2379,9 @@ impl App {
                 let fits = object.rows.value.as_ref().is_some_and(|page| {
                     let wide = |row: &Vec<tabletist_db::Value>| row.len() == page.columns.len();
                     !reaches_its_own
+                        // A file's rows each move to their place in the
+                        // file as written: the page is read again.
+                        && page.positions.is_none()
                         && rows.len() == saving.rows.len()
                         && rows.iter().all(wide)
                         && saving.rows.iter().all(|&at| at < page.rows.len())
@@ -2495,6 +2500,17 @@ impl App {
                     // reached rows the save did not name: read it again. A
                     // new row is nowhere until the page says where.
                     object.off_new_rows();
+                    // A file's rows have moved: its page takes no edit
+                    // until the one read next replaces it, whatever comes
+                    // of that read.
+                    if let Some(positions) = object
+                        .rows
+                        .value
+                        .as_mut()
+                        .and_then(|page| page.positions.as_mut())
+                    {
+                        positions.copy = crate::edit::MOVED;
+                    }
                     // How many rows the table has now is not known for
                     // sure on this path: a trigger may have written too, a
                     // delete may have reached rows the save did not name.

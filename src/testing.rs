@@ -33,6 +33,9 @@ pub struct Harness {
     pub painted: Vec<(String, egui::Color32)>,
     /// Where the last frame painted each piece of text, in points.
     pub text_rects: Vec<(String, egui::Rect)>,
+    /// Each piece of text the last frame painted, where, and the rect it
+    /// was clipped to: what shows it.
+    pub clipped_text: Vec<(String, egui::Rect, egui::Rect)>,
     /// Where the last frame drew each row of a grid, as a screen reader
     /// has it: what [`Harness::is_row_number`] reads.
     pub grid_rows: Vec<egui::Rect>,
@@ -217,12 +220,20 @@ impl Harness {
     fn collect(&mut self, output: &egui::FullOutput) {
         self.painted.clear();
         self.text_rects.clear();
+        self.clipped_text.clear();
         self.slanted.clear();
         self.struck.clear();
         self.fills.clear();
         self.strokes.clear();
         self.outlines.clear();
         for clipped in &output.shapes {
+            let mut rects = Vec::new();
+            collect_text(&clipped.shape, &mut Vec::new(), &mut rects);
+            self.clipped_text.extend(
+                rects
+                    .into_iter()
+                    .map(|(text, rect)| (text, rect, clipped.clip_rect)),
+            );
             collect_text(&clipped.shape, &mut self.painted, &mut self.text_rects);
             collect_slanted(&clipped.shape, &mut self.slanted);
             collect_struck(&clipped.shape, &mut self.struck);
@@ -277,11 +288,13 @@ impl Harness {
     }
 
     /// Clicks the widget labelled `label` through AccessKit: a button if
-    /// there is one, else any node with that label (selectable labels and
-    /// toggles get other roles).
+    /// there is one, else the sidebar's row of that table, view or group,
+    /// else any node with that label (selectable labels and toggles get
+    /// other roles).
     pub fn click(&mut self, label: &str) {
         let tree = self.settle();
         let target = node(&tree, label, Role::Button)
+            .or_else(|| tree_row(&tree, label))
             .or_else(|| node(&tree, label, Role::Tab))
             .or_else(|| {
                 tree.nodes
@@ -545,6 +558,30 @@ pub fn node(tree: &TreeUpdate, label: &str, role: Role) -> Option<NodeId> {
         .map(|(id, _)| *id)
 }
 
+/// The sidebar's row of the object or group `name`: a tree item, named
+/// with what it is after its name ("orders, table", "book_, 2 tables").
+pub fn tree_row(tree: &TreeUpdate, name: &str) -> Option<NodeId> {
+    // What follows the name: an object's kind, or a group's count.
+    let kind = |rest: &str| {
+        matches!(rest, "table" | "view" | "materialized view")
+            || rest
+                .strip_suffix(" tables")
+                .or_else(|| rest.strip_suffix(" table"))
+                .is_some_and(|count| !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit()))
+    };
+    tree.nodes
+        .iter()
+        .find(|(_, node)| {
+            node.role() == Role::TreeItem
+                && node
+                    .label()
+                    .and_then(|label| label.strip_prefix(name))
+                    .and_then(|rest| rest.strip_prefix(", "))
+                    .is_some_and(kind)
+        })
+        .map(|(id, _)| *id)
+}
+
 /// Where the node labelled `label` with `role` sits, in points.
 pub fn bounds(tree: &TreeUpdate, label: &str, role: Role) -> Option<egui::Rect> {
     let id = node(tree, label, role)?;
@@ -593,6 +630,42 @@ use tabletist_db::{Driver, ObjectInfo, ObjectKind};
 
 pub fn last_sent(app: &App) -> &Command {
     app.backend.sent.last().expect("a command was sent")
+}
+
+/// The newest `ListTree` `app` sent: its session, the schemas' request,
+/// the objects' request, and the schema it guessed.
+pub fn tree_asked(app: &App) -> (SessionId, RequestId, RequestId, String) {
+    app.backend
+        .sent
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            Command::ListTree {
+                session,
+                schemas,
+                objects,
+                schema,
+            } => Some((*session, *schemas, *objects, schema.clone())),
+            _ => None,
+        })
+        .expect("a ListTree was sent")
+}
+
+/// Answers the newest `ListTree` `app` sent: `schemas`, and then the
+/// guessed schema's `objects`.
+pub fn answer_tree(app: &mut App, schemas: Vec<String>, objects: Vec<ObjectInfo>) {
+    let (session, listed, tables, schema) = tree_asked(app);
+    app.apply(Action::Backend(Event::Schemas {
+        session,
+        request: listed,
+        result: Ok(schemas),
+    }));
+    app.apply(Action::Backend(Event::Objects {
+        session,
+        request: tables,
+        schema,
+        result: Ok(objects),
+    }));
 }
 
 impl Harness {
@@ -659,23 +732,13 @@ impl Harness {
             encrypted: false,
             access: crate::testing::asked_access(&self.app),
         }));
-        let Command::ListSchemas { request, .. } = *last_sent(&self.app) else {
-            panic!("expected ListSchemas");
+        // The schemas and the guessed default schema's objects, asked
+        // together.
+        let Command::ListTree { schema, .. } = last_sent(&self.app) else {
+            panic!("expected ListTree");
         };
-        self.app.apply(Action::Backend(Event::Schemas {
-            session,
-            request,
-            result: Ok(vec!["main".into()]),
-        }));
-        let Command::ListObjects { request, .. } = *last_sent(&self.app) else {
-            panic!("expected ListObjects for the default schema");
-        };
-        self.app.apply(Action::Backend(Event::Objects {
-            session,
-            request,
-            schema: "main".into(),
-            result: Ok(objects),
-        }));
+        assert_eq!(schema, "main");
+        answer_tree(&mut self.app, vec!["main".into()], objects);
         tab
     }
 }
@@ -809,7 +872,8 @@ impl Harness {
         (tab, id)
     }
 
-    /// Answers the newest FetchRows command with `page`.
+    /// Answers the newest FetchRows command, or the page of the newest
+    /// Open, with `page`.
     pub fn answer_rows(&mut self, page: RowPage) {
         let (session, request) = self
             .app
@@ -820,10 +884,15 @@ impl Harness {
             .find_map(|command| match command {
                 Command::FetchRows {
                     session, request, ..
+                }
+                | Command::Open {
+                    session,
+                    rows: request,
+                    ..
                 } => Some((*session, *request)),
                 _ => None,
             })
-            .expect("a FetchRows was sent");
+            .expect("a FetchRows or an Open was sent");
         self.app.apply(Action::Backend(Event::Rows {
             session,
             request,
@@ -831,7 +900,8 @@ impl Harness {
         }));
     }
 
-    /// Answers the latest `Describe` with `structure`.
+    /// Answers the latest `Describe`, or the structure of the latest
+    /// `Open`, with `structure`.
     pub fn answer_structure(&mut self, structure: tabletist_db::Structure) {
         let (session, request) = self
             .app
@@ -842,10 +912,15 @@ impl Harness {
             .find_map(|command| match command {
                 Command::Describe {
                     session, request, ..
+                }
+                | Command::Open {
+                    session,
+                    structure: request,
+                    ..
                 } => Some((*session, *request)),
                 _ => None,
             })
-            .expect("a Describe was sent");
+            .expect("a Describe or an Open was sent");
         self.app.apply(Action::Backend(Event::Structure {
             session,
             request,
@@ -1088,6 +1163,7 @@ impl Harness {
             close_requested: false,
             painted: Vec::new(),
             text_rects: Vec::new(),
+            clipped_text: Vec::new(),
             grid_rows: Vec::new(),
             slanted: Vec::new(),
             struck: Vec::new(),

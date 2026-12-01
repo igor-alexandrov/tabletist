@@ -97,7 +97,7 @@ fn every_rows_controls_are_described_by_its_small_print() {
                 for node in found {
                     assert_eq!(
                         node.description(),
-                        said,
+                        said.map(crate::i18n::Msgid::english),
                         "{:?} in {} on {shown:?}",
                         node.label(),
                         look.name
@@ -125,7 +125,6 @@ fn options_of_a_few_values_are_radio_groups_named_by_the_option() {
     let segmented = [
         (SettingsPane::General, OptionId::Timestamps),
         (SettingsPane::General, OptionId::GroupDigits),
-        (SettingsPane::Appearance, OptionId::InterfaceSize),
         (SettingsPane::Appearance, OptionId::RowHeight),
         (SettingsPane::Appearance, OptionId::TableList),
         (SettingsPane::Appearance, OptionId::EnvBar),
@@ -136,9 +135,6 @@ fn options_of_a_few_values_are_radio_groups_named_by_the_option() {
             .terminal
             .then_some((SettingsPane::General, OptionId::ValueTags));
         for (shown, option) in segmented.into_iter().chain(check) {
-            if look.terminal && option == OptionId::InterfaceSize {
-                continue;
-            }
             let mut harness = pane(look, shown);
             let tree = harness.settle();
             let name = name(&harness, option);
@@ -201,7 +197,8 @@ fn the_agents_panes_own_controls_are_described_by_what_is_written_beside_them() 
         .iter()
         .map(|(_, node)| node)
         .find(|node| {
-            node.role() == Role::CheckBox && node.label() == Some(label(OptionId::AgentsOn))
+            node.role() == Role::CheckBox
+                && node.label() == Some(label(OptionId::AgentsOn).english())
         })
         .expect("the server's switch");
     assert!(
@@ -231,9 +228,9 @@ fn a_missing_data_fonts_warning_describes_both_its_menus() {
             .nodes
             .iter()
             .map(|(_, node)| node)
-            .find(|node| node.role() == Role::ComboBox && node.label() == Some(menu))
-            .unwrap_or_else(|| panic!("no menu {menu}"));
-        assert_eq!(node.description(), Some(warning), "{menu}");
+            .find(|node| node.role() == Role::ComboBox && node.label() == Some(menu.english()))
+            .unwrap_or_else(|| panic!("no menu {}", menu.english()));
+        assert_eq!(node.description(), Some(warning), "{}", menu.english());
     }
 }
 
@@ -285,6 +282,7 @@ fn the_terminal_generals_rows_are_described_by_their_hints() {
         &mut harness,
         SettingsPane::General,
         &[
+            (OptionId::Language, Some(super::language_tests::SYSTEM_HINT)),
             (
                 OptionId::OnLaunch,
                 Some("or connections · a chosen connection"),
@@ -315,15 +313,17 @@ fn the_terminal_generals_rows_are_described_by_their_hints() {
 fn the_terminal_appearances_rows_are_described_by_their_hints() {
     let mut harness = pane(Look::omarchy(), SettingsPane::Appearance);
     let size = format!(
-        "{} / {} anywhere",
+        "{} / {} / {} anywhere · rows and panes grow with it",
         key(&harness, Command::LargerText),
-        key(&harness, Command::SmallerText)
+        key(&harness, Command::SmallerText),
+        key(&harness, Command::DefaultTextSize)
     );
     let list = format!("default; {} toggles", key(&harness, Command::ToggleTree));
     described_by_hints(
         &mut harness,
         SettingsPane::Appearance,
         &[
+            (OptionId::Look, Some("classic is the system's own look")),
             (OptionId::Theme, Some("now: dark, from the system")),
             // The row has no control but its own: nothing is read from
             // fontconfig in a test.

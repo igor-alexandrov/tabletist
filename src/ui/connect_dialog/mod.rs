@@ -5,6 +5,12 @@
 
 mod agents;
 mod choice;
+mod files;
+#[cfg(test)]
+pub(crate) use files::source_line_id;
+mod group;
+mod join;
+mod reading;
 mod sheet;
 mod terminal;
 
@@ -16,11 +22,14 @@ use tabletist_db::{Driver, TlsMode};
 
 use crate::connections::PasswordMode;
 use crate::env::{EnvColors, Environment, Platform, env_colors};
-use crate::i18n::{Locale, gettext};
+use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext};
 use crate::keymap::{Command, Keymap, Scope};
-use crate::model::{Action, ConnectionForm, LoadedTables, SshAuthKind, SshHints, TestState};
+use crate::model::{
+    Action, ConnectionForm, FilesFound, FilesKind, LoadedTables, SourceNames, SshAuthKind,
+    SshHints, TestState,
+};
 use crate::style::Icon;
-use crate::theme::{self, Look, Palette, Typeface};
+use crate::theme::{self, Look, Palette};
 use crate::typography::{Text, TextRole};
 use crate::ui::widgets::{self, ButtonSpec};
 use crate::ui::{Paint, menu};
@@ -28,18 +37,115 @@ use crate::ui::{Paint, menu};
 use sheet::{body, footer, header};
 use terminal::{terminal_body, terminal_footer, terminal_header, terminal_row};
 
-/// The TLS modes by their libpq names, as the picker says them.
-const TLS_MODES: [(TlsMode, &str); 5] = [
-    (TlsMode::Disable, "disable"),
-    (TlsMode::Prefer, "prefer"),
-    (TlsMode::Require, "require"),
-    (TlsMode::VerifyCa, "verify-ca"),
-    (TlsMode::VerifyFull, "verify-full"),
+/// The TLS modes by their libpq names, as the picker says them: the same
+/// in every language.
+const TLS_MODES: [(TlsMode, Msgid); 5] = [
+    (TlsMode::Disable, Msgid::as_is("disable")),
+    (TlsMode::Prefer, Msgid::as_is("prefer")),
+    (TlsMode::Require, Msgid::as_is("require")),
+    (TlsMode::VerifyCa, Msgid::as_is("verify-ca")),
+    (TlsMode::VerifyFull, Msgid::as_is("verify-full")),
 ];
 
-const INTERCEPT_WARNING: &str = "The password can be intercepted on the network. \
+/// What the Type row says beside its choices: what a choice changes, and
+/// what the file types are.
+fn type_hint(driver: Driver) -> Msgid {
+    match driver {
+        Driver::Sqlite => msgid("One database file on this computer"),
+        Driver::Files => msgid("Opens CSV, Parquet, JSON, Excel and .duckdb files as tables"),
+        Driver::Postgres | Driver::MySql | Driver::BigQuery => msgid("Changes the fields below"),
+    }
+}
+
+/// Whether the form is a Files connection's: no URL, a Source, keys of
+/// its own.
+fn is_files(form: &ConnectionForm) -> bool {
+    match form.driver {
+        Driver::Files => true,
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => false,
+    }
+}
+
+/// What a Files connection's read-only box says while it is on.
+const FILES_READ_ONLY_NOTE: Msgid = msgid(
+    "Files open read-only. Turn off to edit: changes are kept until you save, and saving \
+     rewrites the whole file.",
+);
+
+/// The largest of the form's files a save writes again whole, with its
+/// size as the found line says it: what the note of a Files connection
+/// that edits names. `None` until the Source is read, or where it has none.
+fn largest_rewritten(form: &ConnectionForm) -> Option<(String, String)> {
+    let FilesFound::Read(scan) = &form.files_found else {
+        return None;
+    };
+    let reading = &form.files_csv;
+    let file = scan
+        .files
+        .iter()
+        .filter(|file| file.format.rewritten() && !reading.skips(&file.path))
+        .max_by_key(|file| file.size)?;
+    Some((
+        tabletist_db::files::file_name(&file.path),
+        tabletist_db::files::size_text(file.size),
+    ))
+}
+
+/// Whether the form's files read so far hold a `.duckdb` file a save
+/// would change in place: one not skipped.
+fn changes_in_place(form: &ConnectionForm) -> bool {
+    let FilesFound::Read(scan) = &form.files_found else {
+        return false;
+    };
+    scan.files
+        .iter()
+        .any(|file| file.format.is_database() && !form.files_csv.skips(&file.path))
+}
+
+/// What a Files connection's read-only box says while it is off: that a
+/// save writes a whole file, and the largest it would, and that a
+/// `.duckdb` file is changed in place.
+fn files_editing_note(form: &ConnectionForm, locale: Locale) -> String {
+    match (largest_rewritten(form), changes_in_place(form)) {
+        (Some((file, size)), true) => crate::i18n::fill(
+            &gettext(
+                locale,
+                "Editing is on. Changes are kept until you save; saving rewrites the whole file, \
+                 so {file} ({size}) is written again in full; .duckdb files are changed in place.",
+            ),
+            &[("{file}", &file), ("{size}", &size)],
+        ),
+        (None, true) => gettext(
+            locale,
+            "Editing is on. Changes are kept until you save; .duckdb files are changed in place, \
+             in a transaction.",
+        )
+        .into_owned(),
+        (Some((file, size)), false) => crate::i18n::fill(
+            &gettext(
+                locale,
+                "Editing is on. Changes are kept until you save; saving rewrites the whole file, \
+                 so {file} ({size}) is written again in full.",
+            ),
+            &[("{file}", &file), ("{size}", &size)],
+        ),
+        (None, false) => gettext(
+            locale,
+            "Editing is on. Changes are kept until you save; saving rewrites the whole file.",
+        )
+        .into_owned(),
+    }
+}
+
+/// Why a Files connection's URL tab is off, as its tooltip says it.
+const NO_URL: Msgid =
+    msgid("Files connections have no URL. Choose a folder or files under Source.");
+
+const INTERCEPT_WARNING: Msgid = msgid(
+    "The password can be intercepted on the network. \
                                  To prevent it, verify the certificate and host, \
-                                 or use an SSH tunnel.";
+                                 or use an SSH tunnel.",
+);
 
 /// Where the dialog's top edge settled once it opened (see [`Placement`]).
 fn placement_id() -> egui::Id {
@@ -68,7 +174,7 @@ struct Placement {
 /// without a tunnel or a message, rounded up. The sheet's is the macOS
 /// look's, the taller of its two.
 fn reserve(look: &Look) -> f32 {
-    if look.terminal { 615.0 } else { 815.0 }
+    if look.terminal { 615.0 } else { 885.0 }
 }
 
 /// Where the top edge of a dialog `height` tall goes on a screen
@@ -107,8 +213,15 @@ impl<'a> Skin<'a> {
     }
 
     /// `text` translated, in the look's case.
-    fn say(&self, text: &'static str) -> String {
-        self.look.label(&gettext(self.locale, text))
+    fn say(&self, text: Msgid) -> String {
+        self.look.label(&text.say(self.locale))
+    }
+
+    /// What a closed section's terminal heading ends with: the key that
+    /// chooses, as the keymap has it, and "opens".
+    fn opens(&self, ctx: &egui::Context) -> String {
+        let key = crate::ui::keys::written(ctx, self.look, crate::keymap::Command::FormChoose);
+        format!("{key} {}", self.say(msgid("opens")))
     }
 
     /// `environment`'s colours in this look and palette.
@@ -184,30 +297,31 @@ impl<'a> Skin<'a> {
         ink
     }
 
-    /// Where saved passwords go, as this platform calls it.
-    fn keyring(&self) -> &'static str {
-        if self.look.faces.typeface == Typeface::Plex {
-            "Keychain"
+    /// Where saved passwords go, as this platform calls it
+    /// ([`Look::keychain`]).
+    fn keyring(&self) -> Msgid {
+        if self.look.keychain(crate::update::release::Os::current()) {
+            msgid("Keychain")
         } else {
-            "Keyring"
+            msgid("Keyring")
         }
     }
 
     /// The name of the box that keeps the SSH secret: the database
     /// password's has the same text beside it.
-    fn ssh_keyring(&self) -> &'static str {
-        if self.look.faces.typeface == Typeface::Plex {
-            "Keychain for the SSH secret"
+    fn ssh_keyring(&self) -> Msgid {
+        if self.look.keychain(crate::update::release::Os::current()) {
+            msgid("Keychain for the SSH secret")
         } else {
-            "Keyring for the SSH secret"
+            msgid("Keyring for the SSH secret")
         }
     }
 
-    fn saved_hint(&self) -> &'static str {
-        if self.look.faces.typeface == Typeface::Plex {
-            "Saved in the keychain"
+    fn saved_hint(&self) -> Msgid {
+        if self.look.keychain(crate::update::release::Os::current()) {
+            msgid("Saved in the keychain")
         } else {
-            "Saved in the keyring"
+            msgid("Saved in the keyring")
         }
     }
 
@@ -243,13 +357,15 @@ pub fn lists_names(form: &ConnectionForm) -> bool {
 /// `loaded` is what an open window of the connection the form edits has
 /// loaded, read again on each frame, as a sidebar loads: `None` where it
 /// lists no names ([`lists_names`]), is a new connection, or no window of
-/// it is open.
+/// it is open. `groups` is what Group offers, read again on each frame
+/// too.
 pub fn show(
     ctx: &egui::Context,
     paint: Paint,
     form: &mut ConnectionForm,
     keymap: &Keymap,
     loaded: Option<LoadedTables>,
+    groups: crate::connections::groups::Choices,
 ) -> Vec<Action> {
     let Paint {
         locale,
@@ -288,6 +404,7 @@ pub fn show(
         _ => None,
     };
     form.agents_loaded = loaded;
+    form.group_choices = groups;
     let placement: Placement = ctx
         .data(|data| data.get_temp(placement_id()))
         .unwrap_or_default();
@@ -297,7 +414,35 @@ pub fn show(
     // it again on each one, and a last time on the first frame shown.
     let focus_name = form.focus_name;
     form.focus_name &= measuring;
+    // So with Group's field, when the form opens at it (New group… in a
+    // row's menu): its ask is kept for the first frame shown.
+    let keep_group = form.focus_group && measuring;
     let mut actions: Vec<Action> = wanted.into_iter().collect();
+    // The names under a Files path line, while they show: their keys come
+    // before the form's Enter and Esc, and are not the line's to move its
+    // cursor with. Enter held from the press that took a name takes
+    // nothing more.
+    let on_line =
+        ctx.memory(|memory| memory.focused()) == Some(files::source_line_id(form.files_kind));
+    if look.terminal && is_files(form) && on_line && form.lit_source_name().is_some() {
+        ctx.input_mut(|input| {
+            let pick = on(input, Command::PathPick);
+            if pick.count > 0 {
+                crate::ui::keys::take_enter(input);
+                if pick.fresh {
+                    actions.push(Action::SourceNames(SourceNames::Take(None)));
+                }
+            } else if on(input, Command::ClosePathList).count > 0 {
+                actions.push(Action::SourceNames(SourceNames::Close));
+            } else {
+                let step = on(input, Command::PathNext).count as isize
+                    - on(input, Command::PathPrevious).count as isize;
+                if step != 0 {
+                    actions.push(Action::SourceNames(SourceNames::Move(step)));
+                }
+            }
+        });
+    }
     // The dialog's own keys are taken before anything draws: a focused
     // button would read the chord that saves and connects as a press of
     // itself. An open list keeps them, as it keeps Escape. A press of its
@@ -314,6 +459,13 @@ pub fn show(
             }
             if on(input, Command::FormTest).fresh && !testing {
                 actions.push(Action::TestConnection);
+            }
+            // A Files connection's file chooser.
+            if is_files(form) && on(input, Command::FormPick).fresh {
+                actions.push(match form.files_kind {
+                    FilesKind::Folder => Action::PickFolder,
+                    FilesKind::Files => Action::PickDataFiles,
+                });
             }
         });
     }
@@ -372,6 +524,7 @@ pub fn show(
                     body(ui, form, &skin, focus_name, &mut actions);
                 }
             });
+        form.focus_group |= keep_group;
         messages.show(ui, &skin, &mut actions);
         if look.terminal {
             terminal_footer(ui, form, &skin, &mut actions);
@@ -396,6 +549,15 @@ pub fn show(
     }
     if modal.is_top_modal && !modal.any_popup_open {
         let typing = ctx.text_edit_focused();
+        // The override whose row has the keyboard, which `R` resets (the
+        // terminal look's key).
+        let mut reset = reading::focused_override(ctx, form);
+        // The attach list's row whose box has the keyboard, and the row
+        // the arrows move it to.
+        let attaching = is_files(form)
+            .then(|| crate::ui::attach_list::focused(ctx, form.joinable.len()))
+            .flatten();
+        let mut moved_to = None;
         let toggle_url = ctx.input_mut(|input| {
             // The form's cancel closes the dialog, unless it is closing an
             // open list first.
@@ -406,12 +568,13 @@ pub fn show(
             // one, when it is not a letter being typed.
             let mut toggled = false;
             if !typing {
-                let form = crate::keymap::When::ConnectionForm;
+                let when = crate::keymap::When::ConnectionForm;
                 input.events.retain(|event| {
                     let egui::Event::Key {
                         key,
                         pressed: true,
                         modifiers,
+                        repeat,
                         ..
                     } = event
                     else {
@@ -421,12 +584,75 @@ pub fn show(
                         .filter(|_| !(modifiers.command || modifiers.ctrl || modifiers.alt));
                     let command = letter.and_then(|letter| {
                         let typed = letter.to_string();
-                        crate::ui::keys::prompt_letter(keymap, layout, form, &typed)
+                        crate::ui::keys::prompt_letter(keymap, layout, when, &typed)
                     });
-                    let pastes = command == Some(Command::FormPasteUrl);
-                    toggled |= pastes;
-                    !pastes
+                    // A Files connection has no URL; its list has letters
+                    // of its own.
+                    let files = is_files(form);
+                    let listed = files && form.files_kind == FilesKind::Files;
+                    match command {
+                        Some(Command::FormPasteUrl) if !files => {
+                            toggled = true;
+                            false
+                        }
+                        Some(Command::FormAddFiles) if listed => {
+                            actions.push(Action::PickDataFiles);
+                            false
+                        }
+                        Some(
+                            command @ (Command::FormFixText
+                            | Command::FormFixEmpty
+                            | Command::FormFixSkip),
+                        ) if files && form.first_failure().is_some() => {
+                            // Once a press: a held key would mend the next
+                            // file too once the Test runs again, unseen.
+                            if *repeat {
+                                return false;
+                            }
+                            actions.push(Action::FixFile(match command {
+                                Command::FormFixText => crate::model::FileFix::Text,
+                                Command::FormFixEmpty => crate::model::FileFix::Empty,
+                                _ => crate::model::FileFix::Skip,
+                            }));
+                            false
+                        }
+                        Some(Command::FormResetOverride) if files => {
+                            // Once a press: a held `R` would take off the
+                            // override that moves up into its place, and on.
+                            if !*repeat && let Some(at) = reset.take() {
+                                actions.push(Action::SetCsv(crate::model::CsvChange::Reset(at)));
+                            }
+                            false
+                        }
+                        Some(Command::FormRemoveFile) if listed => {
+                            if let Some(at) = form
+                                .files_cursor
+                                .or((!form.files_list.is_empty()).then_some(0))
+                            {
+                                actions.push(Action::RemoveFile(at));
+                            }
+                            false
+                        }
+                        _ => true,
+                    }
                 });
+                // The arrows move through the attach list while one of its
+                // boxes has the keyboard, else through the list of files.
+                if let Some(at) = attaching {
+                    let step = moves(input, keymap, layout);
+                    let rows = form.joinable.len() as isize;
+                    let next = (at as isize + step).clamp(0, rows - 1) as usize;
+                    if next != at {
+                        moved_to = Some(crate::ui::attach_list::toggle_id(next));
+                    }
+                } else if is_files(form) && form.files_kind == FilesKind::Files {
+                    let rows = form.files_list.len();
+                    let step = moves(input, keymap, layout);
+                    if rows > 0 && step != 0 {
+                        let at = form.files_cursor.unwrap_or(0) as isize + step;
+                        form.files_cursor = Some(at.clamp(0, rows as isize - 1) as usize);
+                    }
+                }
             }
             toggled
         });
@@ -435,7 +661,14 @@ pub fn show(
         if toggle_url {
             show_url(ctx, form, !form.url_mode);
         }
+        if let Some(id) = moved_to {
+            ctx.memory_mut(|memory| memory.request_focus(id));
+        }
     }
+    resets_once(&mut actions);
+    // A save goes last: what the same frame changed in the form (a key's
+    // Reset, a choice) is saved with it, not dropped with the dialog.
+    actions.sort_by_key(|action| matches!(action, Action::SaveConnection { .. }));
     actions
 }
 
@@ -443,6 +676,23 @@ pub fn show(
 /// settles its own top edge.
 pub fn fold(ctx: &egui::Context) {
     ctx.data_mut(|data| data.remove::<Placement>(placement_id()));
+}
+
+/// How far the form's list was asked to move this frame, by the keys the
+/// keymap gives it: up by one, down by one, or not.
+fn moves(
+    input: &mut egui::InputState,
+    keymap: &crate::keymap::Keymap,
+    layout: crate::keymap::Layout,
+) -> isize {
+    let mut step = 0;
+    for keys in keymap.chords_now(layout, Command::FormTableMove, Scope::Prompt, true) {
+        let way = if keys == "up" { -1 } else { 1 };
+        if crate::ui::keys::presses(input, layout, keys).count > 0 {
+            step += way;
+        }
+    }
+    step
 }
 
 /// Shows or hides the URL field; shown, it takes the keyboard.
@@ -517,11 +767,11 @@ fn style_controls(ui: &mut Ui, skin: &Skin) {
     ui.spacing_mut().interact_size.y = skin.field_height();
 }
 
-fn title(form: &ConnectionForm) -> &'static str {
+fn title(form: &ConnectionForm) -> Msgid {
     if form.editing.is_some() {
-        "Edit connection"
+        msgid("Edit connection")
     } else {
-        "New connection"
+        msgid("New connection")
     }
 }
 
@@ -536,7 +786,8 @@ fn subtitle(form: &ConnectionForm, skin: &Skin) -> String {
     }
     if skin.environment != Environment::None {
         // As its badge says it on the sheet, in the look's case.
-        parts.push(skin.say(skin.environment.label(Platform::Native)));
+        // The environment's name stays English in every language.
+        parts.push(skin.look.label(skin.environment.label(Platform::Native)));
     }
     if parts.is_empty() {
         parts.push(skin.look.label(form.driver.label()));
@@ -666,13 +917,13 @@ fn side_gap(skin: &Skin) -> f32 {
 fn field_with_button(
     ui: &mut Ui,
     button: &str,
-    name: &'static str,
+    name: Msgid,
     skin: &Skin,
     field: impl FnOnce(&mut Ui) -> Response,
 ) -> (Response, bool) {
     let Skin { look, palette, .. } = *skin;
     let height = skin.field_height();
-    let name = gettext(skin.locale, name);
+    let name = name.say(skin.locale);
     let spec = || side_button(button, &name, skin);
     let gap = side_gap(skin);
     let width = spec().width(ui, look);
@@ -700,8 +951,8 @@ fn field_with_button(
 /// Names `response` for screen readers, where no label beside it does.
 /// Only the name is set: the node keeps the role and the state egui gave
 /// it, so a password field stays one and a check box keeps its mark.
-fn named(response: &Response, name: &'static str, skin: &Skin) {
-    let name = gettext(skin.locale, name);
+fn named(response: &Response, name: Msgid, skin: &Skin) {
+    let name = name.say(skin.locale);
     response
         .ctx
         .accesskit_node_builder(response.id, |node| node.set_label(&*name));
@@ -752,10 +1003,10 @@ fn set_keeps(mode: &mut PasswordMode, keep: bool) {
 fn file_field(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec<Action>) {
     let role = skin.value_role();
     let height = skin.field_height();
-    let choose = skin.say("Choose…");
+    let choose = skin.say(msgid("Choose…"));
     let mut pick = |ui: &mut Ui, label: egui::Id| {
         let (field, clicked) =
-            field_with_button(ui, &choose, "Choose a database file", skin, |ui| {
+            field_with_button(ui, &choose, msgid("Choose a database file"), skin, |ui| {
                 ui.add(input(ui, &mut form.sqlite_path, role, height, skin))
             });
         field.labelled_by(label);
@@ -764,14 +1015,14 @@ fn file_field(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut
         }
     };
     if skin.look.terminal {
-        terminal_row(ui, &skin.say("File"), skin, |ui, label| {
+        terminal_row(ui, &skin.say(msgid("File")), skin, |ui, label| {
             pick(ui, label);
         });
     } else {
         let label = widgets::label(
             ui,
             TextRole::Secondary,
-            &skin.say("File"),
+            &skin.say(msgid("File")),
             skin.palette.secondary,
             skin.look,
         );
@@ -791,12 +1042,12 @@ fn uses_ca_file(mode: TlsMode) -> bool {
 
 /// What an empty CA file means in each mode. verify-ca refuses the system
 /// roots: they vouch for any public certificate.
-fn ca_hint(mode: TlsMode) -> &'static str {
+fn ca_hint(mode: TlsMode) -> Msgid {
     match mode {
-        TlsMode::Require => "None (not checked)",
-        TlsMode::VerifyCa => "Required",
-        TlsMode::VerifyFull => "System certificates",
-        TlsMode::Disable | TlsMode::Prefer => "Not used",
+        TlsMode::Require => msgid("None (not checked)"),
+        TlsMode::VerifyCa => msgid("Required"),
+        TlsMode::VerifyFull => msgid("System certificates"),
+        TlsMode::Disable | TlsMode::Prefer => msgid("Not used"),
     }
 }
 
@@ -815,8 +1066,8 @@ fn ca_field(
     ui.add_enabled_ui(uses_ca_file(form.tls), |ui| {
         let (field, clicked) = field_with_button(
             ui,
-            &skin.say("Choose…"),
-            "Choose a CA certificate",
+            &skin.say(msgid("Choose…")),
+            msgid("Choose a CA certificate"),
             skin,
             |ui| {
                 let hint = hint(ui, &placeholder, role, skin);
@@ -832,16 +1083,16 @@ fn ca_field(
 
 /// The warning under the TLS mode when it leaves the password readable.
 fn intercept_warning(ui: &mut Ui, skin: &Skin) {
-    let text = gettext(skin.locale, INTERCEPT_WARNING);
+    let text = INTERCEPT_WARNING.say(skin.locale);
     note(ui, &text, skin.palette.warning, skin);
 }
 
 /// What the SSH secret is, for the chosen login.
-fn ssh_secret_name(auth: SshAuthKind) -> &'static str {
+fn ssh_secret_name(auth: SshAuthKind) -> Msgid {
     if auth == SshAuthKind::Password {
-        "SSH password"
+        msgid("SSH password")
     } else {
-        "Passphrase"
+        msgid("Passphrase")
     }
 }
 
@@ -935,20 +1186,34 @@ fn ssh_key_hint(hints: &SshHints, skin: &Skin) -> Option<String> {
 }
 
 /// What goes under the SSH host, and its colour: the host name
-/// ~/.ssh/config resolves the typed host to, or why the tunnel cannot
-/// follow the config there. `None` when there is nothing to say.
+/// ~/.ssh/config resolves the typed host to, and the ProxyJump or
+/// ProxyCommand the tunnel goes through. `None` when there is nothing to
+/// say.
 fn ssh_host_note(hints: &SshHints, skin: &Skin) -> Option<(String, Color32)> {
-    let warning = match &hints.proxy {
-        Some(Proxy::Jump(_)) => Some("Uses ProxyJump, which Tabletist does not support yet."),
-        Some(Proxy::Command(_)) => Some("Uses ProxyCommand, which Tabletist does not support yet."),
-        Some(Proxy::Off) | None => None,
+    let locale = skin.locale;
+    // Whole sentences, so a translation can put the host and the hops where
+    // its language wants them.
+    let sentence = match (&hints.host_name, &hints.proxy) {
+        (Some(_), Some(Proxy::Jump(_))) => {
+            msgid("{name} through ProxyJump {hops} from ~/.ssh/config")
+        }
+        (Some(_), Some(Proxy::Command(_))) => {
+            msgid("{name} through a ProxyCommand from ~/.ssh/config")
+        }
+        (None, Some(Proxy::Jump(_))) => msgid("Through ProxyJump {hops} from ~/.ssh/config"),
+        (None, Some(Proxy::Command(_))) => msgid("Through a ProxyCommand from ~/.ssh/config"),
+        (Some(name), Some(Proxy::Off) | None) => {
+            let text = gettext(locale, "{name} from ~/.ssh/config").replace("{name}", name);
+            return Some((text, skin.palette.dim));
+        }
+        (None, Some(Proxy::Off) | None) => return None,
     };
-    if let Some(warning) = warning {
-        let text = gettext(skin.locale, warning).to_string();
-        return Some((text, skin.palette.warning));
-    }
-    let name = hints.host_name.as_ref()?;
-    let text = format!("{name} {}", gettext(skin.locale, "from ~/.ssh/config"));
+    let hops = match &hints.proxy {
+        Some(Proxy::Jump(hops)) => hops.as_str(),
+        _ => "",
+    };
+    let name = hints.host_name.as_deref().unwrap_or("");
+    let text = crate::i18n::fill(&sentence.say(locale), &[("{hops}", hops), ("{name}", name)]);
     Some((text, skin.palette.dim))
 }
 
@@ -969,6 +1234,7 @@ fn url_field(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) -> Response {
         Driver::MySql => "mysql://user@host/db",
         Driver::Postgres => "postgres://user@host/db",
         Driver::BigQuery => "bigquery:project-id?credentials=/path/key.json",
+        Driver::Files => "~/Data/exports",
     };
     let hint = hint(ui, example, role, skin);
     let field = ui.add(input(ui, &mut form.url, role, skin.field_height(), skin).hint_text(hint));
@@ -980,6 +1246,30 @@ fn url_field(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) -> Response {
         field.request_focus();
     }
     field
+}
+
+/// Each override is taken off once a frame (Enter on its row and `R` both
+/// ask), the last first, as taking one off moves up those after it; the
+/// Resets stay where the first was among the frame's actions, so a Test or
+/// a Delete asked after them still comes after.
+fn resets_once(actions: &mut Vec<Action>) {
+    let reset = |action: &Action| match action {
+        Action::SetCsv(crate::model::CsvChange::Reset(at)) => Some(*at),
+        _ => None,
+    };
+    let Some(first) = actions.iter().position(|action| reset(action).is_some()) else {
+        return;
+    };
+    let mut resets: Vec<usize> = actions.iter().filter_map(reset).collect();
+    resets.sort_unstable_by(|a, b| b.cmp(a));
+    resets.dedup();
+    actions.retain(|action| reset(action).is_none());
+    actions.splice(
+        first..first,
+        resets
+            .into_iter()
+            .map(|at| Action::SetCsv(crate::model::CsvChange::Reset(at))),
+    );
 }
 
 /// What went wrong: a field that does not describe a connection, a failed
@@ -995,6 +1285,38 @@ struct Messages {
     cap: f32,
     /// An unknown SSH host key: the button that trusts it follows.
     untrusted: bool,
+    /// A Files connection's banner under the notices, and its height: the
+    /// partial Test's of the first file it could not read, with its fixes,
+    /// or the "not allowed" state's, with the way to Privacy & Security.
+    banner: Option<(Shown, f32)>,
+}
+
+/// The banner the messages show: a Test that read some files, or one that
+/// macOS's privacy settings refused. Never both: one Test passed, the
+/// other failed.
+enum Shown {
+    Partial(crate::ui::partial::Partial),
+    NotAllowed(crate::ui::not_allowed::NotAllowed),
+}
+
+impl Shown {
+    fn banner(&self) -> crate::ui::banner::Banner<'_> {
+        match self {
+            Self::Partial(partial) => partial.banner(),
+            Self::NotAllowed(refused) => refused.banner(),
+        }
+    }
+
+    /// What pressing the banner's action at `at` asks for.
+    fn action(&self, at: usize) -> Option<Action> {
+        match self {
+            Self::Partial(partial) if partial.opens_privacy(at) => {
+                Some(Action::OpenPrivacySettings)
+            }
+            Self::Partial(partial) => partial.fix(at).map(Action::FixFile),
+            Self::NotAllowed(_) => Some(Action::OpenPrivacySettings),
+        }
+    }
 }
 
 impl Messages {
@@ -1008,15 +1330,25 @@ impl Messages {
             texts.push((message.into(), palette.danger));
         }
         let mut untrusted = false;
+        let mut refused = None;
         match &form.test {
             TestState::Idle | TestState::Running(_) | TestState::Passed => {}
-            TestState::Failed(message) => texts.push((message.into(), palette.danger)),
+            // macOS's refusal is the banner's to say, with its button.
+            TestState::Failed(message) => {
+                match crate::ui::not_allowed::NotAllowed::of(message, look, skin.locale) {
+                    Some(not_allowed) => refused = Some(not_allowed),
+                    None => texts.push((message.into(), palette.danger)),
+                }
+            }
             TestState::Untrusted {
                 host, fingerprint, ..
             } => {
-                let text = format!(
-                    "{} {host}: {fingerprint}",
-                    gettext(skin.locale, "Unknown SSH host key for")
+                let text = crate::i18n::fill(
+                    &gettext(
+                        skin.locale,
+                        "Unknown SSH host key for {host}: {fingerprint}",
+                    ),
+                    &[("{host}", host), ("{fingerprint}", fingerprint)],
                 );
                 texts.push((text.into(), palette.warning));
                 untrusted = true;
@@ -1035,10 +1367,25 @@ impl Messages {
                 })
                 .collect()
         };
+        let partial = form.first_failure().map(|failure| {
+            Shown::Partial(crate::ui::partial::of(
+                ctx,
+                failure,
+                skin.look,
+                skin.locale,
+                &crate::ui::partial::FORM_KEYS,
+            ))
+        });
+        let banner = partial.or(refused.map(Shown::NotAllowed)).map(|shown| {
+            let width = width - 2.0 * Self::side(skin);
+            let height = shown.banner().height(ctx, width, look, skin.palette);
+            (shown, height)
+        });
         let mut messages = Self {
             notices: lay(wrap),
             cap,
             untrusted,
+            banner,
         };
         // Texts that will scroll leave room for the scroll bar.
         if messages.texts_height(skin) > cap {
@@ -1088,7 +1435,7 @@ impl Messages {
     /// The height the messages take in the dialog: nothing when nothing
     /// went wrong.
     fn height(&self, skin: &Skin) -> f32 {
-        if self.notices.is_empty() {
+        if self.notices.is_empty() && self.banner.is_none() {
             return 0.0;
         }
         let button = if self.untrusted {
@@ -1096,13 +1443,23 @@ impl Messages {
         } else {
             0.0
         };
-        Self::above(skin) + self.texts_height(skin).min(self.cap) + button + Self::below(skin)
+        let banner = match (&self.banner, self.notices.is_empty()) {
+            (Some((_, height)), true) => *height,
+            (Some((_, height)), false) => Self::GAP + height,
+            (None, _) => 0.0,
+        };
+        Self::above(skin)
+            + self.texts_height(skin).min(self.cap)
+            + button
+            + banner
+            + Self::below(skin)
     }
 
     fn show(self, ui: &mut Ui, skin: &Skin, actions: &mut Vec<Action>) {
-        if self.notices.is_empty() {
+        if self.notices.is_empty() && self.banner.is_none() {
             return;
         }
+        let noticed = !self.notices.is_empty();
         let Skin { look, palette, .. } = *skin;
         let side = Self::side(skin) as i8;
         let pad = Self::pad(skin);
@@ -1115,34 +1472,49 @@ impl Messages {
             })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                egui::ScrollArea::vertical()
-                    .id_salt("messages")
-                    .max_height(self.cap)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        for (index, (laid, color)) in self.notices.into_iter().enumerate() {
-                            if index > 0 {
-                                ui.add_space(Self::GAP);
-                            }
-                            if look.terminal {
-                                laid.label(ui);
-                                continue;
-                            }
-                            egui::Frame::new()
-                                .fill(theme::mix(skin.fill, color, 0.08))
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(egui::Margin::symmetric(pad.x as i8, pad.y as i8))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
+                if noticed {
+                    egui::ScrollArea::vertical()
+                        .id_salt("messages")
+                        .max_height(self.cap)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for (index, (laid, color)) in self.notices.into_iter().enumerate() {
+                                if index > 0 {
+                                    ui.add_space(Self::GAP);
+                                }
+                                if look.terminal {
                                     laid.label(ui);
-                                });
-                        }
-                    });
+                                    continue;
+                                }
+                                egui::Frame::new()
+                                    .fill(theme::mix(skin.fill, color, 0.08))
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(egui::Margin::symmetric(pad.x as i8, pad.y as i8))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        laid.label(ui);
+                                    });
+                            }
+                        });
+                }
+                // The banner over the footer, with its actions.
+                if let Some((shown, _)) = &self.banner {
+                    if noticed {
+                        ui.add_space(Self::GAP);
+                    }
+                    if let Some(action) = shown
+                        .banner()
+                        .show(ui, look, palette)
+                        .and_then(|at| shown.action(at))
+                    {
+                        actions.push(action);
+                    }
+                }
                 // The way out of an unknown host key stays in reach however
                 // long the text above it is.
                 if self.untrusted {
                     ui.add_space(Self::GAP);
-                    let trust = skin.say("Trust and test");
+                    let trust = skin.say(msgid("Trust and test"));
                     if ButtonSpec::new(&trust)
                         .label(&gettext(skin.locale, "Trust and test"))
                         .show(ui, skin.field_height(), look, palette)
@@ -1160,19 +1532,111 @@ impl Messages {
 enum Status {
     Running(String),
     Passed(String),
+    /// A Files connection's Test read some of its files, not all.
+    Partial(String),
+}
+
+/// What the footer says while DuckDB downloads `reader`.
+fn downloading(reader: tabletist_db::files::Reader) -> Msgid {
+    use tabletist_db::files::Reader;
+    match reader {
+        Reader::Excel => msgid("Downloading the Excel reader for DuckDB…"),
+        Reader::Postgres => msgid("Downloading the PostgreSQL reader for DuckDB…"),
+        Reader::MySql => msgid("Downloading the MySQL reader for DuckDB…"),
+        Reader::Sqlite => msgid("Downloading the SQLite reader for DuckDB…"),
+    }
 }
 
 fn status(form: &ConnectionForm, skin: &Skin) -> Option<Status> {
     match form.test {
-        TestState::Running(_) => Some(Status::Running(skin.say("Testing…"))),
+        // DuckDB downloads a reader the first time a connection needs it.
+        TestState::Running(_) => Some(Status::Running(match form.files_downloading {
+            None => skin.say(msgid("Testing…")),
+            Some(reader) => skin.say(downloading(reader)),
+        })),
         TestState::Passed => {
             let driver = form
                 .test_spec
                 .as_ref()
                 .map_or(form.driver, |spec| spec.driver);
-            let mut text = format!("{} · {}", gettext(skin.locale, "Connected"), driver.label());
+            // Only a Files Test read files: what one read stays in the
+            // form when the type changes.
+            let read = match driver {
+                Driver::Files => form.files_tested.as_ref(),
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => None,
+            };
+            // What a Files connection's check in full still has to read:
+            // "checking 2 files…".
+            let checking = form.files_check.map(|(_, left)| {
+                fill(
+                    &ngettext(
+                        skin.locale,
+                        "checking {n} file…",
+                        "checking {n} files…",
+                        left,
+                    ),
+                    &[("{n}", &crate::i18n::number(skin.locale, left))],
+                )
+            });
+            // Some files it could not read: "Read 3 of 4 files · returns.csv
+            // failed", or with several, how many.
+            if let Some(read) = read.filter(|read| !read.failed.is_empty()) {
+                // The file's own name keeps its case: only the words take
+                // the look's, so it goes in after them.
+                let failed = match read.failed.as_slice() {
+                    [one] => fill(
+                        &skin.look.label(&gettext(skin.locale, "{file} failed")),
+                        &[("{file}", &one.file)],
+                    ),
+                    many => fill(
+                        &skin.look.label(&ngettext(
+                            skin.locale,
+                            "{n} failed",
+                            "{n} failed",
+                            many.len(),
+                        )),
+                        &[("{n}", &crate::i18n::number(skin.locale, many.len()))],
+                    ),
+                };
+                let mut text = skin.look.label(&fill(
+                    &ngettext(
+                        skin.locale,
+                        "Read {read} of {n} file",
+                        "Read {read} of {n} files",
+                        read.files,
+                    ),
+                    &[
+                        (
+                            "{read}",
+                            &crate::i18n::number(skin.locale, read.files - read.failed.len()),
+                        ),
+                        ("{n}", &crate::i18n::number(skin.locale, read.files)),
+                    ],
+                ));
+                text = format!("{text} · {failed}");
+                if let Some(checking) = checking {
+                    text = format!("{text} · {}", skin.look.label(&checking));
+                }
+                return Some(Status::Partial(text));
+            }
+            let mut text = match read {
+                // What a Files connection's Test read: "Read 3 files ·
+                // 2.4 GB".
+                Some(read) => ngettext(
+                    skin.locale,
+                    "Read {n} file · {size}",
+                    "Read {n} files · {size}",
+                    read.files,
+                )
+                .replace("{n}", &crate::i18n::number(skin.locale, read.files))
+                .replace("{size}", &tabletist_db::files::size_text(read.bytes)),
+                None => format!("{} · {}", gettext(skin.locale, "Connected"), driver.label()),
+            };
             if let Some(took) = form.test_took {
-                text = format!("{text} · {}", crate::format::elapsed(took));
+                text = format!("{text} · {}", crate::format::elapsed(skin.locale, took));
+            }
+            if let Some(checking) = checking {
+                text = format!("{text} · {checking}");
             }
             Some(Status::Passed(skin.look.label(&text)))
         }
@@ -1199,6 +1663,7 @@ fn paint_status(ui: &mut Ui, form: &ConnectionForm, x: StatusAt, y: f32, skin: &
     let (text, color) = match &status {
         Status::Running(text) => (text, palette.dim),
         Status::Passed(text) => (text, palette.success),
+        Status::Partial(text) => (text, palette.warning),
     };
     let laid = Text::one(look, role, text, color).layout(ui.ctx());
     // The mark and the gap after it. The terminal look's are smaller:
@@ -1219,6 +1684,9 @@ fn paint_status(ui: &mut Ui, form: &ConnectionForm, x: StatusAt, y: f32, skin: &
             ui.put(place, egui::Spinner::new().size(mark).color(color));
         }
         Status::Passed(_) => paint_check(ui.painter(), place, color),
+        Status::Partial(_) => crate::style::Icon::TriangleAlert
+            .image(color, mark)
+            .paint_at(ui, place),
     }
     let x = left + mark + gap;
     laid.paint_left(ui.painter(), x, y);
@@ -1239,4 +1707,58 @@ fn paint_check(painter: &egui::Painter, place: Rect, color: Color32) {
         vec![at(5.0, 12.0), at(10.0, 17.0), at(19.0, 7.0)],
         Stroke::new(2.6 * unit, color),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ProxyJump from ~/.ssh/config that holds the host's placeholder is
+    /// written as it is, before the host's name.
+    #[test]
+    fn a_braced_proxy_jump_is_written_as_it_is() {
+        let (look, palette) = (Look::macos(), Palette::light());
+        let skin = Skin::new(&look, &palette, Locale::English, Environment::None);
+        let hints = SshHints {
+            host_name: Some("db.internal".into()),
+            proxy: Some(Proxy::Jump("{name}".into())),
+            ..SshHints::default()
+        };
+        let (text, _) = ssh_host_note(&hints, &skin).unwrap();
+        assert_eq!(
+            text,
+            "db.internal through ProxyJump {name} from ~/.ssh/config"
+        );
+    }
+}
+
+#[cfg(test)]
+mod resets_tests {
+    use super::*;
+    use crate::model::CsvChange;
+
+    /// Resets stay before what the frame asked after them, each override
+    /// once, the last first.
+    #[test]
+    fn resets_keep_their_place_and_go_last_first() {
+        let reset = |at| Action::SetCsv(CsvChange::Reset(at));
+        let mut actions = vec![
+            reset(0),
+            Action::TestConnection,
+            reset(1),
+            reset(0),
+            Action::SaveConnection { connect: false },
+        ];
+        resets_once(&mut actions);
+        let said = |actions: &[Action]| format!("{actions:?}");
+        assert_eq!(
+            said(&actions),
+            said(&[
+                reset(1),
+                reset(0),
+                Action::TestConnection,
+                Action::SaveConnection { connect: false },
+            ])
+        );
+    }
 }

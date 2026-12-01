@@ -12,7 +12,7 @@ use crate::export::{
 use crate::export_sheet::{
     ColumnPick, DestinationChoice, ExportChange, ExportSheet, RowsChoice, count_words,
 };
-use crate::i18n::{gettext, ngettext};
+use crate::i18n::{Msgid, gettext, msgid, ngettext};
 use crate::keymap::{Command, Scope, When};
 use crate::model::Action;
 use crate::theme::{Look, Palette};
@@ -37,8 +37,8 @@ struct Skin<'a> {
 
 impl Skin<'_> {
     /// `text` translated, in the look's case.
-    fn say(&self, text: &'static str) -> String {
-        self.look.label(&gettext(self.locale, text))
+    fn say(&self, text: Msgid) -> String {
+        self.look.label(&text.say(self.locale))
     }
 }
 
@@ -49,7 +49,6 @@ pub fn primary_words(
     look: &Look,
     locale: crate::i18n::Locale,
 ) -> String {
-    let plural = |count: crate::export_sheet::Count| u32::try_from(count.rows).unwrap_or(u32::MAX);
     let again = sheet.rows == RowsChoice::RunAgain;
     let words = match (sheet.destination, facts.rows) {
         // A result run again: counted as it runs (spec 4).
@@ -58,24 +57,21 @@ pub fn primary_words(
         }
         (DestinationChoice::File, None) if again => gettext(locale, "Run and export…").into_owned(),
         (DestinationChoice::Clipboard, Some(rows)) => {
-            ngettext(locale, "Copy {rows} row", "Copy {rows} rows", plural(rows))
-                .replace("{rows}", &count_words(rows))
+            ngettext(locale, "Copy {rows} row", "Copy {rows} rows", rows.rows)
+                .replace("{rows}", &count_words(rows, locale))
         }
         (DestinationChoice::Clipboard, None) => gettext(locale, "Copy rows").into_owned(),
-        (DestinationChoice::File, Some(rows)) if look.terminal => ngettext(
-            locale,
-            "Export {rows} row",
-            "Export {rows} rows",
-            plural(rows),
-        )
-        .replace("{rows}", &count_words(rows)),
+        (DestinationChoice::File, Some(rows)) if look.terminal => {
+            ngettext(locale, "Export {rows} row", "Export {rows} rows", rows.rows)
+                .replace("{rows}", &count_words(rows, locale))
+        }
         (DestinationChoice::File, Some(rows)) => ngettext(
             locale,
             "Export {rows} row…",
             "Export {rows} rows…",
-            plural(rows),
+            rows.rows,
         )
-        .replace("{rows}", &count_words(rows)),
+        .replace("{rows}", &count_words(rows, locale)),
         (DestinationChoice::File, None) if look.terminal => gettext(locale, "Export").into_owned(),
         (DestinationChoice::File, None) => gettext(locale, "Export…").into_owned(),
     };
@@ -164,14 +160,49 @@ fn keys(ctx: &egui::Context, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut 
     let on_path = focused == Some(path_id(sheet));
     let typing = ctx.text_edit_focused();
     let exports = !look.terminal || focused.is_none() || on_path;
-    let on = |command: Command| {
-        ctx.input_mut(|input| asked(input, &keymap, layout, command, Scope::Prompt, true).count > 0)
+    let presses = |command: Command| {
+        ctx.input_mut(|input| asked(input, &keymap, layout, command, Scope::Prompt, true))
     };
+    let on = |command: Command| presses(command).count > 0;
+    // The path line's list, while it shows: its keys come before the
+    // float's Enter and Esc (spec 4, S15). Enter held from the press that
+    // took a name takes nothing more, nor starts the export.
+    if look.terminal && on_path && !sheet.asking && sheet.lit_name().is_some() {
+        let pick = presses(Command::PathPick);
+        if pick.count > 0 {
+            ctx.input_mut(take_enter);
+            if pick.fresh {
+                actions.push(Action::PickPath(None));
+            }
+            return;
+        }
+        if on(Command::ClosePathList) {
+            actions.push(Action::ChangeExport(ExportChange::ClosePathList));
+            return;
+        }
+        let step = on(Command::PathNext) as isize - on(Command::PathPrevious) as isize;
+        if step != 0 {
+            actions.push(Action::ChangeExport(ExportChange::PathMove(step)));
+        }
+    }
+    // `ctrl+o`: the system's save dialog (spec 4, S16).
+    if look.terminal
+        && !sheet.asking
+        && !sheet.review
+        && sheet.destination == DestinationChoice::File
+        && on(Command::ExportPickFile)
+    {
+        actions.push(Action::ExportPickFile);
+    }
     // The keymap's Enter; then no other Enter of the frame reaches a
     // control that has the keyboard (plan, B6).
-    if exports && !sheet.asking && on(Command::ExportNow) {
+    let now = presses(Command::ExportNow);
+    if exports && !sheet.asking && now.count > 0 {
         ctx.input_mut(take_enter);
-        actions.push(Action::StartExport);
+        // A press of its own: Enter held starts nothing.
+        if now.fresh {
+            actions.push(Action::StartExport);
+        }
     }
     if !sheet.asking && on(Command::CloseExport) {
         actions.push(match sheet.review {
@@ -359,7 +390,10 @@ fn mac(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec<Actio
                         "{} · {} · {}",
                         self::title(facts, look, locale),
                         sheet.format.name(),
-                        facts.rows.map(count_words).unwrap_or_default()
+                        facts
+                            .rows
+                            .map(|rows| count_words(rows, skin.locale))
+                            .unwrap_or_default()
                     ),
                     false => subtitle(skin, sheet),
                 };
@@ -409,7 +443,7 @@ fn review(ui: &mut Ui, skin: Skin<'_>) {
         });
     ui.add_space(8.0);
     let note = match skin.look.terminal {
-        true => skin.say("runs once, read-only, streamed in batches of 5,000 rows"),
+        true => skin.say(msgid("runs once, read-only, streamed in batches of 5,000 rows")),
         false => gettext(
             skin.locale,
             "Runs once, read-only, streamed to the file in batches of 5,000 rows. Nothing is written to the database.",
@@ -497,13 +531,15 @@ fn choices(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec<A
     } = skin;
     let change = |actions: &mut Vec<Action>, change| actions.push(Action::ChangeExport(change));
     // Format.
-    row(ui, &skin.say("Format"), skin, |ui| {
+    row(ui, &skin.say(msgid("Format")), skin, |ui| {
         if look.terminal {
             let options: Vec<(Format, String)> = Format::ALL
                 .iter()
                 .map(|format| (*format, format.key().to_owned()))
                 .collect();
-            if let Some(format) = choice(ui, &skin.say("Format"), &options, sheet.format, skin) {
+            if let Some(format) =
+                choice(ui, &skin.say(msgid("Format")), &options, sheet.format, skin)
+            {
                 change(actions, ExportChange::Format(format));
             }
         } else {
@@ -521,20 +557,30 @@ fn choices(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec<A
         }
     });
     // Rows.
-    row(ui, &skin.say("Rows"), skin, |ui| {
+    row(ui, &skin.say(msgid("Rows")), skin, |ui| {
         rows_list(ui, sheet, skin, actions);
     });
     // Columns.
-    row(ui, &skin.say("Columns"), skin, |ui| {
+    row(ui, &skin.say(msgid("Columns")), skin, |ui| {
         ui.horizontal(|ui| {
             let options = [
                 (
                     false,
-                    skin.say(if look.terminal { "all" } else { "All columns" }),
+                    skin.say(if look.terminal {
+                        msgid("all")
+                    } else {
+                        msgid("All columns")
+                    }),
                 ),
-                (true, skin.say("Choose")),
+                (true, skin.say(msgid("Choose"))),
             ];
-            if let Some(choose) = choice(ui, &skin.say("Columns"), &options, sheet.choose, skin) {
+            if let Some(choose) = choice(
+                ui,
+                &skin.say(msgid("Columns")),
+                &options,
+                sheet.choose,
+                skin,
+            ) {
                 change(actions, ExportChange::Choose(choose));
             }
             let total = sheet.columns.len();
@@ -542,8 +588,8 @@ fn choices(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec<A
             let summary = match sheet.choose {
                 false => crate::i18n::counted(locale, total, "column", "columns"),
                 true => gettext(locale, "{n} of {total}, in this order")
-                    .replace("{n}", &chosen.to_string())
-                    .replace("{total}", &total.to_string()),
+                    .replace("{n}", &crate::i18n::number(locale, chosen))
+                    .replace("{total}", &crate::i18n::number(locale, total)),
             };
             widgets::label(
                 ui,
@@ -584,17 +630,21 @@ fn choices(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec<A
         change(actions, ExportChange::Options(Box::new(options)));
     }
     // Destination.
-    row(ui, &skin.say("Destination"), skin, |ui| {
+    row(ui, &skin.say(msgid("Destination")), skin, |ui| {
         let options = [
             (
                 DestinationChoice::File,
-                skin.say(if look.terminal { "to file" } else { "File" }),
+                skin.say(if look.terminal {
+                    msgid("to file")
+                } else {
+                    msgid("File")
+                }),
             ),
-            (DestinationChoice::Clipboard, skin.say("Clipboard")),
+            (DestinationChoice::Clipboard, skin.say(msgid("Clipboard"))),
         ];
         if let Some(destination) = choice(
             ui,
-            &skin.say("Destination"),
+            &skin.say(msgid("Destination")),
             &options,
             sheet.destination,
             skin,
@@ -603,9 +653,9 @@ fn choices(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec<A
             change(actions, ExportChange::Destination(destination));
         }
         let note = match (sheet.destination, facts.clipboard_refused) {
-            (_, true) => skin.say("Clipboard: more than 10,000 rows, file only"),
+            (_, true) => skin.say(msgid("Clipboard: more than 10,000 rows, file only")),
             (DestinationChoice::Clipboard, false) => {
-                skin.say("Up to 10,000 rows and 20 MB on the clipboard.")
+                skin.say(msgid("Up to 10,000 rows and 20 MB on the clipboard."))
             }
             (DestinationChoice::File, false) if look.terminal => String::new(),
             (DestinationChoice::File, false) => gettext(
@@ -619,10 +669,19 @@ fn choices(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec<A
         }
     });
     if look.terminal && sheet.destination == DestinationChoice::File {
-        row(ui, &skin.say("save to"), skin, |ui| {
+        row(ui, &skin.say(msgid("save to")), skin, |ui| {
+            // `ctrl+o pick` at the line's right end, as the boards draw it;
+            // the path stops short of it.
+            let pick =
+                crate::ui::keys::written_in(ui.ctx(), look, Command::ExportPickFile, Scope::Prompt);
+            let words = format!("{pick} {}", skin.say(msgid("pick")));
+            let hint = || Text::one(look, TextRole::OSecondary, &words, palette.dim);
+            let room = widgets::measure(ui, hint()) + 16.0;
+            let id = path_id(sheet);
+            take_line(ui.ctx(), id, sheet);
             let mut path = sheet.path.clone();
-            let field = widgets::single_in(ui, &mut path, look, TextRole::OField)
-                .id(path_id(sheet))
+            let field = widgets::single_in_short(ui, &mut path, look, TextRole::OField, room)
+                .id(id)
                 .desired_width(ui.available_width().min(460.0));
             let response = ui.add(field);
             response.widget_info(|| {
@@ -631,17 +690,51 @@ fn choices(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec<A
             if response.changed() {
                 change(actions, ExportChange::Path(path));
             }
+            widgets::paint_text_right(
+                ui,
+                response.rect.right() - 8.0,
+                response.rect.center().y,
+                hint(),
+            );
+            // The keyboard gone from the line: its list goes too, until the
+            // next key typed there (plan 4b, B9).
+            let asked = crate::ui::path_list::under(
+                ui,
+                &response,
+                &sheet.path,
+                sheet.listed.as_ref(),
+                list_id(sheet),
+                (look, palette),
+            );
+            if asked.close {
+                change(actions, ExportChange::ClosePathList);
+            }
+            if let Some(at) = asked.taken {
+                actions.push(Action::PickPath(Some(at)));
+            }
             if sheet.exists {
                 widgets::label(
                     ui,
                     TextRole::OSecondary,
-                    &skin.say("! exists · enter again replaces it"),
+                    &skin.say(msgid("! exists · enter again replaces it")),
                     palette.warning,
                     look,
                 );
             }
         });
     }
+}
+
+/// The path line's list's area.
+fn list_id(sheet: &ExportSheet) -> Id {
+    Id::new(("export-path-list", sheet.asked))
+}
+
+/// The keyboard to the path line, its cursor at the end, once for each
+/// time the app asks (`ExportSheet::to_line`): a name taken from the list,
+/// `ctrl+o`'s answer.
+fn take_line(ctx: &egui::Context, id: Id, sheet: &ExportSheet) {
+    crate::ui::path_list::to_line(ctx, id, sheet.to_line, &sheet.path);
 }
 
 /// The notes under the choices, always in sight above the footer: the
@@ -675,9 +768,15 @@ fn notes(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>) {
         let pending =
             crate::i18n::counted(locale, facts.pending, "unsaved change", "unsaved changes");
         let one = facts.pending == 1;
-        let note = match (look.terminal, one) {
-            (true, true) => gettext(locale, "! {pending} in {table} isn't exported · :w first to include it"),
-            (true, false) => gettext(locale, "! {pending} in {table} aren't exported · :w first to include them"),
+        let words = match (look.terminal, one) {
+            (true, true) => gettext(
+                locale,
+                "! {pending} in {table} isn't exported · :w first to include it",
+            ),
+            (true, false) => gettext(
+                locale,
+                "! {pending} in {table} aren't exported · :w first to include them",
+            ),
             (false, true) => gettext(
                 locale,
                 "{pending} in {table} isn't exported. Export reads what is saved in the database. Save first {key}",
@@ -686,10 +785,15 @@ fn notes(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>) {
                 locale,
                 "{pending} in {table} aren't exported. Export reads what is saved in the database. Save first {key}",
             ),
-        }
-        .replace("{pending}", &pending)
-        .replace("{table}", &facts.table)
-        .replace("{key}", save.as_str());
+        };
+        let note = crate::i18n::fill(
+            &words,
+            &[
+                ("{pending}", &pending),
+                ("{table}", &facts.table),
+                ("{key}", save.as_str()),
+            ],
+        );
         Text::one(look, widgets::secondary(look), &note, palette.warning)
             .wrap(ui.available_width())
             .layout(ui.ctx())
@@ -719,17 +823,17 @@ fn rows_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec
         locale,
         facts,
     } = skin;
-    let say = |text: &'static str| skin.say(text);
+    let say = |text: Msgid| skin.say(text);
     let (first, last) = facts.page;
     let page_line = match look.terminal {
         true => format!(
             "{}–{}",
-            crate::format::group_digits(first),
-            crate::format::group_digits(last)
+            crate::i18n::number(locale, first),
+            crate::i18n::number(locale, last)
         ),
         false => gettext(locale, "rows {first} to {last}, as sorted")
-            .replace("{first}", &crate::format::group_digits(first))
-            .replace("{last}", &crate::format::group_digits(last)),
+            .replace("{first}", &crate::i18n::number(locale, first))
+            .replace("{last}", &crate::i18n::number(locale, last)),
     };
     let matching_line = {
         let mut parts: Vec<String> = facts.filter_text.iter().cloned().collect();
@@ -745,22 +849,25 @@ fn rows_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec
         true => String::new(),
         false => gettext(locale, "no filter, primary key order").into_owned(),
     };
-    let known = |count: Option<crate::export_sheet::Count>| count.map(count_words);
+    let known = |count: Option<crate::export_sheet::Count>| {
+        count.map(|count| count_words(count, skin.locale))
+    };
     let rows: Vec<(RowsChoice, String, String, Option<String>, bool)> = match &facts.result {
         Some(result) => result_rows(skin, result),
         None => vec![
             (
                 RowsChoice::Selected,
-                say("Selected rows"),
+                say(msgid("Selected rows")),
                 String::new(),
-                Some(crate::format::group_digits(facts.selected as u64)),
+                Some(crate::i18n::number(locale, facts.selected as u64)),
                 facts.selected > 0,
             ),
             (
                 RowsChoice::Page,
-                say("Current page"),
+                say(msgid("Current page")),
                 page_line,
-                Some(crate::format::group_digits(
+                Some(crate::i18n::number(
+                    locale,
                     last.saturating_sub(first.saturating_sub(1)),
                 )),
                 true,
@@ -768,9 +875,9 @@ fn rows_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec
             (
                 RowsChoice::Matching,
                 say(if look.terminal {
-                    "matching the filter"
+                    msgid("matching the filter")
                 } else {
-                    "All rows matching the filter"
+                    msgid("All rows matching the filter")
                 }),
                 matching_line,
                 known(facts.matching),
@@ -778,7 +885,7 @@ fn rows_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec
             ),
             (
                 RowsChoice::Whole,
-                say("Whole table"),
+                say(msgid("Whole table")),
                 whole_line,
                 known(facts.whole),
                 true,
@@ -791,7 +898,7 @@ fn rows_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec
     for (choice, name, line, count, enabled) in rows {
         // Run again's count is "counted as it runs" (spec 4, S5).
         let count = match (choice, count) {
-            (RowsChoice::RunAgain, None) => Some(say("counted as it runs")),
+            (RowsChoice::RunAgain, None) => Some(say(msgid("counted as it runs"))),
             (_, count) => count,
         };
         let chosen = sheet.rows == choice;
@@ -810,7 +917,7 @@ fn rows_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec
         );
         let spoken = match &count {
             Some(count) => format!("{name}, {count}"),
-            None => format!("{name}, {}", say("not counted")),
+            None => format!("{name}, {}", say(msgid("not counted"))),
         };
         response.widget_info(|| {
             let mut info =
@@ -873,7 +980,7 @@ fn rows_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec
             );
         }
         let right = rect.right() - 4.0;
-        let count_text = count.clone().unwrap_or_else(|| say("not counted"));
+        let count_text = count.clone().unwrap_or_else(|| say(msgid("not counted")));
         let width = widgets::paint_text_right(
             ui,
             right,
@@ -885,8 +992,8 @@ fn rows_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec
             && facts.matching.is_none_or(|count| !count.exact);
         if estimate {
             let words = match facts.counting {
-                true => say("Counting…"),
-                false => say("Count exactly"),
+                true => say(msgid("Counting…")),
+                false => say(msgid("Count exactly")),
             };
             let text = Text::one(look, widgets::secondary(look), &words, palette.accent);
             let laid = text.layout(ui.ctx());
@@ -916,47 +1023,51 @@ fn result_rows(
 ) -> Vec<(RowsChoice, String, String, Option<String>, bool)> {
     use crate::export_sheet::NotAgain;
     let (look, locale, facts) = (skin.look, skin.locale, skin.facts);
-    let say = |text: &'static str| skin.say(text);
+    let say = |text: Msgid| skin.say(text);
     let loaded_line = match (look.terminal, result.cut) {
-        (true, true) => say("limit reached"),
+        (true, true) => say(msgid("limit reached")),
         (true, false) => String::new(),
-        (false, true) => say("the result as shown · limit reached"),
-        (false, false) => say("the result as shown"),
+        (false, true) => say(msgid("the result as shown · limit reached")),
+        (false, false) => say(msgid("the result as shown")),
     };
     let again_line = match (result.again, look.terminal) {
-        (Ok(()), true) => say("reads only"),
+        (Ok(()), true) => say(msgid("reads only")),
         (Ok(()), false) => gettext(
             locale,
             "reads only · same statement, no LIMIT, no timeout from Settings › Editor",
         )
         .into_owned(),
-        (Err(NotAgain::ChangedData), true) => say("not after a write"),
-        (Err(NotAgain::ChangedData), false) => say("Not offered: this run changed data"),
-        (Err(NotAgain::AllLoaded), true) => say("every row is loaded"),
-        (Err(NotAgain::AllLoaded), false) => say("Not needed: every row is loaded"),
-        (Err(NotAgain::Edited), true) => say("edited since it ran"),
-        (Err(NotAgain::Edited), false) => say("Not offered: the statement was edited since it ran"),
-        (Err(NotAgain::Disconnected), true) => say("not connected"),
-        (Err(NotAgain::Disconnected), false) => say("Not offered: the connection is not ready"),
+        (Err(NotAgain::ChangedData), true) => say(msgid("not after a write")),
+        (Err(NotAgain::ChangedData), false) => say(msgid("Not offered: this run changed data")),
+        (Err(NotAgain::AllLoaded), true) => say(msgid("every row is loaded")),
+        (Err(NotAgain::AllLoaded), false) => say(msgid("Not needed: every row is loaded")),
+        (Err(NotAgain::Edited), true) => say(msgid("edited since it ran")),
+        (Err(NotAgain::Edited), false) => {
+            say(msgid("Not offered: the statement was edited since it ran"))
+        }
+        (Err(NotAgain::Disconnected), true) => say(msgid("not connected")),
+        (Err(NotAgain::Disconnected), false) => {
+            say(msgid("Not offered: the connection is not ready"))
+        }
     };
     vec![
         (
             RowsChoice::Selected,
-            say("Selected rows"),
+            say(msgid("Selected rows")),
             String::new(),
-            Some(crate::format::group_digits(facts.selected as u64)),
+            Some(crate::i18n::number(locale, facts.selected as u64)),
             facts.selected > 0,
         ),
         (
             RowsChoice::Loaded,
-            say("Rows already loaded"),
+            say(msgid("Rows already loaded")),
             loaded_line,
-            Some(crate::format::group_digits(result.loaded)),
+            Some(crate::i18n::number(locale, result.loaded)),
             true,
         ),
         (
             RowsChoice::RunAgain,
-            say("Run again without the limit"),
+            say(msgid("Run again without the limit")),
             again_line,
             None,
             result.again.is_ok(),
@@ -1096,7 +1207,7 @@ fn column_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut V
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         let hint = match look.terminal {
-            true => skin.say("space include · K/J move up/down · a all · n none"),
+            true => skin.say(msgid("space include · K/J move up/down · a all · n none")),
             false => {
                 let up = crate::ui::keys::written_in(
                     ui.ctx(),
@@ -1153,15 +1264,18 @@ fn format_options(ui: &mut Ui, format: Format, options: &mut Options, skin: Skin
         locale,
         facts,
     } = skin;
-    let say = |text: &'static str| skin.say(text);
+    let say = |text: Msgid| skin.say(text);
     let checkbox = |ui: &mut Ui, value: &mut bool, text: &str| {
         widgets::checkbox(ui, value, text, look, palette);
     };
     let null_as = |ui: &mut Ui, null_as: &mut NullAs, text: &mut String| {
-        row(ui, &say("NULL as"), skin, |ui| {
+        row(ui, &say(msgid("NULL as")), skin, |ui| {
             ui.horizontal(|ui| {
-                let choices = [(NullAs::Empty, say("Empty")), (NullAs::Text, say("Text"))];
-                if let Some(chosen) = choice(ui, &say("NULL as"), &choices, *null_as, skin) {
+                let choices = [
+                    (NullAs::Empty, say(msgid("Empty"))),
+                    (NullAs::Text, say(msgid("Text"))),
+                ];
+                if let Some(chosen) = choice(ui, &say(msgid("NULL as")), &choices, *null_as, skin) {
                     *null_as = chosen;
                 }
                 if *null_as == NullAs::Text {
@@ -1180,22 +1294,29 @@ fn format_options(ui: &mut Ui, format: Format, options: &mut Options, skin: Skin
         });
     };
     let line_ending = |ui: &mut Ui, ending: &mut LineEnding| {
-        row(ui, &say("Line endings"), skin, |ui| {
-            let choices = [(LineEnding::Lf, say("LF")), (LineEnding::Crlf, say("CRLF"))];
-            if let Some(chosen) = choice(ui, &say("Line endings"), &choices, *ending, skin) {
+        row(ui, &say(msgid("Line endings")), skin, |ui| {
+            let choices = [
+                (LineEnding::Lf, say(msgid("LF"))),
+                (LineEnding::Crlf, say(msgid("CRLF"))),
+            ];
+            if let Some(chosen) = choice(ui, &say(msgid("Line endings")), &choices, *ending, skin) {
                 *ending = chosen;
             }
         });
     };
     let binary = |ui: &mut Ui, binary: &mut Binary| {
-        row(ui, &say("Binary values"), skin, |ui| {
-            let choices = [(Binary::Hex, say("Hex")), (Binary::Base64, say("Base64"))];
-            if let Some(chosen) = choice(ui, &say("Binary values"), &choices, *binary, skin) {
+        row(ui, &say(msgid("Binary values")), skin, |ui| {
+            let choices = [
+                (Binary::Hex, say(msgid("Hex"))),
+                (Binary::Base64, say(msgid("Base64"))),
+            ];
+            if let Some(chosen) = choice(ui, &say(msgid("Binary values")), &choices, *binary, skin)
+            {
                 *binary = chosen;
             }
         });
     };
-    let note = |ui: &mut Ui, label: &'static str, text: &str| {
+    let note = |ui: &mut Ui, label: Msgid, text: &str| {
         row(ui, &say(label), skin, |ui| {
             widgets::label(
                 ui,
@@ -1207,13 +1328,18 @@ fn format_options(ui: &mut Ui, format: Format, options: &mut Options, skin: Skin
         });
     };
     let json_values = |ui: &mut Ui, values: &mut JsonValues| {
-        row(ui, &say("json and jsonb values"), skin, |ui| {
+        row(ui, &say(msgid("json and jsonb values")), skin, |ui| {
             let choices = [
-                (JsonValues::Nested, say("Nested as JSON")),
-                (JsonValues::Strings, say("As strings")),
+                (JsonValues::Nested, say(msgid("Nested as JSON"))),
+                (JsonValues::Strings, say(msgid("As strings"))),
             ];
-            if let Some(chosen) = choice(ui, &say("json and jsonb values"), &choices, *values, skin)
-            {
+            if let Some(chosen) = choice(
+                ui,
+                &say(msgid("json and jsonb values")),
+                &choices,
+                *values,
+                skin,
+            ) {
                 *values = chosen;
             }
         });
@@ -1221,10 +1347,14 @@ fn format_options(ui: &mut Ui, format: Format, options: &mut Options, skin: Skin
     match format {
         Format::Csv => {
             let csv = &mut options.csv;
-            row(ui, &say("Header row"), skin, |ui| {
-                checkbox(ui, &mut csv.header, &say("Column names as the first row"))
+            row(ui, &say(msgid("Header row")), skin, |ui| {
+                checkbox(
+                    ui,
+                    &mut csv.header,
+                    &say(msgid("Column names as the first row")),
+                )
             });
-            row(ui, &say("Delimiter"), skin, |ui| {
+            row(ui, &say(msgid("Delimiter")), skin, |ui| {
                 ui.horizontal(|ui| {
                     let known = [',', ';', '|'];
                     let current = if known.contains(&csv.delimiter) {
@@ -1236,9 +1366,11 @@ fn format_options(ui: &mut Ui, format: Format, options: &mut Options, skin: Skin
                         (Some(','), ",".to_owned()),
                         (Some(';'), ";".to_owned()),
                         (Some('|'), "|".to_owned()),
-                        (None, say("Other…")),
+                        (None, say(msgid("Other…"))),
                     ];
-                    if let Some(chosen) = choice(ui, &say("Delimiter"), &choices, current, skin) {
+                    if let Some(chosen) =
+                        choice(ui, &say(msgid("Delimiter")), &choices, current, skin)
+                    {
                         csv.delimiter = chosen.unwrap_or('\t');
                     }
                     if current.is_none() {
@@ -1254,35 +1386,41 @@ fn format_options(ui: &mut Ui, format: Format, options: &mut Options, skin: Skin
                     }
                 });
             });
-            row(ui, &say("Quoting"), skin, |ui| {
+            row(ui, &say(msgid("Quoting")), skin, |ui| {
                 let choices = [
-                    (Quoting::WhenNeeded, say("When needed")),
-                    (Quoting::Every, say("Every value")),
+                    (Quoting::WhenNeeded, say(msgid("When needed"))),
+                    (Quoting::Every, say(msgid("Every value"))),
                 ];
-                if let Some(chosen) = choice(ui, &say("Quoting"), &choices, csv.quoting, skin) {
+                if let Some(chosen) =
+                    choice(ui, &say(msgid("Quoting")), &choices, csv.quoting, skin)
+                {
                     csv.quoting = chosen;
                 }
             });
             null_as(ui, &mut csv.null_as, &mut csv.null_text);
-            row(ui, &say("For Excel"), skin, |ui| {
-                checkbox(ui, &mut csv.bom, &say("Add a UTF-8 BOM"))
+            row(ui, &say(msgid("For Excel")), skin, |ui| {
+                checkbox(ui, &mut csv.bom, &say(msgid("Add a UTF-8 BOM")))
             });
             line_ending(ui, &mut csv.line_ending);
             binary(ui, &mut csv.binary);
         }
         Format::Tsv => {
             let tsv = &mut options.tsv;
-            row(ui, &say("Header row"), skin, |ui| {
-                checkbox(ui, &mut tsv.header, &say("Column names as the first row"))
+            row(ui, &say(msgid("Header row")), skin, |ui| {
+                checkbox(
+                    ui,
+                    &mut tsv.header,
+                    &say(msgid("Column names as the first row")),
+                )
             });
             note(
                 ui,
-                "Tabs and line breaks",
-                &gettext(locale, r"inside values are written as \t and \n"),
+                msgid("Tabs and line breaks"),
+                &gettext(locale, "inside values are written as \\t and \\n"),
             );
             null_as(ui, &mut tsv.null_as, &mut tsv.null_text);
-            row(ui, &say("For Excel"), skin, |ui| {
-                checkbox(ui, &mut tsv.bom, &say("Add a UTF-8 BOM"))
+            row(ui, &say(msgid("For Excel")), skin, |ui| {
+                checkbox(ui, &mut tsv.bom, &say(msgid("Add a UTF-8 BOM")))
             });
             line_ending(ui, &mut tsv.line_ending);
             binary(ui, &mut tsv.binary);
@@ -1291,21 +1429,22 @@ fn format_options(ui: &mut Ui, format: Format, options: &mut Options, skin: Skin
             let json = &mut options.json;
             note(
                 ui,
-                "Shape",
+                msgid("Shape"),
                 &gettext(locale, "one array of objects, keys in column order"),
             );
             json_values(ui, &mut json.values);
             note(
                 ui,
-                "Dates and times",
+                msgid("Dates and times"),
                 &gettext(locale, "ISO 8601, with the offset for timestamptz"),
             );
-            row(ui, &say("Layout"), skin, |ui| {
+            row(ui, &say(msgid("Layout")), skin, |ui| {
                 let choices = [
-                    (Layout::Indented, say("Indented")),
-                    (Layout::OneLine, say("One line")),
+                    (Layout::Indented, say(msgid("Indented"))),
+                    (Layout::OneLine, say(msgid("One line"))),
                 ];
-                if let Some(chosen) = choice(ui, &say("Layout"), &choices, json.layout, skin) {
+                if let Some(chosen) = choice(ui, &say(msgid("Layout")), &choices, json.layout, skin)
+                {
                     json.layout = chosen;
                 }
             });
@@ -1313,19 +1452,19 @@ fn format_options(ui: &mut Ui, format: Format, options: &mut Options, skin: Skin
         }
         Format::JsonLines => {
             let jsonl = &mut options.jsonl;
-            note(ui, "Shape", &gettext(locale, "one object per line"));
+            note(ui, msgid("Shape"), &gettext(locale, "one object per line"));
             json_values(ui, &mut jsonl.values);
             note(
                 ui,
-                "Dates and times",
+                msgid("Dates and times"),
                 &gettext(locale, "ISO 8601, with the offset for timestamptz"),
             );
             binary(ui, &mut jsonl.binary);
         }
         Format::SqlInsert => {
             let sql = &mut options.sql;
-            note(ui, "Target table", &facts.qualified);
-            row(ui, &say("Rows per INSERT"), skin, |ui| {
+            note(ui, msgid("Target table"), &facts.qualified);
+            row(ui, &say(msgid("Rows per INSERT")), skin, |ui| {
                 let choices = [
                     (1, "1".to_owned()),
                     (100, "100".to_owned()),
@@ -1333,7 +1472,7 @@ fn format_options(ui: &mut Ui, format: Format, options: &mut Options, skin: Skin
                 ];
                 if let Some(chosen) = choice(
                     ui,
-                    &say("Rows per INSERT"),
+                    &say(msgid("Rows per INSERT")),
                     &choices,
                     sql.rows_per_insert,
                     skin,
@@ -1341,7 +1480,7 @@ fn format_options(ui: &mut Ui, format: Format, options: &mut Options, skin: Skin
                     sql.rows_per_insert = chosen;
                 }
             });
-            row(ui, &say("Table definition"), skin, |ui| {
+            row(ui, &say(msgid("Table definition")), skin, |ui| {
                 match facts.result {
                     // Greyed, with why: no table to read a definition of
                     // (spec 4, S4). The remembered choice stays as it is.
@@ -1352,7 +1491,7 @@ fn format_options(ui: &mut Ui, format: Format, options: &mut Options, skin: Skin
                             checkbox(
                                 ui,
                                 &mut off,
-                                &say("Start with CREATE TABLE from the DDL view"),
+                                &say(msgid("Start with CREATE TABLE from the DDL view")),
                             );
                         })
                         .response
@@ -1368,7 +1507,7 @@ fn format_options(ui: &mut Ui, format: Format, options: &mut Options, skin: Skin
                     None => checkbox(
                         ui,
                         &mut sql.create_table,
-                        &say("Start with CREATE TABLE from the DDL view"),
+                        &say(msgid("Start with CREATE TABLE from the DDL view")),
                     ),
                 }
             });
@@ -1377,20 +1516,22 @@ fn format_options(ui: &mut Ui, format: Format, options: &mut Options, skin: Skin
                 tabletist_db::Dialect::MySql => "MySQL",
                 tabletist_db::Dialect::Sqlite => "SQLite",
                 tabletist_db::Dialect::BigQuery => "BigQuery",
+                tabletist_db::Dialect::DuckDb => "DuckDB",
             };
             let literal = match facts.dialect {
                 tabletist_db::Dialect::Postgres => r"'\x…'",
                 tabletist_db::Dialect::BigQuery => r"b'\x…'",
                 tabletist_db::Dialect::MySql | tabletist_db::Dialect::Sqlite => "x'…'",
+                tabletist_db::Dialect::DuckDb => r"'\x…'::BLOB",
             };
             note(
                 ui,
-                "Dialect",
+                msgid("Dialect"),
                 &gettext(locale, "{dialect}, from this connection").replace("{dialect}", dialect),
             );
             note(
                 ui,
-                "Binary values",
+                msgid("Binary values"),
                 &gettext(locale, "written as {literal} literals").replace("{literal}", literal),
             );
         }
@@ -1398,23 +1539,27 @@ fn format_options(ui: &mut Ui, format: Format, options: &mut Options, skin: Skin
             let md = &mut options.md;
             note(
                 ui,
-                "Header row",
+                msgid("Header row"),
                 &gettext(locale, "always, with a separator line"),
             );
             null_as(ui, &mut md.null_as, &mut md.null_text);
             note(
                 ui,
-                "Pipes and line breaks",
-                &gettext(locale, r"escaped as \| and <br>"),
+                msgid("Pipes and line breaks"),
+                &gettext(locale, "escaped as \\| and <br>"),
             );
-            row(ui, &say("Long values"), skin, |ui| {
+            row(ui, &say(msgid("Long values")), skin, |ui| {
                 let choices = [
-                    (LongValues::Full, say("In full")),
-                    (LongValues::Cut, say("Cut at 200 characters")),
+                    (LongValues::Full, say(msgid("In full"))),
+                    (LongValues::Cut, say(msgid("Cut at 200 characters"))),
                 ];
-                if let Some(chosen) =
-                    choice(ui, &say("Long values"), &choices, md.long_values, skin)
-                {
+                if let Some(chosen) = choice(
+                    ui,
+                    &say(msgid("Long values")),
+                    &choices,
+                    md.long_values,
+                    skin,
+                ) {
                     md.long_values = chosen;
                 }
             });
@@ -1490,7 +1635,7 @@ fn terminal(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec<
     let head = crate::ui::terminal_dialog::head(ui, radius, palette.panel, palette);
     let y = crate::ui::terminal_dialog::head_line(head);
     let title = match sheet.review {
-        true => skin.say("review sql"),
+        true => skin.say(msgid("review sql")),
         false => self::title(facts, look, locale),
     };
     let mut x = head.left() + 14.0;
@@ -1518,7 +1663,10 @@ fn terminal(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec<
             "{} · {} · {}",
             self::title(facts, look, locale),
             sheet.format.key(),
-            facts.rows.map(count_words).unwrap_or_default()
+            facts
+                .rows
+                .map(|rows| count_words(rows, skin.locale))
+                .unwrap_or_default()
         ),
         false => subtitle(skin, sheet),
     };
@@ -1555,17 +1703,19 @@ fn terminal(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec<
     let space = written(Command::ExportChoose);
     let esc = written(Command::CloseExport);
     let review_key = written(Command::ExportReviewSql);
+    let pick_key = written(Command::ExportPickFile);
     let primary = match (sheet.review, sheet.destination) {
-        (true, _) | (_, DestinationChoice::File) => skin.say("export"),
-        (_, DestinationChoice::Clipboard) => skin.say("copy"),
+        (true, _) | (_, DestinationChoice::File) => skin.say(msgid("export")),
+        (_, DestinationChoice::Clipboard) => skin.say(msgid("copy")),
     };
     let (next, choose, review_word, cancel, back) = (
-        skin.say("next"),
-        skin.say("choose"),
-        skin.say("review sql"),
-        skin.say("cancel"),
-        skin.say("back"),
+        skin.say(msgid("next")),
+        skin.say(msgid("choose")),
+        skin.say(msgid("review sql")),
+        skin.say(msgid("cancel")),
+        skin.say(msgid("back")),
     );
+    let pick_word = skin.say(msgid("pick file"));
     let primary_name = primary_words(sheet, facts, look, locale);
     let mut keys = Vec::new();
     if !sheet.review {
@@ -1592,6 +1742,16 @@ fn terminal(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec<
             lead: false,
             disabled: None,
         });
+        // The system's dialog, for a file (spec 4, S16).
+        if sheet.destination == DestinationChoice::File {
+            keys.push(crate::ui::terminal_dialog::Key {
+                key: &pick_key,
+                label: &pick_word,
+                button: None,
+                lead: false,
+                disabled: None,
+            });
+        }
         if facts.statement.is_some() {
             keys.push(crate::ui::terminal_dialog::Key {
                 key: &review_key,

@@ -11,8 +11,7 @@ use super::App;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ItemState {
     pub enabled: bool,
-    /// An msgid.
-    pub title: &'static str,
+    pub title: crate::i18n::Msgid,
 }
 
 impl App {
@@ -56,7 +55,7 @@ impl App {
             },
             Item::Separator => ItemState {
                 enabled: false,
-                title: "",
+                title: crate::i18n::Msgid::EMPTY,
             },
             // Held for later (spec, Entry points).
             Item::Import => ItemState {
@@ -103,10 +102,6 @@ impl App {
         };
         match command {
             Command::ToggleSidebar => !workspace.sidebar_hidden,
-            Command::Export => self
-                .exporting
-                .as_ref()
-                .is_some_and(crate::export_sheet::Exporting::running),
             Command::ToggleInspector => workspace.row_panel,
             Command::ToggleSqlMode => workspace
                 .active_tab

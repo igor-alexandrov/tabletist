@@ -6,7 +6,7 @@ use egui::{CornerRadius, Id, Rect, Sense, WidgetInfo, WidgetType, pos2, vec2};
 use tabletist_db::{ObjectKind, ObjectRef};
 
 use crate::format::display_safe;
-use crate::i18n::{Locale, gettext};
+use crate::i18n::{Locale, Msgid, gettext, msgid, ngettext, pmsgid};
 use crate::keymap::{Command, Keymap, Scope, Written};
 use crate::model::{Action, AgentsHere, ConnTabId, TreeNode, TreeRow, Workspace};
 use crate::style::Icon;
@@ -145,6 +145,16 @@ fn row_height(row: &TreeRow, look: &Look) -> f32 {
     }
 }
 
+/// What an object is, as a screen reader names its row and the terminal's
+/// status line says it.
+pub(super) fn kind_name(locale: Locale, kind: ObjectKind) -> std::borrow::Cow<'static, str> {
+    match kind {
+        ObjectKind::Table => gettext(locale, "table"),
+        ObjectKind::View => gettext(locale, "view"),
+        ObjectKind::MaterializedView => gettext(locale, "materialized view"),
+    }
+}
+
 /// The name kind of an object as the tree tags it, if not a table.
 fn kind_tag(locale: Locale, kind: ObjectKind) -> Option<String> {
     match kind {
@@ -175,7 +185,12 @@ pub fn show(
     } = paint;
     // The keys under the tree, as the keymap writes them for the look.
     let layout = paint.layout();
-    let hints = HINTS.map(|(command, label)| (keymap.key(layout, command), label));
+    let hints = HINTS.map(|(command, label)| {
+        (
+            keymap.key(layout, command),
+            label.say(paint.locale).into_owned(),
+        )
+    });
     let sql_key = keymap.key(layout, Command::NewSqlTab);
     let history_key = keymap.key(layout, Command::History);
     // The Agents entry, where agents can reach the app: what it says, and
@@ -198,6 +213,7 @@ pub fn show(
     let schemas = workspace
         .tree
         .visible_schemas(workspace.driver, show_system);
+    let attached = attached_schemas(workspace);
     let shown = workspace.tree.shown_schema(workspace.driver, show_system);
     let flat = workspace.tree.flat;
     let shown_loading = shown
@@ -311,8 +327,16 @@ pub fn show(
                         &palette,
                     );
                     field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "Filter"));
+                    // The status line, drawn before the sidebar, asks
+                    // whether it has the keyboard.
+                    ui.data_mut(|data| data.insert_temp(filter_field_key(tab), field.id));
                     focus::region(ui, focus::Region::Search, field.rect.expand(8.0));
                     focus::claim(ui, focus::Region::Search, &field);
+                    // Clicked from another pane, the field is the tree's
+                    // all the same: its Enter and Esc leave it for the tree.
+                    if field.has_focus() && workspace.pane != crate::model::Pane::Tree {
+                        actions.push(Action::GiveTreeKeys(tab));
+                    }
                 }
             });
             ui.add_space(if look.terminal { 6.0 } else { 8.0 });
@@ -320,6 +344,7 @@ pub fn show(
                 ui,
                 tab,
                 &schemas,
+                &attached,
                 shown.as_deref(),
                 flat,
                 shown_loading,
@@ -410,7 +435,7 @@ pub fn show(
                     WidgetInfo::labeled(WidgetType::Other, true, gettext(locale, "Objects"))
                 });
                 ui.ctx().accesskit_node_builder(stop.id, |node| {
-                    node.set_role(egui::accesskit::Role::Group);
+                    node.set_role(egui::accesskit::Role::Tree);
                 });
                 focus::pane(ui, &stop);
                 focus::hint(ui, &stop, area, focus::Ring::Own);
@@ -455,6 +480,7 @@ pub fn show(
                                     cursor: cursor.as_ref(),
                                     keys,
                                     lit,
+                                    flat,
                                 },
                                 locale,
                                 Skin {
@@ -490,13 +516,25 @@ pub fn show(
     actions
 }
 
+/// Where the terminal look's filter field above the tree keeps its id.
+fn filter_field_key(tab: ConnTabId) -> egui::Id {
+    egui::Id::new(("tree-filter-field", tab.0))
+}
+
+/// Whether the terminal look's filter field above the tree has the
+/// keyboard: the field the last frame drew.
+pub fn filter_focused(ctx: &egui::Context, tab: ConnTabId) -> bool {
+    ctx.data(|data| data.get_temp::<egui::Id>(filter_field_key(tab)))
+        .is_some_and(|id| ctx.memory(|memory| memory.has_focus(id)))
+}
+
 /// The terminal look's key hints under the tree: what each key does, and
 /// the command whose key it is.
-const HINTS: [(Command, &str); 4] = [
-    (Command::ToggleSidebar, "hide"),
-    (Command::ToggleTree, "tree"),
-    (Command::OpenObject, "open"),
-    (Command::Export, "export table"),
+const HINTS: [(Command, Msgid); 4] = [
+    (Command::ToggleSidebar, msgid("hide")),
+    (Command::ToggleTree, msgid("tree")),
+    (Command::OpenObject, pmsgid("key hint", "open")),
+    (Command::Export, msgid("export table")),
 ];
 
 /// The terminal footer's padding (8 above and below, 12 at the sides), and
@@ -508,7 +546,7 @@ const FOOTER: f32 = 8.0 + 2.0 * 15.0 + 8.0 + 1.0;
 fn terminal_footer(
     ui: &mut egui::Ui,
     full: Rect,
-    hints: &[(Written, &str); 4],
+    hints: &[(Written, String); 4],
     look: &Look,
     palette: &Palette,
 ) {
@@ -524,7 +562,7 @@ fn terminal_footer(
         let label = if index + 1 < hints.len() {
             format!("{label} ·")
         } else {
-            (*label).to_owned()
+            label.clone()
         };
         text = text
             .add(role, key, palette.text)
@@ -610,8 +648,8 @@ fn agents_button(
         .padding(10.0)
         .gap(8.0)
         .justified()
-        .show_at(ui, rect, look, palette)
-        .on_hover_text(format!("{label} · {}", key.as_str()));
+        .show_at(ui, rect, look, palette);
+    let response = widgets::Tip::keyed(&label, key).on(response, look);
     // Lit while the tab is in front.
     if front {
         ui.painter().rect_stroke(
@@ -818,12 +856,58 @@ struct SchemaHeader<'a> {
     palette: &'a Palette,
 }
 
+/// The schemas a Files tab's session attached, each with its environment
+/// where it has one to badge: every attached one, badged or not.
+pub(crate) fn attached_schemas(
+    workspace: &Workspace,
+) -> Vec<(String, Option<crate::env::Environment>)> {
+    workspace
+        .attached
+        .iter()
+        .map(|to| {
+            let environment = to.saved.as_ref().map(|saved| saved.environment);
+            let badged = environment
+                .filter(|environment| environment.named(crate::env::Platform::Native).is_some());
+            (to.name.clone(), badged)
+        })
+        .collect()
+}
+
+/// The schema menu's rows: the connection's own schemas, then one rule,
+/// then the attached ones, each with its badge where it has one. The rule
+/// parts the two groups: it goes above the first attached schema after an
+/// own one, by what is attached, badged or not, and never between two
+/// attached schemas.
+pub(crate) fn schema_choices(
+    schemas: &[String],
+    shown: Option<&str>,
+    attached: &[(String, Option<crate::env::Environment>)],
+) -> Vec<menu::Choice> {
+    let found = |schema: &str| attached.iter().find(|(name, _)| name == schema);
+    schemas
+        .iter()
+        .enumerate()
+        .map(|(index, other)| {
+            let own_before = index > 0 && found(&schemas[index - 1]).is_none();
+            menu::Choice {
+                text: display_safe(other).into_owned(),
+                name: None,
+                selected: Some(other.as_str()) == shown,
+                disabled: None,
+                badge: found(other).and_then(|(_, environment)| *environment),
+                rule_before: found(other).is_some() && own_before,
+            }
+        })
+        .collect()
+}
+
 /// The schema picker, the tree/flat switch and Refresh.
 #[allow(clippy::too_many_arguments)] // one call site; the pieces are unrelated
 fn schema_header(
     ui: &mut egui::Ui,
     tab: ConnTabId,
     schemas: &[String],
+    attached: &[(String, Option<crate::env::Environment>)],
     shown: Option<&str>,
     flat: bool,
     loading: bool,
@@ -850,15 +934,55 @@ fn schema_header(
     let rect = Rect::from_min_size(pos2(band.left(), band.top() + above), vec2(width, row));
     let left = rect.left() + left_pad;
     let center = rect.center().y;
+    // An attached connection's schema shows its environment's badge.
+    let badge_of = |schema: &str| {
+        attached
+            .iter()
+            .find(|(name, _)| name == schema)
+            .and_then(|(_, environment)| *environment)
+    };
+    let badge_style = match look.terminal {
+        true => crate::ui::workspace::Badge::Plain,
+        false => crate::ui::workspace::Badge::Mac,
+    };
     // The schema: a menu of the others.
     if let Some(schema) = shown {
-        let label = widgets::section_label(&display_safe(schema), look, palette).layout(ui.ctx());
-        let text_width = label.width();
         let (glyph_width, gap) = if look.terminal {
             (8.0, 4.0)
         } else {
             (10.0, 4.0)
         };
+        // The name keeps clear of Reload and the tree/flat switch at the
+        // right, with its badge and chevron: cut to fit, and said whole.
+        let reload = if look.terminal { 0.0 } else { 28.0 + 2.0 };
+        let free = rect.right()
+            - 8.0
+            - reload
+            - switch_width(ui, look)
+            - 8.0
+            - left
+            - gap
+            - glyph_width
+            - 6.0;
+        let measure = |text: &str| {
+            widgets::section_label(text, look, palette)
+                .layout(ui.ctx())
+                .width()
+        };
+        let environment = badge_of(schema);
+        let wide = |environment| {
+            6.0 + crate::ui::workspace::env_badge_width(ui, environment, badge_style, look)
+        };
+        // The badge goes where at least an ellipsis of the name fits beside
+        // it. In a sidebar narrower than that, the menu's row and a screen
+        // reader still say the environment.
+        let badge = environment.filter(|environment| free - wide(*environment) >= measure("…"));
+        let badge_width = badge.map_or(0.0, wide);
+        let room = free - badge_width;
+        let named = display_safe(schema);
+        let fitted = crate::ui::grid::ellipsize(&named, room.max(0.0), false, measure);
+        let label = widgets::section_label(&fitted, look, palette).layout(ui.ctx());
+        let text_width = label.width() + badge_width;
         let hit = Rect::from_min_size(
             pos2(left - 6.0, center - 13.0),
             vec2(6.0 + text_width + gap + glyph_width + 6.0, 26.0),
@@ -870,11 +994,23 @@ fn schema_header(
             info.current_text_value = Some(display_safe(schema).into_owned());
             info
         });
+        if let Some(environment) = environment {
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_description(environment.label(crate::env::Platform::Native));
+            });
+        }
         if response.hovered() && !look.terminal {
             ui.painter()
                 .rect_filled(hit, CornerRadius::same(6), palette.surface);
         }
+        let label_width = label.width();
         label.paint_left(ui.painter(), left, center);
+        if let Some(environment) = badge {
+            let platform = crate::env::Platform::of(look);
+            let colors = crate::env::env_colors(environment, platform, palette);
+            let x = left + label_width + 6.0;
+            crate::ui::workspace::env_badge(ui, x, center, environment, &colors, badge_style, look);
+        }
         let glyph = pos2(left + text_width + gap + glyph_width / 2.0, center);
         if look.terminal {
             let mark = Text::one(look, TextRole::OCaption, "▾", palette.dim).layout(ui.ctx());
@@ -885,15 +1021,7 @@ fn schema_header(
                 .paint_at(ui, Rect::from_center_size(glyph, vec2(10.0, 10.0)));
         }
         let picked = menu::choices(&response, 160.0, look, palette, || {
-            schemas
-                .iter()
-                .map(|other| menu::Choice {
-                    text: display_safe(other).into_owned(),
-                    name: None,
-                    selected: Some(other.as_str()) == shown,
-                    disabled: None,
-                })
-                .collect()
+            schema_choices(schemas, shown, attached)
         });
         if let Some(schema) = picked.and_then(|index| schemas.get(index)) {
             actions.push(Action::ShowSchema {
@@ -917,10 +1045,14 @@ fn schema_header(
             &mut child,
             Icon::RefreshCw,
             // Named apart from a table's own Reload, which can be on
-            // screen with it. The tooltip is the command's name.
+            // screen with it. The tooltip is the command's name, with the
+            // key that reloads the tree: a table's is another.
             (
                 &gettext(locale, "Reload objects"),
-                &gettext(locale, "Reload"),
+                widgets::Tip::keyed(
+                    &gettext(locale, "Reload"),
+                    &crate::ui::keys::written_in(ui.ctx(), look, Command::Reload, Scope::Sidebar),
+                ),
             ),
             look,
             palette,
@@ -948,17 +1080,8 @@ fn schema_header(
             vec2(26.0, 22.0),
         )
     };
-    // The switch's size, measured as `segmented` lays it out.
-    let cells: f32 = if look.terminal {
-        ["tree", "flat"]
-            .iter()
-            .map(|text| TextRole::OCaption.width(ui.ctx(), look.faces, text) + 12.0)
-            .sum()
-    } else {
-        2.0 * segment.x
-    };
     let pad = if look.terminal { 1.0 } else { 2.0 };
-    let total = vec2(cells + 2.0 * pad, segment.y + 2.0 * pad);
+    let total = vec2(switch_width(ui, look), segment.y + 2.0 * pad);
     let place = Rect::from_min_size(pos2(right - total.x, center - total.y / 2.0), total);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
     if let Some(index) = widgets::segmented(
@@ -975,6 +1098,20 @@ fn schema_header(
     }
 }
 
+/// The tree/flat switch's width, measured as `segmented` lays it out.
+fn switch_width(ui: &egui::Ui, look: &Look) -> f32 {
+    let cells: f32 = if look.terminal {
+        ["tree", "flat"]
+            .iter()
+            .map(|text| TextRole::OCaption.width(ui.ctx(), look.faces, text) + 12.0)
+            .sum()
+    } else {
+        2.0 * 26.0
+    };
+    let pad = if look.terminal { 1.0 } else { 2.0 };
+    cells + 2.0 * pad
+}
+
 /// Which rows are highlighted: the open object and the keyboard cursor.
 #[derive(Clone, Copy)]
 struct Marks<'a> {
@@ -984,6 +1121,8 @@ struct Marks<'a> {
     keys: bool,
     /// And the keyboard is in use: the cursor shows.
     lit: bool,
+    /// The objects are one flat list: no groups, no indent.
+    flat: bool,
 }
 
 /// How rows are drawn: the platform look and the colour palette.
@@ -993,17 +1132,83 @@ struct Skin<'a> {
     palette: &'a Palette,
 }
 
-/// Where a tree row draws its label. macOS: the chevron 8 into the row
-/// (itself 8 in), then 6 to the name; grouped objects 26 into theirs.
-/// Terminal: 4 and 8 in, the glyph, 6; objects 24 into theirs.
-fn label_x(rect: Rect, depth: u8, look: &Look, glyph: f32) -> f32 {
+/// One step of the macOS tree's indent: the chevron, 12, and the 6 after
+/// it. A group's name and a single object's start one step past the
+/// chevron.
+pub(crate) const INDENT: f32 = 18.0;
+
+/// Where the macOS guide stands: 4 into the group's chevron.
+pub(crate) const GUIDE: f32 = 4.0;
+
+/// How far a grouped object's highlight begins past its guide: the 1 pt
+/// line, then 4.
+pub(crate) const PAST_GUIDE: f32 = 5.0;
+
+/// How far a grouped object's name stands into its highlight.
+pub(crate) const NAME_IN: f32 = 14.0;
+
+/// Where a tree row draws, from its left edge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Places {
+    /// The fold mark: macOS's chevron, the terminal's ▸.
+    pub fold: f32,
+    /// The name.
+    pub label: f32,
+    /// The guide along an open group's objects, on each of its rows:
+    /// macOS's line 4 into the chevron, the terminal's `│` under its
+    /// group's name.
+    pub guide: Option<f32>,
+    /// Where the highlight and the focus ring begin: inside the indent,
+    /// past the guide, for a grouped object.
+    pub band: f32,
+}
+
+/// Where `row` draws, in the look. `glyph` is the fold mark's width and
+/// `cell` one character's of the terminal's face. macOS: the chevron 8
+/// into the row (itself 8 in), a group's name and a single object's one
+/// step past it; a grouped object's highlight 4 past the guide and its
+/// name 14 into that, so it stands in from its group's name. Terminal: the mark 4 and 8 in, a
+/// group's name 6 after it, and in the tree every object two cells
+/// further, a grouped one with `│` in the first of them.
+pub(crate) fn places(row: &TreeRow, flat: bool, look: &Look, glyph: f32, cell: f32) -> Places {
     let inset = tree_inset(look);
-    let (pad, nested) = if look.terminal {
-        (8.0, 24.0)
-    } else {
-        (8.0, 26.0)
+    let fold = inset + 8.0;
+    let grouped = row.depth > 0;
+    if look.terminal {
+        let name = fold + glyph + 6.0;
+        let label = match row.node {
+            TreeNode::Object(..) if !flat => name + 2.0 * cell,
+            _ => name,
+        };
+        return Places {
+            fold,
+            label,
+            guide: grouped.then_some(name),
+            band: inset,
+        };
+    }
+    let guide = fold + GUIDE;
+    let highlight = guide + PAST_GUIDE;
+    // The pill stands 8 inside its band.
+    let pill = match look.selection {
+        crate::theme::Selection::Pill => 8.0,
+        crate::theme::Selection::Tint | crate::theme::Selection::Bar => 0.0,
     };
-    rect.left() + inset + if depth > 0 { nested } else { pad + glyph + 6.0 }
+    Places {
+        fold,
+        label: if grouped {
+            highlight + NAME_IN
+        } else {
+            fold + INDENT
+        },
+        guide: grouped.then_some(guide),
+        band: if grouped { highlight - pill } else { 0.0 },
+    }
+}
+
+/// One character's width in the terminal's face.
+fn cell_width(ui: &egui::Ui, look: &Look) -> f32 {
+    TextRole::OBody.width(ui.ctx(), look.faces, " ")
 }
 
 /// The width of the fold mark: macOS's 12 pt chevron, the terminal's ▾.
@@ -1035,8 +1240,8 @@ fn tree_row(
         ui.allocate_ui_with_layout(size, layout, |ui| {
             ui.set_min_size(size);
             ui.spacing_mut().item_spacing.x = 6.0;
-            let left = label_x(ui.max_rect(), 0, look, glyph_width(ui, look));
-            ui.add_space(left - ui.max_rect().left());
+            let at = places(row, marks.flat, look, glyph_width(ui, look), 0.0);
+            ui.add_space(at.label);
             let refresh = gettext(locale, "Reload");
             let link_width = small.width(ui.ctx(), look.faces, &refresh);
             let room = ui.available_width() - link_width - ui.spacing().item_spacing.x;
@@ -1071,15 +1276,41 @@ fn tree_row(
         _ => display_safe(&row.label),
     };
     let label = display_safe(&row.label);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &*full_name));
     let selected = matches!(&row.node, TreeNode::Object(object, _) if Some(object) == marks.active);
-    // Rows sit in the tree's inset: the macOS pill fills it, the terminal
-    // bar spans it.
-    let band = if look.terminal {
-        rect.shrink2(vec2(tree_inset(look), 0.0))
-    } else {
-        rect
+    // A tree's item, named in full with what it is, though a grouped
+    // object's prefix is not drawn: "book_, 21 tables", "book_covers, table".
+    let name = match &row.node {
+        TreeNode::Group(..) => {
+            let count = row.count.unwrap_or_default();
+            ngettext(locale, "{name}, {n} table", "{name}, {n} tables", count)
+                .replace("{n}", &crate::i18n::number(locale, count))
+                .replace("{name}", &label)
+        }
+        TreeNode::Object(_, kind) => format!("{full_name}, {}", kind_name(locale, *kind)),
+        TreeNode::Empty(_) => label.to_string(),
     };
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_role(egui::accesskit::Role::TreeItem);
+        node.set_level(usize::from(row.depth) + 1);
+        if let Some(open) = row.expanded {
+            node.set_expanded(open);
+        }
+        if selected {
+            node.set_selected(true);
+        }
+    });
+    let glyph = glyph_width(ui, look);
+    let at = places(row, marks.flat, look, glyph, cell_width(ui, look));
+    // Rows sit in the tree's inset: the macOS pill fills it, the terminal
+    // bar spans it. A grouped object's begins past its guide.
+    let band = Rect::from_min_max(
+        pos2(rect.left() + at.band, rect.top()),
+        pos2(
+            rect.right() - if look.terminal { at.band } else { 0.0 },
+            rect.bottom(),
+        ),
+    );
     widgets::selection(ui, band, selected, response.hovered(), look, palette);
     let highlight = widgets::selection_rect(band, look);
     // The terminal's bar on the open object's row is muted while the keys
@@ -1101,9 +1332,21 @@ fn tree_row(
         );
     }
     let center = rect.center().y;
-    let glyph = glyph_width(ui, look);
-    let x = label_x(rect, row.depth, look, glyph);
-    let fold_x = rect.left() + tree_inset(look) + 8.0;
+    let x = rect.left() + at.label;
+    let fold_x = rect.left() + at.fold;
+    // The guide along the open group, a piece on each of its rows: one
+    // line from its first object to its last.
+    if let Some(guide) = at.guide {
+        let guide = rect.left() + guide;
+        if look.terminal {
+            let mark = Text::one(look, TextRole::OBody, "│", palette.dim);
+            widgets::paint_text(ui, guide, center, mark);
+        } else {
+            let line = Rect::from_min_size(pos2(guide, rect.top()), vec2(1.0, rect.height()));
+            ui.painter()
+                .rect_filled(line, CornerRadius::ZERO, palette.surface_active);
+        }
+    }
     if let Some(expanded) = row.expanded {
         if look.terminal {
             let mark = if expanded { "▾" } else { "▸" };
@@ -1128,7 +1371,10 @@ fn tree_row(
     let right = rect.right() - tree_inset(look) - 8.0;
     // What sits at the right: a group's count or an object's kind.
     let (trailing, trailing_color) = match &row.node {
-        TreeNode::Group(..) => (row.count.map(|count| count.to_string()), palette.dim),
+        TreeNode::Group(..) => (
+            row.count.map(|count| crate::i18n::number(locale, count)),
+            palette.dim,
+        ),
         TreeNode::Object(_, kind) => (
             kind_tag(locale, *kind),
             if look.terminal {
@@ -1248,12 +1494,20 @@ fn object_menu(
     let Skin { look, palette } = skin;
     menu::context(response, look, palette, |ui| {
         let ctx = ui.ctx().clone();
-        let word = |text: &'static str| look.label(&gettext(locale, text));
+        let word = |text: Msgid| look.label(&text.say(locale));
         let key = |command| crate::ui::keys::written_in(&ctx, look, command, Scope::Sidebar);
         let rows = [
-            (TreePick::Open, word("Open"), key(Command::OpenObject)),
-            (TreePick::Structure, word("Structure"), Written::default()),
-            (TreePick::Ddl, word("DDL"), Written::default()),
+            (
+                TreePick::Open,
+                word(msgid("Open")),
+                key(Command::OpenObject),
+            ),
+            (
+                TreePick::Structure,
+                word(msgid("Structure")),
+                Written::default(),
+            ),
+            (TreePick::Ddl, word(msgid("DDL")), Written::default()),
         ];
         let mut picked = None;
         let row = |ui: &mut egui::Ui, words: &str, key: &Written| {
@@ -1268,17 +1522,17 @@ fn object_menu(
                 picked = Some(*pick);
             }
         }
-        let copy = word("Copy name");
+        let copy = word(msgid("Copy name"));
         if row(ui, &copy, &Written::default()) {
             picked = Some(TreePick::CopyName);
         }
         menu::separator(ui, palette);
-        let export = word("Export…");
+        let export = word(msgid("Export…"));
         if row(ui, &export, &key(Command::Export)) {
             picked = Some(TreePick::Export);
         }
-        let import = word("Import…");
-        let later = word("later");
+        let import = word(msgid("Import…"));
+        let later = word(msgid("later"));
         let why = gettext(locale, "Import comes after Export");
         menu::Item::action(&import)
             .detail(&later)

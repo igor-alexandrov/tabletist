@@ -1,7 +1,7 @@
 ---
 title: Agents
 description: Let coding agents such as Claude Code and Cursor read the databases you choose through Tabletist, over MCP, and see and stop what they do.
-nav_order: 6
+nav_order: 7
 ---
 
 Tabletist can let coding agents, such as Claude Code and Cursor, read the
@@ -29,6 +29,32 @@ before it runs. A statement that would write, lock or change the schema is
 refused, and so are several statements at once and `COPY`. An agent sees
 what the connection's database user can see, and never more. You can
 also [hide tables](#hide-tables) from them.
+
+A view runs what its definition calls. A query that reads a view calling
+a function an agent may not call, directly or through other views, is
+refused, on every connection: `pg_sleep`, `pg_advisory_lock`,
+`set_config`, `query_to_xml` and the like on PostgreSQL, and `sleep`,
+`get_lock`, `load_file` and the like on MySQL and MariaDB. Tabletist
+finds such a view by its name, so a query that only uses that name, for
+a column or a table elsewhere, is refused too.
+
+On PostgreSQL every view of the database is checked, those in
+`information_schema` too. PostgreSQL's own views in `pg_catalog` are not
+affected. A function your users wrote whose name has capital letters is
+not looked for in a view, as an agent may call such a function itself.
+
+On MySQL and MariaDB, a query that reads a view whose definition the
+connection's user may not see is refused too: grant that user `SHOW
+VIEW` on it, and agents can read it. The views MySQL and MariaDB make for
+themselves (`sys` and the rest) are not affected.
+
+On MySQL and MariaDB, a view the database runs with its creator's rights
+(`SQL SECURITY DEFINER`, made by another user) can read tables and views
+the connection's user may not see, and what those call cannot be seen.
+Such a view is refused when it reads anything the user may not see. That
+includes a view made to give a user rows from tables it may not read
+itself: agents cannot read it. Grant the user `SELECT` on what the view
+reads, or make the view `SQL SECURITY INVOKER`, and agents can read it.
 
 Agents cannot write in this version.
 
@@ -90,7 +116,13 @@ In the Omarchy look, `y` on the Agents pane copies Claude Code's command.
 ## Allow a connection
 
 Every connection starts with agents **Off**: they do not see it at all.
-**Read** lets them read it. Set it in any of these places:
+A new Files connection is the exception: it starts with **Read**, or
+with **Off** on production. Through a Files connection agents also read
+the saved connections it attaches, but only those whose own access is
+**Read** with no hidden tables and no masked columns, and under the
+least rows per answer and statement timeout of the Files connection's
+and theirs. **Read** lets agents read a connection. Set
+it in any of these places:
 
 - In Connections: a row's "…" menu, or `a` on a row in the Omarchy
   look.
@@ -128,10 +160,12 @@ What a hidden table hides with it:
 - Its rows, and its columns: `describe_schema` leaves it out, and the keys
   that point to it or from it.
 - A view over it, a materialized view, and a partition or a child table of
-  it. On MySQL, a view whose tables the server does not list.
+  it. On MySQL, a view whose tables the server does not list; on MariaDB,
+  one whose definition the server does not show you (without SHOW VIEW)
+  or that Tabletist cannot read for its tables.
 - The system catalogs (`information_schema`, `pg_catalog`, `mysql`,
   `sqlite_schema` and the rest), while anything is hidden: they describe
-  every table.
+  every table. On MySQL and MariaDB, so is a view over one.
 - A function your database's users wrote, while anything is hidden: what
   it reads cannot be seen, and a view that calls one is hidden. On
   PostgreSQL, so is a table whose row policy calls one; and while the

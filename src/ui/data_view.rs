@@ -12,8 +12,8 @@ use tabletist_db::{NewValue, SortDir, Value, ValueKind};
 
 use crate::edit::{EditorPlace, Pending, RowMark, State, Table, Told, Unset};
 use crate::format;
-use crate::i18n::{gettext, ngettext};
-use crate::keymap::Keymap;
+use crate::i18n::{Msgid, gettext, msgid, ngettext};
+use crate::keymap::{Command, Keymap, Scope};
 use crate::model::{
     Action, CellPos, ConnTabId, EditStart, ObjectTab, ObjectView, TabId, Workspace,
 };
@@ -71,12 +71,13 @@ fn selection_note(
     let cells = object.range.as_ref().is_some_and(|range| !range.rows());
     if let Some(size) = object.selection_size().filter(|_| cells) {
         let size = crate::selection::size_words(locale, size, false);
-        return Some(format!("{size} {}", gettext(locale, "selected")));
+        return Some(gettext(locale, "{size} selected").replace("{size}", &size));
     }
     // Several rows: how many, whatever kind each is.
     let rows = object.selected_rows().len();
     if rows > 1 {
-        return Some(format!("{rows} {}", gettext(locale, "rows selected")));
+        let said = ngettext(locale, "{n} row selected", "{n} rows selected", rows);
+        return Some(said.replace("{n}", &crate::i18n::number(locale, rows)));
     }
     let Some(id) = crate::edit::new_id(cell.row) else {
         return Some(gettext(locale, "1 row selected").into_owned());
@@ -87,9 +88,11 @@ fn selection_note(
     if missing == 0 {
         return Some(new.into_owned());
     }
-    let plural = u32::try_from(missing).unwrap_or(u32::MAX);
-    let fields = ngettext(locale, "required field", "required fields", plural);
-    Some(format!("{new} · {missing} {fields}"))
+    let fields = ngettext(locale, "{n} required field", "{n} required fields", missing);
+    Some(format!(
+        "{new} · {}",
+        fields.replace("{n}", &crate::i18n::number(locale, missing))
+    ))
 }
 
 /// The parts of "13 rows · 1 to delete · 6 columns · public", as far as
@@ -105,17 +108,19 @@ fn subtitle(object: &ObjectTab, look: &Look, locale: crate::i18n::Locale) -> Vec
     // The table's estimate is marked as one, as the footer marks it.
     let estimate = object.estimated_rows.filter(|_| !filtered);
     let rows = exact.or(estimate).map(|rows| {
-        let noun = if rows == 1 { "row" } else { "rows" };
-        format!(
-            "{}{} {}",
+        let count = format!(
+            "{}{}",
             if exact.is_some() { "" } else { "~" },
-            format::group_digits(rows),
-            gettext(locale, noun)
-        )
+            crate::i18n::number(locale, rows)
+        );
+        ngettext(locale, "{n} row", "{n} rows", rows).replace("{n}", &count)
     });
     // The rows to add, beside the table's own: "13 rows + 1 new".
     let added = object.edits.added.len();
-    let new = (added > 0).then(|| format!("{added} {}", gettext(locale, "new")));
+    let new = (added > 0).then(|| {
+        ngettext(locale, "{n} new", "{n} new", added)
+            .replace("{n}", &crate::i18n::number(locale, added))
+    });
     match (rows, new) {
         (Some(rows), Some(new)) => parts.push(format!("{rows} + {new}")),
         (Some(one), None) | (None, Some(one)) => parts.push(one),
@@ -124,17 +129,16 @@ fn subtitle(object: &ObjectTab, look: &Look, locale: crate::i18n::Locale) -> Vec
     // The rows to delete, beside them: "13 rows · 1 to delete".
     let deleted = object.edits.deleted.len();
     if deleted > 0 {
-        parts.push(format!("{deleted} {}", gettext(locale, "to delete")));
+        let to_delete = ngettext(locale, "{n} to delete", "{n} to delete", deleted);
+        parts.push(to_delete.replace("{n}", &crate::i18n::number(locale, deleted)));
     }
     if let Some(page) = page {
         let count = page.columns.len();
-        let noun = match (count == 1, look.terminal) {
-            (true, true) => "col",
-            (false, true) => "cols",
-            (true, false) => "column",
-            (false, false) => "columns",
+        let said = match look.terminal {
+            true => ngettext(locale, "{n} col", "{n} cols", count),
+            false => ngettext(locale, "{n} column", "{n} columns", count),
         };
-        parts.push(format!("{count} {}", gettext(locale, noun)));
+        parts.push(said.replace("{n}", &crate::i18n::number(locale, count)));
     }
     if !look.terminal {
         parts.push(format::display_safe(&object.object.schema).into_owned());
@@ -149,6 +153,22 @@ fn fit_parts(parts: &[String], room: f32, width: impl Fn(&str) -> f32) -> Option
         .rev()
         .map(|kept| parts[..kept].join(" · "))
         .find(|text| width(text) <= room)
+}
+
+/// [`fit_parts`] of a header whose `parts` begin with why its table is not
+/// edited, where `reasoned`: the reason stays first while it fits, else the
+/// rest shows without it. Its node names the whole summary either way.
+pub(super) fn fit_header(
+    parts: &[String],
+    reasoned: bool,
+    room: f32,
+    width: impl Fn(&str) -> f32,
+) -> Option<String> {
+    fit_parts(parts, room, &width).or_else(|| {
+        reasoned
+            .then(|| fit_parts(parts.get(1..).unwrap_or_default(), room, &width))
+            .flatten()
+    })
 }
 
 /// Paints `text` from `x`, centred on `y`, and names it `name` for screen
@@ -212,10 +232,20 @@ pub fn header(
     // pointer: the terminal's bar says it in its own tag.
     let production =
         Some(workspace.environment).filter(|env| env.is_production() && !look.terminal);
-    let parts = match (look.terminal, view) {
+    let mut parts = match (look.terminal, view) {
         (true, ObjectView::Ddl) => super::ddl::subtitle(object, locale),
         _ => subtitle(object, &look, locale),
     };
+    // A file's table its connection does not edit, though it may write,
+    // says why first: "Excel files open read-only".
+    let never = Table::of(workspace, object).and_then(|table| table.never());
+    let reasoned = matches!(
+        never,
+        Some(crate::edit::Lock::Unedited(_) | crate::edit::Lock::Unmatched)
+    );
+    if let (true, Some(lock)) = (reasoned, never) {
+        parts.insert(0, look.label(&cell_editor::lock_text(lock, &name, locale)));
+    }
     let summary = parts.join(" · ");
     // Why Add row cannot be pressed, where it cannot: the table takes no
     // row, or its page is not there yet.
@@ -311,9 +341,9 @@ pub fn header(
                     grid::ellipsize(&name, room.max(0.0), false, |text| width(title_role, text));
                 let x =
                     left + paint_named(ui, left, center, title(&shown, palette.text), &name) + 16.0;
-                if let Some(shown) =
-                    fit_parts(&parts, left + room - x, |text| width(sub_role, text))
-                {
+                if let Some(shown) = fit_header(&parts, reasoned, left + room - x, |text| {
+                    width(sub_role, text)
+                }) {
                     paint_named(ui, x, center, sub(&shown, palette.dim), &summary);
                 }
                 // `rows  structure  ddl`, the active one underlined, in
@@ -505,7 +535,7 @@ pub fn header(
                 widgets::announce(ui, named, env.label(platform));
                 title_width += 8.0 + width;
             }
-            let sub_width = fit_parts(&parts, room, |text| width(sub_role, text))
+            let sub_width = fit_header(&parts, reasoned, room, |text| width(sub_role, text))
                 .map_or(0.0, |shown| {
                     paint_named(ui, left, sub_y, sub(&shown, palette.dim), &summary)
                 });
@@ -537,10 +567,10 @@ pub fn header(
                     WidgetInfo::selected(WidgetType::Button, true, selected, label.as_ref())
                 });
                 view_tab(ui, &response, selected);
-                // "Rows · ⌃⌘1" under the pointer.
+                // "Rows ⌃⌘1" under the pointer, the key dimmed.
                 let response = match key.is_empty() {
                     true => response,
-                    false => response.on_hover_text(format!("{label} · {}", &**key)),
+                    false => widgets::Tip::keyed(label.as_ref(), key).on(response, &look),
                 };
                 let radius = look.radius.saturating_sub(2);
                 focus::hint(ui, &response, cell, focus::Ring::Edge { radius });
@@ -659,7 +689,7 @@ fn sort_chip(
     let measure = |text: &str, role: TextRole| role.width(ui.ctx(), look.faces, text);
     if look.terminal {
         // One bordered line: "sort created_at ↑", 8 at its sides.
-        let text = format!("{} {column}", gettext(locale, "sort"));
+        let text = gettext(locale, "sort {column}").replace("{column}", &column);
         let role = TextRole::OBody;
         let height = line(ui, role, look) + 2.0 + 2.0;
         let width = measure(&text, role) + 16.0 + 2.0;
@@ -717,13 +747,13 @@ fn sort_chip(
 
 /// The applied filters as the toolbar's chips write them, the raw WHERE
 /// last.
-fn filter_texts(object: &ObjectTab) -> Vec<String> {
+fn filter_texts(object: &ObjectTab, locale: crate::i18n::Locale) -> Vec<String> {
     object
         .query
         .filters
         .iter()
         .map(|filter| {
-            let op = crate::ui::filter_bar::op_label(filter.op);
+            let op = crate::ui::filter_bar::op_label(filter.op).say(locale);
             if matches!(
                 filter.op,
                 tabletist_db::FilterOp::IsNull | tabletist_db::FilterOp::IsNotNull
@@ -757,7 +787,7 @@ pub fn toolbar(
     let Some(object) = workspace.object_tab(object_tab) else {
         return Vec::new();
     };
-    let filters = filter_texts(object);
+    let filters = filter_texts(object, locale);
     let sort = object
         .query
         .sort
@@ -1139,22 +1169,28 @@ pub fn columns_note(
 ) -> Option<String> {
     let id = grid_id(tab, object.id, fit);
     let shown = grid::columns_shown(ctx, id).filter(grid::ColumnsShown::partial)?;
-    let say = |text: &'static str| look.label(&gettext(locale, text));
-    let noun = if look.terminal { "cols" } else { "Columns" };
-    let mut note = format!(
-        "{} {}–{} {} {}",
-        say(noun),
-        shown.first + 1,
-        shown.last + 1,
-        say("of"),
-        shown.total
+    let say = |text: Msgid| look.label(&text.say(locale));
+    let words = if look.terminal {
+        msgid("cols {first}–{last} of {total}")
+    } else {
+        msgid("Columns {first}–{last} of {total}")
+    };
+    let mut note = crate::i18n::fill(
+        &say(words),
+        &[
+            ("{first}", &(shown.first + 1).to_string()),
+            ("{last}", &(shown.last + 1).to_string()),
+            ("{total}", &crate::i18n::number(locale, shown.total)),
+        ],
     );
     let first = object.page().and_then(|page| page.columns.first());
     if let (true, Some(column)) = (shown.pinned, first) {
         note.push_str(&format!(
-            " · {} {}",
-            format::display_safe(&column.name),
-            say("pinned")
+            " · {}",
+            crate::i18n::fill(
+                &say(msgid("{column} pinned")),
+                &[("{column}", &format::display_safe(&column.name))],
+            )
         ));
     }
     Some(note)
@@ -1190,7 +1226,8 @@ pub fn footer(
     let page = object.page();
     let filtered = !object.query.filters.is_empty() || object.query.raw_where.is_some();
     let range = page.and_then(|page| {
-        format::range_label(
+        crate::i18n::numbers::range_label(
+            locale,
             object.query.offset,
             page.rows.len(),
             page.has_more,
@@ -1211,11 +1248,8 @@ pub fn footer(
         .map(|saved| super::pending_bar::written_text(saved, locale));
     let timing = written.or_else(|| {
         page.map(|page| {
-            format!(
-                "{} {}",
-                gettext(locale, "Query"),
-                format::elapsed(page.elapsed)
-            )
+            gettext(locale, "Query {elapsed}")
+                .replace("{elapsed}", &format::elapsed(locale, page.elapsed))
         })
     });
     let unordered = page.is_some_and(|page| !page.ordered_by_key) && object.query.sort.is_empty();
@@ -1228,6 +1262,9 @@ pub fn footer(
     } else {
         None
     };
+    // The pane the shortcuts reach leads the bar.
+    let named = super::pane_hints::Named::of(ui.ctx(), tab, workspace)
+        .map(|named| named.word().say(locale).into_owned());
     let mut actions = Vec::new();
     egui::Panel::bottom(Id::new(("object-footer", tab.0, object_tab.0)))
         .exact_size(33.0)
@@ -1247,6 +1284,11 @@ pub fn footer(
             ui.add_space(1.0);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
+                // Whether the right end keeps what is selected and the time.
+                let (mut keep_state, mut keep_timing) = (true, true);
+                if let Some(named) = &named {
+                    widgets::pane_pill(ui, named, &look, &palette);
+                }
                 if view == ObjectView::Data {
                     let range = range
                         .clone()
@@ -1261,46 +1303,82 @@ pub fn footer(
                         });
                     note(ui, &range, status, &look);
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    for (enabled, icon, label, action) in [
+                    for (enabled, icon, label, command, action) in [
                         (
                             can_prev,
                             Icon::ChevronLeft,
-                            "Previous page",
+                            msgid("Previous page"),
+                            Command::PreviousPage,
                             Action::PrevPage { tab, object_tab },
                         ),
                         (
                             can_next,
                             Icon::ChevronRight,
-                            "Next page",
+                            msgid("Next page"),
+                            Command::NextPage,
                             Action::NextPage { tab, object_tab },
                         ),
                     ] {
+                        let name = label.say(locale);
+                        let key = keymap.key_in(paint.layout(), command, Scope::Grid);
+                        let named = (name.as_ref(), widgets::Tip::keyed(&name, &key));
                         ui.add_enabled_ui(enabled, |ui| {
-                            if pager(ui, icon, &gettext(locale, label), enabled, &palette).clicked()
-                            {
+                            if pager(ui, icon, named, enabled, (&look, &palette)).clicked() {
                                 actions.push(action);
                             }
                         });
                     }
                     ui.spacing_mut().item_spacing.x = 16.0;
                     ui.add_space(14.0);
+                    let width =
+                        |text: &str| widgets::secondary(&look).width(ui.ctx(), look.faces, text);
+                    // A state with nothing to say takes no room.
+                    let state_width = if state.is_empty() {
+                        0.0
+                    } else {
+                        width(&state) + 16.0
+                    };
+                    // The right end's own piece: while a count runs, the
+                    // Cancel query button (24 pt) and its spinner, which stay;
+                    // otherwise the time. The gap before it is the one after
+                    // the last note, already counted in the notes.
+                    let end_width = if counting {
+                        24.0 + 16.0 + ui.spacing().interact_size.y
+                    } else {
+                        timing.as_ref().map_or(0.0, |query| width(query))
+                    };
+                    // The notes the left side draws after the columns.
+                    let notes = [
+                        filtered.then(|| gettext(locale, "Filtered")),
+                        if counting {
+                            Some(gettext(locale, "Counting…"))
+                        } else {
+                            can_count.then(|| gettext(locale, "Count"))
+                        },
+                        unordered.then(|| gettext(locale, "Unordered")),
+                    ];
+                    let notes_width = notes
+                        .iter()
+                        .flatten()
+                        .map(|note| width(note) + 16.0)
+                        .sum::<f32>();
+                    // Where the room runs out the right end gives way: what
+                    // is selected first, then the time. A running count's
+                    // button and spinner stay.
+                    let room = ui.available_width() - notes_width;
+                    keep_timing = counting || end_width <= room;
+                    keep_state = keep_timing && state_width + end_width <= room;
+                    let taken = [(keep_state, state_width), (keep_timing, end_width)]
+                        .iter()
+                        .filter(|(kept, _)| *kept)
+                        .map(|(_, width)| width)
+                        .sum::<f32>();
                     // The columns in view, where the footer has the room: what
                     // its right end says comes first.
-                    if let Some(columns) = &columns {
-                        let width = |text: &str| {
-                            widgets::secondary(&look).width(ui.ctx(), look.faces, text)
-                        };
-                        let query = timing.as_ref();
-                        // A state with nothing to say takes no room.
-                        let state_width = if state.is_empty() {
-                            0.0
-                        } else {
-                            width(&state) + 16.0
-                        };
-                        let taken = state_width + query.map_or(0.0, |query| 16.0 + width(query));
-                        if ui.available_width() >= width(columns) + 16.0 + taken {
-                            note(ui, columns, status, &look);
-                        }
+                    if let Some(columns) = &columns
+                        && room >= width(columns) + 16.0 + taken
+                    {
+                        note(ui, columns, status, &look);
                     }
                     if filtered {
                         note(ui, &gettext(locale, "Filtered"), palette.accent, &look)
@@ -1342,10 +1420,12 @@ pub fn footer(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 16.0;
                     if counting {
-                        if widgets::icon_button(
+                        let label = gettext(locale, "Cancel query");
+                        let key = keymap.key_in(paint.layout(), Command::CancelQuery, Scope::Grid);
+                        if widgets::icon_button_tipped(
                             ui,
                             Icon::CircleX,
-                            &gettext(locale, "Cancel query"),
+                            (&label, widgets::Tip::keyed(&label, &key)),
                             &look,
                             &palette,
                         )
@@ -1354,10 +1434,10 @@ pub fn footer(
                             actions.push(Action::CancelQuery(tab));
                         }
                         ui.spinner();
-                    } else if let Some(timing) = &timing {
+                    } else if let Some(timing) = timing.as_ref().filter(|_| keep_timing) {
                         note(ui, timing, status, &look);
                     }
-                    if !state.is_empty() {
+                    if !state.is_empty() && keep_state {
                         note(ui, &state, status, &look);
                     }
                 });
@@ -1370,9 +1450,9 @@ pub fn footer(
 fn pager(
     ui: &mut egui::Ui,
     icon: Icon,
-    label: &str,
+    (label, tip): (&str, widgets::Tip<'_>),
     enabled: bool,
-    palette: &Palette,
+    (look, palette): (&Look, &Palette),
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
@@ -1389,7 +1469,7 @@ fn pager(
     };
     icon.image(tint, 12.0)
         .paint_at(ui, Rect::from_center_size(rect.center(), vec2(12.0, 12.0)));
-    response.on_hover_text(label)
+    tip.on(response, look)
 }
 
 /// What the grid's header says under a column's name, and whether the
@@ -1636,7 +1716,9 @@ pub fn show(
     // A deleted row's minus stands where the row's key begins.
     let delete_marker = crate::edit::Table::of(workspace, object)
         .and_then(|table| table.key())
-        .and_then(|key| key.into_iter().min());
+        // A file's row is found by its place, not a column: the minus
+        // stands at its start.
+        .map(|key| key.into_iter().min().unwrap_or(0));
     let (unset, lacking) = new_row_columns(workspace, object);
     let target = object.edits.editor.as_ref().and_then(|editor| {
         let how = (hold, &editor_keys, calendar.as_ref());
@@ -1655,17 +1737,21 @@ pub fn show(
     // The last row that was marked for deletion or restored, or what the
     // last save deleted: said to a screen reader.
     let told = match (&object.edits.told, &object.edits.saved) {
-        (Some(Told::Marked { row, deleted }), _) => Some(format!(
-            "{} {row} {} {deleted} {}",
-            gettext(locale, "Row"),
-            gettext(locale, "marked for deletion."),
-            gettext(locale, "to delete.")
-        )),
-        (Some(Told::Restored { row }), _) => Some(format!(
-            "{} {row} {}",
-            gettext(locale, "Row"),
-            gettext(locale, "restored.")
-        )),
+        (Some(Told::Marked { row, deleted }), _) => {
+            let said = ngettext(
+                locale,
+                "Row {row} marked for deletion. {n} to delete.",
+                "Row {row} marked for deletion. {n} to delete.",
+                *deleted,
+            );
+            Some(
+                said.replace("{n}", &crate::i18n::number(locale, deleted))
+                    .replace("{row}", row),
+            )
+        }
+        (Some(Told::Restored { row }), _) => {
+            Some(gettext(locale, "Row {row} restored.").replace("{row}", row))
+        }
         (
             Some(Told::MarkedRows {
                 marked,
@@ -1678,7 +1764,8 @@ pub fn show(
             let mut parts = Vec::new();
             if *marked > 0 {
                 parts.push(super::pending_bar::marked_text(*marked, *skipped, locale));
-                parts.push(format!("{deleted} {}", gettext(locale, "to delete.")));
+                let to_delete = ngettext(locale, "{n} to delete.", "{n} to delete.", *deleted);
+                parts.push(to_delete.replace("{n}", &crate::i18n::number(locale, deleted)));
             }
             if *dropped > 0 {
                 let rows = super::pending_bar::counted(
@@ -1707,7 +1794,7 @@ pub fn show(
         let whole_rows = mode == crate::selection::Visual::Rows;
         let size = object.selection_size().unwrap_or((1, 1));
         let held = crate::selection::said(locale, size, whole_rows);
-        format!("{} {held}.", gettext(locale, "Visual."))
+        gettext(locale, "Visual. {selection}.").replace("{selection}", &held)
     });
     // The tab itself from here on: the field on a cell edits the text its
     // editor holds, beside the page the grid reads. Nothing else of it is
@@ -1722,7 +1809,27 @@ pub fn show(
     let waited = object.rows.running_for();
     let lasted = waited.is_some_and(states::lasted);
     let reconnected = reconnect.is_some_and(|waited| waited.is_none_or(states::lasted));
-    if let Some(error) = shown_error(&object.rows) {
+    if let Some(failure) = object.file_failure() {
+        // A Files table whose file could not be read: the partial banner
+        // in place of the error card, with its fixes for its Retry.
+        let partial = crate::ui::partial::of(
+            ui.ctx(),
+            failure,
+            &look,
+            locale,
+            &crate::ui::partial::GRID_KEYS,
+        );
+        Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
+            let pressed = partial.banner().show(ui, &look, &palette);
+            if let Some(fix) = pressed.and_then(|at| partial.fix(at)) {
+                actions.push(Action::FixTableFile {
+                    tab,
+                    object_tab,
+                    fix,
+                });
+            }
+        });
+    } else if let Some(error) = shown_error(&object.rows) {
         Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
             error_box(ui, error, &look, &palette, locale, || {
                 actions.push(Action::RetryRows { tab, object_tab })
@@ -1779,6 +1886,7 @@ pub fn show(
             .map(|column| Shown {
                 full_precision: fit.full_precision,
                 grouped: fit.grouped && !is_key(&column.name, structure),
+                locale,
                 zone: zone.as_ref(),
             })
             .collect();
@@ -2539,7 +2647,7 @@ impl<'a> Changes<'a> {
                 Some(loaded) => {
                     cell.mark = if saving { Mark::Saving } else { Mark::Pending };
                     let was = format::cell_text(loaded);
-                    let was = format!("{} {was}", gettext(locale, "was"));
+                    let was = gettext(locale, "was {value}").replace("{value}", &was);
                     // A pending DEFAULT says what it will come to.
                     cell.hint = Some(match default_hint(&pending.new, locale) {
                         Some(default) => format!("{was}\n{default}"),
@@ -2563,10 +2671,9 @@ impl<'a> Changes<'a> {
                     message
                 } else {
                     format!(
-                        "{message}\n{} · {} {}",
+                        "{message}\n{} · {}",
                         gettext(locale, "Checked before saving"),
-                        self.undo_key,
-                        gettext(locale, "reverts")
+                        gettext(locale, "{key} reverts").replace("{key}", &self.undo_key)
                     )
                 });
             }
@@ -2590,7 +2697,7 @@ impl Changes<'_> {
         look: &Look,
         locale: crate::i18n::Locale,
     ) -> Cell<'c> {
-        let say = |text: &'static str| gettext(locale, text).into_owned();
+        let say = |text: Msgid| text.say(locale).into_owned();
         let mut cell = match self.cells.get(&at) {
             Some(pending) => {
                 let mut cell = pending_cell(&pending.new, &value);
@@ -2600,7 +2707,7 @@ impl Changes<'_> {
             }
             None => match self.unset.get(at.1) {
                 Some(Unset::Assigned) if self.marker == Some(at.1) => {
-                    let new = say("new");
+                    let new = say(msgid("new"));
                     Cell {
                         text: if look.terminal {
                             new
@@ -2614,7 +2721,7 @@ impl Changes<'_> {
                 }
                 Some(Unset::Assigned) | None => Cell {
                     mark: Mark::Unset,
-                    hint: Some(say("Assigned by the database on save")),
+                    hint: Some(say(msgid("Assigned by the database on save"))),
                     ..Cell::default()
                 },
                 Some(Unset::Default(text)) => {
@@ -2632,7 +2739,7 @@ impl Changes<'_> {
                     };
                     Cell {
                         mark: Mark::Unset,
-                        hint: Some(say("from DEFAULT")),
+                        hint: Some(say(msgid("from DEFAULT"))),
                         ..cell
                     }
                 }
@@ -2642,7 +2749,7 @@ impl Changes<'_> {
                         .into(),
                     mark: Mark::Unset,
                     slanted: true,
-                    hint: Some(say("from DEFAULT")),
+                    hint: Some(say(msgid("from DEFAULT"))),
                     ..Cell::default()
                 },
                 Some(Unset::Null) => Cell {
@@ -2654,7 +2761,7 @@ impl Changes<'_> {
                 Some(Unset::Required) => Cell {
                     text: format::required_word(self.unique.contains(&at), locale).into(),
                     mark: Mark::Trouble,
-                    hint: Some(say("A save needs a value here")),
+                    hint: Some(say(msgid("A save needs a value here"))),
                     ..Cell::default()
                 },
             },
@@ -2673,11 +2780,10 @@ fn default_hint(new: &NewValue, locale: crate::i18n::Locale) -> Option<String> {
     else {
         return None;
     };
-    Some(format!(
-        "{} {}",
-        format::capped(expression),
-        gettext(locale, "from DEFAULT")
-    ))
+    Some(
+        gettext(locale, "{expression} from DEFAULT")
+            .replace("{expression}", &format::capped(expression)),
+    )
 }
 
 /// What the database said of a statement that failed, with its code: a
@@ -2710,35 +2816,33 @@ fn empty_rows(
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
     actions: &mut Vec<Action>,
 ) {
-    let say = |text: &'static str| look.label(&gettext(locale, text));
+    let say = |text: Msgid| look.label(&text.say(locale));
     let name = format::display_safe(&object.object.name);
     let object_tab = object.id;
-    let filters = filter_texts(object);
+    let filters = filter_texts(object, locale);
     // Past the first page there are rows, whatever the filters: they end
     // before this page, and the way out is the page before.
     let past = object.query.offset > 0;
     if past || filters.is_empty() {
-        let title = format!(
-            "{} {name}",
-            say(if past {
-                "No more rows in"
-            } else {
-                "No rows in"
-            })
-        );
-        let text = if past {
-            say("This page is past the last row.")
-        } else if object.kind == tabletist_db::ObjectKind::Table {
-            say("The table exists and is empty.")
+        let words = if past {
+            msgid("No more rows in {table}")
         } else {
-            say("It returned no rows.")
+            msgid("No rows in {table}")
+        };
+        let title = crate::i18n::fill(&say(words), &[("{table}", &name)]);
+        let text = if past {
+            say(msgid("This page is past the last row."))
+        } else if object.kind == tabletist_db::ObjectKind::Table {
+            say(msgid("The table exists and is empty."))
+        } else {
+            say(msgid("It returned no rows."))
         };
         let notice = states::Notice {
             icon: Icon::Table,
             title: &title,
             text: &text,
         };
-        let (reload, previous) = (say("Reload"), say("Previous page"));
+        let (reload, previous) = (say(msgid("Reload")), say(msgid("Previous page")));
         let button = if past {
             states::button(&previous, look).label("Previous page")
         } else {
@@ -2761,29 +2865,44 @@ fn empty_rows(
         return;
     }
     let title = if filters.len() == 1 {
-        say("No rows match the filter")
+        say(msgid("No rows match the filter"))
     } else {
-        format!(
-            "{} {} {}",
-            say("No rows match"),
-            filters.len(),
-            say("filters")
+        look.label(
+            &ngettext(
+                locale,
+                "No rows match {n} filter",
+                "No rows match {n} filters",
+                filters.len(),
+            )
+            .replace("{n}", &crate::i18n::number(locale, filters.len())),
         )
     };
-    let none = format!(
-        "{} {}.",
-        say("None matches"),
-        filters.join(&format!(" {} ", say("and")))
+    // Translators: what joins the filters a page matches none of:
+    // "None matches title = A and price > 2.".
+    let and = crate::i18n::pgettext(locale, "list join", " and ");
+    let none = crate::i18n::fill(
+        &say(msgid("None matches {filters}.")),
+        &[("{filters}", &filters.join(&and))],
     );
     // The catalog's estimate of the whole table, when it has one. None is
     // an estimate of 0: older PostgreSQL says so of a table never analysed.
     let text = match object.estimated_rows.filter(|rows| *rows > 0) {
-        Some(rows) => format!(
-            "{name} {} {} {}. {none}",
-            say("has about"),
-            format::group_digits(rows),
-            say(if rows == 1 { "row" } else { "rows" })
-        ),
+        Some(rows) => {
+            let about = ngettext(
+                locale,
+                "{table} has about {n} row.",
+                "{table} has about {n} rows.",
+                rows,
+            );
+            let about = crate::i18n::fill(
+                &look.label(&about),
+                &[
+                    ("{table}", &name),
+                    ("{n}", &crate::i18n::number(locale, rows)),
+                ],
+            );
+            format!("{about} {none}")
+        }
         None => none,
     };
     let notice = states::Notice {
@@ -2791,7 +2910,10 @@ fn empty_rows(
         title: &title,
         text: &text,
     };
-    let (clear, last) = (say("Clear filters"), say("Remove last filter"));
+    let (clear, last) = (
+        say(msgid("Clear filters")),
+        say(msgid("Remove last filter")),
+    );
     let mut buttons = vec![states::button(&clear, look).label("Clear filters")];
     if filters.len() > 1 {
         buttons.push(
@@ -2819,6 +2941,8 @@ pub struct Shown<'z> {
     pub full_precision: bool,
     /// A number's integer digits in threes.
     pub grouped: bool,
+    /// The language whose marks a grouped number takes: «1 240,50».
+    pub locale: crate::i18n::Locale,
     /// The zone a value with an offset is shown in. None shows it as the
     /// server sent it.
     pub zone: Option<&'z jiff::tz::TimeZone>,
@@ -2927,7 +3051,8 @@ pub fn plain_cell<'a>(
             }
             // A number is grouped before it is cut to a cell's length: one
             // cut first ends in an ellipsis, which is no number to group.
-            let line = match grouped.then(|| format::group_number(text)) {
+            let line = match grouped.then(|| crate::i18n::numbers::group_number(shown.locale, text))
+            {
                 Some(std::borrow::Cow::Owned(number)) => {
                     format::cell_line(&number, marks).into_owned().into()
                 }
@@ -2945,7 +3070,7 @@ pub fn plain_cell<'a>(
         }
         other => {
             let text = format::cell_text(other);
-            match grouped.then(|| format::group_number(&text)) {
+            match grouped.then(|| crate::i18n::numbers::group_number(shown.locale, &text)) {
                 Some(std::borrow::Cow::Owned(number)) => number.into(),
                 _ => text,
             }
@@ -2990,7 +3115,7 @@ pub fn error_box(
     locale: crate::i18n::Locale,
     mut retry: impl FnMut(),
 ) {
-    let say = |text: &'static str| look.label(&gettext(locale, text));
+    let say = |text: Msgid| look.label(&text.say(locale));
     // What the card shows, cut without a copy of all of it first: a
     // database's message can hold megabytes.
     let shown = match error {
@@ -3003,9 +3128,13 @@ pub fn error_box(
         code, detail, hint, ..
     } = error
     {
-        for (label, said) in [("Code", code), ("Detail", detail), ("Hint", hint)] {
+        for (label, said) in [
+            (msgid("Code"), code),
+            (msgid("Detail"), detail),
+            (msgid("Hint"), hint),
+        ] {
             if let Some(said) = said {
-                more.push((gettext(locale, label), said.as_str()));
+                more.push((label.say(locale), said.as_str()));
             }
         }
     }
@@ -3038,7 +3167,7 @@ pub fn error_box(
                 }
             });
         ui.horizontal(|ui| {
-            let (again, copy) = (say("Retry"), say("Copy details"));
+            let (again, copy) = (say(msgid("Retry")), say(msgid("Copy details")));
             let again = states::button(&again, look).label("Retry");
             if again.show(ui, height, look, palette).clicked() {
                 retry();
@@ -3070,6 +3199,7 @@ mod tests {
             kind,
         };
         RowPage {
+            positions: None,
             columns: vec![
                 column("id", "int8", ValueKind::Numeric),
                 column("book_id", "int8", ValueKind::Numeric),
@@ -3377,6 +3507,13 @@ mod tests {
             "1,234,567"
         );
         assert_eq!(text(&amount, ValueKind::Numeric, grouped), "1,240.50");
+        // In Russian, its marks: drawn only, so a copy is the value.
+        let russian = Shown {
+            locale: crate::i18n::Locale::Russian,
+            ..grouped
+        };
+        assert_eq!(text(&amount, ValueKind::Numeric, russian), "1\u{a0}240,50");
+        assert_eq!(format::full_text(&amount), "1240.50");
         assert_eq!(
             text(&Value::Int(1_234_567), ValueKind::Numeric, Shown::default()),
             "1234567"
@@ -3461,7 +3598,7 @@ mod tests {
         );
         assert_eq!(
             style(&Value::Bool(true), ValueKind::Bool, &Tags::Bool),
-            (false, Style::Tag(0))
+            (false, Style::Tag(1))
         );
     }
 

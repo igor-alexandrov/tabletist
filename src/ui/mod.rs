@@ -17,9 +17,16 @@ mod agents_tests;
 mod agent_settings_tests;
 #[cfg(test)]
 mod appearance_settings_tests;
+pub mod attach_list;
+#[cfg(test)]
+mod attached_tests;
+pub mod banner;
+#[cfg(test)]
+mod button_keys_tests;
 pub mod calendar;
 #[cfg(test)]
 mod calendar_tests;
+pub mod cancel_export;
 pub mod cell_editor;
 #[cfg(test)]
 mod comment_tests;
@@ -45,6 +52,7 @@ mod delete_many_tests;
 mod delete_tests;
 #[cfg(test)]
 mod dialog_focus_tests;
+pub mod disclosure;
 #[cfg(test)]
 mod duplicate_tests;
 #[cfg(test)]
@@ -60,12 +68,21 @@ pub mod every_row_prompt;
 mod every_row_tests;
 pub mod export;
 #[cfg(test)]
+mod export_path_tests;
+#[cfg(test)]
 mod export_result_tests;
+#[cfg(test)]
+mod export_several_tests;
 #[cfg(test)]
 mod export_tests;
 pub mod export_toast;
 #[cfg(test)]
 mod export_ways_tests;
+pub mod file_list;
+#[cfg(test)]
+mod files_edit_tests;
+#[cfg(test)]
+mod files_tests;
 pub mod filter_bar;
 pub mod focus;
 #[cfg(test)]
@@ -73,7 +90,16 @@ mod format_settings_tests;
 pub mod grid;
 #[cfg(test)]
 mod grid_keys_tests;
+pub mod group_list;
+#[cfg(test)]
+mod group_move_tests;
+#[cfg(test)]
+mod group_tests;
+#[cfg(test)]
+mod group_view_tests;
 pub mod help;
+#[cfg(test)]
+mod help_tests;
 pub mod history;
 #[cfg(test)]
 mod history_tests;
@@ -82,22 +108,41 @@ pub mod host_key_prompt;
 mod indent_settings_tests;
 #[cfg(test)]
 mod insert_audit_tests;
+#[cfg(test)]
+mod join_tests;
 pub mod json_text;
 pub mod json_view;
 mod key_picker;
 #[cfg(test)]
 mod key_picker_tests;
+pub(crate) mod key_search;
+#[cfg(test)]
+mod keyboard_pane_tests;
 #[cfg(test)]
 mod keyboard_tests;
 pub mod keys;
 pub mod label_chooser;
 #[cfg(test)]
 mod label_tests;
+#[cfg(test)]
+mod language_tests;
+#[cfg(test)]
+mod look_switch_tests;
 pub mod menu;
+pub mod not_allowed;
+#[cfg(test)]
+mod not_allowed_tests;
 pub mod object_tabs;
+pub mod pane_hints;
+#[cfg(test)]
+mod pane_hints_tests;
 #[cfg(test)]
 mod pane_keys_tests;
+pub mod partial;
+#[cfg(test)]
+mod partial_test_tests;
 pub mod password_prompt;
+pub mod path_list;
 pub mod pending_bar;
 pub mod picker;
 #[cfg(test)]
@@ -105,15 +150,21 @@ mod preview_settings_tests;
 pub mod quick_open;
 #[cfg(test)]
 mod quick_open_tests;
+#[cfg(test)]
+mod reading_csv_tests;
 pub mod review;
 pub mod row_form;
 pub mod row_panel;
+#[cfg(test)]
+mod scale_layout_tests;
 #[cfg(test)]
 mod selection_tests;
 pub mod settings;
 #[cfg(test)]
 mod settings_access_tests;
 pub mod sidebar;
+#[cfg(test)]
+mod source_names_tests;
 pub mod sql_complete;
 pub mod sql_editor;
 pub mod sql_results;
@@ -123,12 +174,20 @@ pub mod start;
 mod start_tests;
 pub mod states;
 pub mod structure;
+#[cfg(test)]
+mod table_partial_tests;
 pub mod terminal_dialog;
 #[cfg(test)]
 mod text_settings_tests;
 #[cfg(test)]
 mod theme_settings_tests;
 pub mod toast;
+#[cfg(test)]
+mod tree_groups_tests;
+#[cfg(test)]
+mod tree_reload_tests;
+#[cfg(test)]
+mod two_databases_tests;
 #[cfg(test)]
 mod typing_settings_tests;
 #[cfg(test)]
@@ -190,6 +249,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let asked = copy_as::keys(ui.ctx(), Paint::of(app), open);
         app.actions.extend(asked);
     }
+    // And the `:export cancel` picker's.
+    if let Some(Dialog::CancelExport(picker)) = &app.dialog {
+        let rows = app.cancel_rows(picker);
+        let asked = cancel_export::keys(ui.ctx(), Paint::of(app), picker, &rows);
+        app.actions.extend(asked);
+    }
     let fill = app.palette.window;
     egui::CentralPanel::default()
         .frame(Frame::new().fill(fill))
@@ -211,8 +276,38 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .and_then(|conn| app.loaded_tables(conn)),
         _ => None,
     };
+    // What agents reach of a Files form's attachments, by the policy the
+    // app gives them: worked out for a Files form alone.
+    let files_form = match &app.dialog {
+        Some(Dialog::Connection(form)) => match form.driver {
+            tabletist_db::Driver::Files => true,
+            tabletist_db::Driver::Sqlite
+            | tabletist_db::Driver::Postgres
+            | tabletist_db::Driver::MySql
+            | tabletist_db::Driver::BigQuery => false,
+        },
+        _ => false,
+    };
+    let agents_now = files_form.then(|| app.agents_connections());
     if let Some(Dialog::Connection(form)) = &mut app.dialog {
-        let asked = connect_dialog::show(&ui.ctx().clone(), paint, form, &app.keymap, loaded);
+        form.agents_left_out = match &agents_now {
+            Some((shown, connections)) => {
+                crate::backend::reaching(&form.files_attach, connections, shown)
+                    .into_iter()
+                    .filter_map(|(name, reached)| reached.err().map(|why| (name, why)))
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        let groups = crate::connections::groups::Choices::of(
+            &form.name,
+            form.stays_local(),
+            form.editing.as_ref(),
+            &app.connections.connections,
+        );
+        form.joinable = crate::connections::join::joinable(&app.connections.connections);
+        let asked =
+            connect_dialog::show(&ui.ctx().clone(), paint, form, &app.keymap, loaded, groups);
         app.actions.extend(asked);
     } else {
         connect_dialog::fold(ui.ctx());
@@ -233,9 +328,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let asked = quick_open::show(&ui.ctx().clone(), paint, open, &app.keymap, asked);
         app.actions.extend(asked);
     }
-    if matches!(app.dialog, Some(Dialog::Help)) {
-        let asked = help::show(&ui.ctx().clone(), paint, &app.keymap);
+    if let Some(Dialog::Help(search)) = &app.dialog {
+        let asked = help::show(&ui.ctx().clone(), paint, &app.keymap, search);
         app.actions.extend(asked);
+    } else {
+        help::fold(ui.ctx());
     }
     if matches!(app.dialog, Some(Dialog::About)) {
         let asked = about::show(&ui.ctx().clone(), paint);
@@ -274,6 +371,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let asked = agent_access::show(&ui.ctx().clone(), paint, prompt, current);
         app.actions.extend(asked);
     }
+    if let Some(Dialog::GroupList(list)) = &app.dialog {
+        let gone = app.connections.get(&list.conn).is_none();
+        let tab = app.active_tab_id();
+        let asked = group_list::show(&ui.ctx().clone(), paint, list, tab, gone);
+        app.actions.extend(asked);
+    }
     if let Some(Dialog::CopyAs(open)) = &app.dialog {
         let size = copy_as_size(app, open);
         let asked = copy_as::show(&ui.ctx().clone(), paint, open, &size);
@@ -296,10 +399,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let asked = export_toast::show(
         &ui.ctx().clone(),
         paint,
-        app.exporting.as_ref(),
+        &app.exports,
         app.dirs.home.as_deref(),
     );
     app.actions.extend(asked);
+    if let Some(Dialog::CancelExport(picker)) = &app.dialog {
+        let rows = app.cancel_rows(picker);
+        let asked = cancel_export::show(&ui.ctx().clone(), paint, picker, &rows);
+        app.actions.extend(asked);
+    }
     // Last: it says what was done, whatever is on screen by now.
     if let Some(offer) = toast::show(ui.ctx(), paint, app.dialog.is_some()) {
         app.actions.push(Action::ExportSelection(offer));
@@ -491,9 +599,13 @@ pub fn agents_held_said(
     let changes = match parts.as_slice() {
         [one] => one.clone(),
         // A catalog may join them otherwise, and in another order.
-        [rest @ .., last] => crate::i18n::gettext(locale, "{rest}, and {last}")
-            .replace("{rest}", &rest.join(&crate::i18n::gettext(locale, ", ")))
-            .replace("{last}", last),
+        [rest @ .., last] => crate::i18n::fill(
+            &crate::i18n::gettext(locale, "{rest}, and {last}"),
+            &[
+                ("{rest}", &rest.join(&crate::i18n::gettext(locale, ", "))),
+                ("{last}", last),
+            ],
+        ),
         [] => return None,
     };
     Some(
@@ -723,11 +835,11 @@ mod tests {
                 }
                 let tree = harness.settle();
                 let window = egui::Rect::from_min_size(egui::Pos2::ZERO, harness.size);
-                // The connection bar has a Disconnect of its own: the
-                // strip's is the lower one.
+                // The connection bar has a Close of its own: the strip's
+                // is the lower one.
                 let reconnect = buttons_named(&tree, "Reconnect");
-                let disconnect = buttons_named(&tree, "Disconnect");
-                assert_eq!((reconnect.len(), disconnect.len()), (1, 2), "{}", look.name);
+                let close = buttons_named(&tree, "Close");
+                assert_eq!((reconnect.len(), close.len()), (1, 2), "{}", look.name);
                 if long {
                     // The error is there in full, before the buttons.
                     let said = error.to_string();
@@ -735,9 +847,7 @@ mod tests {
                     let text = text.expect("the exact error");
                     assert!(text.right() <= reconnect[0].1.left(), "{}", look.name);
                 }
-                for (name, (_, button)) in
-                    [("Reconnect", reconnect[0]), ("Disconnect", disconnect[1])]
-                {
+                for (name, (_, button)) in [("Reconnect", reconnect[0]), ("Close", close[1])] {
                     assert!(
                         window.contains_rect(button),
                         "{name} at {button:?} in {} (long error: {long})",
@@ -886,10 +996,12 @@ mod tests {
             .iter()
             .rev()
             .find_map(|command| match command {
-                Command::FetchRows { query, .. } => Some((query.offset, query.limit)),
+                Command::FetchRows { query, .. } | Command::Open { query, .. } => {
+                    Some((query.offset, query.limit))
+                }
                 _ => None,
             })
-            .expect("a FetchRows was sent")
+            .expect("a FetchRows or an Open was sent")
     }
 
     /// `harness`'s settings with Rows per page at `size`.
@@ -1335,12 +1447,14 @@ mod tests {
     }
 
     /// The cursor on the first Data row, Rows per page: the rows of the
-    /// Startup group are over it, and have tests of their own.
+    /// Language and Startup groups are over it, and have tests of their own.
     fn settings_screen_in(mut harness: Harness) -> Harness {
         harness.set_look(crate::theme::Look::omarchy());
         harness.press(egui::Key::Comma, egui::Modifiers::COMMAND);
         assert!(settings_open(&harness));
-        for _ in 0..crate::settings::OptionId::STARTUP.len() {
+        for _ in
+            0..crate::settings::OptionId::LANGUAGE.len() + crate::settings::OptionId::STARTUP.len()
+        {
             harness.press(egui::Key::J, egui::Modifiers::NONE);
         }
         harness
@@ -1378,7 +1492,10 @@ value_tags   = true
     /// Data group: the tests of the rows over it read [`settings_row`].
     fn settings_cursor(harness: &Harness) -> usize {
         settings_row(harness)
-            .checked_sub(crate::settings::OptionId::STARTUP.len())
+            .checked_sub(
+                crate::settings::OptionId::LANGUAGE.len()
+                    + crate::settings::OptionId::STARTUP.len(),
+            )
             .expect("the cursor is under the Startup group")
     }
 
@@ -1546,7 +1663,7 @@ value_tags   = true
             let names = crate::testing::labels(&harness.finish_animations());
             for (_, command, keys) in &rows {
                 assert_eq!(*keys, keymap.label(layout, *command));
-                let name = command.info().name;
+                let name = command.info().name.english();
                 assert!(
                     names.iter().any(|shown| shown == name),
                     "{}: {name} is not in the list",
@@ -1579,6 +1696,7 @@ value_tags   = true
             for text in [
                 "Settings",
                 "General",
+                "Language",
                 "How Tabletist starts, shows data and protects your work. Changes apply right away.",
                 "Rows per page",
                 "Table view; the SQL editor has its own limit",
@@ -1733,7 +1851,9 @@ value_tags   = true
         ] {
             assert!(harness.painted_color(text).is_some(), "{text}");
         }
-        // The cursor opens on the first.
+        // The cursor opens on Language, the first row: one down is the first
+        // of the group.
+        harness.press(egui::Key::J, egui::Modifiers::NONE);
         assert!(harness.painted_color("▌on launch").is_some());
         assert!(harness.painted_color("‹ restore last session ›").is_some());
         harness.press(egui::Key::L, egui::Modifiers::NONE);
@@ -1858,7 +1978,9 @@ value_tags   = true
             })
             .expect("the row");
         // From Rows per page, where the screen's tests start.
-        for _ in crate::settings::OptionId::STARTUP.len()..row {
+        for _ in crate::settings::OptionId::LANGUAGE.len()
+            + crate::settings::OptionId::STARTUP.len()..row
+        {
             harness.press(egui::Key::J, egui::Modifiers::NONE);
         }
         assert!(
@@ -2082,7 +2204,7 @@ value_tags   = true
             // the first of them.
             let stored = harness.painted_rect("Stored in").expect("the footer");
             assert!(stored.bottom() < size.y, "{stored:?}");
-            let row = harness.painted_rect("On launch").expect("a row");
+            let row = harness.painted_rect("Language").expect("a row");
             assert!(row.bottom() < stored.top(), "{row:?} {stored:?}");
             harness.click("Export…");
             assert_eq!(harness.app.backend.saves.len(), 1);
@@ -2705,7 +2827,7 @@ value_tags   = true
         let mut harness = Harness::with_size(egui::vec2(1000.0, 700.0));
         harness.set_look(crate::theme::Look::omarchy());
         harness.press(egui::Key::Comma, egui::Modifiers::COMMAND);
-        assert!(harness.painted_color("▌on launch").is_some());
+        assert!(harness.painted_color("▌language").is_some());
         assert!(harness.painted_color("[data]").is_none());
     }
 
@@ -3043,11 +3165,11 @@ value_tags   = true
     #[test]
     fn ctrl_b_hides_and_shows_the_sidebar() {
         let (mut harness, _tab) = tree_harness();
-        assert!(harness.has("orders"));
+        assert!(harness.has("orders, table"));
         harness.press(Key::B, Modifiers::COMMAND);
-        assert!(!harness.has("orders"));
+        assert!(!harness.has("orders, table"));
         harness.press(Key::B, Modifiers::COMMAND);
-        assert!(harness.has("orders"));
+        assert!(harness.has("orders, table"));
     }
 
     #[test]
@@ -3302,7 +3424,7 @@ value_tags   = true
         assert!(
             harness.app.backend.sent[sent..]
                 .iter()
-                .any(|c| matches!(c, Command::ListSchemas { .. })),
+                .any(|c| matches!(c, Command::ListTree { .. })),
             "the tree reloads its schemas"
         );
     }
@@ -3812,6 +3934,7 @@ value_tags   = true
         let omarchy = painted(Look::omarchy());
         for hint in [
             "j/k move",
+            "shift+enter another",
             "yy p duplicate",
             "dd delete",
             "/ filter",
@@ -3823,11 +3946,22 @@ value_tags   = true
             );
         }
         let mac = painted(Look::macos());
-        for hint in ["↩ connect", "⌘E edit", "⌘D duplicate", "⌘⌫ delete"] {
+        for hint in [
+            "↩ connect",
+            "⇧↩ open another",
+            "⌘E edit",
+            "⌘D duplicate",
+            "⌘⌫ delete",
+        ] {
             assert!(mac.iter().any(|text| text == hint), "{hint}: {mac:?}");
         }
         let standard = painted(Look::standard());
-        for hint in ["Enter connect", "Ctrl+E edit", "Ctrl+Backspace delete"] {
+        for hint in [
+            "Enter connect",
+            "Shift+Enter open another",
+            "Ctrl+E edit",
+            "Ctrl+Backspace delete",
+        ] {
             assert!(
                 standard.iter().any(|text| text == hint),
                 "{hint}: {standard:?}"
@@ -3998,6 +4132,7 @@ value_tags   = true
         let saved = crate::connections::SavedConnection {
             id: crate::connections::ConnectionId::new(),
             name: name.into(),
+            group: None,
             environment: crate::env::Environment::Production,
             read_only: None,
             password: crate::connections::PasswordMode::None,
@@ -4100,6 +4235,7 @@ value_tags   = true
                 .upsert(crate::connections::SavedConnection {
                     id: crate::connections::ConnectionId::new(),
                     name: "Bookshop".into(),
+                    group: None,
                     environment: crate::env::Environment::Dev,
                     read_only: None,
                     password: crate::connections::PasswordMode::None,
@@ -4172,6 +4308,7 @@ value_tags   = true
             .upsert(crate::connections::SavedConnection {
                 id: crate::connections::ConnectionId::new(),
                 name: "Production".into(),
+                group: None,
                 environment: crate::env::Environment::Production,
                 read_only: None,
                 password: crate::connections::PasswordMode::Ask,
@@ -4215,6 +4352,37 @@ value_tags   = true
             assert!(harness.has(&look.label("Load schema")), "{}", look.name);
             harness.click("Cancel connecting");
             assert!(harness.app.workspace(tab).is_none(), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn cancelling_a_connect_returns_to_the_picker_with_another_connection_open() {
+        for look in crate::theme::Look::ALL {
+            for by_key in [false, true] {
+                let mut harness = Harness::new();
+                harness.set_look(look);
+                add_saved(&mut harness, "Production");
+                add_saved(&mut harness, "Staging");
+                harness.click("Connect to Production");
+                harness.app.apply(crate::model::Action::ShowConnections);
+                harness.click("Connect to Staging");
+                let tab = harness.app.active_tab_id();
+                if by_key {
+                    harness.press(Key::Escape, Modifiers::NONE);
+                } else {
+                    harness.click("Cancel connecting");
+                }
+                assert_eq!(harness.app.tabs.len(), 2, "{} {by_key}", look.name);
+                assert_eq!(harness.app.active_tab_id(), tab, "{} {by_key}", look.name);
+                assert!(
+                    matches!(
+                        harness.app.active_tab().content,
+                        crate::model::ConnTabContent::Picker(_)
+                    ),
+                    "{} {by_key}",
+                    look.name
+                );
+            }
         }
     }
 
@@ -4454,6 +4622,105 @@ value_tags   = true
         }
     }
 
+    /// The button at the connection bar's end named `word`, if it is:
+    /// the one on the Connections button's row, apart from a
+    /// lost-connection strip's.
+    fn bar_button(
+        tree: &egui::accesskit::TreeUpdate,
+        word: &str,
+    ) -> Option<egui::accesskit::NodeId> {
+        let row = crate::testing::bounds(tree, "Connections", egui::accesskit::Role::Button)
+            .expect("the Connections button")
+            .center()
+            .y;
+        buttons_named(tree, word)
+            .into_iter()
+            .find(|(_, button)| (button.center().y - row).abs() < 2.0)
+            .map(|(id, _)| id)
+    }
+
+    /// Whether the button at the connection bar's end is `word` ("Close"
+    /// or "Disconnect"), as is the terminal look's note.
+    fn bar_says(harness: &mut Harness, word: &str) -> bool {
+        let tree = harness.settle();
+        let named = bar_button(&tree, word).is_some();
+        if !harness.app.look.terminal {
+            return named;
+        }
+        let key = harness.app.keymap.key(
+            harness.app.layout(),
+            crate::keymap::Command::CloseConnection,
+        );
+        let note = format!("{key} {}", word.to_lowercase());
+        named && harness.painted_rect(&note).is_some()
+    }
+
+    #[test]
+    fn the_bar_says_close_while_its_connection_is_down() {
+        use crate::model::SessionStatus;
+        for look in crate::theme::Look::ALL {
+            let mut harness = Harness::new();
+            harness.set_look(look);
+            let tab = harness.connect_fake();
+            // Connected, there is a session to end.
+            assert!(bar_says(&mut harness, "Disconnect"), "{}", look.name);
+            assert!(!bar_says(&mut harness, "Close"), "{}", look.name);
+            let session = harness.app.workspace(tab).unwrap().session;
+            harness.app.apply(crate::model::Action::Backend(
+                crate::backend::Event::Disconnected {
+                    session,
+                    error: tabletist_db::Error::ConnectionLost("server went away".into()),
+                },
+            ));
+            // Lost, cancelled or closed while idle, it closes the tab,
+            // and says so.
+            assert!(bar_says(&mut harness, "Close"), "lost in {}", look.name);
+            for (name, status) in [
+                ("cancelled", SessionStatus::Cancelled),
+                ("idle", SessionStatus::Idle),
+            ] {
+                harness.app.workspace_mut(tab).unwrap().status = status;
+                assert!(bar_says(&mut harness, "Close"), "{name} in {}", look.name);
+                assert!(!bar_says(&mut harness, "Disconnect"), "{}", look.name);
+            }
+            // Connecting again, it disconnects again.
+            harness.app.workspace_mut(tab).unwrap().status = SessionStatus::Connecting {
+                request: crate::backend::RequestId(0),
+            };
+            assert!(bar_says(&mut harness, "Disconnect"), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn the_bars_close_closes_the_tab_of_a_lost_connection() {
+        use egui::accesskit;
+        for look in crate::theme::Look::ALL {
+            let mut harness = Harness::new();
+            harness.set_look(look);
+            let tab = lost(&mut harness);
+            let tree = harness.settle();
+            let close = bar_button(&tree, "Close").expect("the bar's Close");
+            harness.frame(vec![egui::Event::AccessKitActionRequest(
+                accesskit::ActionRequest {
+                    target_tree: accesskit::TreeId::ROOT,
+                    target_node: close,
+                    action: accesskit::Action::Click,
+                    data: None,
+                },
+            )]);
+            harness.settle();
+            assert!(harness.app.workspace(tab).is_none(), "{}", look.name);
+            assert!(
+                matches!(
+                    harness.app.active_tab().content,
+                    crate::model::ConnTabContent::Picker(_)
+                ),
+                "{}",
+                look.name
+            );
+        }
+    }
+
     #[test]
     fn many_chips_share_the_bar_and_the_one_showing_stays_whole() {
         for look in crate::theme::Look::ALL {
@@ -4551,7 +4818,7 @@ value_tags   = true
             .backend
             .sent
             .iter()
-            .filter(|c| matches!(c, Command::FetchRows { .. }))
+            .filter(|c| matches!(c, Command::FetchRows { .. } | Command::Open { .. }))
             .count()
     }
 
@@ -4565,6 +4832,7 @@ value_tags   = true
             .upsert(crate::connections::SavedConnection {
                 id: crate::connections::ConnectionId::new(),
                 name: "Production".into(),
+                group: None,
                 environment: crate::env::Environment::Production,
                 read_only: None,
                 password: crate::connections::PasswordMode::None,
@@ -4664,7 +4932,7 @@ value_tags   = true
         let mut harness = Harness::new();
         harness.connect_fake();
         assert!(harness.has("Schema"));
-        assert!(harness.has("active_users"));
+        assert!(harness.has("active_users, view"));
         harness.click("users");
         assert_eq!(fetches(&harness), 1);
         assert!(harness.has("users tab"));
@@ -4726,9 +4994,7 @@ value_tags   = true
         harness.connect_fake();
         harness.click("users");
         let (session, request) = match crate::testing::last_sent(&harness.app) {
-            Command::FetchRows {
-                session, request, ..
-            } => (*session, *request),
+            Command::Open { session, rows, .. } => (*session, *rows),
             other => panic!("{other:?}"),
         };
         harness
@@ -4765,9 +5031,7 @@ value_tags   = true
             harness.connect_fake();
             harness.click("users");
             let (session, request) = match crate::testing::last_sent(&harness.app) {
-                Command::FetchRows {
-                    session, request, ..
-                } => (*session, *request),
+                Command::Open { session, rows, .. } => (*session, *rows),
                 other => panic!("{other:?}"),
             };
             harness
@@ -6207,9 +6471,9 @@ value_tags   = true
         assert_eq!(harness.app.active, 1);
         harness.press(Key::Num1, Modifiers::COMMAND);
         assert_eq!(harness.app.active, 0);
-        assert!(harness.has("orders"));
+        assert!(harness.has("orders, table"));
         harness.press(Key::B, Modifiers::COMMAND);
-        assert!(!harness.has("orders"));
+        assert!(!harness.has("orders, table"));
         harness.press(Key::B, Modifiers::COMMAND);
         harness.press(Key::P, Modifiers::COMMAND);
         assert!(harness.has("Quick open"));
@@ -6822,23 +7086,19 @@ value_tags   = true
     }
 
     #[test]
-    fn the_terminal_panel_offers_a_result_row_no_copy_key() {
+    fn the_terminal_panel_offers_a_result_row_no_way_into_its_json_tree() {
         let hints = |harness: &Harness| -> Vec<String> {
             let painted = harness.painted.iter();
             painted
                 .map(|(text, _)| text.clone())
-                .filter(|text| text.starts_with("za fold"))
+                .filter(|text| text.ends_with("za fold"))
                 .collect()
         };
-        let mut harness = Harness::new();
-        harness.set_look(crate::theme::Look::omarchy());
-        // The first row's `meta` is a document, with its keys beside it.
-        let tab = with_page(&mut harness);
-        harness.click("Row 1");
-        harness.settle();
-        assert_eq!(hints(&harness), ["za fold · v y copy"]);
-        // `y` copies from a table's grid only: a result's row does not
-        // offer it.
+        // A table's row, whose `meta` is a document: its keys beside it.
+        let look = crate::theme::Look::omarchy();
+        let (mut harness, tab, _) = json_field(look, r#"{"plan":"pro"}"#);
+        assert_eq!(hints(&harness), ["l tree · za fold"]);
+        // A result's row takes no keys: it offers no way into the tree.
         with_sql_result(&mut harness, tab, 3);
         harness.click("Row 1");
         harness.settle();
@@ -8148,7 +8408,7 @@ value_tags   = true
             assert!(harness.has("Ln 2, Col 3"), "{}", look.name);
             assert!(harness.has("SQLite 3.46.0"), "{}", look.name);
             // Nothing ran yet, so nothing was rolled back.
-            assert!(!harness.has("Read-only transaction · rolled back"));
+            assert!(!harness.has("Read-only · rolled back"));
             let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
             harness.app.apply(crate::model::Action::RunSql {
                 tab,
@@ -8156,7 +8416,7 @@ value_tags   = true
                 all: false,
             });
             // Nor while the run is on its way.
-            assert!(!harness.has("Read-only transaction · rolled back"));
+            assert!(!harness.has("Read-only · rolled back"));
             harness.answer_sql(
                 Ok(crate::testing::script_outcome(vec![
                     crate::testing::rows_outcome(3),
@@ -8164,7 +8424,7 @@ value_tags   = true
                 None,
             );
             assert!(harness.has("3 rows · 14 ms"), "{}", look.name);
-            assert!(harness.has("Read-only transaction · rolled back"));
+            assert!(harness.has("Read-only · rolled back"));
             // A run that failed as a whole ran nothing, and the rows of
             // the run before it are gone with it.
             harness.app.apply(crate::model::Action::RunSql {
@@ -8174,7 +8434,7 @@ value_tags   = true
             });
             harness.answer_sql(Err(tabletist_db::Error::query("no such server")), None);
             assert!(!harness.has("3 rows · 14 ms"), "{}", look.name);
-            assert!(!harness.has("Read-only transaction · rolled back"));
+            assert!(!harness.has("Read-only · rolled back"));
             // Nor do they come back with a run that is never answered
             // (its session went away), which leaves no error either.
             harness.app.apply(crate::model::Action::RunSql {
@@ -8187,7 +8447,7 @@ value_tags   = true
             let sql = active_sql(&harness, tab);
             assert!(!sql.is_running() && sql.run.error.is_none());
             assert!(!harness.has("3 rows · 14 ms"), "{}", look.name);
-            assert!(!harness.has("Read-only transaction · rolled back"));
+            assert!(!harness.has("Read-only · rolled back"));
         }
     }
 
@@ -8237,11 +8497,16 @@ value_tags   = true
             "{:?}",
             harness.painted
         );
-        // A table tab keeps its own line.
+        // A table tab keeps its own line. Clicked in the tree, the table
+        // opens with the keyboard on the tree: the tree's keys, then the
+        // rows' once they have it.
         harness.click("users");
         harness.answer_rows(crate::testing::page(5, false));
         harness.settle();
-        assert!(painted(&harness, "j/k row"));
+        assert!(painted(&harness, "j/k move"), "{:?}", harness.painted);
+        harness.press(Key::L, Modifiers::CTRL);
+        harness.settle();
+        assert!(painted(&harness, "j/k row"), "{:?}", harness.painted);
         assert!(!painted(&harness, "ctrl+enter run"));
     }
 
@@ -8493,6 +8758,700 @@ value_tags   = true
         );
     }
 
+    /// A secondary click on the middle of the line of a document that
+    /// reads `line`.
+    fn right_click_line(harness: &mut Harness, line: &str) {
+        let tree = harness.settle();
+        let at = crate::testing::bounds(&tree, line, egui::accesskit::Role::TreeItem)
+            .unwrap_or_else(|| panic!("no line reads {line:?}"))
+            .center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        harness.frame(vec![egui::Event::PointerMoved(at)]);
+        harness.frame(vec![button(true)]);
+        harness.frame(vec![button(false)]);
+        harness.settle();
+    }
+
+    #[test]
+    fn a_line_of_a_document_copies_its_value_or_its_path() {
+        for look in crate::theme::Look::ALL {
+            let mut harness = Harness::new();
+            harness.set_look(look);
+            with_json(&mut harness, r#"{"plan":"pro","seats":[3,4]}"#);
+            let say = |text: &str| look.label(text);
+            let said = |harness: &Harness| crate::ui::toast::said(&harness.ctx);
+            // A value: a string without its quotes.
+            right_click_line(&mut harness, r#""plan": "pro","#);
+            harness.click(&say("Copy value"));
+            assert_eq!(harness.copied.as_deref(), Some("pro"), "{}", look.name);
+            assert_eq!(
+                said(&harness),
+                Some(say("Copied meta.plan")),
+                "{}",
+                look.name
+            );
+            // An item's path, as the fake connection's SQLite reads it.
+            right_click_line(&mut harness, "3,");
+            harness.click(&say("Copy path"));
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some("meta->>'$.seats[0]'"),
+                "{}",
+                look.name
+            );
+            assert_eq!(
+                said(&harness),
+                Some(say("Copied the path to meta.seats[0]")),
+                "{}",
+                look.name
+            );
+            // An array, from its first line: as the document writes it.
+            right_click_line(&mut harness, r#""seats": ["#);
+            harness.click(&say("Copy value"));
+            assert_eq!(harness.copied.as_deref(), Some("[3,4]"), "{}", look.name);
+            // Its closing line is its too, and its path reads JSON.
+            right_click_line(&mut harness, "]");
+            harness.click(&say("Copy path"));
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some("meta->'$.seats'"),
+                "{}",
+                look.name
+            );
+            // The whole document: its path would be the column.
+            right_click_line(&mut harness, "{");
+            assert!(harness.has(&say("Copy value")), "{}", look.name);
+            assert!(!harness.has(&say("Copy path")), "{}", look.name);
+            harness.click(&say("Copy value"));
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some(r#"{"plan":"pro","seats":[3,4]}"#),
+                "{}",
+                look.name
+            );
+        }
+    }
+
+    /// Whether the line of a document that reads `line` is painted over
+    /// the tint a line takes while its node's menu is open.
+    fn line_tinted(harness: &Harness, line: &str) -> bool {
+        let palette = harness.app.palette;
+        let tint = if harness.app.look.terminal {
+            palette.selection
+        } else {
+            palette.surface_hover
+        };
+        let text = harness
+            .painted_rect(line)
+            .unwrap_or_else(|| panic!("nothing painted reads {line:?}"));
+        harness
+            .fills
+            .iter()
+            .any(|(fill, color)| *color == tint && fill.contains(text.center()))
+    }
+
+    #[test]
+    fn a_line_s_node_is_tinted_on_both_its_lines_while_its_menu_is_open() {
+        for look in crate::theme::Look::ALL {
+            let mut harness = Harness::new();
+            harness.set_look(look);
+            with_json(&mut harness, r#"{"plan":"pro","seats":[3,4]}"#);
+            harness.settle();
+            assert!(!line_tinted(&harness, r#""seats": ["#), "{}", look.name);
+            // From its closing line: its first line takes the tint too, and
+            // its items do not.
+            right_click_line(&mut harness, "]");
+            assert!(line_tinted(&harness, "]"), "{}", look.name);
+            assert!(line_tinted(&harness, r#""seats": ["#), "{}", look.name);
+            assert!(!line_tinted(&harness, "3,"), "{}", look.name);
+            assert!(!line_tinted(&harness, r#""plan": "pro","#), "{}", look.name);
+            // Closed, the tint goes.
+            harness.press(Key::Escape, Modifiers::NONE);
+            harness.settle();
+            assert!(!line_tinted(&harness, "]"), "{}", look.name);
+            assert!(!line_tinted(&harness, r#""seats": ["#), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn a_line_s_menu_closes_on_a_pick_by_a_screen_reader_and_with_its_row() {
+        let mut harness = Harness::new();
+        harness.connect_fake();
+        harness.click("users");
+        let mut page = crate::testing::page(2, false);
+        page.rows[0][2] = tabletist_db::Value::Text(r#"{"plan":"pro"}"#.into());
+        page.rows[1][2] = tabletist_db::Value::Text(r#"{"plan":"max"}"#.into());
+        harness.answer_rows(page);
+        harness.click("Row 1");
+        // A pick through the accessibility tree, as a screen reader or a
+        // key makes it, closes the menu as a click does.
+        right_click_line(&mut harness, r#""plan": "pro""#);
+        harness.click("Copy value");
+        harness.settle();
+        assert_eq!(harness.copied.as_deref(), Some("pro"));
+        assert!(!egui::Popup::is_any_open(&harness.ctx));
+        // The menu is its row's: the next row's document, in the same
+        // place, does not take it over.
+        right_click_line(&mut harness, r#""plan": "pro""#);
+        assert!(egui::Popup::is_any_open(&harness.ctx));
+        harness.press(Key::ArrowDown, Modifiers::NONE);
+        assert!(harness.has(r#""plan": "max""#));
+        assert!(!egui::Popup::is_any_open(&harness.ctx));
+        assert!(!harness.has("Copy value"));
+    }
+
+    /// users opened to edit, `meta` set to `json` on the first of two
+    /// rows, with the keyboard on that row's `meta` field.
+    pub(super) fn json_field(
+        look: crate::theme::Look,
+        json: &str,
+    ) -> (Harness, crate::model::ConnTabId, crate::model::TabId) {
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        let tab = harness.connect_fake_as(false);
+        harness.app.apply(Action::OpenObject {
+            tab,
+            object: tabletist_db::ObjectRef::new("main", "users"),
+            kind: tabletist_db::ObjectKind::Table,
+            pin: true,
+        });
+        harness.answer_structure(crate::testing::fixture_structure());
+        let mut page = crate::testing::page(2, false);
+        page.rows[0][2] = tabletist_db::Value::Text(json.into());
+        page.rows[1][2] = tabletist_db::Value::Text(r#"{"plan":"max"}"#.into());
+        harness.answer_rows(page);
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        focus_grid(&mut harness, tab);
+        select(&mut harness, tab, id, (0, 2));
+        focus_field(&mut harness, tab, id, 2);
+        (harness, tab, id)
+    }
+
+    /// Whether the `meta` field's tree has the keys.
+    pub(super) fn in_tree(
+        harness: &Harness,
+        tab: crate::model::ConnTabId,
+        id: crate::model::TabId,
+    ) -> bool {
+        let stop = crate::ui::row_panel::field_stop(tab, id, 2);
+        crate::ui::json_view::has_keys(&harness.ctx, stop)
+    }
+
+    /// Whether the line of a document that reads `line` has the ring of
+    /// the line the keys are on.
+    fn line_ringed(harness: &Harness, line: &str) -> bool {
+        let accent = harness.app.palette.accent;
+        let text = harness
+            .painted_rect(line)
+            .unwrap_or_else(|| panic!("nothing painted reads {line:?}"));
+        harness.outlines.iter().any(|(rect, stroke)| {
+            stroke.color == accent && stroke.width == 2.0 && rect.contains(text.center())
+        })
+    }
+
+    /// What a test asks of a JSON tree by key.
+    #[derive(Clone, Copy)]
+    enum JsonKey {
+        Up,
+        Down,
+        First,
+        Last,
+        /// Into the tree from its field, unfold, or to a first child.
+        Right,
+        Left,
+        Back,
+        Value,
+        Path,
+    }
+
+    /// Presses `key` as the look writes it: the arrows, Home, End and the
+    /// copy chords, or the terminal look's letters.
+    fn json_key(harness: &mut Harness, key: JsonKey) {
+        let terminal = harness.app.look.terminal;
+        let mac = crate::keymap::Layout::of(&harness.app.look) == crate::keymap::Layout::Mac;
+        let none = Modifiers::NONE;
+        match (key, terminal) {
+            (JsonKey::Up, false) => harness.press(Key::ArrowUp, none),
+            (JsonKey::Up, true) => type_key(harness, Key::K, "k"),
+            (JsonKey::Down, false) => harness.press(Key::ArrowDown, none),
+            (JsonKey::Down, true) => type_key(harness, Key::J, "j"),
+            (JsonKey::First, false) => harness.press(Key::Home, none),
+            (JsonKey::First, true) => {
+                type_key(harness, Key::G, "g");
+                type_key(harness, Key::G, "g");
+            }
+            (JsonKey::Last, false) => harness.press(Key::End, none),
+            (JsonKey::Last, true) => type_key(harness, Key::G, "G"),
+            (JsonKey::Right, false) => harness.press(Key::ArrowRight, none),
+            (JsonKey::Right, true) => type_key(harness, Key::L, "l"),
+            (JsonKey::Left, false) => harness.press(Key::ArrowLeft, none),
+            (JsonKey::Left, true) => type_key(harness, Key::H, "h"),
+            (JsonKey::Back, _) => harness.press(Key::Escape, none),
+            (JsonKey::Value, false) => harness.copy(false),
+            (JsonKey::Value, true) => {
+                type_key(harness, Key::Y, "y");
+                type_key(harness, Key::Y, "y");
+            }
+            // ⌥⌘C on a Mac, Ctrl+Shift+C on Windows: the window's copy.
+            (JsonKey::Path, false) if mac => {
+                harness.settle();
+                let held = Modifiers {
+                    alt: true,
+                    ..Modifiers::COMMAND
+                };
+                harness.frame(vec![egui::Event::ModifiersChanged(held), egui::Event::Copy]);
+                harness.frame(vec![egui::Event::ModifiersChanged(none)]);
+                harness.settle();
+            }
+            (JsonKey::Path, false) => harness.copy(true),
+            (JsonKey::Path, true) => {
+                type_key(harness, Key::Y, "y");
+                type_key(harness, Key::P, "p");
+            }
+        }
+    }
+
+    #[test]
+    fn the_keys_go_into_a_json_fields_tree_and_back() {
+        for look in crate::theme::Look::ALL {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro","seats":[3,4]}"#);
+            // Right (`l`) on the field: the root's line has the keys.
+            json_key(&mut harness, JsonKey::Right);
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            assert!(line_ringed(&harness, "{"), "{}", look.name);
+            // Esc: the field, and again the grid.
+            json_key(&mut harness, JsonKey::Back);
+            assert!(!in_tree(&harness, tab, id), "{}", look.name);
+            assert!(field_focused(&harness, tab, id, 2), "{}", look.name);
+            assert!(!line_ringed(&harness, "{"), "{}", look.name);
+            json_key(&mut harness, JsonKey::Back);
+            assert!(!field_focused(&harness, tab, id, 2), "{}", look.name);
+            // Left on the open root folds it, and on the folded root goes
+            // back to the field.
+            focus_field(&mut harness, tab, id, 2);
+            json_key(&mut harness, JsonKey::Right);
+            json_key(&mut harness, JsonKey::Left);
+            assert!(harness.has("{ 2 keys }"), "{}", look.name);
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            json_key(&mut harness, JsonKey::Left);
+            assert!(!in_tree(&harness, tab, id), "{}", look.name);
+            assert!(field_focused(&harness, tab, id, 2), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn a_json_trees_cursor_hidden_by_a_fold_rings_the_folded_line() {
+        for look in crate::theme::Look::ALL {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro","seats":[3,4]}"#);
+            // The cursor on `3,`, then the keys back on the field.
+            json_key(&mut harness, JsonKey::Right);
+            for _ in 0..2 {
+                json_key(&mut harness, JsonKey::Down);
+            }
+            json_key(&mut harness, JsonKey::Right);
+            assert!(line_ringed(&harness, "3,"), "{}", look.name);
+            json_key(&mut harness, JsonKey::Back);
+            // `seats` folds by its toggle, and the tree takes the keys
+            // again: the folded line its cursor is under is the cursor's.
+            harness.click("Collapse meta.seats");
+            assert!(!harness.has("3,"), "{}", look.name);
+            focus_field(&mut harness, tab, id, 2);
+            json_key(&mut harness, JsonKey::Right);
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            assert!(!line_ringed(&harness, "{"), "{}", look.name);
+            assert!(
+                line_ringed(&harness, r#""seats": [ 2 items ]"#),
+                "{}",
+                look.name
+            );
+            // The cursor on `seats`' closing line, then `seats` folds: its
+            // folded line takes the cursor, not the root.
+            harness.click("Expand meta.seats");
+            focus_field(&mut harness, tab, id, 2);
+            json_key(&mut harness, JsonKey::Right);
+            json_key(&mut harness, JsonKey::First);
+            for _ in 0..5 {
+                json_key(&mut harness, JsonKey::Down);
+            }
+            assert!(line_ringed(&harness, "]"), "{}", look.name);
+            json_key(&mut harness, JsonKey::Back);
+            harness.click("Collapse meta.seats");
+            focus_field(&mut harness, tab, id, 2);
+            json_key(&mut harness, JsonKey::Right);
+            assert!(!line_ringed(&harness, "{"), "{}", look.name);
+            assert!(
+                line_ringed(&harness, r#""seats": [ 2 items ]"#),
+                "{}",
+                look.name
+            );
+        }
+    }
+
+    #[test]
+    fn a_json_trees_keys_in_one_frame_are_answered_in_their_order() {
+        for look in desktop_looks() {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro","seats":[3,4]}"#);
+            json_key(&mut harness, JsonKey::Right);
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            let none = Modifiers::NONE;
+            // Down then Up, in one frame: back on the root.
+            harness.frame(vec![
+                crate::testing::key(Key::ArrowDown, none),
+                crate::testing::key(Key::ArrowUp, none),
+            ]);
+            harness.frame(vec![
+                crate::testing::release(Key::ArrowDown, none),
+                crate::testing::release(Key::ArrowUp, none),
+            ]);
+            harness.settle();
+            assert!(line_ringed(&harness, "{"), "{}", look.name);
+            // Down, End and Up: the last line but one.
+            harness.frame(vec![
+                crate::testing::key(Key::ArrowDown, none),
+                crate::testing::key(Key::End, none),
+                crate::testing::key(Key::ArrowUp, none),
+            ]);
+            harness.frame(vec![
+                crate::testing::release(Key::ArrowDown, none),
+                crate::testing::release(Key::End, none),
+                crate::testing::release(Key::ArrowUp, none),
+            ]);
+            harness.settle();
+            assert!(line_ringed(&harness, "]"), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn a_field_whose_value_is_no_json_tree_takes_no_way_into_one() {
+        for look in crate::theme::Look::ALL {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro"}"#);
+            focus_field(&mut harness, tab, id, 1);
+            json_key(&mut harness, JsonKey::Right);
+            assert!(field_focused(&harness, tab, id, 1), "{}", look.name);
+            assert!(!in_tree(&harness, tab, id), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn the_keys_move_by_line_through_a_json_tree_and_fold_it() {
+        for look in crate::theme::Look::ALL {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro","seats":[3,4]}"#);
+            json_key(&mut harness, JsonKey::Right);
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            // Every line, the closing ones too, and no further.
+            let lines = [
+                "{",
+                r#""plan": "pro","#,
+                r#""seats": ["#,
+                "3,",
+                "4",
+                "]",
+                "}",
+            ];
+            for line in &lines[1..] {
+                json_key(&mut harness, JsonKey::Down);
+                assert!(line_ringed(&harness, line), "{line} {}", look.name);
+            }
+            json_key(&mut harness, JsonKey::Down);
+            assert!(line_ringed(&harness, "}"), "{}", look.name);
+            json_key(&mut harness, JsonKey::Up);
+            assert!(line_ringed(&harness, "]"), "{}", look.name);
+            json_key(&mut harness, JsonKey::First);
+            assert!(line_ringed(&harness, "{"), "{}", look.name);
+            json_key(&mut harness, JsonKey::Last);
+            assert!(line_ringed(&harness, "}"), "{}", look.name);
+            // Right on an open array's first line: its first item. Left
+            // on that: up to the array, and there it folds.
+            json_key(&mut harness, JsonKey::First);
+            json_key(&mut harness, JsonKey::Down);
+            json_key(&mut harness, JsonKey::Down);
+            json_key(&mut harness, JsonKey::Right);
+            assert!(line_ringed(&harness, "3,"), "{}", look.name);
+            json_key(&mut harness, JsonKey::Left);
+            assert!(line_ringed(&harness, r#""seats": ["#), "{}", look.name);
+            json_key(&mut harness, JsonKey::Left);
+            assert!(harness.has(r#""seats": [ 2 items ]"#), "{}", look.name);
+            assert!(
+                line_ringed(&harness, r#""seats": [ 2 items ]"#),
+                "{}",
+                look.name
+            );
+            // Right unfolds it, and the keys stay on it.
+            json_key(&mut harness, JsonKey::Right);
+            assert!(harness.has("3,"), "{}", look.name);
+            assert!(line_ringed(&harness, r#""seats": ["#), "{}", look.name);
+            // The terminal look's `za` folds the line's node, or a value's
+            // parent.
+            if look.terminal {
+                json_key(&mut harness, JsonKey::Down);
+                type_key(&mut harness, Key::Z, "z");
+                type_key(&mut harness, Key::A, "a");
+                assert!(harness.has(r#""seats": [ 2 items ]"#), "{}", look.name);
+                type_key(&mut harness, Key::Z, "z");
+                type_key(&mut harness, Key::A, "a");
+                assert!(harness.has("3,"), "{}", look.name);
+            }
+        }
+    }
+
+    #[test]
+    fn a_json_trees_keys_copy_a_lines_value_or_its_path() {
+        for look in crate::theme::Look::ALL {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro","seats":[3,4]}"#);
+            let say = |text: &str| look.label(text);
+            let said = |harness: &Harness| crate::ui::toast::said(&harness.ctx);
+            json_key(&mut harness, JsonKey::Right);
+            json_key(&mut harness, JsonKey::Down);
+            json_key(&mut harness, JsonKey::Value);
+            assert_eq!(harness.copied.as_deref(), Some("pro"), "{}", look.name);
+            assert_eq!(
+                said(&harness),
+                Some(say("Copied meta.plan")),
+                "{}",
+                look.name
+            );
+            json_key(&mut harness, JsonKey::Path);
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some("meta->>'$.plan'"),
+                "{}",
+                look.name
+            );
+            assert_eq!(
+                said(&harness),
+                Some(say("Copied the path to meta.plan")),
+                "{}",
+                look.name
+            );
+            // The keys stayed in the tree, on that line.
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            // An array from its closing line: its value and its path.
+            json_key(&mut harness, JsonKey::Last);
+            json_key(&mut harness, JsonKey::Up);
+            json_key(&mut harness, JsonKey::Value);
+            assert_eq!(harness.copied.as_deref(), Some("[3,4]"), "{}", look.name);
+            json_key(&mut harness, JsonKey::Path);
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some("meta->'$.seats'"),
+                "{}",
+                look.name
+            );
+            // The whole document has no path: nothing is copied.
+            json_key(&mut harness, JsonKey::First);
+            json_key(&mut harness, JsonKey::Path);
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some("meta->'$.seats'"),
+                "{}",
+                look.name
+            );
+            assert_eq!(
+                said(&harness),
+                Some(say("The whole document has no path")),
+                "{}",
+                look.name
+            );
+            // No row was yanked by the terminal look's `yy`.
+            let object = harness.app.workspace(tab).unwrap().object_tab(id).unwrap();
+            assert!(object.yanked.is_none(), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn shift_f10_opens_a_json_lines_menu_whose_items_name_their_keys() {
+        for look in desktop_looks() {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro","seats":[3,4]}"#);
+            json_key(&mut harness, JsonKey::Right);
+            json_key(&mut harness, JsonKey::Down);
+            harness.press(Key::F10, Modifiers::SHIFT);
+            assert!(egui::Popup::is_any_open(&harness.ctx), "{}", look.name);
+            assert!(line_tinted(&harness, r#""plan": "pro","#), "{}", look.name);
+            assert_eq!(
+                focused_name(&harness.settle()),
+                "Copy value",
+                "{}",
+                look.name
+            );
+            let key = |command| {
+                crate::ui::keys::written_in(
+                    &harness.ctx,
+                    &look,
+                    command,
+                    crate::keymap::Scope::Inspector,
+                )
+            };
+            let (value, path) = (
+                key(crate::keymap::Command::CopyJsonValue),
+                key(crate::keymap::Command::CopyJsonPath),
+            );
+            assert!(
+                harness.painted_rect(value.as_str()).is_some(),
+                "{}",
+                look.name
+            );
+            assert!(
+                harness.painted_rect(path.as_str()).is_some(),
+                "{}",
+                look.name
+            );
+            // Down and Enter: the path, and the keys are back on the line.
+            harness.press(Key::ArrowDown, Modifiers::NONE);
+            harness.press(Key::Enter, Modifiers::NONE);
+            assert_eq!(
+                harness.copied.as_deref(),
+                Some("meta->>'$.plan'"),
+                "{}",
+                look.name
+            );
+            assert!(!egui::Popup::is_any_open(&harness.ctx), "{}", look.name);
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            // Opened again on the same line, it lights its first item
+            // again; Esc closes it and leaves the keys on the line too.
+            harness.press(Key::F10, Modifiers::SHIFT);
+            assert!(egui::Popup::is_any_open(&harness.ctx), "{}", look.name);
+            assert_eq!(
+                focused_name(&harness.settle()),
+                "Copy value",
+                "{}",
+                look.name
+            );
+            harness.press(Key::Escape, Modifiers::NONE);
+            assert!(!egui::Popup::is_any_open(&harness.ctx), "{}", look.name);
+            assert!(in_tree(&harness, tab, id), "{}", look.name);
+            assert!(line_ringed(&harness, r#""plan": "pro","#), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn the_terminal_looks_json_picker_names_the_yanks() {
+        let look = crate::theme::Look::omarchy();
+        let (mut harness, _, _) = json_field(look, r#"{"plan":"pro"}"#);
+        right_click_line(&mut harness, r#""plan": "pro""#);
+        assert!(harness.painted_rect("yy").is_some());
+        assert!(harness.painted_rect("yp").is_some());
+    }
+
+    #[test]
+    fn the_keys_leave_a_json_tree_when_another_row_shows() {
+        for look in crate::theme::Look::ALL {
+            let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro"}"#);
+            json_key(&mut harness, JsonKey::Right);
+            json_key(&mut harness, JsonKey::Down);
+            select(&mut harness, tab, id, (1, 2));
+            assert!(harness.has(r#""plan": "max""#), "{}", look.name);
+            assert!(!in_tree(&harness, tab, id), "{}", look.name);
+            assert!(field_focused(&harness, tab, id, 2), "{}", look.name);
+            // Back on the first row, the keys come back to its root.
+            select(&mut harness, tab, id, (0, 2));
+            json_key(&mut harness, JsonKey::Right);
+            assert!(line_ringed(&harness, r#""plan": "pro""#), "{}", look.name);
+        }
+    }
+
+    #[test]
+    fn text_selected_in_a_json_line_copies_as_that_text() {
+        for look in desktop_looks() {
+            // From the field, and from the tree with the keys on the root.
+            for from_tree in [false, true] {
+                let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro"}"#);
+                if from_tree {
+                    json_key(&mut harness, JsonKey::Right);
+                    assert!(in_tree(&harness, tab, id), "{}", look.name);
+                }
+                let tree = harness.settle();
+                let line = crate::testing::bounds(
+                    &tree,
+                    r#""plan": "pro""#,
+                    egui::accesskit::Role::TreeItem,
+                )
+                .expect("the line");
+                let (from, to) = (
+                    line.left_center() + egui::vec2(1.0, 0.0),
+                    line.right_center() - egui::vec2(1.0, 0.0),
+                );
+                let button = |pos, pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                };
+                harness.frame(vec![egui::Event::PointerMoved(from)]);
+                harness.frame(vec![button(from, true)]);
+                harness.frame(vec![egui::Event::PointerMoved(to)]);
+                harness.frame(vec![button(to, false)]);
+                harness.copy(false);
+                assert_eq!(
+                    harness.copied.as_deref(),
+                    Some(r#""plan": "pro""#),
+                    "{} {from_tree}",
+                    look.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_screen_reader_hears_the_json_line_the_keys_are_on() {
+        let (mut harness, _, _) =
+            json_field(crate::theme::Look::macos(), r#"{"plan":"pro","seats":[3]}"#);
+        json_key(&mut harness, JsonKey::Right);
+        json_key(&mut harness, JsonKey::Down);
+        let tree = harness.settle();
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == egui::accesskit::Role::Tree && node.label() == Some("meta")
+            })
+            .expect("the tree");
+        let line = node.active_descendant().expect("the cursor's line");
+        let (_, line) = tree.nodes.iter().find(|(id, _)| *id == line).unwrap();
+        assert_eq!(line.role(), egui::accesskit::Role::TreeItem);
+        assert_eq!(line.value(), Some(r#""plan": "pro","#));
+        assert_eq!(line.description(), Some("meta.plan"));
+        assert_eq!(line.level(), Some(2));
+        // A closing line says it ends its node.
+        json_key(&mut harness, JsonKey::Last);
+        json_key(&mut harness, JsonKey::Up);
+        let tree = harness.settle();
+        let (_, end) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.value() == Some("]"))
+            .unwrap();
+        assert_eq!(end.description(), Some("meta.seats, end"));
+        let (_, seats) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.value() == Some(r#""seats": ["#))
+            .unwrap();
+        assert_eq!(seats.is_expanded(), Some(true));
+    }
+
+    #[test]
+    fn the_terminal_looks_json_field_and_tree_name_their_keys() {
+        let look = crate::theme::Look::omarchy();
+        let (mut harness, tab, id) = json_field(look, r#"{"plan":"pro"}"#);
+        harness.settle();
+        assert!(harness.painted_rect("l tree · za fold").is_some());
+        json_key(&mut harness, JsonKey::Right);
+        assert!(in_tree(&harness, tab, id));
+        let tree = harness.settle();
+        let labels = crate::testing::labels(&tree);
+        for hint in ["j/k line", "h/l fold", "yy value", "yp path", "esc field"] {
+            assert!(
+                harness.painted_rect(hint).is_some() || labels.iter().any(|label| label == hint),
+                "{hint}"
+            );
+        }
+    }
+
     #[test]
     fn a_fold_toggle_keeps_the_keyboard_after_it_is_pressed() {
         let mut harness = Harness::new();
@@ -8601,6 +9560,7 @@ value_tags   = true
         let tab = with_page(&mut harness);
         harness.click("Structure");
         let structure = tabletist_db::Structure {
+            unedited: None,
             columns: vec![tabletist_db::ColumnInfo {
                 name: "email".into(),
                 type_name: "TEXT".into(),
@@ -8624,6 +9584,7 @@ value_tags   = true
             foreign_keys: Vec::new(),
             referenced_by: Vec::new(),
             comment: None,
+            file: None,
         };
         harness.answer_structure(structure);
         assert!(harness.has("Columns"));
@@ -8957,6 +9918,16 @@ value_tags   = true
         }
     }
 
+    /// The password box's name in `look`: the Keychain on macOS, in every
+    /// look, the keyring elsewhere ([`crate::theme::Look::keychain`]).
+    fn keyring_word(look: &crate::theme::Look) -> &'static str {
+        if look.keychain(crate::update::release::Os::current()) {
+            "Keychain"
+        } else {
+            "Keyring"
+        }
+    }
+
     /// Tabs until the widget named `name` has the keyboard.
     fn tab_to(harness: &mut Harness, name: &str) {
         for _ in 0..80 {
@@ -8989,7 +9960,8 @@ value_tags   = true
                 })
                 .count()
         };
-        for name in ["Keyring", "Connect through SSH tunnel", "Open read-only"] {
+        let keyring = keyring_word(&crate::theme::Look::omarchy());
+        for name in [keyring, "Connect through SSH tunnel", "Open read-only"] {
             tab_to(&mut harness, name);
             assert_eq!(rings(&mut harness, name), 1, "{name}");
         }
@@ -9182,6 +10154,7 @@ value_tags   = true
         let saved = crate::connections::SavedConnection {
             id: crate::connections::ConnectionId::new(),
             name: "Prod".into(),
+            group: None,
             environment: crate::env::Environment::Production,
             read_only: None,
             password: crate::connections::PasswordMode::Ask,
@@ -9215,6 +10188,7 @@ value_tags   = true
         let saved = crate::connections::SavedConnection {
             id: crate::connections::ConnectionId::new(),
             name: "Prod".into(),
+            group: None,
             environment: crate::env::Environment::None,
             read_only: None,
             password: crate::connections::PasswordMode::Ask,
@@ -9467,9 +10441,10 @@ value_tags   = true
         new_connection(&mut harness);
         harness.click("PostgreSQL");
         assert_eq!(form(&harness).password_mode, PasswordMode::Keyring);
-        harness.click("Keyring");
+        let keyring = keyring_word(&harness.app.look);
+        harness.click(keyring);
         assert_eq!(form(&harness).password_mode, PasswordMode::Ask);
-        harness.click("Keyring");
+        harness.click(keyring);
         assert_eq!(form(&harness).password_mode, PasswordMode::Keyring);
     }
 
@@ -9490,7 +10465,7 @@ value_tags   = true
                 saved.password = PasswordMode::Keyring;
                 harness.app.connections.upsert(saved);
                 harness.app.apply(crate::model::Action::EditConnection(id));
-                let hint = look.label(if look.faces.typeface == crate::theme::Typeface::Plex {
+                let hint = look.label(if keyring_word(&look) == "Keychain" {
                     "Saved in the keychain"
                 } else {
                     "Saved in the keyring"
@@ -9587,8 +10562,15 @@ value_tags   = true
         let mut harness = Harness::new();
         new_connection(&mut harness);
         harness.click("URL");
+        // The form's Environment, by its label: the Connections list
+        // behind the dialog has a switch of that name.
+        let environment = |harness: &mut Harness| {
+            let tree = harness.settle();
+            let label = egui::accesskit::Role::Label;
+            crate::testing::node(&tree, "Environment", label).is_some()
+        };
         assert!(
-            !harness.has("Environment"),
+            !environment(&mut harness),
             "the URL tab shows the URL alone"
         );
         if let Some(crate::model::Dialog::Connection(form)) = &mut harness.app.dialog {
@@ -9597,7 +10579,7 @@ value_tags   = true
         harness.click("Fill");
         assert!(!form(&harness).url_mode);
         assert_eq!(form(&harness).host, "db.example.com");
-        assert!(harness.has("Environment"));
+        assert!(environment(&mut harness));
     }
 
     #[test]
@@ -9741,11 +10723,7 @@ value_tags   = true
     fn each_keyring_box_says_which_secret_it_keeps() {
         use crate::connections::PasswordMode;
         for look in crate::theme::Look::ALL {
-            let keyring = if look.faces.typeface == crate::theme::Typeface::Plex {
-                "Keychain"
-            } else {
-                "Keyring"
-            };
+            let keyring = keyring_word(&look);
             let ssh = format!("{keyring} for the SSH secret");
             let mut harness = Harness::new();
             harness.set_look(look);
@@ -9894,6 +10872,7 @@ value_tags   = true
         let saved = crate::connections::SavedConnection {
             id: crate::connections::ConnectionId::new(),
             name: "Prod".into(),
+            group: None,
             environment: crate::env::Environment::Production,
             read_only: None,
             password: crate::connections::PasswordMode::None,
@@ -10594,7 +11573,7 @@ value_tags   = true
     }
 
     #[test]
-    fn a_config_host_behind_a_proxy_warns() {
+    fn a_config_host_behind_a_proxy_jump_says_so() {
         let jump = config_host(
             "gateway-only",
             HostConfig {
@@ -10604,7 +11583,7 @@ value_tags   = true
         );
         let mut harness = ssh_dialog(vec![jump]);
         ssh_form(&mut harness).ssh_host = "gateway-only".into();
-        assert!(harness.has("Uses ProxyJump, which Tabletist does not support yet."));
+        assert!(harness.has("Through ProxyJump bastion from ~/.ssh/config"));
     }
 
     #[test]
@@ -10669,13 +11648,11 @@ value_tags   = true
                 "{}",
                 look.name
             );
-            // The warning takes the place of the host name's line.
             assert!(
-                harness.has("Uses ProxyCommand, which Tabletist does not support yet."),
+                harness.has("10.0.0.9 through a ProxyCommand from ~/.ssh/config"),
                 "{}",
                 look.name
             );
-            assert!(!harness.has("10.0.0.9 from ~/.ssh/config"), "{}", look.name);
         }
     }
 
@@ -10803,6 +11780,7 @@ value_tags   = true
         let saved = crate::connections::SavedConnection {
             id: crate::connections::ConnectionId::new(),
             name: "Prod".into(),
+            group: None,
             environment: crate::env::Environment::Production,
             read_only: None,
             password: crate::connections::PasswordMode::None,
@@ -10829,6 +11807,7 @@ value_tags   = true
         let saved = crate::connections::SavedConnection {
             id: crate::connections::ConnectionId::new(),
             name: "Prod".into(),
+            group: None,
             environment: crate::env::Environment::Production,
             read_only: None,
             password: crate::connections::PasswordMode::None,
@@ -10915,7 +11894,9 @@ value_tags   = true
     #[test]
     fn the_dialog_warns_when_a_remote_password_is_not_protected() {
         use tabletist_db::TlsMode;
-        let mut harness = Harness::new();
+        // Tall enough for the warning under the Security group to be
+        // painted in sight: the Type row has a line of its own.
+        let mut harness = Harness::with_size(egui::vec2(1280.0, 900.0));
         new_connection(&mut harness);
         harness.click("PostgreSQL");
         let set = |harness: &mut Harness, host: &str, tls: TlsMode, ssh: bool| {
@@ -11305,7 +12286,7 @@ value_tags   = true
         // One flat list: in groups, all would fold into `t_`.
         harness.app.workspace_mut(tab).unwrap().tree.flat = true;
         harness.settle();
-        assert!(harness.has("t_000"));
+        assert!(harness.has("t_000, table"));
         harness.app.apply(crate::model::Action::SetTreeCursor {
             tab,
             node: crate::model::TreeNode::Object(
@@ -11315,7 +12296,7 @@ value_tags   = true
         });
         harness.press(Key::End, Modifiers::NONE);
         harness.settle();
-        assert!(harness.has("t_199"), "the cursor row is on screen");
+        assert!(harness.has("t_199, table"), "the cursor row is on screen");
     }
 
     #[test]
@@ -11371,6 +12352,50 @@ value_tags   = true
         );
         let chip = bounds_of(&tree, "Switch to Fixture · dev");
         assert!(chip.x0 > button.x1, "the chips follow: {chip:?}");
+    }
+
+    #[test]
+    fn the_omarchy_settings_title_starts_after_the_mac_window_buttons() {
+        // The screen covers the window, its header under the buttons.
+        for look in crate::theme::Look::ALL
+            .into_iter()
+            .filter(|look| look.terminal)
+        {
+            let mut harness = Harness::new();
+            harness.set_look(look);
+            mac_title_bar(&mut harness);
+            harness.app.apply(Action::ShowSettings);
+            harness.settle();
+            let title = harness
+                .text_rects
+                .iter()
+                .find(|(text, rect)| text.eq_ignore_ascii_case("settings") && rect.top() < 40.0)
+                .map(|(_, rect)| *rect)
+                .unwrap_or_else(|| panic!("{}: no Settings title", look.name));
+            assert!(
+                title.left() >= 80.0,
+                "{}: the title starts after the buttons: {title:?}",
+                look.name
+            );
+        }
+    }
+
+    #[test]
+    fn every_looks_connection_bar_starts_after_the_mac_window_buttons() {
+        // The Omarchy look runs on macOS too, under the same buttons.
+        for look in crate::theme::Look::ALL {
+            let mut harness = Harness::new();
+            harness.set_look(look);
+            mac_title_bar(&mut harness);
+            harness.connect_fake();
+            let tree = harness.settle();
+            let button = bounds_of(&tree, "Connections");
+            assert!(
+                button.x0 >= 80.0,
+                "{}: the bar starts after the buttons: {button:?}",
+                look.name
+            );
+        }
     }
 
     /// The middle of the node labelled (or valued) `label`.
@@ -11952,16 +12977,39 @@ value_tags   = true
     }
 
     #[test]
+    fn the_strips_way_out_says_close_while_lost_and_disconnect_while_it_reconnects() {
+        for look in crate::theme::Look::ALL {
+            let mut harness = Harness::new();
+            harness.set_look(look);
+            lost(&mut harness);
+            // Lost, the strip's way out closes the tab, as the bar's does.
+            let tree = harness.settle();
+            assert_eq!(buttons_named(&tree, "Close").len(), 2, "{}", look.name);
+            assert!(
+                buttons_named(&tree, "Disconnect").is_empty(),
+                "{}",
+                look.name
+            );
+            // Reconnecting, there is a session to end again: both say
+            // Disconnect.
+            harness.click("Reconnect");
+            let tree = harness.settle();
+            assert_eq!(buttons_named(&tree, "Disconnect").len(), 2, "{}", look.name);
+            assert!(buttons_named(&tree, "Close").is_empty(), "{}", look.name);
+        }
+    }
+
+    #[test]
     fn a_lost_connection_can_be_left() {
         use egui::accesskit;
         for look in crate::theme::Look::ALL {
             let mut harness = Harness::new();
             harness.set_look(look);
             let tab = lost(&mut harness);
-            // The connection bar has a Disconnect of its own: the strip's
-            // is the lower one.
+            // The connection bar has a Close of its own: the strip's is
+            // the lower one.
             let tree = harness.settle();
-            let buttons = buttons_named(&tree, "Disconnect");
+            let buttons = buttons_named(&tree, "Close");
             assert_eq!(buttons.len(), 2, "{}", look.name);
             harness.frame(vec![egui::Event::AccessKitActionRequest(
                 accesskit::ActionRequest {
@@ -12054,7 +13102,7 @@ value_tags   = true
         harness.click("Reload");
         assert!(
             harness.app.backend.sent[before..].iter().any(
-                |c| matches!(c, crate::backend::Command::ListObjects { schema, .. } if schema == "main")
+                |c| matches!(c, crate::backend::Command::ListTree { schema, .. } if schema == "main")
             ),
             "the empty schema reloads its objects"
         );
@@ -12075,6 +13123,7 @@ value_tags   = true
         assert!(!harness.has("Or pick another database in the top bar."));
         let before = harness.app.backend.sent.len();
         harness.click("Reload");
+        // Alone: with none listed, there is no default to list with them.
         assert!(
             harness.app.backend.sent[before..]
                 .iter()
@@ -12874,6 +13923,7 @@ value_tags   = true
             .chain((1..12).map(|index| format!("a_rather_long_column_{index}")))
             .collect();
         harness.answer_structure(Structure {
+            unedited: None,
             columns: names
                 .iter()
                 .map(|name| ColumnInfo {
@@ -12892,8 +13942,10 @@ value_tags   = true
             foreign_keys: Vec::new(),
             referenced_by: Vec::new(),
             comment: None,
+            file: None,
         });
         harness.answer_rows(RowPage {
+            positions: None,
             columns: names
                 .iter()
                 .map(|name| ColumnMeta {
@@ -13009,7 +14061,7 @@ value_tags   = true
         assert!(
             harness.app.backend.sent[before..]
                 .iter()
-                .any(|c| matches!(c, crate::backend::Command::ListSchemas { .. })),
+                .any(|c| matches!(c, crate::backend::Command::ListTree { .. })),
             "the tree reloads its schemas"
         );
     }
@@ -13110,8 +14162,12 @@ value_tags   = true
         main.objects.value = Some(vec![table(spoof), table("users"), table("users\u{200B}")]);
 
         let labels = crate::testing::labels(&harness.settle());
-        assert!(labels.iter().any(|label| label == "users_<U+202E>atad"));
-        assert!(labels.iter().any(|label| label == "users<U+200B>"));
+        assert!(
+            labels
+                .iter()
+                .any(|label| label == "users_<U+202E>atad, table")
+        );
+        assert!(labels.iter().any(|label| label == "users<U+200B>, table"));
         harness.click("users_<U+202E>atad");
         let mut page = crate::testing::page(1, false);
         page.columns[1].name = "e\u{202E}liam".into();
@@ -13329,7 +14385,7 @@ value_tags   = true
 
     /// A writable table with its structure and five rows, the grid holding
     /// the keyboard, in `look`.
-    fn editable_in(look: Look) -> (Harness, ConnTabId, TabId) {
+    pub(super) fn editable_in(look: Look) -> (Harness, ConnTabId, TabId) {
         let mut harness = Harness::new();
         harness.set_look(look);
         let (tab, id) = harness.editable();
@@ -14426,7 +15482,7 @@ value_tags   = true
     }
 
     /// Makes the cell at `row`, `col` of the table pending as `text`.
-    fn make_pending(
+    pub(super) fn make_pending(
         harness: &mut Harness,
         tab: ConnTabId,
         id: TabId,
@@ -14820,7 +15876,12 @@ value_tags   = true
 
     /// Opens the editor on the cell at `at` (row, column) as asking for it
     /// does, and lets its field take the keyboard.
-    fn open_editor(harness: &mut Harness, tab: ConnTabId, id: TabId, at: (usize, usize)) {
+    pub(super) fn open_editor(
+        harness: &mut Harness,
+        tab: ConnTabId,
+        id: TabId,
+        at: (usize, usize),
+    ) {
         let cell = CellPos {
             row: at.0,
             col: at.1,
@@ -15115,7 +16176,7 @@ value_tags   = true
             assert!(edits(&harness, tab, id).editor.is_none(), "{}", look.name);
             assert!(matches!(
                 harness.app.dialog,
-                Some(crate::model::Dialog::Help)
+                Some(crate::model::Dialog::Help(_))
             ));
             harness.press(Key::Escape, Modifiers::NONE);
             assert!(harness.app.dialog.is_none());
@@ -17414,6 +18475,17 @@ value_tags   = true
             line(crate::edit::Lock::ReadOnly),
             "this connection opens read-only"
         );
+        // Where a language puts words before the name, it keeps its case.
+        let russian = crate::ui::workspace::lock_line(
+            crate::edit::Lock::NoKey,
+            "OrderItems",
+            &look,
+            crate::i18n::Locale::Russian,
+        );
+        assert!(
+            russian.starts_with("у OrderItems нет первичного ключа"),
+            "{russian}"
+        );
     }
 
     #[test]
@@ -17958,10 +19030,11 @@ value_tags   = true
         // alone are looked at.
         harness.app.workspace_mut(tab).unwrap().row_panel = false;
         make_pending(&mut harness, tab, id, (1, 1), "bob@example.com");
-        // With the arrows on the tree the line offers `:w`, and Ctrl+S
-        // saves: so does the prompt.
+        // With the arrows on the tree the line offers `:w` while something
+        // is pending, and Ctrl+S saves: so does the prompt.
         harness.app.workspace_mut(tab).unwrap().pane = crate::model::Pane::Tree;
         harness.settle();
+        assert!(painted(&harness, "j/k move"), "{:?}", harness.painted);
         assert!(painted_in(&harness, ":w write", palette.text));
         type_key(&mut harness, Key::Colon, ":");
         assert_eq!(command(&harness, tab).as_deref(), Some(""));
@@ -18375,7 +19448,7 @@ value_tags   = true
     }
 
     /// A writable table with a whole number to edit: `id`, `email`, `qty`.
-    fn with_quantities(look: Look) -> (Harness, ConnTabId, TabId) {
+    pub(super) fn with_quantities(look: Look) -> (Harness, ConnTabId, TabId) {
         let mut harness = Harness::new();
         harness.set_look(look);
         let tab = harness.connect_fake_as(false);
@@ -19044,7 +20117,7 @@ value_tags   = true
     /// Makes `text` the pending value of the cell at `at`, as an editor
     /// that was typed into and left does: a text its column does not take
     /// stays, as a cell to fix.
-    fn leave_pending(
+    pub(super) fn leave_pending(
         harness: &mut Harness,
         tab: ConnTabId,
         id: TabId,
@@ -19459,7 +20532,7 @@ value_tags   = true
         // It is that dialog still, in every look: closing the question
         // unanswered would leave the same line.
         assert!(
-            matches!(harness.app.dialog, Some(crate::model::Dialog::Help)),
+            matches!(harness.app.dialog, Some(crate::model::Dialog::Help(_))),
             "{:?}",
             harness.app.dialog
         );
@@ -20698,7 +21771,7 @@ value_tags   = true
         assert!(sends(&harness, CancelClose));
         assert!(matches!(
             harness.app.dialog,
-            Some(crate::model::Dialog::Help)
+            Some(crate::model::Dialog::Help(_))
         ));
         assert_eq!(
             harness.app.notice.as_deref(),
@@ -21030,7 +22103,7 @@ value_tags   = true
     }
 
     /// Shows the tab's Review SQL, as its button, its chord or `:diff` does.
-    fn review(harness: &mut Harness, tab: ConnTabId, id: TabId) {
+    pub(super) fn review(harness: &mut Harness, tab: ConnTabId, id: TabId) {
         let show = true;
         harness.app.apply(Action::ReviewEdits { tab, id, show });
         harness.settle();

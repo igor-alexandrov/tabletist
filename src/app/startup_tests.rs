@@ -481,23 +481,25 @@ fn connected_to(app: &mut App, driver: tabletist_db::Driver) {
     }));
 }
 
-/// The pages asked for since the `from`th command, by table.
+/// The pages asked for since the `from`th command, by table: alone, or
+/// with a structure as a table opens.
 fn fetched(app: &App, from: usize) -> Vec<tabletist_db::RowQuery> {
     app.backend.sent[from..]
         .iter()
         .filter_map(|command| match command {
-            Command::FetchRows { query, .. } => Some(query.clone()),
+            Command::FetchRows { query, .. } | Command::Open { query, .. } => Some(query.clone()),
             _ => None,
         })
         .collect()
 }
 
-/// The tables whose structure was asked for since the `from`th command.
+/// The tables whose structure was asked for since the `from`th command:
+/// alone, or with a page as a table opens.
 fn described(app: &App, from: usize) -> Vec<ObjectRef> {
     app.backend.sent[from..]
         .iter()
         .filter_map(|command| match command {
-            Command::Describe { object, .. } => Some(object.clone()),
+            Command::Describe { object, .. } | Command::Open { object, .. } => Some(object.clone()),
             _ => None,
         })
         .collect()
@@ -644,45 +646,20 @@ fn the_trees_estimates_reach_the_reopened_tables() {
     let tab = open_window(&mut app, &conn);
     connected(&mut app);
     app.apply_actions();
-    let (session, request) = app
-        .backend
-        .sent
-        .iter()
-        .rev()
-        .find_map(|command| match command {
-            Command::ListSchemas { session, request } => Some((*session, *request)),
-            _ => None,
-        })
-        .expect("the schemas were asked for");
-    app.apply(Action::Backend(crate::backend::Event::Schemas {
-        session,
-        request,
-        result: Ok(vec!["main".into()]),
-    }));
-    let request = app
-        .backend
-        .sent
-        .iter()
-        .rev()
-        .find_map(|command| match command {
-            Command::ListObjects { request, .. } => Some(*request),
-            _ => None,
-        })
-        .expect("the objects were asked for");
     let listed = |name: &str, estimate| tabletist_db::ObjectInfo {
         name: name.into(),
         kind: ObjectKind::Table,
         estimated_rows: estimate,
     };
-    app.apply(Action::Backend(crate::backend::Event::Objects {
-        session,
-        request,
-        schema: "main".into(),
-        result: Ok(vec![
+    // Asked with the schemas, `main` guessed as the default.
+    crate::testing::answer_tree(
+        &mut app,
+        vec!["main".into()],
+        vec![
             listed("authors", Some(1_200)),
             listed("books", Some(48_000)),
-        ]),
-    }));
+        ],
+    );
     // The one in front was read with the connect, before the tree was
     // listed; the other has not been read at all.
     let estimates: Vec<Option<u64>> = app
@@ -1136,6 +1113,52 @@ fn renaming_the_chosen_connection_renames_its_comment() {
 }
 
 #[test]
+fn a_rename_that_would_make_the_settings_file_too_long_is_not_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = bookshop(&mut app, "Bookshop");
+    let chosen = crate::settings::Launch::Connection {
+        id: conn.clone(),
+        name: "Bookshop".into(),
+    };
+    app.apply(Action::SetOption(crate::settings::OptionValue::OnLaunch(
+        chosen.clone(),
+    )));
+    // A comment that leaves four bytes of room: the longer name needs eight.
+    let room = Settings::LIMITS.1 - 4 - app.settings_file.text.len();
+    let text = format!("{}#{}\n", app.settings_file.text, "x".repeat(room - 2));
+    assert_eq!(text.len(), Settings::LIMITS.1 - 4);
+    app.settings_file.text = text.clone();
+    let sent = app.backend.sent.len();
+    app.apply(Action::EditConnection(conn.clone()));
+    match app.dialog.as_mut() {
+        Some(crate::model::Dialog::Connection(form)) => form.name = "Bookshop staging".into(),
+        other => panic!("{other:?}"),
+    }
+    app.apply(Action::SaveConnection { connect: false });
+    // The connection is saved; the settings are not, and stay as they were.
+    assert!(app.backend.sent[sent..].iter().all(|command| !matches!(
+        command,
+        Command::Save {
+            file: StateFile::Settings(_),
+            ..
+        }
+    )));
+    assert!(app.backend.sent[sent..].iter().any(|command| matches!(
+        command,
+        Command::Save {
+            file: StateFile::Connections(_),
+            ..
+        }
+    )));
+    assert_eq!(app.connections.get(&conn).unwrap().name, "Bookshop staging");
+    assert_eq!(app.settings_file.text, text);
+    assert_eq!(app.settings.on_launch, chosen);
+    let notice = app.notice.clone().unwrap_or_default();
+    assert!(notice.starts_with("Could not save "), "{notice}");
+}
+
+#[test]
 fn a_launch_restores_the_picker_after_a_window_and_in_front() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = app_in(dir.path());
@@ -1315,4 +1338,196 @@ fn a_relaunch_puts_each_sql_editor_back_in_its_place() {
         front.map(|sql| (sql.text.as_str(), sql.mode)),
         Some(("SELECT 2", RunMode::ReadWrite))
     );
+}
+
+// Each window as it was at quit: two windows of one connection, each on
+// its own database and with its own tables (#366).
+
+/// The names of the tables of the `index`th window, in order.
+fn tables(app: &App, index: usize) -> Vec<String> {
+    app.workspace(app.tabs[index].id)
+        .unwrap()
+        .object_tabs()
+        .map(|object| object.object.name.clone())
+        .collect()
+}
+
+/// The database the `index`th window is on.
+fn database(app: &App, index: usize) -> String {
+    app.workspace(app.tabs[index].id)
+        .unwrap()
+        .spec
+        .database
+        .clone()
+}
+
+/// Bookshop's development server with `books` open in its window, and a
+/// second window beside it on `second` with `authors`, in front; the
+/// files written as the app quits.
+fn quit_with_two_windows(app: &mut App, second: &str) -> crate::connections::ConnectionId {
+    let conn = bookshop_at(app, "postgres://demo@localhost:5432/bookshop_development");
+    let first = open_window(app, &conn);
+    connected_to(app, tabletist_db::Driver::Postgres);
+    books(app, first, "books");
+    app.apply(Action::OpenDatabaseInNewWindow {
+        tab: first,
+        database: second.into(),
+    });
+    let window = app.active_tab_id();
+    connected_to(app, tabletist_db::Driver::Postgres);
+    books(app, window, "authors");
+    app.save_session();
+    write_files(app);
+    conn
+}
+
+/// Writes the session the app last sent to be written, as the backend
+/// would, `change`d first.
+fn save_written(app: &App, change: impl FnOnce(&mut Session)) {
+    let mut session = written(app).unwrap();
+    change(&mut session);
+    session.save(&app.dirs.session_file()).unwrap();
+}
+
+#[test]
+fn each_window_of_a_connection_reopens_on_its_own_database_with_its_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = quit_with_two_windows(&mut app, "bookshop_test");
+    save_written(&app, |_| {});
+    let app = start(dir.path());
+    assert_eq!(windows(&app), vec![Some(conn.clone()), Some(conn)]);
+    assert_eq!(app.active, 1, "the second in front again");
+    assert_eq!(database(&app, 0), "bookshop_development");
+    assert_eq!(database(&app, 1), "bookshop_test");
+    assert_eq!(tables(&app, 0), ["books"]);
+    assert_eq!(tables(&app, 1), ["authors"]);
+    // Each connects to its own, the one in front first.
+    let connects: Vec<String> = app
+        .backend
+        .sent
+        .iter()
+        .filter_map(|command| match command {
+            Command::Connect { spec, .. } => Some(spec.database.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(connects, ["bookshop_test", "bookshop_development"]);
+}
+
+#[test]
+fn a_window_whose_connection_was_edited_since_reopens_as_the_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = quit_with_two_windows(&mut app, "bookshop_test");
+    // Edited onto another server while its windows stay on the old one,
+    // then quit again.
+    let mut saved = app.connections.get(&conn).unwrap().clone();
+    saved.spec.host = "db.bookshop.example".into();
+    app.connections.upsert(saved);
+    app.save_session();
+    write_files(&app);
+    save_written(&app, |_| {});
+    let app = start(dir.path());
+    assert_eq!(windows(&app), vec![Some(conn.clone()), Some(conn)]);
+    // Not the old server's database on the new one: each on the
+    // connection's own, as before the windows were kept.
+    for index in [0, 1] {
+        let spec = &app.workspace(app.tabs[index].id).unwrap().spec;
+        assert_eq!(spec.host, "db.bookshop.example");
+        assert_eq!(spec.database, "bookshop_development");
+    }
+}
+
+#[test]
+fn a_window_whose_connection_was_edited_after_the_quit_reopens_as_the_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = quit_with_two_windows(&mut app, "bookshop_test");
+    save_written(&app, |_| {});
+    // connections.toml edited after the quit, by hand or by another
+    // version: another server, and its own database on it.
+    let mut saved = app.connections.get(&conn).unwrap().clone();
+    saved.spec.host = "db.bookshop.example".into();
+    saved.spec.database = "bookshop_production".into();
+    app.connections.upsert(saved);
+    write_files(&app);
+    let app = start(dir.path());
+    assert_eq!(windows(&app), vec![Some(conn.clone()), Some(conn)]);
+    for index in [0, 1] {
+        let spec = &app.workspace(app.tabs[index].id).unwrap().spec;
+        assert_eq!(spec.host, "db.bookshop.example");
+        assert_eq!(spec.database, "bookshop_production");
+    }
+}
+
+#[test]
+fn two_windows_on_one_database_each_get_their_own_tables_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    quit_with_two_windows(&mut app, "bookshop_development");
+    save_written(&app, |_| {});
+    let app = start(dir.path());
+    assert_eq!(database(&app, 1), "bookshop_development");
+    assert_eq!(tables(&app, 0), ["books"]);
+    assert_eq!(tables(&app, 1), ["authors"]);
+}
+
+#[test]
+fn with_restore_off_each_window_reopens_on_its_own_database_with_no_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    app.apply(Action::SetOption(
+        crate::settings::OptionValue::RestoreTabs(false),
+    ));
+    quit_with_two_windows(&mut app, "bookshop_test");
+    save_written(&app, |_| {});
+    let app = start(dir.path());
+    assert_eq!(database(&app, 0), "bookshop_development");
+    assert_eq!(database(&app, 1), "bookshop_test");
+    assert!(tables(&app, 0).is_empty());
+    assert!(tables(&app, 1).is_empty());
+}
+
+#[test]
+fn a_file_with_nothing_of_its_windows_reopens_them_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = quit_with_two_windows(&mut app, "bookshop_test");
+    // As a file from before, or one an older version wrote back.
+    save_written(&app, |session| session.windows.clear());
+    let app = start(dir.path());
+    assert_eq!(windows(&app), vec![Some(conn.clone()), Some(conn)]);
+    // On the connection's own database, with what it kept.
+    assert_eq!(database(&app, 1), "bookshop_development");
+    assert_eq!(tables(&app, 0), ["books"]);
+    assert_eq!(tables(&app, 1), ["books"]);
+}
+
+#[test]
+fn the_file_holds_each_window_beside_it_and_the_connections_own_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = quit_with_two_windows(&mut app, "bookshop_test");
+    let session = written(&app).unwrap();
+    assert_eq!(session.open, vec![Some(conn.clone()), Some(conn.clone())]);
+    let kept: Vec<(String, Vec<String>)> = session
+        .windows
+        .iter()
+        .map(|window| {
+            let window = &window.as_ref().unwrap().kept;
+            let names = window.tabs.iter().map(|tab| tab.name.clone()).collect();
+            (window.database.clone(), names)
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("bookshop_development".to_owned(), vec!["books".to_owned()]),
+            ("bookshop_test".to_owned(), vec!["authors".to_owned()]),
+        ]
+    );
+    // The connection's own, for opening it from the picker, is the first
+    // window's.
+    assert_eq!(session.connections[&conn.0].tabs[0].name, "books");
 }

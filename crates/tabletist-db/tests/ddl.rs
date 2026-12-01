@@ -713,6 +713,18 @@ mod mysql {
             .unwrap()
     }
 
+    /// The expected text of `object` on the session's server: MariaDB
+    /// shows a table, its triggers and a view otherwise than MySQL
+    /// (`int(11)`, a column's `DEFAULT NULL`, unquoted trigger names,
+    /// fewer parentheses in a view).
+    async fn golden(connection: &Connection, object: &str) -> String {
+        let version = connection.server_version().await.unwrap();
+        match version.starts_with("MariaDB") {
+            true => format!("mariadb_{object}"),
+            false => format!("mysql_{object}"),
+        }
+    }
+
     /// `SHOW CREATE ...`'s text, read by the driver alone.
     async fn shown(url: &str, sql: &str, column: usize) -> String {
         let row: mysql_async::Row = admin(url, "bookshop")
@@ -740,7 +752,8 @@ mod mysql {
             eprintln!("skipped: book_covers has no triggers on this server");
             return;
         }
-        assert_eq!(steady(&ddl.text()), expected("mysql_book_covers"));
+        let name = golden(&connection, "book_covers").await;
+        assert_eq!(steady(&ddl.text()), expected(&name));
         let triggers = ddl.part(PartKind::Triggers).unwrap();
         assert_eq!(
             triggers.statements,
@@ -765,7 +778,8 @@ mod mysql {
             ddl.parts[0].statements,
             [shown(&url, "SHOW CREATE VIEW in_stock", 1).await]
         );
-        assert_eq!(steady(&ddl.text()), expected("mysql_in_stock"));
+        let name = golden(&connection, "in_stock").await;
+        assert_eq!(steady(&ddl.text()), expected(&name));
     }
 
     /// A user who may read a view but not see its definition is told so
@@ -819,8 +833,31 @@ mod mysql {
 /// TABLE` first: named by `Driver`, so a new engine is named here too.
 #[tokio::test]
 async fn every_engine_reads_book_covers() {
-    for driver in [Driver::Sqlite, Driver::Postgres, Driver::MySql] {
+    let exports = tempfile::tempdir().unwrap();
+    tabletist_db::fixtures::write_bookshop_files(exports.path()).unwrap();
+    for driver in [
+        Driver::Sqlite,
+        Driver::Postgres,
+        Driver::MySql,
+        Driver::Files,
+    ] {
         let ddl = match driver {
+            // The Bookshop's exports keep `book_covers` in a `.duckdb`
+            // file, a schema of the connection.
+            Driver::Files => {
+                let spec = ConnectSpec::files(tabletist_db::files::Source::Folder(
+                    exports.path().to_owned(),
+                ));
+                let connection = Connection::connect(&spec, &Secrets::default())
+                    .await
+                    .unwrap();
+                Some(
+                    connection
+                        .ddl(&ObjectRef::new("bookshop", "book_covers"))
+                        .await
+                        .unwrap(),
+                )
+            }
             Driver::Sqlite => Some(sqlite::ddl("book_covers").await),
             Driver::Postgres => match postgres::bookshop().await {
                 Some(connection) => Some(

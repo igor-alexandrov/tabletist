@@ -32,6 +32,7 @@ fn saved() -> SavedConnection {
     SavedConnection {
         id: ConnectionId::new(),
         name: "Bookshop".into(),
+        group: None,
         environment: Environment::Dev,
         read_only: None,
         password: PasswordMode::None,
@@ -69,6 +70,7 @@ fn edit_production(harness: &mut Harness) {
     harness.app.connections.upsert(SavedConnection {
         id: id.clone(),
         name: "Bookshop".into(),
+        group: None,
         environment: Environment::Production,
         read_only: None,
         password: PasswordMode::Keyring,
@@ -155,6 +157,7 @@ fn page_of(rows: i64) -> RowPage {
         has_more: false,
         ordered_by_key: true,
         elapsed: Duration::from_millis(3),
+        positions: None,
     }
 }
 
@@ -179,6 +182,7 @@ fn structure() -> Structure {
         identity: name == "id",
     };
     Structure {
+        unedited: None,
         columns: vec![
             column(
                 "id",
@@ -229,6 +233,7 @@ fn structure() -> Structure {
         }],
         referenced_by: Vec::new(),
         comment: Some("The pictures of a book: its cover and the pages of its preview".into()),
+        file: None,
     }
 }
 
@@ -334,7 +339,7 @@ fn production_beside(harness: &mut Harness, own: ConnTabId) -> ConnTabId {
     workspace.name = "Bookshop".into();
     workspace.environment = Environment::Production;
     // Its box never set: production's default.
-    workspace.access = crate::connections::access(None, workspace.environment);
+    workspace.access = crate::connections::access(workspace.driver, None, workspace.environment);
     workspace.spec = spec;
     workspace.driver = Driver::Postgres;
     harness.app.apply(Action::ActivateConnTab(own));
@@ -928,7 +933,8 @@ fn edit_to_production(harness: &mut Harness) {
     let tab = production_beside(harness, own);
     harness.app.apply(Action::ActivateConnTab(tab));
     let workspace = harness.app.workspace_mut(tab).unwrap();
-    workspace.access = crate::connections::access(Some(false), workspace.environment);
+    workspace.access =
+        crate::connections::access(workspace.driver, Some(false), workspace.environment);
     workspace.databases.value = Some(vec!["bookshop_production".into(), "postgres".into()]);
     tables(harness, tab);
     harness.answer_structure(structure());
@@ -1998,6 +2004,7 @@ pub(crate) mod mock {
             has_more: false,
             ordered_by_key: true,
             elapsed: Duration::from_millis(2),
+            positions: None,
         }
     }
 
@@ -2146,6 +2153,7 @@ pub(crate) mod mock {
             has_more: false,
             ordered_by_key: true,
             elapsed: Duration::from_millis(2),
+            positions: None,
         }
     }
 
@@ -2167,6 +2175,7 @@ pub(crate) mod mock {
                 .to_vec(),
         );
         Structure {
+            unedited: None,
             columns: vec![
                 column("id", "bigint", false),
                 column("title", "text", false),
@@ -2184,6 +2193,7 @@ pub(crate) mod mock {
             foreign_keys: Vec::new(),
             referenced_by: Vec::new(),
             comment: None,
+            file: None,
         }
     }
 
@@ -2199,6 +2209,7 @@ pub(crate) mod mock {
             identity: false,
         };
         Structure {
+            unedited: None,
             columns: vec![
                 column("id", "bigint", false),
                 column("book_id", "bigint", false),
@@ -2220,6 +2231,7 @@ pub(crate) mod mock {
             }],
             referenced_by: Vec::new(),
             comment: None,
+            file: None,
         }
     }
 
@@ -2320,6 +2332,7 @@ pub(crate) mod mock {
             harness.app.connections.upsert(SavedConnection {
                 id: id.clone(),
                 name: name.into(),
+                group: None,
                 environment,
                 read_only: None,
                 password: PasswordMode::None,
@@ -2331,9 +2344,13 @@ pub(crate) mod mock {
                 harness.app.connections.mark_used(&id, used);
             }
         }
-        let first = crate::ui::picker::visible(&harness.app.connections, "")
-            .first()
-            .cloned();
+        let first = crate::ui::picker::visible(
+            &harness.app.connections,
+            "",
+            harness.app.settings.connections_by,
+        )
+        .first()
+        .cloned();
         let tab = harness.app.active_tab_id();
         harness
             .app

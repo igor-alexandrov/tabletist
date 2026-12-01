@@ -34,6 +34,29 @@ impl Environment {
         Self::None,
     ];
 
+    /// In the order the Connections list heads them by environment: the
+    /// riskiest first, and those with none last.
+    pub const BY_RISK: [Environment; 5] = [
+        Self::Production,
+        Self::Staging,
+        Self::Dev,
+        Self::Local,
+        Self::None,
+    ];
+
+    /// The Connections list's heading of the environment, in English in
+    /// every language, as the form names them. `None` has no name of its
+    /// own: the list says "No environment" in the window's language.
+    pub fn heading(self) -> Option<&'static str> {
+        match self {
+            Self::Production => Some("Production"),
+            Self::Staging => Some("Staging"),
+            Self::Dev => Some("Dev"),
+            Self::Local => Some("Local"),
+            Self::None => None,
+        }
+    }
+
     /// A new connection's environment until one is chosen: `Local` for a
     /// file or a server on this machine reached directly, else `None`.
     /// Through an SSH tunnel `localhost` is the far host's, so not local.
@@ -44,7 +67,7 @@ impl Environment {
     /// [`Environment::for_spec`] from the parts the dialog holds.
     pub fn for_target(driver: Driver, host: &str, tunnelled: bool) -> Self {
         let local = match driver {
-            Driver::Sqlite => true,
+            Driver::Sqlite | Driver::Files => true,
             Driver::Postgres | Driver::MySql => !tunnelled && crate::model::is_local_host(host),
             // BigQuery is Google's cloud: never this machine.
             Driver::BigQuery => false,

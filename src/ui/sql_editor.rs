@@ -8,7 +8,7 @@ use egui::{
 };
 
 use crate::format;
-use crate::i18n::{Locale, gettext};
+use crate::i18n::{Locale, Msgid, gettext, msgid, ngettext};
 use crate::keymap::{Command, Keymap, Scope, Written};
 use crate::model::{Action, ConnTabId, NoWrites, RunMode, SqlTab, TabId, Workspace};
 use crate::settings::Settings;
@@ -28,7 +28,8 @@ const MIN_PANE: f32 = 80.0;
 
 /// Why Run and Run all cannot be pressed while a read-write run is in
 /// flight.
-const WRITING: &str = "A read-write run is still going in this tab. Cancel it or wait for it.";
+const WRITING: Msgid =
+    msgid("A read-write run is still going in this tab. Cancel it or wait for it.");
 
 /// The height of what divides the editor from the results: a band to drag
 /// between two rules, or the terminal's one rule.
@@ -217,7 +218,7 @@ fn limit_name(limit: u32, locale: Locale) -> String {
     format!(
         "{} {}",
         gettext(locale, "Limit"),
-        format::group_digits(u64::from(limit))
+        crate::i18n::number(locale, u64::from(limit))
     )
 }
 
@@ -227,7 +228,7 @@ pub(crate) fn limit_words(limit: u32, look: &Look, locale: Locale) -> String {
     match limit {
         0 => look.label(&gettext(locale, "No limit")),
         _ if look.terminal => limit.to_string(),
-        _ => format::group_digits(u64::from(limit)),
+        _ => crate::i18n::number(locale, u64::from(limit)),
     }
 }
 
@@ -251,9 +252,14 @@ pub(crate) fn time_words(secs: u32, terminal: bool, locale: Locale) -> String {
         (true, 0, _) => format!("{secs}s"),
         (true, _, 0) => format!("{minutes}m"),
         (true, _, _) => format!("{minutes}m {rest}s"),
-        (false, 0, _) => format!("{secs} s"),
-        (false, _, 0) => format!("{minutes} {}", gettext(locale, "min")),
-        (false, _, _) => format!("{minutes} {} {rest} s", gettext(locale, "min")),
+        (false, 0, _) => {
+            gettext(locale, "{seconds} s").replace("{seconds}", &crate::i18n::number(locale, secs))
+        }
+        (false, _, 0) => ngettext(locale, "{n} min", "{n} min", minutes)
+            .replace("{n}", &crate::i18n::number(locale, minutes)),
+        (false, _, _) => gettext(locale, "{minutes} min {seconds} s")
+            .replace("{minutes}", &crate::i18n::number(locale, minutes))
+            .replace("{seconds}", &crate::i18n::number(locale, rest)),
     }
 }
 
@@ -275,8 +281,12 @@ fn timeout_name(secs: Option<u32>, locale: Locale) -> String {
 /// none.
 fn timeout_text(secs: Option<u32>, short: bool, look: &Look, locale: Locale) -> String {
     let Some(secs) = secs else {
-        let none = if short { "Off" } else { "No timeout" };
-        return look.label(&gettext(locale, none));
+        let none = if short {
+            msgid("Off")
+        } else {
+            msgid("No timeout")
+        };
+        return look.label(&none.say(locale));
     };
     let time = time_words(secs, look.terminal, locale);
     if short {
@@ -361,7 +371,9 @@ fn toolbar(
         return Vec::new();
     };
     let (mode, writes) = (workspace.run_mode(sql), workspace.sql_writes());
-    let title = look.label(&format!("{} {}", gettext(locale, "Query"), sql.number));
+    let title = look
+        .label(&gettext(locale, "Query {n}"))
+        .replace("{n}", &sql.number.to_string());
     let limit = sql.limit;
     let secs = sql
         .timeout
@@ -473,6 +485,8 @@ fn menus(
                     name: Some(limit_name(*choice, locale)),
                     selected: *choice == bar.limit,
                     disabled: None,
+                    badge: None,
+                    rule_before: false,
                 })
                 .collect()
         },
@@ -501,6 +515,8 @@ fn menus(
                     name: Some(timeout_name(*choice, locale)),
                     selected: *choice == bar.secs,
                     disabled: None,
+                    badge: None,
+                    rule_before: false,
                 })
                 .collect()
         },
@@ -519,33 +535,36 @@ fn menus(
 /// Why a tab of a writable connection to production cannot be switched to
 /// Read-write: its runs are to be confirmed first, with their statements
 /// on screen, and that question is not built yet.
-pub(super) const UNCONFIRMED: &str =
-    "Read-write runs on a production connection are not available yet.";
+pub(super) const UNCONFIRMED: Msgid =
+    msgid("Read-write runs on a production connection are not available yet.");
 
 /// The switch's two segments, in the order it draws them.
 const MODES: [RunMode; 2] = [RunMode::ReadOnly, RunMode::ReadWrite];
 
 /// A mode as its segment of the switch names it.
-fn mode_name(mode: RunMode) -> &'static str {
+fn mode_name(mode: RunMode) -> Msgid {
     match mode {
-        RunMode::ReadOnly => "Read-only",
-        RunMode::ReadWrite => "Read-write",
+        RunMode::ReadOnly => msgid("Read-only"),
+        RunMode::ReadWrite => msgid("Read-write"),
     }
 }
 
 /// What a mode does, as its segment says on hover.
-fn mode_does(mode: RunMode) -> &'static str {
+fn mode_does(mode: RunMode) -> Msgid {
     match mode {
-        RunMode::ReadOnly => "Runs are rolled back. Nothing is changed.",
-        RunMode::ReadWrite => "A run that changes data is committed when every statement succeeds.",
+        RunMode::ReadOnly => msgid("Runs are rolled back. Nothing is changed."),
+        RunMode::ReadWrite => {
+            msgid("A run that changes data is committed when every statement succeeds.")
+        }
     }
 }
 
 /// Why no editor of the connection can write, as the Read-write segment
 /// says where it cannot be picked.
-fn no_writes(no: NoWrites) -> &'static str {
+fn no_writes(no: NoWrites) -> Msgid {
     match no {
-        NoWrites::ReadOnlyConnection => "This connection opens read-only.",
+        NoWrites::Files => msgid("A file is edited in its table, then saved."),
+        NoWrites::ReadOnlyConnection => msgid("This connection opens read-only."),
         NoWrites::Unconfirmed => UNCONFIRMED,
     }
 }
@@ -553,13 +572,15 @@ fn no_writes(no: NoWrites) -> &'static str {
 /// What the segment of the mode in use says on hover: what the mode does,
 /// and on a connection whose editors cannot write, why not.
 fn switch_tip(bar: &Bar<'_>) -> String {
-    let say = |text: &'static str| gettext(bar.locale, text);
+    let say = |text: Msgid| text.say(bar.locale);
     let does = say(mode_does(bar.mode));
     match bar.writes {
         Ok(()) => does.into_owned(),
-        Err(no @ NoWrites::ReadOnlyConnection) => format!(
+        Err(no @ (NoWrites::Files | NoWrites::ReadOnlyConnection)) => format!(
             "{}. {}",
-            say("Every query runs in a read-only transaction that is rolled back"),
+            say(msgid(
+                "Every query runs in a read-only transaction that is rolled back"
+            )),
             say(no_writes(no))
         ),
         Err(no @ NoWrites::Unconfirmed) => format!("{does} {}", say(no_writes(no))),
@@ -583,7 +604,7 @@ fn switch_cells(ui: &Ui, bar: &Bar<'_>) -> [f32; 2] {
     let look = bar.look;
     MODES.map(|mode| {
         let chosen = mode == bar.mode;
-        let words = look.label(&gettext(bar.locale, mode_name(mode)));
+        let words = look.label(&mode_name(mode).say(bar.locale));
         let words = switch_role(look, chosen).width(ui.ctx(), look.faces, &words);
         if look.terminal {
             return 6.0 + words + 6.0;
@@ -637,7 +658,9 @@ fn switch(ui: &mut Ui, rect: Rect, bar: &Bar<'_>) -> Option<RunMode> {
     // A control that is off, as the design's: all of it at 45 %.
     let fade = |color: Color32| match writes {
         Ok(()) => color,
-        Err(NoWrites::ReadOnlyConnection | NoWrites::Unconfirmed) => color.gamma_multiply(0.45),
+        Err(NoWrites::Files | NoWrites::ReadOnlyConnection | NoWrites::Unconfirmed) => {
+            color.gamma_multiply(0.45)
+        }
     };
     let painter = ui.painter().clone();
     let (pad, gap) = if look.terminal {
@@ -658,13 +681,13 @@ fn switch(ui: &mut Ui, rect: Rect, bar: &Bar<'_>) -> Option<RunMode> {
         );
         left += width + gap;
         let chosen = choice == mode;
-        let name = gettext(locale, mode_name(choice));
+        let name = mode_name(choice).say(locale);
         let id = ui.id().with(("transaction-mode", index));
         // A segment that cannot be picked answers no press, and still
         // takes the keyboard, as a button that cannot be pressed does: the
         // keyboard can then read why.
         let reason = match writes {
-            Err(no) if !chosen => Some(gettext(locale, no_writes(no))),
+            Err(no) if !chosen => Some(no_writes(no).say(locale)),
             _ => None,
         };
         let response = match (&reason, writes) {
@@ -749,7 +772,7 @@ fn switch(ui: &mut Ui, rect: Rect, bar: &Bar<'_>) -> Option<RunMode> {
                 reason.to_string()
             }
             None if chosen => switch_tip(bar),
-            None => gettext(locale, mode_does(choice)).into_owned(),
+            None => mode_does(choice).say(locale).into_owned(),
         };
         let _ = response.on_hover_text(tip);
     }
@@ -784,7 +807,7 @@ fn run_button(
         },
     );
     if bar.writing {
-        let waits = gettext(bar.locale, WRITING);
+        let waits = WRITING.say(bar.locale);
         button
             .disabled(&waits)
             .show_at(ui, rect, bar.look, bar.palette);
@@ -1161,19 +1184,22 @@ fn run_summary(sql: &SqlTab, locale: Locale) -> Option<String> {
     if !ran(sql) {
         return None;
     }
-    let counted = |count: u64, one: &'static str, many: &'static str, took| {
-        format!(
-            "{} {} · {}",
-            format::group_digits(count),
-            gettext(locale, if count == 1 { one } else { many }),
-            format::elapsed(took)
+    let counted = |count: u64, phrase: std::borrow::Cow<'static, str>, took| {
+        crate::i18n::fill(
+            &phrase,
+            &[
+                ("{n}", &crate::i18n::number(locale, count)),
+                ("{took}", &format::elapsed(locale, took)),
+            ],
         )
     };
     if let Some((_, result)) = sql.shown() {
         let StatementOutcome::Rows { rows, .. } = &result.outcome else {
             return None;
         };
-        return Some(counted(rows.len() as u64, "row", "rows", result.elapsed));
+        let count = rows.len() as u64;
+        let phrase = ngettext(locale, "{n} row · {took}", "{n} rows · {took}", count);
+        return Some(counted(count, phrase, result.elapsed));
     }
     let run = sql.last_run()?;
     let last = run.outcome.results.last()?;
@@ -1181,49 +1207,58 @@ fn run_summary(sql: &SqlTab, locale: Locale) -> Option<String> {
         StatementOutcome::Done {
             affected: Some(count),
             ..
-        } if run.mode == tabletist_db::ScriptMode::Write => Some(counted(
-            *count,
-            "row affected",
-            "rows affected",
-            last.elapsed,
-        )),
+        } if run.mode == tabletist_db::ScriptMode::Write => {
+            let phrase = ngettext(
+                locale,
+                "{n} row affected · {took}",
+                "{n} rows affected · {took}",
+                *count,
+            );
+            Some(counted(*count, phrase, last.elapsed))
+        }
         _ => None,
     }
 }
 
-/// What became of the last run's transaction: "rolled back" for every
-/// read-only run, and for a run sent to write how it ended. Where the
-/// database could not undo everything, that is what is said, whatever the
-/// end; and a commit that failed after the database had committed part by
-/// itself reads as what it left, partly committed.
-fn end_words(run: &crate::model::SqlRun) -> &'static str {
+/// What became of the last run's transaction: "rolled back" for a run of
+/// a Read-only editor, "nothing to commit" for a run of reads in
+/// Read-write (sent read-only all the same), and for a run sent to write
+/// how it ended. Where the database could not undo everything, that is
+/// what is said, whatever the end; and a commit that failed after the
+/// database had committed part by itself reads as what it left, partly
+/// committed.
+fn end_words(run: &crate::model::SqlRun) -> Msgid {
     use tabletist_db::ScriptEnd;
     if run.mode == tabletist_db::ScriptMode::ReadOnly {
-        return "rolled back";
+        return match run.chosen {
+            RunMode::ReadOnly => msgid("rolled back"),
+            RunMode::ReadWrite => msgid("nothing to commit"),
+        };
     }
     if run.outcome.rollback_warning.is_some() {
-        return "not fully rolled back";
+        return msgid("not fully rolled back");
     }
     match &run.outcome.end {
-        ScriptEnd::Committed => "committed",
-        ScriptEnd::RolledBack | ScriptEnd::Partly { committed: 0 } => "rolled back",
-        ScriptEnd::CommitFailed { committed: 0, .. } => "commit failed",
-        ScriptEnd::Partly { .. } | ScriptEnd::CommitFailed { .. } => "partly committed",
+        ScriptEnd::Committed => msgid("committed"),
+        ScriptEnd::RolledBack | ScriptEnd::Partly { committed: 0 } => msgid("rolled back"),
+        ScriptEnd::CommitFailed { committed: 0, .. } => msgid("commit failed"),
+        ScriptEnd::Partly { .. } | ScriptEnd::CommitFailed { .. } => msgid("partly committed"),
     }
 }
 
-/// "Read-only transaction · rolled back", "Read-write transaction ·
-/// committed": the footer's note of the last run.
+/// "Read-only · rolled back", "Read-write · committed", "Read-write ·
+/// nothing to commit": the footer's note of the last run, by the mode the
+/// switch showed when it was sent.
 fn end_note(sql: &SqlTab, locale: Locale) -> Option<String> {
     let run = sql.last_run().filter(|_| ran(sql))?;
-    let transaction = match run.mode {
-        tabletist_db::ScriptMode::ReadOnly => "Read-only transaction",
-        tabletist_db::ScriptMode::Write => "Read-write transaction",
+    let chosen = match run.chosen {
+        RunMode::ReadOnly => msgid("Read-only"),
+        RunMode::ReadWrite => msgid("Read-write"),
     };
     Some(format!(
         "{} · {}",
-        gettext(locale, transaction),
-        gettext(locale, end_words(run))
+        chosen.say(locale),
+        end_words(run).say(locale)
     ))
 }
 
@@ -1246,18 +1281,19 @@ fn footer(
         return;
     };
     let (line, column) = sql.line_col();
-    let cursor = format!(
-        "{} {line}, {} {column}",
-        gettext(locale, "Ln"),
-        gettext(locale, "Col")
-    );
+    let cursor = gettext(locale, "Ln {line}, Col {column}")
+        .replace("{line}", &line.to_string())
+        .replace("{column}", &column.to_string());
     let summary = run_summary(sql, locale);
     let note = end_note(sql, locale);
     let version = workspace.server_version.value.clone();
     // Vim's mode leads, where the editor has the keyboard.
     let mode = vim_mode(ui.ctx(), &look, tab, workspace, settings)
         .and_then(crate::vim::Mode::label)
-        .map(|label| gettext(locale, label).into_owned());
+        .map(|label| label.say(locale).into_owned());
+    // And before it, the pane the shortcuts reach.
+    let named = super::pane_hints::Named::of(ui.ctx(), tab, workspace)
+        .map(|named| named.word().say(locale).into_owned());
     egui::Panel::bottom(Id::new(("sql-footer", tab.0, id.0)))
         .exact_size(33.0)
         .resizable(false)
@@ -1271,6 +1307,9 @@ fn footer(
             let status = palette.secondary.lerp_to_gamma(palette.dim, 0.5);
             let role = widgets::secondary(&look);
             let width = |text: &str| role.width(ui.ctx(), look.faces, text);
+            let pill = named.as_deref().map_or(0.0, |named| {
+                widgets::pane_pill_width(ui, named, &look, &palette) + 16.0
+            });
             // 20 in from the ends, everything 16 apart. What gives way as
             // the room runs out: the transaction, the server, the result.
             let (left, right, gap) = (rect.left() + 20.0, rect.right() - 20.0, 16.0);
@@ -1290,6 +1329,7 @@ fn footer(
                     .chain(mode.as_deref())
                     .map(|text| width(text) + gap)
                     .sum::<f32>()
+                    + pill
                     + width(&cursor)
             };
             let keep = (0..=3)
@@ -1307,6 +1347,9 @@ fn footer(
                 x -= gap;
             }
             let mut x = left;
+            if let Some(named) = &named {
+                x += widgets::paint_pane_pill(ui, x, center, named, &look, &palette) + gap;
+            }
             if let Some(mode) = &mode {
                 let text = Text::one(&look, role, mode, palette.accent);
                 x += widgets::paint_label(ui, x, center, text) + gap;
@@ -1342,10 +1385,14 @@ pub fn vim_mode(
 pub fn status_summary(workspace: &Workspace, locale: Locale) -> Option<String> {
     let sql = workspace.active_sql_tab()?;
     let (line, column) = sql.line_col();
-    let mut parts = vec![format!("{} {line}:{column}", gettext(locale, "ln"))];
+    let mut parts = vec![
+        gettext(locale, "ln {line}:{column}")
+            .replace("{line}", &line.to_string())
+            .replace("{column}", &column.to_string()),
+    ];
     parts.extend(run_summary(sql, locale));
     if let Some(run) = sql.last_run().filter(|_| ran(sql)) {
-        parts.push(gettext(locale, end_words(run)).into_owned());
+        parts.push(end_words(run).say(locale).into_owned());
     }
     Some(parts.join(" · "))
 }
@@ -1431,7 +1478,7 @@ mod tests {
 
     /// The colour a segment's words are painted in, as `look` writes them.
     fn segment_color(harness: &Harness, look: &Look, mode: RunMode) -> Option<egui::Color32> {
-        harness.painted_color(&look.label(mode_name(mode)))
+        harness.painted_color(&look.label(mode_name(mode).english()))
     }
 
     #[test]
@@ -1680,7 +1727,7 @@ mod tests {
             set_mode(&mut harness, tab, id, RunMode::ReadOnly);
             harness.app.workspace_mut(tab).unwrap().environment =
                 crate::env::Environment::Production;
-            read_write_is_off(&mut harness, UNCONFIRMED, &look);
+            read_write_is_off(&mut harness, UNCONFIRMED.english(), &look);
             harness.click("Read-write");
             assert_eq!(
                 own_mode(&harness, tab, id),
@@ -1697,7 +1744,10 @@ mod tests {
             );
             // The segment in use says why on hover.
             let shown = hovered(&mut harness, "Read-only");
-            let tip = format!("Runs are rolled back. Nothing is changed. {UNCONFIRMED}");
+            let tip = format!(
+                "Runs are rolled back. Nothing is changed. {}",
+                UNCONFIRMED.english()
+            );
             assert!(shown.contains(&tip), "{}", look.name);
         }
     }
@@ -1715,7 +1765,7 @@ mod tests {
             for name in ["Run", "Run all"] {
                 assert_eq!(
                     button(&mut harness, name),
-                    (true, Some(WRITING.to_owned())),
+                    (true, Some(WRITING.english().to_owned())),
                     "{name} in {}",
                     look.name
                 );
@@ -1767,7 +1817,7 @@ mod tests {
                 set_mode(&mut harness, tab, id, RunMode::ReadWrite);
                 harness.press(Key::Enter, Modifiers::COMMAND | Modifiers::SHIFT);
                 // Nothing is said of a run that is still going.
-                assert!(!harness.has("Read-write transaction · committed"));
+                assert!(!harness.has("Read-write · committed"));
                 let mut outcome = write_outcome(
                     vec![done_outcome(None), done_outcome(Some(12))],
                     end.clone(),
@@ -1788,23 +1838,52 @@ mod tests {
                     );
                 } else {
                     assert!(harness.has("12 rows affected · 14 ms"), "{context}");
-                    let note = format!("Read-write transaction · {words}");
+                    let note = format!("Read-write · {words}");
                     assert!(harness.has(&note), "{note} in {}", look.name);
-                    assert!(!harness.has("Read-only transaction · rolled back"));
+                    assert!(!harness.has("Read-only · rolled back"));
                 }
             }
         }
     }
 
     #[test]
-    fn a_run_of_reads_in_a_read_write_tab_is_said_to_be_read_only() {
+    fn a_run_of_reads_in_a_read_write_tab_has_nothing_to_commit() {
+        for look in Look::ALL {
+            let (mut harness, tab, id) = editor(look, "SELECT 1");
+            set_mode(&mut harness, tab, id, RunMode::ReadWrite);
+            harness.press(Key::Enter, Modifiers::COMMAND);
+            // Sent read-only all the same.
+            let sql = harness.app.workspace(tab).unwrap().sql_tab(id).unwrap();
+            assert!(!sql.is_writing(), "{}", look.name);
+            let rows = crate::testing::script_outcome(vec![crate::testing::rows_outcome(3)]);
+            harness.answer_sql(Ok(rows), None);
+            let said = |harness: &mut Harness| {
+                if look.terminal {
+                    let workspace = harness.app.workspace(tab).unwrap();
+                    let status = status_summary(workspace, harness.app.locale);
+                    status
+                        .expect("an editor shows")
+                        .ends_with("3 rows · 14 ms · nothing to commit")
+                } else {
+                    harness.has("3 rows · 14 ms") && harness.has("Read-write · nothing to commit")
+                }
+            };
+            assert!(said(&mut harness), "{}", look.name);
+            assert!(!harness.has("Read-only · rolled back"), "{}", look.name);
+            // The note is the run's: switching the mode afterwards does
+            // not rewrite it.
+            set_mode(&mut harness, tab, id, RunMode::ReadOnly);
+            harness.settle();
+            assert!(said(&mut harness), "{}", look.name);
+        }
+        // In a Read-only tab the same run is rolled back.
         let (mut harness, tab, id) = editor(Look::standard(), "SELECT 1");
-        set_mode(&mut harness, tab, id, RunMode::ReadWrite);
+        set_mode(&mut harness, tab, id, RunMode::ReadOnly);
         harness.press(Key::Enter, Modifiers::COMMAND);
         let rows = crate::testing::script_outcome(vec![crate::testing::rows_outcome(3)]);
         harness.answer_sql(Ok(rows), None);
-        assert!(harness.has("3 rows · 14 ms"));
-        assert!(harness.has("Read-only transaction · rolled back"));
+        assert!(harness.has("Read-only · rolled back"));
+        assert!(!harness.has("Read-write · nothing to commit"));
         // A statement that counted rows in a read-only run is no change
         // that stayed: the footer does not count it.
         let (mut harness, tab, id) = editor(Look::standard(), "UPDATE notes SET n = 1");
@@ -1813,7 +1892,7 @@ mod tests {
         let counted = crate::testing::script_outcome(vec![done_outcome(Some(12))]);
         harness.answer_sql(Ok(counted), None);
         assert!(!harness.has("12 rows affected · 14 ms"));
-        assert!(harness.has("Read-only transaction · rolled back"));
+        assert!(harness.has("Read-only · rolled back"));
     }
 
     #[test]

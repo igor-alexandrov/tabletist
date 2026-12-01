@@ -89,6 +89,17 @@ pub(crate) fn map_error(error: rusqlite::Error) -> Error {
             let message = message.clone().unwrap_or_else(|| error.to_string());
             match failure.code {
                 ErrorCode::OperationInterrupted => Error::Cancelled,
+                // An interrupt that lands while SQLite declares a pragma's
+                // table (the first `pragma_table_xinfo` and the like a
+                // connection reads, as a structure does) fails that
+                // declaration with SQLITE_ERROR, and keeps the interrupt's
+                // own message.
+                ErrorCode::Unknown
+                    if failure.extended_code == rusqlite::ffi::SQLITE_ERROR
+                        && message == "interrupted" =>
+                {
+                    Error::Cancelled
+                }
                 ErrorCode::CannotOpen | ErrorCode::NotADatabase => Error::Connect(message),
                 _ => Error::Query {
                     code: Some(failure.extended_code.to_string()),
@@ -163,7 +174,7 @@ fn begin(connection: &rusqlite::Connection, mode: ScriptMode) -> Result<()> {
 /// for another connection's lock does not run, and is not interrupted: so
 /// that wait is held to the run's time as well, for the run's length.
 fn script(
-    connection: &rusqlite::Connection,
+    connection: &mut rusqlite::Connection,
     fences: &Fences,
     texts: &[String],
     limit: usize,
@@ -199,21 +210,25 @@ fn script(
     }
     // SQLite calls this every 1000 virtual machine steps; `true` interrupts
     // the running statement, which fails with SQLITE_INTERRUPT (Cancelled).
-    // The deadline is SQLite's statement timeout: it has no other.
+    // The deadline is SQLite's statement timeout: it has no other. A run
+    // that cannot be stopped does not start: SQLite failing to take the
+    // handler (out of memory) ends it as an error, through the cleanup.
     let watching = stop.clone();
     let deadline = sent.and_then(|sent| deadline(Instant::now(), sent.timeout));
-    connection.progress_handler(
-        1_000,
-        Some(move || watching.is_stopped() || deadline.is_some_and(|at| Instant::now() >= at)),
-    );
+    let watched = connection
+        .progress_handler(
+            1_000,
+            Some(move || watching.is_stopped() || deadline.is_some_and(|at| Instant::now() >= at)),
+        )
+        .map_err(map_error);
     let params = sent.map(|sent| sent.params);
     // The cleanup's `set_session_pragmas` puts the session's own wait back.
-    let held = match sent {
+    let held = watched.and_then(|()| match sent {
         Some(sent) => connection
             .busy_timeout(Duration::from_millis(u64::from(sent.timeout_ms())))
             .map_err(map_error),
         None => Ok(()),
-    };
+    });
     let ran = held.and_then(|()| {
         statements(
             connection,
@@ -226,8 +241,19 @@ fn script(
             &mut outcome,
         )
     });
-    // Removed before the cleanup, so a stop cannot interrupt it.
-    connection.progress_handler(0, None::<fn() -> bool>);
+    // Removed before the cleanup, so a stop cannot interrupt it. One that
+    // stays would interrupt what the session runs next once the stop is
+    // set, so a session that cannot remove it is lost; its transaction is
+    // still rolled back, as far as the handler lets that happen.
+    if let Err(error) = connection.progress_handler(0, None::<fn() -> bool>) {
+        stop.finish();
+        // The session is reconnected, so what the cleanup found is moot.
+        let _ended = end_transaction(connection);
+        return Err(Error::ConnectionLost(format!(
+            "could not remove SQLite's progress handler: {}",
+            map_error(error)
+        )));
+    }
     if sent.is_some()
         && let Some(result) = outcome.results.last_mut()
         && let StatementOutcome::Error { error, .. } = &result.outcome
@@ -885,17 +911,17 @@ impl Conn {
     /// Runs `work` on the blocking pool with the connection.
     pub(crate) async fn run<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&rusqlite::Connection) -> Result<T> + Send + 'static,
+        work: impl FnOnce(&mut rusqlite::Connection) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let inner = Arc::clone(&self.inner);
         // If the caller drops this future (a closed tab, a replaced query),
         // stop the statement instead of letting it hold the connection.
         let guard = InterruptOnDrop(Some(Arc::clone(&self.interrupt)));
         let result = tokio::task::spawn_blocking(move || {
-            let connection = inner
+            let mut connection = inner
                 .lock()
                 .map_err(|_| Error::ConnectionLost("the SQLite connection was poisoned".into()))?;
-            work(&connection)
+            work(&mut connection)
         })
         .await;
         guard.disarm();
@@ -1066,12 +1092,14 @@ impl Adapter for Conn {
                 )));
             }
             Ok(Structure {
+                unedited: None,
                 columns,
                 primary_key: primary_key(connection, &object)?,
                 indexes: indexes(connection, &object)?,
                 foreign_keys: foreign_keys(connection, &object)?,
                 referenced_by: referencing_keys(connection, &object)?,
                 comment: None,
+                file: None,
             })
         })
         .await
@@ -1185,6 +1213,7 @@ impl Adapter for Conn {
             values.truncate(limit);
             let columns = column_metas(declared, &values);
             Ok(RowPage {
+                positions: None,
                 columns,
                 rows: values,
                 has_more,
@@ -1613,8 +1642,10 @@ fn agents_catalog(
     }
     // The table functions, SQLite's own modules read without a table
     // made of them: the pragmas are refused before this, and `dbstat` and
-    // the `sqlite_` ones are system catalogs.
-    let table_functions = connection
+    // the `sqlite_` ones are system catalogs. The JSON ones SQLite makes
+    // only when a statement first names one, so the list holds them
+    // whether or not one was named yet.
+    let mut table_functions = connection
         .prepare("SELECT name FROM pragma_module_list")
         .and_then(|mut statement| {
             statement
@@ -1622,6 +1653,11 @@ fn agents_catalog(
                 .collect::<rusqlite::Result<Vec<_>>>()
         })
         .map_err(map_error)?;
+    for name in JSON_TABLE_FUNCTIONS {
+        if !table_functions.iter().any(|listed| listed == name) {
+            table_functions.push(name.to_owned());
+        }
+    }
     Ok(Catalog {
         relations,
         table_functions,
@@ -1631,6 +1667,11 @@ fn agents_catalog(
         ..Catalog::default()
     })
 }
+
+/// SQLite's JSON table functions. From 3.54 on it makes their module when a
+/// statement first names one, as it does a pragma's, and
+/// `pragma_module_list` lists only the ones made so far.
+const JSON_TABLE_FUNCTIONS: [&str; 4] = ["json_each", "json_tree", "jsonb_each", "jsonb_tree"];
 
 fn columns(connection: &rusqlite::Connection, object: &ObjectRef) -> Result<Vec<ColumnInfo>> {
     // A table WITHOUT ROWID has no rowid for a column to be the alias of.
@@ -1968,6 +2009,8 @@ fn foreign_keys(
 #[cfg(test)]
 mod tests {
     use super::{code_only, counts_changes, named};
+    use crate::Error;
+    use rusqlite::ErrorCode;
 
     #[test]
     fn a_failure_is_named_from_its_code_and_its_message() {
@@ -2010,6 +2053,35 @@ mod tests {
             named(2067, "UNIQUE constraint failed: books.isbn").number,
             None
         );
+    }
+
+    /// An interrupt that lands while SQLite declares a pragma's table (the
+    /// first `pragma_table_xinfo` and the like a connection reads) comes
+    /// back as SQLITE_ERROR "interrupted", not SQLITE_INTERRUPT: still a
+    /// cancel. A statement left running keeps the interrupt pending, and
+    /// the parser looks for one only at a blank and where the text ends:
+    /// SQL with no blank, its `;` written out, gets as far as the pragma's
+    /// table, whose declaration has blanks.
+    #[test]
+    fn an_interrupt_while_a_pragmas_table_is_declared_is_a_cancel() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        let mut running = connection.prepare("SELECT 1 UNION ALL SELECT 2").unwrap();
+        let mut rows = running.query([]).unwrap();
+        rows.next().unwrap();
+        connection.get_interrupt_handle().interrupt();
+        let error = connection
+            .prepare("SELECT*FROM\"pragma_table_list\";")
+            .map(|_| ())
+            .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                rusqlite::Error::SqliteFailure(failure, Some(message))
+                    if failure.code == ErrorCode::Unknown && message == "interrupted"
+            ),
+            "{error:?}"
+        );
+        assert!(matches!(super::map_error(error), Error::Cancelled));
     }
 
     #[test]
@@ -2629,6 +2701,8 @@ mod tests {
             ("areas", "SELECT count(*) FROM areas WHERE min_x >= 5"),
             // SQLite's own table functions are no tables to list.
             ("notes", "SELECT count(*) FROM json_each('[1, 2]')"),
+            // One SQLite lists only once a statement has named it.
+            ("notes", "SELECT count(*) FROM jsonb_each('[1, 2]')"),
             (
                 "notes",
                 "SELECT count(*) FROM notes, json_each('[1]') WHERE notes MATCH 'shelf'",
@@ -3024,6 +3098,24 @@ mod tests {
             ]
         );
         assert!(objects.iter().all(|object| object.estimated_rows.is_none()));
+    }
+
+    #[tokio::test]
+    async fn an_open_whose_page_was_cancelled_reads_only_the_structure() {
+        let (conn, _dir) = fixture().await;
+        let object = ObjectRef::new("main", "users");
+        // A page that fails if it is read: one that is not answers as
+        // cancelled.
+        let mut query = RowQuery::new(object.clone(), 10);
+        query.raw_where = Some("no_such_column = 1".into());
+        let page_stop = StopFlag::new();
+        let (structure, page) = Adapter::open(&conn, &object, &query, &page_stop).await;
+        assert!(structure.is_ok());
+        assert!(matches!(page, Err(Error::Query { .. })), "{page:?}");
+        page_stop.stop();
+        let (structure, page) = Adapter::open(&conn, &object, &query, &page_stop).await;
+        assert!(!structure.unwrap().columns.is_empty());
+        assert_eq!(page.unwrap_err(), Error::Cancelled);
     }
 
     #[tokio::test]

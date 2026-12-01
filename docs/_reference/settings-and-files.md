@@ -12,8 +12,9 @@ Cmd/Ctrl+, opens Settings. Changes apply right away.
 
 | Option | Choices | Default |
 | --- | --- | --- |
-| **On launch** | Restore last session, Show Connections, or a saved connection, each listed with its server and database. Restore opens again the connection windows open when Tabletist last quit, in their order, each connecting and asking for what it needs; with nothing kept, it shows Connections. If the chosen connection was deleted outside Tabletist, Tabletist shows Connections, says so once, and sets this back to Show Connections; deleting it in Tabletist sets it back at once. `--demo` starts as it always does | Restore last session |
-| **Restore tabs and filters** | On or off. On, a connection that opens, at launch or from Connections, opens again the table and view tabs its window had when it last closed on that database (or SQLite file), each with its sort and filters; the one in front loads, and each other when you first show it. SQL editors are not opened again. Off, a connection opens with its tables in the sidebar and no tab | On |
+| **Language** | System, English, Português (Brasil) or Русский. Menus, labels and messages change at once; data, SQL, keys and `:` commands stay as they are. System follows the first language of your system (macOS's Language & Region, `$LANG` and its kin on Linux, Windows's display language), where Tabletist has a translation of it; for any other language Tabletist is in English, the menu shows English, and the line under the label says the language is not translated yet. **Help translate** opens [Translating]({% link _reference/translating.md %}); on Omarchy the row's hint names the catalogs' folder, `assets/i18n`, instead. **Reset to defaults** leaves the language as it is | System |
+| **On launch** | Restore last session, Show Connections, or a saved connection, each listed with its server and database. Restore opens again the connection windows open when Tabletist last quit, in their order, each on the database it was on, connecting and asking for what it needs; with nothing kept, it shows Connections. If the chosen connection was deleted outside Tabletist, Tabletist shows Connections, says so once, and sets this back to Show Connections; deleting it in Tabletist sets it back at once. `--demo` starts as it always does | Restore last session |
+| **Restore tabs and filters** | On or off. On, a connection that opens, at launch or from Connections, opens again the table and view tabs its window had when it last closed on that database (or SQLite file), each with its sort and filters; at launch each window has its own back, on the database it was on, two windows of one connection too. The one in front loads, and each other when you first show it. SQL editors are not opened again. Off, a connection opens with its tables in the sidebar and no tab | On |
 | **Rows per page** | 100, 500, 1,000, 5,000 or 10,000. A table takes a new size when it next loads, not while you page through it | 1,000 |
 | **Timestamps** | To the second, or full precision | To the second |
 | **Time zone for timestamptz** | System, UTC or any zone. A PostgreSQL `timestamptz` is shown in this zone, a copy gives the value as the server sent it, and a value you type without an offset is sent with this zone's. In the Omarchy look `h`/`l` choose System, UTC or the last zone the file named; any other zone is set in the file | System |
@@ -24,20 +25,25 @@ Cmd/Ctrl+, opens Settings. Changes apply right away.
 | **Ask before closing with unsaved edits** | On or off. Off, closing a table, its connection or the window, or loading another page of it, discards its pending changes without asking | On |
 | **Disconnect when idle** | Never, or after 5, 15 or 30 minutes, 1 hour or 4 hours unused. The server session is closed; the tabs stay, and the connection connects again when something next needs it: a refresh, a page, a table opened, a run or a save | After 30 min |
 
-A second pane, **Appearance**, sets the theme, the text, and how the grids
-and the connection bar are drawn. Each change shows in every open window
+A second pane, **Appearance**, sets the look, the theme, the text, and how
+the grids and the connection bar are drawn. Each change shows in every open window
 at once, and in the preview under the options: two rows of a table under
 the bar of a dev connection, drawn as the grid and the bar are. Its rows
 are made in the app, so it needs no connection and reads no database.
 
+Where the pane says macOS and Windows, it means their look, which Linux has
+too when **Interface** is Classic; Omarchy means the Omarchy look on any
+system.
+
 | Option | Choices | Default |
 | --- | --- | --- |
+| **Interface** | Classic or Omarchy. Classic is the system's own look: macOS's on a Mac, Windows' on Windows, and on Linux macOS's with its keys written with Ctrl. The window changes at once, and Settings stays open on Appearance. In the classic look the control is beside the theme's tiles; in the Omarchy look it is the first row. Reset to defaults leaves it as it is | Omarchy on Linux, Classic on macOS and Windows |
 | **Theme** (macOS and Windows) | System, Light or Dark. System follows the system's light or dark as it changes, Auto on macOS too | System |
 | **Theme** (Omarchy) | Follow Omarchy, or pin the theme it shows now, which then stays when Omarchy switches. The row says the theme drawn, and under it the palette it gave | Follow Omarchy |
-| **Interface size** (macOS and Windows) | Small, Default or Large: the sidebar, tabs, buttons and the inspector's labels, from a body text of 12, 13 or 14 points | Default |
-| **Data font** (macOS and Windows) | The face of grid cells, the SQL editor and JSON on macOS, IBM Plex Mono or JetBrains Mono, or an installed monospace font, listed after them (Windows draws its data in Inter, and offers none), and its size, 11 to 16 points by halves | IBM Plex Mono, 12.5 pt |
+| **Interface scale** (macOS and Windows) | 90%, 100%, 110%, 125%, 150%, 175%, 200% or 250%: everything in the window, its text, controls, rows and spacing, on top of the display's own scale. The menu gives the body text each comes to, 12 to 33 px. Cmd+= and Cmd+- (Ctrl on Windows) step through them anywhere in the window, and Cmd+0 puts back 100% | 100% |
+| **Data font** (macOS and Windows) | The face of grid cells, the SQL editor and JSON on macOS, IBM Plex Mono or JetBrains Mono, or an installed monospace font, listed after them (Windows draws its data in Inter, and offers none), and its size, 11 to 16 points by halves. The interface scale applies on top: 12.5 points at 150% is drawn at 18.75 px | IBM Plex Mono, 12.5 pt |
 | **Font** (Omarchy) | The system's monospace, as fontconfig resolves it, or a font you name in the file by its fontconfig name. The row says the font drawn; one fontconfig does not have is drawn as the system's monospace, and the row says so | System monospace |
-| **Size** (Omarchy) | 9 to 24 points: everything in the window, which is drawn larger or smaller as a terminal's text is | 13 |
+| **Size** (Omarchy) | 9 to 32 points: everything in the window, which is drawn larger or smaller as a terminal's text is. Ctrl+= and Ctrl+- step it anywhere in the window, and Ctrl+0 puts back 13 | 13 |
 | **Row density** (Omarchy: row height) | Compact, Regular or Roomy. On macOS and Windows a step of 8 points either side of Regular, and taller where a large data size needs it; in the Omarchy look one, one and a half or two lines. The grid keeps the row at its top | Regular |
 | **Alternate row shading** (Omarchy: alternate rows) | On or off, in the table grid and the SQL editor's results | Off on macOS and Windows, on in the Omarchy look |
 | **Show column types** (Omarchy: column types) | On or off: the second line of the grid's header | On |
@@ -137,10 +143,12 @@ Restart`. It installs only when you choose Restart now: a quit does not
 install it, and the next launch offers it again. Restart now first looks
 at every window, and the restart waits for what it would interrupt:
 unsaved edits in a table, a save running, a table's page, count or
-structure being read, a write running in a SQL editor, and any other
-query an editor runs. With any of them, the card says **Finish your
+structure being read, a write running in a SQL editor, any other
+query an editor runs, and an export or Copy as running, or waiting for
+its save dialog. With any of them, the card says **Finish your
 work first** and lists them (`Bookshop · dev: 3 unsaved edits in
-book_covers`, `Bookshop · dev: query running for 1 min 12 s`), with
+book_covers`, `Bookshop · dev: query running for 1 min 12 s`,
+`Bookshop · dev: exporting reviews.csv`), with
 **Restart when done** (Omarchy: `U`), which restarts as soon as the list
 is empty and no other dialog is open, and **Show them**, which closes Settings and
 brings the first window with work forward, on its tab. Nothing is
@@ -203,6 +211,9 @@ is every key at its default (`group_digits`, `theme`, `font`, `font_size`,
 they follow the look):
 
 ```toml
+[interface]
+language = "system"
+
 [startup]
 on_launch = "restore"
 restore_tabs = true
@@ -248,7 +259,7 @@ log_days = 30
 notify = true
 
 [appearance]
-interface_size = "default"
+ui_scale = 1.0
 
 [appearance.grid]
 row_height = "regular"
@@ -264,8 +275,9 @@ check = "daily"
 
 | Key | Values | Default |
 | --- | --- | --- |
+| `interface.language` | `"system"`, `"en"`, `"pt-BR"` or `"ru"`, in any case; a regional tag of one of them, such as `"ru-RU"`, reads as that language, and any Portuguese tag (`"pt"`, `"pt-PT"`) reads as Brazilian Portuguese. `"system"` follows the system's first language where Tabletist has a translation of it, and is English otherwise; a later language in the system's list is never used in its place. A language Tabletist has no translation of is a line that cannot be read | `"system"` |
 | `startup.on_launch` | `"restore"`, `"connections"` or `"conn:<id>"`, a saved connection's `id` from `connections.toml`. Tabletist writes the connection's name in a comment beside it, `on_launch = "conn:6a0c…"  # Bookshop`, and replaces whatever comment is beside it each time it sets the key, and again when that connection is renamed | `"restore"` |
-| `startup.restore_tabs` | `true` or `false`. Whether a connection opens again the table tabs, sorts and filters its window last had, kept in `session.json`. The row panel comes back as the window last left it either way | `true` |
+| `startup.restore_tabs` | `true` or `false`. Whether a connection opens again the table tabs, sorts and filters its window last had, kept in `session.json`; at launch each window has its own back, two windows of one connection too. The row panel, and at launch the database each window was on, come back either way | `true` |
 | `data.page_size` | 10 to 10000. A table takes a new size when it next loads (opened, refreshed, sorted, filtered or reconnected), not while you page through it | `1000` |
 | `data.timestamps` | `"second"` or `"full"` | `"second"` |
 | `data.tz` | `"system"`, `"utc"` or a zone such as `"America/New_York"`. A name the zone database does not know is a line that cannot be read. A PostgreSQL `timestamptz` value is shown and edited in this zone, a copy gives it as the server sent it, and one you type without an offset is sent with this zone's | `"system"` |
@@ -291,9 +303,10 @@ check = "daily"
 | `editor.format.keywords` | `"upper"`, `"lower"` or `"keep"` | Not set: upper on macOS and Windows, lower in the Omarchy look |
 | `editor.format.commas` | `"trailing"` or `"leading"` | `"trailing"` |
 | `editor.history.keep` | 0 to 100000 statements kept for each connection, from every source; `0` keeps none. A smaller number deletes the oldest past it | `1000` |
-| `appearance.interface_size` | `"small"`, `"default"` or `"large"`, on macOS and Windows | `"default"` |
-| `appearance.font` | On macOS the data's face, `"IBM Plex Mono"`, `"JetBrains Mono"` or the family name of an installed font (`"Menlo"`); `"monospace"` is IBM Plex Mono too, and a name no installed font has is drawn as IBM Plex Mono, which the window says. Windows draws its data in Inter, whatever it says. In the Omarchy look a fontconfig name (`"Fira Code"`); `"monospace"` is the system's. Written once you set it | Not set: IBM Plex Mono, or the system's monospace |
-| `appearance.font_size` | Points, whole or by halves (`13`, `12.5`). On macOS and Windows the data's, 11 to 16; in the Omarchy look all of it, 9 to 24. A size past a look's range is drawn at its nearest end. Written once you set it | Not set: 12.5 on macOS and Windows, 13 in the Omarchy look |
+| `appearance.look` | `"classic"` or `"omarchy"`. Written once you set it; an edit of the file switches the window at once | Not set: the system's own look, the Omarchy look on Linux |
+| `appearance.ui_scale` | `0.9`, `1.0`, `1.1`, `1.25`, `1.5`, `1.75`, `2.0` or `2.5`, where **Interface** is Classic, on every system. The `interface_size` of older versions (`"small"`, `"default"`, `"large"`) is read as `0.9`, `1.0` and `1.1`, and the first start writes it as `ui_scale` in its place; `"default"` leaves no line at all, since `1.0` is not written. Where the file has both, `ui_scale` is read and `interface_size` stays until the scale is next changed. Any other value is reported and read as if the line were not there: an `interface_size` beside it stands for it, and neither line moves until the scale is changed; with none, a start draws 100% and a live edit keeps the last good scale | `1.0` |
+| `appearance.font` | On macOS the data's face, `"IBM Plex Mono"`, `"JetBrains Mono"` or the family name of an installed font (`"Menlo"`); `"monospace"` is IBM Plex Mono too, and a name no installed font has is drawn as IBM Plex Mono, which the window says. Linux's classic look offers `"IBM Plex Mono"` and `"JetBrains Mono"`, and draws another name the file gives as fontconfig finds it. Windows draws its data in Inter, whatever it says. In the Omarchy look a fontconfig name (`"Fira Code"`); `"monospace"` is the system's. Written once you set it | Not set: IBM Plex Mono, or the system's monospace |
+| `appearance.font_size` | Points, whole or by halves (`13`, `12.5`). On macOS and Windows the data's, 11 to 16; in the Omarchy look all of it, 9 to 32. A size past a look's range is drawn at its nearest end. Written once you set it | Not set: 12.5 on macOS and Windows, 13 in the Omarchy look |
 | `appearance.theme` | On macOS and Windows `"system"`, `"light"` or `"dark"`. In the Omarchy look `"omarchy"`, or a theme to pin: an Omarchy theme's name (`"Tokyo Night"`), a palette file in the `themes` folder (`"Nord.json"`; its name alone where no Omarchy theme has it), or a path that starts with `/` or `~/` to a palette file or an Omarchy theme's folder. A value meant for the other looks is drawn as not set and stays in the file | Not set: the system's light or dark, or the Omarchy theme |
 | `appearance.grid.row_height` | `"compact"`, `"regular"` or `"roomy"` | `"regular"` |
 | `appearance.grid.zebra` | `true` or `false`. Written once you set it; without it, the look's default | Not set: off on macOS and Windows, on in the Omarchy look |
@@ -305,14 +318,15 @@ check = "daily"
 | `mcp.notify` | `true` tells you when an agent connects: a notification on Linux, the Dock icon bouncing on macOS, the taskbar button flashing on Windows | `true` |
 | `updates.check` | `"daily"`, `"weekly"` or `"never"`. `"never"` checks only when you ask | `"daily"` |
 | `updates.skip` | A version, `"0.4.0"` (a `v` before it is read too): the one **Skip this version** stops offering. An empty string skips none | Not set |
+| `connections.group_by` | `"groups"` or `"environment"`: how the connection picker heads its connections. Tabletist sets it when you switch the picker between **Groups** and **Environment** (`g` in the Omarchy look) | `"groups"` |
 
 `show_system_schemas` is set only in the file, and so is a pin by a
 name or a path other than the Omarchy theme of the moment, and a font by
 its fontconfig name. The SQL editor's **Limit** and **Timeout** menus set
 `editor.run.limit` and `editor.run.timeout`, which every open SQL editor
-follows, and the text size keys (Cmd+= Cmd+- Cmd+0 on macOS, Ctrl+=
-Ctrl+- Ctrl+0 on Windows, `ctrl+=` `ctrl+-` in the Omarchy look) set
-`font_size`, wherever the keyboard is.
+follows. The size keys, wherever the keyboard is, set `ui_scale` on
+macOS (Cmd+= Cmd+- Cmd+0) and Windows (Ctrl+= Ctrl+- Ctrl+0), and
+`font_size` in the Omarchy look (`ctrl+=` `ctrl+-` `ctrl+0`).
 
 A line that cannot be read is ignored and reported in the Settings window,
 and its key keeps its last good value: the one it had before the edit, or
@@ -437,12 +451,13 @@ An administrator's policy, `managed.toml`, is in a third place of its own:
 | `last_used.json` | State | When each saved connection last connected |
 | `table_lists.json` | State | How each saved connection lists its tables, where you switched it in the sidebar |
 | `connections.moved` | State | A note that your connections are kept in `connections.toml` |
-| `session.json` | State | The connection windows open when Tabletist last quit, and each saved connection's window as it last had it: its table tabs, with their sort and filters, and whether the row panel was shown. Written at quit, when a connection's window closes or gets another connection, when a database switch drops its tables, and when a connection is deleted. Not written while `connections.toml` cannot be read. A connection deleted from `connections.toml` by hand is taken out of it at the next write |
+| `session.json` | State | The connection windows open when Tabletist last quit, each with the database it was on, its table tabs and its row panel, and each saved connection's window as it last had it: its table tabs, with their sort and filters, and whether the row panel was shown. Written at quit, when a connection's window closes or gets another connection, when a database switch drops its tables, and when a connection is deleted. Not written while `connections.toml` cannot be read. A connection deleted from `connections.toml` by hand is taken out of it at the next write |
 | `recents.json` | State | What you opened last on each saved connection, by its id: up to eight tables and views, with the database each is in and when it was opened, for the start screen. Written when something opens, when Clear is pressed, when an object the database no longer lists is dropped, and when a connection is deleted |
 | `labels.json` | State | The column you chose to label each table's rows in a foreign key's list, by saved connection and, on PostgreSQL, by database |
 | `export_options.json` | State | The options last chosen for each format of an export and of Copy as, by format, written when an export starts: CSV, TSV, JSON, JSON Lines, SQL INSERT and Markdown. An option this version does not know is kept and written back |
 | `keys.default.toml` | State | Every key in force, commented, as `:keys default` writes it for you to copy lines from. Written again each time, and never read |
-| `tabletist.log`, `panic.log` | State | Logs |
+| `tabletist.log`, `tabletist.previous.log`, `panic.log` | State | Logs. `tabletist.log` is the latest start's, and `tabletist.previous.log` the start's before it, which goes on writing there while that copy is still open. `panic.log` has one line for each crash |
+| `duckdb-extensions/` | State | The readers DuckDB installs for Files connections the first time one needs them: Excel's |
 | `agents.sqlite3` | State | Every call agents made: the tool, the statement and its values, and how it ended. Never a row |
 | `history.sqlite3` | State | The query history, by saved connection: each statement run from the SQL editor, a grid's save (its whole transaction, with the values you typed written in), a filter or sort you set, and the `SELECT` an export ran, with when, how long, its rows and how it ended, and a filter's table, filter and sort. An agent's run is kept as its call's place in `agents.sqlite3`, its tool, rows, time and result, never what it sent, its name included: the History tab reads that from `agents.sqlite3`. Never a result's rows. Kept to `editor.history.keep` per connection, and written on its own: a statement never waits for it |
 | `agents_shown.json` | State | What agents may do as Tabletist last showed it: whether the server is on, and each connection's access, hidden tables and masked columns |
@@ -501,20 +516,94 @@ driver      = "sqlite"
 sqlite_path = "/home/ada/bookshop.db"
 ```
 
+A Files connection names its folder, or its files, in a
+`[connections.source]` table of its own, a path under your home folder
+written with `~`:
+
+```toml
+[[connections]]
+id          = "c2f1a9d4-1b7e-4f31-8e0a-5d4e2b9c7a10"
+name        = "Bookshop exports"
+environment = "local"
+read_only   = true
+driver      = "files"
+
+[connections.source]
+folder = "~/Data/bookshop-exports"
+```
+
+`files = ["~/Data/bookshop-exports/orders.csv", "…"]` takes the place of
+`folder` for a list of files. A source has one of the two, and only a
+Files connection has one. A file that holds a Files connection says
+`version = 7`.
+
 | Key | Values | Without it |
 | --- | --- | --- |
 | `id` | Any text that no other connection has | Tabletist gives the connection one at the next start |
 | `name` | Text | Required |
+| `group` | Text: the group the picker lists the connection under. A file that holds one says `version = 9` | The picker's own: a name the connection shares with another that has no group (or that name as its group), else Local or Remote |
 | `environment` | `local`, `dev`, `staging`, `production`, `none` | `none` |
-| `read_only` | `true`, `false` | As the environment has it: read-only on production |
+| `read_only` | `true`, `false` | As the environment has it: read-only on production. A Files connection: read-only |
 | `password` | `none`, `keyring`, `ask` | `none` |
 | `ssh_secret` | `none`, `keyring`, `ask` | `none` |
-| `driver` | `postgres`, `mysql`, `sqlite` | Required |
+| `driver` | `postgres`, `mysql`, `sqlite`, `files` | Required |
 | `host`, `user`, `database` | Text | Empty |
 | `port` | A number up to 65535 | 5432 for PostgreSQL, 3306 for MySQL |
 | `tls` | `disable`, `prefer`, `require`, `verify-ca`, `verify-full` | `prefer` |
-| `ca_file` | The path of a certificate file | None |
+| `ca_file` | The path of a certificate file, PEM or DER | None |
 | `sqlite_path` | The path of a SQLite file | None |
+
+How a Files connection reads its CSV files is its `[connections.csv]`
+table, written only when it is not the defaults, and a change for one
+file is an `[[connections.override]]` table each:
+
+```toml
+[connections.csv]
+header    = "detect"
+delimiter = ";"
+types     = "sample"
+
+[[connections.override]]
+file    = "returns.csv"
+column  = "returned_at"
+read_as = "text"
+```
+
+| Key | Values | Without it |
+| --- | --- | --- |
+| `header` | `detect`, `yes`, `no` | `detect` |
+| `delimiter` | `detect`, `","`, `";"`, `"\t"`, `"\|"`: for `.csv` files, a `.tsv` is always read with a tab | `detect` |
+| `types` | `sample` (from the first 20,000 rows), `all` (from every row), `text` (every column as text) | `sample` |
+
+An override names its `file`, by its name with the extension, as the
+folder has it, which is every file of that name, or by its path
+(`~/Data/archive/orders.csv`), which is that file alone: in a list of
+files from two folders, two files can share a name. It has one of `read_as = "text"` with the `column` it
+reads as text, `null_values = ["N/A"]` (one value or more) with the
+`column` whose values these are read as empty, or `skip = true`, which
+leaves the file out. A column matches the file's in any case. An
+override of a column the file does not have, or of a file the
+connection does not open, does nothing. A file that holds either table
+says `version = 8`.
+
+The saved connections a Files connection attaches are an
+`[[connections.attach]]` table each, in the order they were ticked:
+
+```toml
+[[connections.attach]]
+connection = "6f1c2a9e-…"
+as         = "bookshop_dev"
+```
+
+| Key | Values |
+| --- | --- |
+| `connection` | The `id` of a saved PostgreSQL, MySQL or SQLite connection: renaming it changes nothing here |
+| `as` | The name SQL calls it by: lowercase letters, digits and `_`, once in the connection, and none of DuckDB's own (`main`, `memory`, `system`, `temp`, `information_schema`, `pg_catalog`) |
+
+No password is kept here: each comes from the keyring when the Files
+connection opens. A connection the file attaches that was deleted since
+is said when the Files connection opens, and let go the next time it is
+edited. A file that holds one says `version = 10`.
 
 A tunnel is the connection's `[connections.ssh]` table: `host`, and
 optionally `port` and `user`, `auth` (`password`, `key-file` or `agent`),
@@ -693,9 +782,18 @@ access_max = "off"
 A rule matches a connection by what it reaches. Each key in `match` must
 match, and `*` in it stands for any run of characters. `host` is compared
 without regard to case, and through an SSH tunnel it is the database's
-host. `path` is a SQLite file's, with `~` read as your home folder. A key
+host. `path` is a SQLite file's. On a Files connection it matches any
+path the connection reads: its folder, or a file the pattern names
+directly in it, such as `/srv/exports/*.csv`; for a list of files, any
+one of them, or the folder it is in. In `path`, `~` is your home folder.
+A connection's path is compared after its `.` and `..` are taken out,
+so `/home/ada/../../srv/exports` counts as `/srv/exports`; a link is not
+followed. `driver` is `postgres`, `mysql`, `sqlite` or `files`. A key
 the connection has no use for, such as `path` on PostgreSQL, does not
-match. Every rule that matches a connection applies.
+match. Every rule that
+matches a connection applies. A Files connection can hide no table and
+mask no column: while a rule that matches one has `hidden`,
+`visible_only` or `masked`, agents may not use it at all.
 
 A rule's tables and columns apply beside your own. A table is visible
 to agents only if your Tables setting and every matching rule let it be

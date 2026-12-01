@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::backend::export::{ExportFailure, ExportJob};
 use crate::export::{Format, Options};
-use crate::i18n::{Locale, gettext, ngettext};
+use crate::i18n::{Locale, fill, gettext, ngettext};
 use crate::model::{ConnTabId, TabId};
 
 /// Which rows an export writes.
@@ -133,6 +133,108 @@ pub struct ExportSheet {
     /// Selected rows is the cursor's row alone, whatever range stands: the
     /// row panel's Export row… (spec 4, S8).
     pub row_only: bool,
+    /// The names the terminal look's path line starts, listed under it
+    /// for the line they were asked for (spec 4, S15).
+    pub listed: Option<PathList>,
+    /// `ctrl+o`'s dialog is up (`asking` too): its answer fills the line
+    /// and starts nothing (spec 4, S16).
+    pub picking: bool,
+    /// A listing is on its way: no other is asked until it comes, so one
+    /// slow folder holds one of the backend's threads, not one a key.
+    pub listing: bool,
+    /// The list was put away (Esc, or the keyboard gone from the line):
+    /// none shows again until the line changes, though an answer asked
+    /// before comes.
+    pub list_closed: bool,
+    /// The file `ctrl+o`'s dialog answered, while the line is the one it
+    /// filled: Enter writes there, whatever the line could not say of it
+    /// (a name that is no UTF-8).
+    pub picked: Option<PathBuf>,
+    /// Asks the view, once for each new value, to give the line the
+    /// keyboard with its cursor at the end: after a name is taken from
+    /// the list, or `ctrl+o`'s answer fills it.
+    pub to_line: u64,
+}
+
+/// What the path line lists under it: the names of its folder that its
+/// last part starts, for `line`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathList {
+    pub line: String,
+    pub names: Vec<Listed>,
+    /// The name the keyboard is on.
+    pub lit: usize,
+}
+
+/// A name the path line may take: a folder's (written with its `/`) or a
+/// file's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub name: String,
+    pub folder: bool,
+}
+
+/// How many names the path line lists at most (spec 4, S15).
+pub const LISTED: usize = 8;
+
+/// Of a folder's names (each with whether it is a folder), those the path
+/// line offers for a last part `start`: the names that start with it,
+/// case aside, folders first, then files, each by name; dot files only
+/// once `start` begins with a `.`; at most [`LISTED`] (spec 4, S15).
+pub fn completions(names: impl IntoIterator<Item = (String, bool)>, start: &str) -> Vec<Listed> {
+    let wanted = start.to_lowercase();
+    let dots = start.starts_with('.');
+    let mut kept: Vec<Listed> = names
+        .into_iter()
+        .filter(|(name, _)| dots || !name.starts_with('.'))
+        .filter(|(name, _)| name.to_lowercase().starts_with(&wanted))
+        .map(|(name, folder)| Listed { name, folder })
+        .collect();
+    kept.sort_by(|one, two| {
+        two.folder
+            .cmp(&one.folder)
+            .then_with(|| one.name.to_lowercase().cmp(&two.name.to_lowercase()))
+            .then_with(|| one.name.cmp(&two.name))
+    });
+    kept.truncate(LISTED);
+    kept
+}
+
+/// Where the path line's last part starts: after its last separator.
+fn last_part(typed: &str) -> usize {
+    typed
+        .rfind(['/', std::path::MAIN_SEPARATOR])
+        .map_or(0, |at| at + 1)
+}
+
+/// What the path line `typed` asks to list: the folder its last part is
+/// in, as [`typed_path`] reads it, and that part. `None` for an empty
+/// line. No disk is read.
+pub fn completion_ask(
+    typed: &str,
+    downloads: &Path,
+    home: Option<&Path>,
+) -> Option<(PathBuf, String)> {
+    // As `typed_path` reads it: spaces at either end are no part of it.
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return None;
+    }
+    let at = last_part(typed);
+    let (folder, start) = typed.split_at(at);
+    let folder = match folder {
+        "" => downloads.to_path_buf(),
+        folder => typed_path(folder, downloads, home),
+    };
+    Some((folder, start.to_owned()))
+}
+
+/// The path line `typed` with `listed` in its last part's place: a folder
+/// with its `/`, for its own names next.
+pub fn complete(typed: &str, listed: &Listed) -> String {
+    let at = last_part(typed);
+    let slash = if listed.folder { "/" } else { "" };
+    format!("{}{}{slash}", &typed[..at], listed.name)
 }
 
 /// A change made in the sheet.
@@ -155,6 +257,10 @@ pub enum ExportChange {
     Options(Box<Options>),
     Path(String),
     Review(bool),
+    /// The path line's list: its lit name moved by, round.
+    PathMove(isize),
+    /// The path line's list put away (Esc).
+    ClosePathList,
 }
 
 impl ExportSheet {
@@ -186,11 +292,10 @@ impl ExportSheet {
                     let name = column.name.clone();
                     self.columns.insert(to, column);
                     self.column = to;
-                    return Some(
-                        gettext(locale, "{column} moved to position {n}")
-                            .replace("{column}", &name)
-                            .replace("{n}", &(to + 1).to_string()),
-                    );
+                    return Some(fill(
+                        &gettext(locale, "{column} moved to position {n}"),
+                        &[("{column}", &name), ("{n}", &(to + 1).to_string())],
+                    ));
                 }
             }
             ExportChange::AllColumns => self.columns.iter_mut().for_each(|c| c.included = true),
@@ -200,6 +305,18 @@ impl ExportSheet {
             ExportChange::Options(options) => self.options = *options,
             ExportChange::Path(path) => self.set_path(path),
             ExportChange::Review(review) => self.review = review,
+            ExportChange::PathMove(by) => {
+                if let Some(list) = &mut self.listed
+                    && !list.names.is_empty()
+                {
+                    let lit = list.lit.min(list.names.len() - 1) as isize;
+                    list.lit = (lit + by).rem_euclid(list.names.len() as isize) as usize;
+                }
+            }
+            ExportChange::ClosePathList => {
+                self.listed = None;
+                self.list_closed = true;
+            }
         }
         None
     }
@@ -207,8 +324,13 @@ impl ExportSheet {
     /// The format, and the path line's extension with it.
     fn set_format(&mut self, format: Format) {
         self.format = format;
-        self.path = with_extension(&self.path, format);
-        self.exists = false;
+        let path = with_extension(&self.path, format);
+        // The same line names the same file: a replace asked for stands.
+        if path != self.path {
+            self.picked = None;
+            self.exists = false;
+        }
+        self.path = path;
     }
 
     /// The path line, and the format of a known extension typed in it.
@@ -218,15 +340,40 @@ impl ExportSheet {
         }
         if path != self.path {
             self.exists = false;
+            // Its list was another line's, and so was the dialog's file.
+            self.listed = None;
+            self.list_closed = false;
+            self.picked = None;
         }
         self.path = path;
+    }
+
+    /// The sheet as an export keeps it, to open again: without its list,
+    /// which a sheet opened again asks for anew.
+    pub fn kept(&self) -> ExportSheet {
+        ExportSheet {
+            listed: None,
+            listing: false,
+            list_closed: false,
+            picking: false,
+            ..self.clone()
+        }
+    }
+
+    /// The name the path line's list has lit, if one is listed for the
+    /// line as it is.
+    pub fn lit_name(&self) -> Option<&Listed> {
+        let list = self.listed.as_ref().filter(|list| list.line == self.path)?;
+        list.names
+            .get(list.lit.min(list.names.len().saturating_sub(1)))
     }
 }
 
 /// `path` ending in `format`'s extension: a known one is replaced, any
 /// other kept and the format's added.
 pub fn with_extension(path: &str, format: Format) -> String {
-    if path.is_empty() {
+    // Nor a folder's line, still waiting for its file's name.
+    if path.is_empty() || path.ends_with(['/', std::path::MAIN_SEPARATOR]) {
         return path.to_owned();
     }
     let known = Path::new(path)
@@ -319,7 +466,7 @@ pub fn typed_path(typed: &str, downloads: &Path, home: Option<&Path>) -> PathBuf
     }
 }
 
-/// How the running (or last) export stands, as the app keeps it.
+/// How an export stands, as the app keeps it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExportStatus {
     /// The save panel is up.
@@ -346,8 +493,8 @@ pub enum ExportStatus {
     },
 }
 
-/// The export the app runs (one at a time, spec D5), or the last one,
-/// while its end is still told.
+/// An export the app runs (several at once, spec 4, S12), or one whose
+/// end is still told.
 #[derive(Debug, Clone)]
 pub struct Exporting {
     /// What runs, whole: Try again sends it again.
@@ -387,6 +534,25 @@ pub struct Exporting {
 pub const TOLD_FOR: Duration = Duration::from_secs(4);
 
 impl Exporting {
+    /// Its name as its toast and line say it: the file's ("reviews.csv"),
+    /// or a copy's table.
+    pub fn name(&self) -> &str {
+        match self.file.is_empty() {
+            true => &self.table,
+            false => &self.file,
+        }
+    }
+
+    /// When it ended, done, cancelled or failed.
+    pub fn ended_at(&self) -> Option<Instant> {
+        match self.status {
+            ExportStatus::Done { at, .. }
+            | ExportStatus::Cancelled { at }
+            | ExportStatus::Failed { at, .. } => Some(at),
+            ExportStatus::Asking | ExportStatus::Running { .. } => None,
+        }
+    }
+
     /// Whether it still runs (or waits for the save panel).
     pub fn running(&self) -> bool {
         matches!(
@@ -434,50 +600,34 @@ impl Exporting {
 pub fn left_words(seconds: f64, locale: Locale) -> String {
     if seconds < 60.0 {
         let five = ((seconds / 5.0).round() * 5.0).max(5.0) as u64;
-        gettext(locale, "about {n} s left").replace("{n}", &five.to_string())
+        gettext(locale, "about {n} s left").replace("{n}", &crate::i18n::number(locale, five))
     } else {
         let minutes = (seconds / 60.0).round() as u64;
-        gettext(locale, "about {n} min left").replace("{n}", &minutes.to_string())
+        gettext(locale, "about {n} min left").replace("{n}", &crate::i18n::number(locale, minutes))
     }
 }
 
 /// A size as the toasts say it: "7.8 MB", "312 KB", "640 bytes".
 pub fn size_words(bytes: u64, locale: Locale) -> String {
-    const KB: f64 = 1_000.0;
-    const MB: f64 = 1_000_000.0;
-    const GB: f64 = 1_000_000_000.0;
-    let bytes_f = bytes as f64;
-    if bytes_f >= GB {
-        format!("{:.1} GB", bytes_f / GB)
-    } else if bytes_f >= MB {
-        format!("{:.1} MB", bytes_f / MB)
-    } else if bytes_f >= KB {
-        format!("{:.0} KB", bytes_f / KB)
-    } else {
-        ngettext(
-            locale,
-            "{n} byte",
-            "{n} bytes",
-            u32::try_from(bytes).unwrap_or(u32::MAX),
-        )
-        .replace("{n}", &bytes.to_string())
-    }
+    crate::i18n::numbers::decimal_size(locale, bytes).unwrap_or_else(|| {
+        ngettext(locale, "{n} byte", "{n} bytes", bytes)
+            .replace("{n}", &crate::i18n::number(locale, bytes))
+    })
 }
 
 /// A time as the toasts say it: "18 s", "2 min 5 s".
-pub fn took_words(took: Duration) -> String {
+pub fn took_words(took: Duration, locale: Locale) -> String {
     let seconds = took.as_secs();
     match seconds {
         // "after 60 s", as the boards write a minute.
-        0..120 => format!("{seconds} s"),
-        _ if seconds.is_multiple_of(60) => format!("{} min", seconds / 60),
-        _ => format!("{} min {} s", seconds / 60, seconds % 60),
+        0..120 => crate::i18n::numbers::seconds(locale, seconds as f64, false),
+        _ => crate::i18n::numbers::minutes(locale, seconds),
     }
 }
 
 /// A count as the sheet and the toasts write it: "31,400", "≈ 31,400".
-pub fn count_words(count: Count) -> String {
-    let rows = crate::format::group_digits(count.rows);
+pub fn count_words(count: Count, locale: Locale) -> String {
+    let rows = crate::i18n::number(locale, count.rows);
     match count.exact {
         true => rows,
         false => format!("≈ {rows}"),
@@ -486,18 +636,12 @@ pub fn count_words(count: Count) -> String {
 
 /// The rows, of the total where it is known: "18,200 of ≈ 31,400 rows".
 pub fn of_total(rows: u64, total: Option<Count>, locale: Locale) -> String {
-    let done = crate::format::group_digits(rows);
+    let done = crate::i18n::number(locale, rows);
     match total {
         Some(total) => gettext(locale, "{done} of {total} rows")
             .replace("{done}", &done)
-            .replace("{total}", &count_words(total)),
-        None => ngettext(
-            locale,
-            "{n} row",
-            "{n} rows",
-            u32::try_from(rows).unwrap_or(u32::MAX),
-        )
-        .replace("{n}", &done),
+            .replace("{total}", &count_words(total, locale)),
+        None => ngettext(locale, "{n} row", "{n} rows", rows).replace("{n}", &done),
     }
 }
 
@@ -530,12 +674,16 @@ pub fn failure_words(
             try_again,
         ),
         ExportFailure::ConnectionLost { rows: lost } => (
-            gettext(
-                locale,
-                "Connection to {connection} was lost after {rows}. The partial file was removed.",
-            )
-            .replace("{connection}", &exporting.connection)
-            .replace("{rows}", &of_total((*lost).max(rows), total, locale)),
+            fill(
+                &gettext(
+                    locale,
+                    "Connection to {connection} was lost after {rows}. The partial file was removed.",
+                ),
+                &[
+                    ("{connection}", &exporting.connection),
+                    ("{rows}", &of_total((*lost).max(rows), total, locale)),
+                ],
+            ),
             try_again,
         ),
         ExportFailure::Timeout { after } => (
@@ -543,7 +691,7 @@ pub fn failure_words(
                 locale,
                 "The server stopped the query after {time} (statement_timeout on {connection}).",
             )
-            .replace("{time}", &took_words(*after))
+            .replace("{time}", &took_words(*after, locale))
             .replace("{connection}", &exporting.connection),
             Some(gettext(locale, "Review SQL").into_owned()),
         ),
@@ -561,9 +709,13 @@ pub fn failure_words(
             Some(gettext(locale, "Export…").into_owned()),
         ),
         ExportFailure::Other(why) => (
-            gettext(locale, "Couldn't export {table}: {why}.")
-                .replace("{table}", &exporting.table)
-                .replace("{why}", why.trim_end_matches('.')),
+            fill(
+                &gettext(locale, "Couldn't export {table}: {why}."),
+                &[
+                    ("{table}", &exporting.table),
+                    ("{why}", why.trim_end_matches('.')),
+                ],
+            ),
             try_again,
         ),
     }
@@ -582,7 +734,12 @@ fn written_of(bytes: u64, exporting: &Exporting, locale: Locale) -> String {
             let unit = shown.rsplit(' ').next().unwrap_or_default().to_owned();
             let part = size_words(bytes, locale);
             let part = part.strip_suffix(&format!(" {unit}")).unwrap_or(&part);
-            format!("{part} of ≈ {shown}")
+            crate::i18n::fill(
+                // Translators: what a failed export wrote, of about how much
+                // it would have: "2.1 of ≈ 7.8 MB".
+                &gettext(locale, "{part} of ≈ {shown}"),
+                &[("{part}", part), ("{shown}", &shown)],
+            )
         }
         _ => size_words(bytes, locale),
     }
@@ -622,7 +779,7 @@ pub fn failure_line(
             locale,
             "✗ server stopped the query after {time} (statement_timeout) · :export review sql",
         )
-        .replace("{time}", &took_words(*after)),
+        .replace("{time}", &took_words(*after, locale)),
         ExportFailure::Exists { path } => {
             gettext(locale, "! {path} exists · :w! to replace, or another name")
                 .replace("{path}", &shown_path(path, home))
@@ -633,12 +790,16 @@ pub fn failure_line(
         ExportFailure::TooLarge => {
             gettext(locale, "✗ that's over 20 mb · :export to a file").into_owned()
         }
-        ExportFailure::Other(why) => gettext(
-            locale,
-            "✗ couldn't export {table}: {why} · :export to retry",
-        )
-        .replace("{table}", &exporting.table)
-        .replace("{why}", why.trim_end_matches('.')),
+        ExportFailure::Other(why) => fill(
+            &gettext(
+                locale,
+                "✗ couldn't export {table}: {why} · :export to retry",
+            ),
+            &[
+                ("{table}", &exporting.table),
+                ("{why}", why.trim_end_matches('.')),
+            ],
+        ),
     };
     line.to_lowercase()
 }
@@ -672,6 +833,12 @@ mod tests {
             asking: false,
             cursor_row: false,
             row_only: false,
+            listed: None,
+            picking: false,
+            listing: false,
+            list_closed: false,
+            picked: None,
+            to_line: 0,
             result: None,
         }
     }
@@ -700,8 +867,93 @@ mod tests {
         // An ending no format has is kept, and the format's added.
         assert_eq!(with_extension("notes.txt", Format::Csv), "notes.txt.csv");
         assert_eq!(with_extension("dump.SQL", Format::Tsv), "dump.tsv");
+        // A folder's line waits for its file's name, whatever the format.
+        assert_eq!(with_extension("~/Exports/", Format::Json), "~/Exports/");
         assert_eq!(Format::of_extension("JSONL"), Some(Format::JsonLines));
         assert_eq!(Format::of_extension("xlsx"), None);
+    }
+
+    /// Spec 4, S15: what the path line offers, folders first, at most
+    /// eight, dot files once a `.` is typed, case aside.
+    #[test]
+    fn completions_keep_folders_first_and_eight() {
+        let names = |names: &[(&str, bool)]| {
+            names
+                .iter()
+                .map(|(name, folder)| ((*name).to_owned(), *folder))
+                .collect::<Vec<_>>()
+        };
+        let kept = completions(
+            names(&[
+                ("reviews.csv", false),
+                ("Reports", true),
+                (".reviews", false),
+                ("authors.csv", false),
+                ("rev", true),
+            ]),
+            "RE",
+        );
+        let shown: Vec<(&str, bool)> = kept
+            .iter()
+            .map(|listed| (listed.name.as_str(), listed.folder))
+            .collect();
+        assert_eq!(
+            shown,
+            [("Reports", true), ("rev", true), ("reviews.csv", false)]
+        );
+        let dots = completions(names(&[(".reviews", false), ("reviews", false)]), ".r");
+        assert_eq!(dots.len(), 1);
+        assert_eq!(dots[0].name, ".reviews");
+        let many: Vec<(String, bool)> = (0..20).map(|n| (format!("r{n:02}.csv"), false)).collect();
+        let kept = completions(many, "r");
+        assert_eq!(kept.len(), LISTED);
+        assert_eq!(kept[0].name, "r00.csv");
+        assert!(completions(names(&[("authors.csv", false)]), "re").is_empty());
+    }
+
+    /// Spec 4, S15: the line's folder and last part, with no disk read;
+    /// a name taken in the last part's place.
+    #[test]
+    fn a_completion_fills_the_line() {
+        let downloads = Path::new("/home/reader/Downloads");
+        let home = Some(Path::new("/home/reader"));
+        assert_eq!(completion_ask("  ", downloads, home), None);
+        assert_eq!(
+            completion_ask("~/Downloads/rev", downloads, home),
+            Some((PathBuf::from("/home/reader/Downloads"), "rev".to_owned()))
+        );
+        assert_eq!(
+            completion_ask("~/", downloads, home),
+            Some((PathBuf::from("/home/reader"), String::new()))
+        );
+        assert_eq!(
+            completion_ask("rev", downloads, home),
+            Some((downloads.to_path_buf(), "rev".to_owned()))
+        );
+        assert_eq!(
+            completion_ask("/tmp/out/a", downloads, home),
+            Some((PathBuf::from("/tmp/out/"), "a".to_owned()))
+        );
+        let file = Listed {
+            name: "reviews.csv".into(),
+            folder: false,
+        };
+        let folder = Listed {
+            name: "Downloads".into(),
+            folder: true,
+        };
+        assert_eq!(
+            complete("~/Downloads/rev", &file),
+            "~/Downloads/reviews.csv"
+        );
+        assert_eq!(complete("~/Dow", &folder), "~/Downloads/");
+        assert_eq!(complete("rev", &file), "reviews.csv");
+        // Spaces at either end are no part of the line, as the export
+        // reads it.
+        assert_eq!(
+            completion_ask("  rev ", downloads, home),
+            Some((downloads.to_path_buf(), "rev".to_owned()))
+        );
     }
 
     /// Test 7 of the spec: chosen and reordered columns, in that order,
@@ -753,15 +1005,15 @@ mod tests {
         );
     }
 
-    /// The disk-full sentence says what was written when it filled up.
-    #[test]
-    fn a_full_disk_says_what_was_written() {
+    /// An export of `books` from Bookshop that failed with `failure`.
+    fn failed(failure: ExportFailure) -> Exporting {
         let job = crate::backend::export::ExportJob {
             id: crate::backend::export::ExportId(1),
             open: crate::backend::export::Opener {
                 spec: tabletist_db::ConnectSpec::sqlite("bookshop.db"),
                 secrets: tabletist_db::Secrets::default(),
                 host_keys: tabletist_db::HostKeys::default(),
+                attach: Vec::new(),
             },
             rows: crate::backend::export::ExportRows::Query(tabletist_db::RowQuery::new(
                 tabletist_db::ObjectRef::new("main", "books"),
@@ -775,8 +1027,7 @@ mod tests {
             dialect: tabletist_db::Dialect::Sqlite,
             destination: crate::backend::export::Destination::Clipboard,
         };
-        let failure = ExportFailure::DiskFull { written: 6_100_000 };
-        let exporting = Exporting {
+        Exporting {
             job,
             tab: ConnTabId(1),
             table: "books".into(),
@@ -790,7 +1041,7 @@ mod tests {
             statement: None,
             sheet: Box::new(sheet()),
             status: ExportStatus::Failed {
-                failure: failure.clone(),
+                failure,
                 rows: 24_560,
                 bytes: 0,
                 at: Instant::now(),
@@ -800,7 +1051,14 @@ mod tests {
             announced: None,
             reopens: false,
             history: None,
-        };
+        }
+    }
+
+    /// The disk-full sentence says what was written when it filled up.
+    #[test]
+    fn a_full_disk_says_what_was_written() {
+        let failure = ExportFailure::DiskFull { written: 6_100_000 };
+        let exporting = failed(failure.clone());
         let (words, action) =
             failure_words(&exporting, &failure, (24_560, 0), None, Locale::English);
         assert_eq!(
@@ -814,14 +1072,47 @@ mod tests {
         );
     }
 
+    /// A moved column called `{n}` is said as it is called.
+    #[test]
+    fn a_moved_braced_column_is_said_as_it_is() {
+        let mut sheet = sheet();
+        sheet.columns[2].name = "{n}".into();
+        let said = sheet.change(ExportChange::Move { from: 2, by: -2 }, Locale::English);
+        assert_eq!(said.as_deref(), Some("{n} moved to position 1"));
+    }
+
+    /// A name that holds another placeholder's name is written as it is.
+    #[test]
+    fn a_failure_writes_a_braced_name_as_it_is() {
+        let failure = ExportFailure::Other("disk said no".into());
+        let mut exporting = failed(failure.clone());
+        exporting.table = "{why}".into();
+        exporting.connection = "{rows}".into();
+        let (words, _) = failure_words(&exporting, &failure, (0, 0), None, Locale::English);
+        assert_eq!(words, "Couldn't export {why}: disk said no.");
+        assert_eq!(
+            failure_line(&exporting, &failure, (0, 0), None, Locale::English),
+            "✗ couldn't export {why}: disk said no · :export to retry"
+        );
+        let lost = ExportFailure::ConnectionLost { rows: 10 };
+        let (words, _) = failure_words(&exporting, &lost, (10, 0), None, Locale::English);
+        assert!(
+            words.starts_with("Connection to {rows} was lost after 10 of"),
+            "{words}"
+        );
+    }
+
     #[test]
     fn sizes_times_and_counts_read_as_the_boards_write_them() {
         let en = Locale::English;
         assert_eq!(size_words(7_800_000, en), "7.8 MB");
         assert_eq!(size_words(312_400, en), "312 KB");
         assert_eq!(size_words(640, en), "640 bytes");
-        assert_eq!(took_words(Duration::from_secs(18)), "18 s");
-        assert_eq!(took_words(Duration::from_secs(125)), "2 min 5 s");
+        assert_eq!(took_words(Duration::from_secs(18), Locale::English), "18 s");
+        assert_eq!(
+            took_words(Duration::from_secs(125), Locale::English),
+            "2 min 5 s"
+        );
         assert_eq!(left_words(19.0, en), "about 20 s left");
         assert_eq!(left_words(130.0, en), "about 2 min left");
         let estimate = Count {

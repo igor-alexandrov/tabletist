@@ -4,14 +4,14 @@
 use egui::{CornerRadius, Frame, Id, Rect, Sense, WidgetInfo, WidgetType, pos2, vec2};
 
 use crate::i18n::gettext;
-use crate::keymap::Keymap;
+use crate::keymap::{Command, Keymap, Scope};
 use crate::model::{self, Action, ConnTabId, TabId, Workspace};
 use crate::style::Icon;
 use crate::theme::{Look, Palette};
 use crate::typography::{Text, TextRole};
 use crate::ui::Paint;
 use crate::ui::focus::{self, Ring};
-use crate::ui::widgets::{self, ButtonSpec, icon_button};
+use crate::ui::widgets::{self, ButtonSpec};
 
 /// The strip's height, per look.
 pub fn height(look: &Look) -> f32 {
@@ -46,6 +46,9 @@ pub fn show(
         look,
     } = paint;
     let sql_key = keymap.key(paint.layout(), crate::keymap::Command::NewSqlTab);
+    let key_in = |command, scope| keymap.key_in(paint.layout(), command, scope);
+    // The key closes the tab in front, not the one under the pointer.
+    let close_key = key_in(Command::CloseTab, Scope::Global);
     // Each tab's id, name, whether it is pinned, its kind (a SQL editor
     // and the Agents tab are never a preview, so they draw like a pinned
     // tab) and whether it holds changes that are not saved.
@@ -66,7 +69,7 @@ pub fn show(
             }
             model::Tab::Sql(sql) => (
                 sql.id,
-                format!("{} {}", gettext(locale, "Query"), sql.number),
+                gettext(locale, "Query {n}").replace("{n}", &sql.number.to_string()),
                 true,
                 Kind::Sql,
                 false,
@@ -126,10 +129,12 @@ pub fn show(
                         egui::UiBuilder::new()
                             .max_rect(Rect::from_center_size(cell.center(), vec2(24.0, 24.0))),
                     );
-                    if icon_button(
+                    let label = gettext(locale, "Show or hide the sidebar");
+                    let key = key_in(Command::ToggleSidebar, Scope::Global);
+                    if widgets::icon_button_tipped(
                         &mut child,
                         Icon::PanelLeft,
-                        &gettext(locale, "Show or hide the sidebar"),
+                        (&label, widgets::Tip::keyed(&label, &key)),
                         &look,
                         &palette,
                     )
@@ -165,12 +170,11 @@ pub fn show(
                                     focus::claim(ui, focus::Region::Tabs, &response);
                                 }
                                 let label = if *unsaved {
-                                    let (tab, unsaved) =
-                                        (gettext(locale, "tab"), gettext(locale, "unsaved"));
-                                    format!("{name} {tab}, {unsaved}")
+                                    gettext(locale, "{name} tab, unsaved")
                                 } else {
-                                    format!("{name} {}", gettext(locale, "tab"))
+                                    gettext(locale, "{name} tab")
                                 };
+                                let label = label.replace("{name}", name);
                                 response.widget_info(|| {
                                     WidgetInfo::selected(
                                         WidgetType::Button,
@@ -202,8 +206,13 @@ pub fn show(
                                     let mut close_ui =
                                         ui.new_child(egui::UiBuilder::new().max_rect(close_rect));
                                     let close = format!("{} {name}", gettext(locale, "Close"));
+                                    let tip = match is_active {
+                                        true => widgets::Tip::keyed(&close, &close_key),
+                                        false => widgets::Tip::plain(&close),
+                                    };
                                     let drawn = over || !*unsaved;
-                                    if small_close(&mut close_ui, &close, drawn, &look, &palette)
+                                    let named = (close.as_str(), tip);
+                                    if small_close(&mut close_ui, named, drawn, &look, &palette)
                                         .clicked()
                                     {
                                         actions.push(Action::CloseTab { tab, id: *id });
@@ -235,7 +244,14 @@ pub fn show(
                     .max_rect(Rect::from_center_size(cell.center(), vec2(24.0, 24.0))),
             );
             let label = gettext(locale, "Show or hide the row panel");
-            let response = icon_button(&mut child, Icon::PanelRight, &label, &look, &palette);
+            let key = key_in(Command::ToggleInspector, Scope::Grid);
+            let response = widgets::icon_button_tipped(
+                &mut child,
+                Icon::PanelRight,
+                (&label, widgets::Tip::keyed(&label, &key)),
+                &look,
+                &palette,
+            );
             // Whether the panel is open is more than the icon's colour.
             response
                 .widget_info(|| WidgetInfo::selected(WidgetType::Button, true, row_panel, &label));
@@ -473,7 +489,7 @@ fn terminal_tab(
 /// place.
 fn small_close(
     ui: &mut egui::Ui,
-    label: &str,
+    (label, tip): (&str, widgets::Tip<'_>),
     drawn: bool,
     look: &Look,
     palette: &Palette,
@@ -492,7 +508,7 @@ fn small_close(
             .image(palette.dim, 13.0)
             .paint_at(ui, Rect::from_center_size(rect.center(), vec2(13.0, 13.0)));
     }
-    response.on_hover_text(label)
+    tip.on(response, look)
 }
 
 #[cfg(test)]

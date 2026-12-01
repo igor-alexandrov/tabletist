@@ -6,13 +6,30 @@ nav_order: 1
 
 Press `?` in the app for a shorter version of this list, with the keys of
 the look you are using. It leaves out the keys of the dialogs and of the
-lists that open in an editor, which are here.
+lists that open in an editor, which are here. Type in its search field
+to find a command by its name, its group or its keys (`ctrl+r`, `cmd r`,
+`⌘R`), or press keys in it with Mod, Ctrl or Alt held to list the commands
+they are keys of. Esc clears the search, and closes the list once it is
+clear.
 
 The menu bar on macOS and Windows shows the keys of this page, and your
 own from **Settings › Keyboard**.
 
+A button with a key says it in its tooltip, dimmed after its name: the
+key that does the same in the pane the button is in. The tree's reload
+button says **Reload ⌘R** on macOS and **Reload Ctrl+R** on Windows:
+that key reloads the tree while the tree has the keyboard, and the rows
+while a table has it. A tab's close button names Mod+W on the tab in
+front only, the one that key closes.
+
 In this page, **Mod** is Cmd on macOS and Ctrl on Windows and Linux. Keys
 written with Ctrl are Ctrl on every system.
+
+The left end of the status bar names the part of the window that takes a
+shortcut now: Tables, Data, Structure, DDL, SQL editor, Results, Row panel,
+Agents or Start. It says the same after a click, F6 or a key, and shows
+nothing while a dialog is open. The Omarchy look names that part's keys on
+its status line instead.
 
 The same keys are written out for one system in
 [Tabletist on macOS]({% link _guide/macos.md %}#the-keyboard) and
@@ -37,8 +54,8 @@ command with no key. A changed row has a dot before its keys and, under
 the pointer, a button that puts its defaults back (a default another
 command has been given since stays that command's); **Reset all…** puts
 every key back. The search field finds a command by
-its name, or by its keys when you press them in it with Mod, Ctrl or Alt
-held, and **Changed** lists the keys you changed. **Export cheat sheet**
+its name or its group, or by its keys when you type them (`ctrl+r`) or
+press them in it with Mod, Ctrl or Alt held, and **Changed** lists the keys you changed. **Export cheat sheet**
 saves the keys in force as a Markdown file.
 
 A few commands are not built yet, among them Ask AI, Explain and Commit:
@@ -64,11 +81,18 @@ In the picker:
 | Keys | Do |
 | --- | --- |
 | Arrows, Enter | Pick a connection. Mod+Up and Mod+Down go to the first and the last |
-| Shift+Enter | Open it again |
+| Shift+Enter | Open one more window of it |
 | Mod+N | New connection |
 | Mod+E | Edit |
 | Mod+D | Duplicate |
 | Mod+Backspace | Delete, once you say so. Esc keeps the connection |
+
+In the menu of the server's databases:
+
+| Keys | Do |
+| --- | --- |
+| Arrows, then Enter | Switch this window to the database |
+| Mod+Enter | Open the database in a new window |
 
 In the connection dialog:
 
@@ -86,7 +110,7 @@ In the connection dialog:
 | Keys | Do |
 | --- | --- |
 | Mod+P | Quick open (Ctrl+P in the Omarchy look too). In it, Up and Down move, Enter opens, Tab searches every open connection and Esc closes. On macOS and Windows, Alt+Enter opens a SQL editor reading the rows, and `>` typed first lists the commands alone (and, with a word after it, the settings). Mod+Shift+E ([Export]({% link _guide/browsing-data.md %}#exporting), Ctrl+E in the Omarchy look) opens the table or view picked, with the export over it |
-| Mod+Shift+' | Move the keyboard to the [export's toast]({% link _guide/browsing-data.md %}#exporting). Tab and Shift+Tab go round its buttons, Esc gives the keyboard back. The Omarchy look has no such key: its status line has no buttons |
+| Mod+Shift+' | Move the keyboard to the newest [export's toast]({% link _guide/browsing-data.md %}#exporting). Tab and Shift+Tab go round every toast's buttons, Esc gives the keyboard back. The Omarchy look has no such key: its status line has no buttons |
 | Mod+B | Show or hide the sidebar |
 | Mod+Alt+A | Show the Agents tab |
 | Mod+Y | Show the [History tab]({% link _guide/sql-editor.md %}#history). Not while you type in a text field, where it is redo |
@@ -94,7 +118,7 @@ In the connection dialog:
 | Mod+Shift+[ and ] | Previous and next tab |
 | F6, Shift+F6 | Next and previous part of the window |
 | Mod+, | Settings |
-| Mod+=, Mod+-, Mod+0 | Larger, smaller and default data text, under a dialog too |
+| Mod+=, Mod+-, Mod+0 | The interface scale a step larger, a step smaller, or back to 100%: the whole window, under a dialog too |
 | ? | This list |
 
 With no tab open the window shows the start screen, whose search field
@@ -111,7 +135,8 @@ takes what you type (Mod+P opens the same search from anywhere):
 
 | Keys | Do |
 | --- | --- |
-| Arrows, Home, End, Enter | Move in the sidebar. Mod+Up and Mod+Down go to the top and the bottom, as Home and End do |
+| Arrows, Home, End | Move in the sidebar. Right opens a group, Left closes it or goes from a table up to its group. Mod+Up and Mod+Down go to the top and the bottom, as Home and End do |
+| Enter | In the sidebar, open the table or view, or fold or open a group |
 | Arrows, Page Up, Page Down, Home, End | Move in the grid |
 | Mod+Up, Mod+Down | First and last row, as Home and End |
 | Mod+Left, Mod+Right | First and last column |
@@ -124,6 +149,18 @@ takes what you type (Mod+P opens the same search from anywhere):
 | Mod+C | Copy the selection, or the cell |
 | Mod+Shift+C | Copy the selected rows |
 | Ctrl+Cmd+1, 2, 3 on macOS, Alt+1, 2, 3 on Windows | Show the rows, the structure, the DDL |
+
+On a JSON field of the row panel, Right goes into its tree. There:
+
+| Keys | Do |
+| --- | --- |
+| Up, Down, Home, End | Move by line, the closing `}` and `]` lines too |
+| Right | Open a folded node, or go to an open one's first child |
+| Left | Fold an open node, or go up to its parent. On the folded root, back to the field |
+| Mod+C | [Copy the line's value]({% link _guide/browsing-data.md %}#the-row-panel) |
+| Cmd+Alt+C on macOS, Ctrl+Shift+C on Windows | Copy the line's path |
+| Shift+F10 | Open the line's menu |
+| Esc | Back to the field |
 
 In a table's [Structure view]({% link _guide/browsing-data.md %}#structure):
 

@@ -16,12 +16,13 @@ use tabletist_db::ddl::{PartKind, Source};
 use tabletist_db::{Ddl, Driver, ObjectKind};
 
 use crate::format;
-use crate::i18n::{Locale, gettext};
+use crate::i18n::{Locale, gettext, msgid, ngettext, pmsgid};
 use crate::keymap::Command;
 use crate::model::{Action, ConnTabId, ObjectTab, TabId};
 use crate::style::Icon;
 use crate::theme::{self, Look, Palette};
 use crate::typography::{Text, TextRole};
+use crate::ui::pane_hints::Named;
 use crate::ui::{Paint, focus, sql_text, states, widgets};
 
 /// The text's role, and its line numbers': the SQL editor's.
@@ -39,15 +40,16 @@ pub fn text_id(tab: ConnTabId, id: TabId) -> Id {
 fn part_name(kind: PartKind, object: ObjectKind, locale: Locale) -> Cow<'static, str> {
     let name = match kind {
         PartKind::Object => match object {
-            ObjectKind::Table => "Table",
-            ObjectKind::View => "View",
-            ObjectKind::MaterializedView => "Materialized view",
+            ObjectKind::Table => msgid("Table"),
+            // The object, not the menu: a word of its own in Russian.
+            ObjectKind::View => pmsgid("object kind", "View"),
+            ObjectKind::MaterializedView => msgid("Materialized view"),
         },
-        PartKind::Indexes => "Indexes",
-        PartKind::Triggers => "Triggers",
-        PartKind::Comments => "Comments",
+        PartKind::Indexes => msgid("Indexes"),
+        PartKind::Triggers => msgid("Triggers"),
+        PartKind::Comments => msgid("Comments"),
     };
-    gettext(locale, name)
+    name.say(locale)
 }
 
 /// How much a part holds, where the view counts it: the statements of
@@ -97,9 +99,8 @@ pub fn copy(ctx: &egui::Context, paint: Paint, tab: ConnTabId, object: &ObjectTa
     let said = match &part {
         Some(part) => {
             let lines = part.lines().count().max(1);
-            let count = u32::try_from(lines).unwrap_or(u32::MAX);
-            crate::i18n::ngettext(locale, "Copied {n} line", "Copied {n} lines", count)
-                .replace("{n}", &lines.to_string())
+            crate::i18n::ngettext(locale, "Copied {n} line", "Copied {n} lines", lines)
+                .replace("{n}", &crate::i18n::number(locale, lines))
         }
         None => gettext(locale, "Copied DDL").into_owned(),
     };
@@ -227,6 +228,7 @@ fn engine(driver: Driver) -> &'static str {
         Driver::MySql => "MySQL",
         Driver::Sqlite => "SQLite",
         Driver::BigQuery => "BigQuery",
+        Driver::Files => "DuckDB",
     }
 }
 
@@ -238,7 +240,7 @@ fn left_out(driver: Driver, locale: Locale) -> Option<Cow<'static, str>> {
             locale,
             "Not included: owner, grants, sequences owned by the table, row-level policies",
         )),
-        Driver::MySql | Driver::Sqlite | Driver::BigQuery => None,
+        Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => None,
     }
 }
 
@@ -246,17 +248,26 @@ fn left_out(driver: Driver, locale: Locale) -> Option<Cow<'static, str>> {
 /// how long ago the definition arrived.
 pub fn read_ago(waited: Duration, locale: Locale) -> String {
     let seconds = waited.as_secs();
-    let ago = |count: u64, unit: &str| {
-        gettext(locale, "read {count} {unit} ago")
-            .replace("{count}", &count.to_string())
-            .replace("{unit}", unit)
+    // A whole phrase for each unit, so a translation can spell its unit
+    // out and say it for the count.
+    let (count, said) = match seconds {
+        0 => return gettext(locale, "read just now").into_owned(),
+        1..60 => (
+            seconds,
+            ngettext(locale, "read {n} s ago", "read {n} s ago", seconds),
+        ),
+        60..3600 => {
+            let minutes = seconds / 60;
+            let said = ngettext(locale, "read {n} min ago", "read {n} min ago", minutes);
+            (minutes, said)
+        }
+        _ => {
+            let hours = seconds / 3600;
+            let said = ngettext(locale, "read {n} h ago", "read {n} h ago", hours);
+            (hours, said)
+        }
     };
-    match seconds {
-        0 => gettext(locale, "read just now").into_owned(),
-        1..60 => ago(seconds, "s"),
-        60..3600 => ago(seconds / 60, "min"),
-        _ => ago(seconds / 3600, "h"),
-    }
+    said.replace("{n}", &crate::i18n::number(locale, count))
 }
 
 /// The terminal header's summary in the DDL view: "ddl · read-only ·
@@ -855,18 +866,21 @@ impl Outline<'_> {
         y += pitch;
         let (copy, lines) = (key(Command::CopyDdl), key(Command::SelectDdlLines));
         let keys = [
-            (copy.to_string(), "copy all"),
-            (format!("{} {}", &*lines, &*copy), "copy lines"),
+            (copy.to_string(), msgid("copy all")),
+            (format!("{} {}", &*lines, &*copy), msgid("copy lines")),
             (
                 key(Command::OpenDdlInEditor).to_string(),
-                "open in sql editor",
+                msgid("open in sql editor"),
             ),
             (
                 format!("{} {}", &*key(Command::DdlTop), &*key(Command::DdlBottom)),
-                "top · bottom",
+                msgid("top · bottom"),
             ),
-            (key(Command::OpenDdl).to_string(), "open from anywhere"),
-            (key(Command::Reload).to_string(), "read again"),
+            (
+                key(Command::OpenDdl).to_string(),
+                msgid("open from anywhere"),
+            ),
+            (key(Command::Reload).to_string(), msgid("read again")),
         ];
         let column = keys
             .iter()
@@ -877,7 +891,7 @@ impl Outline<'_> {
             if keys.trim().is_empty() {
                 continue;
             }
-            let word = gettext(locale, word);
+            let word = word.say(locale);
             let said = Text::new(look).add(TextRole::OGroup, &keys, palette.accent);
             widgets::paint_text(ui, left, y, said);
             let width = widgets::paint_text(
@@ -902,13 +916,20 @@ fn left_out_lines(driver: Driver, locale: Locale) -> Option<[String; 2]> {
             gettext(locale, "owner · grants · owned sequences").into_owned(),
             gettext(locale, "row-level policies").into_owned(),
         ]),
-        Driver::MySql | Driver::Sqlite | Driver::BigQuery => None,
+        Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => None,
     }
 }
 
-/// The macOS footer of the DDL view: how many lines and whose, what the
-/// text leaves out, and how to copy part of it.
-pub fn footer(ui: &mut egui::Ui, paint: Paint, tab: ConnTabId, object: &ObjectTab, driver: Driver) {
+/// The desktop looks' footer of the DDL view: the pane the shortcuts
+/// reach (`named`), how many lines and whose, what the text leaves out
+/// (where it has the room), and how to copy part of it.
+pub fn footer(
+    ui: &mut egui::Ui,
+    paint: Paint,
+    tab: ConnTabId,
+    (object, driver): (&ObjectTab, Driver),
+    named: Option<Named>,
+) {
     let Paint {
         locale,
         palette,
@@ -929,20 +950,27 @@ pub fn footer(ui: &mut egui::Ui, paint: Paint, tab: ConnTabId, object: &ObjectTa
         .show(ui, |ui| {
             let rect = ui.max_rect();
             widgets::hline(ui, rect.x_range(), rect.top() + 0.5, palette.surface_hover);
+            let center = rect.center().y;
+            let mut x = rect.left() + 24.0;
+            // The pane the shortcuts reach leads the bar.
+            if let Some(named) = named {
+                let word = named.word().say(locale);
+                x += widgets::paint_pane_pill(ui, x, center, &word, &look, &palette) + 16.0;
+            }
             let Some(lines) = lines else {
                 return;
             };
-            let center = rect.center().y;
             let role = widgets::secondary(&look);
-            let count = u32::try_from(lines).unwrap_or(u32::MAX);
-            let count = crate::i18n::ngettext(locale, "{n} line", "{n} lines", count)
-                .replace("{n}", &lines.to_string());
+            let count = crate::i18n::ngettext(locale, "{n} line", "{n} lines", lines)
+                .replace("{n}", &crate::i18n::number(locale, lines));
             let count = format!("{count} · {}", engine(driver));
-            let mut x = rect.left() + 24.0;
             x += widgets::paint_label(ui, x, center, Text::one(&look, role, &count, palette.dim));
+            // What the definition leaves out, where it has the room.
             if let Some(left_out) = left_out(driver, locale) {
-                let said = Text::one(&look, role, &left_out, palette.dim);
-                x += 12.0 + widgets::paint_label(ui, x + 12.0, center, said);
+                let said = || Text::one(&look, role, &left_out, palette.dim);
+                if x + 12.0 + widgets::measure(ui, said()) <= rect.right() - 24.0 {
+                    x += 12.0 + widgets::paint_label(ui, x + 12.0, center, said());
+                }
             }
             // Where there is room for it after the rest.
             let hint = gettext(locale, "Select text to copy part of it");
@@ -1004,7 +1032,8 @@ impl Failed<'_> {
         match self.driver {
             Driver::MySql => matches!(named.number, Some(1044 | 1142 | 1143 | 1227)),
             Driver::Postgres => code.as_deref() == Some("42501"),
-            Driver::Sqlite | Driver::BigQuery => false,
+            // A file the session may not read never opens.
+            Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
         }
     }
 
@@ -1016,17 +1045,17 @@ impl Failed<'_> {
             return None;
         }
         let words = match (self.driver, self.kind) {
-            (Driver::MySql, ObjectKind::View) => {
-                "The connection's user can't run SHOW CREATE VIEW here. Rows and Structure still work."
-            }
-            (Driver::MySql, ObjectKind::Table | ObjectKind::MaterializedView) => {
-                "The connection's user can't run SHOW CREATE TABLE here. Rows and Structure still work."
-            }
-            (Driver::Postgres | Driver::Sqlite | Driver::BigQuery, _) => {
-                "The connection's user can't read this part of the catalog. Rows and Structure still work."
-            }
+            (Driver::MySql, ObjectKind::View) => msgid(
+                "The connection's user can't run SHOW CREATE VIEW here. Rows and Structure still work.",
+            ),
+            (Driver::MySql, ObjectKind::Table | ObjectKind::MaterializedView) => msgid(
+                "The connection's user can't run SHOW CREATE TABLE here. Rows and Structure still work.",
+            ),
+            (Driver::Postgres | Driver::Sqlite | Driver::BigQuery | Driver::Files, _) => msgid(
+                "The connection's user can't read this part of the catalog. Rows and Structure still work.",
+            ),
         };
-        Some(gettext(locale, words).into_owned())
+        Some(words.say(locale).into_owned())
     }
 
     /// All of it, for the clipboard: the code and the words, and what
@@ -1034,9 +1063,9 @@ impl Failed<'_> {
     fn details(&self, locale: Locale) -> String {
         let mut details = self.said();
         if let tabletist_db::Error::Query { detail, hint, .. } = self.error {
-            for (label, said) in [("Detail", detail), ("Hint", hint)] {
+            for (label, said) in [(msgid("Detail"), detail), (msgid("Hint"), hint)] {
                 if let Some(said) = said {
-                    details.push_str(&format!("\n{}: {said}", gettext(locale, label)));
+                    details.push_str(&format!("\n{}: {said}", label.say(locale)));
                 }
             }
         }

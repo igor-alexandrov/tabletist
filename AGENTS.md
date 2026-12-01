@@ -93,7 +93,24 @@ SSH agent tests also need `TABLETIST_TEST_SSH_AGENT=1` and the test key in a run
 `chmod 600 crates/tabletist-db/tests/ssh/id_ed25519 && ssh-add crates/tabletist-db/tests/ssh/id_ed25519`
 (then `cargo test -p tabletist-db --lib ssh::tests::the_agent_lists_its_keys -- --ignored`).
 Without the variables those tests print "skipped" and pass; CI runs all three suites on Linux.
+The MySQL tests also run against MariaDB: `docker compose up -d --wait mariadb`, then the same
+command with `TABLETIST_TEST_MYSQL_URL=mysql://tabletist:tabletist@localhost:53307/tabletist`
+(CI's `mariadb` job). A test that expects what only one of them does asks the server's version.
 The native keyring test is `#[ignore]`d; run it by hand on a desktop session.
+
+A change that adds, changes or takes out a user-facing string runs
+`assets/i18n/update.sh` (GNU gettext 1.0 or later), which writes the
+template and merges it into every catalog; CI's `translations` job runs it
+with `--check`. Each message is a whole phrase with named placeholders
+(`{n}`, `{table}`), and a count goes through `ngettext`: never a sentence
+glued from translated pieces. A message drawn later than it is written (a
+table of names, a command's name, a word handed to `say`) is marked where
+it is written with `i18n::msgid("…")`, or `pmsgid("context", "…")` for a
+word with two meanings, and is a `Msgid` until it is drawn with
+`.say(locale)`. A function that translates text it is handed takes a
+`Msgid`, never a `&str`. A count goes to `ngettext` as it is
+(`rows.len()`), never through `u32`. A new message shows in English until
+its catalog has it.
 
 Views draw text only through `TextRole`s (`src/typography.rs`); a view never
 names a font, a family or a size.
@@ -235,7 +252,8 @@ other way round.
    named `tabletist-<version>-<arch>.AppImage`), Windows (x64, arm64 `.zip`
    and `-setup.exe`) and macOS (universal `.dmg`), signs `checksums.txt`
    (`checksums.txt.sig`), publishes a GitHub release with both, then updates
-   the AUR. A tag with a `-` (`v0.2.0-rc1`) is a pre-release and skips the AUR.
+   the AUR and the Homebrew tap. A tag with a `-` (`v0.2.0-rc1`) is a
+   pre-release and skips both.
 
 Required: `TABLETIST_UPDATE_SIGNING_KEY`, an Ed25519 private key (PEM) in
 the `release-signing` environment, which only `v*` tags may use. The
@@ -252,9 +270,9 @@ Whoever can push a `v*` tag runs `release.yml` as it is at that tag, with
 the key: keep `v*` tags to the owner (a tag ruleset), or give the
 environment a required reviewer. `publish` creates the release as a draft
 and makes it public only once `checksums.txt.sig` is attached. When only
-the AUR job failed, use "Re-run failed jobs": "Re-run all jobs" builds,
-signs and uploads everything again, and takes the release back to a
-draft while it does.
+the AUR job or the Homebrew tap job failed, use "Re-run failed jobs":
+"Re-run all jobs" builds, signs and uploads everything again, and takes
+the release back to a draft while it does.
 
 Required for a tag, the Apple secrets, which sign and notarize the macOS app:
 
@@ -269,15 +287,25 @@ with them checks the notarized DMG as a release does. The certificate is a
 Developer ID Application one; when it expires, export the new one and
 replace the first three together.
 
-Optional secret (its step skips with a notice without it):
+Optional secrets (each step skips with a notice without its own):
 
 - `AUR_SSH_KEY`: push `tabletist-bin` and `tabletist` to the AUR. The AUR's
   host key is pinned in `release.yml`; update it there if the AUR rotates it.
+- `HOMEBREW_TAP_SSH_KEY`: the private half of a deploy key with write
+  access on `igor-alexandrov/homebrew-tabletist`, and on nothing else.
+  The job renders `packaging/homebrew/tabletist-formula.rb.in` with
+  `packaging/homebrew/render.sh` and pushes it as `Formula/tabletist.rb`
+  (built from the release's source archive), so change it here, never in
+  the tap. GitHub's host key is pinned in `release.yml` beside the AUR's. A
+  re-run of an older tag leaves the tap as it is where its formula is newer.
+  The app's cask is Homebrew's own, `Casks/t/tabletist.rb` in
+  Homebrew/homebrew-cask: Homebrew's autobump updates it, and a change to it
+  is a pull request there.
 
 Dry run without publishing: `gh workflow run release.yml -f tag=v0.0.0-dry`.
 `packaging.yml` builds and installs the DMG, the Windows installer and the
-source AUR package, and builds and runs the AppImage, whenever `packaging/`
-changes. `packaging/linux/appimage.sh` pins appimagetool and the AppImage
+source AUR package, builds and runs the AppImage, and builds the Homebrew
+formula on macOS and Linux (rendered for the latest release), whenever `packaging/` changes. `packaging/linux/appimage.sh` pins appimagetool and the AppImage
 runtime by version and SHA-256; move them together. Locally,
 `packaging/arch/render.sh` fills a PKGBUILD from a release's checksums.
 
@@ -297,9 +325,13 @@ the new one, so these hold for every release, and a change to any of them
 needs a release that accepts both ways first:
 
 - `tabletist --version` prints `tabletist <version>`, and
-  `--update-receipt <job>`, `--update-error <message>` and
-  `--apply-update <job>` are handled by `fastframe_update::intercept` before
-  clap reads the command line (`tests/cli.rs`).
+  `--update-receipt <job>`, `--update-error <message>`,
+  `--update-failure <reason>` and `--apply-update <job>` are handled by
+  `fastframe_update::intercept` before clap reads the command line
+  (`tests/cli.rs`). `--update-failure` is handled from the release after
+  0.4.1 on; 0.4.1 and earlier refuse it. Only a helper sends it, after a
+  rollback, to the copy it put back, which is the helper's own release, so
+  no release meets it before it can read it.
 - The receipt is confirmed once the first frame is painted, on the second
   (`entrypoint.rs`): eframe paints a frame after its `ui` returns.
 - The helper starts the new version with the old one's arguments and

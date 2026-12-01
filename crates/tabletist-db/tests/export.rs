@@ -1,7 +1,8 @@
 //! An export's stream (`Connection::stream_rows`, and
 //! `Connection::stream_statement` for a SQL result) on each engine, on the
-//! Bookshop. PostgreSQL and MySQL need their servers (see compose.yaml):
-//! without the variables those tests print "skipped" and pass.
+//! Bookshop, and on a Files connection over its exports. PostgreSQL and
+//! MySQL need their servers (see compose.yaml): without the variables
+//! those tests print "skipped" and pass.
 
 // `allow-unwrap-in-tests` does not cover helpers in an integration-test crate.
 #![allow(clippy::unwrap_used)]
@@ -520,12 +521,12 @@ mod postgres {
             return;
         };
         streams_a_statement(&connection, "postgres").await;
-        // A statement no cursor holds fails with the server's words.
-        let shown = streamed_statement(&connection, "SHOW search_path", 10, &StopFlag::new()).await;
-        let Err(error) = shown else {
-            panic!("{shown:?}");
-        };
-        assert!(error.to_string().contains("syntax error"), "{error}");
+        // A statement no cursor could hold streams as well.
+        let shown = streamed_statement(&connection, "SHOW search_path", 10, &StopFlag::new())
+            .await
+            .unwrap();
+        assert_eq!(shown.columns, ["search_path"]);
+        assert_eq!(shown.sent, 1);
         streams_a_statement(&connection, "postgres").await;
     }
 
@@ -540,20 +541,42 @@ mod postgres {
     }
 
     /// The server's `statement_timeout` ends a stream as a timeout, not as
-    /// a cancel. The first `FETCH` sets it for the transaction (an export
-    /// sets none of its own), so the second one runs over it.
+    /// a cancel. An export sets no timeout of its own: this one is the
+    /// database's, as a server's configuration or a role's would give it.
     #[tokio::test]
     async fn the_servers_timeout_is_told_apart_on_postgres() {
-        let Some(connection) = bookshop().await else {
+        let Some(url) = url() else {
+            eprintln!("skipped: TABLETIST_TEST_PG_URL is not set");
             return;
         };
-        let mut query = books("public");
-        query.raw_where = Some(
-            "set_config('statement_timeout', '50', true) IS NOT NULL \
-             AND pg_sleep(0.2) IS NOT NULL"
-                .into(),
-        );
-        let ended = streamed(&connection, &query, &["id"], 2).await;
+        let server = admin(&url, None).await;
+        let made = server
+            .query_opt(
+                "SELECT 1 FROM pg_database WHERE datname = 'export_timeout'",
+                &[],
+            )
+            .await
+            .unwrap()
+            .is_some();
+        if !made {
+            server
+                .batch_execute("CREATE DATABASE export_timeout")
+                .await
+                .unwrap();
+        }
+        server
+            .batch_execute("ALTER DATABASE export_timeout SET statement_timeout = 300")
+            .await
+            .unwrap();
+        let (mut spec, secrets) = ConnectSpec::from_url(&url).unwrap();
+        spec.tls = TlsMode::Disable;
+        spec.database = "export_timeout".into();
+        let connection =
+            Connection::connect_with(&spec, &secrets, &HostKeys::default(), Access::ReadOnly)
+                .await
+                .unwrap();
+        let ended =
+            streamed_statement(&connection, "SELECT pg_sleep(2)", 2, &StopFlag::new()).await;
         assert!(
             matches!(ended, Err(Error::Timeout)),
             "{:?}",
@@ -675,5 +698,61 @@ mod mysql {
             return;
         };
         a_stop_ends_the_stream(&connection, "bookshop", "mysql").await;
+    }
+}
+
+mod files {
+    use super::*;
+    use tabletist_db::files::Source;
+
+    /// The Bookshop's exports in a folder of their own, and a Files
+    /// connection over it: `books.json` is `main.books`, in the id order
+    /// it was written in.
+    async fn exports() -> (Connection, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        tabletist_db::fixtures::write_bookshop_files(dir.path()).unwrap();
+        let spec = ConnectSpec::files(Source::Folder(dir.path().to_owned()));
+        let connection = Connection::connect(&spec, &Secrets::default())
+            .await
+            .unwrap();
+        (connection, dir)
+    }
+
+    #[tokio::test]
+    async fn the_books_stream_on_files() {
+        let (connection, _dir) = exports().await;
+        streams_the_books(&connection, "main", "files").await;
+    }
+
+    #[tokio::test]
+    async fn the_export_session_cannot_write_on_files() {
+        let (connection, _dir) = exports().await;
+        the_export_session_cannot_write(&connection, "files").await;
+    }
+
+    #[tokio::test]
+    async fn a_stop_ends_the_stream_on_files() {
+        let (connection, _dir) = exports().await;
+        a_stop_ends_the_stream(&connection, "main", "files").await;
+    }
+
+    #[tokio::test]
+    async fn a_statement_streams_on_files() {
+        let (connection, _dir) = exports().await;
+        streams_a_statement(&connection, "files").await;
+    }
+
+    /// The statement history keeps for an export of a file: the view's
+    /// select, with no key to order by.
+    #[tokio::test]
+    async fn an_export_of_a_file_says_its_statement() {
+        let (connection, _dir) = exports().await;
+        let statement = connection
+            .export_statement(&books("main"), &["id".to_owned(), "title".to_owned()])
+            .await
+            .unwrap();
+        assert!(statement.starts_with("SELECT"), "{statement}");
+        assert!(statement.contains("\"books\""), "{statement}");
+        assert!(!statement.contains("LIMIT"), "{statement}");
     }
 }

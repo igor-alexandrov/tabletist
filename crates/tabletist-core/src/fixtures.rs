@@ -60,11 +60,41 @@ pub fn bookshop_objects() -> Vec<ObjectInfo> {
     ]
 }
 
+/// The Bookshop's objects as a larger catalog lists them, where names
+/// share prefixes: the sidebar groups `book_` and `publisher_`, and keeps
+/// `authors`, `orders` and `reviews` on their own. In schema `main`.
+pub fn bookshop_grouped_objects() -> Vec<ObjectInfo> {
+    let table = |name: &str, rows: u64| ObjectInfo {
+        name: name.into(),
+        kind: ObjectKind::Table,
+        estimated_rows: Some(rows),
+    };
+    let view = |name: &str| ObjectInfo {
+        name: name.into(),
+        kind: ObjectKind::View,
+        estimated_rows: None,
+    };
+    vec![
+        table("authors", 3_700),
+        table("book_awards", 9_100),
+        table("book_cover_sizes", 4),
+        table("book_covers", 13),
+        table("book_editions", 9_400),
+        view("book_excerpts"),
+        table("book_genres", 40),
+        table("orders", 12_300),
+        table("publisher_contacts", 18),
+        table("publisher_imprints", 9),
+        table("reviews", 48_200),
+    ]
+}
+
 /// The saved connection the fake session stands for.
 pub fn fixture_connection() -> SavedConnection {
     SavedConnection {
         id: ConnectionId::new(),
         name: "Fixture".into(),
+        group: None,
         environment: crate::env::Environment::Dev,
         // Read-only, as every connection was when most tests were written.
         // A test of a writable connection says so itself.
@@ -90,6 +120,7 @@ pub fn workspace() -> Workspace {
 /// A page shaped like the fixture's users table.
 pub fn page(rows: usize, has_more: bool) -> RowPage {
     RowPage {
+        positions: None,
         columns: vec![
             ColumnMeta {
                 name: "id".into(),
@@ -191,6 +222,7 @@ pub fn book_covers_page(rows: usize) -> RowPage {
         kind,
     };
     RowPage {
+        positions: None,
         columns: vec![
             meta("id", "INTEGER", ValueKind::Numeric),
             meta("publisher_id", "INTEGER", ValueKind::Numeric),
@@ -302,6 +334,7 @@ pub fn publishers_page() -> RowPage {
         kind,
     };
     RowPage {
+        positions: None,
         columns: vec![
             meta("id", "INTEGER", ValueKind::Numeric),
             meta("name", "TEXT", ValueKind::Text),
@@ -378,6 +411,7 @@ pub fn genres_page() -> RowPage {
         kind,
     };
     RowPage {
+        positions: None,
         columns: vec![
             meta("id", "INTEGER", ValueKind::Numeric),
             meta("parent_id", "INTEGER", ValueKind::Numeric),
@@ -455,6 +489,7 @@ pub fn editions_page() -> RowPage {
         ]
     };
     RowPage {
+        positions: None,
         columns: vec![
             meta("id", "INTEGER", ValueKind::Numeric),
             meta("isbn", "TEXT", ValueKind::Text),

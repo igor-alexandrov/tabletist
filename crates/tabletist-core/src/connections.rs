@@ -12,6 +12,8 @@ use crate::env::Environment;
 use crate::paths::AppDirs;
 
 pub(crate) mod file;
+pub mod groups;
+pub mod join;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ConnectionId(pub String);
@@ -104,6 +106,11 @@ impl Agents {
 pub struct SavedConnection {
     pub id: ConnectionId,
     pub name: String,
+    /// The group the person put it in, as they wrote it; `None` until
+    /// they do, so the Connections list places it by its rule: under a
+    /// name it shares, else Local or Remote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     /// What the connection is. Its colour everywhere comes from this.
     pub environment: Environment,
     /// Read-only as the user set it; `None` until they do, so the
@@ -127,21 +134,42 @@ impl SavedConnection {
     /// environment's default. A user who never chose follows the
     /// environment when it changes.
     pub fn read_only(&self) -> bool {
-        self.read_only
-            .unwrap_or(self.environment.read_only_by_default())
+        read_only_of(self.spec.driver, self.read_only, self.environment)
     }
 
     /// The access its sessions open with.
     pub fn access(&self) -> tabletist_db::Access {
-        access(self.read_only, self.environment)
+        access(self.spec.driver, self.read_only, self.environment)
     }
 }
 
-/// The access a session opens with: read-only as the box says, else as
-/// `environment` has it by default. An open tab asks with its own
-/// environment, which a relabelled saved entry does not change.
-pub fn access(read_only: Option<bool>, environment: Environment) -> tabletist_db::Access {
-    if read_only.unwrap_or(environment.read_only_by_default()) {
+/// Whether a connection of `driver` is read-only: as the box says, else as
+/// `environment` has it by default. Files are read-only until the box is
+/// turned off, whatever the environment.
+fn read_only_of(
+    driver: tabletist_db::Driver,
+    read_only: Option<bool>,
+    environment: Environment,
+) -> bool {
+    use tabletist_db::Driver;
+    read_only.unwrap_or(match driver {
+        Driver::Files => true,
+        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery => {
+            environment.read_only_by_default()
+        }
+    })
+}
+
+/// The access a session of `driver` opens with: read-only as the box
+/// says, else by default: Files read-only, others as `environment` has it
+/// (see `SavedConnection::read_only`). An open tab asks with its
+/// own environment, which a relabelled saved entry does not change.
+pub fn access(
+    driver: tabletist_db::Driver,
+    read_only: Option<bool>,
+    environment: Environment,
+) -> tabletist_db::Access {
+    if read_only_of(driver, read_only, environment) {
         tabletist_db::Access::ReadOnly
     } else {
         tabletist_db::Access::Writable
@@ -310,6 +338,7 @@ impl StoredConnection {
         let saved = SavedConnection {
             id: self.id,
             name: self.name,
+            group: None,
             environment,
             read_only: self.read_only,
             password: self.password,
@@ -591,7 +620,9 @@ impl SavedConnections {
         Some(new_id)
     }
 
-    /// Connections whose name or summary contains `text`, ignoring case.
+    /// Connections whose name, group or summary contains `text`, ignoring
+    /// case. The group is the one the person gave: Local and Remote are
+    /// no words to find a connection by.
     pub fn search(&self, text: &str) -> Vec<&SavedConnection> {
         let needle = text.trim().to_lowercase();
         self.connections
@@ -599,6 +630,10 @@ impl SavedConnections {
             .filter(|connection| {
                 needle.is_empty()
                     || connection.name.to_lowercase().contains(&needle)
+                    || connection
+                        .group
+                        .as_ref()
+                        .is_some_and(|group| group.to_lowercase().contains(&needle))
                     || connection.spec.summary().to_lowercase().contains(&needle)
             })
             .collect()
@@ -606,30 +641,32 @@ impl SavedConnections {
 }
 
 /// When something last happened, as the picker says it: `2 min ago`,
-/// `yesterday`, `Sep 12`, or `never`. `now` and `then` are seconds since the
-/// Unix epoch; days count in UTC.
-pub fn when(then: Option<u64>, now: u64) -> String {
+/// `yesterday`, `Sep 12`, or `never`, in `locale`. `now` and `then` are
+/// seconds since the Unix epoch; days count in UTC.
+pub fn when(locale: crate::i18n::Locale, then: Option<u64>, now: u64) -> String {
+    use crate::i18n::{fill, gettext, numbers, pgettext};
     let Some(then) = then else {
-        return "never".into();
+        // Translators: a connection never used, as "Last used {when}" says it.
+        return pgettext(locale, "last used", "never").into_owned();
     };
     let ago = now.saturating_sub(then);
     let days = now / 86_400 - then / 86_400;
+    let count = |words: &str, n: u64| fill(words, &[("{n}", &numbers::number(locale, n))]);
     match ago {
-        0..60 => "just now".into(),
-        60..3_600 => format!("{} min ago", ago / 60),
-        _ if days == 0 => format!("{} h ago", ago / 3_600),
-        _ if days == 1 => "yesterday".into(),
+        0..60 => pgettext(locale, "last used", "just now").into_owned(),
+        60..3_600 => count(&gettext(locale, "{n} min ago"), ago / 60),
+        _ if days == 0 => count(&gettext(locale, "{n} h ago"), ago / 3_600),
+        _ if days == 1 => pgettext(locale, "last used", "yesterday").into_owned(),
         _ => {
-            const MONTHS: [&str; 12] = [
-                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-            ];
             let (year, month, day) = civil(then / 86_400);
             let (this_year, _, _) = civil(now / 86_400);
-            let date = format!("{} {day}", MONTHS[month as usize - 1]);
+            let month = i8::try_from(month).unwrap_or(1);
+            let day = i8::try_from(day).unwrap_or(1);
             if year == this_year {
-                date
+                numbers::short_day(locale, month, day)
             } else {
-                format!("{date}, {year}")
+                let year = i16::try_from(year).unwrap_or(i16::MAX);
+                numbers::dated_day(locale, year, month, day)
             }
         }
     }
@@ -659,12 +696,18 @@ mod tests {
     fn last_use_reads_as_the_picker_says_it() {
         // 2026-09-29 12:00 UTC.
         let now = 1_790_683_200;
-        assert_eq!(when(None, now), "never");
-        assert_eq!(when(Some(now - 120), now), "2 min ago");
-        assert_eq!(when(Some(now - 86_400), now), "yesterday");
+        let english = |then| when(crate::i18n::Locale::English, then, now);
+        assert_eq!(english(None), "never");
+        assert_eq!(english(Some(now - 120)), "2 min ago");
+        assert_eq!(english(Some(now - 86_400)), "yesterday");
         // 2026-09-12.
-        assert_eq!(when(Some(now - 17 * 86_400), now), "Sep 12");
-        assert_eq!(when(Some(now - 400 * 86_400), now), "Aug 25, 2025");
+        assert_eq!(english(Some(now - 17 * 86_400)), "Sep 12");
+        assert_eq!(english(Some(now - 400 * 86_400)), "Aug 25, 2025");
+        let russian = |then| when(crate::i18n::Locale::Russian, then, now);
+        assert_eq!(russian(None), "никогда");
+        assert_eq!(russian(Some(now - 120)), "2 мин назад");
+        assert_eq!(russian(Some(now - 86_400)), "вчера");
+        assert_eq!(russian(Some(now - 400 * 86_400)), "25 авг. 2025 г.");
     }
 
     #[test]
@@ -687,6 +730,7 @@ mod tests {
         SavedConnection {
             id: ConnectionId::new(),
             name: name.into(),
+            group: None,
             environment: Environment::None,
             read_only: None,
             password: PasswordMode::None,
@@ -1096,6 +1140,37 @@ mod tests {
     }
 
     #[test]
+    fn search_matches_the_group_the_person_gave() {
+        let mut store = SavedConnections::default();
+        store.upsert(SavedConnection {
+            group: Some("Side projects".into()),
+            ..saved("Playground", "/srv/playground.db")
+        });
+        store.upsert(saved("Rails test", "/srv/test.db"));
+        let names = |text: &str| -> Vec<String> {
+            store.search(text).iter().map(|c| c.name.clone()).collect()
+        };
+        assert_eq!(names("side PROJ"), vec!["Playground"]);
+        // The rule's own groups are no words of a connection's.
+        assert!(names("Local").is_empty());
+    }
+
+    #[test]
+    fn a_duplicate_keeps_its_group() {
+        let mut store = SavedConnections::default();
+        let original = SavedConnection {
+            group: Some("Experiments".into()),
+            ..saved("Playground", "/p.db")
+        };
+        store.upsert(original.clone());
+        let copy = store.duplicate(&original.id).unwrap();
+        assert_eq!(
+            store.get(&copy).unwrap().group.as_deref(),
+            Some("Experiments")
+        );
+    }
+
+    #[test]
     fn password_modes_default_to_none_and_round_trip() {
         let old: SavedConnection = serde_json::from_str(
             r#"{"id": "x", "name": "Old", "environment": "none",
@@ -1260,5 +1335,25 @@ mod tests {
         assert_eq!(connection.access(), tabletist_db::Access::ReadOnly);
         connection.read_only = Some(false);
         assert_eq!(connection.access(), tabletist_db::Access::Writable);
+    }
+
+    #[test]
+    fn files_open_read_only_whatever_the_environment_until_the_box_is_off() {
+        let mut files = saved("Bookshop exports", "/bookshop.db");
+        files.spec = tabletist_db::ConnectSpec::files(tabletist_db::files::Source::Folder(
+            "/data/bookshop-exports".into(),
+        ));
+        files.read_only = None;
+        for environment in [Environment::Local, Environment::Dev, Environment::None] {
+            files.environment = environment;
+            assert_eq!(
+                files.access(),
+                tabletist_db::Access::ReadOnly,
+                "{environment:?}"
+            );
+            assert!(files.read_only());
+        }
+        files.read_only = Some(false);
+        assert_eq!(files.access(), tabletist_db::Access::Writable);
     }
 }

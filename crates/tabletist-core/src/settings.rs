@@ -4,6 +4,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use crate::i18n::{LanguageTag, Locale};
 use crate::keymap::Layout;
 use crate::paths::AppDirs;
 use crate::util::toml_string;
@@ -38,6 +39,77 @@ impl Timestamps {
         [Self::Second, Self::Full]
             .into_iter()
             .find(|choice| choice.name() == name)
+    }
+}
+
+/// The language the interface is drawn in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Language {
+    /// The system's first language where the app has a catalog for it,
+    /// else English.
+    #[default]
+    System,
+    /// One the person chose.
+    Fixed(Locale),
+}
+
+impl Language {
+    /// As the file says it: `system`, `en`, `pt-BR`, `ru`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Fixed(locale) => locale.tag(),
+        }
+    }
+
+    /// The language the file names, where the app ships it: `system` in
+    /// any case, or a tag whose language has a catalog (`ru`, `RU`,
+    /// `ru-RU`). Anything else is no value: the line is shown as wrong and
+    /// left.
+    pub fn from_name(name: &str) -> Option<Self> {
+        if name.eq_ignore_ascii_case("system") {
+            return Some(Self::System);
+        }
+        LanguageTag::parse(name)
+            .as_ref()
+            .and_then(Locale::from_tag)
+            .map(Self::Fixed)
+    }
+
+    /// The language the window is drawn in, where `system` is the system's
+    /// first language: only that one counts, and with no catalog for it
+    /// the window is English.
+    pub fn resolve(self, system: Option<&LanguageTag>) -> Locale {
+        match self {
+            Self::Fixed(locale) => locale,
+            Self::System => system.and_then(Locale::from_tag).unwrap_or_default(),
+        }
+    }
+
+    /// Whether the system's first language has a catalog, so that System
+    /// is an entry of its own.
+    pub fn system_listed(system: Option<&LanguageTag>) -> bool {
+        system.and_then(Locale::from_tag).is_some()
+    }
+
+    /// The language menu's entries, in order: System where the system's
+    /// first language has a catalog, then each language the app ships.
+    pub fn choices(system: Option<&LanguageTag>) -> Vec<Self> {
+        let system = Self::system_listed(system).then_some(Self::System);
+        system
+            .into_iter()
+            .chain(Locale::ALL.into_iter().map(Self::Fixed))
+            .collect()
+    }
+
+    /// The entry the menu marks: this one, but System as English where
+    /// System is no entry (the system's language has no catalog). The
+    /// file keeps `system`, so the app follows a catalog that ships later.
+    pub fn shown(self, system: Option<&LanguageTag>) -> Self {
+        match self {
+            Self::System if !Self::system_listed(system) => Self::Fixed(Locale::English),
+            other => other,
+        }
     }
 }
 
@@ -180,6 +252,40 @@ impl TableList {
     }
 }
 
+/// How the Connections list heads its connections: by the groups they
+/// are in, or by their environments.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConnectionsBy {
+    #[default]
+    Groups,
+    Environment,
+}
+
+impl ConnectionsBy {
+    /// As the file says it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Groups => "groups",
+            Self::Environment => "environment",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Groups, Self::Environment]
+            .into_iter()
+            .find(|choice| choice.name() == name)
+    }
+
+    /// The other one: what the switch's key turns to.
+    pub fn other(self) -> Self {
+        match self {
+            Self::Groups => Self::Environment,
+            Self::Environment => Self::Groups,
+        }
+    }
+}
+
 /// How much of its environment's colour the connection bar takes: the
 /// tint and the stripe or label, or the stripe or label alone. Production
 /// is tinted either way.
@@ -207,41 +313,135 @@ impl EnvBar {
     }
 }
 
-/// How large macOS's and Windows's own text is: the sidebar, the tabs,
-/// the buttons and the inspector's labels. The data has a size of its own.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum InterfaceSize {
-    Small,
-    #[default]
-    Default,
-    Large,
+/// What `appearance.look` says: the OS's classic look, or the Omarchy
+/// experience. No value is the look the OS draws without one
+/// ([`crate::theme::Look::chosen`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LookChoice {
+    /// macOS's look on macOS and Linux, the standard look on Windows.
+    Classic,
+    /// The terminal look, keyboard first.
+    Omarchy,
 }
 
-impl InterfaceSize {
-    /// In the order the window draws them.
-    pub const ALL: [InterfaceSize; 3] = [Self::Small, Self::Default, Self::Large];
-
+impl LookChoice {
     /// As the file says it.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Small => "small",
-            Self::Default => "default",
-            Self::Large => "large",
+            Self::Classic => "classic",
+            Self::Omarchy => "omarchy",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|choice| choice.name() == name)
+        [Self::Classic, Self::Omarchy]
+            .into_iter()
+            .find(|choice| choice.name() == name)
     }
 
-    /// The size of the body text in points: 12, 13 or 14. Every other
-    /// style of the interface keeps its size to it.
-    pub fn points(self) -> f32 {
-        match self {
-            Self::Small => 12.0,
-            Self::Default => 13.0,
-            Self::Large => 14.0,
+    /// The choice a look drawn is: the terminal's, or a classic one.
+    pub fn of(terminal: bool) -> Self {
+        if terminal {
+            Self::Omarchy
+        } else {
+            Self::Classic
         }
+    }
+
+    /// Whether it is the terminal look.
+    pub fn terminal(self) -> bool {
+        self == Self::Omarchy
+    }
+}
+
+/// How large macOS's and Windows's window draws everything: its text, its
+/// controls, its rows and its spacing, as one zoom on top of the display's
+/// own scale. The data's size applies on top of it. In percent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct UiScale(u16);
+
+impl UiScale {
+    /// Every scale the window offers, smallest first: the menu's and the
+    /// steps of the keys.
+    pub const ALL: [UiScale; 8] = [
+        Self(90),
+        Self(100),
+        Self(110),
+        Self(125),
+        Self(150),
+        Self(175),
+        Self(200),
+        Self(250),
+    ];
+
+    pub const DEFAULT: UiScale = Self(100);
+
+    pub fn percent(self) -> u16 {
+        self.0
+    }
+
+    /// What egui's zoom factor is set to.
+    pub fn factor(self) -> f32 {
+        f32::from(self.0) / 100.0
+    }
+
+    /// The body text's size at this scale, in whole pixels: the design's
+    /// 13 times the scale, to the nearest.
+    pub fn text_px(self) -> u16 {
+        (13 * self.0 + 50) / 100
+    }
+
+    /// As the file says it: `1.25`.
+    pub fn name(self) -> &'static str {
+        match self.0 {
+            90 => "0.9",
+            110 => "1.1",
+            125 => "1.25",
+            150 => "1.5",
+            175 => "1.75",
+            200 => "2.0",
+            250 => "2.5",
+            100 => "1.0",
+            other => unreachable!("no interface scale is {other}%"),
+        }
+    }
+
+    /// The scale `value` is, one of [`Self::ALL`]: `None` for any other.
+    pub fn of(value: f64) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|scale| (f64::from(scale.0) - value * 100.0).abs() < 1e-6)
+    }
+
+    /// The scale a step larger or smaller, no further than the ends.
+    pub fn stepped(self, larger: bool) -> Self {
+        let at = Self::ALL
+            .iter()
+            .position(|scale| *scale == self)
+            .unwrap_or(1);
+        let at = if larger {
+            (at + 1).min(Self::ALL.len() - 1)
+        } else {
+            at.saturating_sub(1)
+        };
+        Self::ALL[at]
+    }
+
+    /// What an older version's `appearance.interface_size` comes to: the
+    /// body's 12, 13 and 14 points.
+    fn from_size_name(name: &str) -> Option<Self> {
+        match name {
+            "small" => Some(Self(90)),
+            "default" => Some(Self(100)),
+            "large" => Some(Self(110)),
+            _ => None,
+        }
+    }
+}
+
+impl Default for UiScale {
+    fn default() -> Self {
+        Self::DEFAULT
     }
 }
 
@@ -278,7 +478,7 @@ impl FontSize {
 
 /// The sizes a look's text can take, and the step between them. macOS and
 /// Windows size the data from 11 to 16 points by halves, 12.5 to start
-/// with; the terminal look sizes everything from 9 to 24 by whole points,
+/// with; the terminal look sizes everything from 9 to 32 by whole points,
 /// 13 to start with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FontSizes {
@@ -294,7 +494,7 @@ impl FontSizes {
         if terminal {
             Self {
                 min: FontSize(18),
-                max: FontSize(48),
+                max: FontSize(64),
                 default: FontSize(26),
                 step: 2,
             }
@@ -609,6 +809,10 @@ impl Launch {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// The language the interface is drawn in. Not in an older version's
+    /// `settings.json`, which had none.
+    #[serde(skip)]
+    pub language: Language,
     /// What a launch opens: the windows open at the last quit, the
     /// saved connections, or one of them. Not in an older version's
     /// `settings.json`, which had none.
@@ -648,13 +852,17 @@ pub struct Settings {
     pub idle_disconnect: Idle,
     /// Show `pg_catalog`, `information_schema`, `mysql`, `sys` and friends.
     pub show_system_schemas: bool,
+    /// The look: the OS's classic one or the Omarchy experience. `None`
+    /// until the user sets it: the look the OS draws without one.
+    #[serde(skip)]
+    pub look: Option<LookChoice>,
     /// The theme each look draws. Older versions wrote a palette file's
     /// name here, which the terminal look still reads.
     #[serde(rename = "custom_theme")]
     pub theme: Theme,
-    /// How large the interface's own text is, on macOS and Windows.
+    /// How large macOS's and Windows's window draws everything.
     #[serde(skip)]
-    pub interface_size: InterfaceSize,
+    pub ui_scale: UiScale,
     /// The font the data is drawn in on macOS (a bundled one, by name), or
     /// the terminal look's one font (a fontconfig name). `None` until the
     /// user sets it: the look's own, IBM Plex Mono or the system's
@@ -734,6 +942,8 @@ pub struct Settings {
     pub table_list: TableList,
     /// How the connection bar shows a connection's environment.
     pub env_bar: EnvBar,
+    /// How the Connections list heads its connections.
+    pub connections_by: ConnectionsBy,
     /// How often a check for a newer release runs on its own.
     #[serde(skip)]
     pub update_check: UpdateCheck,
@@ -751,6 +961,7 @@ pub struct Settings {
 /// A key of the settings file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
+    Language,
     OnLaunch,
     RestoreTabs,
     PageSize,
@@ -787,8 +998,12 @@ pub enum Key {
     McpEnabled,
     McpLogDays,
     McpNotify,
+    Look,
     Theme,
-    InterfaceSize,
+    /// `appearance.interface_size`, which older versions wrote: read
+    /// into the scale, never written.
+    OldInterfaceSize,
+    UiScale,
     Font,
     FontSize,
     RowHeight,
@@ -798,13 +1013,15 @@ pub enum Key {
     EnvBar,
     UpdatesCheck,
     UpdatesSkip,
+    ConnectionsGroupBy,
 }
 
 impl Key {
     /// In the order the file has them: a table's keys together.
     /// An old key comes before the one that took its place: the new one
     /// is read over it.
-    pub const ALL: [Key; 43] = [
+    pub const ALL: [Key; 47] = [
+        Self::Language,
         Self::OnLaunch,
         Self::RestoreTabs,
         Self::PageSize,
@@ -837,8 +1054,10 @@ impl Key {
         Self::McpEnabled,
         Self::McpLogDays,
         Self::McpNotify,
+        Self::Look,
         Self::Theme,
-        Self::InterfaceSize,
+        Self::OldInterfaceSize,
+        Self::UiScale,
         Self::Font,
         Self::FontSize,
         Self::RowHeight,
@@ -848,11 +1067,13 @@ impl Key {
         Self::EnvBar,
         Self::UpdatesCheck,
         Self::UpdatesSkip,
+        Self::ConnectionsGroupBy,
     ];
 
     /// The key's table and its name there.
     pub fn path(self) -> (&'static str, &'static str) {
         match self {
+            Self::Language => ("interface", "language"),
             Self::OnLaunch => ("startup", "on_launch"),
             Self::RestoreTabs => ("startup", "restore_tabs"),
             Self::PageSize => ("data", "page_size"),
@@ -885,8 +1106,10 @@ impl Key {
             Self::McpEnabled => ("mcp", "enabled"),
             Self::McpLogDays => ("mcp", "log_days"),
             Self::McpNotify => ("mcp", "notify"),
+            Self::Look => ("appearance", "look"),
             Self::Theme => ("appearance", "theme"),
-            Self::InterfaceSize => ("appearance", "interface_size"),
+            Self::OldInterfaceSize => ("appearance", "interface_size"),
+            Self::UiScale => ("appearance", "ui_scale"),
             Self::Font => ("appearance", "font"),
             Self::FontSize => ("appearance", "font_size"),
             Self::RowHeight => ("appearance.grid", "row_height"),
@@ -896,6 +1119,7 @@ impl Key {
             Self::EnvBar => ("appearance.env", "bar"),
             Self::UpdatesCheck => ("updates", "check"),
             Self::UpdatesSkip => ("updates", "skip"),
+            Self::ConnectionsGroupBy => ("connections", "group_by"),
         }
     }
 
@@ -904,6 +1128,7 @@ impl Key {
         match self {
             Self::SqlLimit => Some(Self::OldSqlLimit),
             Self::SqlTimeoutSecs => Some(Self::OldSqlTimeoutSecs),
+            Self::UiScale => Some(Self::OldInterfaceSize),
             _ => None,
         }
     }
@@ -913,6 +1138,7 @@ impl Key {
     /// value: see [`Settings::note`].
     fn note(self) -> Option<&'static str> {
         match self {
+            Self::Language => Some("system | \"en\" | \"pt-BR\" | \"ru\""),
             Self::OnLaunch => Some("restore | connections | \"conn:<id>\""),
             Self::Timestamps => Some("second | full"),
             Self::Tz => Some("system | utc | \"Area/City\""),
@@ -928,33 +1154,51 @@ impl Key {
             Self::Keywords => Some("upper | lower | keep"),
             Self::Commas => Some("trailing | leading"),
             Self::HistoryKeep => Some("0 keeps none"),
+            Self::Look => Some("classic | omarchy"),
             Self::RowHeight => Some("compact | regular | roomy"),
             Self::TableList => Some("tree | flat"),
             Self::EnvBar => Some("tint | label"),
             Self::UpdatesCheck => Some("daily | weekly | never"),
             Self::UpdatesSkip => Some("a version to stop offering"),
-            Self::InterfaceSize => Some("small | default | large"),
+            Self::ConnectionsGroupBy => Some("groups | environment"),
+            Self::UiScale => Some("0.9 | 1.0 | 1.1 | 1.25 | 1.5 | 1.75 | 2.0 | 2.5"),
+            // The terminal look's one size, where it is the look drawn with
+            // none chosen; the others' data has 11 to 16. A file that
+            // chooses a look has its look's.
+            Self::FontSize if cfg!(target_os = "linux") => Some(TERMINAL_SIZES),
             // The fonts of the look the platform draws, as the theme's.
             // Windows draws its data in Inter, whatever the key says.
             Self::Font if cfg!(target_os = "linux") => Some("fontconfig name"),
             Self::Font if cfg!(target_os = "macos") => {
                 Some("\"IBM Plex Mono\" | \"JetBrains Mono\"")
             }
-            // The values of the look the platform draws: Linux has the
-            // terminal look, the others the system's light and dark.
-            Self::Theme => Some(if cfg!(target_os = "linux") {
-                "omarchy | \"Tokyo Night\" | path"
-            } else {
-                "system | light | dark"
-            }),
+            // The values of the look the platform draws with none chosen:
+            // Linux has the terminal look, the others the system's light
+            // and dark. A file that chooses one has its look's.
+            Self::Theme => Some(theme_note(cfg!(target_os = "linux"))),
             _ => None,
         }
+    }
+}
+
+/// The terminal look's font sizes, as the file's note says them.
+const TERMINAL_SIZES: &str = "9 to 32";
+
+/// The values the theme takes in the terminal look (`terminal`) or the
+/// others, as the file notes them.
+fn theme_note(terminal: bool) -> &'static str {
+    if terminal {
+        "omarchy | \"Tokyo Night\" | path"
+    } else {
+        "system | light | dark"
     }
 }
 
 /// An option the Settings window shows: one row of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptionId {
+    /// The interface's language: `interface.language`.
+    Language,
     /// What a launch opens: `startup.on_launch`.
     OnLaunch,
     /// Whether a connection reopens its tables: `startup.restore_tabs`.
@@ -981,9 +1225,11 @@ pub enum OptionId {
     LogDays,
     /// Whether a new agent is told of: `mcp.notify`.
     AgentsNotify,
+    /// The classic look or the Omarchy experience: `appearance.look`.
+    Look,
     Theme,
-    /// macOS's and Windows's Interface size: `appearance.interface_size`.
-    InterfaceSize,
+    /// macOS's and Windows's Interface scale: `appearance.ui_scale`.
+    InterfaceScale,
     /// The data font, or the terminal look's font: `appearance.font`.
     Font,
     /// The size that goes with it: `appearance.font_size`.
@@ -1024,7 +1270,8 @@ pub enum OptionId {
 impl OptionId {
     /// Every option, the General pane's, the Appearance pane's, the Editor
     /// pane's, the Agents pane's and then the Updates pane's.
-    pub const ALL: [OptionId; 39] = [
+    pub const ALL: [OptionId; 41] = [
+        Self::Language,
         Self::OnLaunch,
         Self::RestoreTabs,
         Self::PageSize,
@@ -1036,8 +1283,9 @@ impl OptionId {
         Self::ProductionReadOnly,
         Self::ConfirmCloseEdits,
         Self::IdleDisconnect,
+        Self::Look,
         Self::Theme,
-        Self::InterfaceSize,
+        Self::InterfaceScale,
         Self::Font,
         Self::FontSize,
         Self::RowHeight,
@@ -1066,7 +1314,8 @@ impl OptionId {
         Self::UpdatesCheck,
     ];
     /// The General pane's, in the order it has them.
-    pub const GENERAL: [OptionId; 11] = [
+    pub const GENERAL: [OptionId; 12] = [
+        Self::Language,
         Self::OnLaunch,
         Self::RestoreTabs,
         Self::PageSize,
@@ -1079,7 +1328,9 @@ impl OptionId {
         Self::ConfirmCloseEdits,
         Self::IdleDisconnect,
     ];
-    /// The General pane's sections, in order: Startup, Data and Safety.
+    /// The General pane's sections, in order: Language, Startup, Data and
+    /// Safety.
+    pub const LANGUAGE: [OptionId; 1] = [Self::Language];
     pub const STARTUP: [OptionId; 2] = [Self::OnLaunch, Self::RestoreTabs];
     pub const DATA: [OptionId; 6] = [
         Self::PageSize,
@@ -1094,13 +1345,16 @@ impl OptionId {
         Self::ConfirmCloseEdits,
         Self::IdleDisconnect,
     ];
-    /// The Appearance pane's, in the order it has them: its Theme
-    /// section's, its Text section's, its Grid section's, then its
-    /// Environment section's. Each look shows the Text section's its own
-    /// way ([`OptionId::TEXT`], [`OptionId::TERMINAL_TEXT`]).
-    pub const APPEARANCE: [OptionId; 9] = [
+    /// The Appearance pane's, in the order it has them: the look's (the
+    /// terminal look's Interface section; beside the theme's tiles on
+    /// macOS and Windows), its Theme section's, its Text section's, its
+    /// Grid section's, then its Environment section's. Each look shows the
+    /// Text section's its own way ([`OptionId::TEXT`],
+    /// [`OptionId::TERMINAL_TEXT`]).
+    pub const APPEARANCE: [OptionId; 10] = [
+        Self::Look,
         Self::Theme,
-        Self::InterfaceSize,
+        Self::InterfaceScale,
         Self::Font,
         Self::FontSize,
         Self::RowHeight,
@@ -1109,10 +1363,11 @@ impl OptionId {
         Self::TableList,
         Self::EnvBar,
     ];
+    pub const INTERFACE: [OptionId; 1] = [Self::Look];
     pub const THEME: [OptionId; 1] = [Self::Theme];
     /// macOS's and Windows's Text section: the interface's size, and the
     /// data font's row, which has the size's menu beside the font's.
-    pub const TEXT: [OptionId; 2] = [Self::InterfaceSize, Self::Font];
+    pub const TEXT: [OptionId; 2] = [Self::InterfaceScale, Self::Font];
     /// The terminal look's: one font and one size for everything.
     pub const TERMINAL_TEXT: [OptionId; 2] = [Self::Font, Self::FontSize];
     pub const GRID: [OptionId; 4] = [
@@ -1182,6 +1437,7 @@ impl OptionId {
     /// The key of the file the option is stored under.
     pub fn key(self) -> Key {
         match self {
+            Self::Language => Key::Language,
             Self::OnLaunch => Key::OnLaunch,
             Self::RestoreTabs => Key::RestoreTabs,
             Self::PageSize => Key::PageSize,
@@ -1196,8 +1452,9 @@ impl OptionId {
             Self::AgentsOn => Key::McpEnabled,
             Self::LogDays => Key::McpLogDays,
             Self::AgentsNotify => Key::McpNotify,
+            Self::Look => Key::Look,
             Self::Theme => Key::Theme,
-            Self::InterfaceSize => Key::InterfaceSize,
+            Self::InterfaceScale => Key::UiScale,
             Self::Font => Key::Font,
             Self::FontSize => Key::FontSize,
             Self::RowHeight => Key::RowHeight,
@@ -1233,6 +1490,7 @@ impl OptionId {
 /// An option with a value: what a key, a click or a reset sets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OptionValue {
+    Language(Language),
     OnLaunch(Launch),
     RestoreTabs(bool),
     PageSize(u32),
@@ -1248,8 +1506,10 @@ pub enum OptionValue {
     AgentsOn(bool),
     LogDays(u32),
     AgentsNotify(bool),
+    /// `None` is the OS's own look.
+    Look(Option<LookChoice>),
     Theme(ThemeChoice),
-    InterfaceSize(InterfaceSize),
+    InterfaceScale(UiScale),
     /// `None` is the look's own font.
     Font(Option<String>),
     /// `None` is the look's own size.
@@ -1306,12 +1566,19 @@ impl OptionValue {
             {
                 Self::Keywords(None)
             }
+            // The look drawn while nothing is set is the OS's own.
+            Self::Look(Some(choice))
+                if settings.look.is_none() && choice == LookChoice::of(terminal) =>
+            {
+                Self::Look(None)
+            }
             other => other,
         }
     }
 
     pub fn option(&self) -> OptionId {
         match self {
+            Self::Language(_) => OptionId::Language,
             Self::OnLaunch(_) => OptionId::OnLaunch,
             Self::RestoreTabs(_) => OptionId::RestoreTabs,
             Self::PageSize(_) => OptionId::PageSize,
@@ -1326,8 +1593,9 @@ impl OptionValue {
             Self::AgentsOn(_) => OptionId::AgentsOn,
             Self::LogDays(_) => OptionId::LogDays,
             Self::AgentsNotify(_) => OptionId::AgentsNotify,
+            Self::Look(_) => OptionId::Look,
             Self::Theme(_) => OptionId::Theme,
-            Self::InterfaceSize(_) => OptionId::InterfaceSize,
+            Self::InterfaceScale(_) => OptionId::InterfaceScale,
             Self::Font(_) => OptionId::Font,
             Self::FontSize(_) => OptionId::FontSize,
             Self::RowHeight(_) => OptionId::RowHeight,
@@ -1357,6 +1625,7 @@ impl OptionValue {
     /// Puts the value in `settings`.
     pub fn set(&self, settings: &mut Settings) {
         match self.clone() {
+            Self::Language(language) => settings.language = language,
             Self::OnLaunch(launch) => settings.on_launch = launch,
             Self::RestoreTabs(on) => settings.restore_tabs = on,
             Self::PageSize(size) => settings.page_size = size,
@@ -1371,6 +1640,7 @@ impl OptionValue {
             Self::AgentsOn(on) => settings.mcp_enabled = on,
             Self::LogDays(days) => settings.mcp_log_days = days,
             Self::AgentsNotify(on) => settings.mcp_notify = on,
+            Self::Look(choice) => settings.look = choice,
             Self::Theme(choice) => {
                 settings.theme = match choice {
                     ThemeChoice::Unset => Theme::Unset,
@@ -1383,7 +1653,7 @@ impl OptionValue {
                     ThemeChoice::Pinned => return,
                 }
             }
-            Self::InterfaceSize(size) => settings.interface_size = size,
+            Self::InterfaceScale(scale) => settings.ui_scale = scale,
             Self::Font(font) => settings.font = font,
             Self::FontSize(size) => settings.font_size = size,
             Self::RowHeight(height) => settings.row_height = height,
@@ -1449,6 +1719,12 @@ const HEADER: &str = "# written by tabletist, safe to edit by hand\n";
 const MAX_LINES: usize = 1_000;
 const MAX_BYTES: usize = 64 * 1024;
 
+/// Whether `text` is longer than a settings file is read to (`MAX_LINES`,
+/// `MAX_BYTES`): the reader ignores all of it.
+fn too_long(text: &str) -> bool {
+    text.len() > MAX_BYTES || text.lines().count() > MAX_LINES
+}
+
 /// Where a start's settings came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -1495,6 +1771,31 @@ impl Loaded {
 }
 
 impl Loaded {
+    /// The keys a start writes in their new place, once, taking the old key
+    /// out: of [`Self::MOVED_AT_START`], those read from the older key
+    /// alone (`appearance.interface_size` as `appearance.ui_scale`). A new
+    /// key on a line that was ignored is not one of them: the old key
+    /// stands for it, and both lines stay as they were written until the
+    /// setting is changed.
+    pub fn migrated(&self) -> Vec<Key> {
+        let read = |key: Key| self.lines.iter().any(|(line, _)| *line == key);
+        let (working, _) = readable(&self.text);
+        let ignored: Vec<Key> = self
+            .invalid
+            .iter()
+            .filter_map(|line| key_on_line(&self.text, &working, *line))
+            .collect();
+        Self::MOVED_AT_START
+            .into_iter()
+            .filter(|key| key.replaced().is_some_and(read) && !read(*key) && !ignored.contains(key))
+            .collect()
+    }
+
+    /// The new keys a start moves an older one to. The editor's older
+    /// `sql_limit` and `sql_timeout_secs` are not: they give way the first
+    /// time the limit or the timeout is set, as they always have.
+    pub const MOVED_AT_START: [Key; 1] = [Key::UiScale];
+
     /// Says in the log which lines of `path` were ignored. Until a window
     /// shows them, the log is where a typo is told. More of them than
     /// anyone would look up are told by their number alone.
@@ -2024,6 +2325,7 @@ impl Settings {
     /// What `option` is set to.
     pub fn value(&self, option: OptionId) -> OptionValue {
         match option {
+            OptionId::Language => OptionValue::Language(self.language),
             OptionId::OnLaunch => OptionValue::OnLaunch(self.on_launch.clone()),
             OptionId::RestoreTabs => OptionValue::RestoreTabs(self.restore_tabs),
             OptionId::PageSize => OptionValue::PageSize(self.page_size),
@@ -2040,8 +2342,9 @@ impl Settings {
             OptionId::AgentsOn => OptionValue::AgentsOn(self.mcp_enabled),
             OptionId::LogDays => OptionValue::LogDays(self.mcp_log_days),
             OptionId::AgentsNotify => OptionValue::AgentsNotify(self.mcp_notify),
+            OptionId::Look => OptionValue::Look(self.look),
             OptionId::Theme => OptionValue::Theme(self.theme.choice()),
-            OptionId::InterfaceSize => OptionValue::InterfaceSize(self.interface_size),
+            OptionId::InterfaceScale => OptionValue::InterfaceScale(self.ui_scale),
             OptionId::Font => OptionValue::Font(self.font.clone()),
             OptionId::FontSize => OptionValue::FontSize(self.font_size),
             OptionId::RowHeight => OptionValue::RowHeight(self.row_height),
@@ -2110,6 +2413,9 @@ impl Settings {
             // System, UTC, and the zone the file names, where it names
             // one: any other is set in the file.
             OptionId::Tz => self.stepped_zone(None, forward),
+            // Without the system's language System is no entry: English
+            // and the languages after it.
+            OptionId::Language => self.stepped_language(None, forward),
             OptionId::Timestamps => OptionValue::Timestamps(if forward {
                 Timestamps::Full
             } else {
@@ -2154,24 +2460,15 @@ impl Settings {
                 OptionValue::LogDays(next.unwrap_or(days))
             }
             OptionId::AgentsNotify => OptionValue::AgentsNotify(forward),
+            // Classic at the left, Omarchy at the right.
+            OptionId::Look => OptionValue::Look(Some(LookChoice::of(forward))),
             // The terminal look's two: follow at the left, pin at the right.
             OptionId::Theme => OptionValue::Theme(if forward {
                 ThemeChoice::Pinned
             } else {
                 ThemeChoice::Omarchy
             }),
-            OptionId::InterfaceSize => {
-                let at = InterfaceSize::ALL
-                    .iter()
-                    .position(|choice| *choice == self.interface_size)
-                    .unwrap_or(1);
-                let next = if forward {
-                    (at + 1).min(InterfaceSize::ALL.len() - 1)
-                } else {
-                    at.saturating_sub(1)
-                };
-                OptionValue::InterfaceSize(InterfaceSize::ALL[next])
-            }
+            OptionId::InterfaceScale => OptionValue::InterfaceScale(self.ui_scale.stepped(forward)),
             // A name is set in the file: the window has none to step to.
             OptionId::Font => OptionValue::Font(self.font.clone()),
             // The terminal look's steps: the window steps the size there.
@@ -2283,6 +2580,26 @@ impl Settings {
         }
     }
 
+    /// The language one step from this one among the menu's entries
+    /// ([`Language::choices`]), where `system` is the system's first
+    /// language. It stops at either end.
+    pub fn stepped_language(&self, system: Option<&LanguageTag>, forward: bool) -> OptionValue {
+        let choices = Language::choices(system);
+        let shown = self.language.shown(system);
+        let at = choices
+            .iter()
+            .position(|choice| *choice == shown)
+            .unwrap_or(0);
+        let to = if forward {
+            (at + 1).min(choices.len() - 1)
+        } else {
+            at.saturating_sub(1)
+        };
+        // A step that stays leaves System as it is, not English in its place.
+        let language = if to == at { self.language } else { choices[to] };
+        OptionValue::Language(language)
+    }
+
     /// The zone one step from this one: System, UTC, then a named zone,
     /// the one set or else `named` (the last the session had), so that a
     /// step off it can come back. Any other zone is set in the file.
@@ -2336,6 +2653,15 @@ impl Settings {
                 let name = name.trim();
                 (!name.is_empty()).then(|| name.to_owned().into())
             }
+            (Key::Theme, _) if self.look.is_some() => {
+                self.look.map(|look| theme_note(look.terminal()).into())
+            }
+            // The terminal look's one size has its range; the others' is
+            // the data's, which the window keeps in its own.
+            (Key::FontSize, _) if self.look.is_some() => self
+                .look
+                .filter(|look| look.terminal())
+                .map(|_| TERMINAL_SIZES.into()),
             _ => key.note().map(Into::into),
         }
     }
@@ -2367,9 +2693,11 @@ impl Settings {
     /// The other value of an option that has two; `None` for one with more.
     pub fn flipped(&self, option: OptionId) -> Option<OptionValue> {
         match option {
-            OptionId::PageSize | OptionId::Tz | OptionId::IdleDisconnect | OptionId::OnLaunch => {
-                None
-            }
+            OptionId::PageSize
+            | OptionId::Tz
+            | OptionId::IdleDisconnect
+            | OptionId::OnLaunch
+            | OptionId::Language => None,
             OptionId::Timestamps => Some(OptionValue::Timestamps(match self.timestamps {
                 Timestamps::Second => Timestamps::Full,
                 Timestamps::Full => Timestamps::Second,
@@ -2389,12 +2717,17 @@ impl Settings {
             OptionId::AgentsOn => Some(OptionValue::AgentsOn(!self.mcp_enabled)),
             OptionId::LogDays => None,
             OptionId::AgentsNotify => Some(OptionValue::AgentsNotify(!self.mcp_notify)),
+            // Unset, it is flipped from classic: the window flips the
+            // settings as it shows them, with the look drawn in.
+            OptionId::Look => Some(OptionValue::Look(Some(LookChoice::of(
+                !self.look.is_some_and(LookChoice::terminal),
+            )))),
             // As the terminal look draws it: a pin, or the desktop followed.
             OptionId::Theme => Some(OptionValue::Theme(match self.theme.pin() {
                 Some(_) => ThemeChoice::Omarchy,
                 None => ThemeChoice::Pinned,
             })),
-            OptionId::InterfaceSize | OptionId::Font | OptionId::FontSize => None,
+            OptionId::InterfaceScale | OptionId::Font | OptionId::FontSize => None,
             OptionId::RowHeight => None,
             // Unset, it is flipped from off: the window flips the
             // settings as it shows them, with the look's default in.
@@ -2448,6 +2781,7 @@ impl Settings {
     /// out: a theme that is not set, and stripes left to the look.
     fn written(&self, key: Key) -> Option<String> {
         Some(match key {
+            Key::Language => toml_string(self.language.name()),
             Key::OnLaunch => toml_string(&self.on_launch.name()),
             Key::RestoreTabs => self.restore_tabs.to_string(),
             Key::PageSize => self.page_size.to_string(),
@@ -2480,8 +2814,11 @@ impl Settings {
             Key::McpEnabled => self.mcp_enabled.to_string(),
             Key::McpLogDays => self.mcp_log_days.to_string(),
             Key::McpNotify => self.mcp_notify.to_string(),
+            Key::Look => toml_string(self.look?.name()),
             Key::Theme => toml_string(self.theme.text()?),
-            Key::InterfaceSize => toml_string(self.interface_size.name()),
+            // Read, never written: the scale is.
+            Key::OldInterfaceSize => return None,
+            Key::UiScale => self.ui_scale.name().to_owned(),
             Key::Font => toml_string(self.font.as_deref()?),
             Key::FontSize => self.font_size?.text(),
             Key::RowHeight => toml_string(self.row_height.name()),
@@ -2491,6 +2828,7 @@ impl Settings {
             Key::EnvBar => toml_string(self.env_bar.name()),
             Key::UpdatesCheck => toml_string(self.update_check.name()),
             Key::UpdatesSkip => toml_string(self.update_skip.as_deref()?),
+            Key::ConnectionsGroupBy => toml_string(self.connections_by.name()),
         })
     }
 
@@ -2514,8 +2852,22 @@ impl Settings {
     /// header line, and a table for the keys that are not at their
     /// default, in the order of [`Key::ALL`], each with its note.
     pub fn to_toml(&self) -> String {
-        keys::write(&self.write_into("", &Key::ALL), &self.keys)
+        // An empty text is always edited in place: it is never written whole.
+        let text = self
+            .edited("", &Key::ALL)
+            .unwrap_or_else(|| HEADER.to_owned());
+        keys::write(&text, &self.keys)
     }
+
+    /// Whether `text` is short enough to be read as a settings file: one
+    /// longer is ignored whole when the app starts, every setting in it.
+    pub fn fits(text: &str) -> bool {
+        !too_long(text)
+    }
+
+    /// The most lines, and bytes, a settings file is read to: what a
+    /// change that would not fit says it is over.
+    pub const LIMITS: (usize, usize) = (MAX_LINES, MAX_BYTES);
 
     /// `text` with its keys' tables saying what [`Settings::keys`] says,
     /// and nothing else of it changed (`keys::write`): the person's
@@ -2545,9 +2897,43 @@ impl Settings {
     /// with dotted keys can have a value replaced in place and nothing
     /// more: a key to add or take out there gets the file written as
     /// [`Settings::to_toml`] has it. So does a text too long to be read.
-    pub fn write_into(&self, text: &str, keys: &[Key]) -> String {
-        if text.len() > MAX_BYTES || text.lines().count() > MAX_LINES {
-            return self.to_toml();
+    ///
+    /// `None` where the text written would be too long to be read
+    /// (`MAX_LINES`, `MAX_BYTES`): saved, it would cost every setting in it
+    /// at the next start. The file is to be left as it is.
+    pub fn write_into(&self, text: &str, keys: &[Key]) -> Option<String> {
+        self.write_change(text, keys, false)
+    }
+
+    /// [`Self::write_into`], and with `shortcuts` the keys' tables written
+    /// too ([`Self::write_keys_into`]): one change of both, measured once
+    /// it is whole. Only the text to be saved has to fit; one on the way
+    /// to it can be longer.
+    pub fn write_change(&self, text: &str, keys: &[Key], shortcuts: bool) -> Option<String> {
+        let mut written = self.edited(text, keys).unwrap_or_else(|| self.to_toml());
+        if shortcuts {
+            // From a text that fit, or one written whole: what it can be
+            // on the way is not measured, only what it comes to.
+            written = keys::write_unmeasured(&written, &self.keys);
+        }
+        Self::fits(&written).then_some(written)
+    }
+
+    /// [`Self::write_into`] where it keeps the rest of `text` as it was,
+    /// and `None` where it would write the file whole instead, or the text
+    /// written would be too long to be read: what a change nobody asked
+    /// for (a start moving an older key) writes, or leaves the file alone.
+    pub fn write_kept(&self, text: &str, keys: &[Key]) -> Option<String> {
+        self.edited(text, keys)
+            .filter(|written| Self::fits(written))
+    }
+
+    /// `text` with `keys` written into it, the rest kept as it was, and
+    /// `None` where the file is to be written whole instead. The text
+    /// written is not measured: it can be too long to be read.
+    fn edited(&self, text: &str, keys: &[Key]) -> Option<String> {
+        if too_long(text) {
+            return None;
         }
         let text = if text.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
             HEADER
@@ -2599,7 +2985,7 @@ impl Settings {
                         // or with dotted keys, a header of its own would
                         // define it again: the file is written whole.
                         if !headed_parents(&document, &working, table_name) {
-                            return self.to_toml();
+                            return None;
                         }
                         new_tables.push((table_name, line(key, &literal)));
                     }
@@ -2648,7 +3034,7 @@ impl Settings {
                 (Some((found, value)), None) => {
                     let whole = found.span().start..value.span().end;
                     if !headed || !own_lines(&working, whole.clone()) {
-                        return self.to_toml();
+                        return None;
                     }
                     let lines = line_start(&working, whole.start)..line_end(&working, whole.end);
                     edits.push((lines, String::new()));
@@ -2660,7 +3046,7 @@ impl Settings {
                 }
                 (None, Some(literal)) => {
                     if !headed {
-                        return self.to_toml();
+                        return None;
                     }
                     // After the table's last key, or under its header. A
                     // table under it (`[data.more]`) is no key of it.
@@ -2717,7 +3103,7 @@ impl Settings {
             }
             out.push_str(&added);
         }
-        out
+        Some(out)
     }
 
     /// The settings with every number in its range.
@@ -2756,6 +3142,9 @@ impl Settings {
             float.parse::<f64>().ok()
         });
         match key {
+            Key::Language => text
+                .and_then(Language::from_name)
+                .map(|language| self.language = language),
             Key::OnLaunch => text
                 .and_then(Launch::from_name)
                 .map(|launch| self.on_launch = launch),
@@ -2821,15 +3210,21 @@ impl Settings {
             Key::Theme => text
                 .filter(|text| !text.is_empty())
                 .map(|text| self.theme = Theme::of(text)),
-            Key::InterfaceSize => text
-                .and_then(InterfaceSize::from_name)
-                .map(|size| self.interface_size = size),
+            Key::OldInterfaceSize => text
+                .and_then(UiScale::from_size_name)
+                .map(|scale| self.ui_scale = scale),
+            Key::UiScale => points
+                .and_then(UiScale::of)
+                .map(|scale| self.ui_scale = scale),
             Key::Font => text
                 .filter(|text| !text.trim().is_empty())
                 .map(|text| self.font = Some(text.to_owned())),
             Key::FontSize => points
                 .and_then(FontSize::of)
                 .map(|size| self.font_size = Some(size)),
+            Key::Look => text
+                .and_then(LookChoice::from_name)
+                .map(|choice| self.look = Some(choice)),
             Key::RowHeight => text
                 .and_then(RowHeight::from_name)
                 .map(|height| self.row_height = height),
@@ -2851,6 +3246,9 @@ impl Settings {
                 .map(|version| {
                     self.update_skip = (!version.is_empty()).then(|| version.to_owned());
                 }),
+            Key::ConnectionsGroupBy => text
+                .and_then(ConnectionsBy::from_name)
+                .map(|by| self.connections_by = by),
         }
         .is_some()
     }
@@ -2877,7 +3275,7 @@ impl Settings {
     }
 
     fn read(text: &str, last: &Settings) -> Loaded {
-        if text.len() > MAX_BYTES || text.lines().count() > MAX_LINES {
+        if too_long(text) {
             let invalid = text
                 .lines()
                 .enumerate()
@@ -2980,6 +3378,7 @@ impl Settings {
     /// Takes `key`'s value from `other`.
     fn keep(&mut self, key: Key, other: &Settings) {
         match key {
+            Key::Language => self.language = other.language,
             Key::OnLaunch => self.on_launch = other.on_launch.clone(),
             Key::RestoreTabs => self.restore_tabs = other.restore_tabs,
             Key::PageSize => self.page_size = other.page_size,
@@ -3012,8 +3411,9 @@ impl Settings {
             Key::McpEnabled => self.mcp_enabled = other.mcp_enabled,
             Key::McpLogDays => self.mcp_log_days = other.mcp_log_days,
             Key::McpNotify => self.mcp_notify = other.mcp_notify,
+            Key::Look => self.look = other.look,
             Key::Theme => self.theme = other.theme.clone(),
-            Key::InterfaceSize => self.interface_size = other.interface_size,
+            Key::OldInterfaceSize | Key::UiScale => self.ui_scale = other.ui_scale,
             Key::Font => self.font = other.font.clone(),
             Key::FontSize => self.font_size = other.font_size,
             Key::RowHeight => self.row_height = other.row_height,
@@ -3023,6 +3423,7 @@ impl Settings {
             Key::EnvBar => self.env_bar = other.env_bar,
             Key::UpdatesCheck => self.update_check = other.update_check,
             Key::UpdatesSkip => self.update_skip = other.update_skip.clone(),
+            Key::ConnectionsGroupBy => self.connections_by = other.connections_by,
         }
     }
 
@@ -3068,6 +3469,7 @@ impl Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Language::System,
             on_launch: Launch::Restore,
             restore_tabs: true,
             page_size: Self::DEFAULT_PAGE_SIZE,
@@ -3081,7 +3483,7 @@ impl Default for Settings {
             idle_disconnect: Idle::default(),
             show_system_schemas: false,
             theme: Theme::Unset,
-            interface_size: InterfaceSize::Default,
+            ui_scale: UiScale::DEFAULT,
             font: None,
             font_size: None,
             sql_limit: 1_000,
@@ -3102,11 +3504,13 @@ impl Default for Settings {
             mcp_enabled: false,
             mcp_log_days: 30,
             mcp_notify: true,
+            look: None,
             row_height: RowHeight::Regular,
             zebra: None,
             column_types: true,
             table_list: TableList::Tree,
             env_bar: EnvBar::Tint,
+            connections_by: ConnectionsBy::Groups,
             update_check: UpdateCheck::Daily,
             update_skip: None,
             keys: crate::keymap::Overrides::default(),
@@ -3173,6 +3577,172 @@ mod tests {
         assert_eq!(loaded.invalid, [2]);
         assert_eq!(loaded.settings.idle_disconnect, Idle::Hour1);
         assert!(!loaded.settings.confirm_close_edits);
+    }
+
+    fn tag(text: &str) -> LanguageTag {
+        LanguageTag::parse(text).expect("a tag")
+    }
+
+    #[test]
+    fn the_language_is_read_by_its_tag_and_anything_else_is_a_wrong_line() {
+        let read = |value: &str| {
+            let text = format!("[interface]\nlanguage = \"{value}\"\n");
+            Settings::from_toml(&text)
+        };
+        assert_eq!(read("system").settings.language, Language::System);
+        assert_eq!(read("SYSTEM").settings.language, Language::System);
+        assert_eq!(
+            read("en").settings.language,
+            Language::Fixed(Locale::English)
+        );
+        assert_eq!(
+            read("ru").settings.language,
+            Language::Fixed(Locale::Russian)
+        );
+        assert_eq!(
+            read("RU").settings.language,
+            Language::Fixed(Locale::Russian)
+        );
+        assert_eq!(
+            read("ru-RU").settings.language,
+            Language::Fixed(Locale::Russian)
+        );
+        // A language the app has no catalog for is no value, and the last
+        // good one stays.
+        let last = Settings {
+            language: Language::Fixed(Locale::Russian),
+            ..Settings::default()
+        };
+        for wrong in ["fr", "xx", ""] {
+            let text = format!("[interface]\nlanguage = \"{wrong}\"\n");
+            let loaded = Settings::from_toml_over(&text, &last);
+            assert_eq!(loaded.invalid, [2], "{wrong:?}");
+            assert_eq!(loaded.settings.language, Language::Fixed(Locale::Russian));
+        }
+        // Written as its tag, and the default not at all.
+        let russian = Settings {
+            language: Language::Fixed(Locale::Russian),
+            ..Settings::default()
+        };
+        assert!(russian.to_toml().contains("[interface]\nlanguage = \"ru\""));
+        assert!(!Settings::default().to_toml().contains("language"));
+        // Brazilian Portuguese by its tag in any case, and by any
+        // Portuguese: the only one shipped. Written back as pt-BR.
+        let brazilian = Language::Fixed(Locale::BrazilianPortuguese);
+        for name in ["pt-BR", "pt_BR", "PT-BR", "pt_BR.UTF-8", "pt", "pt-PT"] {
+            assert_eq!(read(name).settings.language, brazilian, "{name:?}");
+        }
+        let written = Settings {
+            language: brazilian,
+            ..Settings::default()
+        };
+        assert!(
+            written
+                .to_toml()
+                .contains("[interface]\nlanguage = \"pt-BR\"")
+        );
+    }
+
+    #[test]
+    fn system_follows_the_first_language_only_and_else_english() {
+        let system = Language::System;
+        assert_eq!(system.resolve(Some(&tag("ru-RU"))), Locale::Russian);
+        assert_eq!(system.resolve(Some(&tag("en_GB.UTF-8"))), Locale::English);
+        assert_eq!(system.resolve(Some(&tag("fr-FR"))), Locale::English);
+        assert_eq!(
+            system.resolve(Some(&tag("pt_BR.UTF-8"))),
+            Locale::BrazilianPortuguese
+        );
+        assert_eq!(
+            system.resolve(Some(&tag("pt-PT"))),
+            Locale::BrazilianPortuguese
+        );
+        assert_eq!(system.resolve(None), Locale::English);
+        let fixed = Language::Fixed(Locale::Russian);
+        assert_eq!(fixed.resolve(Some(&tag("fr-FR"))), Locale::Russian);
+        assert_eq!(fixed.resolve(None), Locale::Russian);
+    }
+
+    #[test]
+    fn the_menu_lists_system_only_where_its_language_has_a_catalog() {
+        let english = Language::Fixed(Locale::English);
+        let russian = Language::Fixed(Locale::Russian);
+        let brazilian = Language::Fixed(Locale::BrazilianPortuguese);
+        // By their own names, Latin script first.
+        for system in ["ru-RU", "en-US", "pt-BR"] {
+            assert_eq!(
+                Language::choices(Some(&tag(system))),
+                [Language::System, english, brazilian, russian],
+                "{system}"
+            );
+        }
+        assert_eq!(
+            Language::choices(Some(&tag("fr-FR"))),
+            [english, brazilian, russian]
+        );
+        assert_eq!(Language::choices(None), [english, brazilian, russian]);
+        // Where System is no entry, it is shown as English.
+        assert_eq!(Language::System.shown(Some(&tag("fr-FR"))), english);
+        assert_eq!(Language::System.shown(Some(&tag("ru"))), Language::System);
+        assert_eq!(russian.shown(Some(&tag("fr-FR"))), russian);
+    }
+
+    #[test]
+    fn a_step_moves_through_the_menu_and_stops_at_its_ends() {
+        let at = |language| Settings {
+            language,
+            ..Settings::default()
+        };
+        let english = Language::Fixed(Locale::English);
+        let russian = Language::Fixed(Locale::Russian);
+        let brazilian = Language::Fixed(Locale::BrazilianPortuguese);
+        let step = |language, system: Option<&LanguageTag>, forward| {
+            at(language).stepped_language(system, forward)
+        };
+        let ru = tag("ru-RU");
+        assert_eq!(
+            step(Language::System, Some(&ru), true),
+            OptionValue::Language(english)
+        );
+        assert_eq!(
+            step(english, Some(&ru), true),
+            OptionValue::Language(brazilian)
+        );
+        assert_eq!(
+            step(brazilian, Some(&ru), true),
+            OptionValue::Language(russian)
+        );
+        assert_eq!(
+            step(russian, Some(&ru), true),
+            OptionValue::Language(russian)
+        );
+        assert_eq!(
+            step(russian, Some(&ru), false),
+            OptionValue::Language(brazilian)
+        );
+        assert_eq!(
+            step(english, Some(&ru), false),
+            OptionValue::Language(Language::System)
+        );
+        assert_eq!(
+            step(Language::System, Some(&ru), false),
+            OptionValue::Language(Language::System)
+        );
+        // Shown as English, System steps on to the next language, and back
+        // stays System rather than writing English in its place.
+        let fr = tag("fr-FR");
+        assert_eq!(
+            step(Language::System, Some(&fr), true),
+            OptionValue::Language(brazilian)
+        );
+        assert_eq!(
+            step(Language::System, Some(&fr), false),
+            OptionValue::Language(Language::System)
+        );
+        assert_eq!(
+            step(brazilian, Some(&fr), false),
+            OptionValue::Language(english)
+        );
     }
 
     fn chosen(id: &str, name: &str) -> Launch {
@@ -3364,6 +3934,7 @@ mod tests {
     /// Every key away from its default.
     fn all_set() -> Settings {
         Settings {
+            language: Language::Fixed(Locale::Russian),
             on_launch: Launch::Connection {
                 id: crate::connections::ConnectionId("6a0c1f0e-5a52-4b7b-9c56-3f0c8f2f7a11".into()),
                 name: "Bookshop".into(),
@@ -3379,8 +3950,9 @@ mod tests {
             confirm_close_edits: false,
             idle_disconnect: Idle::Hours4,
             show_system_schemas: true,
+            look: Some(LookChoice::Omarchy),
             theme: Theme::Pinned("My \"Nord\".json".into()),
-            interface_size: InterfaceSize::Large,
+            ui_scale: UiScale::of(1.25).unwrap(),
             font: Some("JetBrains Mono".into()),
             font_size: FontSize::of(14.5),
             sql_limit: 0,
@@ -3406,6 +3978,7 @@ mod tests {
             column_types: false,
             table_list: TableList::Flat,
             env_bar: EnvBar::Label,
+            connections_by: ConnectionsBy::Environment,
             update_check: UpdateCheck::Weekly,
             update_skip: Some("0.4.0".into()),
             keys: crate::keymap::Overrides::default(),
@@ -3414,17 +3987,23 @@ mod tests {
 
     #[test]
     fn only_what_is_not_the_default_is_written_each_table_in_its_place() {
-        // The theme's note and the font's name the values of the look this
-        // platform draws; Windows has none for the font.
-        let note = Key::Theme.note().unwrap();
+        // The theme's and the size's notes name the values of the look the
+        // file chooses, the terminal's, on every platform; the font's those
+        // of the look this platform draws with none chosen, and Windows has
+        // none for the font.
+        let note = theme_note(true);
         let fonts = Key::Font
             .note()
             .map_or(String::new(), |note| format!("  # {note}"));
+        let sizes = format!("  # {TERMINAL_SIZES}");
         assert_eq!(
             all_set().to_toml(),
             format!(
                 "\
 # written by tabletist, safe to edit by hand
+[interface]
+language = \"ru\"  # system | \"en\" | \"pt-BR\" | \"ru\"
+
 [startup]
 on_launch = \"conn:6a0c1f0e-5a52-4b7b-9c56-3f0c8f2f7a11\"  # Bookshop
 restore_tabs = false
@@ -3474,10 +4053,11 @@ log_days = 7
 notify = false
 
 [appearance]
+look = \"omarchy\"  # classic | omarchy
 theme = \"My \\\"Nord\\\".json\"  # {note}
-interface_size = \"large\"  # small | default | large
+ui_scale = 1.25  # 0.9 | 1.0 | 1.1 | 1.25 | 1.5 | 1.75 | 2.0 | 2.5
 font = \"JetBrains Mono\"{fonts}
-font_size = 14.5
+font_size = 14.5{sizes}
 
 [appearance.grid]
 row_height = \"roomy\"  # compact | regular | roomy
@@ -3491,6 +4071,9 @@ bar = \"label\"  # tint | label
 [updates]
 check = \"weekly\"  # daily | weekly | never
 skip = \"0.4.0\"  # a version to stop offering
+
+[connections]
+group_by = \"environment\"  # groups | environment
 "
             )
         );
@@ -3547,52 +4130,77 @@ skip = \"0.4.0\"  # a version to stop offering
     }
 
     #[test]
+    fn the_connections_view_is_written_only_by_environment_and_read_back() {
+        let by_environment = written("", |settings| {
+            settings.connections_by = ConnectionsBy::Environment;
+        });
+        assert!(
+            by_environment
+                .contains("[connections]\ngroup_by = \"environment\"  # groups | environment\n"),
+            "{by_environment}"
+        );
+        let read = Settings::from_toml(&by_environment).settings;
+        assert_eq!(read.connections_by, ConnectionsBy::Environment);
+        // Back to groups, the default: the key goes.
+        let back = written(&by_environment, |settings| {
+            settings.connections_by = ConnectionsBy::Groups;
+        });
+        assert!(!back.contains("group_by"), "{back}");
+        // A value this version does not know keeps the default.
+        let odd = Settings::from_toml("[connections]\ngroup_by = \"product\"\n");
+        assert_eq!(odd.settings.connections_by, ConnectionsBy::Groups);
+    }
+
+    #[test]
     fn each_key_is_found_on_its_line() {
         let loaded = Settings::from_toml(&all_set().to_toml());
         assert_eq!(
             loaded.lines,
             vec![
-                (Key::OnLaunch, 3),
-                (Key::RestoreTabs, 4),
-                (Key::PageSize, 7),
-                (Key::Timestamps, 8),
-                (Key::Tz, 9),
-                (Key::GroupDigits, 10),
-                (Key::ValueTags, 11),
-                (Key::DatePicker, 12),
-                (Key::ProductionReadOnly, 15),
-                (Key::ConfirmCloseEdits, 16),
-                (Key::IdleDisconnect, 17),
-                (Key::ShowSystemSchemas, 20),
-                (Key::NewTab, 23),
-                (Key::SqlLimit, 24),
-                (Key::SqlTimeoutSecs, 25),
-                (Key::RunScope, 26),
-                (Key::ConfirmUnsafeWrites, 27),
-                (Key::EditorKeys, 30),
-                (Key::Indent, 31),
-                (Key::Autocomplete, 32),
-                (Key::ClosePairs, 33),
-                (Key::LineNumbers, 34),
-                (Key::HighlightLine, 35),
-                (Key::Wrap, 36),
-                (Key::Keywords, 39),
-                (Key::Commas, 40),
-                (Key::HistoryKeep, 43),
-                (Key::McpEnabled, 46),
-                (Key::McpLogDays, 47),
-                (Key::McpNotify, 48),
-                (Key::Theme, 51),
-                (Key::InterfaceSize, 52),
-                (Key::Font, 53),
-                (Key::FontSize, 54),
-                (Key::RowHeight, 57),
-                (Key::Zebra, 58),
-                (Key::ColumnTypes, 59),
-                (Key::TableList, 60),
-                (Key::EnvBar, 63),
-                (Key::UpdatesCheck, 66),
-                (Key::UpdatesSkip, 67),
+                (Key::Language, 3),
+                (Key::OnLaunch, 6),
+                (Key::RestoreTabs, 7),
+                (Key::PageSize, 10),
+                (Key::Timestamps, 11),
+                (Key::Tz, 12),
+                (Key::GroupDigits, 13),
+                (Key::ValueTags, 14),
+                (Key::DatePicker, 15),
+                (Key::ProductionReadOnly, 18),
+                (Key::ConfirmCloseEdits, 19),
+                (Key::IdleDisconnect, 20),
+                (Key::ShowSystemSchemas, 23),
+                (Key::NewTab, 26),
+                (Key::SqlLimit, 27),
+                (Key::SqlTimeoutSecs, 28),
+                (Key::RunScope, 29),
+                (Key::ConfirmUnsafeWrites, 30),
+                (Key::EditorKeys, 33),
+                (Key::Indent, 34),
+                (Key::Autocomplete, 35),
+                (Key::ClosePairs, 36),
+                (Key::LineNumbers, 37),
+                (Key::HighlightLine, 38),
+                (Key::Wrap, 39),
+                (Key::Keywords, 42),
+                (Key::Commas, 43),
+                (Key::HistoryKeep, 46),
+                (Key::McpEnabled, 49),
+                (Key::McpLogDays, 50),
+                (Key::McpNotify, 51),
+                (Key::Look, 54),
+                (Key::Theme, 55),
+                (Key::UiScale, 56),
+                (Key::Font, 57),
+                (Key::FontSize, 58),
+                (Key::RowHeight, 61),
+                (Key::Zebra, 62),
+                (Key::ColumnTypes, 63),
+                (Key::TableList, 64),
+                (Key::EnvBar, 67),
+                (Key::UpdatesCheck, 70),
+                (Key::UpdatesSkip, 71),
+                (Key::ConnectionsGroupBy, 74),
             ]
         );
     }
@@ -3602,7 +4210,9 @@ skip = \"0.4.0\"  # a version to stop offering
         let before = Settings::from_toml(text).settings;
         let mut after = before.clone();
         change(&mut after);
-        after.write_into(text, &before.changed_keys(&after))
+        after
+            .write_into(text, &before.changed_keys(&after))
+            .expect("fits")
     }
 
     #[test]
@@ -3706,14 +4316,13 @@ skip = \"0.4.0\"  # a version to stop offering
             assert_eq!(loaded.settings.sql_timeout_secs, Some(10), "{set}");
         }
         // Appearance's grid under an inline `appearance` too.
-        let set = written(
-            "appearance = { interface_size = \"large\" }\n",
-            |settings| settings.row_height = RowHeight::Roomy,
-        );
+        let set = written("appearance = { ui_scale = 1.1 }\n", |settings| {
+            settings.row_height = RowHeight::Roomy
+        });
         let loaded = Settings::from_toml(&set);
         assert_eq!(loaded.invalid, Vec::<usize>::new(), "{set}");
         assert_eq!(loaded.settings.row_height, RowHeight::Roomy, "{set}");
-        assert_eq!(loaded.settings.interface_size, InterfaceSize::Large);
+        assert_eq!(loaded.settings.ui_scale, UiScale::of(1.1).unwrap());
     }
 
     #[test]
@@ -4369,6 +4978,60 @@ skip = \"0.4.0\"  # a version to stop offering
     }
 
     #[test]
+    fn a_change_that_would_make_the_file_too_long_to_read_is_not_written() {
+        // 998 lines, with no `[sidebar]` table.
+        let text = format!("[data]\n{}", "# note\n".repeat(MAX_LINES - 3));
+        assert_eq!(text.lines().count(), MAX_LINES - 2);
+        let before = Settings::from_toml(&text).settings;
+        // A key of a table the file lacks: a blank line, the header and
+        // the key would make 1,001 lines, and the reader would ignore the
+        // file whole.
+        let mut after = before.clone();
+        after.show_system_schemas = !before.show_system_schemas;
+        let keys = before.changed_keys(&after);
+        assert!(!Settings::fits(&after.edited(&text, &keys).unwrap()));
+        assert_eq!(after.write_into(&text, &keys), None);
+        assert_eq!(after.write_kept(&text, &keys), None);
+        // A key of a table it has is one line more, and fits.
+        let mut after = before.clone();
+        after.page_size = 500;
+        let written = after
+            .write_into(&text, &before.changed_keys(&after))
+            .unwrap();
+        assert_eq!(written.lines().count(), MAX_LINES - 1);
+        assert!(written.starts_with("[data]\npage_size = 500"));
+        assert_eq!(Settings::from_toml(&written).settings, after);
+        // Few lines, but a table more would be more bytes than are read.
+        let wide = format!("# {}\n", "x".repeat(MAX_BYTES - 10));
+        let before = Settings::from_toml(&wide).settings;
+        let mut after = before.clone();
+        after.page_size = 500;
+        assert_eq!(after.write_into(&wide, &before.changed_keys(&after)), None);
+    }
+
+    #[test]
+    fn a_change_is_measured_once_its_keys_tables_are_written() {
+        // 998 lines: a table of a key, and comments.
+        let text = format!(
+            "[keys.unbind]\ngrid = [\"gd\"]\n{}",
+            "# note\n".repeat(MAX_LINES - 4)
+        );
+        assert_eq!(text.lines().count(), MAX_LINES - 2);
+        let before = Settings::from_toml(&text).settings;
+        assert_ne!(before.keys, crate::keymap::Overrides::default(), "{text}");
+        // A table more, and the keys' table taken out: three lines in, two
+        // out, which fits once it is whole.
+        let mut after = before.clone();
+        after.show_system_schemas = !before.show_system_schemas;
+        after.keys = crate::keymap::Overrides::default();
+        let keys = before.changed_keys(&after);
+        assert_eq!(after.write_into(&text, &keys), None);
+        let written = after.write_change(&text, &keys, true).unwrap();
+        assert!(Settings::fits(&written));
+        assert_eq!(Settings::from_toml(&written).settings, after);
+    }
+
+    #[test]
     fn what_the_app_holds_of_the_file_comes_from_what_was_loaded() {
         let text = "[data]\npage_size = 100\ngroup_digits = \"yes\"\n";
         let (settings, file) = Settings::from_toml(text).into_parts();
@@ -4680,6 +5343,7 @@ skip = \"0.4.0\"  # a version to stop offering
         assert_eq!(
             keys,
             vec![
+                Key::Language,
                 Key::OnLaunch,
                 Key::RestoreTabs,
                 Key::PageSize,
@@ -4691,8 +5355,9 @@ skip = \"0.4.0\"  # a version to stop offering
                 Key::ProductionReadOnly,
                 Key::ConfirmCloseEdits,
                 Key::IdleDisconnect,
+                Key::Look,
                 Key::Theme,
-                Key::InterfaceSize,
+                Key::UiScale,
                 Key::Font,
                 Key::FontSize,
                 Key::RowHeight,
@@ -4733,6 +5398,7 @@ skip = \"0.4.0\"  # a version to stop offering
         // The sections of the General and Appearance panes hold their
         // options, in order.
         let sections = [
+            &OptionId::LANGUAGE[..],
             &OptionId::STARTUP[..],
             &OptionId::DATA[..],
             &OptionId::SAFETY[..],
@@ -4743,6 +5409,7 @@ skip = \"0.4.0\"  # a version to stop offering
         // row; the terminal look's has a row for each, and no interface
         // size.
         let sections = [
+            &OptionId::INTERFACE[..],
             &OptionId::THEME[..],
             &OptionId::TEXT[..],
             &[OptionId::FontSize],
@@ -4983,6 +5650,98 @@ skip = \"0.4.0\"  # a version to stop offering
     }
 
     #[test]
+    fn the_look_is_read_and_written_with_its_note_and_a_value_it_cannot_have_ignored() {
+        let loaded = Settings::from_toml("[appearance]\nlook = \"omarchy\"\n");
+        assert_eq!(loaded.settings.look, Some(LookChoice::Omarchy));
+        assert_eq!(loaded.invalid, Vec::<usize>::new());
+        // First in its table, over the theme.
+        let settings = Settings {
+            look: Some(LookChoice::Classic),
+            theme: Theme::Dark,
+            ..Settings::default()
+        };
+        assert!(
+            settings.to_toml().ends_with(
+                "\n[appearance]\nlook = \"classic\"  # classic | omarchy\n\
+                 theme = \"dark\"  # system | light | dark\n"
+            ),
+            "{}",
+            settings.to_toml()
+        );
+        let loaded = Settings::from_toml("[appearance]\nlook = \"gnome\"\n");
+        assert_eq!(loaded.settings.look, None);
+        assert_eq!(loaded.invalid, vec![2]);
+    }
+
+    #[test]
+    fn the_theme_s_note_names_the_values_of_the_look_the_file_chooses() {
+        for (look, note) in [
+            (LookChoice::Omarchy, "omarchy | \"Tokyo Night\" | path"),
+            (LookChoice::Classic, "system | light | dark"),
+        ] {
+            let settings = Settings {
+                look: Some(look),
+                theme: Theme::Pinned("Nord".into()),
+                ..Settings::default()
+            };
+            let line = format!("theme = \"Nord\"  # {note}\n");
+            assert!(settings.to_toml().contains(&line), "{look:?}");
+        }
+    }
+
+    #[test]
+    fn the_font_size_s_note_is_the_terminal_look_s_range_where_the_file_chooses_it() {
+        for (look, line) in [
+            (LookChoice::Omarchy, "font_size = 14  # 9 to 32\n"),
+            // The classic look's size is the data's, on Linux too: no note.
+            (LookChoice::Classic, "font_size = 14\n"),
+        ] {
+            let settings = Settings {
+                look: Some(look),
+                font_size: FontSize::of(14.0),
+                ..Settings::default()
+            };
+            let text = settings.to_toml();
+            assert!(text.contains(line), "{look:?}: {text}");
+            // Written into a file too, as the window writes a change.
+            let written = settings.write_into("", &[Key::FontSize]).unwrap();
+            assert!(written.contains(line), "{look:?}: {written}");
+        }
+    }
+
+    #[test]
+    fn the_look_steps_to_its_side_and_the_one_drawn_unset_stays_unset() {
+        let settings = Settings::default();
+        assert_eq!(
+            settings.stepped(OptionId::Look, false),
+            OptionValue::Look(Some(LookChoice::Classic))
+        );
+        assert_eq!(
+            settings.stepped(OptionId::Look, true),
+            OptionValue::Look(Some(LookChoice::Omarchy))
+        );
+        // The window flips the look as it shows it: set to the one drawn.
+        let shown = Settings {
+            look: Some(LookChoice::Omarchy),
+            ..Settings::default()
+        };
+        assert_eq!(
+            shown.flipped(OptionId::Look),
+            Some(OptionValue::Look(Some(LookChoice::Classic)))
+        );
+        // The look drawn, picked while nothing is set, is not set.
+        let omarchy = OptionValue::Look(Some(LookChoice::Omarchy));
+        assert_eq!(
+            omarchy.clone().for_look(&settings, true),
+            OptionValue::Look(None)
+        );
+        assert_eq!(omarchy.clone().for_look(&settings, false), omarchy);
+        // Set, it is the person's.
+        let classic = OptionValue::Look(Some(LookChoice::Classic));
+        assert_eq!(classic.clone().for_look(&shown, false), classic);
+    }
+
+    #[test]
     fn the_appearance_options_step_to_the_side_they_are_drawn_on() {
         let settings = Settings::default();
         let height = |settings: &Settings, forward| settings.stepped(OptionId::RowHeight, forward);
@@ -5109,11 +5868,11 @@ skip = \"0.4.0\"  # a version to stop offering
         assert_eq!(loaded.settings.font.as_deref(), Some("monospace"));
         assert_eq!(loaded.settings.font_size, FontSize::of(13.0));
         assert_eq!(loaded.lines[1..], [(Key::Font, 3), (Key::FontSize, 4)]);
-        // macOS's: a size between two points, and the interface's size.
-        let text = "[appearance]\ninterface_size = \"small\"\nfont = \"JetBrains Mono\"\n\
+        // macOS's: a size between two points, and the interface's scale.
+        let text = "[appearance]\nui_scale = 1.25\nfont = \"JetBrains Mono\"\n\
                     font_size = 12.5\n";
         let settings = Settings::from_toml(text).settings;
-        assert_eq!(settings.interface_size, InterfaceSize::Small);
+        assert_eq!(settings.ui_scale, UiScale::of(1.25).unwrap());
         assert_eq!(settings.font.as_deref(), Some("JetBrains Mono"));
         assert_eq!(settings.font_size, FontSize::of(12.5));
         // Neither look's font and size is written until it is set.
@@ -5122,16 +5881,22 @@ skip = \"0.4.0\"  # a version to stop offering
             font_size: FontSize::of(16.0),
             ..Settings::default()
         };
-        assert!(set.to_toml().ends_with("[appearance]\nfont_size = 16\n"));
+        let note = Key::FontSize
+            .note()
+            .map_or(String::new(), |note| format!("  # {note}"));
+        assert!(
+            set.to_toml()
+                .ends_with(&format!("[appearance]\nfont_size = 16{note}\n"))
+        );
     }
 
     #[test]
     fn a_text_key_with_no_value_it_can_have_is_ignored_by_its_line() {
-        let text = "[appearance]\ninterface_size = \"huge\"\nfont = \"\"\nfont_size = \"big\"\n\
+        let text = "[appearance]\nui_scale = 1.3\nfont = \"\"\nfont_size = \"big\"\n\
                     [editor]\nsql_limit = 100\n";
         let loaded = Settings::from_toml(text);
         assert_eq!(loaded.invalid, vec![2, 3, 4]);
-        assert_eq!(loaded.settings.interface_size, InterfaceSize::Default);
+        assert_eq!(loaded.settings.ui_scale, UiScale::DEFAULT);
         assert_eq!(loaded.settings.font, None);
         assert_eq!(loaded.settings.font_size, None);
         assert_eq!(loaded.settings.sql_limit, 100);
@@ -5155,9 +5920,10 @@ skip = \"0.4.0\"  # a version to stop offering
         assert_eq!(read("14").as_deref(), Some("14"));
         // Past both looks' ranges: brought to the nearest end of them, as
         // a number of the other keys is.
-        assert_eq!(read("30").as_deref(), Some("24"));
-        assert_eq!(read("100.5").as_deref(), Some("24"));
-        assert_eq!(read("99999999999").as_deref(), Some("24"));
+        assert_eq!(read("32").as_deref(), Some("32"));
+        assert_eq!(read("40").as_deref(), Some("32"));
+        assert_eq!(read("100.5").as_deref(), Some("32"));
+        assert_eq!(read("99999999999").as_deref(), Some("32"));
         assert_eq!(read("4").as_deref(), Some("9"));
     }
 
@@ -5171,11 +5937,12 @@ skip = \"0.4.0\"  # a version to stop offering
         // Each look's own, before any is set.
         assert_eq!(drawn(&at(None), false), "12.5");
         assert_eq!(drawn(&at(None), true), "13");
-        // macOS and Windows: 11 to 16, by halves. The terminal: 9 to 24,
+        // macOS and Windows: 11 to 16, by halves. The terminal: 9 to 32,
         // by whole points.
         assert_eq!(drawn(&at(Some(20.0)), false), "16");
         assert_eq!(drawn(&at(Some(9.0)), false), "11");
         assert_eq!(drawn(&at(Some(20.0)), true), "20");
+        assert_eq!(drawn(&at(Some(32.0)), true), "32");
         assert_eq!(drawn(&at(Some(12.5)), true), "13");
         assert_eq!(drawn(&at(Some(13.5)), false), "13.5");
         // Every size macOS's menu lists.
@@ -5206,7 +5973,9 @@ skip = \"0.4.0\"  # a version to stop offering
         assert_eq!(step(16.0, false, true), "16");
         assert_eq!(step(11.0, false, false), "11");
         assert_eq!(step(13.0, true, true), "14");
-        assert_eq!(step(24.0, true, true), "24");
+        assert_eq!(step(24.0, true, true), "25");
+        assert_eq!(step(31.0, true, true), "32");
+        assert_eq!(step(32.0, true, true), "32");
         assert_eq!(step(9.0, true, false), "9");
         // The window's steps are the terminal look's.
         let settings = Settings::default();
@@ -5217,27 +5986,125 @@ skip = \"0.4.0\"  # a version to stop offering
     }
 
     #[test]
-    fn the_interface_size_steps_through_its_three() {
-        let step = |size: InterfaceSize, forward: bool| {
+    fn the_interface_scale_steps_through_the_menu_and_stops_at_its_ends() {
+        let step = |scale: f64, forward: bool| {
             let settings = Settings {
-                interface_size: size,
+                ui_scale: UiScale::of(scale).unwrap(),
                 ..Settings::default()
             };
-            settings.stepped(OptionId::InterfaceSize, forward)
+            settings.stepped(OptionId::InterfaceScale, forward)
+        };
+        let scale = |value: f64| OptionValue::InterfaceScale(UiScale::of(value).unwrap());
+        assert_eq!(step(1.0, true), scale(1.1));
+        assert_eq!(step(1.1, true), scale(1.25));
+        assert_eq!(step(2.0, true), scale(2.5));
+        assert_eq!(step(2.5, true), scale(2.5));
+        assert_eq!(step(1.0, false), scale(0.9));
+        assert_eq!(step(0.9, false), scale(0.9));
+        // Each with its zoom factor and the body text's size it comes to:
+        // 13 times the scale, to the nearest pixel.
+        let each: Vec<(u16, f32, u16)> = UiScale::ALL
+            .into_iter()
+            .map(|scale| (scale.percent(), scale.factor(), scale.text_px()))
+            .collect();
+        assert_eq!(
+            each,
+            [
+                (90, 0.9, 12),
+                (100, 1.0, 13),
+                (110, 1.1, 14),
+                (125, 1.25, 16),
+                (150, 1.5, 20),
+                (175, 1.75, 23),
+                (200, 2.0, 26),
+                (250, 2.5, 33),
+            ]
+        );
+        for scale in UiScale::ALL {
+            assert_eq!(scale.text_px(), (13.0 * scale.factor()).round() as u16);
+        }
+    }
+
+    #[test]
+    fn the_interface_scale_is_one_of_the_menus_and_reads_back_as_written() {
+        for scale in UiScale::ALL {
+            let set = Settings {
+                ui_scale: scale,
+                ..Settings::default()
+            };
+            let loaded = Settings::from_toml(&set.to_toml());
+            assert_eq!(loaded.invalid, Vec::<usize>::new(), "{}", scale.name());
+            assert_eq!(loaded.settings.ui_scale, scale);
+        }
+        // At its default the file leaves it out; a whole number reads too.
+        assert_eq!(Settings::default().to_toml(), HEADER);
+        let read =
+            |value: &str| Settings::from_toml(&format!("[appearance]\nui_scale = {value}\n"));
+        assert_eq!(read("2").settings.ui_scale, UiScale::of(2.0).unwrap());
+        assert_eq!(read("1.25").lines, [(Key::UiScale, 2)]);
+        // Anything else is no scale: told by its line, and 100% drawn.
+        for value in ["1.3", "3", "0", "-1", "\"large\"", "true", "nan"] {
+            let loaded = read(value);
+            assert_eq!(loaded.invalid, vec![2], "{value}");
+            assert_eq!(loaded.settings.ui_scale, UiScale::DEFAULT, "{value}");
+        }
+    }
+
+    #[test]
+    fn an_older_interface_size_is_read_as_its_scale_and_goes_when_written() {
+        for (size, scale) in [("small", 0.9), ("default", 1.0), ("large", 1.1)] {
+            let text =
+                format!("[appearance]\ninterface_size = \"{size}\"\nfont = \"JetBrains Mono\"\n");
+            let loaded = Settings::from_toml(&text);
+            assert_eq!(loaded.invalid, Vec::<usize>::new(), "{size}");
+            assert_eq!(loaded.settings.ui_scale, UiScale::of(scale).unwrap());
+            // Read from the old key alone: the scale is to be written.
+            assert_eq!(loaded.migrated(), [Key::UiScale], "{size}");
+            let written = loaded
+                .settings
+                .write_into(&text, &loaded.migrated())
+                .unwrap();
+            assert!(!written.contains("interface_size"), "{written}");
+            let again = Settings::from_toml(&written);
+            assert_eq!(again.settings.ui_scale, loaded.settings.ui_scale);
+            assert_eq!(again.migrated(), Vec::<Key>::new(), "{written}");
+            assert_eq!(again.settings.font.as_deref(), Some("JetBrains Mono"));
+        }
+        let written = |size: &str| {
+            let text = format!("[appearance]\ninterface_size = \"{size}\"\n");
+            let loaded = Settings::from_toml(&text);
+            loaded
+                .settings
+                .write_into(&text, &loaded.migrated())
+                .unwrap()
         };
         assert_eq!(
-            step(InterfaceSize::Default, true),
-            OptionValue::InterfaceSize(InterfaceSize::Large)
+            written("large"),
+            "[appearance]\nui_scale = 1.1  # 0.9 | 1.0 | 1.1 | 1.25 | 1.5 | 1.75 | 2.0 | 2.5\n"
         );
         assert_eq!(
-            step(InterfaceSize::Large, true),
-            OptionValue::InterfaceSize(InterfaceSize::Large)
+            written("small").lines().nth(1),
+            Some("ui_scale = 0.9  # 0.9 | 1.0 | 1.1 | 1.25 | 1.5 | 1.75 | 2.0 | 2.5")
         );
-        assert_eq!(
-            step(InterfaceSize::Small, false),
-            OptionValue::InterfaceSize(InterfaceSize::Small)
-        );
-        let points = InterfaceSize::ALL.map(InterfaceSize::points);
-        assert_eq!(points, [12.0, 13.0, 14.0]);
+        // 13, the default: nothing is left to say, and the table goes.
+        assert_eq!(written("default"), "");
+        // The scale, where the file has it too, is read over the old key,
+        // and nothing is to be written.
+        let text = "[appearance]\ninterface_size = \"large\"\nui_scale = 2.0\n";
+        let loaded = Settings::from_toml(text);
+        assert_eq!(loaded.settings.ui_scale, UiScale::of(2.0).unwrap());
+        assert_eq!(loaded.migrated(), Vec::<Key>::new());
+        // A scale that cannot be read is as good as absent, as every new
+        // key's is: the old key stands for it. Neither line is to move, so
+        // the one written by hand is still there to be put right.
+        let text = "[appearance]\ninterface_size = \"large\"\nui_scale = 1.3\n";
+        let loaded = Settings::from_toml(text);
+        assert_eq!(loaded.settings.ui_scale, UiScale::of(1.1).unwrap());
+        assert_eq!(loaded.invalid, vec![3]);
+        assert_eq!(loaded.migrated(), Vec::<Key>::new());
+        // An old value no version wrote is ignored by its line.
+        let loaded = Settings::from_toml("[appearance]\ninterface_size = \"huge\"\n");
+        assert_eq!(loaded.invalid, vec![2]);
+        assert_eq!(loaded.migrated(), Vec::<Key>::new());
     }
 }

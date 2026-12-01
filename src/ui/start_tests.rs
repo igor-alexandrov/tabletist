@@ -118,9 +118,15 @@ fn second_window(harness: &mut Harness, saved: SavedConnection) -> ConnTabId {
 /// back when the last tab closes.
 #[test]
 fn the_start_screen_shows_with_no_tab_and_comes_back_when_the_last_closes() {
-    for (look, said) in [
-        (Look::macos(), "No table open"),
-        (Look::omarchy(), "no table open"),
+    // The terminal's line names the table under the sidebar's cursor once
+    // the click left it there, in the place of "no table open".
+    for (look, said, back) in [
+        (Look::macos(), "No table open", "No table open"),
+        (
+            Look::omarchy(),
+            "no table open",
+            "book_covers · table · 13 rows",
+        ),
     ] {
         let (mut harness, tab) = bookshop(look);
         assert!(harness.has(said), "{}", look.name);
@@ -129,7 +135,7 @@ fn the_start_screen_shows_with_no_tab_and_comes_back_when_the_last_closes() {
         assert!(!harness.has(said), "{}: a tab is open", look.name);
         let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
         harness.app.apply(Action::CloseTab { tab, id });
-        assert!(harness.has(said), "{}: the last tab closed", look.name);
+        assert!(harness.has(back), "{}: the last tab closed", look.name);
     }
 }
 
@@ -694,7 +700,7 @@ fn a_typed_command_key_leaves_the_keyboard_where_it_was() {
         Modifiers::NONE,
     )]);
     harness.settle();
-    assert!(matches!(harness.app.dialog, Some(Dialog::Help)));
+    assert!(matches!(harness.app.dialog, Some(Dialog::Help(_))));
     assert_eq!(harness.app.workspace(tab).unwrap().start_search, "");
 }
 
@@ -897,20 +903,15 @@ fn a_failed_listing_keeps_the_recents() {
         encrypted: false,
         access: crate::testing::asked_access(&harness.app),
     }));
-    let Command::ListSchemas { request, .. } = *crate::testing::last_sent(&harness.app) else {
-        panic!("expected ListSchemas");
-    };
+    let (session, schemas, objects, _) = crate::testing::tree_asked(&harness.app);
     harness.app.apply(Action::Backend(Event::Schemas {
         session,
-        request,
+        request: schemas,
         result: Ok(vec!["main".into()]),
     }));
-    let Command::ListObjects { request, .. } = *crate::testing::last_sent(&harness.app) else {
-        panic!("expected ListObjects");
-    };
     harness.app.apply(Action::Backend(Event::Objects {
         session,
-        request,
+        request: objects,
         schema: "main".into(),
         result: Err(tabletist_db::Error::query(
             "permission denied for schema main",
@@ -975,4 +976,63 @@ fn the_screen_and_its_field_take_the_boards_colours() {
             look.name
         );
     }
+}
+
+/// A Bookshop window in `look`, read in Brazilian Portuguese.
+fn in_portuguese(look: Look) -> (Harness, ConnTabId) {
+    let (mut harness, tab) = bookshop(look);
+    let portuguese = crate::settings::Language::Fixed(crate::i18n::Locale::BrazilianPortuguese);
+    harness
+        .app
+        .apply(Action::SetOption(crate::settings::OptionValue::Language(
+            portuguese,
+        )));
+    harness.settle();
+    (harness, tab)
+}
+
+/// In Portuguese the macOS search footer's Enter opens: the key hint's
+/// «abrir», never the picker's «aberta» for an open connection.
+#[test]
+fn a_portuguese_search_footer_says_open_as_what_enter_does() {
+    let (mut harness, _tab) = in_portuguese(Look::macos());
+    for (key, text) in [(Key::C, "c"), (Key::O, "o"), (Key::V, "v")] {
+        type_key(&mut harness, key, text);
+    }
+    harness.settle();
+    assert!(painted(&harness, "↩ abrir"));
+    assert!(!painted(&harness, "↩ aberta"));
+}
+
+/// The terminal status line while the search has the keyboard says Enter
+/// opens, «abrir», beside Esc's «voltar».
+#[test]
+fn a_portuguese_terminal_search_line_says_open_as_what_enter_does() {
+    let (mut harness, _tab) = in_portuguese(Look::omarchy());
+    harness.press(Key::L, Modifiers::CTRL);
+    for (key, text) in [
+        (Key::Slash, "/"),
+        (Key::C, "c"),
+        (Key::O, "o"),
+        (Key::V, "v"),
+    ] {
+        type_key(&mut harness, key, text);
+    }
+    harness.settle();
+    assert!(painted(&harness, "esc voltar"));
+    assert!(painted(&harness, "enter abrir"));
+    assert!(!painted(&harness, "enter aberta"));
+}
+
+/// The terminal sidebar's hints under the tree say Enter opens, «abrir».
+#[test]
+fn a_portuguese_sidebar_says_open_as_what_enter_does() {
+    let (harness, _tab) = in_portuguese(Look::omarchy());
+    let hints = harness
+        .painted
+        .iter()
+        .find(|(text, _)| text.starts_with("ctrl+b ocultar"))
+        .map(|(text, _)| text.clone())
+        .expect("the sidebar's hints");
+    assert!(hints.contains(" · enter abrir · "), "{hints}");
 }
