@@ -272,9 +272,24 @@ impl Dialect {
             Self::BigQuery => {
                 format!("`{}`", ident.replace('\\', "\\\\").replace('`', "\\`"))
             }
+            // Oracle has no way to write a `"` inside a quoted name, so
+            // the doubling below is no escape there: it only makes the
+            // server refuse the name instead of reading another one.
+            // Names come from the catalog, which cannot hold one; a name a
+            // person types is checked with `can_quote` where it is typed.
             Self::Postgres | Self::Sqlite | Self::DuckDb | Self::Oracle => {
                 format!("\"{}\"", ident.replace('"', "\"\""))
             }
+        }
+    }
+
+    /// Whether `ident` can be written as a quoted name at all. Oracle's
+    /// cannot hold a double quote or a NUL; every other engine escapes
+    /// them.
+    pub fn can_quote(self, ident: &str) -> bool {
+        match self {
+            Self::Oracle => !ident.contains(['"', '\0']),
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => true,
         }
     }
 
@@ -312,9 +327,16 @@ impl Dialect {
         )
     }
 
-    /// MySQL and SQLite bind parameters with `?`.
-    fn placeholder(self) -> &'static str {
-        "?"
+    /// The placeholder of the `number`th bound value (counted from 1,
+    /// in the order the statement writes them). MySQL and SQLite bind by
+    /// position with `?`; Oracle's are numbered, `:1`, `:2`, and so on.
+    fn placeholder(self, number: usize) -> String {
+        match self {
+            Self::Oracle => format!(":{number}"),
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
+                "?".to_owned()
+            }
+        }
     }
 
     fn as_text(self, column: &str) -> String {
@@ -322,7 +344,10 @@ impl Dialect {
             Self::MySql => format!("CAST({column} AS CHAR)"),
             Self::BigQuery => format!("CAST({column} AS STRING)"),
             Self::Postgres | Self::Sqlite | Self::DuckDb => format!("CAST({column} AS TEXT)"),
-            Self::Oracle => format!("CAST({column} AS VARCHAR2(4000))"),
+            // Oracle has no TEXT: `TO_CHAR` reads a number, a date and a
+            // character column alike. Not a LOB past 4000 bytes, nor a
+            // BLOB.
+            Self::Oracle => format!("TO_CHAR({column})"),
         }
     }
 
@@ -377,12 +402,13 @@ impl Dialect {
     fn bind(self, binds: &mut Binds, value: String) -> String {
         match self {
             Self::Postgres => quote_literal(&value),
-            // Until the `:n` placeholders are built, Oracle's are written in.
-            Self::BigQuery | Self::Oracle => self.literal(&value),
-            Self::MySql | Self::Sqlite | Self::DuckDb if binds.inline => self.literal(&value),
-            Self::MySql | Self::Sqlite | Self::DuckDb => {
+            Self::BigQuery => self.literal(&value),
+            Self::MySql | Self::Sqlite | Self::DuckDb | Self::Oracle if binds.inline => {
+                self.literal(&value)
+            }
+            Self::MySql | Self::Sqlite | Self::DuckDb | Self::Oracle => {
                 binds.params.push(Value::Text(value.into()));
-                self.placeholder().to_owned()
+                self.placeholder(binds.params.len())
             }
         }
     }
@@ -398,11 +424,13 @@ impl Dialect {
                 }
                 quote_literal(&hex)
             }
-            Self::BigQuery | Self::Oracle => self.bytes_literal(&bytes),
-            Self::MySql | Self::Sqlite | Self::DuckDb if binds.inline => self.bytes_literal(&bytes),
-            Self::MySql | Self::Sqlite | Self::DuckDb => {
+            Self::BigQuery => self.bytes_literal(&bytes),
+            Self::MySql | Self::Sqlite | Self::DuckDb | Self::Oracle if binds.inline => {
+                self.bytes_literal(&bytes)
+            }
+            Self::MySql | Self::Sqlite | Self::DuckDb | Self::Oracle => {
                 binds.params.push(Value::Bytes(bytes.into()));
-                self.placeholder().to_owned()
+                self.placeholder(binds.params.len())
             }
         }
     }
@@ -721,10 +749,8 @@ impl Dialect {
     /// bound value elsewhere. NULL is written out in both.
     fn sent(self, operand: &Operand, params: &mut Vec<Value>) -> String {
         match self {
-            // Oracle's `:n` placeholders are not built yet: its values are
-            // written in.
-            Self::Postgres | Self::BigQuery | Self::Oracle => return self.shown(operand),
-            Self::MySql | Self::Sqlite | Self::DuckDb => {}
+            Self::Postgres | Self::BigQuery => return self.shown(operand),
+            Self::MySql | Self::Sqlite | Self::DuckDb | Self::Oracle => {}
         }
         params.push(match operand {
             Operand::Null => return "NULL".to_owned(),
@@ -735,7 +761,7 @@ impl Dialect {
             Operand::Text(text) => Value::Text(text.as_str().into()),
             Operand::Bytes(bytes) => Value::Bytes(bytes.as_slice().into()),
         });
-        self.placeholder().to_owned()
+        self.placeholder(params.len())
     }
 
     /// A loaded value as a literal of this dialect, for an `INSERT` a
@@ -1881,7 +1907,7 @@ mod tests {
         let one = Dialect::Oracle.select_row(&books(), &[("id".to_owned(), Value::Int(2))], true);
         assert_eq!(
             one.text,
-            r#"SELECT * FROM "public"."books" WHERE "id" = 2 FETCH FIRST 2 ROWS ONLY"#
+            r#"SELECT * FROM "public"."books" WHERE "id" = :1 FETCH FIRST 2 ROWS ONLY"#
         );
     }
 
@@ -3710,5 +3736,128 @@ mod tests {
             ],
             [0, 1, 2]
         );
+    }
+
+    #[test]
+    fn oracle_numbers_its_placeholders_in_the_order_they_are_written() {
+        let mut q = query();
+        q.filters = vec![
+            Filter {
+                column: "age".into(),
+                op: FilterOp::Ge,
+                value: "18".into(),
+            },
+            Filter {
+                column: "name".into(),
+                op: FilterOp::Contains,
+                value: "o_".into(),
+            },
+            Filter {
+                column: "id".into(),
+                op: FilterOp::In,
+                value: "1, 2".into(),
+            },
+        ];
+        let sql = Dialect::Oracle
+            .select_rows(&q, &["id".into()], &[])
+            .expect("a test's filters read");
+        assert_eq!(
+            sql.text,
+            r#"SELECT * FROM "public"."users" WHERE "age" >= :1 AND LOWER(TO_CHAR("name")) LIKE LOWER(:2) ESCAPE '\' AND "id" IN (:3, :4) ORDER BY "id" ASC OFFSET 0 ROWS FETCH NEXT 301 ROWS ONLY"#
+        );
+        assert_eq!(
+            sql.params,
+            [text("18"), text("%o\\_%"), text("1"), text("2")]
+        );
+        let count = Dialect::Oracle.count_rows(&q, &[]).expect("filters read");
+        assert!(
+            count
+                .text
+                .starts_with(r#"SELECT count(*) FROM "public"."users" WHERE "age" >= :1 AND"#),
+            "{}",
+            count.text
+        );
+        assert_eq!(count.params.len(), 4);
+        let export = Dialect::Oracle
+            .export_rows(&query(), &["id".into()], &[], &["id".into(), "name".into()])
+            .expect("no filters");
+        assert_eq!(
+            export.text,
+            r#"SELECT "id", "name" FROM "public"."users" ORDER BY "id" ASC"#
+        );
+    }
+
+    #[test]
+    fn oracle_binds_a_row_s_key_and_its_new_values() {
+        let key = [
+            ("id".to_owned(), Value::Int(7)),
+            ("tag".to_owned(), text("x")),
+        ];
+        let sql = Dialect::Oracle.select_row(&books(), &key, false);
+        assert_eq!(
+            sql.text,
+            r#"SELECT * FROM "public"."books" WHERE "id" = :1 AND "tag" = :2 FETCH FIRST 2 ROWS ONLY"#
+        );
+        assert_eq!(sql.params, [Value::Int(7), text("x")]);
+        let row = one(
+            vec![("id", Value::Int(7))],
+            vec![typed("title", "VARCHAR2(40)", "Dune")],
+        );
+        let update = Dialect::Oracle.update_row(&books(), &row).expect("a text");
+        assert_eq!(
+            update.sql.text,
+            r#"UPDATE "public"."books" SET "title" = :1 WHERE "id" = :2"#
+        );
+        assert_eq!(update.sql.params, [text("Dune"), Value::Int(7)]);
+        assert_eq!(
+            update.shown,
+            r#"UPDATE "public"."books" SET "title" = 'Dune' WHERE "id" = 7"#
+        );
+        let mut bytes = RowQuery::new(books(), 10);
+        bytes.filters = vec![Filter {
+            column: "token".into(),
+            op: FilterOp::Eq,
+            value: "0x01ab".into(),
+        }];
+        let sql = Dialect::Oracle
+            .select_rows(&bytes, &[], &[("token".to_owned(), ColumnClass::Binary)])
+            .expect("hex reads");
+        assert!(sql.text.contains(r#""token" IN (:1, :2)"#), "{}", sql.text);
+        assert_eq!(sql.params[0], Value::Bytes(vec![1, 0xab].into()));
+    }
+
+    #[test]
+    fn oracle_writes_a_filter_s_values_in_for_the_shown_statement() {
+        let mut q = query();
+        q.filters = vec![Filter {
+            column: "name".into(),
+            op: FilterOp::Eq,
+            value: "it's".into(),
+        }];
+        let shown = Dialect::Oracle
+            .shown_rows(&q, &["id".into()], &[])
+            .expect("filters read");
+        assert!(shown.contains(r#""name" = 'it''s'"#), "{shown}");
+    }
+
+    #[test]
+    fn oracle_casts_to_text_with_to_char() {
+        assert_eq!(Dialect::Oracle.as_text(r#""id""#), r#"TO_CHAR("id")"#);
+    }
+
+    #[test]
+    fn oracle_writes_a_bare_name_only_in_upper_case() {
+        let oracle = Dialect::Oracle;
+        assert_eq!(oracle.ident("ORDERS"), "ORDERS");
+        assert_eq!(oracle.ident("ORDER_ITEMS2"), "ORDER_ITEMS2");
+        assert_eq!(oracle.ident("orders"), r#""orders""#);
+        assert_eq!(oracle.ident("Orders"), r#""Orders""#);
+        assert_eq!(oracle.ident("2ND"), r#""2ND""#);
+        assert_eq!(oracle.ident("A B"), r#""A B""#);
+        assert_eq!(oracle.ident("A$B"), r#""A$B""#);
+        assert_eq!(oracle.quote_ident("Orders"), r#""Orders""#);
+        assert!(oracle.can_quote("Orders"));
+        assert!(!oracle.can_quote(r#"a"b"#));
+        assert!(Dialect::Postgres.can_quote(r#"a"b"#));
     }
 }
