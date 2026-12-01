@@ -260,6 +260,31 @@ impl Dialect {
         }
     }
 
+    /// `q'[...]'` and `nq'{...}'` are strings with a delimiter of their own.
+    fn q_strings(self) -> bool {
+        match self {
+            Self::Oracle => true,
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+        }
+    }
+
+    /// `#` can stand inside a word, after its first character.
+    fn hash_in_words(self) -> bool {
+        match self {
+            Self::Oracle => true,
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+        }
+    }
+
+    /// A line that holds only `/` ends the statement before it, and is how
+    /// a PL/SQL block, whose own `;`s do not, ends (SQL*Plus's rule).
+    fn slash_ends_statements(self) -> bool {
+        match self {
+            Self::Oracle => true,
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+        }
+    }
+
     /// `$` can stand inside a word.
     fn dollar_in_words(self) -> bool {
         match self {
@@ -291,6 +316,11 @@ pub fn tokenize(dialect: Dialect, text: &str) -> Vec<Token> {
 fn next(dialect: Dialect, text: &str, start: usize) -> (TokenKind, usize) {
     let bytes = text.as_bytes();
     let byte = bytes[start];
+    if dialect.q_strings()
+        && let Some(end) = q_string_end(bytes, start)
+    {
+        return (TokenKind::String, end);
+    }
     let peek = |offset: usize| bytes.get(start + offset).copied();
     match byte {
         b if is_space(b) => (TokenKind::Whitespace, scan(bytes, start, is_space)),
@@ -403,6 +433,7 @@ fn is_word_part(dialect: Dialect, byte: u8) -> bool {
         || byte == b'_'
         || byte >= 0x80
         || (byte == b'$' && dialect.dollar_in_words())
+        || (byte == b'#' && dialect.hash_in_words())
 }
 
 fn scan(bytes: &[u8], from: usize, keep: impl Fn(u8) -> bool) -> usize {
@@ -476,6 +507,38 @@ fn quoted_end(bytes: &[u8], start: usize, quote: u8, backslash: bool) -> usize {
         }
     }
     bytes.len()
+}
+
+/// Oracle's alternative quoting from `start`: `q'[...]'`, `Q'{...}'`,
+/// `nq'<...>'`, `q'!...!'`. The character after the quote opens the text
+/// and ends it with its partner (`[` `]`, `{` `}`, `(` `)`, `<` `>`, any
+/// other is its own) followed by a quote. No backslash, no doubling.
+/// `None` when `start` is no such string: a word that starts with `q` or
+/// `n`, or a delimiter that is a space, a quote, or not ASCII. An
+/// unterminated string runs to the end of the text.
+fn q_string_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut at = start;
+    if matches!(bytes[at], b'n' | b'N') {
+        at += 1;
+    }
+    if !matches!(bytes.get(at), Some(b'q' | b'Q')) || bytes.get(at + 1) != Some(&b'\'') {
+        return None;
+    }
+    let open = *bytes.get(at + 2)?;
+    if !open.is_ascii() || open.is_ascii_whitespace() || open == b'\'' {
+        return None;
+    }
+    let close = match open {
+        b'[' => b']',
+        b'{' => b'}',
+        b'(' => b')',
+        b'<' => b'>',
+        other => other,
+    };
+    let ends = bytes[at + 3..]
+        .windows(2)
+        .position(|pair| pair[0] == close && pair[1] == b'\'');
+    Some(ends.map_or(bytes.len(), |offset| at + 3 + offset + 2))
 }
 
 /// An `E'...'` string from `start` (the `E`). PostgreSQL continues it over a
@@ -1818,6 +1881,87 @@ mod tests {
             kinds(Dialect::MySql, r#""a;b""#),
             vec![(String, r#""a;b""#)]
         );
+    }
+
+    #[test]
+    fn oracle_strings_have_no_backslash_and_may_choose_their_quote() {
+        use TokenKind::*;
+        let oracle = Dialect::Oracle;
+        // A backslash is a character: the string ends at its quote.
+        assert_eq!(
+            kinds(oracle, r"'a\' || 'b'"),
+            vec![
+                (String, r"'a\'"),
+                (Operator, "|"),
+                (Operator, "|"),
+                (String, "'b'")
+            ]
+        );
+        assert_eq!(kinds(oracle, "'it''s;'"), vec![(String, "'it''s;'")]);
+        for text in [
+            "q'[it's; [x]]'",
+            "Q'{a;b}'",
+            "q'(a)b)'",
+            "q'<a;'b>'",
+            "q'!a;b!'",
+            "q'#a;b#'",
+            "nq'[a;b]'",
+            "NQ'~a;b~'",
+        ] {
+            assert_eq!(kinds(oracle, text), vec![(String, text)], "{text}");
+        }
+        // The partner ends it, not a quote alone: `]` then `'`.
+        assert_eq!(
+            kinds(oracle, "q'[a']b]' x"),
+            vec![(String, "q'[a']b]'"), (Identifier, "x")]
+        );
+        // Unterminated: to the end.
+        assert_eq!(kinds(oracle, "q'[abc"), vec![(String, "q'[abc")]);
+        // Not a q string: a word, or a string after a word.
+        assert_eq!(
+            kinds(oracle, "seq'x'"),
+            vec![(Identifier, "seq"), (String, "'x'")]
+        );
+        assert_eq!(
+            kinds(oracle, "q 'x'"),
+            vec![(Identifier, "q"), (String, "'x'")]
+        );
+        assert_eq!(kinds(oracle, "q"), vec![(Identifier, "q")]);
+        // Other dialects have none.
+        assert_eq!(
+            kinds(Dialect::Postgres, "q'[a]'"),
+            vec![(Identifier, "q"), (String, "'[a]'")]
+        );
+    }
+
+    #[test]
+    fn oracle_names_comments_and_binds() {
+        use TokenKind::*;
+        let oracle = Dialect::Oracle;
+        assert_eq!(
+            kinds(oracle, r#""Mixed Case" emp#id a$b"#),
+            vec![
+                (QuotedIdentifier, r#""Mixed Case""#),
+                (Identifier, "emp#id"),
+                (Identifier, "a$b")
+            ]
+        );
+        assert_eq!(
+            kinds(oracle, "select :name, :1 -- c;\n/* x; /* y */ z"),
+            vec![
+                (Keyword, "select"),
+                (Operator, ":"),
+                (Identifier, "name"),
+                (Punctuation, ","),
+                (Operator, ":"),
+                (Number, "1"),
+                (Comment, "-- c;"),
+                (Comment, "/* x; /* y */"),
+                (Identifier, "z"),
+            ]
+        );
+        // `#` does not start a comment, `[` is no name.
+        assert_eq!(kinds(oracle, "# [a]")[0], (Operator, "#"));
     }
 
     #[test]
