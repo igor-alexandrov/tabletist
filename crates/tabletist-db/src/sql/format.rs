@@ -224,7 +224,7 @@ fn laid_out(
     selection: Option<Range<usize>>,
     style: Style,
 ) -> Option<(Range<usize>, String)> {
-    let region = region(script, tokens, selection)?;
+    let region = region(dialect, script, tokens, selection)?;
     // The indentation of its first line is Format's to set.
     let region = line_start(script, region.start)..region.end;
     // A statement that does not start its line goes on from where it
@@ -247,7 +247,12 @@ fn laid_out(
 
 /// The bytes Format lays out: from the first statement `selection`
 /// overlaps to the last, or from the script's first token to its last.
-fn region(script: &str, tokens: &[Token], selection: Option<Range<usize>>) -> Option<Range<usize>> {
+fn region(
+    dialect: Dialect,
+    script: &str,
+    tokens: &[Token],
+    selection: Option<Range<usize>>,
+) -> Option<Range<usize>> {
     match selection.filter(|selection| !selection.is_empty()) {
         None => {
             let mut visible = tokens
@@ -258,7 +263,7 @@ fn region(script: &str, tokens: &[Token], selection: Option<Range<usize>>) -> Op
             Some(first.range.start..last.range.end)
         }
         Some(selection) => {
-            let statements = statements_from(script, tokens);
+            let statements = statements_from(dialect, script, tokens);
             let mut touched = statements.iter().filter(|statement| {
                 statement.range.start < selection.end && selection.start < statement.end
             });

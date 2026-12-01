@@ -359,9 +359,17 @@ fn next(dialect: Dialect, text: &str, start: usize) -> (TokenKind, usize) {
             // GoogleSQL reads "..." as a string with backslash escapes,
             // never as a name.
             Dialect::BigQuery => (TokenKind::String, quoted_end(bytes, start, b'"', true)),
-            Dialect::Postgres | Dialect::Sqlite | Dialect::DuckDb | Dialect::Oracle => (
+            Dialect::Postgres | Dialect::Sqlite | Dialect::DuckDb => (
                 TokenKind::QuotedIdentifier,
                 quoted_end(bytes, start, b'"', false),
+            ),
+            // No `""` inside: Oracle's quoted name ends at the next quote.
+            Dialect::Oracle => (
+                TokenKind::QuotedIdentifier,
+                bytes[start + 1..]
+                    .iter()
+                    .position(|&b| b == b'"')
+                    .map_or(bytes.len(), |offset| start + 1 + offset + 1),
             ),
         },
         b'`' if dialect.backtick_names() => (
@@ -698,22 +706,135 @@ impl<'a> Walker<'a> {
     }
 }
 
-/// The statements of `script`, split on `;` tokens. Pieces holding only
-/// whitespace and comments are dropped.
+/// The statements of `script`, split on `;` tokens (Oracle: and on a line
+/// that holds only `/`, see [`pieces`]). Pieces holding only whitespace
+/// and comments are dropped.
 pub fn statements(dialect: Dialect, script: &str) -> Vec<Statement> {
-    statements_from(script, &tokenize(dialect, script))
+    statements_from(dialect, script, &tokenize(dialect, script))
+}
+
+/// One piece of a script before it is a [`Statement`]: the tokens of its
+/// text and the offset just past what ended it, a `;` or Oracle's `/`.
+type Piece<'a> = (&'a [Token], Option<usize>);
+
+/// The pieces of `tokens`, cut where a statement ends. Everywhere that is
+/// a `;`. Oracle's `;` also ends a plain statement, but not a PL/SQL block
+/// (`BEGIN`, `DECLARE`, `CREATE PROCEDURE` and the like), which holds
+/// `;` of its own and ends with a line that holds only `/`, as in
+/// SQL*Plus. That line ends a plain statement too, and after one that a
+/// `;` ended it is dropped.
+fn pieces<'a>(dialect: Dialect, script: &str, tokens: &'a [Token]) -> Vec<Piece<'a>> {
+    let mut found = Vec::new();
+    if !dialect.slash_ends_statements() {
+        for piece in tokens.split_inclusive(|token| token.kind == TokenKind::Semicolon) {
+            match piece.last() {
+                Some(last) if last.kind == TokenKind::Semicolon => {
+                    found.push((&piece[..piece.len() - 1], Some(last.range.end)));
+                }
+                _ => found.push((piece, None)),
+            }
+        }
+        return found;
+    }
+    let mut from = 0;
+    let mut block = None;
+    for (at, token) in tokens.iter().enumerate() {
+        if block.is_none() && is_code(token.kind) {
+            block = Some(plsql_block(script, &tokens[at..]));
+        }
+        let ends = match token.kind {
+            TokenKind::Semicolon => block == Some(false),
+            TokenKind::Operator => {
+                &script[token.range.clone()] == "/" && alone_on_its_line(script, &token.range)
+            }
+            _ => false,
+        };
+        if ends {
+            found.push((&tokens[from..at], Some(token.range.end)));
+            from = at + 1;
+            block = None;
+        }
+    }
+    if from < tokens.len() {
+        found.push((&tokens[from..], None));
+    }
+    found
+}
+
+/// Whether nothing but blanks stands on `range`'s line.
+fn alone_on_its_line(script: &str, range: &Range<usize>) -> bool {
+    let blank = |text: &str| text.bytes().all(|byte| is_space(byte) && byte != b'\n');
+    let before = script[..range.start]
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default();
+    let after = script[range.end..].split('\n').next().unwrap_or_default();
+    blank(before) && blank(after)
+}
+
+/// What a `CREATE` can make whose text the server reads up to a `/`: a
+/// PL/SQL unit or a Java source.
+const PLSQL_OBJECTS: [&str; 6] = [
+    "FUNCTION",
+    "JAVA",
+    "PACKAGE",
+    "PROCEDURE",
+    "TRIGGER",
+    "TYPE",
+];
+
+/// Whether the statement that starts at `tokens[0]` is a PL/SQL block,
+/// which only a `/` line ends: an anonymous `BEGIN` or `DECLARE`, a
+/// `CREATE [OR REPLACE] FUNCTION | PROCEDURE | PACKAGE [BODY] | TRIGGER |
+/// TYPE [BODY]` (with its `EDITIONABLE` options), or a query that opens
+/// with `WITH FUNCTION` or `WITH PROCEDURE`.
+fn plsql_block(script: &str, tokens: &[Token]) -> bool {
+    let mut words = tokens
+        .iter()
+        .filter(|token| is_code(token.kind))
+        .map(|token| {
+            matches!(token.kind, TokenKind::Keyword | TokenKind::Identifier)
+                .then(|| script[token.range.clone()].to_ascii_uppercase())
+        });
+    match words.next().flatten().as_deref() {
+        Some("BEGIN" | "DECLARE") => true,
+        Some("CREATE") => {
+            let mut word = words.next().flatten();
+            while matches!(
+                word.as_deref(),
+                Some(
+                    "OR" | "REPLACE"
+                        | "EDITIONABLE"
+                        | "NONEDITIONABLE"
+                        | "AND"
+                        | "COMPILE"
+                        | "RESOLVE"
+                )
+            ) {
+                word = words.next().flatten();
+            }
+            word.is_some_and(|word| PLSQL_OBJECTS.contains(&word.as_str()))
+        }
+        // `WITH function AS (...)` names a query; `WITH FUNCTION f ...`
+        // declares one.
+        Some("WITH") => {
+            matches!(
+                words.next().flatten().as_deref(),
+                Some("FUNCTION" | "PROCEDURE")
+            ) && words
+                .next()
+                .is_some_and(|name| name.as_deref() != Some("AS"))
+        }
+        _ => false,
+    }
 }
 
 /// [`statements`] of a `script` already tokenized into `tokens`, for a
 /// caller that needs the tokens as well (the editor colours them).
-pub fn statements_from(script: &str, tokens: &[Token]) -> Vec<Statement> {
+pub fn statements_from(dialect: Dialect, script: &str, tokens: &[Token]) -> Vec<Statement> {
     let mut found = Vec::new();
     let mut walker = Walker::new(script);
-    for piece in tokens.split_inclusive(|token| token.kind == TokenKind::Semicolon) {
-        let body: &[Token] = match piece.last() {
-            Some(last) if last.kind == TokenKind::Semicolon => &piece[..piece.len() - 1],
-            _ => piece,
-        };
+    for (body, terminator) in pieces(dialect, script, tokens) {
         let Some(first_code) = body.iter().find(|token| is_code(token.kind)) else {
             continue;
         };
@@ -724,10 +845,7 @@ pub fn statements_from(script: &str, tokens: &[Token]) -> Vec<Statement> {
             continue;
         };
         let range = first.range.start..last.range.end;
-        let end = match piece.last() {
-            Some(last) if last.kind == TokenKind::Semicolon => last.range.end,
-            _ => range.end,
-        };
+        let end = terminator.unwrap_or(range.end);
         let (start_line, start_column) = walker.at(range.start);
         let (first_line, _) = walker.at(first_code.range.start);
         found.push(Statement {
@@ -1965,6 +2083,137 @@ mod tests {
     }
 
     #[test]
+    fn statements_of_other_dialects_ignore_a_slash_line() {
+        assert_eq!(statements(Dialect::Postgres, "select 1\n/\n2;").len(), 1);
+    }
+
+    fn oracle_texts(script: &str) -> Vec<String> {
+        statements(Dialect::Oracle, script)
+            .into_iter()
+            .map(|statement| statement.text)
+            .collect()
+    }
+
+    #[test]
+    fn an_oracle_script_splits_at_semicolons_and_drops_them() {
+        assert_eq!(
+            oracle_texts("SELECT 1 FROM dual;\nUPDATE t SET a = 'x;y';\nSELECT 2 FROM dual"),
+            [
+                "SELECT 1 FROM dual",
+                "UPDATE t SET a = 'x;y'",
+                "SELECT 2 FROM dual"
+            ]
+        );
+        assert_eq!(oracle_texts("SELECT 1 FROM dual;"), ["SELECT 1 FROM dual"]);
+        assert_eq!(
+            oracle_texts("-- one;\nSELECT q'[a;b]' FROM dual; /* two; */"),
+            ["-- one;\nSELECT q'[a;b]' FROM dual"]
+        );
+        assert!(oracle_texts("  -- nothing\n;;\n").is_empty());
+        // A plain statement may end at a `/` line as well.
+        assert_eq!(
+            oracle_texts("SELECT 1 FROM dual\n/\nSELECT 2 FROM dual\n/\n"),
+            ["SELECT 1 FROM dual", "SELECT 2 FROM dual"]
+        );
+        // A trailing `;` before the `/` line is not run twice.
+        assert_eq!(
+            oracle_texts("SELECT 1 FROM dual;\n/\nSELECT 2 FROM dual"),
+            ["SELECT 1 FROM dual", "SELECT 2 FROM dual"]
+        );
+    }
+
+    #[test]
+    fn an_anonymous_block_runs_to_its_slash_and_keeps_its_last_semicolon() {
+        let script = "SELECT 1 FROM dual;\nBEGIN\n  UPDATE t SET a = 1;\n  COMMIT;\nEND;\n/\nSELECT 2 FROM dual;";
+        assert_eq!(
+            oracle_texts(script),
+            [
+                "SELECT 1 FROM dual",
+                "BEGIN\n  UPDATE t SET a = 1;\n  COMMIT;\nEND;",
+                "SELECT 2 FROM dual"
+            ]
+        );
+        assert_eq!(
+            oracle_texts("DECLARE\n  n NUMBER;\nBEGIN\n  n := 1;\nEND;\n/"),
+            ["DECLARE\n  n NUMBER;\nBEGIN\n  n := 1;\nEND;"]
+        );
+        // Lower case, and a block with no `/` at all: to the end.
+        assert_eq!(
+            oracle_texts("begin\n  null;\nend;"),
+            ["begin\n  null;\nend;"]
+        );
+    }
+
+    #[test]
+    fn a_package_body_with_nested_blocks_is_one_statement() {
+        let body = "CREATE OR REPLACE PACKAGE BODY shop AS\n  PROCEDURE p IS\n  BEGIN\n    BEGIN\n      NULL;\n    END;\n    IF 1 = 1 THEN NULL; END IF;\n  END p;\nEND shop;";
+        let script = format!("{body}\n/\nSELECT 1 FROM dual;\n");
+        assert_eq!(oracle_texts(&script), [body, "SELECT 1 FROM dual"]);
+        for head in [
+            "CREATE PACKAGE p AS PROCEDURE q; END p;",
+            "CREATE OR REPLACE EDITIONABLE FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END;",
+            "CREATE OR REPLACE PROCEDURE p IS BEGIN NULL; END;",
+            "CREATE OR REPLACE TRIGGER t BEFORE INSERT ON x BEGIN NULL; END;",
+            "CREATE OR REPLACE TYPE BODY ty AS MEMBER FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; END;",
+            "CREATE TYPE ty AS OBJECT (a NUMBER);",
+            "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual",
+        ] {
+            let script = format!("{head}\n/\nSELECT 2 FROM dual;");
+            assert_eq!(
+                oracle_texts(&script),
+                [head, "SELECT 2 FROM dual"],
+                "{head}"
+            );
+        }
+        // Not a unit: a table, a view, a query on a column named function.
+        assert_eq!(
+            oracle_texts(
+                "CREATE TABLE t (a NUMBER);\nCREATE OR REPLACE VIEW v AS SELECT 1 a FROM dual;\nWITH function AS (SELECT 1 FROM dual) SELECT * FROM function;"
+            ),
+            [
+                "CREATE TABLE t (a NUMBER)",
+                "CREATE OR REPLACE VIEW v AS SELECT 1 a FROM dual",
+                "WITH function AS (SELECT 1 FROM dual) SELECT * FROM function"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_slash_in_a_string_a_comment_or_a_sum_does_not_end_a_statement() {
+        assert_eq!(
+            oracle_texts("SELECT '\n/\n' FROM dual;\nSELECT 1 FROM dual"),
+            ["SELECT '\n/\n' FROM dual", "SELECT 1 FROM dual"]
+        );
+        assert_eq!(
+            oracle_texts("BEGIN\n  /*\n/\n*/\n  NULL; -- /\nEND;\n/"),
+            ["BEGIN\n  /*\n/\n*/\n  NULL; -- /\nEND;"]
+        );
+        assert_eq!(
+            oracle_texts("SELECT 10 / 2 FROM dual;\nSELECT 1 FROM dual;"),
+            ["SELECT 10 / 2 FROM dual", "SELECT 1 FROM dual"]
+        );
+        // Blanks around the slash are fine; other text on its line is not.
+        assert_eq!(
+            oracle_texts("BEGIN NULL; END;\n   /   \nSELECT 1 FROM dual"),
+            ["BEGIN NULL; END;", "SELECT 1 FROM dual"]
+        );
+        assert_eq!(
+            oracle_texts("SELECT 1\n/ 2 FROM dual;"),
+            ["SELECT 1\n/ 2 FROM dual"]
+        );
+        // The statement under a cursor in a block is the block.
+        let script = "BEGIN\n  NULL;\nEND;\n/\nSELECT 1 FROM dual;";
+        let found = statements(Dialect::Oracle, script);
+        let cursor = script.find("NULL").expect("a cursor spot");
+        assert_eq!(
+            statement_at(&found, cursor).map(|statement| statement.text.as_str()),
+            Some("BEGIN\n  NULL;\nEND;")
+        );
+        assert_eq!(found[0].end, script.find("\n/").expect("slash") + 2);
+        assert_eq!(found[1].start_line, 5);
+    }
+
+    #[test]
     fn mysql_comments() {
         use TokenKind::*;
         assert_eq!(
@@ -2275,7 +2524,7 @@ mod tests {
             ] {
                 let tokens = tokenize(dialect, script);
                 assert_eq!(
-                    statements_from(script, &tokens),
+                    statements_from(dialect, script, &tokens),
                     statements(dialect, script),
                     "{dialect:?}"
                 );
