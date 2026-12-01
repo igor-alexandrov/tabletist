@@ -187,6 +187,9 @@ pub enum Refusal {
     /// a file has no catalog to say what a statement reads. Agents may not
     /// use the connection until the rule is taken off.
     NotKeptOnFiles,
+    /// The same of an Oracle connection: hiding tables and masking columns
+    /// need what the database plans for a statement, which is not built.
+    NotKeptOnOracle,
 }
 
 /// How a statement reads a masked column otherwise than selecting it as it
@@ -274,9 +277,10 @@ impl Refusal {
             Self::TableHidden { .. } => "table_hidden",
             Self::SystemCatalog => "system_catalog",
             Self::MaskedColumnUsed { .. } => "masked_column_used",
-            Self::SettingsNeedALook { .. } | Self::PolicyNeedsFixing | Self::NotKeptOnFiles => {
-                "connection_unavailable"
-            }
+            Self::SettingsNeedALook { .. }
+            | Self::PolicyNeedsFixing
+            | Self::NotKeptOnFiles
+            | Self::NotKeptOnOracle => "connection_unavailable",
         }
     }
 }
@@ -390,6 +394,10 @@ impl fmt::Display for Refusal {
                 "A Files connection cannot hide tables or mask columns, so agents may not use \
                  it while a rule does.",
             ),
+            Self::NotKeptOnOracle => f.write_str(
+                "An Oracle connection cannot hide tables or mask columns yet, so agents may not \
+                 use it while a rule does.",
+            ),
             Self::MaskedColumnUsed { column, how, by } => masked_sentence(f, column, how, *by),
             Self::SystemCatalog => f.write_str(
                 "The system catalogs are not available on this connection. Use describe_schema.",
@@ -476,6 +484,22 @@ fn was(count: usize) -> String {
     match count {
         1 => "1 was".to_owned(),
         _ => format!("{count} were"),
+    }
+}
+
+/// Whether the connection's rules can be kept on a database of `dialect`:
+/// Oracle keeps neither a hidden table nor a masked column, so where
+/// `sources` hide or mask anything the connection is not used. Every read
+/// and every look at the catalog asks first.
+pub fn kept(dialect: Dialect, sources: &Sources) -> Result<(), Refusal> {
+    match dialect {
+        Dialect::Oracle if sources.guards_anything() => Err(Refusal::NotKeptOnOracle),
+        Dialect::Oracle
+        | Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => Ok(()),
     }
 }
 

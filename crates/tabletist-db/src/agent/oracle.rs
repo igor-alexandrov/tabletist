@@ -736,4 +736,32 @@ mod tests {
         }
         assert_eq!(refused("SELECT FROM WHERE ("), Refusal::NotParsed);
     }
+
+    #[test]
+    fn an_oracle_connection_with_a_rule_that_hides_or_masks_is_not_used() {
+        use crate::agent::{ColumnName, Sources, TableName, Tables, kept};
+        let name = || TableName {
+            schema: None,
+            name: "SALARIES".into(),
+        };
+        let hides = Sources::person(Tables::AllExcept(vec![name()]), Vec::new());
+        let only = Sources::person(Tables::Only(vec![name()]), Vec::new());
+        let masks = Sources::person(
+            Tables::All,
+            vec![ColumnName {
+                schema: None,
+                table: "SALARIES".into(),
+                column: "SSN".into(),
+            }],
+        );
+        for sources in [&hides, &only, &masks] {
+            assert_eq!(
+                kept(Dialect::Oracle, sources),
+                Err(Refusal::NotKeptOnOracle)
+            );
+            assert_eq!(kept(Dialect::Postgres, sources), Ok(()));
+        }
+        assert_eq!(kept(Dialect::Oracle, &Sources::default()), Ok(()));
+        assert_eq!(Refusal::NotKeptOnOracle.code(), "connection_unavailable");
+    }
 }

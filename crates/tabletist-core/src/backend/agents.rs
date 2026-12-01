@@ -1199,7 +1199,11 @@ impl Session for AppSession {
 
     async fn hidden(&self, sources: &Sources) -> Result<Hidden, Failure> {
         let connection = self.connection()?;
-        self.ended(None, connection.agent_hidden(sources)).await
+        let work = async {
+            tabletist_db::agent::kept(connection.dialect(), sources).map_err(Error::Agent)?;
+            connection.agent_hidden(sources).await
+        };
+        self.ended(None, work).await
     }
 
     async fn read(
@@ -1210,11 +1214,13 @@ impl Session for AppSession {
     ) -> Result<Answer, Failure> {
         let connection = self.connection()?;
         let flag = StopFlag::new();
-        self.ended(
-            Some(&flag),
-            connection.run_agent_read(read, limits, sources, &flag),
-        )
-        .await
+        let work = async {
+            tabletist_db::agent::kept(connection.dialect(), sources).map_err(Error::Agent)?;
+            connection
+                .run_agent_read(read, limits, sources, &flag)
+                .await
+        };
+        self.ended(Some(&flag), work).await
     }
 }
 
