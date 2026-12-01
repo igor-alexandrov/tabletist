@@ -130,6 +130,9 @@ struct Film {
     events: Vec<Event>,
     /// The step being played, for its errors.
     at: String,
+    /// Whether a session is open and was found read-only, its row panel
+    /// hidden: at the start, or once the dialog connects.
+    checked: bool,
 }
 
 impl Film {
@@ -173,9 +176,10 @@ impl Film {
             Start::Connections => {
                 let logins = save(&mut harness, &scenario.saved);
                 harness.app.apply(Action::ShowConnections);
-                Live::idle(logins)
+                Live::new(logins)
             }
         };
+        let checked = scenario.start == Start::Connected;
         let mut film = Self {
             harness,
             look,
@@ -187,6 +191,7 @@ impl Film {
             scene: None,
             events: Vec::new(),
             at,
+            checked,
         };
         film.must_take();
         film.record("start");
@@ -213,9 +218,14 @@ impl Film {
     }
 
     /// Answers what the app asked, or stops at the step that asked it.
+    /// The first session the dialog connects must be read-only.
     fn pump(&mut self) {
         if let Err(error) = self.live.pump(&mut self.harness) {
             panic!("{}: {error}", self.at);
+        }
+        if !self.checked && self.live.access().is_some() {
+            connected(&mut self.harness, &self.live, &self.at);
+            self.checked = true;
         }
     }
 
@@ -491,7 +501,7 @@ fn connect(
     // which only the session is given: the app's saved connection keeps
     // no password, and asks for none.
     let mut attach = Vec::new();
-    let mut attaching = Vec::new();
+    let mut logins = HashMap::new();
     for attached in &scenario.attach {
         let (spec, secrets) = tabletist_db::ConnectSpec::from_url(&attached.url).unwrap();
         let saved = SavedConnection {
@@ -503,24 +513,19 @@ fn connect(
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
             password_command: Vec::new(),
-            spec: spec.clone(),
+            spec,
             agents: Default::default(),
         };
         attach.push(tabletist_db::files::Attach {
             connection: saved.id.0.clone(),
             name: attached.name.clone(),
         });
-        attaching.push(tabletist_db::files::Attaching {
-            name: attached.name.clone(),
-            spec,
-            secrets,
-        });
+        logins.insert(saved.id.clone(), secrets);
         harness.app.connections.upsert(saved);
     }
     let mut spec = spec;
     spec.attach = attach;
-    let mut live = Live::open(&spec, &attaching)
-        .unwrap_or_else(|error| panic!("{at}: {} does not open: {error}", spec.summary()));
+    let mut live = Live::new(logins);
     // The SQLite file, which meanwhile and the other connections are
     // of: the scenario gives the Bookshop's exports neither.
     let database = spec.sqlite_path.clone().unwrap_or_default();
@@ -544,6 +549,7 @@ fn connect(
             agents: Default::default(),
         });
     }
+    let summary = spec.summary();
     let saved = SavedConnection {
         id: ConnectionId::new(),
         name,
@@ -562,12 +568,24 @@ fn connect(
     harness.app.apply(Action::Connect { tab, conn });
     live.pump(harness)
         .unwrap_or_else(|error| panic!("{at}: {error}"));
+    if live.access().is_none() {
+        let why = live.refused().unwrap_or("nothing answered its Connect");
+        panic!("{at}: {summary} does not open: {why}");
+    }
+    connected(harness, &live, at);
+    live
+}
+
+/// Checks the session `live` opened for the window is read-only, and
+/// hides the row panel of the tab it is in: the grid has the window's
+/// width.
+fn connected(harness: &mut Harness, live: &Live, at: &str) {
     assert_eq!(
         live.access(),
         Some(tabletist_db::Access::ReadOnly),
         "{at}: the session is not read-only"
     );
-    // The grid has the window's width.
+    let tab = harness.app.active_tab_id();
     if harness
         .app
         .workspace(tab)
@@ -575,7 +593,6 @@ fn connect(
     {
         harness.app.apply(Action::ToggleRowPanel(tab));
     }
-    live
 }
 
 /// Saves each of `saved`, which the dialog may attach, and the login of
@@ -642,7 +659,7 @@ struct Opened {
 const SHIPMENTS: &str = "shipments.csv";
 
 /// Writes [`SHIPMENTS`] to `folder`, for the dialog's check to fail on.
-fn write_shipments(folder: &Path) -> std::io::Result<()> {
+pub(super) fn write_shipments(folder: &Path) -> std::io::Result<()> {
     let carriers = ["Royal Mail", "DHL", "UPS", "La Poste"];
     let mut text = String::from("order_id,shipped_on,carrier\n");
     for id in 1..=30_000u32 {
