@@ -176,6 +176,8 @@ pub enum Step {
     /// The button with this label clicked, and the folder picker it opens
     /// answered with the Bookshop's exports.
     Pick(String),
+    /// What has this label, scrolled into view where it is out of it.
+    Scroll(String),
     /// The command's key, `times` times, with its keycap.
     Command {
         command: Command,
@@ -513,6 +515,7 @@ struct RawStep {
     open: Option<String>,
     click: Option<String>,
     pick: Option<String>,
+    scroll: Option<String>,
     command: Option<String>,
     key: Option<String>,
     press: Option<String>,
@@ -528,6 +531,7 @@ impl RawStep {
             open,
             click,
             pick,
+            scroll,
             command,
             key,
             press,
@@ -539,13 +543,16 @@ impl RawStep {
             open.is_some(),
             click.is_some(),
             pick.is_some(),
+            scroll.is_some(),
             command.is_some(),
             press.is_some(),
             typed.is_some(),
             hold.is_some(),
         ];
         if names.iter().filter(|named| **named).count() != 1 {
-            return Err("a step is one of open, click, pick, command, press, type or hold".into());
+            return Err(
+                "a step is one of open, click, pick, scroll, command, press, type or hold".into(),
+            );
         }
         if key.is_some() && command.is_none() {
             return Err("only a command takes a key".into());
@@ -565,6 +572,9 @@ impl RawStep {
         }
         if let Some(text) = pick {
             return Ok(Step::Pick(text));
+        }
+        if let Some(text) = scroll {
+            return Ok(Step::Scroll(text));
         }
         if let Some(id) = command {
             return command_step(look, &id, key.as_deref(), times);
@@ -586,7 +596,9 @@ impl RawStep {
             Some(seconds) => Err(format!(
                 "hold {seconds} is not above 0 and up to {LONGEST_HOLD}"
             )),
-            None => Err("a step is one of open, click, pick, command, press, type or hold".into()),
+            None => Err(
+                "a step is one of open, click, pick, scroll, command, press, type or hold".into(),
+            ),
         }
     }
 }
@@ -1074,6 +1086,23 @@ steps = [{ hold = 1 }]
         );
         let error = refused("{ pick = \"Choose a folder\", click = \"Files\" }");
         assert!(error.contains("a step is one of"), "{error}");
+    }
+
+    #[test]
+    fn a_scroll_names_what_it_brings_into_view() {
+        let scenario = read(
+            "title = \"T\"\n[[scene]]\n\
+             steps = [{ scroll = \"Join with saved connections, None attached, optional\" }]\n",
+        )
+        .unwrap();
+        let (_, steps) = shot(&scenario.scenes[0]);
+        assert_eq!(
+            steps[0],
+            Step::Scroll("Join with saved connections, None attached, optional".into())
+        );
+        let error = refused("{ scroll = \"Join with saved connections\", click = \"Files\" }");
+        assert!(error.contains("a step is one of"), "{error}");
+        assert!(error.contains("scroll"), "{error}");
     }
 
     #[test]

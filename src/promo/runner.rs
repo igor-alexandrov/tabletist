@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use egui::accesskit::{Role, TreeUpdate};
+use egui::accesskit::{NodeId, Role, TreeUpdate};
 use serde::Serialize;
 use tabletist_db::Secrets;
 
@@ -27,6 +27,24 @@ use crate::testing::{self, Harness};
 /// The window, in points, and its pixels to a point.
 const SIZE: egui::Vec2 = egui::vec2(1200.0, 750.0);
 const SCALE: f32 = 2.0;
+
+/// A scroll's swipe, in points a frame: it turns at most STEP, from rest
+/// RAMP faster each frame, and a third of what is left, but not under
+/// SLOWEST, so it starts and arrives gently. It leaves ROOM past what it
+/// brings into view.
+const SCROLL: Swipe = Swipe {
+    step: 40.0,
+    ramp: 10.0,
+    slowest: 4.0,
+    room: 12.0,
+};
+
+struct Swipe {
+    step: f32,
+    ramp: f32,
+    slowest: f32,
+    room: f32,
+}
 
 fn promo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/promo")
@@ -315,6 +333,7 @@ impl Film {
             Step::Open(object) => self.open(object),
             Step::Click(label) => self.click(label),
             Step::Pick(label) => self.pick(label),
+            Step::Scroll(label) => self.scroll(label),
             Step::Command { keys, times, .. } => self.keys("command", keys, *times),
             Step::Press { keys, times } => self.keys("press", keys, *times),
             Step::Type(text) => {
@@ -369,15 +388,163 @@ impl Film {
     /// Where what is called `label` is, as [`Self::click`] finds it.
     fn called(&mut self, label: &str) -> egui::Rect {
         let tree = self.harness.settle();
-        self.picked(label, pick::candidates(&tree, label))
+        self.found(&tree, label)
+    }
+
+    /// Where what is called `label` is in `tree`, as [`Self::click`]
+    /// finds it.
+    fn found(&self, tree: &TreeUpdate, label: &str) -> egui::Rect {
+        self.picked(label, pick::candidates(tree, label))
             .or_else(|| self.harness.painted_rect(label))
             .unwrap_or_else(|| {
                 panic!(
                     "{}: nothing on screen is called {label:?}; the labels are {:?}",
                     self.at,
-                    testing::labels(&tree)
+                    testing::labels(tree)
                 )
             })
+    }
+
+    /// What is called `label`, found as [`Self::click`] finds it, scrolled
+    /// into view as a trackpad's swipe scrolls it: the pointer goes over
+    /// what scrolls, then it moves a little a frame ([`SCROLL`]), each
+    /// frame a "scroll", until it is in view with some room past it, or
+    /// in view at the end of what scrolls. A label already in view is a
+    /// step that changes nothing.
+    fn scroll(&mut self, label: &str) {
+        let tree = self.harness.settle();
+        let mut rect = self.found(&tree, label);
+        let view = self.view(&tree, label, rect);
+        if shows(view, rect) {
+            panic!(
+                "{}: {label:?} is in view already: the step changed nothing on screen",
+                self.at
+            );
+        }
+        // What scrolls, in the column of what it brings in.
+        let area = egui::Rect::from_x_y_ranges(rect.x_range(), view.y_range());
+        self.harness
+            .frame(vec![egui::Event::PointerMoved(area.center())]);
+        // A hover may change nothing on screen.
+        self.take();
+        self.record("point").rect = Some(corners(area));
+        self.harness
+            .frame(vec![swipe(egui::TouchPhase::Start, 0.0)]);
+        let mut speed = 0.0;
+        loop {
+            // How far what it brings in has to move: up, positive; down,
+            // negative.
+            let left = if rect.bottom() > view.bottom() - SCROLL.room {
+                rect.bottom() - view.bottom() + SCROLL.room
+            } else if rect.top() < view.top() + SCROLL.room {
+                rect.top() - view.top() - SCROLL.room
+            } else {
+                0.0
+            };
+            // Less than a pixel is there.
+            if left.abs() < 0.5 {
+                break;
+            }
+            speed = (speed + SCROLL.ramp)
+                .min(SCROLL.step)
+                .min((left.abs() / 3.0).max(SCROLL.slowest))
+                .min(left.abs());
+            self.harness
+                .frame(vec![swipe(egui::TouchPhase::Move, -speed * left.signum())]);
+            if !self.take() {
+                // The end of what scrolls, with less room past it.
+                if shows(view, rect) {
+                    break;
+                }
+                panic!(
+                    "{}: {label:?} is out of view, and what holds it scrolls no further",
+                    self.at
+                );
+            }
+            self.record("scroll").rect = Some(corners(area));
+            rect = self.called(label);
+        }
+        self.harness.frame(vec![swipe(egui::TouchPhase::End, 0.0)]);
+    }
+
+    /// What of the window shows the node called `label` at `rect`, and
+    /// what scrolls with it: of its nearest relatives that show any text,
+    /// the clip most of their texts are painted in, within the window.
+    /// The nearest are the fewest generations from it: a button's are the
+    /// buttons beside it, not the fields of a scroll area beside them.
+    /// Its own text is not asked: out of view, what is painted there is
+    /// something else's. The window where no relative shows any.
+    fn view(&self, tree: &TreeUpdate, label: &str, rect: egui::Rect) -> egui::Rect {
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE);
+        let bounds = |node: &egui::accesskit::Node| node.bounds().map(rect_of);
+        let Some(id) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.label().or_else(|| node.value()) == Some(label) && bounds(node) == Some(rect)
+            })
+            .map(|(id, _)| *id)
+        else {
+            return window;
+        };
+        let nodes: HashMap<NodeId, &egui::accesskit::Node> =
+            tree.nodes.iter().map(|(id, node)| (*id, node)).collect();
+        let parents: HashMap<NodeId, NodeId> = tree
+            .nodes
+            .iter()
+            .flat_map(|(id, node)| node.children().iter().map(move |child| (*child, *id)))
+            .collect();
+        // The clip of the text painted last (on top) inside `rect`.
+        let clip_in = |rect: egui::Rect| {
+            self.harness
+                .clipped_text
+                .iter()
+                .rev()
+                .find(|(_, text, _)| rect.contains(text.center()))
+                .map(|(_, _, clip)| *clip)
+        };
+        let mut below = id;
+        while let Some(&parent) = parents.get(&below) {
+            // The relatives under `parent` not under `below`, which is
+            // searched already (or the node itself), nearest first: a
+            // generation at a time, until one shows text.
+            let mut generation: Vec<NodeId> = nodes
+                .get(&parent)
+                .map_or(&[][..], |node| node.children())
+                .iter()
+                .copied()
+                .filter(|child| *child != below)
+                .collect();
+            while !generation.is_empty() {
+                let mut clips: Vec<(egui::Rect, usize)> = Vec::new();
+                let mut next = Vec::new();
+                for at in generation {
+                    let Some(node) = nodes.get(&at) else {
+                        continue;
+                    };
+                    next.extend(node.children().iter().copied());
+                    let Some(there) = bounds(node) else {
+                        continue;
+                    };
+                    // A clip inside the node is its own (a field's), not
+                    // what it is in.
+                    let Some(clip) = clip_in(there).filter(|clip| !there.contains_rect(*clip))
+                    else {
+                        continue;
+                    };
+                    match clips.iter_mut().find(|(seen, _)| *seen == clip) {
+                        Some((_, count)) => *count += 1,
+                        None => clips.push((clip, 1)),
+                    }
+                }
+                if let Some((clip, _)) = clips.iter().max_by_key(|(_, count)| *count) {
+                    return clip.intersect(window);
+                }
+                generation = next;
+            }
+            below = parent;
+        }
+        window
     }
 
     /// What is called `label` clicked, as [`Self::click`] does, and the
@@ -707,6 +874,22 @@ fn save(harness: &mut Harness, saved: &[Attachable]) -> HashMap<ConnectionId, Se
         harness.app.connections.upsert(saved);
     }
     logins
+}
+
+/// Whether `view` shows all of `rect` from top to bottom.
+fn shows(view: egui::Rect, rect: egui::Rect) -> bool {
+    view.top() <= rect.top() && rect.bottom() <= view.bottom()
+}
+
+/// A trackpad's swipe, `phase` of it, moving what scrolls `by` points
+/// down: egui takes all of it at once, as it takes a trackpad's.
+fn swipe(phase: egui::TouchPhase, by: f32) -> egui::Event {
+    egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, by),
+        phase,
+        modifiers: egui::Modifiers::NONE,
+    }
 }
 
 fn rect_of(rect: egui::accesskit::Rect) -> egui::Rect {
