@@ -9,6 +9,7 @@
 use sqlparser::tokenizer::Token;
 
 use super::{Piece, Refusal};
+use crate::Dialect;
 use crate::sql::{self, TokenKind};
 
 /// Refuses a database link, `@name` after a table or a function, in either
@@ -141,6 +142,62 @@ fn qualified(pieces: &[Piece], index: usize, text: &str) -> String {
     name
 }
 
+/// Names the shape of an Oracle statement the parser fails on, and says
+/// what to write instead, so that an honest read is not refused without a
+/// word. `words` are the statement's, in capitals. `None` for a statement
+/// that is not one of the known shapes: it is not read, and says only that.
+pub(super) fn unread(dialect: Dialect, words: &[String]) -> Option<Refusal> {
+    match dialect {
+        Dialect::Oracle => {}
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => return None,
+    }
+    let at = |index: usize| words.get(index).map(String::as_str);
+    let shape = |what, instead| Some(Refusal::Unsupported { what, instead });
+    if at(0) == Some("EXPLAIN") {
+        return Some(Refusal::NotAllowed("EXPLAIN PLAN".into()));
+    }
+    for index in 0..words.len() {
+        let found = match (at(index), at(index + 1)) {
+            (Some("KEEP"), Some("DENSE_RANK")) | (Some("KEEP"), _) => shape(
+                "KEEP (DENSE_RANK …)",
+                "Use FIRST_VALUE or LAST_VALUE over a window, or ROW_NUMBER() in a subquery.",
+            ),
+            (Some("SIBLINGS"), _) => shape(
+                "ORDER SIBLINGS BY",
+                "Select LEVEL and order by the path from SYS_CONNECT_BY_PATH, or order the \
+                 result without SIBLINGS.",
+            ),
+            (Some("AS"), Some("OF")) | (Some("VERSIONS"), Some("BETWEEN")) => shape(
+                "a flashback query (AS OF, VERSIONS BETWEEN)",
+                "Query the current data.",
+            ),
+            (
+                Some("MODEL"),
+                Some(
+                    "DIMENSION" | "PARTITION" | "RETURN" | "REFERENCE" | "MAIN" | "IGNORE"
+                    | "UNIQUE",
+                ),
+            ) => shape(
+                "the MODEL clause",
+                "Compute it with analytic functions or a recursive WITH.",
+            ),
+            (Some("PIVOT"), Some("XML")) => shape(
+                "PIVOT XML",
+                "Use PIVOT with a list of values, or aggregate with CASE.",
+            ),
+            _ => None,
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
 /// Whether the name at `index` begins `name (a, b, c) AS (`, a common table
 /// expression with its column list, which Oracle needs for a recursive one.
 fn starts_a_cte(pieces: &[Piece], index: usize) -> bool {
@@ -199,6 +256,10 @@ const GRAMMAR: &[&str] = &[
     "intersect",
     "interval",
     "is",
+    "keep",
+    "measures",
+    "rules",
+    "xml",
     "join",
     "lateral",
     "like",
@@ -642,5 +703,37 @@ mod tests {
                 "{sql}"
             );
         }
+    }
+
+    #[test]
+    fn what_the_parser_fails_on_is_named_with_what_to_write() {
+        for (sql, what) in [
+            (
+                "SELECT MIN(sal) KEEP (DENSE_RANK FIRST ORDER BY hire) FROM emp GROUP BY d",
+                "KEEP (DENSE_RANK …)",
+            ),
+            (
+                "SELECT n FROM t CONNECT BY PRIOR id = pid ORDER SIBLINGS BY n",
+                "ORDER SIBLINGS BY",
+            ),
+            (
+                "SELECT * FROM emp AS OF TIMESTAMP SYSTIMESTAMP - 1",
+                "a flashback query (AS OF, VERSIONS BETWEEN)",
+            ),
+            (
+                "SELECT * FROM t MODEL DIMENSION BY (a) MEASURES (b) RULES (b[1] = 2)",
+                "the MODEL clause",
+            ),
+            (
+                "SELECT * FROM t PIVOT XML (SUM(a) FOR b IN (ANY))",
+                "PIVOT XML",
+            ),
+        ] {
+            let Refusal::Unsupported { what: said, .. } = refused(sql) else {
+                panic!("{sql}");
+            };
+            assert_eq!(said, what, "{sql}");
+        }
+        assert_eq!(refused("SELECT FROM WHERE ("), Refusal::NotParsed);
     }
 }

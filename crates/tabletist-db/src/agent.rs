@@ -134,6 +134,12 @@ pub enum Refusal {
     TooManyStatements,
     /// Text the checker could not read. It is refused, not guessed at.
     NotParsed,
+    /// A clause the checker does not read on this dialect, which the
+    /// database takes: what it is, and what to write instead.
+    Unsupported {
+        what: &'static str,
+        instead: &'static str,
+    },
     /// Something that writes, or takes locks, where only a read may run.
     NotReadOnly(Writes),
     /// A statement, a clause or an expression agents do not get: what it
@@ -260,7 +266,7 @@ impl Refusal {
         match self {
             Self::TooLarge(_) => "too_large",
             Self::TooManyStatements => "too_many_statements",
-            Self::NotParsed => "not_parsed",
+            Self::NotParsed | Self::Unsupported { .. } => "not_parsed",
             Self::NotReadOnly(_) => "not_read_only",
             Self::NotAllowed(_) => "not_allowed",
             Self::FunctionNotAllowed(_) => "function_not_allowed",
@@ -291,6 +297,10 @@ impl fmt::Display for Refusal {
             Self::NotParsed => {
                 f.write_str("Tabletist could not read this statement, so it was not run.")
             }
+            Self::Unsupported { what, instead } => write!(
+                f,
+                "Tabletist cannot read {what}, so the statement was not run. {instead}"
+            ),
             Self::NotReadOnly(writes) => {
                 let what = match writes {
                     Writes::Insert => "an INSERT",
@@ -647,6 +657,9 @@ fn hints_read(dialect: Dialect, tokens: &[Token], text: &str) -> Result<(), Refu
 /// (`DO`, a `PRAGMA` with arguments).
 fn unread(dialect: Dialect, text: &str) -> Refusal {
     let words = sql::words(dialect, text);
+    if let Some(refusal) = oracle::unread(dialect, &words) {
+        return refusal;
+    }
     let begins_as_a_query = match words.first().map(String::as_str) {
         Some("SELECT" | "WITH" | "VALUES" | "TABLE" | "EXPLAIN" | "DESCRIBE" | "DESC") | None => {
             true
@@ -1216,6 +1229,13 @@ mod tests {
             (Refusal::TooLarge(Large::Params), "too_large"),
             (Refusal::TooManyStatements, "too_many_statements"),
             (Refusal::NotParsed, "not_parsed"),
+            (
+                Refusal::Unsupported {
+                    what: "ORDER SIBLINGS BY",
+                    instead: "Write it otherwise.",
+                },
+                "not_parsed",
+            ),
             (Refusal::NotReadOnly(Writes::Delete), "not_read_only"),
             (Refusal::NotReadOnly(Writes::Lock), "not_read_only"),
             (Refusal::NotAllowed("COPY".into()), "not_allowed"),
