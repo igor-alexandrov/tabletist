@@ -53,7 +53,9 @@ fn type_hint(driver: Driver) -> Msgid {
     match driver {
         Driver::Sqlite => msgid("One database file on this computer"),
         Driver::Files => msgid("Opens CSV, Parquet, JSON, Excel and .duckdb files as tables"),
-        Driver::Postgres | Driver::MySql | Driver::BigQuery => msgid("Changes the fields below"),
+        Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Oracle => {
+            msgid("Changes the fields below")
+        }
     }
 }
 
@@ -62,7 +64,9 @@ fn type_hint(driver: Driver) -> Msgid {
 fn is_files(form: &ConnectionForm) -> bool {
     match form.driver {
         Driver::Files => true,
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => false,
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Oracle => {
+            false
+        }
     }
 }
 
@@ -1234,6 +1238,7 @@ fn url_field(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) -> Response {
         Driver::MySql => "mysql://user@host/db",
         Driver::Postgres => "postgres://user@host/db",
         Driver::BigQuery => "bigquery:project-id?credentials=/path/key.json",
+        Driver::Oracle => "oracle://user@host/service",
         Driver::Files => "~/Data/exports",
     };
     let hint = hint(ui, example, role, skin);
@@ -1563,7 +1568,11 @@ fn status(form: &ConnectionForm, skin: &Skin) -> Option<Status> {
             // form when the type changes.
             let read = match driver {
                 Driver::Files => form.files_tested.as_ref(),
-                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => None,
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Oracle => None,
             };
             // What a Files connection's check in full still has to read:
             // "checking 2 files…".

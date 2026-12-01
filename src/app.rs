@@ -3270,13 +3270,17 @@ impl App {
                     // A Files connection has no URL to show.
                     match driver {
                         Driver::Files => form.url_mode = false,
-                        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {}
+                        Driver::Postgres
+                        | Driver::MySql
+                        | Driver::Sqlite
+                        | Driver::BigQuery
+                        | Driver::Oracle => {}
                     }
                     match driver {
                         // No port or password of its own to default.
                         Driver::Sqlite | Driver::BigQuery => {}
                         Driver::Files => self.read_form_source(),
-                        Driver::Postgres | Driver::MySql => {
+                        Driver::Postgres | Driver::MySql | Driver::Oracle => {
                             if form.port.trim().is_empty() || form.port.trim() == old_default {
                                 form.port = driver.default_port().to_string();
                             }
@@ -5841,7 +5845,11 @@ impl App {
         };
         let source = match form.driver {
             Driver::Files => form.files_source(),
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => None,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Oracle => None,
         };
         // A Test of another Source, or of another type, done or still
         // running, says nothing of this one.
@@ -5852,17 +5860,21 @@ impl App {
                     .as_ref()
                     .is_some_and(|spec| match spec.driver {
                         Driver::Files => spec.files.as_ref() == source.as_ref(),
-                        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {
-                            false
-                        }
+                        Driver::Postgres
+                        | Driver::MySql
+                        | Driver::Sqlite
+                        | Driver::BigQuery
+                        | Driver::Oracle => false,
                     });
                 if !same {
                     form.forget_test();
                 }
             }
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {
-                form.files_tested = None
-            }
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Oracle => form.files_tested = None,
         }
         match source {
             Some(source) => {
@@ -6147,7 +6159,7 @@ impl App {
             .iter()
             .filter(|saved| match saved.spec.driver {
                 Driver::Files | Driver::Sqlite => true,
-                Driver::Postgres | Driver::MySql | Driver::BigQuery => false,
+                Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Oracle => false,
             })
             .map(|saved| (saved.id.clone(), saved.spec.clone()))
             .collect();
@@ -6976,7 +6988,11 @@ impl App {
         };
         let asks = match workspace.driver {
             Driver::MySql => workspace.session_zone.needs_load(),
-            Driver::Postgres | Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
+            Driver::Postgres
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files
+            | Driver::Oracle => false,
         };
         if asks {
             let session = workspace.session;
@@ -7011,7 +7027,11 @@ impl App {
                         self.send_databases_after_tree(tab);
                     }
                 }
-                Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {}
+                Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files
+                | Driver::Oracle => {}
             }
         }
         let Some(workspace) = self.workspace_mut(tab) else {
@@ -8323,6 +8343,9 @@ impl App {
                             (named.name.clone(), true)
                         }
                         tabletist_db::Dialect::Postgres => (named.name.to_lowercase(), true),
+                        // Oracle folds a name that is not quoted to upper case.
+                        tabletist_db::Dialect::Oracle if named.quoted => (named.name.clone(), true),
+                        tabletist_db::Dialect::Oracle => (named.name.to_uppercase(), true),
                         tabletist_db::Dialect::MySql
                         | tabletist_db::Dialect::Sqlite
                         | tabletist_db::Dialect::BigQuery
@@ -9880,7 +9903,7 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
         }
         // No URL names a Files connection.
         Driver::Files => {}
-        Driver::Postgres | Driver::MySql => {
+        Driver::Postgres | Driver::MySql | Driver::Oracle => {
             if form.name.trim().is_empty() {
                 form.name = spec.summary();
             }
@@ -9921,7 +9944,7 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
 /// loses, and that Save again changes it.
 fn retype_question(name: &str, from: Driver, to: Driver, rules: bool) -> String {
     let loses = match from {
-        Driver::Postgres | Driver::MySql => "Its server settings will be removed.",
+        Driver::Postgres | Driver::MySql | Driver::Oracle => "Its server settings will be removed.",
         Driver::Sqlite => "Its database file will be removed from it.",
         Driver::BigQuery => "Its BigQuery settings will be removed.",
         Driver::Files => "Its folder or files will be removed from it.",
@@ -9930,7 +9953,10 @@ fn retype_question(name: &str, from: Driver, to: Driver, rules: bool) -> String 
     let agents = match (to, rules) {
         (Driver::Files, true) => " What agents may not read or get masked is taken off too.",
         (Driver::Files, false)
-        | (Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery, _) => "",
+        | (
+            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Oracle,
+            _,
+        ) => "",
     };
     format!(
         "Change {name} from {} to {}? {loses}{agents} Save again to change it.",
@@ -10343,6 +10369,7 @@ fn logged_statement(driver: Driver, sql: &str, params: Option<&str>) -> String {
                 let named = match driver {
                     Driver::Postgres => format!("${place}"),
                     Driver::Sqlite | Driver::BigQuery => format!("?{place}"),
+                    Driver::Oracle => format!(":{place}"),
                     Driver::MySql | Driver::Files => format!("? #{place}"),
                 };
                 text.push_str(&format!("-- {named} = {value}\n"));
@@ -10378,7 +10405,8 @@ fn hold_check(
         tabletist_db::Driver::Postgres
         | tabletist_db::Driver::MySql
         | tabletist_db::Driver::Sqlite
-        | tabletist_db::Driver::BigQuery => false,
+        | tabletist_db::Driver::BigQuery
+        | tabletist_db::Driver::Oracle => false,
     };
     if !files {
         return;

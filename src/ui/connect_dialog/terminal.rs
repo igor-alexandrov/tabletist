@@ -414,7 +414,7 @@ pub(super) fn terminal_body(
                     super::reading::section(ui, form, skin, actions);
                     super::join::section(ui, form, skin, actions);
                 }
-                Driver::Postgres | Driver::MySql => {
+                Driver::Postgres | Driver::MySql | Driver::Oracle => {
                     terminal_section(ui, &skin.say(msgid("Server")), skin);
                     terminal_server(ui, form, skin, actions);
                     terminal_section(ui, &skin.say(msgid("Security")), skin);

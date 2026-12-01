@@ -151,7 +151,7 @@ fn tls_label(connection: &SavedConnection) -> (String, Option<bool>) {
         // HTTPS to Google's API, verified against the system roots: the
         // database TLS modes are not its to set.
         Driver::BigQuery => ("HTTPS".into(), Some(true)),
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files => {
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files | Driver::Oracle => {
             let text = match connection.spec.tls {
                 TlsMode::Disable => "no TLS",
                 TlsMode::Prefer => "prefer",
@@ -1216,7 +1216,7 @@ pub(crate) fn target(connection: &SavedConnection) -> (String, String) {
         // A BigQuery summary is the project alone.
         Driver::Sqlite | Driver::BigQuery => (spec.summary(), String::new()),
         Driver::Files => (spec.summary(), String::new()),
-        Driver::Postgres | Driver::MySql => (
+        Driver::Postgres | Driver::MySql | Driver::Oracle => (
             format!("{}:{}", spec.host, spec.port),
             format!("/{}", spec.database),
         ),
@@ -1310,7 +1310,7 @@ pub(crate) fn file_row_text(
     use tabletist_db::files::{Source, shown, size_text};
     let spec = &connection.spec;
     match spec.driver {
-        Driver::Postgres | Driver::MySql | Driver::BigQuery => None,
+        Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Oracle => None,
         Driver::Sqlite => {
             let path = spec.sqlite_path.as_deref()?;
             let second = match facts {
@@ -1383,7 +1383,9 @@ pub(crate) fn terminal_files_line(
     use tabletist_db::Driver;
     match connection.spec.driver {
         Driver::Files => {}
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => return None,
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Oracle => {
+            return None;
+        }
     }
     let text = file_row_text(connection, facts, store)?;
     let source = match &connection.spec.files {

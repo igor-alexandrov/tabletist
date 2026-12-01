@@ -229,6 +229,7 @@ fn engine(driver: Driver) -> &'static str {
         Driver::Sqlite => "SQLite",
         Driver::BigQuery => "BigQuery",
         Driver::Files => "DuckDB",
+        Driver::Oracle => "Oracle",
     }
 }
 
@@ -240,7 +241,7 @@ fn left_out(driver: Driver, locale: Locale) -> Option<Cow<'static, str>> {
             locale,
             "Not included: owner, grants, sequences owned by the table, row-level policies",
         )),
-        Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => None,
+        Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Oracle => None,
     }
 }
 
@@ -916,7 +917,7 @@ fn left_out_lines(driver: Driver, locale: Locale) -> Option<[String; 2]> {
             gettext(locale, "owner · grants · owned sequences").into_owned(),
             gettext(locale, "row-level policies").into_owned(),
         ]),
-        Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => None,
+        Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Oracle => None,
     }
 }
 
@@ -1034,6 +1035,8 @@ impl Failed<'_> {
             Driver::Postgres => code.as_deref() == Some("42501"),
             // A file the session may not read never opens.
             Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
+            // ORA-01031, insufficient privileges.
+            Driver::Oracle => self.error.to_string().contains("ORA-01031"),
         }
     }
 
@@ -1051,7 +1054,14 @@ impl Failed<'_> {
             (Driver::MySql, ObjectKind::Table | ObjectKind::MaterializedView) => msgid(
                 "The connection's user can't run SHOW CREATE TABLE here. Rows and Structure still work.",
             ),
-            (Driver::Postgres | Driver::Sqlite | Driver::BigQuery | Driver::Files, _) => msgid(
+            (
+                Driver::Postgres
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files
+                | Driver::Oracle,
+                _,
+            ) => msgid(
                 "The connection's user can't read this part of the catalog. Rows and Structure still work.",
             ),
         };

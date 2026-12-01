@@ -45,6 +45,7 @@ fn engine(driver: Driver) -> &'static str {
         Driver::Sqlite => "SQLite",
         Driver::BigQuery => "BigQuery",
         Driver::Files => "Files",
+        Driver::Oracle => "Oracle",
     }
 }
 

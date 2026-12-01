@@ -284,7 +284,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             tabletist_db::Driver::Sqlite
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
-            | tabletist_db::Driver::BigQuery => false,
+            | tabletist_db::Driver::BigQuery
+            | tabletist_db::Driver::Oracle => false,
         },
         _ => false,
     };

@@ -541,7 +541,7 @@ fn connecting(
         Driver::Sqlite | Driver::Files => (msgid("Open"), spec.summary()),
         // The project is the whole target.
         Driver::BigQuery => (msgid("Connect to"), spec.summary()),
-        Driver::Postgres | Driver::MySql => {
+        Driver::Postgres | Driver::MySql | Driver::Oracle => {
             let target = format!("{}:{}", spec.host, spec.port);
             let target = match &spec.ssh {
                 Some(ssh) => fill(
@@ -654,7 +654,7 @@ fn failure_title(
                     &[("{file}", &spec.summary())],
                 ),
             ),
-            Driver::Postgres | Driver::MySql => (
+            Driver::Postgres | Driver::MySql | Driver::Oracle => (
                 Icon::WifiOff,
                 fill(
                     &say(msgid("Can't reach {place}")),
@@ -950,7 +950,9 @@ fn is_remote(workspace: &crate::model::Workspace) -> bool {
     use tabletist_db::Driver;
     match workspace.driver {
         Driver::Sqlite | Driver::Files => false,
-        Driver::Postgres | Driver::MySql => !crate::model::is_local_host(&workspace.spec.host),
+        Driver::Postgres | Driver::MySql | Driver::Oracle => {
+            !crate::model::is_local_host(&workspace.spec.host)
+        }
         Driver::BigQuery => true,
     }
 }
@@ -967,7 +969,7 @@ pub(super) fn bar_info(app: &App, tab: ConnTabId) -> Option<BarInfo> {
         let (text, warn) = match workspace.driver {
             // HTTPS to Google's API, verified against the system roots.
             Driver::BigQuery => (Msgid::as_is("HTTPS"), false),
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files => {
+            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files | Driver::Oracle => {
                 tls_status(spec.effective_tls(), encrypted)
             }
         };
@@ -979,7 +981,9 @@ pub(super) fn bar_info(app: &App, tab: ConnTabId) -> Option<BarInfo> {
         database: match workspace.driver {
             Driver::Sqlite | Driver::Files => String::new(),
             // The project.
-            Driver::Postgres | Driver::MySql | Driver::BigQuery => spec.database.clone(),
+            Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Oracle => {
+                spec.database.clone()
+            }
         },
         databases: workspace.databases.value.clone().unwrap_or_default(),
         tls,
@@ -1068,7 +1072,7 @@ fn card_rows(
             }
             None => {}
         },
-        Driver::Postgres | Driver::MySql => {
+        Driver::Postgres | Driver::MySql | Driver::Oracle => {
             rows.push((say(msgid("Host")), format!("{}:{}", spec.host, spec.port)));
             if !spec.database.is_empty() {
                 rows.push((
@@ -1092,7 +1096,7 @@ fn card_rows(
         let encrypted = connected.then_some(workspace.encrypted);
         say(match workspace.driver {
             Driver::BigQuery => Msgid::as_is("HTTPS"),
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files => {
+            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files | Driver::Oracle => {
                 tls_status(spec.effective_tls(), encrypted).0
             }
         })

@@ -565,3 +565,13 @@ pub(super) fn environment_choice(
         actions.push(Action::SetEnvironment(environment));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_type_row_does_not_offer_oracle_yet() {
+        assert!(!DRIVERS.contains(&Driver::Oracle));
+    }
+}

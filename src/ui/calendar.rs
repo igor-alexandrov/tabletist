@@ -223,7 +223,8 @@ pub fn model(
         tabletist_db::Dialect::Postgres | tabletist_db::Dialect::DuckDb => true,
         tabletist_db::Dialect::MySql
         | tabletist_db::Dialect::Sqlite
-        | tabletist_db::Dialect::BigQuery => false,
+        | tabletist_db::Dialect::BigQuery
+        | tabletist_db::Dialect::Oracle => false,
     };
     Model {
         typed: text.to_owned(),
