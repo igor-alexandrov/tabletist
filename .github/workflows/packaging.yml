@@ -128,6 +128,10 @@ jobs:
           Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/CURRENTUSER', '/SUPPRESSMSGBOXES' -Wait
           $app = "$env:LOCALAPPDATA\Programs\Tabletist"
           if (-not (Test-Path "$app\tabletist.exe")) { throw "not installed to $app" }
+          # The fonts' and icons' licences go wherever the app's does.
+          foreach ($file in 'LICENSE', 'THIRD_PARTY_NOTICES.md') {
+            if (-not (Test-Path "$app\$file")) { throw "no $file beside the app" }
+          }
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Tabletist.lnk")) {
             throw "no Start menu entry"
           }
@@ -214,7 +218,11 @@ jobs:
           chown -R builder:builder "$work"
           sudo -u builder bash -c "cd $work/bin && makepkg --printsrcinfo > .SRCINFO"
           sudo -u builder bash -c "cd $work/src && makepkg --printsrcinfo > .SRCINFO && makepkg --noconfirm"
-          tar -tf "$work"/src/tabletist-0.0.0-1-*.pkg.tar.zst | grep -x 'usr/bin/tabletist'
+          files="$(tar -tf "$work"/src/tabletist-0.0.0-1-*.pkg.tar.zst)"
+          for file in usr/bin/tabletist usr/share/licenses/tabletist/LICENSE \
+            usr/share/licenses/tabletist/THIRD_PARTY_NOTICES.md; do
+            grep -qx "$file" <<<"$files" || { echo "the package has no $file" >&2; exit 1; }
+          done
 
 
   # The tap's formula as release.yml renders it, against the latest release:

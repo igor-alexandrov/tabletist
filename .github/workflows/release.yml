@@ -91,7 +91,7 @@ jobs:
           # turned on (automatic updates, step 2), it either refuses copies
           # the store installed or the store's copies update themselves on
           # purpose. Until then nothing reads the marker.
-          cp README.md LICENSE packaging/tabletist-portable.txt "dist/$name/"
+          cp README.md LICENSE THIRD_PARTY_NOTICES.md packaging/tabletist-portable.txt "dist/$name/"
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp "target/${{ matrix.target }}/release/tabletist.exe" "dist/$name/"
             (cd dist && 7z a "$name.zip" "$name" >/dev/null)
