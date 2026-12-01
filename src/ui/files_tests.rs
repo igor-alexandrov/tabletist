@@ -1082,6 +1082,8 @@ fn the_omarchy_type_grid_takes_tab_and_enter_or_space() {
     // A new connection gives the name the keyboard. Back from it: the last
     // type, then the one before it.
     harness.press(Key::Tab, Modifiers::SHIFT);
+    assert_eq!(focused_label(&mut harness), Some(look.label("Oracle")));
+    harness.press(Key::Tab, Modifiers::SHIFT);
     assert_eq!(focused_label(&mut harness), Some(look.label("Files")));
     harness.press(Key::Tab, Modifiers::SHIFT);
     assert_eq!(focused_label(&mut harness), Some(look.label("BigQuery")));
