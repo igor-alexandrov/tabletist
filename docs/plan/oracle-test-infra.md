@@ -99,34 +99,32 @@ print "skipped" and return). The cross-engine suites (`tests/agent.rs`,
 
 ## CI job
 
-Add to `.github/workflows/ci.yml`, mirroring the `postgres` job (lines
-129-162): `ubuntu-latest` only (the setup-oracle-free action supports only
-Linux runners **[V]** <https://github.com/marketplace/actions/setup-oracle-db-free>;
-`compose` is used here instead, to keep one definition):
+Written: the `oracle` job in `.github/workflows/ci.yml`, on
+`ubuntu-latest` only (a service container is not used: `docker compose up
+-d --wait --wait-timeout 600 oracle` keeps one definition, the one in
+`compose.yaml`, as the MySQL job does). Its steps:
 
-```yaml
-  oracle:
-    name: oracle integration
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Drop DuckDB's cached sources
-        shell: bash
-        run: rm -rf target/duckdb-sources
-      - name: Start Oracle
-        run: docker compose up -d --wait oracle
-      - run: cargo test --locked -p tabletist-db --lib --test oracle --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export
-        env:
-          TABLETIST_TEST_ORACLE_URL: oracle://tabletist:tabletist@localhost:51521/FREEPDB1
-```
+1. `cargo tree --locked --workspace --target all --edges all --invert
+   aws-lc-rs` (and `aws-lc-sys`): cargo exits with "did not match any
+   packages" when the crate is absent, which is the pass; any other outcome
+   fails the job. Checked locally against this branch: both absent.
+2. Start the container and wait for its `healthcheck.sh`.
+3. `cargo test --locked -p tabletist-db --lib --test oracle --test
+   insert_audit --test lookup --test delete_rows --test agent --test ddl
+   --test export` and `-p tabletist-core --lib backend::agents`, with
+   `TABLETIST_TEST_ORACLE_URL` set. On failure the container's log is printed.
 
-Cost: a ~1.2 GB pull per run (GitHub runners have no layer cache across
-jobs; the hosted runner has ~14 GB free disk, enough) plus start-up.
-Option: run the Oracle job only when `crates/tabletist-db/**` or the
-Oracle paths change, and nightly. Decide after measuring in phase 0.
+Timeout 90 minutes, as the other database jobs (a cold cache builds DuckDB).
+The image (about 1.2 GB) is pulled every run and not cached: restoring a
+saved tarball from the Actions cache is no faster than Docker Hub, and
+anonymous pulls are rate limited per runner IP, so if a run fails on the
+pull, re-run it (or switch the image to `ghcr.io/gvenzl/oracle-free`, which
+the image's author also publishes **[U]**). CI also runs on pushes to
+`oracle-support`, not only `main` and pull requests, so the fork gets runs
+without opening a pull request. Not yet measured: the start-up time on a
+runner. The `oracle` test file does not read the variable yet at this
+commit; until it does, the job proves the build, the aws-lc check and the
+container start only.
 
 The macOS and Windows CI jobs build and run the unit tests only, as for the
 other servers; nothing Oracle-specific runs there, but the crate compiles
