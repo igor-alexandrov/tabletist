@@ -143,8 +143,26 @@ const DUCKDB_KEYWORDS: &[&str] = &[
     "UNPIVOT",
 ];
 
-/// Oracle's own keywords, past the common ones: not written yet.
-const ORACLE_KEYWORDS: &[&str] = &[];
+/// Oracle's own keywords, past the common ones: its hierarchical query,
+/// its pseudo-columns and clock, and its PL/SQL block words.
+const ORACLE_KEYWORDS: &[&str] = &[
+    "CONNECT",
+    "DECLARE",
+    "EXCEPTION",
+    "MINUS",
+    "MODEL",
+    "NOCYCLE",
+    "PIVOT",
+    "PRIOR",
+    "ROWID",
+    "ROWNUM",
+    "SIBLINGS",
+    "START",
+    "SYSDATE",
+    "SYSTIMESTAMP",
+    "UNPIVOT",
+    "VARCHAR2",
+];
 
 /// The keywords `dialect` highlights, in upper case: the words the editor
 /// completes too. A keyword worth completing is worth colouring, so there
@@ -2716,6 +2734,7 @@ mod tests {
             (Dialect::Postgres, "ILIKE"),
             (Dialect::MySql, "REGEXP"),
             (Dialect::Sqlite, "PRAGMA"),
+            (Dialect::Oracle, "CONNECT"),
         ] {
             let words: Vec<&str> = keywords(dialect).collect();
             assert!(
@@ -2732,7 +2751,13 @@ mod tests {
             }
         }
         // Each list is kept in alphabetical order.
-        for words in [KEYWORDS, POSTGRES_KEYWORDS, MYSQL_KEYWORDS, SQLITE_KEYWORDS] {
+        for words in [
+            KEYWORDS,
+            POSTGRES_KEYWORDS,
+            MYSQL_KEYWORDS,
+            SQLITE_KEYWORDS,
+            ORACLE_KEYWORDS,
+        ] {
             assert!(words.is_sorted(), "{words:?}");
         }
     }

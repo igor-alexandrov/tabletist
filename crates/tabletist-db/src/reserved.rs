@@ -642,6 +642,127 @@ const BIGQUERY: &[&str] = &[
     "WITHIN",
 ];
 
+/// Oracle's reserved words, from the Oracle Database 19c SQL Language
+/// Reference, "Oracle SQL Reserved Words" (checked 2026-12-01):
+/// <https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/Oracle-SQL-Reserved-Words.html>
+/// A bare name cannot be one of them. `COLUMN_VALUE` and `NESTED_TABLE_ID`
+/// are reserved only as an attribute name, and `ROWID` only as an
+/// upper-case column name; they are quoted here all the same, which always
+/// works. PL/SQL has words of its own (`BEGIN`, `LOOP`, ...) that SQL does
+/// not reserve; they are not here.
+const ORACLE: &[&str] = &[
+    "ACCESS",
+    "ADD",
+    "ALL",
+    "ALTER",
+    "AND",
+    "ANY",
+    "AS",
+    "ASC",
+    "AUDIT",
+    "BETWEEN",
+    "BY",
+    "CHAR",
+    "CHECK",
+    "CLUSTER",
+    "COLUMN",
+    "COLUMN_VALUE",
+    "COMMENT",
+    "COMPRESS",
+    "CONNECT",
+    "CREATE",
+    "CURRENT",
+    "DATE",
+    "DECIMAL",
+    "DEFAULT",
+    "DELETE",
+    "DESC",
+    "DISTINCT",
+    "DROP",
+    "ELSE",
+    "EXCLUSIVE",
+    "EXISTS",
+    "FILE",
+    "FLOAT",
+    "FOR",
+    "FROM",
+    "GRANT",
+    "GROUP",
+    "HAVING",
+    "IDENTIFIED",
+    "IMMEDIATE",
+    "IN",
+    "INCREMENT",
+    "INDEX",
+    "INITIAL",
+    "INSERT",
+    "INTEGER",
+    "INTERSECT",
+    "INTO",
+    "IS",
+    "LEVEL",
+    "LIKE",
+    "LOCK",
+    "LONG",
+    "MAXEXTENTS",
+    "MINUS",
+    "MLSLABEL",
+    "MODE",
+    "MODIFY",
+    "NESTED_TABLE_ID",
+    "NOAUDIT",
+    "NOCOMPRESS",
+    "NOT",
+    "NOWAIT",
+    "NULL",
+    "NUMBER",
+    "OF",
+    "OFFLINE",
+    "ON",
+    "ONLINE",
+    "OPTION",
+    "OR",
+    "ORDER",
+    "PCTFREE",
+    "PRIOR",
+    "PUBLIC",
+    "RAW",
+    "RENAME",
+    "RESOURCE",
+    "REVOKE",
+    "ROW",
+    "ROWID",
+    "ROWNUM",
+    "ROWS",
+    "SELECT",
+    "SESSION",
+    "SET",
+    "SHARE",
+    "SIZE",
+    "SMALLINT",
+    "START",
+    "SUCCESSFUL",
+    "SYNONYM",
+    "SYSDATE",
+    "TABLE",
+    "THEN",
+    "TO",
+    "TRIGGER",
+    "UID",
+    "UNION",
+    "UNIQUE",
+    "UPDATE",
+    "USER",
+    "VALIDATE",
+    "VALUES",
+    "VARCHAR",
+    "VARCHAR2",
+    "VIEW",
+    "WHENEVER",
+    "WHERE",
+    "WITH",
+];
+
 /// Whether `name` (any case) is a word `dialect` reserves, or one the
 /// editor highlights as a keyword there.
 pub fn is_reserved(dialect: Dialect, name: &str) -> bool {
@@ -651,8 +772,7 @@ pub fn is_reserved(dialect: Dialect, name: &str) -> bool {
         Dialect::MySql => MYSQL,
         Dialect::Sqlite => SQLITE,
         Dialect::BigQuery => BIGQUERY,
-        // Oracle's list is not written yet.
-        Dialect::Oracle => &[],
+        Dialect::Oracle => ORACLE,
     };
     crate::sql::is_keyword(dialect, name)
         || words.iter().any(|word| word.eq_ignore_ascii_case(name))
@@ -664,7 +784,7 @@ mod tests {
 
     #[test]
     fn the_lists_are_upper_case_words_without_repeats() {
-        for words in [POSTGRES, MYSQL, SQLITE, BIGQUERY] {
+        for words in [POSTGRES, MYSQL, SQLITE, BIGQUERY, ORACLE] {
             let mut seen = std::collections::HashSet::new();
             for word in words {
                 assert!(
@@ -675,5 +795,24 @@ mod tests {
                 assert!(seen.insert(word), "{word} twice");
             }
         }
+    }
+
+    #[test]
+    fn oracle_reserves_its_words_and_not_its_plain_names() {
+        for word in ["select", "ORDER", "Level", "sysdate", "varchar2", "ROWNUM"] {
+            assert!(is_reserved(Dialect::Oracle, word), "{word}");
+        }
+        for word in ["ORDERS", "NAME", "STATUS", "TOTAL", "DUAL", "BODY"] {
+            assert!(!is_reserved(Dialect::Oracle, word), "{word}");
+        }
+        assert!(ORACLE.is_sorted());
+        assert_eq!(ORACLE.len(), 110);
+    }
+
+    #[test]
+    fn oracle_quotes_a_name_that_it_reserves() {
+        assert_eq!(Dialect::Oracle.ident("ORDER"), r#""ORDER""#);
+        assert_eq!(Dialect::Oracle.ident("LEVEL"), r#""LEVEL""#);
+        assert_eq!(Dialect::Oracle.ident("NAME"), "NAME");
     }
 }
