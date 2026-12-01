@@ -6658,7 +6658,7 @@ dependencies = [
 
 [[package]]
 name = "tabletist"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -6707,7 +6707,7 @@ dependencies = [
 
 [[package]]
 name = "tabletist-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
