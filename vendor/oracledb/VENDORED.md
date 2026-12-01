@@ -12,7 +12,7 @@ Nothing else is changed in the commit that adds this directory.
 
 ## Patch
 
-The next commit applies `docs/plan/spike/oracledb-ring-cancel-nne.patch`
+The next commit applies `documents/plan/spike/oracledb-ring-cancel-nne.patch`
 (`patch -p1` inside this directory). It changes:
 
 1. TLS: `rustls` without default features (`ring`, `std`, `tls12`,

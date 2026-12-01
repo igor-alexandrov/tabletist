@@ -6,7 +6,7 @@
 
 **Architecture:** `Dialect::Oracle` gains its write SQL (`update_row`, `insert_row`, `delete_row`, `delete_run`, `select_row` with a lock, `busy`, `value_literal`, `pending_literal`); `crates/tabletist-db/src/oracle/write.rs` and `oracle/ddl.rs` (new) run it on the adapter; `edit.rs` and `review.rs` in `tabletist-core` learn Oracle's empty string and `ROWID`; `src/ui/ddl.rs` and `structure.rs` write Oracle's syntax.
 
-**Spec:** `docs/superpowers/specs/2026-12-01-oracle-connection-design.md` (run 2 is named there, its detail is here). **Base:** run 1 merged. **Plan:** `docs/plan/oracle-support.md`, Phase 2.
+**Spec:** `docs/superpowers/specs/2026-12-01-oracle-connection-design.md` (run 2 is named there, its detail is here). **Base:** run 1 merged. **Plan:** `documents/plan/oracle-support.md`, Phase 2.
 
 **Status:** not started. Plan to be re-read against what run 1 built before work begins; nothing in this run was measured in Phase 0, so every Oracle fact below marked **[K]** is known behaviour to be pinned by a test first.
 

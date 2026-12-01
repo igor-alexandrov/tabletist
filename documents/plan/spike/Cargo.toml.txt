@@ -7,7 +7,7 @@ edition = "2021"
 [dependencies]
 oracledb = "=26.0.0-beta.6"
 [patch.crates-io]
-# copy of the crate with docs/plan/spike/oracledb-ring-cancel-nne.patch applied
+# copy of the crate with documents/plan/spike/oracledb-ring-cancel-nne.patch applied
 oracledb = { path = "vendor/oracledb" }
 
 # thick/Cargo.toml:  oracle = { version = "0.6.3", features = ["chrono"] }

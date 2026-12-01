@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust, egui (crmne fork), `oracledb` (vendored, ring only), `oracle` 0.6.3 (optional), sqlparser's `OracleDialect`.
 
-**Spec:** `docs/superpowers/specs/2026-12-01-oracle-connection-design.md`. **Research:** `docs/plan/oracle-support.md` (owner decisions and the Phase 0 report), `docs/plan/oracle-sql-semantics.md`, `docs/plan/oracle-test-infra.md`. **Base:** branch `oracle-support`.
+**Spec:** `docs/superpowers/specs/2026-12-01-oracle-connection-design.md`. **Research:** `documents/plan/oracle-support.md` (owner decisions and the Phase 0 report), `documents/plan/oracle-sql-semantics.md`, `documents/plan/oracle-test-infra.md`. **Base:** branch `oracle-support`.
 
 ---
 
@@ -83,14 +83,14 @@ Without the variable the Oracle tests print "skipped" and pass. A change that ad
 
 ### Done on branch `oracle-support`
 
-- [x] **Phase 0 spike.** The report and the spike code are in `docs/plan/oracle-support.md` (end) and `docs/plan/spike/` (`5efb721f`). Driver confirmed, cancel strategy fixed.
+- [x] **Phase 0 spike.** The report and the spike code are in `documents/plan/oracle-support.md` (end) and `documents/plan/spike/` (`5efb721f`). Driver confirmed, cancel strategy fixed.
 - [x] **`Driver::Oracle` and `Dialect::Oracle` with arms everywhere** (`a2b7f5ad` db, `5aae7e65` core, `5d505c3c` interface, `9f8ad5ef` MCP, `6ab034d9` tests). `Driver::Oracle.default_port() == 1521`, serde `"oracle"`, label "Oracle", `dialect()` in `crates/tabletist-db/src/spec.rs`. Behaviour not built yet takes the closest safe arm, and no `_` arm was added (`tests/engines.rs` green).
 - [x] **Compose service and init scripts** (`02bb96ca`, `f5c0ee3c`, `61723a63`, `966839eb`): service `oracle` on `127.0.0.1:51521`, `gvenzl/oracle-free:23-slim-faststart`, `compose/oracle-init/01-users.sql` to `04-oracle-23.sql` (`billing`, `tabletist_dba`, `writer`, the Bookshop, 23ai-only objects), `AGENTS.md` names `TABLETIST_TEST_ORACLE_URL`.
 - [x] **Vendoring `oracledb` as published** (`e656fd40`, `vendor/oracledb`, `VENDORED.md`).
 
 ### Task 1: Patch the vendored driver (in progress by another agent)
 
-- [ ] Apply `docs/plan/spike/oracledb-ring-cancel-nne.patch` to `vendor/oracledb` as three commits, one defect each: (a) rustls `default-features = false` with `ring`, `rustls-native-certs` in place of `webpki_roots` (`CustomClientCertResolver::new`); (b) `Connection::cancel_handle() -> CancelHandle` (`src/transport.rs`: a 100 ms read slice, an `AtomicBool`, cleared when the next DATA packet is sent); (c) `ErrorKind::NativeNetworkEncryptionRequired` instead of `todo!()` in `src/messages/connect.rs`.
+- [ ] Apply `documents/plan/spike/oracledb-ring-cancel-nne.patch` to `vendor/oracledb` as three commits, one defect each: (a) rustls `default-features = false` with `ring`, `rustls-native-certs` in place of `webpki_roots` (`CustomClientCertResolver::new`); (b) `Connection::cancel_handle() -> CancelHandle` (`src/transport.rs`: a 100 ms read slice, an `AtomicBool`, cleared when the next DATA packet is sent); (c) `ErrorKind::NativeNetworkEncryptionRequired` instead of `todo!()` in `src/messages/connect.rs`.
 - [ ] Root `Cargo.toml`: `exclude = ["vendor/oracledb"]`. `crates/tabletist-db/Cargo.toml`: `oracledb = { path = "../../vendor/oracledb" }` with its comment. Check: `cargo tree -i aws-lc-rs` and `-i aws-lc-sys` print "did not match any packages".
 - [ ] Tests inside the vendored crate cannot run in CI; the adapter's tests in Task 6 and 11 are the proof (cancel, NNE message).
 

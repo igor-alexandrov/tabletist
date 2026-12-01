@@ -11,10 +11,10 @@ released or run in CI: no `release.yml`, AUR, Homebrew, signing or
 notarization change, and the Oracle tests run by hand against a local
 docker server.
 
-Research and measurements: `docs/plan/oracle-support.md` (the plan, the
+Research and measurements: `documents/plan/oracle-support.md` (the plan, the
 owner's decisions of 2026-12-01 and the Phase 0 report at its end),
-`docs/plan/oracle-driver-evaluation.md`, `docs/plan/oracle-sql-semantics.md`,
-`docs/plan/oracle-test-infra.md`. Precedent followed:
+`documents/plan/oracle-driver-evaluation.md`, `documents/plan/oracle-sql-semantics.md`,
+`documents/plan/oracle-test-infra.md`. Precedent followed:
 `docs/superpowers/specs/2026-10-30-files-connection-design.md`.
 
 Design canvas: none. The owner decided no design board is needed; the form
@@ -258,7 +258,7 @@ fail that check, and the page says so. A TNS alias cannot use a tunnel.
 ## The patched driver
 
 `vendor/oracledb` is `oracledb` 26.0.0-beta.6 as published plus about 80
-changed lines (`docs/plan/spike/oracledb-ring-cancel-nne.patch`; the
+changed lines (`documents/plan/spike/oracledb-ring-cancel-nne.patch`; the
 repository's `vendor/oracledb/VENDORED.md` is the record), in three parts,
 each a defect of the published crate **[V]**:
 
@@ -320,7 +320,7 @@ How each type is read and shown. Metadata comes from the cursor's
 `Metadata::db_type()` and `data_type()` (a ready type string such as
 `VARCHAR2(10)`). A NULL is `ValueWasNull` for a non-`Option` read, so every
 read is an `Option`. All of this was run on 23.26 **[V]** with
-`docs/plan/spike/types.rs`.
+`documents/plan/spike/types.rs`.
 
 | Oracle type | Shown as | Trap |
 | --- | --- | --- |

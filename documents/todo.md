@@ -1,7 +1,7 @@
 # Oracle support: to do and open decisions
 
 Working list for the Oracle branch (`oracle-support`). Dated 2026-12-01. The
-plan is in `docs/plan/oracle-support.md`; this file holds what is still open
+plan is in `documents/plan/oracle-support.md`; this file holds what is still open
 or waiting on a decision. Delete an item when it is done.
 
 ## Decisions waiting on the owner
@@ -65,7 +65,7 @@ or waiting on a decision. Delete an item when it is done.
 ## For the upstream pull request
 
 - [ ] Rebase `oracle-support` onto the latest `upstream/main`; never push `main`.
-- [ ] Move useful material from `docs/plan/` into `docs/superpowers/` and
+- [ ] Move useful material from `documents/plan/` into `docs/superpowers/` and
   drop the rest (the research files, the spike code and its patch).
 - [ ] Describe the vendored `oracledb` (`vendor/oracledb/VENDORED.md`) in the
   pull request text: why it is patched, and that the three changes should go
