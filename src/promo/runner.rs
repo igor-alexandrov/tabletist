@@ -105,6 +105,10 @@ struct Record {
     tempo: u32,
     /// The voice that says the lines, as `say -v` names it.
     voice: String,
+    /// Whether the lines are spoken, or shown as subtitles.
+    speak: bool,
+    /// The music under the video: `band` or `calm`.
+    music: scenario::Music,
     /// The intro card and the outro card, where the scenario says
     /// anything of them.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1148,6 +1152,8 @@ fn film() {
         look: scenario.look.name(),
         tempo: scenario.tempo,
         voice: scenario.voice.clone(),
+        speak: scenario.speak,
+        music: scenario.music,
         intro: Card {
             say: scenario.intro.say.clone(),
             title: scenario.intro.title.clone(),
