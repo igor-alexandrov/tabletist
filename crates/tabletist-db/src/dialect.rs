@@ -727,11 +727,11 @@ impl Dialect {
                 "CURRENT_DATE"
             }
             (Self::BigQuery, Temporal::Date) => "CURRENT_DATE()",
-            // Oracle has no time of day apart from a date: its clock
-            // answers a TIMESTAMP WITH TIME ZONE.
-            (Self::Oracle, Temporal::Date | Temporal::Time | Temporal::Timestamp) => {
-                "CURRENT_TIMESTAMP"
-            }
+            // Oracle's DATE keeps the time of day too, in the session's
+            // zone as CURRENT_DATE gives it. It has no time of day apart
+            // from a date: a TIME is its TIMESTAMP's clock.
+            (Self::Oracle, Temporal::Date) => "CURRENT_DATE",
+            (Self::Oracle, Temporal::Time | Temporal::Timestamp) => "CURRENT_TIMESTAMP",
             (Self::Postgres | Self::Sqlite | Self::DuckDb, Temporal::Time) => "CURRENT_TIME",
             (Self::BigQuery, Temporal::Time) => "CURRENT_TIME()",
             (Self::Postgres | Self::DuckDb, Temporal::Timestamp) => "now()",
@@ -1347,9 +1347,15 @@ impl Dialect {
             // lock it could wait for.
             Self::DuckDb => false,
             // ORA-00060 deadlock, ORA-00054 and ORA-00051 resource busy
-            // or timed out, ORA-30006 wait timeout. Not built yet: no
-            // Oracle statement runs, so none is waited for.
-            Self::Oracle => false,
+            // or timed out, ORA-30006 wait timeout. The number is read
+            // from `named` or from the code, written `ORA-00054` or bare.
+            Self::Oracle => {
+                let number = named.number.or_else(|| {
+                    let code = code.as_deref()?;
+                    code.strip_prefix("ORA-").unwrap_or(code).parse().ok()
+                });
+                matches!(number, Some(60 | 54 | 51 | 30006))
+            }
         }
     }
 
@@ -1427,7 +1433,7 @@ impl Dialect {
 
     /// The statement [`Dialect::select_rows`] runs, as a person reads it:
     /// its values written in as literals, and the page it reads as its
-    /// `LIMIT` (and `OFFSET`, past the first page). What the query history
+    /// `LIMIT` (and `OFFSET`, past the first page; Oracle's `FETCH`). What the query history
     /// keeps of a filter or a sort set on a table.
     pub fn shown_rows(
         self,
@@ -1440,9 +1446,18 @@ impl Dialect {
             ..Binds::default()
         };
         let mut text = self.rows_statement(query, key, classes, &mut binds)?;
-        text.push_str(&format!(" LIMIT {}", query.limit));
-        if query.offset > 0 {
-            text.push_str(&format!(" OFFSET {}", query.offset));
+        match self {
+            Self::Oracle if query.offset > 0 => text.push_str(&format!(
+                " OFFSET {} ROWS FETCH NEXT {} ROWS ONLY",
+                query.offset, query.limit
+            )),
+            Self::Oracle => text.push_str(&format!(" FETCH FIRST {} ROWS ONLY", query.limit)),
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
+                text.push_str(&format!(" LIMIT {}", query.limit));
+                if query.offset > 0 {
+                    text.push_str(&format!(" OFFSET {}", query.offset));
+                }
+            }
         }
         Ok(text)
     }
@@ -1567,17 +1582,23 @@ impl Dialect {
             None => key.clone(),
         };
         let limit = u64::from(lookup.limit) + 1;
+        let first = match self {
+            Self::Oracle => format!("FETCH FIRST {limit} ROWS ONLY"),
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
+                format!("LIMIT {limit}")
+            }
+        };
         let mut binds = Binds::default();
         let text = match &lookup.part {
             LookupPart::Pinned(value) => {
                 let operand = self.sent(&self.key_operand(value), &mut binds.params);
                 format!(
-                    "SELECT {columns}, {} FROM {table} WHERE {key} = {operand} LIMIT {limit}",
+                    "SELECT {columns}, {} FROM {table} WHERE {key} = {operand} {first}",
                     Matched::Key.code()
                 )
             }
             LookupPart::Matching(text) if text.is_empty() => format!(
-                "SELECT {columns}, {} FROM {table} ORDER BY 1 LIMIT {limit}",
+                "SELECT {columns}, {} FROM {table} ORDER BY 1 {first}",
                 Matched::KeyStart.code()
             ),
             LookupPart::Matching(text) => {
@@ -1613,10 +1634,18 @@ impl Dialect {
                 let order = if label.is_some() { "3, 1" } else { "2, 1" };
                 // `OFFSET 0` is for SQLite: without it the derived table
                 // is folded into the outer query, and the whole table is
-                // scanned and sorted before the limit.
+                // scanned and sorted before the limit. Oracle's row
+                // limit holds the derived table by itself, and its table
+                // aliases take no `AS`.
+                let (limit, alias) = match self {
+                    Self::Oracle => (first, "found"),
+                    Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
+                        (format!("LIMIT {limit} OFFSET 0"), "AS found")
+                    }
+                };
                 format!(
                     "SELECT {columns}, {how} FROM (SELECT {columns} FROM {table} WHERE {} \
-                     LIMIT {limit} OFFSET 0) AS found ORDER BY {order}",
+                     {limit}) {alias} ORDER BY {order}",
                     found.join(" OR ")
                 )
             }
@@ -2828,6 +2857,12 @@ mod tests {
         assert!(!Dialect::Sqlite.busy(&coded("787", None)));
         assert!(!Dialect::Sqlite.busy(&coded("1811", None)));
         assert!(!Dialect::Sqlite.busy(&Error::query("no")));
+        for code in ["ORA-00054", "ORA-00060", "ORA-00051", "ORA-30006", "54"] {
+            assert!(Dialect::Oracle.busy(&coded(code, None)), "{code}");
+        }
+        assert!(Dialect::Oracle.busy(&coded("", Some(54))));
+        assert!(!Dialect::Oracle.busy(&coded("ORA-00001", None)));
+        assert!(!Dialect::Oracle.busy(&Error::query("no")));
     }
 
     /// A key that may not be the row's deletes no row: it could be
@@ -3859,5 +3894,66 @@ mod tests {
         assert!(oracle.can_quote("Orders"));
         assert!(!oracle.can_quote(r#"a"b"#));
         assert!(Dialect::Postgres.can_quote(r#"a"b"#));
+    }
+
+    #[test]
+    fn oracle_shows_a_page_as_fetch_first_or_offset_fetch() {
+        let mut q = query();
+        let shown = |q: &RowQuery| {
+            Dialect::Oracle
+                .shown_rows(q, &["id".into()], &[])
+                .expect("no filters")
+        };
+        assert_eq!(
+            shown(&q),
+            r#"SELECT * FROM "public"."users" ORDER BY "id" ASC FETCH FIRST 300 ROWS ONLY"#
+        );
+        q.offset = 600;
+        assert_eq!(
+            shown(&q),
+            r#"SELECT * FROM "public"."users" ORDER BY "id" ASC OFFSET 600 ROWS FETCH NEXT 300 ROWS ONLY"#
+        );
+    }
+
+    #[test]
+    fn oracle_looks_a_key_up_without_limit_or_as() {
+        let oracle = Dialect::Oracle;
+        let pinned = oracle.lookup(&looking(Some("name"), LookupPart::Pinned(Value::Int(9))));
+        assert_eq!(
+            pinned.text,
+            r#"SELECT "id", "name", 0 FROM "main"."publishers" WHERE "id" = :1 FETCH FIRST 51 ROWS ONLY"#
+        );
+        assert_eq!(pinned.params, [Value::Int(9)]);
+        let first = oracle.lookup(&looking(None, LookupPart::Matching(String::new())));
+        assert_eq!(
+            first.text,
+            r#"SELECT "id", 2 FROM "main"."publishers" ORDER BY 1 FETCH FIRST 51 ROWS ONLY"#
+        );
+        let found = oracle.lookup(&looking(Some("name"), LookupPart::Matching("ha".into())));
+        assert_eq!(
+            found.text,
+            r#"SELECT "id", "name", CASE WHEN TO_CHAR("id") = :1 THEN 0 WHEN LOWER(TO_CHAR("name")) LIKE LOWER(:2) ESCAPE '\' THEN 1 ELSE 2 END FROM (SELECT "id", "name" FROM "main"."publishers" WHERE LOWER(TO_CHAR("name")) LIKE LOWER(:3) ESCAPE '\' OR LOWER(TO_CHAR("id")) LIKE LOWER(:4) ESCAPE '\' FETCH FIRST 51 ROWS ONLY) found ORDER BY 3, 1"#
+        );
+        assert_eq!(
+            found.params,
+            [text("ha"), text("%ha%"), text("%ha%"), text("ha%")]
+        );
+    }
+
+    #[test]
+    fn oracle_writes_the_time_of_a_save_in_its_own_clock() {
+        let oracle = Dialect::Oracle;
+        let now = |type_name: &str| oracle.pending_literal(&NewValue::Now, type_name);
+        assert_eq!(now("DATE").as_deref(), Some("CURRENT_DATE"));
+        assert_eq!(now("TIMESTAMP(6)").as_deref(), Some("CURRENT_TIMESTAMP"));
+        assert_eq!(
+            now("TIMESTAMP(6) WITH TIME ZONE").as_deref(),
+            Some("CURRENT_TIMESTAMP")
+        );
+        let default = NewValue::Default { expression: None };
+        assert_eq!(
+            oracle.pending_literal(&default, "NUMBER").as_deref(),
+            Some("DEFAULT")
+        );
     }
 }
