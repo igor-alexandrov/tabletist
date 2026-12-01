@@ -517,3 +517,359 @@ forces thick mode: re-plan; packaging and support grow substantially.
 - Oracle SQL facts marked **[K]** in
   [oracle-sql-semantics.md](oracle-sql-semantics.md): standard behaviour,
   to be pinned by integration tests in phase 1.
+
+## Phase 0 report
+
+Run 2026-12-01 on macOS arm64 (Apple Silicon), Rust 1.98.0, against
+`gvenzl/oracle-free:slim-faststart` (Oracle AI Database 26ai Free, 23.26.3.0.0,
+PDB `FREEPDB1`, SID `FREE`, app user `tabletist`) in docker (OrbStack).
+Everything below was run on this Mac only. Other targets (Linux, Windows,
+macOS x86_64) were **not built**; where they matter it is said, and the claim
+comes from reading dependencies. The working code is in
+[spike/](spike/) (reference, not a workspace member; the patch to `oracledb`
+is `spike/oracledb-ring-cancel-nne.patch`).
+
+### Result table
+
+| # | Item | Result | Evidence |
+| --- | --- | --- | --- |
+| 0.1 | `oracledb` builds with ring only | **PARTIAL**: FAIL as published, PASS with a small patch to a vendored copy | `oracledb 26.0.0-beta.6` (still the newest on crates.io on 2026-12-01) depends on `rustls ^0.23.42` with default features and calls `rustls::crypto::aws_lc_rs::default_provider()` as fallback. Unpatched: `cargo tree -i aws-lc-rs` shows `aws-lc-rs v1.19.0 -> rustls v0.23.46 -> oracledb`, and `aws-lc-sys v0.47.0` is compiled. No cargo feature turns it off (the crate has one feature, `arrow`). Patched copy (rustls `default-features = false, features = ["ring","std","tls12","logging"]`, fallback provider `ring`): `cargo tree -i aws-lc-rs` and `-i aws-lc-sys` print "did not match any packages", `ring v0.17.14` is the provider. Release build of a binary that only streams rows is 3.2 MB (std included) |
+| 0.1b | Roots: ring vs webpki-roots vs OS roots | **PARTIAL** | The crate hard-codes `webpki_roots::TLS_SERVER_ROOTS` in `CustomClientCertResolver::new` and offers no way to pass a `ClientConfig` or a CA file (a wallet's `ewallet.pem` without a private key is added to that store). Patch replaces it with `rustls-native-certs` (version 0.8, the one the workspace already locks). **Compiles; TCPS to a server was NOT tested** (the free image has no TLS listener configured, building a wallet was out of the time box). 0.2 stays open |
+| 0.3 | Builds on the five targets | **NOT RUN** | Only macOS arm64 built. The crate is pure Rust (aes, sha, pbkdf2, rustls on ring, whoami, chrono, uuid, rand), no C, no `cc` build script of its own; with the patch `ring` is the only C/asm dependency, as in the workspace today |
+| 0.4 | Connect forms | **PASS** (Easy Connect, descriptor with SERVICE_NAME, descriptor with SID); TNS alias, wallet, SSH tunnel not run | See snippet 1. Easy Connect `host:port/FREEPDB1`, `//host:port/FREEPDB1`, `tcp://host:port/FREEPDB1?connect_timeout=5`: 57 to 93 ms each. `(DESCRIPTION=...(CONNECT_DATA=(SID=FREE)))` connects (lands in `CDB$ROOT`, so only SYSTEM works there; a PDB needs a service name). A bare word with no `tnsnames.ora` is read as a TNS alias and fails with "no configuration directory specified" |
+| 0.5 | Types | **PASS with 5 traps** | See "Types" below |
+| 0.6 | Streaming 1M rows | **PASS** | `select level, 'row '||level, sysdate, level*1.5 from dual connect by level <= 1000000`: first row 0.25 to 1.0 ms, total 0.53 s (`fetch_array_size(1000)`), 1.5 s (default array size or 100), RSS flat at 7 to 8 MB. A half-read cursor can be dropped and the connection is immediately usable (240 us). Use `conn.statement(sql)?.fetch_array_size(1000).prefetch_rows(1000).build()?.query(&[])` |
+| 0.7 | Cancel | **PASS** with a small patch (a `CancelHandle`); upstream has none | See "Cancel" below |
+| 0.8 | Errors | **PASS** with 2 gaps | `Error::db_error_code() -> Option<usize>`; `ErrorKind::DbError(DbError)` with `code()`, `message()` (full "ORA-00942: ..." text, no ORA-prefix stripping), `offset()` (character offset of the error in the SQL, handy for the editor). 01017, 00942, 00900, 00936, 01476, 00054 (NOWAIT) all read structurally. Gaps: unreachable host and DNS failure are `ErrorKind::StreamOperation` with the `io::Error` (`Connection refused (os error 61)`) only in `std::error::Error::source()`, no ORA-12541; unknown service is `ErrorKind::InvalidServiceName(conn_id, service, host, port)` "(Similar to ORA-12514)", no code |
+| 0.9 | sqlparser `OracleDialect` | **PASS with a list of failures** | Exists in 0.63.0 (and 0.64.0 is current). 44 of 53 cases parse; failures listed below |
+| 0.10 | (not in the brief) NNE | **FAIL as published, fixed by patch** | With the server set to `SQLNET.ENCRYPTION_SERVER=REQUIRED`, thin mode **panics** (`todo!()` at `src/messages/connect.rs:100`, `flags1 & NSI_NA_REQUIRED`), it does not return an error. Patch turns it into `ErrorKind::NativeNetworkEncryptionRequired`. Thick mode connected to the same server (27 ms) |
+| 0.11 | Thick mode on Apple Silicon | **PASS** | See "Thick mode" below |
+
+### Confirmed driver decision
+
+**`oracledb` 26.0.0-beta.6 (thin), through a vendored and patched copy**, with
+`oracle` (ODPI-C) as the opt-in thick path. The unpatched crate cannot be used
+under this project's rules (aws-lc, no cancel, a panic on NNE). All three
+defects are small (about 80 changed lines, `spike/oracledb-ring-cancel-nne.patch`),
+so the choice is: a `[patch.crates-io]` entry pointing at a vendored copy in
+the repo (`vendor/oracledb`, exact version) or a fork under
+`giovanni-ahold/` as a git dependency pinned to a commit. A fork is cleaner
+(the diff is reviewable and rebases onto each beta); the vendored copy needs
+no network. Send the three changes upstream too (`oracle/rust-oracledb`). The
+`oracle-rs` fallback was **not needed** and was not tried.
+
+What a pin cannot hide: the beta has no semver promise. Keep every call to
+`oracledb` inside `crates/tabletist-db/src/oracle/` so a beta bump touches one
+module.
+
+### Cancel strategy (decision)
+
+Mechanisms tried, in the order of the plan:
+
+| Mechanism | Result |
+| --- | --- |
+| Upstream API | None. `Connection` has no `cancel`/`break`; `Connection` methods lock an internal `Mutex<Client>` for the whole call, so nothing else can be done on the same connection while a statement runs (`src/connection/conn_impl.rs`). Only `set_call_timeout` exists |
+| `set_call_timeout(Some(2s))` | **Works**: the driver sends an INTERRUPT marker, waits for the reset, returns `ErrorKind::CallTimeoutExceeded` after 2.00 s, and the connection stays usable (verified with a query right after). A timeout, not a user cancel |
+| `ALTER SYSTEM CANCEL SQL 'sid,serial'` from a second session as the app user | **FAIL**: `ORA-01031: insufficient privileges` (the app user has only `CREATE SESSION`; `session_privs` shows nothing else) |
+| Same as SYSTEM | **Works**: cancels in about 1 s, victim gets `ORA-01013`, connection reusable. Needs `ALTER SYSTEM`, which almost no real user has. If the cancel arrives after the statement ended, the **next** call on that session gets a stale `ORA-01013` (seen once) |
+| `ALTER SYSTEM KILL SESSION` as SYSTEM | Works (`ORA-00028 session has been terminated`), kills the connection; also needs privilege |
+| Close the socket from another thread | Not tried: `oracledb` does not expose the socket. It would also leave the server running the statement until it next touches the network |
+| **Patch: `CancelHandle`** (chosen) | **Works** on plain TCP, no privilege needed |
+
+The patch (`spike/oracledb-ring-cancel-nne.patch`, `src/transport.rs`):
+
+- the socket always has a 100 ms read timeout (`CANCEL_SLICE`); a timed-out
+  read is retried by `Transport::receive_packet` (partial packets are kept in
+  `read_buf`, so no data is lost) unless an `AtomicBool` flag is set or the
+  user's `call_timeout` has passed since the last bytes;
+- `Connection::cancel_handle() -> CancelHandle` (`Clone + Send + Sync`) shares
+  that flag; `CancelHandle::cancel()` sets it;
+- when the flag is seen, the read returns `CallTimeoutExceeded`, and the
+  driver's existing recovery path (INTERRUPT marker, RESET, wait) runs, the
+  same one `call_timeout` uses;
+- the flag is cleared when the next request starts (`send_packets` of a DATA
+  packet), so a cancel that arrives when nothing runs is dropped.
+
+Measured (cartesian join `count(*)` that runs for ever, cancel requested at
+1.5 s): returned after 1.51 s with `CallTimeoutExceeded`, next query on the
+same connection answered in 0.6 ms, a transaction opened before the cancel was
+still open (rollback made `count(*)` 0), a stale `cancel()` did not hit the
+next call, and `call_timeout` still worked (1.01 s for a 1 s limit). The
+latency is at most one slice (100 ms).
+
+Not verified: TCPS (the slice logic reads through `rustls::StreamOwned`,
+which keeps partial state when the socket read times out, so it should work;
+test it with 0.2). A cancel during a fast streaming fetch never blocks in a
+read, so the UI thread should simply stop iterating and drop the `Cursor`
+(verified: the connection is usable after dropping a half-read cursor).
+The write timeout of `set_call_timeout` was dropped by the patch (read
+timeout only); restore it if wanted.
+
+**Strategy for v1:** use `CancelHandle` (store it beside the connection,
+`cancel_handle()` is called once after connect, before the connection moves
+into `spawn_blocking`). Map `CallTimeoutExceeded` to the app's "cancelled"
+state when the user asked for it. Keep a **floor**: if a cancel gets no answer
+in 10 s (or the connection reports `DeadConnection`/`StreamOperation`), drop the
+connection and reconnect. Offer `ALTER SYSTEM CANCEL SQL` only as an optional
+extra when the user has the privilege; not needed. Thick mode: the `oracle`
+crate's `Connection::break_execution()` works (1.51 s, `ORA-01013`, connection
+reusable), and `Connection` is `Send + Sync` behind an `Arc`.
+
+### Types: how the driver exposes each, and how to render it as text
+
+Run on 23.26 with `spike/types.rs`. Metadata comes from `Cursor::columns()`:
+`Metadata::db_type().name()` (`DB_TYPE_*`), `data_type()` (a ready SQL type
+string such as `VARCHAR2(10)`, `TIMESTAMP(6) WITH TIME ZONE`, `VECTOR(3,float32)`),
+`precision()`, `scale()`, `max_size()`, `nullable()`. Values come from
+`Row::get::<T>(i)`; a NULL is `Err(ErrorKind::ValueWasNull)` for non-`Option` T,
+so always read `Option<T>` (or match that error as the spike does).
+
+| Oracle type | `DB_TYPE_*` | Read as | Faithful text | Trap |
+| --- | --- | --- | --- | --- |
+| NUMBER, NUMBER(p,s), NUMBER(38), INTEGER, FLOAT | NUMBER | `OracleNumber` (`to_string()`), also `i64`, `f64`, `String` | `OracleNumber` Display is exact decimal: `12345678901234567890123456789012345678`, `123456789012345678901234567890.123456789`, `0.3333333333333333333333333333333333333333` (40 digits) | `1e125` and `1e-130` print fully expanded (126 and 131 digits); decide a cut-off or scientific form in the grid. Never go through `f64` |
+| BINARY_DOUBLE / BINARY_FLOAT | BINARY_DOUBLE / BINARY_FLOAT | `f64` / `f32` | Rust `{}` is shortest round-trip (`3.14159265358979`, `0.1`); infinity prints `inf`, NaN `NaN` | Oracle writes `Inf`, `Nan`; map them |
+| VARCHAR2, NVARCHAR2, CHAR, NCHAR, LONG | VARCHAR / NVARCHAR / CHAR / NCHAR / LONG | `String` | exact, UTF-8; CHAR keeps its blank padding; emoji in VARCHAR2 and NVARCHAR2 round-trip | `''` is NULL on Oracle (comes back as NULL) |
+| DATE | DATE | `OracleTimestamp` | `to_string()` gives `2026-12-01T14:05:07`; build the Oracle form from `year() month() day() hour() minute() second()` | No time zone. Year before 1 prints `-100-01-01` (not zero-padded, no BC): format it yourself |
+| TIMESTAMP(n) | TIMESTAMP | `OracleTimestamp` | `nanoseconds()` is always 9 digits when non-zero (`.123456000`); trim to the column's `scale()` | |
+| TIMESTAMP WITH TIME ZONE | TIMESTAMP_TZ | `OracleTimestamp` | **Not faithful**: the value is normalised to UTC and the offset or region is gone (`+05:30` input reads `04:41:12.5Z`; `Europe/Amsterdam` input reads `2025-12-31T23:00:00Z`) | Thin mode cannot give the original zone. For app-built queries (table browse) select `to_char(col, 'YYYY-MM-DD HH24:MI:SS.FF TZR')`; for free SQL show UTC and mark it. **Thick mode keeps the offset** (`2026-12-01 10:11:12.500000000 +05:30`) |
+| TIMESTAMP WITH LOCAL TIME ZONE | TIMESTAMP_LTZ | `OracleTimestamp` | Arrives as UTC (`Z`); convert to the session time zone (`SESSIONTIMEZONE`) to show what Oracle shows | |
+| INTERVAL DAY TO SECOND | INTERVAL_DS | `OracleIntervalDS` | ISO `P3DT4H5M6.789000000S` from `to_string()`; Oracle form `+03 04:05:06.789000000` from `days() hours() minutes() seconds() nanoseconds()` | Convert |
+| INTERVAL YEAR TO MONTH | INTERVAL_YM | `OracleIntervalYM` | ISO `P12Y5M`; Oracle form `+12-05` from `years() months()` | Convert |
+| CLOB, NCLOB | default: **LONG / LONG_NVARCHAR** | `String` | exact | **The whole LOB is fetched into memory with the row**: a 64 MB CLOB made RSS 261 MB. Always use `conn.statement(sql)?.fetch_lobs().build()?.query(..)`: the column is then `DB_TYPE_CLOB`/`NCLOB`, read as `Lob` (`io::Read`, returns UTF-8, `get_size()` in UTF-16 units, 100-byte prefix of a 64 MB CLOB in 3.6 ms) and render a prefix with a "load more" |
+| BLOB | default: **LONG_RAW** | `Vec<u8>` | hex | Same: use `fetch_lobs()` and read a prefix |
+| RAW, LONG RAW | RAW / LONG_RAW | `Vec<u8>` | upper-case hex (`DEADBEEF00FF`) | |
+| ROWID, UROWID | ROWID / UROWID | `String` (via `Rowid` Display) | `AAAR5HAAYAAAAANAAA` | |
+| JSON (21c+) | JSON | `JsonValue` | Walk the tree | `JsonObject` is a `HashMap`, so key order is lost, and numbers are `OracleNumber`. For faithful text select `json_serialize(col returning clob)` in app-built queries |
+| BOOLEAN (23ai) | BOOLEAN | `bool` | `true` / `false` | 23ai only |
+| VECTOR (23ai) | VECTOR | `Vector` (not `String`: `get::<String>` fails with "unsupported conversion from vector to String") | needs its own formatter | Out of scope for v1 |
+| `dump()`, expressions | VARCHAR | `String` | | |
+
+Other facts: a row of NULLs for all columns reads cleanly; `RID` (`select rowid`)
+is a `DB_TYPE_ROWID`; the `oracle` (thick) crate returns TSTZ as text with the
+offset and INTERVAL DS as `+03 04:05:06.789000`.
+
+### sqlparser 0.63 `OracleDialect` (item 0.9)
+
+`sqlparser::dialect::OracleDialect` exists in 0.63.0 (`spike/sqlparser_oracle.rs`,
+53 shapes). **Parse OK (44):** plain select, CTE, recursive CTE with column list,
+`FETCH FIRST n ROWS ONLY`, `OFFSET .. FETCH NEXT`, `FETCH FIRST .. PERCENT WITH TIES`,
+`CONNECT BY` with `START WITH`, `NOCYCLE`, `(+)` joins, ANSI outer join,
+`PIVOT`, `UNPIVOT`, analytic functions with frames, `LISTAGG .. WITHIN GROUP`,
+`q'[..]'`, `q'{..}'`, `q'!..!'`, `nq'[..]'`, `ROWNUM`, `MINUS`, `DECODE`/`NVL`/`NVL2`,
+date/timestamp/interval literals, `:name` and `:1` binds, quoted identifiers,
+`@dblink`, `SAMPLE (10)`, `CROSS APPLY`, `JSON_TABLE`, `XMLTABLE`, optimizer
+hints, `FOR UPDATE [NOWAIT | SKIP LOCKED]`, `INSERT`, `MERGE`, `TRUNCATE`,
+`REGEXP_*`, `TABLE(sys.odcinumberlist(..))`, `LNNVL`, trailing `;`, `VALUES`,
+`DROP TABLE IF EXISTS`, `seq.NEXTVAL`, multi-table `(+)`.
+**Fail (9 cases, 8 distinct shapes; `ORDER SIBLINGS BY` is counted twice), all safe failures for a read-only gate (a refusal, not a pass):**
+
+| Shape | Error |
+| --- | --- |
+| `CONNECT BY ... ORDER SIBLINGS BY` | "Expected: end of statement, found: order" (`NOCYCLE` alone is fine) |
+| `AS OF TIMESTAMP` (flashback query) | found: `timestamp` |
+| `MODEL DIMENSION BY ... RULES` | found: `dimension` |
+| `PIVOT XML` | "Expected: (, found: xml" |
+| `WITH FUNCTION f ... SELECT` (12c inline PL/SQL) | "Expected: AS, found: f" |
+| `MIN(x) KEEP (DENSE_RANK FIRST ORDER BY ..)` | found: `(` |
+| `EXPLAIN PLAN FOR ...` | found: `for` |
+| anonymous PL/SQL block `BEGIN ... END;` | found: `null` |
+
+The `KEEP (DENSE_RANK ...)` and `SIBLINGS` failures are common in real reporting
+SQL, so the agent gate will refuse some honest reads until sqlparser is
+fixed (upstream issue or a PR). PL/SQL and `EXPLAIN PLAN` are not statements
+the parser is meant to read; handle them before parsing (as the plan's
+script splitter does). A statement that parses is not proof it parsed
+correctly; the spike only checked "no error".
+
+### Thick mode (item 0.11)
+
+**Instant Client for macOS arm64 exists and is a public download, no Oracle
+login.** Version 23.26.3.0.0 (Oracle's page
+<https://www.oracle.com/database/technologies/instant-client/macos-arm64-downloads.html>
+lists Basic, Basic Light, SDK, SQL*Plus, Tools, ODBC, JDBC, each as DMG and PKG).
+Downloaded
+`https://download.oracle.com/otn_software/mac/instantclient/2326300/instantclient-basiclite-macos.arm64-23.26.3.0.0.dmg`
+(66.6 MB; `instantclient-basic-...` is the larger one) with `curl`, mounted
+with `hdiutil attach -nobrowse`, and copied to
+`/Users/giovanni/oracle-instantclient/instantclient_23_26` (118 MB with the
+JDBC jars; the needed libraries are `libclntsh.dylib.23.1` 58 MB,
+`libclntshcore.dylib.23.1` 3.6 MB and `libnnz.dylib` 8.2 MB, and the
+`libclntsh.dylib` link). The libraries are arm64, signed by Oracle with the
+hardened runtime flag. Licence: the DMG carries `BASIC_LITE_LICENSE`, "Oracle
+Free Distribution, Hosting, and Use Terms and Conditions" (a different text
+from the OTN licence that the driver evaluation quoted for older packages; read
+it before redistributing; for local use nothing is redistributed).
+
+**The `oracle` crate (ODPI-C) builds and connects.** `oracle = "0.6.3"`
+(`odpic-sys 0.1.1`, ODPI-C compiled by `cc`, so Xcode command line tools are
+needed; no cmake, no pkg-config, no Instant Client at build time). The debug
+binary links only `CoreFoundation` and `libSystem`; `libclntsh` is `dlopen`ed
+at the first `Connection::connect` or `InitParams::init`. 29 crates in the
+tree, no rustls. Connected to the container, `server_version()` 23.26.3.0.0,
+`Version::client()` 23.26.3.0.0 (`spike/thick_oracle_crate.rs`).
+
+Runtime library lookup (ODPI-C `dpiOci.c`, `dpiContext_createWithParams`, and
+what was run):
+
+1. If `InitParams::new().oracle_client_lib_dir("/path")?.init()?` was called,
+   **only that directory is searched** (tested: `Ok(true)` with the right
+   directory; with `/nonexistent` it fails with `DPI-1047 ... Cannot locate a
+   64-bit Oracle Client library` naming every path tried, and later connects
+   fail with the same error). Call it once, before the first connect.
+2. Otherwise: the directory of the module that holds ODPI-C (the app's
+   executable, since ODPI-C is linked in), then the OS default (`dlopen("libclntsh.dylib")`,
+   which honours `DYLD_LIBRARY_PATH` and `DYLD_FALLBACK_LIBRARY_PATH`), then
+   `$ORACLE_HOME/lib` (tested: `ORACLE_HOME=/tmp/oh` with `lib` a symlink to the
+   client worked).
+3. With none set it fails: `DPI-1047` (tested). `~/Downloads/instantclient_*` and
+   `~/lib` were **not** tested; do not rely on them.
+So the setting design is: a path in Tabletist's settings, passed to
+`oracle_client_lib_dir`; no `DYLD_*` and no rpath is needed. (macOS strips
+`DYLD_*` from hardened-runtime apps, which is another reason for the explicit
+directory. A locally built, ad-hoc-signed app has no library-validation
+restriction, so Oracle's differently signed dylibs load; a notarized build would
+need `com.apple.security.cs.disable-library-validation`, out of scope here.)
+
+Behaviour in thick mode (same container): connect 27 to 38 ms once the library
+is loaded; the first run in a session took 2.3 s (cold load of the 58 MB
+library, probably Gatekeeper's first check), the next processes 330 to 360 ms
+including the load. `TIMESTAMP WITH TIME ZONE` keeps its offset
+(`2026-12-01 10:11:12.500000000 +05:30`). `break_execution()` from another
+thread cancelled the runaway query in 1.51 s with `ORA-01013` and the
+connection stayed usable. With the server forced to
+`SQLNET.ENCRYPTION_SERVER=REQUIRED` and `SQLNET.CRYPTO_CHECKSUM_SERVER=REQUIRED`
+(set in the container, then removed again) thick mode connected and thin mode
+failed, so NNE is covered. TNS wallets `cwallet.sso` and Kerberos were not
+tried. Native encryption **only** in thick: it is the reason for the mode.
+
+**Cargo design that keeps the default build pure Rust:** in
+`crates/tabletist-db/Cargo.toml`
+
+```toml
+[features]
+oracle-thick = ["dep:oracle"]
+[dependencies]
+oracle = { version = "=0.6.3", optional = true, default-features = false }
+```
+
+and `#[cfg(feature = "oracle-thick")]` around a second implementation of the
+Oracle adapter (`oracle/thick.rs`) behind the same trait as the thin one
+(`oracle/thin.rs`); the choice at runtime is a connection or app setting
+("Client library folder": empty means thin). The default `cargo build` pulls
+neither `oracle` nor `odpic-sys` nor a C compiler. Without the feature, a
+connection that asks for thick mode returns a clear error. Because
+`oracle::Connection` and `oracledb::Connection` have different value types,
+the common part is the row-to-`Value` conversion each module owns, not a shared
+trait over rows. `oracle` 0.6.3 is two years old (last release 2025-01-02)
+and uses ODPI-C of that time; it worked against Instant Client 23.26 here.
+
+### Gotchas (all of them)
+
+1. **`oracledb` beta.6 pulls aws-lc and webpki roots, has no cancel, and panics
+   (`todo!()`) when the server requires NNE.** All three fixed by the patch;
+   without the NNE fix one wrong server crashes the backend thread (a
+   `spawn_blocking` panic becomes a `JoinError`, still do not rely on it).
+2. **CLOB/BLOB are inlined by default** (types `LONG`/`LONG_RAW`): use
+   `fetch_lobs()` for every user query or a 1 GB LOB is read into memory.
+3. **TIMESTAMP WITH TIME ZONE loses its zone in thin mode** (UTC only).
+4. **`Connection` calls lock one mutex**: only one thing runs per connection;
+   anything else (a cancel, a second query) must use another connection or the
+   `CancelHandle`.
+5. **A stale `ORA-01013`** can hit the next call on the session when a server
+   side `CANCEL SQL` lands late. The `CancelHandle` patch clears its flag per
+   request so it does not have this problem, but the server-side route does.
+6. **A cancelled statement reports `CallTimeoutExceeded`**, the same error as a
+   real `call_timeout`: remember which of the two was asked for.
+7. **Errors for refused connections have no ORA code** (`StreamOperation` with
+   an `io::Error` source; `InvalidServiceName` for ORA-12514); wrong password
+   is `ORA-01017` ("invalid credential or not authorized; logon denied", the
+   same text for a locked or unknown user).
+8. **`SID=` connects to the CDB root** on a container database: users of the
+   PDB are not there. The form must default to a service name.
+9. **`dbms_session.sleep` and `dbms_lock.sleep` are not granted to the app
+   user**: a "slow query" test must be a computation (a cartesian join of two
+   `connect by` row sources). `connect by level < 1e12` alone is stopped by
+   `ORA-30009` ("Not enough memory for CONNECT BY operation") after 0.1 s on
+   Free, so it is not a runaway query (the plan's example needs replacing).
+10. **`for update nowait` on 23ai** returns `ORA-00054` with a long second
+    `ORA-40097` line in the same message.
+11. **A `connect_string` that is not an
+    Easy Connect string is treated as a TNS alias and needs `set_config_dir`.
+12. **sqlparser** refuses `KEEP (DENSE_RANK ..)`, `ORDER SIBLINGS BY`, flashback
+    `AS OF`, `MODEL`, `PIVOT XML`, `WITH FUNCTION` and PL/SQL blocks.
+13. The container image was started with `-p 127.0.0.1:51522:1521`; plain
+    `-p 51522:1521` produced an "invalid IP 51522" port binding in this shell
+    and a database that stopped on `ORA-29701` (CSS) the first time, so the
+    first container was recreated. Not an Oracle problem, a harness one.
+14. Windows and Linux were not built; the spike makes no claim about them
+    beyond the dependency reading in 0.1 and 0.3.
+
+### Snippets that worked
+
+Connect (Easy Connect; for a descriptor pass it to `set_connect_string` as is):
+
+```rust
+let cfg = oracledb::Config::default()
+    .set_credentials("tabletist", "tabletist")
+    .set_connect_string("127.0.0.1:51522/FREEPDB1")?;
+let conn = oracledb::connect(cfg)?;
+let cancel = conn.cancel_handle()?; // only in the patched crate
+println!("{:?} sid={:?} serial={:?}", conn.version()?, conn.session_id()?, conn.serial_num()?);
+```
+
+Stream rows and read a type (see `spike/stream.rs`, `spike/types.rs`):
+
+```rust
+let mut st = conn.statement(sql)?.fetch_array_size(1000).prefetch_rows(1000).fetch_lobs().build()?;
+let mut cur = st.query(&[])?;
+let names: Vec<_> = cur.columns().iter().map(|m| (m.name().to_string(), m.data_type())).collect();
+for row in cur {
+    let row = row?;
+    let n: Option<oracledb::OracleNumber> = row.get(0)?;
+    let ts: Option<oracledb::OracleTimestamp> = row.get(1)?;
+}
+```
+
+Cancel (patched crate; `spike/cancel2.rs`):
+
+```rust
+let h = conn.cancel_handle()?;
+std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(1500)); h.cancel(); });
+match conn.query(sql, &[]).and_then(|mut c| c.next().transpose()) {
+    Err(e) if matches!(e.kind(), oracledb::ErrorKind::CallTimeoutExceeded) => { /* cancelled, conn still usable */ }
+    other => { /* ... */ }
+}
+```
+
+Errors:
+
+```rust
+match e.kind() {
+    oracledb::ErrorKind::DbError(d) => (d.code(), d.message(), d.offset()),
+    oracledb::ErrorKind::NativeNetworkEncryptionRequired => /* patched crate */,
+    _ => /* e.source() has the io::Error */,
+}
+```
+
+Thick (`spike/thick_oracle_crate.rs`):
+
+```rust
+oracle::InitParams::new().oracle_client_lib_dir("/Users/giovanni/oracle-instantclient/instantclient_23_26")?.init()?;
+let conn = std::sync::Arc::new(oracle::Connection::connect("tabletist", "tabletist", "127.0.0.1:51522/FREEPDB1")?);
+let c2 = conn.clone();
+std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(1500)); c2.break_execution() });
+```
+
+### Effect on the plan
+
+- Phase 0 outcome: **go**, with a vendored or forked `oracledb` (not the crate
+  as published). Items still open from the table: 0.2 (TCPS with a private CA
+  and an `ewallet.pem` wallet), 0.3 (other targets, not needed for local use),
+  0.4 TNS alias, wallet and SSH tunnel.
+- Section 3's "no cancel API" risk (risk 3) is closed by the `CancelHandle`
+  patch; "TLS stack clash" (risk 2) is closed by the ring patch; add a risk for
+  maintaining the patch across beta bumps.
+- Run 1 gets: the patch (commit 1, vendored crate or fork), the thin adapter
+  with `fetch_lobs()` and the type table above, the `CancelHandle` wired as
+  `cancel_handle` in `crates/tabletist-db`, and the optional `oracle-thick`
+  feature after the thin path works.
