@@ -166,7 +166,8 @@ pub fn database_of(spec: &tabletist_db::ConnectSpec) -> String {
         tabletist_db::Driver::Files => spec.summary(),
         tabletist_db::Driver::Postgres
         | tabletist_db::Driver::MySql
-        | tabletist_db::Driver::BigQuery => spec.database.clone(),
+        | tabletist_db::Driver::BigQuery
+        | tabletist_db::Driver::Oracle => spec.database.clone(),
     }
 }
 
@@ -211,7 +212,10 @@ pub fn put_on(spec: &mut tabletist_db::ConnectSpec, database: &str) {
                 spec.database = database.to_owned();
             }
         }
-        tabletist_db::Driver::Sqlite | tabletist_db::Driver::Files => {}
+        // A service is the connection's own: it is not switched to another.
+        tabletist_db::Driver::Sqlite
+        | tabletist_db::Driver::Files
+        | tabletist_db::Driver::Oracle => {}
     }
 }
 

@@ -869,6 +869,8 @@ pub fn refuses_writes(error: &tabletist_db::Error, driver: tabletist_db::Driver)
             Driver::BigQuery => false,
             // DuckDB gives no code: its own words, which no setting changes.
             Driver::Files => message.contains("transaction is launched in read-only mode"),
+            // ORA-01456, which the adapter keeps in the message.
+            Driver::Oracle => message.contains("ORA-01456"),
         },
         _ => false,
     }

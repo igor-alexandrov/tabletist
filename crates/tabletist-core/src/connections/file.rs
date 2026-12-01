@@ -452,13 +452,27 @@ impl Entry {
                     self.name
                 ));
             }
-            (Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery, Some(_)) => {
+            (
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Oracle,
+                Some(_),
+            ) => {
                 return Err(format!(
                     "connection {:?}: only a Files connection has a source",
                     self.name
                 ));
             }
-            (Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery, None) => None,
+            (
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Oracle,
+                None,
+            ) => None,
         };
         let reads_csv = self.csv.is_some() || !self.overrides.is_empty();
         let csv = match self.driver {
@@ -472,15 +486,23 @@ impl Entry {
                 }
                 reading
             }
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery if reads_csv => {
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Oracle
+                if reads_csv =>
+            {
                 return Err(format!(
                     "connection {:?}: only a Files connection reads CSV files",
                     self.name
                 ));
             }
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {
-                Reading::default()
-            }
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Oracle => Reading::default(),
         };
         let attach = match self.driver {
             Driver::Files => {
@@ -497,7 +519,11 @@ impl Entry {
                 }
                 attach
             }
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Oracle
                 if !self.attach.is_empty() =>
             {
                 return Err(format!(
@@ -505,7 +531,11 @@ impl Entry {
                     self.name
                 ));
             }
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => Vec::new(),
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Oracle => Vec::new(),
         };
         // A blank group is none: the connection goes by the rule.
         let group = self
@@ -752,6 +782,7 @@ fn driver(driver: Driver) -> &'static str {
         Driver::Sqlite => "sqlite",
         Driver::BigQuery => "bigquery",
         Driver::Files => "files",
+        Driver::Oracle => "oracle",
     }
 }
 
@@ -801,7 +832,7 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
     for connection in connections {
         let spec = &connection.spec;
         let server = match spec.driver {
-            Driver::Postgres | Driver::MySql => true,
+            Driver::Postgres | Driver::MySql | Driver::Oracle => true,
             Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
         };
         let mut lines = Lines::default();
@@ -1270,7 +1301,7 @@ auth = "key-file"
             ),
             // A value that is none of the key's.
             (
-                entry.replace("\"sqlite\"", "\"oracle\""),
+                entry.replace("\"sqlite\"", "\"db2\""),
                 6,
                 "a value the key cannot have, expected one of `postgres`",
             ),

@@ -1661,6 +1661,8 @@ pub fn guessed_schema(driver: Driver, database: &str) -> Option<String> {
         Driver::Postgres => Some("public".to_owned()),
         Driver::Sqlite | Driver::Files => Some("main".to_owned()),
         Driver::BigQuery => None,
+        // The login's own schema is the default, and no name says it yet.
+        Driver::Oracle => None,
     }
 }
 
@@ -2790,6 +2792,9 @@ impl ConnectionForm {
                 TlsMode::Disable | TlsMode::Prefer | TlsMode::Require => true,
                 TlsMode::VerifyCa | TlsMode::VerifyFull => false,
             },
+            // Not built yet: assumed to cross in the clear, as the safe
+            // answer to a warning.
+            Driver::Oracle => true,
         };
         unchecked && !self.ssh && !is_local_host(&self.host)
     }
@@ -2808,7 +2813,11 @@ impl ConnectionForm {
     pub fn retype(&mut self, driver: Driver) {
         let files = |driver: Driver| match driver {
             Driver::Files => true,
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => false,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Oracle => false,
         };
         if files(self.driver) != files(driver) {
             self.read_only = None;
@@ -2822,7 +2831,8 @@ impl ConnectionForm {
     /// is turned off, whatever the environment.
     pub fn read_only(&self) -> bool {
         match self.driver {
-            Driver::Files => return self.read_only.unwrap_or(true),
+            // Version 1 of Oracle only reads.
+            Driver::Files | Driver::Oracle => return self.read_only.unwrap_or(true),
             Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {}
         }
         self.read_only.unwrap_or_else(|| {
@@ -2838,7 +2848,7 @@ impl ConnectionForm {
     fn saved_read_only(&self) -> Option<bool> {
         // A Files connection is saved as its box shows.
         match self.driver {
-            Driver::Files => return Some(self.read_only()),
+            Driver::Files | Driver::Oracle => return Some(self.read_only()),
             Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {}
         }
         let new_production = self.editing.is_none() && self.environment().read_only_by_default();
@@ -3017,7 +3027,11 @@ impl ConnectionForm {
         }
         let read = match self.driver {
             Driver::Files => self.environment() != crate::env::Environment::Production,
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => false,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Oracle => false,
         };
         self.agents.access = match read {
             true => crate::connections::AgentAccess::Read,
@@ -3033,24 +3047,41 @@ impl ConnectionForm {
         let saved = self.saved_spec.as_ref()?.driver;
         let drops = match (saved, self.driver) {
             (Driver::Postgres | Driver::MySql, Driver::Postgres | Driver::MySql)
+            | (Driver::Oracle, Driver::Oracle)
             | (Driver::Sqlite, Driver::Sqlite)
             | (Driver::BigQuery, Driver::BigQuery)
             | (Driver::Files, Driver::Files) => false,
             (
                 Driver::Postgres | Driver::MySql,
-                Driver::Sqlite | Driver::BigQuery | Driver::Files,
+                Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Oracle,
             )
             | (
                 Driver::Sqlite,
-                Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files,
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::BigQuery
+                | Driver::Files
+                | Driver::Oracle,
             )
             | (
                 Driver::BigQuery,
-                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files,
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files | Driver::Oracle,
             )
             | (
                 Driver::Files,
-                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery,
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Oracle,
+            )
+            | (
+                Driver::Oracle,
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files,
             ) => true,
         };
         drops.then_some(saved)
@@ -3096,7 +3127,8 @@ impl ConnectionForm {
                     FilesKind::Files => "Add a file.".into(),
                 }),
             },
-            Driver::Postgres | Driver::MySql => {
+            // Oracle's service name goes in `database`.
+            Driver::Postgres | Driver::MySql | Driver::Oracle => {
                 let host = self.host.trim();
                 if host.is_empty() {
                     return Err("Enter a host.".into());
@@ -3245,14 +3277,14 @@ impl ConnectionForm {
             // Nothing typed and nothing saved (or the saved one forgotten):
             // a server that needs no password (trust or peer
             // authentication).
-            Driver::Postgres | Driver::MySql
+            Driver::Postgres | Driver::MySql | Driver::Oracle
                 if self.password_mode == PasswordMode::Keyring
                     && self.password.is_empty()
                     && !self.has_saved_password =>
             {
                 PasswordMode::None
             }
-            Driver::Postgres | Driver::MySql => self.password_mode,
+            Driver::Postgres | Driver::MySql | Driver::Oracle => self.password_mode,
         };
         let ssh_secret = match (&spec.ssh, self.ssh_auth) {
             (None, _) | (Some(_), SshAuthKind::Agent) => PasswordMode::None,
@@ -3417,15 +3449,19 @@ impl ConnectionForm {
             // which nothing there could take off again.
             tables: match self.driver {
                 Driver::Files => tabletist_db::agent::Tables::All,
-                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {
-                    self.agents_tables.tables()
-                }
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Oracle => self.agents_tables.tables(),
             },
             masked: match self.driver {
                 Driver::Files => Vec::new(),
-                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {
-                    self.agents_masked.clone()
-                }
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Oracle => self.agents_masked.clone(),
             },
         })
     }
@@ -4734,6 +4770,8 @@ pub fn is_system_schema(driver: Driver, name: &str) -> bool {
         Driver::BigQuery => false,
         // A `.duckdb` file's schema is the person's.
         Driver::Files => false,
+        // Owner's decision: every schema is shown, Oracle's own too.
+        Driver::Oracle => false,
     }
 }
 
@@ -6806,6 +6844,8 @@ impl Workspace {
     pub fn sql_writes(&self) -> Result<(), NoWrites> {
         match self.driver {
             tabletist_db::Driver::Files => return Err(NoWrites::Files),
+            // Version 1 of Oracle only reads.
+            tabletist_db::Driver::Oracle => return Err(NoWrites::ReadOnlyConnection),
             tabletist_db::Driver::Sqlite
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
@@ -7186,6 +7226,9 @@ impl Workspace {
             Driver::Sqlite | Driver::Files => "main",
             // BigQuery names resolve dataset-less in no dataset.
             Driver::BigQuery => return None,
+            // The login's own schema is where a bare name goes: the
+            // connection does not say which it is yet.
+            Driver::Oracle => return None,
         };
         let schemas = self.tree.schemas.value.as_ref()?;
         let found = schemas.iter().find(|schema| *schema == name);

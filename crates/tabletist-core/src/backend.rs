@@ -1073,7 +1073,8 @@ impl Backend {
                         },
                         tabletist_db::Driver::Postgres
                         | tabletist_db::Driver::MySql
-                        | tabletist_db::Driver::BigQuery => {
+                        | tabletist_db::Driver::BigQuery
+                        | tabletist_db::Driver::Oracle => {
                             return None;
                         }
                     };
@@ -2421,7 +2422,8 @@ impl Worker {
                     tabletist_db::Driver::Postgres
                     | tabletist_db::Driver::MySql
                     | tabletist_db::Driver::Sqlite
-                    | tabletist_db::Driver::BigQuery => false,
+                    | tabletist_db::Driver::BigQuery
+                    | tabletist_db::Driver::Oracle => false,
                 };
                 if files {
                     let keyring = self.keyring.clone();

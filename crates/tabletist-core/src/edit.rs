@@ -274,7 +274,7 @@ impl Table<'_> {
                 Some(self.zone.unwrap_or(&UTC))
             }
             Dialect::MySql => self.session_zone,
-            Dialect::Sqlite => None,
+            Dialect::Sqlite | Dialect::Oracle => None,
         };
         crate::dates::Column::of(self.dialect, &column.type_name, zone, values)
     }
@@ -331,7 +331,11 @@ impl Table<'_> {
             Dialect::Sqlite => key.iter().any(
                 |col| matches!(held(col), Some(Value::Text(text)) if text.contains('\u{FFFD}')),
             ),
-            Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => false,
+            Dialect::Postgres
+            | Dialect::MySql
+            | Dialect::BigQuery
+            | Dialect::DuckDb
+            | Dialect::Oracle => false,
         };
         if inexact {
             return Some(Lock::KeyInexact);
@@ -740,7 +744,11 @@ impl Table<'_> {
                     .to_ascii_lowercase();
                 matches!(word.as_str(), "timestamp" | "bit" | "float")
             }),
-            Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => false,
+            Dialect::Postgres
+            | Dialect::Sqlite
+            | Dialect::BigQuery
+            | Dialect::DuckDb
+            | Dialect::Oracle => false,
         }
     }
 }
@@ -827,14 +835,18 @@ pub fn check(dialect: Dialect, column: &ColumnInfo, text: &str) -> Option<Proble
         ColumnClass::Decimal { precision, scale } => {
             decimal(typed, precision, scale).or_else(|| match dialect {
                 Dialect::Sqlite => inexact(typed),
-                Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => None,
+                Dialect::Postgres
+                | Dialect::MySql
+                | Dialect::BigQuery
+                | Dialect::DuckDb
+                | Dialect::Oracle => None,
             })
         }
         ColumnClass::Float => {
             let word = match dialect {
                 // DuckDB reads PostgreSQL's words for the infinities too.
                 Dialect::Postgres | Dialect::DuckDb => float_word(typed),
-                Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => false,
+                Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::Oracle => false,
             };
             let number = typed.parse::<f64>().is_ok_and(f64::is_finite);
             (!word && !number).then_some(Problem::Number)
@@ -886,9 +898,11 @@ fn boolean(dialect: Dialect, typed: &str) -> Option<Problem> {
             Ok(_) => None,
             Err(_) => Some(Problem::Boolean),
         },
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
-            (!matches!(typed, "1" | "0")).then_some(Problem::Boolean)
-        }
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => (!matches!(typed, "1" | "0")).then_some(Problem::Boolean),
     }
 }
 
@@ -1114,7 +1128,7 @@ pub fn shows_in_zone(dialect: Dialect) -> bool {
         Dialect::BigQuery => true,
         // DuckDB's are written in UTC with their offset, as PostgreSQL's.
         Dialect::DuckDb => true,
-        Dialect::MySql | Dialect::Sqlite => false,
+        Dialect::MySql | Dialect::Sqlite | Dialect::Oracle => false,
     }
 }
 
@@ -1467,7 +1481,11 @@ pub fn default_shown(dialect: Dialect, default: &str) -> Option<String> {
         // PostgreSQL writes a NULL with its type.
         let bare = match dialect {
             Dialect::Postgres => text.split("::").next().unwrap_or(text),
-            Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => text,
+            Dialect::MySql
+            | Dialect::Sqlite
+            | Dialect::BigQuery
+            | Dialect::DuckDb
+            | Dialect::Oracle => text,
         };
         return (!bare.eq_ignore_ascii_case("null")).then(|| text.to_owned());
     };
@@ -1498,7 +1516,11 @@ pub fn default_shown(dialect: Dialect, default: &str) -> Option<String> {
                     .chars()
                     .all(|letter| letter.is_ascii_alphanumeric() || " _.\"(),[]".contains(letter))
         }),
-        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => false,
+        Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => false,
     };
     Some(if after.is_empty() || cast {
         value
@@ -1524,7 +1546,11 @@ pub fn default_is_expression(dialect: Dialect, default: &str) -> bool {
     };
     match dialect {
         // Shown as it is written: no string was read out of it.
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => {
             default_shown(dialect, text).is_some_and(|shown| shown == text) && !value(text)
         }
         Dialect::MySql => text.contains('(') || text.to_ascii_uppercase().starts_with("CURRENT_"),
@@ -1860,6 +1886,9 @@ pub fn names_table(dialect: Dialect, schema: &str, table: &str, object: &ObjectR
         Dialect::Sqlite | Dialect::DuckDb => a.eq_ignore_ascii_case(b),
         // BigQuery's dataset and table names are matched as spelled.
         Dialect::BigQuery => a == b,
+        // A quoted name is matched as spelled, and a bare one is folded
+        // to upper case by the server: the catalog gives the folded form.
+        Dialect::Oracle => a == b,
     };
     (schema.is_empty() || same(schema, &object.schema)) && same(table, &object.name)
 }
@@ -1980,6 +2009,8 @@ pub fn is_held(dialect: Dialect, error: &Error) -> bool {
         }
         // DuckDB gives no code: its own words, which no setting changes.
         Dialect::DuckDb => message.contains("Violates foreign key constraint"),
+        // ORA-02292. Oracle's v1 is read-only: no delete is sent.
+        Dialect::Oracle => false,
     }
 }
 

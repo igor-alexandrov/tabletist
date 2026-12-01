@@ -169,9 +169,11 @@ pub fn reach_attachments(connections: &mut [Agentable], saved: &[SavedConnection
                     });
                 (attach, limits)
             }
-            Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery => {
-                (Vec::new(), files.limits)
-            }
+            Driver::Sqlite
+            | Driver::Postgres
+            | Driver::MySql
+            | Driver::BigQuery
+            | Driver::Oracle => (Vec::new(), files.limits),
         })
         .collect();
     for (files, (attach, limits)) in connections.iter_mut().zip(reached) {
@@ -1043,7 +1045,7 @@ async fn opened(
             .await
             .map_err(|error| unavailable(&error.to_string()));
         }
-        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery => {}
+        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Oracle => {}
     }
     let mut secrets = Secrets::default();
     let needed = [

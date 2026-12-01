@@ -109,6 +109,9 @@ pub fn kind(dialect: Dialect, type_name: &str) -> Option<Kind> {
             "timetz" | "time with time zone" => Some(Kind::Time { offset: true }),
             _ => None,
         },
+        // Oracle's date types are not read yet: such a column is edited
+        // as text.
+        Dialect::Oracle => None,
         // SQLite has no such types: the declared name says what the
         // column is meant to keep.
         Dialect::Sqlite => {
@@ -146,7 +149,7 @@ fn kept_digits(dialect: Dialect, type_name: &str) -> u8 {
         (Dialect::MySql, None) => 0,
         (Dialect::Sqlite, _) => 9,
         // BigQuery's moments keep microseconds; its types state none.
-        (Dialect::BigQuery, _) => 6,
+        (Dialect::BigQuery | Dialect::Oracle, _) => 6,
     }
 }
 
@@ -286,9 +289,11 @@ impl Column {
         let kind = kind(dialect, type_name)?;
         let stored = match dialect {
             Dialect::Sqlite => Stored::of(values),
-            Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => {
-                Stored::Fresh
-            }
+            Dialect::Postgres
+            | Dialect::MySql
+            | Dialect::BigQuery
+            | Dialect::DuckDb
+            | Dialect::Oracle => Stored::Fresh,
         };
         // A number such as `20260115` is a day's, and no time's.
         let stored = match (stored, kind) {
@@ -590,7 +595,11 @@ fn written_time(time: Time, digits: u8) -> String {
 fn eras(dialect: Dialect) -> bool {
     match dialect {
         Dialect::Postgres => true,
-        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => false,
+        Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => false,
     }
 }
 
@@ -696,7 +705,7 @@ fn special(text: &str, column: &Column) -> Result<Option<Moment>, Refusal> {
                 Kind::Date | Kind::Timestamp | Kind::Zoned => Ok(None),
             }
         }
-        Dialect::BigQuery => Ok(None),
+        Dialect::BigQuery | Dialect::Oracle => Ok(None),
         Dialect::Sqlite => {
             if let Some(end) = end_of_day(text, column) {
                 return Ok(Some(end));
@@ -1376,7 +1385,7 @@ fn within(column: &Column, at: DateTime, instant: Option<Timestamp>) -> Result<(
         }
         // SQLite's dates run from 0000 to 9999, and the years read do.
         // DuckDB's run millions of years either way.
-        (Dialect::Sqlite | Dialect::DuckDb, _)
+        (Dialect::Sqlite | Dialect::DuckDb | Dialect::Oracle, _)
         | (Dialect::Postgres | Dialect::MySql | Dialect::BigQuery, Kind::Time { .. }) => None,
     };
     refused.map_or(Ok(()), |range| Err(Refusal::Range(range)))
@@ -1444,7 +1453,7 @@ fn resolve(parts: Parts, column: &Column, clock: &Clock) -> Result<Reading, Refu
             // DuckDB keeps PostgreSQL's limit on an offset too.
             let postgres = match column.dialect {
                 Dialect::Postgres | Dialect::DuckDb => true,
-                Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => false,
+                Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::Oracle => false,
             };
             if let Some(offset) = parts.offset
                 && postgres
@@ -1462,7 +1471,7 @@ fn resolve(parts: Parts, column: &Column, clock: &Clock) -> Result<Reading, Refu
                 let (moment, literal) = match column.dialect {
                     Dialect::MySql => (Moment::Span("24:00:00".to_owned()), "24:00:00".to_owned()),
                     Dialect::BigQuery => return Err(Refusal::Range(Range::BigQueryTime)),
-                    Dialect::Postgres | Dialect::Sqlite | Dialect::DuckDb => {
+                    Dialect::Postgres | Dialect::Sqlite | Dialect::DuckDb | Dialect::Oracle => {
                         (Moment::EndOfDay, day_end(column.stored))
                     }
                 };
@@ -1495,7 +1504,11 @@ fn resolve(parts: Parts, column: &Column, clock: &Clock) -> Result<Reading, Refu
             // SQLite keeps the text it is given, an offset too.
             let keeps_any = match column.dialect {
                 Dialect::Sqlite => true,
-                Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => false,
+                Dialect::Postgres
+                | Dialect::MySql
+                | Dialect::BigQuery
+                | Dialect::DuckDb
+                | Dialect::Oracle => false,
             };
             if parts.offset.is_some() && !keeps_any {
                 return Err(Refusal::NoZone);
@@ -1673,7 +1686,11 @@ fn zoned(
     // A MySQL literal has no offset to choose one of the two moments by:
     // the server takes the one it takes, and nothing is offered.
     reading.fold = match column.dialect {
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => fold(zone, at),
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => fold(zone, at),
         Dialect::MySql => None,
     };
     let (day, bc) = written_date(at.date(), column.dialect);
@@ -1682,9 +1699,11 @@ fn zoned(
         // The server reads a MySQL value in the session's zone, which is
         // this one: it is sent as that zone's clock writes it.
         Dialect::MySql => format!("{day} {time}"),
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
-            era((format!("{day} {time}{}", written_offset(offset)), bc))
-        }
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => era((format!("{day} {time}{}", written_offset(offset)), bc)),
     };
     Ok(())
 }
@@ -1864,7 +1883,11 @@ fn folded(at: DateTime, offset: Option<Offset>, column: &Column) -> Option<Offse
     let offset = offset?;
     let two = column.zone.as_ref().and_then(|zone| fold(zone, at))?;
     let sent = match column.dialect {
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => true,
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => true,
         Dialect::MySql => false,
     };
     (sent && (two.earlier.0 == offset || two.later.0 == offset)).then_some(offset)
