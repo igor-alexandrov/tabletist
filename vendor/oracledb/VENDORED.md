@@ -38,3 +38,9 @@ vendored sources must stay rustfmt-clean).
 - The workspace `exclude`s this directory, so clippy does not lint it.
 - To move to a newer beta, copy it in as its own commit, then reapply the
   patch and fix the rejects.
+
+## Also removed
+
+`LowLevelTransport::get_read_timeout`: nothing calls it once the patch
+sets the socket's read timeout itself, and the workspace's
+`clippy -D warnings` reaches this path dependency and refuses dead code.

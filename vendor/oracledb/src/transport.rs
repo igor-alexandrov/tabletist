@@ -73,15 +73,6 @@ impl LowLevelTransport {
         }
     }
 
-    /// Returns the read timeout associated with the low level transport.
-    pub(crate) fn get_read_timeout(
-        &self,
-    ) -> Result<Option<std::time::Duration>, Error> {
-        match self {
-            Self::Tcp(s) => Ok(s.read_timeout()?),
-            Self::Tls(s) => Ok(s.sock.read_timeout()?),
-        }
-    }
 
     /// Neogtiate TLS
     fn negotiate_tls(
