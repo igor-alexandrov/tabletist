@@ -188,7 +188,15 @@ impl Connection {
                 _tunnels: Vec::new(),
             });
         };
-        if let Some(why) = oracle::refuses_tunnel(spec).filter(|_| spec.driver == Driver::Oracle) {
+        let refused = match spec.driver {
+            Driver::Oracle => oracle::refuses_tunnel(spec),
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files => None,
+        };
+        if let Some(why) = refused {
             return Err(Error::InvalidSpec(why.into()));
         }
         let tunnel = ssh::Tunnel::open(ssh, &spec.host, spec.port, secrets, host_keys).await?;

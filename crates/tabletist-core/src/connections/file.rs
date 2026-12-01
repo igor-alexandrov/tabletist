@@ -548,7 +548,15 @@ impl Entry {
             | Driver::BigQuery
             | Driver::Oracle => Vec::new(),
         };
-        if self.wallet.is_some() && self.driver != Driver::Oracle {
+        let is_oracle = match self.driver {
+            Driver::Oracle => true,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files => false,
+        };
+        if self.wallet.is_some() && !is_oracle {
             return Err(format!(
                 "connection {:?}: only an Oracle connection has a wallet",
                 self.name
@@ -603,7 +611,15 @@ impl Entry {
         .filter(|named| *named)
         .count();
         let tns_admin_alone = self.tns_admin.is_some() && self.oracle_alias.is_none();
-        if self.driver != Driver::Oracle && (named > 0 || self.tns_admin.is_some()) {
+        let is_oracle = match self.driver {
+            Driver::Oracle => true,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files => false,
+        };
+        if !is_oracle && (named > 0 || self.tns_admin.is_some()) {
             return Err(format!(
                 "connection {:?}: only an Oracle connection has a SID, an alias or a descriptor",
                 self.name
