@@ -25,6 +25,7 @@ pub mod files;
 pub mod fixtures;
 mod lookup;
 mod mysql;
+mod oracle;
 mod pg;
 mod query;
 mod reserved;
@@ -106,6 +107,7 @@ enum Inner {
     MySql(Box<mysql::Conn>),
     BigQuery(Box<bigquery::Conn>),
     Files(Box<duck::Conn>),
+    Oracle(Box<oracle::Conn>),
 }
 
 impl Inner {
@@ -132,7 +134,9 @@ impl Inner {
             Driver::BigQuery => Ok(Self::BigQuery(Box::new(
                 bigquery::Conn::connect(spec, access).await?,
             ))),
-            Driver::Oracle => Err(Error::Unsupported("connecting to Oracle yet")),
+            Driver::Oracle => Ok(Self::Oracle(Box::new(
+                oracle::Conn::connect(spec, secrets, via, access).await?,
+            ))),
             Driver::Files => {
                 let source = spec
                     .files
@@ -184,6 +188,9 @@ impl Connection {
                 _tunnels: Vec::new(),
             });
         };
+        if let Some(why) = oracle::refuses_tunnel(spec).filter(|_| spec.driver == Driver::Oracle) {
+            return Err(Error::InvalidSpec(why.into()));
+        }
         let tunnel = ssh::Tunnel::open(ssh, &spec.host, spec.port, secrets, host_keys).await?;
         match Inner::connect(spec, secrets, Some(tunnel.port), access).await {
             Ok(inner) => Ok(Self {
@@ -206,6 +213,22 @@ impl Connection {
         self.tunnel.as_ref().map(|tunnel| tunnel.port)
     }
 
+    /// The first `limit` rows of `sql` on an Oracle session, each cell as
+    /// text, and the cursor dropped with rows left unread. A hook for the
+    /// tests of the session before the SQL editor runs on Oracle; refused
+    /// on any other driver.
+    #[doc(hidden)]
+    pub async fn oracle_text(&self, sql: &str, limit: usize) -> Result<Vec<Vec<Option<String>>>> {
+        match &self.inner {
+            Inner::Oracle(conn) => conn.query_text(sql, limit).await,
+            Inner::Sqlite(_)
+            | Inner::Postgres(_)
+            | Inner::MySql(_)
+            | Inner::BigQuery(_)
+            | Inner::Files(_) => Err(Error::Unsupported("oracle_text on another database")),
+        }
+    }
+
     pub fn driver(&self) -> Driver {
         match &self.inner {
             Inner::Sqlite(_) => Driver::Sqlite,
@@ -213,6 +236,7 @@ impl Connection {
             Inner::MySql(_) => Driver::MySql,
             Inner::BigQuery(_) => Driver::BigQuery,
             Inner::Files(_) => Driver::Files,
+            Inner::Oracle(_) => Driver::Oracle,
         }
     }
 
@@ -226,6 +250,7 @@ impl Connection {
             Inner::MySql(conn) => conn.is_encrypted(),
             Inner::BigQuery(conn) => conn.is_encrypted(),
             Inner::Files(conn) => conn.is_encrypted(),
+            Inner::Oracle(conn) => conn.is_encrypted(),
         }
     }
 
@@ -275,6 +300,7 @@ impl Connection {
             Inner::MySql(conn) => conn.run_script(texts, limit, mode, stop).await,
             Inner::BigQuery(conn) => conn.run_script(texts, limit, mode, stop).await,
             Inner::Files(conn) => conn.run_script(texts, limit, mode, stop).await,
+            Inner::Oracle(conn) => conn.run_script(texts, limit, mode, stop).await,
         }
     }
 
@@ -332,6 +358,7 @@ impl Connection {
             Inner::MySql(conn) => conn.run_read(read, limits, sources, stop).await,
             Inner::BigQuery(conn) => conn.run_read(read, limits, sources, stop).await,
             Inner::Files(conn) => conn.run_read(read, limits, sources, stop).await,
+            Inner::Oracle(conn) => conn.run_read(read, limits, sources, stop).await,
         }?;
         agent::answer(outcome, stop).map(|answer| agent::masked(answer, masked))
     }
@@ -350,6 +377,7 @@ impl Connection {
                     Inner::MySql(conn) => conn.agents_catalog(&masked).await?,
                     Inner::BigQuery(conn) => conn.agents_catalog(&masked).await?,
                     Inner::Files(conn) => conn.agents_catalog(&masked).await?,
+                    Inner::Oracle(conn) => conn.agents_catalog(&masked).await?,
                 }
             }
             false => agent::Catalog::default(),
@@ -366,6 +394,7 @@ impl Connection {
             Inner::MySql(conn) => conn.server_version().await,
             Inner::BigQuery(conn) => conn.server_version().await,
             Inner::Files(conn) => conn.server_version().await,
+            Inner::Oracle(conn) => conn.server_version().await,
         }
     }
 
@@ -380,6 +409,7 @@ impl Connection {
             Inner::MySql(conn) => conn.session_zone().await,
             Inner::BigQuery(conn) => conn.session_zone().await,
             Inner::Files(conn) => conn.session_zone().await,
+            Inner::Oracle(conn) => conn.session_zone().await,
         }
     }
 
@@ -392,6 +422,7 @@ impl Connection {
             Inner::MySql(conn) => conn.list_databases().await,
             Inner::BigQuery(conn) => conn.list_databases().await,
             Inner::Files(conn) => conn.list_databases().await,
+            Inner::Oracle(conn) => conn.list_databases().await,
         }
     }
 
@@ -402,7 +433,11 @@ impl Connection {
     pub fn database_probe(&self) -> Option<DatabaseProbe> {
         match &self.inner {
             Inner::Postgres(conn) => Some(Box::pin(conn.database_probe())),
-            Inner::Sqlite(_) | Inner::MySql(_) | Inner::BigQuery(_) | Inner::Files(_) => None,
+            Inner::Sqlite(_)
+            | Inner::MySql(_)
+            | Inner::BigQuery(_)
+            | Inner::Files(_)
+            | Inner::Oracle(_) => None,
         }
     }
 
@@ -411,9 +446,11 @@ impl Connection {
     pub async fn catalog_databases(&self) -> Result<Vec<String>> {
         match &self.inner {
             Inner::Postgres(conn) => conn.catalog_databases().await,
-            Inner::Sqlite(_) | Inner::MySql(_) | Inner::BigQuery(_) | Inner::Files(_) => {
-                self.list_databases().await
-            }
+            Inner::Sqlite(_)
+            | Inner::MySql(_)
+            | Inner::BigQuery(_)
+            | Inner::Files(_)
+            | Inner::Oracle(_) => self.list_databases().await,
         }
     }
 
@@ -425,6 +462,7 @@ impl Connection {
             Inner::MySql(conn) => conn.list_schemas().await,
             Inner::BigQuery(conn) => conn.list_schemas().await,
             Inner::Files(conn) => conn.list_schemas().await,
+            Inner::Oracle(conn) => conn.list_schemas().await,
         }
     }
 
@@ -436,6 +474,7 @@ impl Connection {
             Inner::MySql(conn) => conn.list_objects(schema).await,
             Inner::BigQuery(conn) => conn.list_objects(schema).await,
             Inner::Files(conn) => conn.list_objects(schema).await,
+            Inner::Oracle(conn) => conn.list_objects(schema).await,
         }
     }
 
@@ -455,6 +494,7 @@ impl Connection {
             Inner::MySql(conn) => conn.list_tree(schema).await,
             Inner::BigQuery(conn) => conn.list_tree(schema).await,
             Inner::Files(conn) => conn.list_tree(schema).await,
+            Inner::Oracle(conn) => conn.list_tree(schema).await,
         }
     }
 
@@ -465,6 +505,7 @@ impl Connection {
             Inner::MySql(conn) => conn.describe(object).await,
             Inner::BigQuery(conn) => conn.describe(object).await,
             Inner::Files(conn) => conn.describe(object).await,
+            Inner::Oracle(conn) => conn.describe(object).await,
         }
     }
 
@@ -491,6 +532,7 @@ impl Connection {
             Inner::MySql(conn) => conn.open(object, query, page_stop).await,
             Inner::BigQuery(conn) => conn.open(object, query, page_stop).await,
             Inner::Files(conn) => conn.open(object, query, page_stop).await,
+            Inner::Oracle(conn) => conn.open(object, query, page_stop).await,
         }
     }
 
@@ -507,6 +549,7 @@ impl Connection {
             Inner::MySql(conn) => conn.ddl(object).await,
             Inner::BigQuery(conn) => conn.ddl(object).await,
             Inner::Files(conn) => conn.ddl(object).await,
+            Inner::Oracle(conn) => conn.ddl(object).await,
         }
     }
 
@@ -521,6 +564,7 @@ impl Connection {
             Inner::MySql(conn) => conn.fetch_rows(query).await,
             Inner::BigQuery(conn) => conn.fetch_rows(query).await,
             Inner::Files(conn) => conn.fetch_rows(query).await,
+            Inner::Oracle(conn) => conn.fetch_rows(query).await,
         }
     }
 
@@ -534,6 +578,7 @@ impl Connection {
             Inner::MySql(conn) => conn.export_statement(query, columns).await,
             Inner::BigQuery(conn) => conn.export_statement(query, columns).await,
             Inner::Files(conn) => conn.export_statement(query, columns).await,
+            Inner::Oracle(conn) => conn.export_statement(query, columns).await,
         }
     }
 
@@ -573,6 +618,7 @@ impl Connection {
             Inner::MySql(conn) => conn.stream_rows(query, columns, batch, to, stop).await,
             Inner::BigQuery(conn) => conn.stream_rows(query, columns, batch, to, stop).await,
             Inner::Files(conn) => conn.stream_rows(query, columns, batch, to, stop).await,
+            Inner::Oracle(conn) => conn.stream_rows(query, columns, batch, to, stop).await,
         }
     }
 
@@ -616,6 +662,7 @@ impl Connection {
             Inner::MySql(conn) => conn.stream_statement(text, batch, to, stop).await,
             Inner::BigQuery(conn) => conn.stream_statement(text, batch, to, stop).await,
             Inner::Files(conn) => conn.stream_statement(text, batch, to, stop).await,
+            Inner::Oracle(conn) => conn.stream_statement(text, batch, to, stop).await,
         }
     }
 
@@ -626,6 +673,7 @@ impl Connection {
             Inner::MySql(conn) => conn.count_rows(query).await,
             Inner::BigQuery(conn) => conn.count_rows(query).await,
             Inner::Files(conn) => conn.count_rows(query).await,
+            Inner::Oracle(conn) => conn.count_rows(query).await,
         }
     }
 
@@ -760,9 +808,11 @@ impl Connection {
     pub async fn check_file(&self, name: &str) -> Result<Option<files::Failure>> {
         match &self.inner {
             Inner::Files(conn) => conn.check(name).await,
-            Inner::Sqlite(_) | Inner::Postgres(_) | Inner::MySql(_) | Inner::BigQuery(_) => {
-                Ok(None)
-            }
+            Inner::Sqlite(_)
+            | Inner::Postgres(_)
+            | Inner::MySql(_)
+            | Inner::BigQuery(_)
+            | Inner::Oracle(_) => Ok(None),
         }
     }
 
@@ -772,7 +822,11 @@ impl Connection {
     pub async fn read_files(&self) -> Option<Result<FilesRead>> {
         match &self.inner {
             Inner::Files(conn) => Some(conn.read_files().await),
-            Inner::Sqlite(_) | Inner::Postgres(_) | Inner::MySql(_) | Inner::BigQuery(_) => None,
+            Inner::Sqlite(_)
+            | Inner::Postgres(_)
+            | Inner::MySql(_)
+            | Inner::BigQuery(_)
+            | Inner::Oracle(_) => None,
         }
     }
 
@@ -788,6 +842,7 @@ impl Connection {
             Inner::MySql(conn) => conn.lookup(lookup).await,
             Inner::BigQuery(conn) => conn.lookup(lookup).await,
             Inner::Files(conn) => conn.lookup(lookup).await,
+            Inner::Oracle(conn) => conn.lookup(lookup).await,
         }
     }
 
@@ -836,6 +891,7 @@ impl Connection {
             Inner::MySql(conn) => conn.write(changes, stop).await,
             Inner::BigQuery(conn) => conn.write(changes, stop).await,
             Inner::Files(conn) => conn.write(changes, stop).await,
+            Inner::Oracle(conn) => conn.write(changes, stop).await,
         }
     }
 
@@ -847,6 +903,7 @@ impl Connection {
             Inner::MySql(conn) => conn.cancel_handle(),
             Inner::BigQuery(conn) => conn.cancel_handle(),
             Inner::Files(conn) => conn.cancel_handle(),
+            Inner::Oracle(conn) => conn.cancel_handle(),
         }
     }
 
@@ -870,6 +927,10 @@ impl Connection {
                 Ok(())
             }
             Inner::Files(conn) => {
+                drop(conn);
+                Ok(())
+            }
+            Inner::Oracle(conn) => {
                 drop(conn);
                 Ok(())
             }
@@ -909,6 +970,7 @@ enum CancelInner {
     },
     /// Boxed: a BigQuery client is much larger than the other handles.
     BigQuery(Box<bigquery::Cancel>),
+    Oracle(oracle::Cancel),
 }
 
 impl CancelHandle {
@@ -931,6 +993,7 @@ impl CancelHandle {
             } => mysql::cancel_session(opts, *id, server, spare, resetting).await,
             CancelInner::Postgres(cancel) => cancel.cancel().await,
             CancelInner::BigQuery(cancel) => cancel.cancel().await,
+            CancelInner::Oracle(cancel) => cancel.cancel().await,
         }
     }
 }
