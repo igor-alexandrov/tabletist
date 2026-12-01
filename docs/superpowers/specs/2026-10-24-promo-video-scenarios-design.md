@@ -533,7 +533,7 @@ as WAV:
   second before a line and half a second after it, and stays down between
   lines less than a second apart. Before loudness is set, the voice sits
   about 8 dB over the music, 18 dB over it while ducked.
-- The music ducks under each effect. ffmpeg sets the mix to -14 LUFS, the
+- The music ducks under each effect. ffmpeg sets the mix to -14 LUFS (-20 for a calm bed), the
   level the social platforms play at, in two passes: `loudnorm` measures
   it first, then applies the measured values with `linear=true`, one gain
   for all of it, so it lands within a few tenths of the target, with true

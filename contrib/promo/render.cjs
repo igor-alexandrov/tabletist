@@ -45,8 +45,12 @@ function installed() {
 // AIFF), and measured with ffprobe. Each line's owner (a scene, the intro,
 // the outro) gets `speech`: the WAV's file:// URL and its seconds.
 function speak(record, work) {
-  // An unspoken video makes no speech, and keeps its lines as subtitles.
-  if (record.speak === false) return;
+  // An unspoken video makes no speech, and keeps its lines as subtitles:
+  // an earlier render's speech goes.
+  if (record.speak === false) {
+    fs.rmSync(path.join(work, "voice"), { recursive: true, force: true });
+    return;
+  }
   const owners = [record.intro, ...record.scenes, record.outro].filter(owner => owner && owner.say);
   if (owners.length === 0) return;
   // Off a Mac there is no voice: the video is made without its lines,
@@ -94,8 +98,8 @@ function subframes(frame, fps, cuts) {
   return cut === undefined ? times : times.map(time => Math.max(time, cut));
 }
 
-// The loudness the sound is set to, and its highest true peak, in LUFS
-// and dBTP.
+// The highest true peak, in dBTP, and the loudness the sound is set to,
+// in LUFS: the band's, or a calm bed's, which is quieter.
 const PEAK = -1.5;
 // A calm video's bed is a pad alone, so it is set quieter: -20 LUFS, not -14.
 const TARGET_BAND = -14, TARGET_CALM = -20;
