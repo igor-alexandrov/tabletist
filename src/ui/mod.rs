@@ -133,6 +133,8 @@ pub mod not_allowed;
 #[cfg(test)]
 mod not_allowed_tests;
 pub mod object_tabs;
+#[cfg(test)]
+mod oracle_tests;
 pub mod pane_hints;
 #[cfg(test)]
 mod pane_hints_tests;

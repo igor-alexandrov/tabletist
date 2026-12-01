@@ -3009,8 +3009,9 @@ impl ConnectionForm {
     /// is turned off, whatever the environment.
     pub fn read_only(&self) -> bool {
         match self.driver {
-            // Version 1 of Oracle only reads.
-            Driver::Files | Driver::Oracle => return self.read_only.unwrap_or(true),
+            // Version 1 of Oracle only reads, whatever the box held.
+            Driver::Oracle => return true,
+            Driver::Files => return self.read_only.unwrap_or(true),
             Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {}
         }
         self.read_only.unwrap_or_else(|| {

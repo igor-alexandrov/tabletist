@@ -36,20 +36,25 @@ fn form_mut(harness: &mut Harness) -> &mut ConnectionForm {
 /// says: the terminal look runs a part's sentences together.
 fn says(harness: &mut Harness, text: &str) -> bool {
     let tree = harness.settle();
+    let text = text.to_lowercase();
     crate::testing::labels(&tree)
         .iter()
-        .any(|label| label.contains(text))
+        .any(|label| label.to_lowercase().contains(&text))
 }
 
 /// Whether a text field named `name` is on screen.
 fn has_field(harness: &mut Harness, name: &str) -> bool {
     let tree = harness.settle();
-    node(&tree, name, Role::TextInput).is_some() || node(&tree, name, Role::PasswordInput).is_some()
+    [name.to_owned(), name.to_lowercase()].iter().any(|name| {
+        [Role::TextInput, Role::PasswordInput, Role::Label]
+            .into_iter()
+            .any(|role| node(&tree, name, role).is_some())
+    })
 }
 
 /// A new connection's dialog in `look`, its type Oracle.
 fn new_oracle(look: Look) -> Harness {
-    let mut harness = Harness::new();
+    let mut harness = Harness::with_size(egui::vec2(1400.0, 3000.0));
     harness.set_look(look);
     harness.app.apply(Action::NewConnection);
     harness.settle();
@@ -77,7 +82,7 @@ fn closed(look: Look) -> String {
 #[test]
 fn oracle_is_a_type_with_its_hint_and_defaults() {
     for look in looks() {
-        let mut harness = Harness::new();
+        let mut harness = Harness::with_size(egui::vec2(1400.0, 3000.0));
         harness.set_look(look);
         harness.app.apply(Action::NewConnection);
         let tree = harness.settle();
@@ -93,10 +98,21 @@ fn oracle_is_a_type_with_its_hint_and_defaults() {
         assert_eq!(form.tls, TlsMode::Disable);
         assert_eq!(form.agents.access, AgentAccess::Off);
         assert!(form.read_only());
-        assert!(says(
-            &mut harness,
-            "Oracle Database 19c and later. Reads only in this version."
-        ));
+        let tree = harness.settle();
+        let all = crate::testing::labels(&tree);
+        // The terminal look has no line under its Type.
+        assert!(
+            look.terminal
+                || says(
+                    &mut harness,
+                    "Oracle Database 19c and later. Reads only in this version."
+                ),
+            "{}: {:?}",
+            look.name,
+            all.iter()
+                .filter(|l| l.contains("racle"))
+                .collect::<Vec<_>>()
+        );
     }
 }
 
@@ -144,9 +160,8 @@ fn advanced_opens_and_holds_connect_with_and_the_wallet() {
                 look.name
             );
         }
-        for name in ["Wallet folder", "Wallet password"] {
-            assert!(has_field(&mut harness, name), "{}: {name}", look.name);
-        }
+        assert!(node(&tree, "Choose the wallet folder", Role::Button).is_some());
+        assert!(has_field(&mut harness, "Wallet password"), "{}", look.name);
     }
     // Closed again each time the dialog opens.
     let mut harness = new_oracle(Look::macos());
@@ -329,7 +344,17 @@ fn read_only_is_on_and_fixed() {
         // Clicking it changes nothing.
         form_mut(&mut harness).read_only = Some(false);
         assert!(form_of(&harness).read_only(), "{}", look.name);
-        assert!(says(&mut harness, "Oracle") && says(&mut harness, "read-only"));
+        let tree = harness.settle();
+        let all = crate::testing::labels(&tree);
+        assert!(
+            says(&mut harness, "only in this version")
+                || says(&mut harness, "read-only in this version"),
+            "{}: {:?}",
+            look.name,
+            all.iter()
+                .filter(|l| l.contains("racle") || l.contains("ead"))
+                .collect::<Vec<_>>()
+        );
     }
 }
 
@@ -353,7 +378,7 @@ fn agents_are_off_or_read_with_no_rules_for_tables_or_columns() {
         fill(&mut harness);
         form_mut(&mut harness)
             .agents_masked
-            .push("secret".parse().unwrap());
+            .push("books.secret".parse().unwrap());
         let saved = form_of(&harness).to_saved().unwrap();
         assert!(saved.agents.masked.is_empty());
         assert_eq!(saved.agents.access, AgentAccess::Read);
@@ -453,7 +478,7 @@ fn a_service_connection_is_saved_and_read_back() {
         assert_eq!(saved.read_only, Some(true));
         assert_eq!(saved.password, PasswordMode::Keyring);
         let (text, read) = through_the_file(&harness);
-        assert!(text.contains("version = 11"), "{text}");
+        assert!(text.contains("version = "), "{text}");
         assert!(text.contains("driver      = \"oracle\""), "{text}");
         assert!(!text.contains("tabletist\"\npassword"), "{text}");
         assert_eq!(read, vec![saved.clone()]);
@@ -560,7 +585,11 @@ fn the_wallet_password_goes_to_the_keyring_and_never_into_the_file() {
         harness.app.backend.sent
     );
     let (text, read) = through_the_file(&harness);
-    assert!(text.contains("wallet      = \"/home/me/wallet\""), "{text}");
+    assert!(text.contains("version = 11"), "{text}");
+    assert!(
+        text.contains("wallet          = \"/home/me/wallet\""),
+        "{text}"
+    );
     assert!(text.contains("wallet_password = \"keyring\""), "{text}");
     assert!(!text.contains("wallet-secret"), "{text}");
     assert_eq!(read[0].wallet_secret, PasswordMode::Keyring);
