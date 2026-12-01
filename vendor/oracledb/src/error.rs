@@ -89,6 +89,7 @@ pub enum ErrorKind {
     PoolMaxInvalid,
     PoolNotOpen,
     ServerVersionNotSupported,
+    NativeNetworkEncryptionRequired,
     StreamOperation,
     TlsOperation,
     TnsAliasNotFound(String, String),
@@ -376,6 +377,9 @@ impl fmt::Display for Error {
                  connections and must be non-zero",
             )?,
             ErrorKind::PoolNotOpen => fmt.write_str("pool is not open")?,
+            ErrorKind::NativeNetworkEncryptionRequired => fmt.write_str(
+                "the server requires native network encryption (NNE), which thin mode does not support",
+            )?,
             ErrorKind::ServerVersionNotSupported => fmt.write_str(
                 "connections to this database server are not supported",
             )?,
@@ -772,6 +776,10 @@ impl Error {
 
     pub(crate) fn pool_not_open() -> Error {
         Error::new(ErrorKind::PoolNotOpen, None)
+    }
+
+    pub(crate) fn nne_required() -> Error {
+        Error::new(ErrorKind::NativeNetworkEncryptionRequired, None)
     }
 
     pub(crate) fn server_version_not_supported() -> Error {

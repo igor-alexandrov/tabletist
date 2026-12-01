@@ -1019,10 +1019,17 @@ impl Client {
         self.statement_cache.return_statement(statement);
     }
 
+    /// Returns the flag that interrupts the running call when set.
+    pub(crate) fn cancel_flag(
+        &self,
+    ) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.transport.cancel_flag()
+    }
+
     /// Sets the call timeout to use on the connection or an error if the
     /// connection is not currently established.
     pub(crate) fn set_call_timeout(
-        &self,
+        &mut self,
         duration: Option<std::time::Duration>,
     ) -> Result<(), Error> {
         self.transport.set_timeout(duration)

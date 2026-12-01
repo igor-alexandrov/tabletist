@@ -55,6 +55,7 @@ pub(crate) struct ConnImpl {
     client_ref: ClientRef,
     db_info: DbInfo,
     returned_to_pool: Instant,
+    pub(crate) cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
 pub(crate) enum ConnImplStatus {
@@ -93,8 +94,14 @@ impl ConnImpl {
         config.validate()?;
         let mut client = Client::new(config, pool_id);
         let db_info = client.connect()?;
+        let cancel = client.cancel_flag();
         let client_ref = std::sync::Arc::new(std::sync::Mutex::new(client));
-        Ok(ConnImpl { client_ref, db_info, returned_to_pool: Instant::now() })
+        Ok(ConnImpl {
+            client_ref,
+            db_info,
+            returned_to_pool: Instant::now(),
+            cancel,
+        })
     }
 
     /// Creates an empty temporary BLOB, CLOB, or NCLOB.

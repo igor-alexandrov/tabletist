@@ -97,7 +97,7 @@ impl ConnectMessage<'_> {
         resp.advance(12)?;
         let flags1: u8 = resp.read_u8()?;
         if flags1 & NSI_NA_REQUIRED != 0 {
-            todo!();
+            return Err(Error::nne_required());
         }
         resp.advance(9)?;
         self.sdu = resp.read_u32be()?;

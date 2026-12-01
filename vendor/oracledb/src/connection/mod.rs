@@ -60,7 +60,24 @@ pub struct Connection {
     pool_contents_ref: Option<PoolContentsRef>,
 }
 
+/// Interrupts the call running on a connection from another thread. The
+/// running call fails with `ErrorKind::CallTimeoutExceeded` and the connection
+/// stays usable. A request made while no call is running is dropped.
+#[derive(Clone)]
+pub struct CancelHandle(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl CancelHandle {
+    pub fn cancel(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 impl Connection {
+    /// Returns a handle that interrupts the running call.
+    pub fn cancel_handle(&self) -> Result<CancelHandle, Error> {
+        Ok(CancelHandle(self.get_impl()?.cancel.clone()))
+    }
+
     /// Returns an immutable reference to the implementation object or an error
     /// if the implementation object has been closed.
     fn get_impl(&self) -> Result<&ConnImpl, Error> {

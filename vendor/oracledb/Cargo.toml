@@ -309,6 +309,8 @@ version = "0.10.2"
 
 [dependencies.rustls]
 version = "0.23.42"
+default-features = false
+features = ["ring","std","tls12","logging"]
 
 [dependencies.sha1]
 version = "0.11.0"
@@ -320,8 +322,8 @@ version = "0.11.0"
 version = "1.24.0"
 features = ["v4"]
 
-[dependencies.webpki-roots]
-version = "1.0.8"
+[dependencies.rustls-native-certs]
+version = "0.8"
 
 [dependencies.whoami]
 version = "2.1.2"

@@ -133,7 +133,7 @@ impl LowLevelTransport {
             Self::Tls(s) => &s.sock,
         };
         stream.set_read_timeout(duration)?;
-        Ok(stream.set_write_timeout(duration)?)
+        Ok(())
     }
 
     /// Shuts down the low-level transport.
@@ -170,7 +170,13 @@ pub(crate) struct Transport {
     full_packet_size: bool,
     print_packets: bool,
     op_num: usize,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    call_timeout: Option<std::time::Duration>,
 }
+
+/// How long a blocked read waits before checking for a cancel request.
+const CANCEL_SLICE: std::time::Duration =
+    std::time::Duration::from_millis(100);
 
 // a custom client certificate resolver is required because the client
 // certificates supplied by Oracle Database are v1 certificates and rustls will
@@ -338,7 +344,7 @@ impl Transport {
         config: &Config,
     ) -> Result<(), Error> {
         stream.set_nodelay(true)?;
-        stream.set_read_timeout(None)?;
+        stream.set_read_timeout(Some(CANCEL_SLICE))?;
         stream.set_write_timeout(None)?;
         self.socket_num = get_socket_num(&stream);
         self.low_level_transport = Some(LowLevelTransport::Tcp(stream));
@@ -355,7 +361,12 @@ impl Transport {
         self.low_level_transport
             .as_ref()
             .ok_or_else(Error::not_connected)
-            .and_then(|t| t.get_read_timeout())
+            .map(|_| self.call_timeout)
+    }
+
+    /// Returns the flag a CancelHandle sets to interrupt the running call.
+    pub(crate) fn cancel_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.cancel.clone()
     }
 
     /// Negotiates TLS on the connection.
@@ -388,6 +399,8 @@ impl Transport {
             full_packet_size: false,
             print_packets: env::var_os("RSO_DEBUG_PACKETS").is_some(),
             op_num: 0,
+            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            call_timeout: None,
         }
     }
 
@@ -400,11 +413,30 @@ impl Transport {
             self.read_buf.copy_within(start_pos..end_pos, 0);
             self.last_packet_bytes = 0;
         }
+        let mut waited = std::time::Instant::now();
         loop {
             if let Some(packet) = self.extract_packet() {
                 return Ok(packet);
             }
-            let num_bytes = self.read_packet()?;
+            let num_bytes = match self.read_packet() {
+                Ok(n) => n,
+                Err(e) if e.is_call_timeout_exceeded() => {
+                    if self
+                        .cancel
+                        .swap(false, std::sync::atomic::Ordering::SeqCst)
+                    {
+                        return Err(e);
+                    }
+                    match self.call_timeout {
+                        Some(limit) if waited.elapsed() >= limit => {
+                            return Err(e);
+                        }
+                        _ => continue,
+                    }
+                }
+                Err(e) => return Err(e),
+            };
+            waited = std::time::Instant::now();
             if num_bytes == 0 {
                 self.low_level_transport = None;
                 break;
@@ -424,6 +456,7 @@ impl Transport {
         let mut header_size = 8;
         if packet_type == constants::PACKET_TYPE_DATA {
             header_size += 2;
+            self.cancel.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         let max_data_size = self.max_packet_size - header_size;
         loop {
@@ -471,13 +504,14 @@ impl Transport {
 
     /// Sets the read and write timeouts for the transport.
     pub(crate) fn set_timeout(
-        &self,
+        &mut self,
         duration: Option<std::time::Duration>,
     ) -> Result<(), Error> {
+        self.call_timeout = duration;
         self.low_level_transport
             .as_ref()
             .ok_or_else(Error::not_connected)
-            .and_then(|t| t.set_timeout(duration))
+            .and_then(|t| t.set_timeout(Some(CANCEL_SLICE)))
     }
 
     /// Indicates that the full packet size should be used for all subsequent
@@ -497,11 +531,15 @@ impl CustomClientCertResolver {
     fn new() -> Self {
         Self {
             provider: CryptoProvider::get_default().cloned().unwrap_or_else(
-                || Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
+                || Arc::new(rustls::crypto::ring::default_provider()),
             ),
             key: None,
-            root_store: Some(rustls::RootCertStore {
-                roots: webpki_roots::TLS_SERVER_ROOTS.into(),
+            root_store: Some({
+                let mut store = rustls::RootCertStore::empty();
+                for cert in rustls_native_certs::load_native_certs().certs {
+                    let _ = store.add(cert);
+                }
+                store
             }),
         }
     }

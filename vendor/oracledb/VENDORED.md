@@ -28,9 +28,13 @@ The next commit applies `docs/plan/spike/oracledb-ring-cancel-nne.patch`
    `ErrorKind::NativeNetworkEncryptionRequired` instead of reaching a
    `todo!()` panic.
 
+The patched hunks are formatted with the crate's own `rustfmt.toml`
+(`cargo fmt --all` in the workspace follows path dependencies, so the
+vendored sources must stay rustfmt-clean).
+
 ## Rules
 
 - Only `crates/tabletist-db/src/oracle*` calls this crate.
-- The workspace `exclude`s this directory: fmt and clippy do not lint it.
+- The workspace `exclude`s this directory, so clippy does not lint it.
 - To move to a newer beta, copy it in as its own commit, then reapply the
   patch and fix the rejects.
