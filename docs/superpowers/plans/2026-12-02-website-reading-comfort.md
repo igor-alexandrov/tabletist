@@ -44,7 +44,7 @@ Chromium into `<scratchpad>/look/`:
 
 ```bash
 mkdir -p <scratchpad>/look
-shot() { chromium --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 --window-size=$2,$3 --virtual-time-budget=4000 ${4:+--force-dark-mode --blink-settings=preferredColorScheme=0} --screenshot=<scratchpad>/look/$1.png "http://127.0.0.1:4329/tabletist/$5" 2>/dev/null; }
+shot() { chromium --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 --window-size=$2,$3 --virtual-time-budget=4000 ${4:+--force-dark-mode} ${4:+--blink-settings=preferredColorScheme=0} --screenshot=<scratchpad>/look/$1.png "http://127.0.0.1:4329/tabletist/$5" 2>/dev/null; }
 shot settings 1440 2400 "" settings-and-files/
 shot settings-dark-phone 390 2400 dark settings-and-files/
 ```
@@ -731,7 +731,7 @@ Run: `(cd docs && npm run check)`
 Expected: `ℹ pass 5`, the build's `All internal links are valid.` and
 `check: 17 pages`.
 
-Run: `grep -o 'class="options"' docs/dist/settings-and-files/index.html | wc -l; grep -o '<tr id="' docs/dist/settings-and-files/index.html | wc -l; grep -o '<tr id="' docs/dist/sql-editor/index.html | wc -l`
+Run: `grep -o 'class="options"' docs/dist/settings-and-files/index.html | wc -l; grep -o '<tr role="row" id="' docs/dist/settings-and-files/index.html | wc -l; grep -o '<tr role="row" id="' docs/dist/sql-editor/index.html | wc -l`
 Expected: `9`, `116` and `2` (the SQL editor's one option table).
 
 Run: `grep -o '<kbd><kbd>' docs/dist/keyboard-shortcuts/index.html | wc -l; grep -o '<kbd><kbd>Cmd/Ctrl</kbd>+<kbd>[^<]*</kbd></kbd>' docs/dist/editing-data/index.html | head -2`
