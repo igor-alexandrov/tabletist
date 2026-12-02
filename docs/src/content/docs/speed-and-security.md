@@ -125,7 +125,7 @@ not. Every call goes into a log you can read, which keeps what was asked
 and never a row. On Linux and macOS, an administrator can set limits in a
 policy file that an agent running as you cannot change.
 [Connect an agent](/tabletist/agents/) and read about
-[the administrator's policy](/tabletist/settings-and-files/#the-administrators-policy).
+[the administrator's policy](/tabletist/administrator-policy/).
 
 ### Releases and updates
 
@@ -138,7 +138,7 @@ policy file that an agent running as you cannot change.
   starts; on macOS also that it is Tabletist, signed by its developer and
   approved by Gatekeeper. A file that fails is deleted, and nothing is
   installed.
-  [Read about updates](/tabletist/settings-and-files/#the-settings-window)
+  [Read about updates](/tabletist/settings-window/)
   (the Updates pane).
 
 ### The code

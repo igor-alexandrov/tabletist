@@ -496,7 +496,7 @@ theme = "~/themes/my-theme.json"
 A pin that cannot be found or read is told in the status line once a
 connection is open, and on the theme row of Settings › Appearance, and
 Tabletist follows the desktop instead. The folder and the file are described in
-[Settings and files](/tabletist/settings-and-files/).
+[Files and command line](/tabletist/files-and-command-line/).
 
 ## Settings
 

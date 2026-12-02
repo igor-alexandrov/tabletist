@@ -27,7 +27,7 @@ word after it, the settings); in the Omarchy look `/` in the sidebar
 filters its list.
 
 System schemas such as `pg_catalog` and `information_schema` are hidden.
-[A setting](/tabletist/settings-and-files/#the-settings-file)
+[A setting](/tabletist/settings-file/)
 shows them.
 
 ## The data grid
@@ -39,7 +39,7 @@ tags.
 <a class="shot" href="/tabletist/assets/images/macos-table.webp"><img src="/tabletist/assets/images/macos-table.webp" alt="A table's data grid sorted by a column, with a row open in the row panel beside it" width="2560" height="1600" loading="lazy"></a>
 
 - **Pages.** The grid loads 1,000 rows at a time unless you change
-  [Rows per page](/tabletist/settings-and-files/#rows-per-page)
+  [Rows per page](/tabletist/settings-window/#rows-per-page)
   in Settings. Cmd/Ctrl+Alt+Left and Right move between pages.
 - **Moving.** The arrows move a cell at a time. Cmd/Ctrl with an arrow
   goes to the first or last row, or the first or last column, in the

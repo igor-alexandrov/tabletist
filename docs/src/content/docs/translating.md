@@ -32,7 +32,7 @@ when a short message could mean more than one thing.
 
 To try a change, build Tabletist ([Build from source](/tabletist/build-from-source/))
 and choose the language in Settings › General, or set it in
-[settings.toml](/tabletist/settings-and-files/#the-settings-file):
+[settings.toml](/tabletist/settings-file/):
 
 ```toml
 [interface]
@@ -83,9 +83,10 @@ The code that names the language, with German as the example:
 
 Then run `assets/i18n/update.sh`, which adds "German" to every catalog
 to translate, and name the language where the docs list them:
-`docs/src/content/docs/settings-and-files.md` (the Language row and
-`interface.language`), `docs/src/content/docs/omarchy.md` (the `h` `l`
-keys) and the top of this page.
+`docs/src/content/docs/settings-window.md` (the Language row),
+`docs/src/content/docs/settings-file.md` (`interface.language`),
+`docs/src/content/docs/omarchy.md` (the `h` `l` keys) and the top of
+this page.
 
 The Rust compiler finds a `match` that misses the new variant. Tests
 for the language go beside Russian's and Brazilian Portuguese's: its

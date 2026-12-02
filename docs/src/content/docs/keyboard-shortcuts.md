@@ -64,7 +64,7 @@ still change them. The cheat sheet marks them too.
 
 Some keys cannot be changed: they are dimmed. The keys you change are kept
 in `settings.toml`, in
-[tables of their own](/tabletist/settings-and-files/#the-keys).
+[tables of their own](/tabletist/settings-file/#the-keys).
 
 ## Connections
 

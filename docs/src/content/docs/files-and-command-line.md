@@ -1,0 +1,69 @@
+---
+title: Files and command line
+description: Where Tabletist keeps its settings, state and logs on Linux, macOS and Windows, and its command-line options.
+---
+
+Tabletist keeps settings and state in two folders. Its command-line
+options are at the end of this page.
+
+| System | Settings | State |
+| --- | --- | --- |
+| Linux | `~/.config/tabletist` | `~/.local/state/tabletist` |
+| macOS | `~/Library/Application Support/dev.tabletist.Tabletist` | The same folder |
+| Windows | `%APPDATA%\tabletist\Tabletist\config` | `%LOCALAPPDATA%\tabletist\Tabletist\data` |
+
+On Linux, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move the two folders.
+An administrator's policy, `managed.toml`, is in a third place of its own:
+[The administrator's policy](/tabletist/administrator-policy/).
+
+| File | Folder | Holds |
+| --- | --- | --- |
+| `settings.toml` | Settings | The options in [The settings file](/tabletist/settings-file/) |
+| `connections.toml` | Settings | Your saved connections. It never holds a password |
+| `known_hosts.json` | Settings | The SSH host keys you trusted |
+| `themes/` | Settings | Palette files |
+| `last_used.json` | State | When each saved connection last connected |
+| `table_lists.json` | State | How each saved connection lists its tables, where you switched it in the sidebar |
+| `connections.moved` | State | A note that your connections are kept in `connections.toml` |
+| `session.json` | State | The connection windows open when Tabletist last quit, each with the database it was on, its table tabs and its row panel, and each saved connection's window as it last had it: its table tabs, with their sort and filters, and whether the row panel was shown. Written at quit, when a connection's window closes or gets another connection, when a database switch drops its tables, and when a connection is deleted. Not written while `connections.toml` cannot be read. A connection deleted from `connections.toml` by hand is taken out of it at the next write |
+| `recents.json` | State | What you opened last on each saved connection, by its id: up to eight tables and views, with the database each is in and when it was opened, for the start screen. Written when something opens, when Clear is pressed, when an object the database no longer lists is dropped, and when a connection is deleted |
+| `labels.json` | State | The column you chose to label each table's rows in a foreign key's list, by saved connection and, on PostgreSQL, by database |
+| `export_options.json` | State | The options last chosen for each format of an export and of Copy as, by format, written when an export starts: CSV, TSV, JSON, JSON Lines, SQL INSERT and Markdown. An option this version does not know is kept and written back |
+| `keys.default.toml` | State | Every key in force, commented, as `:keys default` writes it for you to copy lines from. Written again each time, and never read |
+| `tabletist.log`, `tabletist.previous.log`, `panic.log` | State | Logs. `tabletist.log` is the latest start's, and `tabletist.previous.log` the start's before it, which goes on writing there while that copy is still open. `panic.log` has one line for each crash |
+| `duckdb-extensions/` | State | The readers DuckDB installs for Files connections the first time one needs them: Excel's |
+| `agents.sqlite3` | State | Every call agents made: the tool, the statement and its values, and how it ended. Never a row |
+| `history.sqlite3` | State | The query history, by saved connection: each statement run from the SQL editor, a grid's save (its whole transaction, with the values you typed written in), a filter or sort you set, and the `SELECT` an export ran, with when, how long, its rows and how it ended, and a filter's table, filter and sort. An agent's run is kept as its call's place in `agents.sqlite3`, its tool, rows, time and result, never what it sent, its name included: the History tab reads that from `agents.sqlite3`. Never a result's rows. Kept to `editor.history.keep` per connection, and written on its own: a statement never waits for it |
+| `agents_shown.json` | State | What agents may do as Tabletist last showed it: whether the server is on, and each connection's access, hidden tables and masked columns |
+| `updates.json` | State | What the checks for updates found: when the last one that worked ran, the newest version seen, that release's page and notes while it is newer than this version, and when the Omarchy status line last told of it |
+| `release-notes-<version>.md` | State | A release's notes, written for `$PAGER` when `n` shows them in the Omarchy look |
+| `relaunch.json` | State | Each window's SQL editors (their number, text, mode and place among the tabs) and the tab in front, written as Restart now hands an update to its installer, and again as Tabletist quits for it, for the new version to reopen. That version deletes it once read, and so does Tabletist where the installer does not start or gives up |
+| `mcp.sock`, `mcp.key`, `mcp.lock` | Runtime, else State | Where `tabletist mcp` reaches the app, the key each proves it holds before either says more, and the lock the app holds while it listens. The socket and the key are there while agents are on |
+| `mcp.pipe` | State | On Windows, in the socket's place: the name of the pipe `tabletist mcp` reaches the app by, new each time agents are turned on |
+
+The runtime folder is `/run/user/<your user id>/tabletist` on Linux, where
+the system makes `/run/user` for you, and `~/.local/state/tabletist` where
+it does not, whatever `XDG_STATE_HOME` says: an agent may start
+`tabletist mcp` without your variables. macOS has none, and uses the state
+folder, or `.tabletist` in your home folder when the state folder's path is
+too long for a socket. Windows has none either, and uses the state folder:
+the app listens on a named pipe, whose name is new each time agents are
+turned on, and writes the name there for `tabletist mcp` to find.
+
+Passwords are kept in the system keyring, never in these files.
+[Read about passwords](/tabletist/connections/#passwords).
+
+## Command-line options
+
+| Option | Does |
+| --- | --- |
+| `--demo` | Runs with sample data in a throwaway profile |
+| `--verbose` | Logs at debug level |
+| `--version` | Prints the version |
+| `--help` | Lists the options |
+| `mcp` | Connects an agent to the running Tabletist, over its stdin and stdout. An agent starts it. When Tabletist is not running, or agents are off in it, it says so to the agent and ends |
+
+`--help` also lists `--demo-shot`, which saves a picture of the demo's
+window to a file, and `--demo-size`, which sets that window's size. The
+picture does not take the desktop's theme or font, only the system's light
+or dark.

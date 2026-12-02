@@ -76,7 +76,7 @@ You can type:
 
 A day counted from today is stored as the day it is, never as the word:
 the line says it, `Fri 30 Oct 2026 · in 6 days`. Today is the one of the
-zone of [Time zone for timestamptz](/tabletist/settings-and-files/#the-settings-window),
+zone of [Time zone for timestamptz](/tabletist/settings-window/),
 except in a MySQL `TIMESTAMP`, which counts its days in its session's
 zone. A month moved past its end stops at the last day:
 31 January and `+1m` is 28 February. A day alone in a timestamp is its
@@ -119,7 +119,7 @@ nocalendar` in the Omarchy look: the line stays.
 #### Zones
 
 A PostgreSQL `timestamptz` is shown, and opens to be edited, in the zone
-of [Time zone for timestamptz](/tabletist/settings-and-files/#the-settings-window),
+of [Time zone for timestamptz](/tabletist/settings-window/),
 and is sent with that zone's offset. One typed with another offset is the
 same moment, sent as that zone shows it. Typing back the same moment, in
 any zone, changes nothing.
@@ -268,7 +268,7 @@ The list is searched again by the new label at once, and its foot says
 table's: every foreign key that points at it uses it. It is kept for that
 saved connection (on PostgreSQL, for the database the tab is on), in
 `labels.json` among
-[the app's files](/tabletist/settings-and-files/) on this
+[the app's files](/tabletist/files-and-command-line/) on this
 computer. Nothing is written to the database.
 
 The same choice can be made with no cell open, in the table's
@@ -319,7 +319,7 @@ another page of the table (refreshing, paging, sorting, filtering,
 retrying), or following a foreign key into it. You can discard them or
 stay, and save them first where one table holds them. With
 **Ask before closing with unsaved edits** off in
-[Settings](/tabletist/settings-and-files/#the-settings-window),
+[Settings](/tabletist/settings-window/),
 nothing is asked and the changes are discarded, except while a dialog is
 open, such as a production save's confirmation. While a save runs, these
 do nothing until it ends, and closing the window asks either way.

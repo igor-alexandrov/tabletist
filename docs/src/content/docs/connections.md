@@ -154,7 +154,7 @@ and DuckDB files (`.duckdb`). DuckDB reads them, inside Tabletist.
   file, such as a column read as text, shows under them with **Reset**
   (`R` in the Omarchy look, on the override's row); for now an override
   is written in `connections.toml` (see [Settings and
-  files](/tabletist/settings-and-files/#the-connections-file)).
+  files](/tabletist/connections-file/)).
   A connection that is open keeps reading its files as it did when it
   opened, Reconnect included: close it and open it again from the
   connections list to read them with the new settings.
@@ -401,7 +401,7 @@ connection. If the key really did change:
 
 1. Quit Tabletist. It reads the file when it starts and writes it when
    you trust a host, so an edit made while it runs can be lost.
-2. Open [`known_hosts.json`](/tabletist/settings-and-files/#files)
+2. Open [`known_hosts.json`](/tabletist/files-and-command-line/)
    and remove the server's entry from `hosts`. Keep the file valid JSON:
    the last entry has no comma after it.
 3. Start Tabletist and connect. It asks about the new key.
@@ -499,7 +499,7 @@ server is on.
   changes until you save.
 
 The file keeps this in the connection's `[connections.agents]` table: see
-[Settings and files](/tabletist/settings-and-files/#the-connections-file).
+[The connections file](/tabletist/connections-file/).
 
 ## Open read-only
 
@@ -521,7 +521,7 @@ environments. A Files connection's is ticked whatever its environment.
 Turn it off to edit. A change applies from the next time
 you connect. Where a new production connection's box starts is
 **New production connections open read-only** in
-[Settings](/tabletist/settings-and-files/#the-settings-window).
+[Settings](/tabletist/settings-window/).
 
 Production stays careful with the box off too:
 
