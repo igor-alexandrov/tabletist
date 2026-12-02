@@ -1,0 +1,95 @@
+# Tabletist 0.8's Files connection, explained: a folder of exports made a
+# connection, the saved PostgreSQL Bookshop attached, a CSV that won't
+# read mended, and one query joining a CSV to live Postgres rows. The
+# words are read, not heard (speak = false), over the calm bed.
+#
+#   psql postgres://tabletist:tabletist@localhost:55432/bookshop \
+#     -f crates/tabletist-db/fixtures/bookshop/postgres.sql
+#   CHROME=/usr/bin/chromium contrib/promo/make contrib/promo/scenarios/files-join.toml --final
+title = "Tabletist 0.8"
+database = "bookshop-exports"
+start = "connections"
+speak = false
+music = "calm"
+tempo = 96
+
+[[saved]]
+connection = "Bookshop"
+environment = "dev"
+url = "postgres://tabletist:tabletist@localhost:55432/bookshop?sslmode=disable"
+
+[intro]
+title = "Join a CSV to Postgres"
+text = "Tabletist 0.8"
+
+[[scene]]
+say = "A folder of exports opens as a database."
+steps = [
+  { click = "New connection" },
+  { click = "Files" },
+  { hold = 0.4 },
+]
+
+[[scene]]
+say = "Pick the folder: every CSV, Parquet and JSON file in it is a table."
+steps = [
+  { pick = "Choose a folder" },
+  { hold = 1.2 },
+]
+
+# The Join section is below the fold, and its rows below its header. The
+# row is named after its database, bookshop_2 here, since the exports
+# have a bookshop.duckdb; the query calls it bookshop_development. It is
+# attached before the Test, whose banner would cover the section.
+[[scene]]
+say = "Attach a saved Postgres connection, and name its schema."
+steps = [
+  { scroll = "Join with saved connections, None attached, optional" },
+  { click = "Join with saved connections, None attached, optional" },
+  { scroll = "Attach Bookshop dev" },
+  { click = "Attach Bookshop dev" },
+  { click = "bookshop_2" },
+  { press = "cmd+a" },
+  { type = "bookshop_development" },
+  { hold = 0.6 },
+]
+
+[[scene]]
+say = "Test reads every file to its end, and says which one won't read, and why."
+steps = [
+  { click = "Test" },
+  { hold = 1.6 },
+]
+
+[[scene]]
+say = "One click reads that column as text, and the file reads."
+steps = [
+  { click = "Read shipped_on as text" },
+  { hold = 1.2 },
+]
+
+[[scene]]
+say = "Your files are tables, and Postgres is a schema, with its Dev badge."
+steps = [
+  { click = "Save & Connect" },
+  { hold = 0.6 },
+  { click = "Schema" },
+  { hold = 1.2 },
+  { press = "esc" },
+]
+
+# The editor keeps the line above's indent: the JOIN line takes FROM's.
+# Esc closes the completions, so the query reads whole.
+[[scene]]
+say = "One query joins a CSV to live Postgres rows. Everything stays read-only."
+steps = [
+  { command = "new_sql_tab" },
+  { type = "SELECT r.order_id, r.reason, o.email, o.total\n  FROM returns r\nJOIN bookshop_development.orders o ON o.id = r.order_id" },
+  { press = "esc" },
+  { command = "run_statement" },
+  { hold = 0.3 },
+  { click = "97.20" },
+  { hold = 2.0 },
+]
+
+[outro]
