@@ -194,7 +194,7 @@ and DuckDB files (`.duckdb`). DuckDB reads them, inside Tabletist.
   read. A statement that would read another file on the computer, write
   a file or install anything is refused, and the SQL editor only reads.
   With **Open read-only** off, a file's table is edited in the grid and
-  saved: see [Edit files](/tabletist/editing-data/#edit-files).
+  saved: see [Editing files](/tabletist/editing-files/).
   The box's note says that saving rewrites the whole file, and names
   the largest file a save would write again: "Editing is on. Changes
   are kept until you save; saving rewrites the whole file, so orders.csv
@@ -202,7 +202,7 @@ and DuckDB files (`.duckdb`). DuckDB reads them, inside Tabletist.
   line in the warning colour: `[ ] editing on · changes wait for :w,
   which rewrites the whole file (orders.csv 1.6 gb)`. A `.duckdb` file
   is never written again in full: its tables are changed in place
-  ([Edit a .duckdb file](/tabletist/editing-data/#edit-a-duckdb-file)),
+  ([Edit a .duckdb file](/tabletist/editing-files/#edit-a-duckdb-file)),
   so with one the note adds "; .duckdb files are changed in place." (on
   Omarchy `; .duckdb files change in place`), and with only those it
   says "Editing is on. Changes are kept until you save; .duckdb files
