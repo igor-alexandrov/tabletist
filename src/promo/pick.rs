@@ -107,8 +107,19 @@ pub fn tree_items(tree: &TreeUpdate, object: &str) -> Vec<Candidate> {
 }
 
 /// The one of `candidates` a click means: the only one, or else the only
-/// one over the window.
+/// one over the window. A text field's text is a run inside it, named as
+/// the field is: the field is meant, so the run is not counted.
 pub fn choose(candidates: Vec<Candidate>) -> Pick {
+    let candidates: Vec<Candidate> = candidates
+        .iter()
+        .filter(|one| {
+            one.role != Role::TextRun
+                || !candidates.iter().any(|field| {
+                    field.role == Role::TextInput && field.rect.contains_rect(one.rect)
+                })
+        })
+        .copied()
+        .collect();
     match candidates.as_slice() {
         [] => return Pick::Nothing,
         [one] => return Pick::One(one.rect),
@@ -288,6 +299,33 @@ mod tests {
         let found = candidates(&window(), "title");
         assert_eq!(found.iter().filter(|one| one.over).count(), 1);
         assert_eq!(choose(found), Pick::One(rect(266.0, 282.0, 416.0, 310.0)));
+    }
+
+    #[test]
+    fn a_field_is_taken_by_its_text_not_the_run_inside_it() {
+        use Role::{GenericContainer, TextInput, TextRun, Window};
+        let window = tree(vec![
+            Laid(0, Window, None, None, vec![1]),
+            Laid(1, GenericContainer, None, None, vec![2]),
+            Laid(
+                2,
+                TextInput,
+                Some("bookshop_2"),
+                Some([714.0, 623.0, 904.0, 651.0]),
+                vec![3],
+            ),
+            Laid(
+                3,
+                TextRun,
+                Some("bookshop_2"),
+                Some([719.5, 628.0, 797.5, 645.0]),
+                vec![],
+            ),
+        ]);
+        assert_eq!(
+            choose(candidates(&window, "bookshop_2")),
+            Pick::One(rect(714.0, 623.0, 904.0, 651.0))
+        );
     }
 
     #[test]
