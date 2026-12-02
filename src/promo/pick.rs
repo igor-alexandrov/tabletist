@@ -45,6 +45,9 @@ pub fn candidates(tree: &TreeUpdate, label: &str) -> Vec<Candidate> {
 }
 
 /// The nodes with bounds whose name passes `wanted`, whatever their role.
+/// A label that names a field (a row's "name" beside its text field,
+/// which egui ties to the field, not the field to its text) stands for
+/// the field: a click on what the label says means the field.
 fn named(tree: &TreeUpdate, wanted: impl Fn(&str) -> bool) -> Vec<Candidate> {
     let parents: HashMap<NodeId, NodeId> = tree
         .nodes
@@ -56,9 +59,24 @@ fn named(tree: &TreeUpdate, wanted: impl Fn(&str) -> bool) -> Vec<Candidate> {
         .iter()
         .map(|(id, node)| (*id, node.role()))
         .collect();
+    let mut labelled: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for (id, node) in &tree.nodes {
+        for label in node.labelled_by() {
+            labelled.entry(*label).or_default().push(*id);
+        }
+    }
+    let nodes: HashMap<NodeId, &egui::accesskit::Node> =
+        tree.nodes.iter().map(|(id, node)| (*id, node)).collect();
     tree.nodes
         .iter()
         .filter(|(_, node)| node.label().or_else(|| node.value()).is_some_and(&wanted))
+        .flat_map(|(id, node)| match labelled.get(id) {
+            Some(fields) if node.role() == Role::Label => fields
+                .iter()
+                .filter_map(|field| Some((field, *nodes.get(field)?)))
+                .collect(),
+            _ => vec![(id, node)],
+        })
         .filter_map(|(id, node)| {
             let bounds = node.bounds()?;
             Some(Candidate {
@@ -325,6 +343,39 @@ mod tests {
         assert_eq!(
             choose(candidates(&window, "bookshop_2")),
             Pick::One(rect(714.0, 623.0, 904.0, 651.0))
+        );
+    }
+
+    #[test]
+    fn a_label_that_names_a_field_stands_for_the_field() {
+        use Role::{GenericContainer, Label, TextInput, Window};
+        let mut window = tree(vec![
+            Laid(0, Window, None, None, vec![1]),
+            Laid(1, GenericContainer, None, None, vec![2, 3]),
+            Laid(
+                2,
+                Label,
+                Some("name"),
+                Some([228.0, 143.0, 258.0, 160.0]),
+                vec![],
+            ),
+            Laid(
+                3,
+                TextInput,
+                None,
+                Some([392.0, 138.0, 971.0, 167.0]),
+                vec![],
+            ),
+        ]);
+        let field = window
+            .nodes
+            .iter_mut()
+            .find(|(id, _)| *id == NodeId(3))
+            .unwrap();
+        field.1.push_labelled_by(NodeId(2));
+        assert_eq!(
+            choose(candidates(&window, "name")),
+            Pick::One(rect(392.0, 138.0, 971.0, 167.0))
         );
     }
 

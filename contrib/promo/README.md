@@ -326,7 +326,9 @@ with it, with no keycap. If you want the keycap, write a `command`.
 - An `open` takes only an item of the sidebar tree, by its name alone: the
   tree's items are called "books, table", and `open = "books"` takes that.
 - A text field is named by its text too: `click = "bookshop_2"` takes the
-  field holding it, not the run of text inside it.
+  field holding it, not the run of text inside it. A label beside a field,
+  tied to it as its name, names the field: Omarchy's `click = "name"`
+  takes the connection dialog's Name field, not the word.
 - When several nodes share a label, a click takes the only one that sits in
   a popup or menu over the window. Otherwise the run stops, and lists each
   candidate's role and rect. Name another label to tell them apart.
