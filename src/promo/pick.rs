@@ -13,13 +13,15 @@
 //!
 //! No GPU here, so the tests run in the normal suite.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use egui::accesskit::{NodeId, Role, TreeUpdate};
 
 /// A node a step's label could mean.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Candidate {
+    /// The node itself: a field, where a label stands for it.
+    pub id: NodeId,
     pub role: Role,
     /// In window points.
     pub rect: egui::Rect,
@@ -47,7 +49,8 @@ pub fn candidates(tree: &TreeUpdate, label: &str) -> Vec<Candidate> {
 /// The nodes with bounds whose name passes `wanted`, whatever their role.
 /// A label that names a field (a row's "name" beside its text field,
 /// which egui ties to the field, not the field to its text) stands for
-/// the field: a click on what the label says means the field.
+/// the field: a click on what the label says means the field. A field
+/// named both ways, its text what its label says, is one candidate.
 fn named(tree: &TreeUpdate, wanted: impl Fn(&str) -> bool) -> Vec<Candidate> {
     let parents: HashMap<NodeId, NodeId> = tree
         .nodes
@@ -67,6 +70,7 @@ fn named(tree: &TreeUpdate, wanted: impl Fn(&str) -> bool) -> Vec<Candidate> {
     }
     let nodes: HashMap<NodeId, &egui::accesskit::Node> =
         tree.nodes.iter().map(|(id, node)| (*id, node)).collect();
+    let mut seen = HashSet::new();
     tree.nodes
         .iter()
         .filter(|(_, node)| node.label().or_else(|| node.value()).is_some_and(&wanted))
@@ -77,9 +81,11 @@ fn named(tree: &TreeUpdate, wanted: impl Fn(&str) -> bool) -> Vec<Candidate> {
                 .collect(),
             _ => vec![(id, node)],
         })
+        .filter(|(id, _)| seen.insert(**id))
         .filter_map(|(id, node)| {
             let bounds = node.bounds()?;
             Some(Candidate {
+                id: *id,
                 role: node.role(),
                 rect: egui::Rect::from_min_max(
                     egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
@@ -376,6 +382,53 @@ mod tests {
         assert_eq!(
             choose(candidates(&window, "name")),
             Pick::One(rect(392.0, 138.0, 971.0, 167.0))
+        );
+    }
+
+    /// A row's "name" label tied to its field, the field's text `text`.
+    fn named_field(text: &'static str) -> TreeUpdate {
+        use Role::{GenericContainer, Label, TextInput, Window};
+        let mut window = tree(vec![
+            Laid(0, Window, None, None, vec![1]),
+            Laid(1, GenericContainer, None, None, vec![2, 3]),
+            Laid(
+                2,
+                Label,
+                Some("name"),
+                Some([228.0, 143.0, 258.0, 160.0]),
+                vec![],
+            ),
+            Laid(
+                3,
+                TextInput,
+                None,
+                Some([392.0, 138.0, 971.0, 167.0]),
+                vec![],
+            ),
+        ]);
+        let field = window
+            .nodes
+            .iter_mut()
+            .find(|(id, _)| *id == NodeId(3))
+            .unwrap();
+        field.1.push_labelled_by(NodeId(2));
+        field.1.set_value(text);
+        window
+    }
+
+    #[test]
+    fn a_field_named_as_its_label_says_is_one_field() {
+        let found = candidates(&named_field("name"), "name");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(choose(found), Pick::One(rect(392.0, 138.0, 971.0, 167.0)));
+    }
+
+    #[test]
+    fn a_label_s_field_is_named_by_its_own_node() {
+        let found = candidates(&named_field("bookshop-exports"), "name");
+        assert_eq!(
+            found.iter().map(|one| one.id).collect::<Vec<_>>(),
+            [NodeId(3)]
         );
     }
 

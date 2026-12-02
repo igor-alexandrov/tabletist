@@ -531,7 +531,8 @@ impl Film {
         self.harness.frame(vec![swipe(egui::TouchPhase::End, 0.0)]);
     }
 
-    /// What of the window shows the node called `label` at `rect`, and
+    /// What of the window shows what is called `label` at `rect` (the node
+    /// [`pick::candidates`] found there: a field, for its label), and
     /// what scrolls with it: of its nearest relatives that show any text,
     /// the clip most of their texts are painted in, within the window.
     /// The nearest are the fewest generations from it: a button's are the
@@ -541,13 +542,10 @@ impl Film {
     fn view(&self, tree: &TreeUpdate, label: &str, rect: egui::Rect) -> egui::Rect {
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE);
         let bounds = |node: &egui::accesskit::Node| node.bounds().map(rect_of);
-        let Some(id) = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| {
-                node.label().or_else(|| node.value()) == Some(label) && bounds(node) == Some(rect)
-            })
-            .map(|(id, _)| *id)
+        let Some(id) = pick::candidates(tree, label)
+            .into_iter()
+            .find(|one| one.rect == rect)
+            .map(|one| one.id)
         else {
             return window;
         };
