@@ -163,3 +163,51 @@
 	color: var(--sl-color-gray-3);
 	white-space: nowrap;
 }
+
+/* A screenshot opened large over the page (src/components/ShotZoom.astro). */
+.shot-zoom {
+	max-width: 96vw;
+	max-height: 96vh;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	overflow: visible;
+}
+.shot-zoom::backdrop {
+	background: rgba(0, 0, 0, 0.8);
+}
+.shot-zoom img {
+	display: block;
+	max-width: 96vw;
+	max-height: 92vh;
+	width: auto;
+	height: auto;
+	border-radius: 8px;
+	cursor: zoom-out;
+}
+.shot-zoom button {
+	/* On the picture, so a short window cannot cut it off. */
+	position: absolute;
+	top: 0.5rem;
+	inset-inline-end: 0.5rem;
+	width: 2rem;
+	height: 2rem;
+	color: #fff;
+	background: rgba(0, 0, 0, 0.6);
+	border: 0;
+	border-radius: 50%;
+	font-size: 1.5rem;
+	line-height: 1;
+	cursor: pointer;
+}
+.sl-markdown-content a.shot {
+	cursor: zoom-in;
+}
+
+/* A screenshot's copy for the other theme (src/markdown/shots.mjs).
+   Starlight's own rule for these classes is in a layer, so the unlayered
+   display: block on a.shot above would win over it. */
+[data-theme='light'] .sl-markdown-content a.shot.light\:sl-hidden,
+[data-theme='dark'] .sl-markdown-content a.shot.dark\:sl-hidden {
+	display: none;
+}
