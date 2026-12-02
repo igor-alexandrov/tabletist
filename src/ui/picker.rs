@@ -62,8 +62,7 @@ pub use crate::connections::groups::{Group, groups};
 /// Whether a connection stays on this machine: a file, or a local host
 /// without a tunnel.
 fn is_local(connection: &SavedConnection) -> bool {
-    let spec = &connection.spec;
-    crate::connections::groups::stays_on_this_machine(spec.driver, &spec.host, spec.ssh.is_some())
+    crate::connections::groups::stays_local(&connection.spec)
 }
 
 /// The connections the picker lists, in its order: headed as `by` says
@@ -151,8 +150,19 @@ fn tls_label(connection: &SavedConnection) -> (String, Option<bool>) {
         // HTTPS to Google's API, verified against the system roots: the
         // database TLS modes are not its to set.
         Driver::BigQuery => ("HTTPS".into(), Some(true)),
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files => {
-            let text = match connection.spec.tls {
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files | Driver::Oracle => {
+            let tls = match connection.spec.driver {
+                // Oracle has no `prefer`: it is plain TCP.
+                Driver::Oracle => match connection.spec.tls {
+                    TlsMode::Prefer => TlsMode::Disable,
+                    other => other,
+                },
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files => {
+                    connection.spec.tls
+                }
+                Driver::BigQuery => connection.spec.tls,
+            };
+            let text = match tls {
                 TlsMode::Disable => "no TLS",
                 TlsMode::Prefer => "prefer",
                 TlsMode::Require => "require",
@@ -161,10 +171,7 @@ fn tls_label(connection: &SavedConnection) -> (String, Option<bool>) {
             };
             (
                 text.into(),
-                Some(matches!(
-                    connection.spec.tls,
-                    TlsMode::VerifyFull | TlsMode::VerifyCa
-                )),
+                Some(matches!(tls, TlsMode::VerifyFull | TlsMode::VerifyCa)),
             )
         }
     }
@@ -1213,6 +1220,20 @@ pub(crate) fn target(connection: &SavedConnection) -> (String, String) {
             format!("{}:{}", spec.host, spec.port),
             format!("/{}", spec.database),
         ),
+        Driver::Oracle => match &spec.oracle {
+            Some(tabletist_db::OracleTarget::Alias { name, .. }) => (name.clone(), String::new()),
+            Some(tabletist_db::OracleTarget::Descriptor { .. }) => {
+                ("connect descriptor".into(), String::new())
+            }
+            Some(tabletist_db::OracleTarget::Sid { sid }) => (
+                format!("{}:{}", spec.host, spec.port),
+                format!(" · SID {sid}"),
+            ),
+            None => (
+                format!("{}:{}", spec.host, spec.port),
+                format!("/{}", spec.database),
+            ),
+        },
     }
 }
 
@@ -1303,7 +1324,7 @@ pub(crate) fn file_row_text(
     use tabletist_db::files::{Source, shown, size_text};
     let spec = &connection.spec;
     match spec.driver {
-        Driver::Postgres | Driver::MySql | Driver::BigQuery => None,
+        Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Oracle => None,
         Driver::Sqlite => {
             let path = spec.sqlite_path.as_deref()?;
             let second = match facts {
@@ -1376,7 +1397,9 @@ pub(crate) fn terminal_files_line(
     use tabletist_db::Driver;
     match connection.spec.driver {
         Driver::Files => {}
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => return None,
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Oracle => {
+            return None;
+        }
     }
     let text = file_row_text(connection, facts, store)?;
     let source = match &connection.spec.files {
@@ -1598,13 +1621,22 @@ fn saved_secrets(connection: &SavedConnection, say: impl Fn(Msgid) -> String) ->
             Some(SshAuth::Agent) | None => say(msgid("SSH secret")),
         }
     });
-    match (password, ssh) {
+    let held = match (password, ssh) {
         (false, None) => None,
         (true, None) => Some(say(msgid("password"))),
         (false, Some(ssh)) => Some(ssh),
         (true, Some(ssh)) => Some(fill(
             &say(msgid("password and {secret}")),
             &[("{secret}", &ssh)],
+        )),
+    };
+    // An Oracle wallet's password goes with it too.
+    match (held, connection.wallet_secret == PasswordMode::Keyring) {
+        (held, false) => held,
+        (None, true) => Some(say(msgid("wallet password"))),
+        (Some(held), true) => Some(fill(
+            &say(msgid("{secrets} and wallet password")),
+            &[("{secrets}", &held)],
         )),
     }
 }
@@ -2247,6 +2279,7 @@ mod tests {
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec: tabletist_db::ConnectSpec::sqlite("/tmp/fixture.db"),
             agents: Default::default(),
         };
@@ -2288,6 +2321,7 @@ mod tests {
             read_only: Some(true),
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec,
             agents: Default::default(),
         }

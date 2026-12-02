@@ -111,7 +111,7 @@ pub(crate) fn parsed(
     let parsed = Arc::new(Parsed {
         of,
         runs: runs(&tokens, text, palette),
-        statements: sql::statements_from(text, &tokens),
+        statements: sql::statements_from(dialect, text, &tokens),
         tokens,
     });
     ctx.data_mut(|data| data.insert_temp(id, Arc::clone(&parsed)));

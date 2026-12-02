@@ -19,6 +19,8 @@ pub enum Driver {
     BigQuery,
     /// Data files read as tables, through DuckDB in the app's process.
     Files,
+    /// Oracle Database (19c and later).
+    Oracle,
 }
 
 impl Driver {
@@ -26,6 +28,7 @@ impl Driver {
         match self {
             Self::Postgres => 5432,
             Self::MySql => 3306,
+            Self::Oracle => 1521,
             Self::Sqlite | Self::BigQuery | Self::Files => 0,
         }
     }
@@ -37,6 +40,7 @@ impl Driver {
             Self::Sqlite => "SQLite",
             Self::BigQuery => "BigQuery",
             Self::Files => "Files",
+            Self::Oracle => "Oracle",
         }
     }
 
@@ -48,6 +52,7 @@ impl Driver {
             Self::Sqlite => crate::Dialect::Sqlite,
             Self::BigQuery => crate::Dialect::BigQuery,
             Self::Files => crate::Dialect::DuckDb,
+            Self::Oracle => crate::Dialect::Oracle,
         }
     }
 }
@@ -75,6 +80,30 @@ impl TlsMode {
             _ => None,
         }
     }
+}
+
+/// How an Oracle connection names what it connects to, when it is not a
+/// service name. A connection with none of these (`ConnectSpec::oracle`
+/// is `None`) connects to the service named in `database`, at `host` and
+/// `port`: Easy Connect, `host:port/service`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum OracleTarget {
+    /// The instance's SID, at `host` and `port`. On a container database
+    /// a SID reaches the root, not a pluggable database: a service name
+    /// is the right choice there.
+    Sid { sid: String },
+    /// A name from `tnsnames.ora`, found in `tns_admin` (`None` takes the
+    /// `TNS_ADMIN` environment variable). It carries its own host, so
+    /// `host`, `port` and an SSH tunnel do not apply.
+    Alias {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tns_admin: Option<PathBuf>,
+    },
+    /// A whole connect descriptor, `(DESCRIPTION=(ADDRESS=...)...)`, as the
+    /// person pasted it. `host` and `port` do not apply.
+    Descriptor { text: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +146,15 @@ pub struct ConnectSpec {
     /// Google Cloud's application default credentials.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bigquery_key: Option<PathBuf>,
+    /// An Oracle connection's way of naming its target, where it is not
+    /// the service name in `database`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oracle: Option<OracleTarget>,
+    /// An Oracle wallet folder (`ewallet.pem` or `cwallet.sso`), for TCPS
+    /// with a client certificate or a private CA. Its password, if it has
+    /// one, is `Secrets::wallet_password`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallet: Option<PathBuf>,
     pub tls: TlsMode,
     pub ca_file: Option<PathBuf>,
     pub ssh: Option<SshSpec>,
@@ -141,6 +179,8 @@ impl Default for ConnectSpec {
             database: String::new(),
             sqlite_path: None,
             bigquery_key: None,
+            oracle: None,
+            wallet: None,
             tls: TlsMode::Prefer,
             ca_file: None,
             ssh: None,
@@ -157,6 +197,8 @@ pub struct Secrets {
     pub password: Option<String>,
     pub ssh_password: Option<String>,
     pub ssh_passphrase: Option<String>,
+    /// The password of an Oracle wallet (`ConnectSpec::wallet`).
+    pub wallet_password: Option<String>,
 }
 
 impl fmt::Debug for Secrets {
@@ -205,6 +247,7 @@ impl ParsedUrl {
         let driver = match parsed.scheme() {
             "postgres" | "postgresql" => Driver::Postgres,
             "mysql" | "mariadb" => Driver::MySql,
+            "oracle" => return Self::parse_oracle(&parsed),
             "bigquery" => {
                 // bigquery:project?credentials=/path/key.json — there is
                 // no host, user or password to take from the URL.
@@ -235,7 +278,7 @@ impl ParsedUrl {
             }
             other => {
                 return Err(Error::InvalidSpec(format!(
-                    "unsupported scheme {other:?}; use postgres://, mysql://, sqlite: or bigquery:"
+                    "unsupported scheme {other:?}; use postgres://, mysql://, oracle://, sqlite: or bigquery:"
                 )));
             }
         };
@@ -289,7 +332,187 @@ impl ParsedUrl {
     }
 }
 
+impl ParsedUrl {
+    /// `oracle://user:password@host:1521/service`, with these parameters:
+    /// `sid` (the host's SID, in place of a service name), `alias` and
+    /// `tns_admin` (a `tnsnames.ora` name, with `oracle:///` and no host),
+    /// `wallet` (a wallet folder), and the TLS ones. A connect descriptor
+    /// has no URL form.
+    fn parse_oracle(parsed: &url::Url) -> Result<Self> {
+        let mut spec = ConnectSpec {
+            driver: Driver::Oracle,
+            host: parsed
+                .host_str()
+                .unwrap_or_default()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_owned(),
+            port: parsed.port().unwrap_or(Driver::Oracle.default_port()),
+            user: decode(parsed.username()),
+            database: decode(parsed.path().trim_start_matches('/')),
+            ..ConnectSpec::default()
+        };
+        let (mut names_tls, mut names_ca_file) = (false, false);
+        let (mut sid, mut alias, mut tns_admin) = (None, None, None);
+        for (key, value) in parsed.query_pairs() {
+            let value = value.into_owned();
+            let named = match key.as_ref() {
+                "sid" => {
+                    sid = Some(value);
+                    continue;
+                }
+                "alias" => {
+                    alias = Some(value);
+                    continue;
+                }
+                "tns_admin" => {
+                    tns_admin = Some(PathBuf::from(value));
+                    continue;
+                }
+                "wallet" => {
+                    spec.wallet = Some(PathBuf::from(value));
+                    continue;
+                }
+                "sslmode" | "ssl-mode" | "ssl_mode" => {
+                    spec.tls = TlsMode::parse(&value)
+                        .ok_or_else(|| Error::InvalidSpec(format!("unknown TLS mode {value:?}")))?;
+                    &mut names_tls
+                }
+                "sslrootcert" | "ssl-ca" => {
+                    spec.ca_file = Some(PathBuf::from(value));
+                    &mut names_ca_file
+                }
+                _ => {
+                    log::debug!("ignoring URL parameter {key}");
+                    continue;
+                }
+            };
+            if std::mem::replace(named, true) {
+                return Err(Error::InvalidSpec(format!(
+                    "the URL sets {key} more than once"
+                )));
+            }
+        }
+        match (alias, sid) {
+            (Some(_), Some(_)) => {
+                return Err(Error::InvalidSpec(
+                    "the Oracle URL names both an alias and a SID".into(),
+                ));
+            }
+            (Some(name), None) => {
+                spec.oracle = Some(OracleTarget::Alias { name, tns_admin });
+            }
+            (None, Some(sid)) => {
+                if !spec.database.is_empty() {
+                    return Err(Error::InvalidSpec(
+                        "the Oracle URL names both a service and a SID".into(),
+                    ));
+                }
+                spec.oracle = Some(OracleTarget::Sid { sid });
+            }
+            (None, None) => {
+                if tns_admin.is_some() {
+                    return Err(Error::InvalidSpec(
+                        "tns_admin in an Oracle URL needs an alias".into(),
+                    ));
+                }
+            }
+        }
+        if !matches!(spec.oracle, Some(OracleTarget::Alias { .. })) {
+            if spec.host.is_empty() {
+                return Err(Error::InvalidSpec("the Oracle URL names no host".into()));
+            }
+            if spec.oracle.is_none() && spec.database.is_empty() {
+                return Err(Error::InvalidSpec(
+                    "the Oracle URL names no service: oracle://host:1521/service".into(),
+                ));
+            }
+        }
+        Ok(Self {
+            spec,
+            secrets: Secrets {
+                password: parsed.password().map(decode),
+                ..Secrets::default()
+            },
+            names_tls,
+            names_ca_file,
+        })
+    }
+}
+
 impl ConnectSpec {
+    /// An Oracle spec as the `oracle://` URL that [`ConnectSpec::from_url`]
+    /// reads back, without its password. `None` for another driver, and
+    /// for a connect descriptor, which a URL cannot hold.
+    pub fn oracle_url(&self) -> Option<String> {
+        const PART: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+            .remove(b'-')
+            .remove(b'.')
+            .remove(b'_')
+            .remove(b'~');
+        let encode = |text: &str| percent_encoding::utf8_percent_encode(text, PART).to_string();
+        let path = |path: &std::path::Path| encode(&path.to_string_lossy());
+        let mut query = Vec::new();
+        let mut text = String::from("oracle://");
+        match (&self.driver, &self.oracle) {
+            (Driver::Oracle, Some(OracleTarget::Descriptor { .. })) => return None,
+            (Driver::Oracle, _) => {}
+            _ => return None,
+        }
+        if !self.user.is_empty() {
+            text.push_str(&encode(&self.user));
+            text.push('@');
+        }
+        match &self.oracle {
+            Some(OracleTarget::Alias { name, tns_admin }) => {
+                query.push(format!("alias={}", encode(name)));
+                if let Some(dir) = tns_admin {
+                    query.push(format!("tns_admin={}", path(dir)));
+                }
+            }
+            target => {
+                if self.host.contains(':') {
+                    text.push_str(&format!("[{}]", self.host));
+                } else {
+                    text.push_str(&self.host);
+                }
+                text.push_str(&format!(":{}", self.port));
+                match target {
+                    Some(OracleTarget::Sid { sid }) => query.push(format!("sid={}", encode(sid))),
+                    _ => text.push_str(&format!("/{}", encode(&self.database))),
+                }
+            }
+        }
+        if !text
+            .rsplit("//")
+            .next()
+            .is_some_and(|rest| rest.contains('/'))
+        {
+            text.push('/');
+        }
+        if let Some(wallet) = &self.wallet {
+            query.push(format!("wallet={}", path(wallet)));
+        }
+        if self.tls != TlsMode::default() {
+            let mode = match self.tls {
+                TlsMode::Disable => "disable",
+                TlsMode::Prefer => "prefer",
+                TlsMode::Require => "require",
+                TlsMode::VerifyCa => "verify-ca",
+                TlsMode::VerifyFull => "verify-full",
+            };
+            query.push(format!("sslmode={mode}"));
+        }
+        if let Some(ca) = &self.ca_file {
+            query.push(format!("sslrootcert={}", path(ca)));
+        }
+        if !query.is_empty() {
+            text.push('?');
+            text.push_str(&query.join("&"));
+        }
+        Some(text)
+    }
+
     pub fn sqlite(path: impl Into<PathBuf>) -> Self {
         Self {
             driver: Driver::Sqlite,
@@ -341,7 +564,8 @@ impl ConnectSpec {
                 | Driver::MySql
                 | Driver::Sqlite
                 | Driver::BigQuery
-                | Driver::Files,
+                | Driver::Files
+                | Driver::Oracle,
                 tls,
                 _,
             ) => tls,
@@ -369,6 +593,21 @@ impl ConnectSpec {
                     .map(crate::files::Source::summary)
                     .unwrap_or_default();
             }
+            Driver::Oracle => match &self.oracle {
+                Some(OracleTarget::Alias { name, .. }) => {
+                    return match self.user.is_empty() {
+                        true => name.clone(),
+                        false => format!("{}@{name}", self.user),
+                    };
+                }
+                Some(OracleTarget::Descriptor { .. }) => {
+                    return match self.user.is_empty() {
+                        true => "connect descriptor".into(),
+                        false => format!("{}@connect descriptor", self.user),
+                    };
+                }
+                Some(OracleTarget::Sid { .. }) | None => {}
+            },
             Driver::Postgres | Driver::MySql => {}
         }
         let mut text = String::new();
@@ -377,9 +616,16 @@ impl ConnectSpec {
             text.push('@');
         }
         text.push_str(&format!("{}:{}", self.host, self.port));
-        if !self.database.is_empty() {
-            text.push('/');
-            text.push_str(&self.database);
+        match &self.oracle {
+            Some(OracleTarget::Sid { sid }) => {
+                text.push_str("/sid=");
+                text.push_str(sid);
+            }
+            _ if !self.database.is_empty() => {
+                text.push('/');
+                text.push_str(&self.database);
+            }
+            _ => {}
         }
         if let Some(ssh) = &self.ssh {
             text.push_str(" via ");
@@ -403,6 +649,165 @@ mod tests {
         assert_eq!(Driver::MySql.dialect(), crate::Dialect::MySql);
         assert_eq!(Driver::Sqlite.dialect(), crate::Dialect::Sqlite);
         assert_eq!(Driver::Files.dialect(), crate::Dialect::DuckDb);
+        assert_eq!(Driver::Oracle.dialect(), crate::Dialect::Oracle);
+    }
+
+    #[test]
+    fn oracle_has_its_port_label_and_saved_name() {
+        assert_eq!(Driver::Oracle.default_port(), 1521);
+        assert_eq!(Driver::Oracle.label(), "Oracle");
+        assert_eq!(
+            serde_json::to_string(&Driver::Oracle).unwrap(),
+            "\"oracle\""
+        );
+        let read: Driver = serde_json::from_str("\"oracle\"").unwrap();
+        assert_eq!(read, Driver::Oracle);
+    }
+
+    #[test]
+    fn an_oracle_spec_summarises_like_a_server_spec() {
+        let spec = ConnectSpec {
+            driver: Driver::Oracle,
+            host: "db.example".into(),
+            port: 1521,
+            user: "app".into(),
+            database: "FREEPDB1".into(),
+            ..ConnectSpec::default()
+        };
+        assert_eq!(spec.summary(), "app@db.example:1521/FREEPDB1");
+    }
+
+    fn oracle(url: &str) -> (ConnectSpec, Secrets) {
+        ConnectSpec::from_url(url).unwrap()
+    }
+
+    #[test]
+    fn oracle_urls_name_a_service_with_decoded_parts() {
+        let (spec, secrets) =
+            oracle("oracle://app%40corp:p%40ss%2Fw0rd@db.example:1522/FREE%20PDB1");
+        assert_eq!(spec.driver, Driver::Oracle);
+        assert_eq!(spec.host, "db.example");
+        assert_eq!(spec.port, 1522);
+        assert_eq!(spec.user, "app@corp");
+        assert_eq!(spec.database, "FREE PDB1");
+        assert_eq!(spec.oracle, None);
+        assert_eq!(secrets.password.as_deref(), Some("p@ss/w0rd"));
+        let (spec, _) = oracle("oracle://tabletist@localhost/FREEPDB1");
+        assert_eq!(spec.port, 1521);
+        assert_eq!(spec.tls, TlsMode::Prefer);
+    }
+
+    #[test]
+    fn oracle_urls_name_a_sid_an_alias_a_wallet_and_tls() {
+        let (spec, _) = oracle("oracle://sys@h:1521/?sid=FREE");
+        assert_eq!(spec.oracle, Some(OracleTarget::Sid { sid: "FREE".into() }));
+        assert_eq!(spec.database, "");
+        let (spec, _) = oracle("oracle:///?alias=PROD&tns_admin=/etc/oracle");
+        assert_eq!(
+            spec.oracle,
+            Some(OracleTarget::Alias {
+                name: "PROD".into(),
+                tns_admin: Some("/etc/oracle".into())
+            })
+        );
+        let (spec, _) =
+            oracle("oracle://u@h/svc?wallet=/w&sslmode=verify-full&sslrootcert=/ca.pem");
+        assert_eq!(spec.wallet, Some(PathBuf::from("/w")));
+        assert_eq!(spec.tls, TlsMode::VerifyFull);
+        assert_eq!(spec.ca_file, Some(PathBuf::from("/ca.pem")));
+    }
+
+    #[test]
+    fn oracle_specs_round_trip_through_their_url() {
+        for url in [
+            "oracle://tabletist@localhost:1521/FREEPDB1",
+            "oracle://app%40corp@db.example:1522/FREE%20PDB1?sslmode=require",
+            "oracle://sys@h:1521/?sid=FREE",
+            "oracle://u@h:1521/svc?wallet=%2Fhome%2Fme%2Fwallet&sslmode=verify-ca&sslrootcert=%2Fca.pem",
+            "oracle:///?alias=PROD&tns_admin=%2Fetc%2Foracle",
+            "oracle://[::1]:1521/svc",
+        ] {
+            let (spec, secrets) = oracle(url);
+            assert_eq!(secrets.password, None);
+            assert_eq!(spec.oracle_url().as_deref(), Some(url), "{url}");
+            assert_eq!(oracle(&spec.oracle_url().unwrap()).0, spec, "{url}");
+        }
+        // The password never goes into the URL written.
+        let (spec, secrets) = oracle("oracle://u:hunter2@h/svc");
+        assert_eq!(secrets.password.as_deref(), Some("hunter2"));
+        assert_eq!(spec.oracle_url().as_deref(), Some("oracle://u@h:1521/svc"));
+        // No URL for a descriptor or another driver.
+        let mut spec = spec;
+        spec.oracle = Some(OracleTarget::Descriptor {
+            text: "(DESCRIPTION=)".into(),
+        });
+        assert_eq!(spec.oracle_url(), None);
+        assert_eq!(ConnectSpec::sqlite("/a.db").oracle_url(), None);
+    }
+
+    #[test]
+    fn oracle_fields_are_left_out_of_the_json_until_used_and_round_trip() {
+        let plain = ConnectSpec {
+            driver: Driver::Oracle,
+            database: "FREEPDB1".into(),
+            ..ConnectSpec::default()
+        };
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("wallet"), "{json}");
+        assert!(!json.contains("\"oracle\":"), "{json}");
+        let full = ConnectSpec {
+            oracle: Some(OracleTarget::Alias {
+                name: "PROD".into(),
+                tns_admin: None,
+            }),
+            wallet: Some("/w".into()),
+            ..plain.clone()
+        };
+        let json = serde_json::to_string(&full).unwrap();
+        assert!(
+            json.contains(r#""oracle":{"kind":"alias","name":"PROD"}"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<ConnectSpec>(&json).unwrap(), full);
+        for target in [
+            OracleTarget::Sid { sid: "FREE".into() },
+            OracleTarget::Descriptor {
+                text: "(DESCRIPTION=)".into(),
+            },
+        ] {
+            let spec = ConnectSpec {
+                oracle: Some(target),
+                ..plain.clone()
+            };
+            let json = serde_json::to_string(&spec).unwrap();
+            assert_eq!(serde_json::from_str::<ConnectSpec>(&json).unwrap(), spec);
+        }
+    }
+
+    #[test]
+    fn an_oracle_summary_names_the_target_without_secrets() {
+        let mut spec = oracle("oracle://app@h:1521/svc").0;
+        spec.oracle = Some(OracleTarget::Sid { sid: "FREE".into() });
+        spec.database.clear();
+        assert_eq!(spec.summary(), "app@h:1521/sid=FREE");
+        spec.oracle = Some(OracleTarget::Alias {
+            name: "PROD".into(),
+            tns_admin: None,
+        });
+        assert_eq!(spec.summary(), "app@PROD");
+        spec.oracle = Some(OracleTarget::Descriptor {
+            text: "(DESCRIPTION=(SECRET))".into(),
+        });
+        assert_eq!(spec.summary(), "app@connect descriptor");
+    }
+
+    #[test]
+    fn a_wallet_password_does_not_print() {
+        let secrets = Secrets {
+            wallet_password: Some("wallet-secret".into()),
+            ..Secrets::default()
+        };
+        assert!(!format!("{secrets:?}").contains("wallet-secret"));
     }
 
     #[test]
@@ -498,7 +903,13 @@ mod tests {
         for url in [
             "",
             "sqlite:",
-            "oracle://h/db",
+            "oracle://h",
+            "oracle://h:1521/",
+            "oracle://h/svc?sid=FREE",
+            "oracle://h/svc?alias=A&sid=B",
+            "oracle:///?tns_admin=/x",
+            "oracle:///svc",
+            "oracle://h/svc?sslmode=maybe",
             "not a url",
             "postgres://h/db?sslmode=sometimes",
         ] {
@@ -588,6 +999,7 @@ mod tests {
         let secrets = Secrets {
             password: Some("hunter2".into()),
             ssh_password: Some("s3cret".into()),
+            wallet_password: None,
             ssh_passphrase: None,
         };
         let printed = format!("{secrets:?}");

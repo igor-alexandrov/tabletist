@@ -1073,7 +1073,8 @@ impl Backend {
                         },
                         tabletist_db::Driver::Postgres
                         | tabletist_db::Driver::MySql
-                        | tabletist_db::Driver::BigQuery => {
+                        | tabletist_db::Driver::BigQuery
+                        | tabletist_db::Driver::Oracle => {
                             return None;
                         }
                     };
@@ -2428,7 +2429,8 @@ impl Worker {
                     tabletist_db::Driver::Postgres
                     | tabletist_db::Driver::MySql
                     | tabletist_db::Driver::Sqlite
-                    | tabletist_db::Driver::BigQuery => false,
+                    | tabletist_db::Driver::BigQuery
+                    | tabletist_db::Driver::Oracle => false,
                 };
                 if files {
                     let keyring = self.keyring.clone();
@@ -7443,6 +7445,7 @@ mod tests {
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec: ConnectSpec::sqlite("/tmp/a.db"),
             agents: Default::default(),
         });

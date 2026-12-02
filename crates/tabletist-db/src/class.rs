@@ -73,7 +73,14 @@ pub fn column_class(dialect: Dialect, type_name: &str) -> ColumnClass {
         Dialect::MySql => mysql(&name),
         Dialect::BigQuery => bigquery(&name),
         Dialect::DuckDb => duckdb(&name),
+        Dialect::Oracle => oracle(&name),
     }
+}
+
+/// Oracle's types: not mapped yet, so a column has no class and nothing is
+/// assumed of its values.
+fn oracle(_name: &str) -> ColumnClass {
+    ColumnClass::Other
 }
 
 /// BigQuery's types, as its catalog and the API name them (`INT64`,

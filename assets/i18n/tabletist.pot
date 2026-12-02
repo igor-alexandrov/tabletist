@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-29 13:17-0500\n"
+"POT-Creation-Date: 2026-12-01 12:32+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2262,6 +2262,35 @@ msgstr ""
 msgid "Agent"
 msgstr ""
 
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/oracle.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+msgid "Service name"
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/oracle.rs
+msgid "SID"
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/oracle.rs
+msgid "TNS alias"
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs src/ui/connect_dialog/oracle.rs
+msgid "Descriptor"
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"A TNS alias or a descriptor names its own host: an SSH tunnel cannot go to "
+"it."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+msgid ""
+"TCPS cannot go through an SSH tunnel: the certificate is checked against the "
+"tunnel's address."
+msgstr ""
+
 #: crates/tabletist-core/src/model.rs src/ui/settings/sheet.rs
 msgid "General"
 msgstr ""
@@ -3889,6 +3918,12 @@ msgid "Agents can query the files, never change them."
 msgstr ""
 
 #: src/ui/connect_dialog/agents.rs
+msgid ""
+"Agents can query Oracle, never change it. Hiding tables and masking columns "
+"are not available for Oracle yet: a rule that does either refuses every read."
+msgstr ""
+
+#: src/ui/connect_dialog/agents.rs
 #, rust-format
 msgid "Agents don't reach {name}: its own agent access is Off."
 msgstr ""
@@ -4029,7 +4064,8 @@ msgid "Source"
 msgstr ""
 
 #: src/ui/connect_dialog/files.rs src/ui/connect_dialog/mod.rs
-#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/connect_dialog/oracle.rs src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/terminal.rs
 msgid "Choose…"
 msgstr ""
 
@@ -4132,7 +4168,21 @@ msgid "Opens CSV, Parquet, JSON, Excel and .duckdb files as tables"
 msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
+msgid "Oracle Database 19c and later. Reads only in this version."
+msgstr ""
+
+#: src/ui/connect_dialog/mod.rs
 msgid "Changes the fields below"
+msgstr ""
+
+#: src/ui/connect_dialog/mod.rs
+msgid ""
+"disable connects over plain TCP; the other modes use TCPS, a TLS listener "
+"(often port 2484)."
+msgstr ""
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Oracle connections open read-only in this version."
 msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
@@ -4196,6 +4246,14 @@ msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Keyring for the SSH secret"
+msgstr ""
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Keychain for the wallet password"
+msgstr ""
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Keyring for the wallet password"
 msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
@@ -4334,6 +4392,82 @@ msgstr[1] ""
 
 #: src/ui/connect_dialog/mod.rs src/ui/workspace.rs
 msgid "Connected"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "How the target is named, and the wallet"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Target and wallet"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid ""
+"On a container database a SID reaches the root, where the users of a "
+"pluggable database are not. Use a service name there."
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+#, rust-format
+msgid "SID {sid}"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+#, rust-format
+msgid "TNS alias {alias}"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "wallet"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Advanced"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Connect with"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Folder with tnsnames.ora"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "TNS_ADMIN when empty"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Choose the folder with tnsnames.ora"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "(DESCRIPTION=(ADDRESS=…)(CONNECT_DATA=…))"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Wallet folder"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs src/ui/export.rs
+msgid "None"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Choose the wallet folder"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Wallet password"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "tnsnames.ora"
+msgstr ""
+
+#: src/ui/connect_dialog/oracle.rs
+msgid "Wallet"
 msgstr ""
 
 #: src/ui/connect_dialog/reading.rs
@@ -4703,6 +4837,14 @@ msgid "Read-only"
 msgstr ""
 
 #: src/ui/connect_dialog/terminal.rs
+msgid "Block every write from this app"
+msgstr ""
+
+#: src/ui/connect_dialog/terminal.rs
+msgid "Oracle reads only in this version"
+msgstr ""
+
+#: src/ui/connect_dialog/terminal.rs
 msgid "Files open read-only"
 msgstr ""
 
@@ -4712,10 +4854,6 @@ msgstr ""
 
 #: src/ui/connect_dialog/terminal.rs
 msgid "Editing on"
-msgstr ""
-
-#: src/ui/connect_dialog/terminal.rs
-msgid "Block every write from this app"
 msgstr ""
 
 #: src/ui/connect_dialog/terminal.rs
@@ -5870,10 +6008,6 @@ msgstr ""
 #: src/ui/export.rs
 #, rust-format
 msgid "Space includes or leaves out · {up} {down} move · drag ⋮⋮ to reorder"
-msgstr ""
-
-#: src/ui/export.rs
-msgid "None"
 msgstr ""
 
 #: src/ui/export.rs
@@ -7136,6 +7270,11 @@ msgid "Key passphrase for {connection}"
 msgstr ""
 
 #: src/ui/password_prompt.rs
+#, rust-format
+msgid "Wallet password for {connection}"
+msgstr ""
+
+#: src/ui/password_prompt.rs
 msgid "Save in keyring"
 msgstr ""
 
@@ -7566,6 +7705,15 @@ msgstr ""
 #: src/ui/picker.rs
 #, rust-format
 msgid "password and {secret}"
+msgstr ""
+
+#: src/ui/picker.rs
+msgid "wallet password"
+msgstr ""
+
+#: src/ui/picker.rs
+#, rust-format
+msgid "{secrets} and wallet password"
 msgstr ""
 
 #: src/ui/picker.rs

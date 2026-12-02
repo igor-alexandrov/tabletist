@@ -10,6 +10,7 @@ mod files;
 pub(crate) use files::source_line_id;
 mod group;
 mod join;
+mod oracle;
 mod reading;
 mod sheet;
 mod terminal;
@@ -53,18 +54,62 @@ fn type_hint(driver: Driver) -> Msgid {
     match driver {
         Driver::Sqlite => msgid("One database file on this computer"),
         Driver::Files => msgid("Opens CSV, Parquet, JSON, Excel and .duckdb files as tables"),
+        Driver::Oracle => msgid("Oracle Database 19c and later. Reads only in this version."),
         Driver::Postgres | Driver::MySql | Driver::BigQuery => msgid("Changes the fields below"),
     }
 }
+
+/// Whether the form is an Oracle connection's: a service, a SID, an alias
+/// or a descriptor, read-only in this version.
+fn is_oracle(form: &ConnectionForm) -> bool {
+    match form.driver {
+        Driver::Oracle => true,
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {
+            false
+        }
+    }
+}
+
+/// The TLS mode the form shows: Oracle has no `prefer`, which is `disable`.
+fn shown_tls(form: &ConnectionForm) -> TlsMode {
+    match is_oracle(form) {
+        true => form.oracle_tls(),
+        false => form.tls,
+    }
+}
+
+/// The TLS modes the form offers: all of them, but for Oracle, which has no
+/// "if the server can".
+pub(crate) fn tls_modes(form: &ConnectionForm) -> Vec<(TlsMode, Msgid)> {
+    TLS_MODES
+        .into_iter()
+        .filter(|(mode, _)| !(is_oracle(form) && *mode == TlsMode::Prefer))
+        .collect()
+}
+
+/// The placeholder of the Oracle form's service name: an example, not a
+/// word to translate.
+const ORACLE_SERVICE_HINT: &str = "FREEPDB1";
+
+/// What the Oracle form says under its SSL mode: which modes are TCP and
+/// which TCPS.
+const ORACLE_TLS_NOTE: Msgid = msgid(
+    "disable connects over plain TCP; the other modes use TCPS, a TLS listener (often port 2484).",
+);
 
 /// Whether the form is a Files connection's: no URL, a Source, keys of
 /// its own.
 fn is_files(form: &ConnectionForm) -> bool {
     match form.driver {
         Driver::Files => true,
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => false,
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Oracle => {
+            false
+        }
     }
 }
+
+/// What an Oracle connection's read-only box says: it is on, and fixed.
+const ORACLE_READ_ONLY_NOTE: Msgid = msgid("Oracle connections open read-only in this version.");
 
 /// What a Files connection's read-only box says while it is on.
 const FILES_READ_ONLY_NOTE: Msgid = msgid(
@@ -314,6 +359,15 @@ impl<'a> Skin<'a> {
             msgid("Keychain for the SSH secret")
         } else {
             msgid("Keyring for the SSH secret")
+        }
+    }
+
+    /// The name of the box that keeps an Oracle wallet's password.
+    fn wallet_keyring(&self) -> Msgid {
+        if self.look.keychain(crate::update::release::Os::current()) {
+            msgid("Keychain for the wallet password")
+        } else {
+            msgid("Keyring for the wallet password")
         }
     }
 
@@ -1042,12 +1096,15 @@ fn uses_ca_file(mode: TlsMode) -> bool {
 
 /// What an empty CA file means in each mode. verify-ca refuses the system
 /// roots: they vouch for any public certificate.
-fn ca_hint(mode: TlsMode) -> Msgid {
-    match mode {
-        TlsMode::Require => msgid("None (not checked)"),
-        TlsMode::VerifyCa => msgid("Required"),
-        TlsMode::VerifyFull => msgid("System certificates"),
-        TlsMode::Disable | TlsMode::Prefer => msgid("Not used"),
+fn ca_hint(form: &ConnectionForm) -> Msgid {
+    match (shown_tls(form), is_oracle(form)) {
+        (TlsMode::Require, _) => msgid("None (not checked)"),
+        // Oracle's verify-ca takes the system roots when no CA is named.
+        (TlsMode::VerifyCa, false) => msgid("Required"),
+        (TlsMode::VerifyCa | TlsMode::VerifyFull, true) | (TlsMode::VerifyFull, false) => {
+            msgid("System certificates")
+        }
+        (TlsMode::Disable | TlsMode::Prefer, _) => msgid("Not used"),
     }
 }
 
@@ -1062,8 +1119,8 @@ fn ca_field(
 ) {
     let role = TextRole::pick(skin.look, TextRole::MonoSecondary, TextRole::OBody);
     let height = skin.field_height();
-    let placeholder = skin.say(ca_hint(form.tls));
-    ui.add_enabled_ui(uses_ca_file(form.tls), |ui| {
+    let placeholder = skin.say(ca_hint(form));
+    ui.add_enabled_ui(uses_ca_file(shown_tls(form)), |ui| {
         let (field, clicked) = field_with_button(
             ui,
             &skin.say(msgid("Choose…")),
@@ -1234,6 +1291,7 @@ fn url_field(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) -> Response {
         Driver::MySql => "mysql://user@host/db",
         Driver::Postgres => "postgres://user@host/db",
         Driver::BigQuery => "bigquery:project-id?credentials=/path/key.json",
+        Driver::Oracle => "oracle://user@host/service",
         Driver::Files => "~/Data/exports",
     };
     let hint = hint(ui, example, role, skin);
@@ -1563,7 +1621,11 @@ fn status(form: &ConnectionForm, skin: &Skin) -> Option<Status> {
             // form when the type changes.
             let read = match driver {
                 Driver::Files => form.files_tested.as_ref(),
-                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => None,
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Oracle => None,
             };
             // What a Files connection's check in full still has to read:
             // "checking 2 files…".

@@ -86,8 +86,11 @@ impl Ddl {
     pub fn source(&self) -> Source {
         match self.driver {
             Driver::Postgres => Source::Catalog,
-            // DuckDB keeps a view's statement as it was made.
-            Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => Source::Stored,
+            // DuckDB keeps a view's statement as it was made, and so does
+            // Oracle's dictionary.
+            Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Oracle => {
+                Source::Stored
+            }
         }
     }
 
@@ -120,7 +123,7 @@ impl Ddl {
         }
         let sections = match self.driver {
             Driver::Postgres | Driver::MySql => true,
-            Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
+            Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Oracle => false,
         };
         let mut written = false;
         for part in &self.parts {

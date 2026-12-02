@@ -133,6 +133,8 @@ pub mod not_allowed;
 #[cfg(test)]
 mod not_allowed_tests;
 pub mod object_tabs;
+#[cfg(test)]
+mod oracle_tests;
 pub mod pane_hints;
 #[cfg(test)]
 mod pane_hints_tests;
@@ -284,7 +286,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             tabletist_db::Driver::Sqlite
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
-            | tabletist_db::Driver::BigQuery => false,
+            | tabletist_db::Driver::BigQuery
+            | tabletist_db::Driver::Oracle => false,
         },
         _ => false,
     };
@@ -4137,6 +4140,7 @@ value_tags   = true
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec: tabletist_db::ConnectSpec::sqlite(format!("/tmp/{name}.db")),
             agents: Default::default(),
         };
@@ -4240,6 +4244,7 @@ value_tags   = true
                     read_only: None,
                     password: crate::connections::PasswordMode::None,
                     ssh_secret: crate::connections::PasswordMode::None,
+                    wallet_secret: crate::connections::PasswordMode::None,
                     spec,
                     agents: Default::default(),
                 });
@@ -4313,6 +4318,7 @@ value_tags   = true
                 read_only: None,
                 password: crate::connections::PasswordMode::Ask,
                 ssh_secret: crate::connections::PasswordMode::None,
+                wallet_secret: crate::connections::PasswordMode::None,
                 spec,
                 agents: Default::default(),
             });
@@ -4837,6 +4843,7 @@ value_tags   = true
                 read_only: None,
                 password: crate::connections::PasswordMode::None,
                 ssh_secret: crate::connections::PasswordMode::None,
+                wallet_secret: crate::connections::PasswordMode::None,
                 spec,
                 agents: Default::default(),
             });
@@ -10159,6 +10166,7 @@ value_tags   = true
             read_only: None,
             password: crate::connections::PasswordMode::Ask,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec,
             agents: Default::default(),
         };
@@ -10193,6 +10201,7 @@ value_tags   = true
             read_only: None,
             password: crate::connections::PasswordMode::Ask,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec,
             agents: Default::default(),
         };
@@ -10877,6 +10886,7 @@ value_tags   = true
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec,
             agents: Default::default(),
         };
@@ -11785,6 +11795,7 @@ value_tags   = true
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec,
             agents: Default::default(),
         };
@@ -11812,6 +11823,7 @@ value_tags   = true
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec,
             agents: Default::default(),
         };

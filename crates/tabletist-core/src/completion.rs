@@ -672,6 +672,92 @@ mod tests {
         (label.to_owned(), insert.to_owned(), kind)
     }
 
+    /// What an Oracle list offers at `marked`: the catalog Oracle gives,
+    /// upper case, with the one table made with a quoted mixed-case name,
+    /// and one named like a reserved word.
+    fn oracle_offered(marked: &str) -> Vec<(String, String, Kind)> {
+        use ObjectKind::{Table, View};
+        let tree = tree_of(&[(
+            "SHOP",
+            &[
+                ("ORDERS", Table),
+                ("ORDER_ITEMS", Table),
+                ("Order Notes", Table),
+                ("LEVEL", View),
+                ("customers", Table),
+            ],
+        )]);
+        let schemas = vec!["SHOP".to_owned()];
+        let (site, typed) = site_at(marked);
+        let catalog = catalog(Dialect::Oracle, &tree, Some("SHOP"), &schemas);
+        list(&site, &typed, false, &catalog, KeywordCase::Upper)
+            .candidates
+            .into_iter()
+            .map(|c| (c.label, c.insert, c.kind))
+            .collect()
+    }
+
+    #[test]
+    fn oracle_offers_its_upper_case_names_bare_and_the_others_quoted() {
+        let rows = oracle_offered("SELECT * FROM |");
+        let table = |label: &str| {
+            rows.iter()
+                .find(|(shown, _, _)| shown == label)
+                .map(|(_, insert, _)| insert.as_str())
+        };
+        assert_eq!(table("ORDERS"), Some("ORDERS"));
+        assert_eq!(table("ORDER_ITEMS"), Some("ORDER_ITEMS"));
+        assert_eq!(table("Order Notes"), Some("\"Order Notes\""));
+        // Lower case is a different name in Oracle: it needs its quotes.
+        assert_eq!(table("customers"), Some("\"customers\""));
+        // A reserved word is quoted, as it is on every engine.
+        assert_eq!(table("LEVEL"), Some("\"LEVEL\""));
+    }
+
+    #[test]
+    fn oracle_matches_what_is_typed_in_any_case() {
+        let inserts = |marked: &str| -> Vec<String> {
+            oracle_offered(marked)
+                .into_iter()
+                .filter(|(_, _, kind)| *kind == Kind::Table)
+                .map(|(_, insert, _)| insert)
+                .collect()
+        };
+        for marked in [
+            "SELECT * FROM ord|",
+            "SELECT * FROM ORD|",
+            "SELECT * FROM Ord|",
+        ] {
+            assert_eq!(
+                inserts(marked),
+                ["\"Order Notes\"", "ORDER_ITEMS", "ORDERS"],
+                "{marked}"
+            );
+        }
+        // A typed name that is the bare name already is not offered again.
+        let (site, typed) = site_at("SELECT * FROM orders|");
+        let (tree, schemas) = (
+            tree_of(&[("SHOP", &[("ORDERS", ObjectKind::Table)])]),
+            vec!["SHOP".to_owned()],
+        );
+        let catalog = catalog(Dialect::Oracle, &tree, Some("SHOP"), &schemas);
+        let listed = list(&site, &typed, false, &catalog, KeywordCase::Upper);
+        assert_eq!(labels_of(&listed.candidates), ["ORDERS"]);
+        assert!(listed.only_repeats(&typed));
+    }
+
+    #[test]
+    fn oracle_offers_its_own_keywords() {
+        let words = keywords_in(Dialect::Oracle, "SELECT * FROM t CONN|", true);
+        assert_eq!(words, ["connect"]);
+        assert_eq!(
+            keywords_in(Dialect::Oracle, "SELECT SYSD|", true),
+            ["sysdate"]
+        );
+        // MySQL's do not leak in.
+        assert!(keywords_in(Dialect::Oracle, "SELECT * FROM t REGE|", true).is_empty());
+    }
+
     #[test]
     fn a_table_site_offers_tables_schemas_and_cte_names() {
         assert_eq!(

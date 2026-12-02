@@ -9,7 +9,7 @@ use tabletist_db::{Driver, TlsMode};
 use crate::connections::PasswordMode;
 use crate::env::Environment;
 use crate::i18n::{Msgid, gettext, msgid};
-use crate::model::{Action, ConnectionForm, SshAuthKind};
+use crate::model::{Action, ConnectionForm, OracleKind, SshAuthKind};
 use crate::style::Icon;
 use crate::theme;
 use crate::typography::{Text, TextRole};
@@ -146,7 +146,7 @@ pub(super) fn header(
 }
 
 /// macOS: a label over what `add` draws, 5 apart, naming it.
-fn labelled(
+pub(super) fn labelled(
     ui: &mut Ui,
     text: &str,
     role: TextRole,
@@ -161,7 +161,13 @@ fn labelled(
 /// macOS: the "Keychain" check box beside a secret, on the field's line.
 /// Screen readers hear `name`, which says whose secret it keeps.
 /// `below_label` puts it beside a field that has its label above it.
-fn keyring_box(ui: &mut Ui, mode: &mut PasswordMode, name: Msgid, below_label: bool, skin: &Skin) {
+pub(super) fn keyring_box(
+    ui: &mut Ui,
+    mode: &mut PasswordMode,
+    name: Msgid,
+    below_label: bool,
+    skin: &Skin,
+) {
     let Skin { look, palette, .. } = *skin;
     if below_label {
         let line = TextRole::Secondary.row_height(ui.ctx(), look.faces);
@@ -295,6 +301,17 @@ pub(super) fn body(
                             security(ui, form, skin, actions);
                         });
                     }
+                    Driver::Oracle => {
+                        fieldset(ui, &skin.say(msgid("Server")), skin, |ui| {
+                            server(ui, form, skin, actions);
+                        });
+                        ui.add_space(12.0);
+                        super::oracle::section(ui, form, skin, actions);
+                        ui.add_space(18.0);
+                        fieldset(ui, &skin.say(msgid("Security")), skin, |ui| {
+                            security(ui, form, skin, actions);
+                        });
+                    }
                 }
                 ui.add_space(18.0);
                 safety(ui, form, skin);
@@ -397,24 +414,38 @@ fn server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec
     let small = TextRole::Secondary;
     let height = skin.field_height();
     let columns = [Column::Fr(1.0), Column::Px(96.0)];
-    row(ui, 12.0, &columns, |ui, column| {
-        if column == 0 {
-            labelled(ui, &skin.say(msgid("Host")), small, skin, |ui| {
-                ui.add(input(ui, &mut form.host, role, height, skin))
-            });
-        } else {
-            labelled(ui, &skin.say(msgid("Port")), small, skin, |ui| {
-                ui.add(input(ui, &mut form.port, role, height, skin))
-            });
-        }
-    });
-    ui.add_space(10.0);
-    let same = skin.say(msgid("Same as the user"));
-    labelled(ui, &skin.say(msgid("Database")), small, skin, |ui| {
-        let hint = hint(ui, &same, role, skin);
-        ui.add(input(ui, &mut form.database, role, height, skin).hint_text(hint))
-    });
-    ui.add_space(10.0);
+    // An Oracle alias or descriptor carries its own address; a SID is the
+    // name, and sits under Advanced.
+    let oracle = super::is_oracle(form);
+    let own = oracle && form.oracle_kind.has_own_address();
+    if !own {
+        row(ui, 12.0, &columns, |ui, column| {
+            if column == 0 {
+                labelled(ui, &skin.say(msgid("Host")), small, skin, |ui| {
+                    ui.add(input(ui, &mut form.host, role, height, skin))
+                });
+            } else {
+                labelled(ui, &skin.say(msgid("Port")), small, skin, |ui| {
+                    ui.add(input(ui, &mut form.port, role, height, skin))
+                });
+            }
+        });
+        ui.add_space(10.0);
+    }
+    if !oracle {
+        let same = skin.say(msgid("Same as the user"));
+        labelled(ui, &skin.say(msgid("Database")), small, skin, |ui| {
+            let hint = hint(ui, &same, role, skin);
+            ui.add(input(ui, &mut form.database, role, height, skin).hint_text(hint))
+        });
+        ui.add_space(10.0);
+    } else if form.oracle_kind == OracleKind::Service {
+        labelled(ui, &skin.say(msgid("Service name")), small, skin, |ui| {
+            let hint = hint(ui, super::ORACLE_SERVICE_HINT, role, skin);
+            ui.add(input(ui, &mut form.database, role, height, skin).hint_text(hint))
+        });
+        ui.add_space(10.0);
+    }
     row(ui, 12.0, &columns, |ui, column| {
         if column == 0 {
             labelled(ui, &skin.say(msgid("User")), small, skin, |ui| {
@@ -466,22 +497,17 @@ fn security(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut V
         |ui, column| {
             if column == 0 {
                 let width = ui.available_width();
+                let mut tls = super::shown_tls(form);
                 labelled(ui, &skin.say(msgid("SSL mode")), small, skin, |ui| {
-                    select(ui, "tls-mode", tls_label(form.tls).english(), width, skin)
+                    select(ui, "tls-mode", tls_label(tls).english(), width, skin)
                         .show(ui, look, palette, |ui| {
-                            for (mode, label) in TLS_MODES {
-                                menu::value(
-                                    ui,
-                                    &mut form.tls,
-                                    mode,
-                                    label.english(),
-                                    look,
-                                    palette,
-                                );
+                            for (mode, label) in super::tls_modes(form) {
+                                menu::value(ui, &mut tls, mode, label.english(), look, palette);
                             }
                         })
                         .response
                 });
+                form.tls = tls;
             } else {
                 let label = widgets::label(
                     ui,
@@ -495,23 +521,39 @@ fn security(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut V
             }
         },
     );
+    if super::is_oracle(form) {
+        ui.add_space(6.0);
+        note(ui, &skin.say(super::ORACLE_TLS_NOTE), palette.dim, skin);
+    }
     if form.password_can_be_intercepted() {
         ui.add_space(10.0);
         intercept_warning(ui, skin);
     }
     ui.add_space(12.0);
+    // An Oracle connection that cannot be tunnelled says why, beside a box
+    // that is off and fixed.
+    let refusal = form
+        .oracle_tunnel_refusal()
+        .filter(|_| super::is_oracle(form));
     // A line of text, not a row as tall as a field: the tunnel's fields
     // follow 10 below it.
     ui.scope(|ui| {
         ui.spacing_mut().interact_size.y = widgets::body(look).row_height(ui.ctx(), look.faces);
-        widgets::checkbox(
-            ui,
-            &mut form.ssh,
-            &skin.say(msgid("Connect through SSH tunnel")),
-            look,
-            palette,
-        );
+        ui.add_enabled_ui(refusal.is_none(), |ui| {
+            let before = form.ssh_in_use();
+            let mut tunnel = before;
+            let name = skin.say(msgid("Connect through SSH tunnel"));
+            widgets::checkbox(ui, &mut tunnel, &name, look, palette);
+            if tunnel != before {
+                form.ssh = tunnel;
+            }
+        });
     });
+    if let Some(reason) = refusal {
+        ui.add_space(6.0);
+        note(ui, &skin.say(reason), palette.dim, skin);
+        return;
+    }
     if !form.ssh {
         return;
     }
@@ -696,11 +738,14 @@ const READ_ONLY_NOTE: Msgid =
 fn safety(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
     let Skin { look, palette, .. } = *skin;
     let title = skin.say(msgid("Open read-only"));
-    // A Files connection's note says what a save does to its files.
-    let note = match (super::is_files(form), form.read_only()) {
-        (true, true) => skin.say(super::FILES_READ_ONLY_NOTE),
-        (true, false) => super::files_editing_note(form, skin.locale),
-        (false, _) => skin.say(READ_ONLY_NOTE),
+    // A Files connection's note says what a save does to its files, an
+    // Oracle connection's why the box is fixed.
+    let oracle = super::is_oracle(form);
+    let note = match (super::is_files(form), oracle, form.read_only()) {
+        (_, true, _) => skin.say(super::ORACLE_READ_ONLY_NOTE),
+        (true, false, true) => skin.say(super::FILES_READ_ONLY_NOTE),
+        (true, false, false) => super::files_editing_note(form, skin.locale),
+        (false, false, _) => skin.say(READ_ONLY_NOTE),
     };
     egui::Frame::new()
         .fill(skin.env.bar_bg())
@@ -708,29 +753,32 @@ fn safety(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
         .inner_margin(egui::Margin::symmetric(14, 12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                let on = form.read_only();
-                let mut toggled = env_check(ui, on, &title, skin).clicked();
-                ui.vertical(|ui| {
-                    // The title toggles the box under the pointer, as a
-                    // check box's own label does. It takes clicks alone:
-                    // the box stays the one check box and the one Tab stop.
-                    let label = Text::one(look, TextRole::UiBodyStrong, &title, palette.text)
-                        .layout(ui.ctx())
-                        .label_sense(ui, Sense::CLICK);
-                    toggled |= label.clicked();
-                    ui.add_space(2.0);
-                    // The secondary colour, warmed by the environment's
-                    // text colour: 0.4 is the share at which production's
-                    // red on the light palette comes out in the design's
-                    // tone.
-                    let tone = theme::mix(palette.secondary, skin.env_ink(&skin.env), 0.4);
-                    widgets::label(ui, TextRole::Secondary, &note, tone, look);
+            // Fixed on for Oracle: the box cannot be changed.
+            ui.add_enabled_ui(!oracle, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    let on = form.read_only();
+                    let mut toggled = env_check(ui, on, &title, skin).clicked();
+                    ui.vertical(|ui| {
+                        // The title toggles the box under the pointer, as a
+                        // check box's own label does. It takes clicks alone:
+                        // the box stays the one check box and the one Tab stop.
+                        let label = Text::one(look, TextRole::UiBodyStrong, &title, palette.text)
+                            .layout(ui.ctx())
+                            .label_sense(ui, Sense::CLICK);
+                        toggled |= label.clicked();
+                        ui.add_space(2.0);
+                        // The secondary colour, warmed by the environment's
+                        // text colour: 0.4 is the share at which production's
+                        // red on the light palette comes out in the design's
+                        // tone.
+                        let tone = theme::mix(palette.secondary, skin.env_ink(&skin.env), 0.4);
+                        widgets::label(ui, TextRole::Secondary, &note, tone, look);
+                    });
+                    if toggled {
+                        form.read_only = Some(!on);
+                    }
                 });
-                if toggled {
-                    form.read_only = Some(!on);
-                }
             });
         });
 }

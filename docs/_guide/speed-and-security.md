@@ -66,7 +66,7 @@ to a CSV file in about 1.8 seconds, the connection included.
 - **TLS.** Choose `verify-full` and Tabletist checks the server's
   certificate and its host name. When the mode you chose would let
   someone on the network read the password, the connection dialog says
-  so. [Read about TLS]({% link _reference/connections.md %}#tls).
+  so. [Read about TLS]({% link _reference/connections.md %}#tls). Oracle's TLS (its TCPS port) is offered too but was not tried against a server yet, and Oracle's own network encryption needs the optional thick mode. Oracle's TLS (TCPS) is offered too but was not tried against a server yet, and Oracle's own network encryption needs the optional thick mode.
 - **No password in plain text.** When a MySQL server asks for the
   password in plain text, as AWS RDS IAM authentication does, Tabletist
   sends it only over TLS. Without TLS the connection fails instead.
@@ -97,7 +97,11 @@ Read-only is the database's to keep, not a guess from a statement's
 words. With **Open read-only** the session itself is read-only on
 PostgreSQL and MySQL, and a SQLite file is opened read-only. A run in the
 SQL editor's Read-only mode happens in a read-only transaction that is
-rolled back. BigQuery has no transactions, so a BigQuery connection is
+rolled back. Oracle is the exception: its read-only transaction does not
+stop DDL, so on an Oracle connection (read-only in this version) Tabletist
+itself refuses everything but a query before it is sent. For a connection
+that cannot change anything, give it a database user with only `SELECT`
+grants. BigQuery has no transactions, so a BigQuery connection is
 always read-only and runs only the statements Tabletist can tell are
 reads.
 

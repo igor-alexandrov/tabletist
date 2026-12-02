@@ -64,6 +64,11 @@ mysql_async = { version = "0.37", default-features = false, features = ["default
 # run. Moves with mysql_async; mysql.rs fails to compile if the two drift apart.
 mysql_common = { version = "0.37", default-features = false }
 
+# Oracle Database in thin mode (pure Rust, no Instant Client): the vendored
+# beta, patched for ring only, a cancel handle and no panic on native
+# network encryption (vendor/oracledb/VENDORED.md). Only `src/oracle*` calls it.
+oracledb = { path = "../../vendor/oracledb" }
+
 # The plans PostgreSQL and MySQL give in JSON, read for the tables an
 # agent's statement would scan (`agent`'s hidden tables). Already in the
 # tree through the app and mysql_async.

@@ -122,6 +122,10 @@ pub struct SavedConnection {
     /// How the SSH password or key passphrase is kept, when there is one.
     #[serde(default)]
     pub ssh_secret: PasswordMode,
+    /// How an Oracle wallet's password is kept, when the connection has a
+    /// wallet.
+    #[serde(default)]
+    pub wallet_secret: PasswordMode,
     pub spec: ConnectSpec,
     /// What agents may do on it. The JSON of older versions has none, and
     /// reads as Off.
@@ -153,7 +157,8 @@ fn read_only_of(
 ) -> bool {
     use tabletist_db::Driver;
     read_only.unwrap_or(match driver {
-        Driver::Files => true,
+        // Version 1 of Oracle only reads.
+        Driver::Files | Driver::Oracle => true,
         Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery => {
             environment.read_only_by_default()
         }
@@ -245,6 +250,8 @@ struct StoredConnection {
     password: PasswordMode,
     #[serde(default)]
     ssh_secret: PasswordMode,
+    #[serde(default)]
+    wallet_secret: PasswordMode,
     spec: ConnectSpec,
 }
 
@@ -343,6 +350,7 @@ impl StoredConnection {
             read_only: self.read_only,
             password: self.password,
             ssh_secret: self.ssh_secret,
+            wallet_secret: self.wallet_secret,
             spec: self.spec,
             agents: Default::default(),
         };
@@ -693,6 +701,20 @@ mod tests {
     use tabletist_db::ConnectSpec;
 
     #[test]
+    fn an_oracle_connection_opens_read_only_in_every_environment() {
+        for environment in [
+            Environment::Local,
+            Environment::Dev,
+            Environment::Production,
+        ] {
+            assert!(
+                read_only_of(tabletist_db::Driver::Oracle, None, environment),
+                "{environment:?}"
+            );
+        }
+    }
+
+    #[test]
     fn last_use_reads_as_the_picker_says_it() {
         // 2026-09-29 12:00 UTC.
         let now = 1_790_683_200;
@@ -735,6 +757,7 @@ mod tests {
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            wallet_secret: PasswordMode::None,
             spec: ConnectSpec::sqlite(file),
             agents: Default::default(),
         }

@@ -93,6 +93,7 @@ fn text(text: &str) -> Value {
 fn placed(connection: &Connection, sql: &str) -> String {
     match connection.dialect() {
         Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => sql.to_owned(),
+        Dialect::Oracle => unreachable!("no Oracle connection opens yet"),
         Dialect::Postgres => {
             let mut number = 0;
             sql.chars()
@@ -276,7 +277,7 @@ async fn a_read_checked_for_another_database_is_not_run(connection: &Connection,
     let other = match connection.dialect() {
         Dialect::Postgres => Dialect::MySql,
         Dialect::MySql => Dialect::Sqlite,
-        Dialect::Sqlite | Dialect::BigQuery => Dialect::Postgres,
+        Dialect::Sqlite | Dialect::BigQuery | Dialect::Oracle => Dialect::Postgres,
         Dialect::DuckDb => Dialect::Sqlite,
     };
     let read = agent::check_read(other, "SELECT title FROM books", &[]).unwrap();
@@ -347,7 +348,9 @@ async fn a_hidden_table_is_never_read(connection: &Connection, on: &str) {
     // table expression, and through a view.
     let quoted = match connection.dialect() {
         Dialect::MySql | Dialect::BigQuery => "SELECT * FROM `CUSTOMERS`",
-        Dialect::Postgres | Dialect::Sqlite | Dialect::DuckDb => "SELECT * FROM \"CUSTOMERS\"",
+        Dialect::Postgres | Dialect::Sqlite | Dialect::DuckDb | Dialect::Oracle => {
+            "SELECT * FROM \"CUSTOMERS\""
+        }
     };
     for sql in [
         "SELECT * FROM customers",
@@ -383,6 +386,7 @@ async fn a_hidden_table_is_never_read(connection: &Connection, on: &str) {
             "SELECT count(*) FROM information_schema.tables"
         }
         Dialect::BigQuery => "SELECT count(*) FROM bookshop.INFORMATION_SCHEMA.TABLES",
+        Dialect::Oracle => "SELECT count(*) FROM sys.all_tables",
     };
     let error = hiding(connection, &customers, catalog).await.unwrap_err();
     assert_eq!(error, Error::Agent(Refusal::SystemCatalog), "{on}");
@@ -481,14 +485,14 @@ async fn a_hidden_table_is_never_read(connection: &Connection, on: &str) {
             let error = hiding(connection, &customers, hinted).await.unwrap_err();
             assert_eq!(error, hidden_refusal("customers", None), "{on}");
         }
-        Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {}
+        Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb | Dialect::Oracle => {}
     }
     // What is hidden, asked outside a statement, as the server asks it to
     // leave hidden tables out of what it says of the schema.
     let home = match connection.dialect() {
         Dialect::Sqlite | Dialect::DuckDb => "main",
         Dialect::Postgres => "public",
-        Dialect::MySql | Dialect::BigQuery => "bookshop",
+        Dialect::MySql | Dialect::BigQuery | Dialect::Oracle => "bookshop",
     };
     let hidden = connection
         .agent_hidden(&Sources::person(customers.clone(), Vec::new()))
@@ -606,6 +610,7 @@ async fn a_masked_column_is_used_only_as_it_is(connection: &Connection, on: &str
         Dialect::Sqlite => "SELECT count(*) FROM sqlite_master",
         Dialect::BigQuery => "SELECT count(*) FROM bookshop.INFORMATION_SCHEMA.TABLES",
         Dialect::DuckDb => "SELECT count(*) FROM duckdb_tables()",
+        Dialect::Oracle => "SELECT count(*) FROM sys.all_tables",
     };
     assert_eq!(
         masking(connection, &email, catalog).await.unwrap_err(),
@@ -2320,5 +2325,171 @@ mod mysql {
         let ended = asked(&connection, &slow(5), &[], short).await;
         assert_eq!(ended.unwrap_err(), Error::Timeout);
         assert_eq!(rows_of(&connection, limit, on).await, none);
+    }
+}
+
+/// What an agent may send on Oracle is decided on the text alone, so these
+/// need no server. The reads that run on a live Oracle (the Bookshop in
+/// `TABLETIST_TEST_ORACLE_URL`) come with the driver's adapter.
+mod oracle_gate {
+    use tabletist_db::Dialect;
+    use tabletist_db::agent::{
+        self, OracleBind, Param, ParamFault, Refusal, Sources, TableName, Tables, Writes,
+    };
+
+    fn check(sql: &str) -> Result<agent::Read, Refusal> {
+        agent::check_read(Dialect::Oracle, sql, &[])
+    }
+
+    fn refused(sql: &str) -> Refusal {
+        check(sql).expect_err(sql)
+    }
+
+    #[test]
+    fn the_reads_a_person_writes_pass() {
+        for sql in [
+            "SELECT * FROM books",
+            "SELECT title FROM books WHERE price > 10 ORDER BY title FETCH FIRST 5 ROWS ONLY;",
+            "WITH b AS (SELECT * FROM books) SELECT count(*) FROM b",
+            "SELECT /*+ INDEX(b ix_books) */ * FROM books b",
+            "SELECT/**/1 FROM dual",
+            "SELECT 'dbms_lock.sleep(5) and utl_http.request(x)' AS note FROM dual",
+            "SELECT * FROM books MINUS SELECT * FROM old_books",
+            "SELECT a.name, b.title FROM authors a, books b WHERE a.id = b.author_id(+)",
+            "SELECT LEVEL, name FROM authors CONNECT BY PRIOR id = parent_id START WITH parent_id IS NULL",
+            "SELECT * FROM (SELECT t.*, ROW_NUMBER() OVER (ORDER BY id) rn FROM books t) WHERE rn <= 3",
+        ] {
+            check(sql).unwrap_or_else(|refusal| panic!("{sql}: {refusal}"));
+        }
+    }
+
+    #[test]
+    fn packages_links_and_inline_plsql_are_refused() {
+        for sql in [
+            "SELECT dbms_lock.sleep(5) FROM dual",
+            "SELECT utl_http.request('http://example.com') FROM dual",
+            "SELECT UTL_FILE.fopen('D', 'f', 'r') FROM dual",
+            "SELECT * FROM books@other_db",
+            "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1 END SELECT f FROM dual",
+            "SELECT my_schema.my_function(1) FROM dual",
+            "SELECT my_function(1) FROM dual",
+            "SELECT sys_context('USERENV', 'SESSION_USER') FROM dual",
+            "SELECT seq.NEXTVAL FROM dual",
+        ] {
+            let refusal = refused(sql);
+            assert!(
+                matches!(
+                    refusal,
+                    Refusal::FunctionNotAllowed(_) | Refusal::NotAllowed(_)
+                ),
+                "{sql}: {refusal:?}"
+            );
+            // Named for the agent, so it can act on it.
+            assert!(
+                refusal.to_string().ends_with("not available to agents."),
+                "{sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_writes_or_is_not_a_query_is_refused() {
+        assert_eq!(
+            refused("INSERT INTO books (id) VALUES (1)"),
+            Refusal::NotReadOnly(Writes::Insert)
+        );
+        assert_eq!(
+            refused("DELETE FROM books"),
+            Refusal::NotReadOnly(Writes::Delete)
+        );
+        assert_eq!(
+            refused("SELECT * FROM books FOR UPDATE"),
+            Refusal::NotReadOnly(Writes::Lock)
+        );
+        assert_eq!(
+            refused("SELECT id INTO v FROM books"),
+            Refusal::NotReadOnly(Writes::Into)
+        );
+        for sql in [
+            "CREATE TABLE t (a NUMBER)",
+            "DROP TABLE books",
+            "TRUNCATE TABLE books",
+            "BEGIN NULL END",
+            "DECLARE v NUMBER BEGIN NULL END",
+            "CALL do_it()",
+            "EXPLAIN PLAN FOR SELECT 1 FROM dual",
+            "ALTER SESSION SET CURRENT_SCHEMA = hr",
+            "BEGIN NULL; END;",
+        ] {
+            assert!(matches!(refused(sql), Refusal::NotAllowed(_)), "{sql}");
+        }
+        assert_eq!(
+            refused("SELECT 1 FROM dual; SELECT 2 FROM dual"),
+            Refusal::TooManyStatements
+        );
+    }
+
+    #[test]
+    fn what_the_parser_cannot_read_is_refused_and_a_rewrite_is_suggested() {
+        assert_eq!(refused("SELECT FROM WHERE ("), Refusal::NotParsed);
+        for sql in [
+            "SELECT MAX(x) KEEP (DENSE_RANK LAST ORDER BY d) FROM t",
+            "SELECT id FROM t CONNECT BY PRIOR id = p ORDER SIBLINGS BY id",
+            "SELECT * FROM t AS OF TIMESTAMP SYSTIMESTAMP",
+        ] {
+            let refusal = refused(sql);
+            assert!(matches!(refusal, Refusal::Unsupported { .. }), "{sql}");
+            assert_eq!(refusal.code(), "not_parsed");
+        }
+    }
+
+    #[test]
+    fn placeholders_are_numbered_and_their_values_typed() {
+        let sql = "SELECT * FROM books WHERE price > :1 AND title = :2";
+        let params = [Param::Float(9.5), Param::Text("Dune".into())];
+        let read = agent::check_read(Dialect::Oracle, sql, &params).expect("a read");
+        assert_eq!(
+            agent::oracle_binds(&read),
+            [
+                (1, OracleBind::Number("9.5".into())),
+                (2, OracleBind::Text("Dune".into()))
+            ]
+        );
+        for (sql, written) in [
+            ("SELECT :name FROM dual", ":name"),
+            ("SELECT ? FROM dual", "?"),
+            ("SELECT $1 FROM dual", "$1"),
+        ] {
+            let refusal = agent::check_read(Dialect::Oracle, sql, &[Param::Int(1)]);
+            assert!(
+                matches!(
+                    refusal,
+                    Err(Refusal::InvalidParams(ParamFault::Placeholder { .. }))
+                ),
+                "{written}: {refusal:?}"
+            );
+        }
+        assert_eq!(
+            agent::check_read(Dialect::Oracle, sql, &params[..1]).unwrap_err(),
+            Refusal::InvalidParams(ParamFault::Count {
+                expected: 2,
+                sent: 1
+            })
+        );
+    }
+
+    #[test]
+    fn a_rule_that_hides_or_masks_makes_the_connection_unavailable() {
+        let hides = Sources::person(
+            Tables::AllExcept(vec![TableName {
+                schema: None,
+                name: "salaries".into(),
+            }]),
+            Vec::new(),
+        );
+        let refusal = agent::kept(Dialect::Oracle, &hides).unwrap_err();
+        assert_eq!(refusal, Refusal::NotKeptOnOracle);
+        assert_eq!(refusal.code(), "connection_unavailable");
+        assert!(agent::kept(Dialect::Oracle, &Sources::default()).is_ok());
     }
 }

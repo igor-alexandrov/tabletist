@@ -20,6 +20,7 @@ pub fn show(ctx: &egui::Context, paint: Paint, prompt: &mut PasswordPrompt) -> V
                 SecretKind::Database => gettext(locale, "Password for {connection}"),
                 SecretKind::SshPassword => gettext(locale, "SSH password for {connection}"),
                 SecretKind::SshPassphrase => gettext(locale, "Key passphrase for {connection}"),
+                SecretKind::Wallet => gettext(locale, "Wallet password for {connection}"),
             };
             let title = title.replace("{connection}", &prompt.name);
             let title = widgets::label(

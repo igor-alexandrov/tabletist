@@ -27,6 +27,7 @@ pub enum Engine {
     Sqlite,
     BigQuery,
     DuckDb,
+    Oracle,
 }
 
 impl Engine {
@@ -42,6 +43,7 @@ impl Engine {
             (Driver::Sqlite, _) => Self::Sqlite,
             (Driver::BigQuery, _) => Self::BigQuery,
             (Driver::Files, _) => Self::DuckDb,
+            (Driver::Oracle, _) => Self::Oracle,
         }
     }
 
@@ -52,6 +54,7 @@ impl Engine {
             Self::Sqlite => Dialect::Sqlite,
             Self::BigQuery => Dialect::BigQuery,
             Self::DuckDb => Dialect::DuckDb,
+            Self::Oracle => Dialect::Oracle,
         }
     }
 }
@@ -135,7 +138,8 @@ pub fn path(
             let arrow = if document { "->" } else { "->>" };
             format!("{name}{arrow}{}", literal(&pointer(&steps)))
         }
-        Engine::MariaDb | Engine::BigQuery => {
+        // Oracle 12.1 and later read the same two functions.
+        Engine::MariaDb | Engine::BigQuery | Engine::Oracle => {
             let function = if document { "JSON_QUERY" } else { "JSON_VALUE" };
             format!("{function}({name}, {})", literal(&json_path(&steps)))
         }
@@ -521,6 +525,14 @@ mod tests {
         assert_eq!(on(Engine::Postgres), "notes::jsonb->'tags'->>0");
         assert_eq!(on(Engine::DuckDb), "notes->>'/tags/0'");
         assert_eq!(on(Engine::MySql), "notes->>'$.tags[0]'");
+    }
+
+    #[test]
+    fn oracle_reads_a_path_with_json_value_and_json_query() {
+        assert_eq!(Engine::of(Driver::Oracle, None), Engine::Oracle);
+        let value = path(COVER, &[0], Engine::Oracle, "image_data", ValueKind::Json).unwrap();
+        assert!(value.starts_with("JSON_"), "{value}");
+        assert!(value.contains("image_data"), "{value}");
     }
 
     #[test]

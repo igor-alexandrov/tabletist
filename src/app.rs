@@ -24,7 +24,7 @@ use crate::model::{
     TextPrint, Tree, TreeKey, TreeNode, Wanted, Workspace,
 };
 use crate::paths::AppDirs;
-use crate::secrets::{SecretString, password_account, ssh_account};
+use crate::secrets::{SecretString, password_account, ssh_account, wallet_account};
 use crate::settings::{Loaded, Settings, SettingsFile, Source};
 use crate::style;
 use crate::theme::{self, Catalog, Palette};
@@ -72,8 +72,9 @@ enum SecretPurpose {
 #[derive(Debug)]
 struct PendingStore {
     conn: crate::connections::ConnectionId,
-    /// The SSH secret rather than the database password.
-    ssh: bool,
+    /// Which secret it is: the database password, the SSH secret, or an
+    /// Oracle wallet's password.
+    kind: SecretKind,
     /// A write rather than a delete.
     saving: bool,
     /// Switch the connection to keyring mode once the write lands.
@@ -3270,13 +3271,17 @@ impl App {
                     // A Files connection has no URL to show.
                     match driver {
                         Driver::Files => form.url_mode = false,
-                        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {}
+                        Driver::Postgres
+                        | Driver::MySql
+                        | Driver::Sqlite
+                        | Driver::BigQuery
+                        | Driver::Oracle => {}
                     }
                     match driver {
                         // No port or password of its own to default.
                         Driver::Sqlite | Driver::BigQuery => {}
                         Driver::Files => self.read_form_source(),
-                        Driver::Postgres | Driver::MySql => {
+                        Driver::Postgres | Driver::MySql | Driver::Oracle => {
                             if form.port.trim().is_empty() || form.port.trim() == old_default {
                                 form.port = driver.default_port().to_string();
                             }
@@ -3312,12 +3317,19 @@ impl App {
                 if let Some(workspace) = self.workspace_mut(tab) {
                     *kind.slot(&mut workspace.secrets) = Some(password);
                     // Saved only once the server accepts it (see Connected).
-                    if kind.is_ssh() {
-                        workspace.save_ssh = save;
-                        workspace.needs_ssh_prompt = None;
-                    } else {
-                        workspace.save_password = save;
-                        workspace.needs_prompt = None;
+                    match kind {
+                        SecretKind::SshPassword | SecretKind::SshPassphrase => {
+                            workspace.save_ssh = save;
+                            workspace.needs_ssh_prompt = None;
+                        }
+                        SecretKind::Database => {
+                            workspace.save_password = save;
+                            workspace.needs_prompt = None;
+                        }
+                        SecretKind::Wallet => {
+                            workspace.save_wallet = save;
+                            workspace.needs_wallet_prompt = None;
+                        }
                     }
                 }
                 self.ensure_connecting(tab);
@@ -3566,10 +3578,13 @@ impl App {
                         });
                     }
                     if removed.password == PasswordMode::Keyring {
-                        self.store_secret(&id, false, None, false);
+                        self.store_secret(&id, SecretKind::Database, None, false);
                     }
                     if removed.ssh_secret == PasswordMode::Keyring {
-                        self.store_secret(&id, true, None, false);
+                        self.store_secret(&id, SecretKind::SshPassword, None, false);
+                    }
+                    if removed.wallet_secret == PasswordMode::Keyring {
+                        self.store_secret(&id, SecretKind::Wallet, None, false);
                     }
                 }
             }
@@ -3610,6 +3625,17 @@ impl App {
                 if let Some(Dialog::Connection(form)) = &mut self.dialog {
                     form.pick_request = Some(request);
                     form.pick_target = PickTarget::Folder;
+                    self.backend.pick_folder(request);
+                }
+            }
+            Action::PickTnsAdmin | Action::PickWallet => {
+                let request = RequestId(self.next_id());
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    form.pick_request = Some(request);
+                    form.pick_target = match action {
+                        Action::PickTnsAdmin => PickTarget::TnsAdmin,
+                        _ => PickTarget::Wallet,
+                    };
                     self.backend.pick_folder(request);
                 }
             }
@@ -3793,6 +3819,7 @@ impl App {
                 let mut secrets = Secrets::default();
                 let mut loads = Vec::new();
                 let ssh_kind = SecretKind::for_ssh(&spec);
+                let wallet_kind = SecretKind::for_wallet(&spec);
                 for (kind, typed, saved, stale, account) in [
                     (
                         Some(SecretKind::Database),
@@ -3808,6 +3835,13 @@ impl App {
                         form.ssh_secret_is_stale(),
                         ssh_account,
                     ),
+                    (
+                        wallet_kind,
+                        &form.wallet_password,
+                        form.wallet_password_is_saved(),
+                        form.wallet_password_is_stale(),
+                        wallet_account,
+                    ),
                 ] {
                     let Some(kind) = kind else {
                         continue;
@@ -3819,10 +3853,16 @@ impl App {
                     } else if stale {
                         // The saved secret was for another server: never
                         // send it anywhere else.
-                        form.test = TestState::Failed(if kind.is_ssh() {
-                            "The SSH server changed; type its secret to test.".into()
-                        } else {
-                            "The server changed; type its password to test.".into()
+                        form.test = TestState::Failed(match kind {
+                            SecretKind::SshPassword | SecretKind::SshPassphrase => {
+                                "The SSH server changed; type its secret to test.".into()
+                            }
+                            SecretKind::Database => {
+                                "The server changed; type its password to test.".into()
+                            }
+                            SecretKind::Wallet => {
+                                "The wallet changed; type its password to test.".into()
+                            }
                         });
                         return;
                     }
@@ -4415,11 +4455,7 @@ impl App {
             }
             // Not held, and kept in the keyring.
             let kind = step.kind;
-            let account = if kind.is_ssh() {
-                ssh_account(&conn)
-            } else {
-                password_account(&conn)
-            };
+            let account = kind.account(&conn);
             let request = RequestId(self.next_id());
             self.pending_secrets.insert(
                 request,
@@ -4478,6 +4514,7 @@ impl App {
             &mut secrets.password,
             &mut secrets.ssh_password,
             &mut secrets.ssh_passphrase,
+            &mut secrets.wallet_password,
         ] {
             if slot.as_deref() == Some("") {
                 *slot = None;
@@ -4516,25 +4553,34 @@ impl App {
         if dialog_open {
             // Never replace a dialog the user is working in: wait for
             // Reconnect, which asks then.
-            if kind.is_ssh() {
-                let reason = message.unwrap_or_else(|| "The SSH login needs a secret.".into());
-                workspace.status = SessionStatus::Disconnected(Error::Ssh {
-                    stage: SshStage::Secret,
-                    message: reason.clone(),
-                });
-                workspace.needs_ssh_prompt = Some(reason);
-            } else {
-                let reason = message.unwrap_or_else(|| "A password is needed to connect.".into());
-                workspace.status = SessionStatus::Disconnected(Error::Auth(reason.clone()));
-                workspace.needs_prompt = Some(reason);
+            match kind {
+                SecretKind::SshPassword | SecretKind::SshPassphrase => {
+                    let reason = message.unwrap_or_else(|| "The SSH login needs a secret.".into());
+                    workspace.status = SessionStatus::Disconnected(Error::Ssh {
+                        stage: SshStage::Secret,
+                        message: reason.clone(),
+                    });
+                    workspace.needs_ssh_prompt = Some(reason);
+                }
+                SecretKind::Database => {
+                    let reason =
+                        message.unwrap_or_else(|| "A password is needed to connect.".into());
+                    workspace.status = SessionStatus::Disconnected(Error::Auth(reason.clone()));
+                    workspace.needs_prompt = Some(reason);
+                }
+                SecretKind::Wallet => {
+                    let reason = message.unwrap_or_else(|| "The wallet needs its password.".into());
+                    workspace.status = SessionStatus::Disconnected(Error::Auth(reason.clone()));
+                    workspace.needs_wallet_prompt = Some(reason);
+                }
             }
             self.send_what_waited(tab);
             return;
         }
-        let mode = if kind.is_ssh() {
-            workspace.ssh_mode
-        } else {
-            workspace.password_mode
+        let mode = match kind {
+            SecretKind::SshPassword | SecretKind::SshPassphrase => workspace.ssh_mode,
+            SecretKind::Database => workspace.password_mode,
+            SecretKind::Wallet => workspace.wallet_mode,
         };
         let prompt = PasswordPrompt {
             tab,
@@ -4612,6 +4658,7 @@ impl App {
     /// to keep.
     fn save_accepted_password(&mut self, tab: ConnTabId) {
         self.save_accepted_ssh_secret(tab);
+        self.save_accepted_wallet_password(tab);
         let Some(workspace) = self.workspace_mut(tab) else {
             return;
         };
@@ -4624,7 +4671,12 @@ impl App {
         };
         let conn = workspace.conn_id.clone();
         // Keyring mode is recorded once the keyring has it (SecretStored).
-        self.store_secret(&conn, false, Some(SecretString(password)), true);
+        self.store_secret(
+            &conn,
+            SecretKind::Database,
+            Some(SecretString(password)),
+            true,
+        );
     }
 
     /// The SSH half of `save_accepted_password`.
@@ -4644,17 +4696,33 @@ impl App {
             return;
         };
         let conn = workspace.conn_id.clone();
-        self.store_secret(&conn, true, Some(SecretString(secret)), true);
+        self.store_secret(&conn, kind, Some(SecretString(secret)), true);
     }
 
-    /// Writes (`Some`) or deletes (`None`) a connection's database password
-    /// or SSH secret in the keyring. With `adopt`, the connection switches
+    /// The wallet half of `save_accepted_password`.
+    fn save_accepted_wallet_password(&mut self, tab: ConnTabId) {
+        let Some(workspace) = self.workspace_mut(tab) else {
+            return;
+        };
+        workspace.needs_wallet_prompt = None;
+        if !std::mem::take(&mut workspace.save_wallet) {
+            return;
+        }
+        let Some(secret) = workspace.secrets.wallet_password.clone() else {
+            return;
+        };
+        let conn = workspace.conn_id.clone();
+        self.store_secret(&conn, SecretKind::Wallet, Some(SecretString(secret)), true);
+    }
+
+    /// Writes (`Some`) or deletes (`None`) a connection's database password,
+    /// SSH secret or wallet password in the keyring. With `adopt`, the connection switches
     /// to keyring mode once the write succeeds. Nothing is written for a
     /// connection that no longer exists.
     fn store_secret(
         &mut self,
         conn: &crate::connections::ConnectionId,
-        ssh: bool,
+        kind: SecretKind,
         secret: Option<SecretString>,
         adopt: bool,
     ) {
@@ -4666,18 +4734,14 @@ impl App {
             request,
             PendingStore {
                 conn: conn.clone(),
-                ssh,
+                kind,
                 saving: secret.is_some(),
                 adopt,
             },
         );
         self.backend.send(Command::StoreSecret {
             request,
-            account: if ssh {
-                ssh_account(conn)
-            } else {
-                password_account(conn)
-            },
+            account: kind.account(conn),
             secret,
         });
     }
@@ -4687,11 +4751,11 @@ impl App {
         let Some(store) = self.pending_stores.remove(&request) else {
             return;
         };
-        fn mode(saved: &mut SavedConnection, ssh: bool) -> &mut PasswordMode {
-            if ssh {
-                &mut saved.ssh_secret
-            } else {
-                &mut saved.password
+        fn mode(saved: &mut SavedConnection, kind: SecretKind) -> &mut PasswordMode {
+            match kind {
+                SecretKind::SshPassword | SecretKind::SshPassphrase => &mut saved.ssh_secret,
+                SecretKind::Database => &mut saved.password,
+                SecretKind::Wallet => &mut saved.wallet_secret,
             }
         }
         match result {
@@ -4704,23 +4768,31 @@ impl App {
                 else {
                     return;
                 };
-                *mode(saved, store.ssh) = PasswordMode::Keyring;
+                *mode(saved, store.kind) = PasswordMode::Keyring;
                 self.save_connections();
                 for tab in &mut self.tabs {
                     if let ConnTabContent::Workspace(workspace) = &mut tab.content
                         && workspace.conn_id == store.conn
                     {
-                        if store.ssh {
-                            workspace.ssh_mode = PasswordMode::Keyring;
-                        } else {
-                            workspace.password_mode = PasswordMode::Keyring;
+                        match store.kind {
+                            SecretKind::SshPassword | SecretKind::SshPassphrase => {
+                                workspace.ssh_mode = PasswordMode::Keyring;
+                            }
+                            SecretKind::Database => {
+                                workspace.password_mode = PasswordMode::Keyring;
+                            }
+                            SecretKind::Wallet => workspace.wallet_mode = PasswordMode::Keyring,
                         }
                     }
                 }
             }
             Ok(()) => {}
             Err(error) => {
-                let what = if store.ssh { "SSH secret" } else { "password" };
+                let what = match store.kind {
+                    SecretKind::SshPassword | SecretKind::SshPassphrase => "SSH secret",
+                    SecretKind::Database => "password",
+                    SecretKind::Wallet => "wallet password",
+                };
                 self.notice = Some(if store.saving {
                     format!("Could not save the {what} in the keyring: {error}.")
                 } else {
@@ -4734,9 +4806,9 @@ impl App {
                     .connections
                     .iter_mut()
                     .find(|c| c.id == store.conn)
-                    && *mode(saved, store.ssh) == PasswordMode::Keyring
+                    && *mode(saved, store.kind) == PasswordMode::Keyring
                 {
-                    *mode(saved, store.ssh) = PasswordMode::Ask;
+                    *mode(saved, store.kind) = PasswordMode::Ask;
                     self.save_connections();
                 }
             }
@@ -5044,6 +5116,12 @@ impl App {
                                 form.name = crate::model::file_name(&form.files_folder);
                             }
                             self.read_form_source();
+                        }
+                        (Some(path), PickTarget::TnsAdmin) => {
+                            form.oracle_tns_admin = tabletist_db::files::shown(&path);
+                        }
+                        (Some(path), PickTarget::Wallet) => {
+                            form.wallet = tabletist_db::files::shown(&path);
                         }
                         // The dialog that adds files answers with
                         // `FilesPicked`.
@@ -5427,7 +5505,7 @@ impl App {
                     {
                         // Only an empty keyring says the server may need no
                         // password: a read error leaves its contents unknown.
-                        if !kind.is_ssh()
+                        if kind == SecretKind::Database
                             && let Some(workspace) = self.workspace_mut(tab)
                         {
                             workspace.keyring_empty = matches!(result, Ok(None));
@@ -5442,10 +5520,20 @@ impl App {
                         Ok(None) => self.prompt_password(
                             tab,
                             kind,
-                            Some(if kind.is_ssh() {
-                                "No SSH secret is saved in the keyring for this connection.".into()
-                            } else {
-                                "No password is saved in the keyring for this connection.".into()
+                            Some(match kind {
+                                SecretKind::SshPassword | SecretKind::SshPassphrase => {
+                                    "No SSH secret is saved in the keyring for this connection."
+                                        .into()
+                                }
+                                SecretKind::Database => {
+                                    "No password is saved in the keyring for this connection."
+                                        .into()
+                                }
+                                SecretKind::Wallet => {
+                                    "No wallet password is saved in the keyring for this \
+                                     connection."
+                                        .into()
+                                }
                             }),
                         ),
                         Err(message) => self.prompt_password(
@@ -5491,10 +5579,16 @@ impl App {
                                 }
                             }
                             Ok(None) => {
-                                form.test = TestState::Failed(if kind.is_ssh() {
-                                    "No SSH secret is saved; type it to test.".into()
-                                } else {
-                                    "No password is saved; type it to test.".into()
+                                form.test = TestState::Failed(match kind {
+                                    SecretKind::SshPassword | SecretKind::SshPassphrase => {
+                                        "No SSH secret is saved; type it to test.".into()
+                                    }
+                                    SecretKind::Database => {
+                                        "No password is saved; type it to test.".into()
+                                    }
+                                    SecretKind::Wallet => {
+                                        "No wallet password is saved; type it to test.".into()
+                                    }
                                 })
                             }
                             Err(message) => form.test = TestState::Failed(message),
@@ -5841,7 +5935,11 @@ impl App {
         };
         let source = match form.driver {
             Driver::Files => form.files_source(),
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => None,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Oracle => None,
         };
         // A Test of another Source, or of another type, done or still
         // running, says nothing of this one.
@@ -5852,17 +5950,21 @@ impl App {
                     .as_ref()
                     .is_some_and(|spec| match spec.driver {
                         Driver::Files => spec.files.as_ref() == source.as_ref(),
-                        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {
-                            false
-                        }
+                        Driver::Postgres
+                        | Driver::MySql
+                        | Driver::Sqlite
+                        | Driver::BigQuery
+                        | Driver::Oracle => false,
                     });
                 if !same {
                     form.forget_test();
                 }
             }
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {
-                form.files_tested = None
-            }
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Oracle => form.files_tested = None,
         }
         match source {
             Some(source) => {
@@ -6147,7 +6249,7 @@ impl App {
             .iter()
             .filter(|saved| match saved.spec.driver {
                 Driver::Files | Driver::Sqlite => true,
-                Driver::Postgres | Driver::MySql | Driver::BigQuery => false,
+                Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Oracle => false,
             })
             .map(|saved| (saved.id.clone(), saved.spec.clone()))
             .collect();
@@ -6836,6 +6938,7 @@ impl App {
                 // part where it is one of its own.
                 form.url_mode = false;
                 form.show_agents |= form.agents_to_saved().is_err();
+                form.oracle_open |= form.oracle_target_missing();
                 return;
             }
         };
@@ -6845,8 +6948,11 @@ impl App {
         // deleted, so connecting asks for the new one instead of sending it.
         let stale = form.password_is_stale();
         let stale_ssh = form.ssh_secret_is_stale();
+        let typed_wallet = (!form.wallet_password.is_empty()).then(|| form.wallet_password.clone());
+        let stale_wallet = form.wallet_password_is_stale();
         let previous = self.connections.get(&saved.id).map(|c| c.password);
         let previous_ssh = self.connections.get(&saved.id).map(|c| c.ssh_secret);
+        let previous_wallet = self.connections.get(&saved.id).map(|c| c.wallet_secret);
         self.dialog = None;
         // What agents may do: an access the person chose in the dialog is
         // their own, and one they raised is shown, never held. The access
@@ -6907,17 +7013,39 @@ impl App {
         self.rename_launch(&saved);
         if saved.password == PasswordMode::Keyring {
             if typed.is_some() || stale {
-                self.store_secret(&saved.id, false, typed.clone().map(SecretString), false);
+                self.store_secret(
+                    &saved.id,
+                    SecretKind::Database,
+                    typed.clone().map(SecretString),
+                    false,
+                );
             }
         } else if previous == Some(PasswordMode::Keyring) {
-            self.store_secret(&saved.id, false, None, false);
+            self.store_secret(&saved.id, SecretKind::Database, None, false);
         }
         if saved.ssh_secret == PasswordMode::Keyring {
             if typed_ssh.is_some() || stale_ssh {
-                self.store_secret(&saved.id, true, typed_ssh.clone().map(SecretString), false);
+                self.store_secret(
+                    &saved.id,
+                    SecretKind::SshPassword,
+                    typed_ssh.clone().map(SecretString),
+                    false,
+                );
             }
         } else if previous_ssh == Some(PasswordMode::Keyring) {
-            self.store_secret(&saved.id, true, None, false);
+            self.store_secret(&saved.id, SecretKind::SshPassword, None, false);
+        }
+        if saved.wallet_secret == PasswordMode::Keyring {
+            if typed_wallet.is_some() || stale_wallet {
+                self.store_secret(
+                    &saved.id,
+                    SecretKind::Wallet,
+                    typed_wallet.clone().map(SecretString),
+                    false,
+                );
+            }
+        } else if previous_wallet == Some(PasswordMode::Keyring) {
+            self.store_secret(&saved.id, SecretKind::Wallet, None, false);
         }
         if connect {
             if !matches!(self.active_tab().content, ConnTabContent::Picker(_)) {
@@ -6931,6 +7059,10 @@ impl App {
             if let (Some(kind), Some(secret)) = (SecretKind::for_ssh(&saved.spec), &typed_ssh) {
                 *kind.slot(&mut secrets) = Some(secret.clone());
             }
+            if let (Some(kind), Some(secret)) = (SecretKind::for_wallet(&saved.spec), &typed_wallet)
+            {
+                *kind.slot(&mut secrets) = Some(secret.clone());
+            }
             self.open_workspace(tab, saved, secrets, Reopen::Connection);
             // Ask for a secret whose saved copy was for the old server,
             // rather than trusting the keyring to have dropped it.
@@ -6938,6 +7070,10 @@ impl App {
                 if stale && typed.is_none() {
                     workspace.needs_prompt =
                         Some("The server changed. Enter the password for it.".into());
+                }
+                if stale_wallet && typed_wallet.is_none() {
+                    workspace.needs_wallet_prompt =
+                        Some("The wallet changed. Enter the password for it.".into());
                 }
                 if stale_ssh && typed_ssh.is_none() {
                     workspace.needs_ssh_prompt =
@@ -6976,7 +7112,11 @@ impl App {
         };
         let asks = match workspace.driver {
             Driver::MySql => workspace.session_zone.needs_load(),
-            Driver::Postgres | Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
+            Driver::Postgres
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files
+            | Driver::Oracle => false,
         };
         if asks {
             let session = workspace.session;
@@ -7011,7 +7151,11 @@ impl App {
                         self.send_databases_after_tree(tab);
                     }
                 }
-                Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {}
+                Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files
+                | Driver::Oracle => {}
             }
         }
         let Some(workspace) = self.workspace_mut(tab) else {
@@ -8323,6 +8467,9 @@ impl App {
                             (named.name.clone(), true)
                         }
                         tabletist_db::Dialect::Postgres => (named.name.to_lowercase(), true),
+                        // Oracle folds a name that is not quoted to upper case.
+                        tabletist_db::Dialect::Oracle if named.quoted => (named.name.clone(), true),
+                        tabletist_db::Dialect::Oracle => (named.name.to_uppercase(), true),
                         tabletist_db::Dialect::MySql
                         | tabletist_db::Dialect::Sqlite
                         | tabletist_db::Dialect::BigQuery
@@ -9880,15 +10027,24 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
         }
         // No URL names a Files connection.
         Driver::Files => {}
-        Driver::Postgres | Driver::MySql => {
+        Driver::Postgres | Driver::MySql | Driver::Oracle => {
             if form.name.trim().is_empty() {
                 form.name = spec.summary();
             }
             form.retype(spec.driver);
-            form.host = spec.host;
-            form.port = spec.port.to_string();
-            form.user = spec.user;
-            form.database = spec.database;
+            match spec.driver {
+                Driver::Oracle => form.fill_oracle(&spec),
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files => {
+                    form.host = spec.host;
+                    form.port = spec.port.to_string();
+                    form.user = spec.user;
+                    form.database = spec.database;
+                }
+            }
             // A URL that does not name the TLS settings keeps the form's,
             // rather than quietly dropping to `prefer`.
             if names_tls {
@@ -9921,15 +10077,18 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
 /// loses, and that Save again changes it.
 fn retype_question(name: &str, from: Driver, to: Driver, rules: bool) -> String {
     let loses = match from {
-        Driver::Postgres | Driver::MySql => "Its server settings will be removed.",
+        Driver::Postgres | Driver::MySql | Driver::Oracle => "Its server settings will be removed.",
         Driver::Sqlite => "Its database file will be removed from it.",
         Driver::BigQuery => "Its BigQuery settings will be removed.",
         Driver::Files => "Its folder or files will be removed from it.",
     };
-    // A Files connection keeps no hidden tables and no masked columns.
+    // A Files or Oracle connection keeps no hidden tables and no masked
+    // columns.
     let agents = match (to, rules) {
-        (Driver::Files, true) => " What agents may not read or get masked is taken off too.",
-        (Driver::Files, false)
+        (Driver::Files | Driver::Oracle, true) => {
+            " What agents may not read or get masked is taken off too."
+        }
+        (Driver::Files | Driver::Oracle, false)
         | (Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery, _) => "",
     };
     format!(
@@ -10343,6 +10502,7 @@ fn logged_statement(driver: Driver, sql: &str, params: Option<&str>) -> String {
                 let named = match driver {
                     Driver::Postgres => format!("${place}"),
                     Driver::Sqlite | Driver::BigQuery => format!("?{place}"),
+                    Driver::Oracle => format!(":{place}"),
                     Driver::MySql | Driver::Files => format!("? #{place}"),
                 };
                 text.push_str(&format!("-- {named} = {value}\n"));
@@ -10378,7 +10538,8 @@ fn hold_check(
         tabletist_db::Driver::Postgres
         | tabletist_db::Driver::MySql
         | tabletist_db::Driver::Sqlite
-        | tabletist_db::Driver::BigQuery => false,
+        | tabletist_db::Driver::BigQuery
+        | tabletist_db::Driver::Oracle => false,
     };
     if !files {
         return;
@@ -11593,6 +11754,7 @@ mod tests {
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec: ConnectSpec::sqlite("/tmp/local.db"),
             agents: Default::default(),
         };
@@ -17273,6 +17435,7 @@ masked = ["orders.email"]
             read_only: None,
             password: mode,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec,
             agents: Default::default(),
         };
@@ -18589,6 +18752,7 @@ masked = ["orders.email"]
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec,
             agents: Default::default(),
         };
@@ -18838,6 +19002,7 @@ masked = ["orders.email"]
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec,
             agents: Default::default(),
         };
@@ -18949,6 +19114,7 @@ masked = ["orders.email"]
                 read_only: None,
                 password: PasswordMode::None,
                 ssh_secret: PasswordMode::None,
+                wallet_secret: PasswordMode::None,
                 spec,
                 agents: Default::default(),
             };

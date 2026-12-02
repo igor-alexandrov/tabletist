@@ -1,0 +1,14 @@
+# Reference only (not a workspace member). Scratch crate used for phase 0.
+[package]
+name = "spike"
+version = "0.0.0"
+edition = "2021"
+[workspace]
+[dependencies]
+oracledb = "=26.0.0-beta.6"
+[patch.crates-io]
+# copy of the crate with documents/plan/spike/oracledb-ring-cancel-nne.patch applied
+oracledb = { path = "vendor/oracledb" }
+
+# thick/Cargo.toml:  oracle = { version = "0.6.3", features = ["chrono"] }
+# sp/Cargo.toml:     sqlparser = { version = "0.63", default-features = false, features = ["std"] }

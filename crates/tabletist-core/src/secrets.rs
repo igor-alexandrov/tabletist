@@ -24,6 +24,11 @@ pub fn ssh_account(id: &ConnectionId) -> String {
     format!("connection/{}/ssh-secret", id.0)
 }
 
+/// The keyring account for an Oracle connection's wallet password.
+pub fn wallet_account(id: &ConnectionId) -> String {
+    format!("connection/{}/wallet-password", id.0)
+}
+
 /// A password in transit. Prints as `SecretString(..)`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SecretString(pub String);

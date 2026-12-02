@@ -755,6 +755,7 @@ fn harness_saved(id: &ConnectionId) -> SavedConnection {
         read_only: None,
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec,
         agents: Default::default(),
     }
@@ -772,6 +773,7 @@ fn used_bookshop(harness: &mut Harness) -> ConnectionId {
         read_only: None,
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec,
         agents: Default::default(),
     };
@@ -988,6 +990,7 @@ fn saved_exports(harness: &mut Harness, source: Source) -> ConnectionId {
         read_only: Some(true),
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec: ConnectSpec::files(source),
         agents: Default::default(),
     };
@@ -1050,6 +1053,7 @@ fn the_list_says_what_a_files_connection_opens() {
         read_only: None,
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec: ConnectSpec::sqlite("/code/bookshop/storage/development.sqlite3"),
         agents: Default::default(),
     };
@@ -1077,6 +1081,8 @@ fn the_omarchy_type_grid_takes_tab_and_enter_or_space() {
     harness.settle();
     // A new connection gives the name the keyboard. Back from it: the last
     // type, then the one before it.
+    harness.press(Key::Tab, Modifiers::SHIFT);
+    assert_eq!(focused_label(&mut harness), Some(look.label("Oracle")));
     harness.press(Key::Tab, Modifiers::SHIFT);
     assert_eq!(focused_label(&mut harness), Some(look.label("Files")));
     harness.press(Key::Tab, Modifiers::SHIFT);

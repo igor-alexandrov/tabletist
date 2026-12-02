@@ -1,9 +1,11 @@
 # Databases for integration tests:
 #   docker compose up -d --build --wait postgres mysql ssh
-#   (and `mariadb`, to run the MySQL tests against it on port 53307)
+#   (and `mariadb`, to run the MySQL tests against it on port 53307,
+#   and `oracle`, which Oracle's tests use, on port 51521)
 #   TABLETIST_TEST_PG_URL=postgres://tabletist:tabletist@localhost:55432/tabletist \
 #   TABLETIST_TEST_MYSQL_URL=mysql://tabletist:tabletist@localhost:53306/tabletist \
 #   TABLETIST_TEST_SSH_URL=ssh://tabletist:tabletist@localhost:52222 \
+#   TABLETIST_TEST_ORACLE_URL=oracle://tabletist:tabletist@localhost:51521/FREEPDB1 \
 #     cargo test --workspace
 #
 # Ports are published on 127.0.0.1 only: the credentials are public.
@@ -85,3 +87,24 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+  # Oracle Database Free (23ai), with its URL in TABLETIST_TEST_ORACLE_URL
+  # (port 51521). The image makes the app user tabletist in the FREEPDB1 PDB;
+  # compose/oracle-init/ holds the Bookshop and the Oracle-only objects, run
+  # once at the first start. The faststart tag has its database already
+  # expanded: a start takes about a minute instead of several.
+  oracle:
+    image: gvenzl/oracle-free:${ORACLE_TAG:-23-slim-faststart}
+    environment:
+      ORACLE_PASSWORD: tabletist-sys
+      APP_USER: tabletist
+      APP_USER_PASSWORD: tabletist
+    ports:
+      - "127.0.0.1:51521:1521"
+    volumes:
+      - ./compose/oracle-init:/container-entrypoint-initdb.d:ro
+    # Healthy once the database is open and the init scripts are done.
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 60

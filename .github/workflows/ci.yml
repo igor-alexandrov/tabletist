@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, oracle-support]
   pull_request:
   workflow_dispatch:
 
@@ -256,3 +256,61 @@ jobs:
           TABLETIST_TEST_SSH_URL: ssh://tabletist:tabletist@localhost:52222
           TABLETIST_TEST_SSH_AGENT: "1"
       - run: cargo test --locked -p tabletist-db --lib ssh::tests::the_agent_lists_its_keys -- --ignored --exact
+
+  # Oracle Database Free in a container (compose.yaml: the same image tag
+  # and compose/oracle-init/ scripts as a local run). The vendored oracledb
+  # must stay on ring: aws-lc is a C build the project does not take in
+  # (vendor/oracledb/VENDORED.md), so a path back to it fails the job.
+  oracle:
+    name: oracle integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # `cargo tree -i` exits with an error when the package is not in the
+      # tree, which is the passing case: only the message tells that apart
+      # from a broken manifest.
+      - name: aws-lc is not in the dependency tree
+        shell: bash
+        run: |
+          for package in aws-lc-rs aws-lc-sys; do
+            if out=$(cargo tree --locked --workspace --target all --edges all --invert "$package" 2>&1); then
+              echo "::error::$package is in the dependency tree:"
+              echo "$out"
+              exit 1
+            fi
+            case "$out" in
+              *"did not match any packages"*) echo "$package: not in the tree" ;;
+              *) echo "$out"; exit 1 ;;
+            esac
+          done
+      - uses: Swatinem/rust-cache@v2
+      # libduckdb-sys unpacks DuckDB's sources into target/duckdb-sources
+      # and marks them complete with an empty file, which a restored cache
+      # can come without: the build script then cannot unpack them again.
+      - name: Drop DuckDB's cached sources
+        shell: bash
+        run: rm -rf target/duckdb-sources
+      # --wait returns once the image's healthcheck.sh reports the database
+      # open and the init scripts done (about a minute for the faststart tag).
+      # The image is pulled every run: a cache of it restores no faster than
+      # Docker Hub serves it.
+      - name: Start Oracle
+        run: docker compose up -d --wait --wait-timeout 600 oracle
+      - run: cargo test --locked -p tabletist-db --lib --test oracle --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export
+        env:
+          TABLETIST_TEST_ORACLE_URL: oracle://tabletist:tabletist@localhost:51521/FREEPDB1
+      # The app's gateway for the MCP server, which opens its own sessions:
+      # tabletist-core's. Its file dialogs (rfd) build a Wayland client,
+      # which wants these.
+      - name: GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - run: cargo test --locked -p tabletist-core --lib backend::agents
+        env:
+          TABLETIST_TEST_ORACLE_URL: oracle://tabletist:tabletist@localhost:51521/FREEPDB1
+      - name: Oracle's log on failure
+        if: failure()
+        run: docker compose logs --tail 200 oracle

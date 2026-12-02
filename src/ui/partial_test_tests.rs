@@ -679,6 +679,7 @@ fn keep_after_delete_brings_back_no_check_that_is_not_running() {
         read_only: Some(true),
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec: tabletist_db::ConnectSpec::files(tabletist_db::files::Source::Folder(FOLDER.into())),
         agents: Default::default(),
         group: None,

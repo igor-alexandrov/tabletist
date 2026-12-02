@@ -150,7 +150,7 @@ const COMMENT_WIDTH: f32 = 320.0;
 fn keeps_comments(driver: Driver) -> bool {
     match driver {
         // BigQuery's column descriptions are its comments.
-        Driver::Postgres | Driver::MySql | Driver::BigQuery => true,
+        Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Oracle => true,
         // A file keeps none.
         Driver::Sqlite | Driver::Files => false,
     }

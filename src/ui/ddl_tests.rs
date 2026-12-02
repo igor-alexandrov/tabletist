@@ -24,11 +24,12 @@ pub(super) fn book_covers(driver: Driver) -> Ddl {
         statements: statements.iter().map(|s| s.to_string()).collect(),
     };
     match driver {
-        // Never read: BigQuery's DDL is Unsupported. The empty form keeps
+        // Never read: BigQuery's DDL is Unsupported, and Oracle's is not
+        // built. The empty form keeps
         // the view's tests open to it.
-        Driver::BigQuery => Ddl {
+        Driver::BigQuery | Driver::Oracle => Ddl {
             driver,
-            server: "BigQuery".into(),
+            server: driver.label().into(),
             heading: None,
             parts: Vec::new(),
         },

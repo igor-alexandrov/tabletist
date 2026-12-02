@@ -1,0 +1,279 @@
+diff -ruN -x target oracledb/Cargo.toml oracledb/Cargo.toml
+--- oracledb/Cargo.toml	2026-12-01 10:28:03
++++ oracledb/Cargo.toml	2026-12-01 10:19:07
+@@ -309,6 +309,8 @@
+ 
+ [dependencies.rustls]
+ version = "0.23.42"
++default-features = false
++features = ["ring","std","tls12","logging"]
+ 
+ [dependencies.sha1]
+ version = "0.11.0"
+@@ -320,8 +322,8 @@
+ version = "1.24.0"
+ features = ["v4"]
+ 
+-[dependencies.webpki-roots]
+-version = "1.0.8"
++[dependencies.rustls-native-certs]
++version = "0.8"
+ 
+ [dependencies.whoami]
+ version = "2.1.2"
+diff -ruN -x target oracledb/src/client/mod.rs oracledb/src/client/mod.rs
+--- oracledb/src/client/mod.rs	2026-12-01 10:28:03
++++ oracledb/src/client/mod.rs	2026-12-01 10:23:35
+@@ -1019,10 +1019,15 @@
+         self.statement_cache.return_statement(statement);
+     }
+ 
++    /// Returns the flag that interrupts the running call when set.
++    pub(crate) fn cancel_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
++        self.transport.cancel_flag()
++    }
++
+     /// Sets the call timeout to use on the connection or an error if the
+     /// connection is not currently established.
+     pub(crate) fn set_call_timeout(
+-        &self,
++        &mut self,
+         duration: Option<std::time::Duration>,
+     ) -> Result<(), Error> {
+         self.transport.set_timeout(duration)
+diff -ruN -x target oracledb/src/connection/conn_impl.rs oracledb/src/connection/conn_impl.rs
+--- oracledb/src/connection/conn_impl.rs	2026-12-01 10:28:04
++++ oracledb/src/connection/conn_impl.rs	2026-12-01 10:23:35
+@@ -55,6 +55,7 @@
+     client_ref: ClientRef,
+     db_info: DbInfo,
+     returned_to_pool: Instant,
++    pub(crate) cancel: Arc<std::sync::atomic::AtomicBool>,
+ }
+ 
+ pub(crate) enum ConnImplStatus {
+@@ -93,8 +94,9 @@
+         config.validate()?;
+         let mut client = Client::new(config, pool_id);
+         let db_info = client.connect()?;
++        let cancel = client.cancel_flag();
+         let client_ref = std::sync::Arc::new(std::sync::Mutex::new(client));
+-        Ok(ConnImpl { client_ref, db_info, returned_to_pool: Instant::now() })
++        Ok(ConnImpl { client_ref, db_info, returned_to_pool: Instant::now(), cancel })
+     }
+ 
+     /// Creates an empty temporary BLOB, CLOB, or NCLOB.
+diff -ruN -x target oracledb/src/connection/mod.rs oracledb/src/connection/mod.rs
+--- oracledb/src/connection/mod.rs	2026-12-01 10:28:04
++++ oracledb/src/connection/mod.rs	2026-12-01 10:23:35
+@@ -60,7 +60,24 @@
+     pool_contents_ref: Option<PoolContentsRef>,
+ }
+ 
++/// Interrupts the call running on a connection from another thread. The
++/// running call fails with `ErrorKind::CallTimeoutExceeded` and the connection
++/// stays usable. A request made while no call is running is dropped.
++#[derive(Clone)]
++pub struct CancelHandle(std::sync::Arc<std::sync::atomic::AtomicBool>);
++
++impl CancelHandle {
++    pub fn cancel(&self) {
++        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
++    }
++}
++
+ impl Connection {
++    /// Returns a handle that interrupts the running call.
++    pub fn cancel_handle(&self) -> Result<CancelHandle, Error> {
++        Ok(CancelHandle(self.get_impl()?.cancel.clone()))
++    }
++
+     /// Returns an immutable reference to the implementation object or an error
+     /// if the implementation object has been closed.
+     fn get_impl(&self) -> Result<&ConnImpl, Error> {
+diff -ruN -x target oracledb/src/error.rs oracledb/src/error.rs
+--- oracledb/src/error.rs	2026-12-01 10:28:04
++++ oracledb/src/error.rs	2026-12-01 10:26:50
+@@ -89,6 +89,7 @@
+     PoolMaxInvalid,
+     PoolNotOpen,
+     ServerVersionNotSupported,
++    NativeNetworkEncryptionRequired,
+     StreamOperation,
+     TlsOperation,
+     TnsAliasNotFound(String, String),
+@@ -376,6 +377,9 @@
+                  connections and must be non-zero",
+             )?,
+             ErrorKind::PoolNotOpen => fmt.write_str("pool is not open")?,
++            ErrorKind::NativeNetworkEncryptionRequired => fmt.write_str(
++                "the server requires native network encryption (NNE), which thin mode does not support",
++            )?,
+             ErrorKind::ServerVersionNotSupported => fmt.write_str(
+                 "connections to this database server are not supported",
+             )?,
+@@ -772,6 +776,10 @@
+ 
+     pub(crate) fn pool_not_open() -> Error {
+         Error::new(ErrorKind::PoolNotOpen, None)
++    }
++
++    pub(crate) fn nne_required() -> Error {
++        Error::new(ErrorKind::NativeNetworkEncryptionRequired, None)
+     }
+ 
+     pub(crate) fn server_version_not_supported() -> Error {
+diff -ruN -x target oracledb/src/lib.rs oracledb/src/lib.rs
+--- oracledb/src/lib.rs	2026-12-01 10:28:04
++++ oracledb/src/lib.rs	2026-12-01 10:23:35
+@@ -79,6 +79,7 @@
+ pub use crate::arrow::ArrowBatchReader;
+ pub use crate::config::Config;
+ pub use crate::config::PoolConfig;
++pub use crate::connection::CancelHandle;
+ pub use crate::connection::Connection;
+ pub use crate::cursor::Cursor;
+ pub use crate::db_type::DbType;
+diff -ruN -x target oracledb/src/messages/connect.rs oracledb/src/messages/connect.rs
+--- oracledb/src/messages/connect.rs	2026-12-01 10:28:04
++++ oracledb/src/messages/connect.rs	2026-12-01 10:26:50
+@@ -97,7 +97,7 @@
+         resp.advance(12)?;
+         let flags1: u8 = resp.read_u8()?;
+         if flags1 & NSI_NA_REQUIRED != 0 {
+-            todo!();
++            return Err(Error::nne_required());
+         }
+         resp.advance(9)?;
+         self.sdu = resp.read_u32be()?;
+diff -ruN -x target oracledb/src/transport.rs oracledb/src/transport.rs
+--- oracledb/src/transport.rs	2026-12-01 10:28:04
++++ oracledb/src/transport.rs	2026-12-01 10:23:27
+@@ -133,7 +133,7 @@
+             Self::Tls(s) => &s.sock,
+         };
+         stream.set_read_timeout(duration)?;
+-        Ok(stream.set_write_timeout(duration)?)
++        Ok(())
+     }
+ 
+     /// Shuts down the low-level transport.
+@@ -170,8 +170,13 @@
+     full_packet_size: bool,
+     print_packets: bool,
+     op_num: usize,
++    cancel: Arc<std::sync::atomic::AtomicBool>,
++    call_timeout: Option<std::time::Duration>,
+ }
+ 
++/// How long a blocked read waits before checking for a cancel request.
++const CANCEL_SLICE: std::time::Duration = std::time::Duration::from_millis(100);
++
+ // a custom client certificate resolver is required because the client
+ // certificates supplied by Oracle Database are v1 certificates and rustls will
+ // not accept anything less than v3 certificates
+@@ -338,7 +343,7 @@
+         config: &Config,
+     ) -> Result<(), Error> {
+         stream.set_nodelay(true)?;
+-        stream.set_read_timeout(None)?;
++        stream.set_read_timeout(Some(CANCEL_SLICE))?;
+         stream.set_write_timeout(None)?;
+         self.socket_num = get_socket_num(&stream);
+         self.low_level_transport = Some(LowLevelTransport::Tcp(stream));
+@@ -355,9 +360,14 @@
+         self.low_level_transport
+             .as_ref()
+             .ok_or_else(Error::not_connected)
+-            .and_then(|t| t.get_read_timeout())
++            .map(|_| self.call_timeout)
+     }
+ 
++    /// Returns the flag a CancelHandle sets to interrupt the running call.
++    pub(crate) fn cancel_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
++        self.cancel.clone()
++    }
++
+     /// Negotiates TLS on the connection.
+     pub(crate) fn negotiate_tls(
+         &mut self,
+@@ -388,6 +398,8 @@
+             full_packet_size: false,
+             print_packets: env::var_os("RSO_DEBUG_PACKETS").is_some(),
+             op_num: 0,
++            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
++            call_timeout: None,
+         }
+     }
+ 
+@@ -400,11 +412,25 @@
+             self.read_buf.copy_within(start_pos..end_pos, 0);
+             self.last_packet_bytes = 0;
+         }
++        let mut waited = std::time::Instant::now();
+         loop {
+             if let Some(packet) = self.extract_packet() {
+                 return Ok(packet);
+             }
+-            let num_bytes = self.read_packet()?;
++            let num_bytes = match self.read_packet() {
++                Ok(n) => n,
++                Err(e) if e.is_call_timeout_exceeded() => {
++                    if self.cancel.swap(false, std::sync::atomic::Ordering::SeqCst) {
++                        return Err(e);
++                    }
++                    match self.call_timeout {
++                        Some(limit) if waited.elapsed() >= limit => return Err(e),
++                        _ => continue,
++                    }
++                }
++                Err(e) => return Err(e),
++            };
++            waited = std::time::Instant::now();
+             if num_bytes == 0 {
+                 self.low_level_transport = None;
+                 break;
+@@ -424,6 +450,7 @@
+         let mut header_size = 8;
+         if packet_type == constants::PACKET_TYPE_DATA {
+             header_size += 2;
++            self.cancel.store(false, std::sync::atomic::Ordering::SeqCst);
+         }
+         let max_data_size = self.max_packet_size - header_size;
+         loop {
+@@ -471,13 +498,14 @@
+ 
+     /// Sets the read and write timeouts for the transport.
+     pub(crate) fn set_timeout(
+-        &self,
++        &mut self,
+         duration: Option<std::time::Duration>,
+     ) -> Result<(), Error> {
++        self.call_timeout = duration;
+         self.low_level_transport
+             .as_ref()
+             .ok_or_else(Error::not_connected)
+-            .and_then(|t| t.set_timeout(duration))
++            .and_then(|t| t.set_timeout(Some(CANCEL_SLICE)))
+     }
+ 
+     /// Indicates that the full packet size should be used for all subsequent
+@@ -497,11 +525,15 @@
+     fn new() -> Self {
+         Self {
+             provider: CryptoProvider::get_default().cloned().unwrap_or_else(
+-                || Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
++                || Arc::new(rustls::crypto::ring::default_provider()),
+             ),
+             key: None,
+-            root_store: Some(rustls::RootCertStore {
+-                roots: webpki_roots::TLS_SERVER_ROOTS.into(),
++            root_store: Some({
++                let mut store = rustls::RootCertStore::empty();
++                for cert in rustls_native_certs::load_native_certs().certs {
++                    let _ = store.add(cert);
++                }
++                store
+             }),
+         }
+     }

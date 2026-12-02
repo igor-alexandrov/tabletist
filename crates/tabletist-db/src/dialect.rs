@@ -17,6 +17,9 @@ pub enum Dialect {
     /// DuckDB's, for Files connections. Its parser is PostgreSQL's: it
     /// quotes, comments and nests strings as PostgreSQL does.
     DuckDb,
+    /// Oracle Database's: double-quoted names, single-quoted strings,
+    /// `OFFSET n ROWS FETCH NEXT m ROWS ONLY` paging.
+    Oracle,
 }
 
 /// SQL text with its bound parameters.
@@ -241,6 +244,62 @@ fn bytes_from_text(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// `text` as an Oracle date or timestamp literal, when it is a moment in
+/// ISO form: `2024-05-01` is `DATE '2024-05-01'`, and a time of day, with
+/// fractions of a second and a zone offset or `Z` if it has them, is a
+/// `TIMESTAMP '..'`. `None` for any other text.
+fn oracle_moment(text: &str) -> Option<String> {
+    let text = text.trim();
+    let digits = |part: &str, count: usize| {
+        part.len() == count && part.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    let (date, rest) = match text.split_once([' ', 'T']) {
+        Some((date, rest)) => (date, Some(rest)),
+        None => (text, None),
+    };
+    let mut parts = date.split('-');
+    let day = [4, 2, 2]
+        .into_iter()
+        .all(|count| parts.next().is_some_and(|part| digits(part, count)))
+        && parts.next().is_none();
+    if !day {
+        return None;
+    }
+    let Some(rest) = rest else {
+        return Some(format!("DATE '{date}'"));
+    };
+    let (clock, zone) = match rest.find(['Z', '+', '-', ' ']) {
+        Some(at) => (&rest[..at], Some(rest[at..].trim_start())),
+        None => (rest, None),
+    };
+    let (whole, fraction) = match clock.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (clock, None),
+    };
+    let mut parts = whole.split(':');
+    let time =
+        (0..3).all(|_| parts.next().is_some_and(|part| digits(part, 2))) && parts.next().is_none();
+    let fraction_ok = fraction.is_none_or(|fraction| {
+        (1..=9).contains(&fraction.len()) && fraction.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    if !time || !fraction_ok {
+        return None;
+    }
+    let zone = match zone {
+        None => String::new(),
+        Some("Z") => " +00:00".to_owned(),
+        Some(offset) => {
+            let (sign, hours_minutes) = offset.split_at_checked(1)?;
+            let (hours, minutes) = hours_minutes.split_once(':')?;
+            if !matches!(sign, "+" | "-") || !digits(hours, 2) || !digits(minutes, 2) {
+                return None;
+            }
+            format!(" {offset}")
+        }
+    };
+    Some(format!("TIMESTAMP '{date} {clock}{zone}'"))
+}
+
 /// The values of an In filter: split on commas, blanks dropped.
 fn in_values(value: &str) -> impl Iterator<Item = &str> {
     value
@@ -269,9 +328,24 @@ impl Dialect {
             Self::BigQuery => {
                 format!("`{}`", ident.replace('\\', "\\\\").replace('`', "\\`"))
             }
-            Self::Postgres | Self::Sqlite | Self::DuckDb => {
+            // Oracle has no way to write a `"` inside a quoted name, so
+            // the doubling below is no escape there: it only makes the
+            // server refuse the name instead of reading another one.
+            // Names come from the catalog, which cannot hold one; a name a
+            // person types is checked with `can_quote` where it is typed.
+            Self::Postgres | Self::Sqlite | Self::DuckDb | Self::Oracle => {
                 format!("\"{}\"", ident.replace('"', "\"\""))
             }
+        }
+    }
+
+    /// Whether `ident` can be written as a quoted name at all. Oracle's
+    /// cannot hold a double quote or a NUL; every other engine escapes
+    /// them.
+    pub fn can_quote(self, ident: &str) -> bool {
+        match self {
+            Self::Oracle => !ident.contains(['"', '\0']),
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => true,
         }
     }
 
@@ -288,6 +362,8 @@ impl Dialect {
             Self::MySql | Self::Sqlite | Self::BigQuery => {
                 byte.is_ascii_alphabetic() || byte == b'_'
             }
+            // Oracle folds a bare name to upper case.
+            Self::Oracle => byte.is_ascii_uppercase() || byte == b'_',
         };
         let mut bytes = name.bytes();
         let plain =
@@ -307,9 +383,16 @@ impl Dialect {
         )
     }
 
-    /// MySQL and SQLite bind parameters with `?`.
-    fn placeholder(self) -> &'static str {
-        "?"
+    /// The placeholder of the `number`th bound value (counted from 1,
+    /// in the order the statement writes them). MySQL and SQLite bind by
+    /// position with `?`; Oracle's are numbered, `:1`, `:2`, and so on.
+    fn placeholder(self, number: usize) -> String {
+        match self {
+            Self::Oracle => format!(":{number}"),
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
+                "?".to_owned()
+            }
+        }
     }
 
     fn as_text(self, column: &str) -> String {
@@ -317,13 +400,17 @@ impl Dialect {
             Self::MySql => format!("CAST({column} AS CHAR)"),
             Self::BigQuery => format!("CAST({column} AS STRING)"),
             Self::Postgres | Self::Sqlite | Self::DuckDb => format!("CAST({column} AS TEXT)"),
+            // Oracle has no TEXT: `TO_CHAR` reads a number, a date and a
+            // character column alike. Not a LOB past 4000 bytes, nor a
+            // BLOB.
+            Self::Oracle => format!("TO_CHAR({column})"),
         }
     }
 
     fn like(self) -> &'static str {
         match self {
             Self::Postgres | Self::DuckDb => "ILIKE",
-            Self::MySql | Self::Sqlite | Self::BigQuery => "LIKE",
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::Oracle => "LIKE",
         }
     }
 
@@ -332,7 +419,7 @@ impl Dialect {
     /// told.
     fn like_escape(self) -> &'static str {
         match self {
-            Self::Sqlite | Self::DuckDb => " ESCAPE '\\'",
+            Self::Sqlite | Self::DuckDb | Self::Oracle => " ESCAPE '\\'",
             Self::Postgres | Self::MySql | Self::BigQuery => "",
         }
     }
@@ -347,6 +434,12 @@ impl Dialect {
             Self::BigQuery => {
                 format!("LOWER({}) LIKE LOWER({placeholder})", self.as_text(column))
             }
+            // LIKE is case-sensitive in Oracle too.
+            Self::Oracle => format!(
+                "LOWER({}) LIKE LOWER({placeholder}){}",
+                self.as_text(column),
+                self.like_escape()
+            ),
             Self::Postgres | Self::MySql | Self::Sqlite | Self::DuckDb => format!(
                 "{} {} {placeholder}{}",
                 self.as_text(column),
@@ -366,10 +459,12 @@ impl Dialect {
         match self {
             Self::Postgres => quote_literal(&value),
             Self::BigQuery => self.literal(&value),
-            Self::MySql | Self::Sqlite | Self::DuckDb if binds.inline => self.literal(&value),
-            Self::MySql | Self::Sqlite | Self::DuckDb => {
+            Self::MySql | Self::Sqlite | Self::DuckDb | Self::Oracle if binds.inline => {
+                self.literal(&value)
+            }
+            Self::MySql | Self::Sqlite | Self::DuckDb | Self::Oracle => {
                 binds.params.push(Value::Text(value.into()));
-                self.placeholder().to_owned()
+                self.placeholder(binds.params.len())
             }
         }
     }
@@ -386,10 +481,12 @@ impl Dialect {
                 quote_literal(&hex)
             }
             Self::BigQuery => self.bytes_literal(&bytes),
-            Self::MySql | Self::Sqlite | Self::DuckDb if binds.inline => self.bytes_literal(&bytes),
-            Self::MySql | Self::Sqlite | Self::DuckDb => {
+            Self::MySql | Self::Sqlite | Self::DuckDb | Self::Oracle if binds.inline => {
+                self.bytes_literal(&bytes)
+            }
+            Self::MySql | Self::Sqlite | Self::DuckDb | Self::Oracle => {
                 binds.params.push(Value::Bytes(bytes.into()));
-                self.placeholder().to_owned()
+                self.placeholder(binds.params.len())
             }
         }
     }
@@ -463,7 +560,9 @@ impl Dialect {
                 };
             }
             (Self::BigQuery, Some(_)) | (Self::BigQuery, None) => return Ok(None),
-            (Self::Postgres | Self::MySql | Self::Sqlite | Self::DuckDb, _) => return Ok(None),
+            (Self::Postgres | Self::MySql | Self::Sqlite | Self::DuckDb | Self::Oracle, _) => {
+                return Ok(None);
+            }
         };
         Ok(Some(operand))
     }
@@ -592,7 +691,7 @@ impl Dialect {
         match self {
             Self::Postgres if text.contains('\\') => quote_literal(text),
             // DuckDB's strings are standard: a backslash is itself.
-            Self::Postgres | Self::Sqlite | Self::DuckDb => {
+            Self::Postgres | Self::Sqlite | Self::DuckDb | Self::Oracle => {
                 format!("'{}'", text.replace('\'', "''"))
             }
             // GoogleSQL's strings read a backslash as an escape in every
@@ -633,6 +732,7 @@ impl Dialect {
                 format!("b'{escaped}'")
             }
             Self::MySql | Self::Sqlite => format!("x'{hex}'"),
+            Self::Oracle => format!("HEXTORAW('{hex}')"),
             Self::DuckDb => {
                 let mut escaped = String::new();
                 for byte in bytes {
@@ -683,6 +783,11 @@ impl Dialect {
                 "CURRENT_DATE"
             }
             (Self::BigQuery, Temporal::Date) => "CURRENT_DATE()",
+            // Oracle's DATE keeps the time of day too, in the session's
+            // zone as CURRENT_DATE gives it. It has no time of day apart
+            // from a date: a TIME is its TIMESTAMP's clock.
+            (Self::Oracle, Temporal::Date) => "CURRENT_DATE",
+            (Self::Oracle, Temporal::Time | Temporal::Timestamp) => "CURRENT_TIMESTAMP",
             (Self::Postgres | Self::Sqlite | Self::DuckDb, Temporal::Time) => "CURRENT_TIME",
             (Self::BigQuery, Temporal::Time) => "CURRENT_TIME()",
             (Self::Postgres | Self::DuckDb, Temporal::Timestamp) => "now()",
@@ -701,7 +806,7 @@ impl Dialect {
     fn sent(self, operand: &Operand, params: &mut Vec<Value>) -> String {
         match self {
             Self::Postgres | Self::BigQuery => return self.shown(operand),
-            Self::MySql | Self::Sqlite | Self::DuckDb => {}
+            Self::MySql | Self::Sqlite | Self::DuckDb | Self::Oracle => {}
         }
         params.push(match operand {
             Operand::Null => return "NULL".to_owned(),
@@ -712,7 +817,7 @@ impl Dialect {
             Operand::Text(text) => Value::Text(text.as_str().into()),
             Operand::Bytes(bytes) => Value::Bytes(bytes.as_slice().into()),
         });
-        self.placeholder().to_owned()
+        self.placeholder(params.len())
     }
 
     /// A loaded value as a literal of this dialect, for an `INSERT` a
@@ -723,7 +828,8 @@ impl Dialect {
         let operand = match (self, value) {
             (_, Value::Null) => Operand::Null,
             (_, Value::Int(number)) => Operand::Int(*number),
-            (Self::Sqlite, Value::Bool(flag)) => Operand::Int(i64::from(*flag)),
+            // Oracle 19c has no boolean column; 23ai reads 1 and 0 as one.
+            (Self::Sqlite | Self::Oracle, Value::Bool(flag)) => Operand::Int(i64::from(*flag)),
             (Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb, Value::Bool(flag)) => {
                 Operand::Raw(if *flag { "TRUE" } else { "FALSE" }.to_owned())
             }
@@ -753,12 +859,33 @@ impl Dialect {
                 let sign = if number.is_sign_positive() { "" } else { "-" };
                 Operand::Raw(format!("{sign}9e999"))
             }
+            (Self::Oracle, Value::Float(number)) if !number.is_finite() => {
+                let word = match number {
+                    number if number.is_nan() => "nan",
+                    number if number.is_sign_positive() => "inf",
+                    _ => "-inf",
+                };
+                Operand::Raw(format!("TO_BINARY_DOUBLE('{word}')"))
+            }
             // MySQL keeps neither a NaN nor an infinity.
             (Self::MySql, Value::Float(number)) if !number.is_finite() => Operand::Null,
             (
-                Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb,
+                Self::Postgres
+                | Self::MySql
+                | Self::Sqlite
+                | Self::BigQuery
+                | Self::DuckDb
+                | Self::Oracle,
                 Value::Float(number),
             ) => Operand::Float(*number),
+            // Oracle reads a plain string as a date by the session's
+            // NLS_DATE_FORMAT, so a moment is written as an ANSI literal.
+            (Self::Oracle, Value::Text(text)) if kind == crate::ValueKind::Temporal => {
+                match oracle_moment(text) {
+                    Some(literal) => Operand::Raw(literal),
+                    None => Operand::Text(text.to_string()),
+                }
+            }
             (_, Value::Text(text))
                 if kind == crate::ValueKind::Numeric && crate::value::is_plain_number(text) =>
             {
@@ -778,9 +905,10 @@ impl Dialect {
             NewValue::Null | NewValue::Text(_) => return None,
             // As `new_operand` writes it: SQLite has no DEFAULT among VALUES.
             NewValue::Default { expression } => Operand::Raw(match (self, expression) {
-                (Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb, _) => {
-                    "DEFAULT".to_owned()
-                }
+                (
+                    Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb | Self::Oracle,
+                    _,
+                ) => "DEFAULT".to_owned(),
                 (Self::Sqlite, Some(expression)) => format!("({expression})"),
                 (Self::Sqlite, None) => "NULL".to_owned(),
             }),
@@ -805,8 +933,10 @@ impl Dialect {
             (Self::Postgres | Self::BigQuery, Value::Float(number)) => {
                 Operand::Text(number.to_string())
             }
-            (Self::MySql | Self::Sqlite, Value::Bool(flag)) => Operand::Int(i64::from(*flag)),
-            (Self::MySql | Self::Sqlite | Self::DuckDb, Value::Float(number)) => {
+            (Self::MySql | Self::Sqlite | Self::Oracle, Value::Bool(flag)) => {
+                Operand::Int(i64::from(*flag))
+            }
+            (Self::MySql | Self::Sqlite | Self::DuckDb | Self::Oracle, Value::Float(number)) => {
                 Operand::Float(*number)
             }
             // DuckDB casts the text to the column's boolean.
@@ -852,7 +982,7 @@ impl Dialect {
             NewValue::Null => return Ok(Operand::Null),
             NewValue::Default { expression } => {
                 return Ok(Operand::Raw(match self {
-                    Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb => {
+                    Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb | Self::Oracle => {
                         "DEFAULT".to_owned()
                     }
                     // SQLite has no DEFAULT to write in an UPDATE or among
@@ -884,7 +1014,9 @@ impl Dialect {
         match (self, class) {
             // BigQuery never reaches a save (a session opens read-only),
             // but its server coerces a literal to the column's type too.
-            (Self::Postgres | Self::BigQuery, _) => Ok(Operand::Text(text.clone())),
+            // Saving is not built for Oracle yet; its server converts text
+            // to the column's type as well.
+            (Self::Postgres | Self::BigQuery | Self::Oracle, _) => Ok(Operand::Text(text.clone())),
             // A tinyint(1) holds any tinyint, and some tables keep more
             // than a flag in one.
             (Self::MySql, ColumnClass::Boolean) => match typed.to_ascii_lowercase().as_str() {
@@ -1039,12 +1171,12 @@ impl Dialect {
         let table = self.qualified(object);
         let back = match self {
             Self::Postgres | Self::Sqlite | Self::DuckDb => " RETURNING *",
-            Self::MySql | Self::BigQuery => "",
+            Self::MySql | Self::BigQuery | Self::Oracle => "",
         };
         let lead = format!("INSERT INTO {table}");
         if row.set.is_empty() {
             let (text, values) = match self {
-                Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
+                Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::Oracle => {
                     (format!("{lead} DEFAULT VALUES"), lead.len() + 1)
                 }
                 Self::MySql => (format!("{lead} () VALUES ()"), lead.len() + 4),
@@ -1098,7 +1230,7 @@ impl Dialect {
         // in a message: see `update_row`.
         let refused = match self {
             Self::Postgres => text.contains('\0'),
-            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::Oracle => false,
         };
         if refused {
             return Err(Error::query("PostgreSQL text cannot hold a NUL character"));
@@ -1138,7 +1270,7 @@ impl Dialect {
         // in a message: see `update_row`.
         let refused = match self {
             Self::Postgres => text.contains('\0'),
-            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::Oracle => false,
         };
         if refused {
             return Err(Error::query("PostgreSQL text cannot hold a NUL character"));
@@ -1198,10 +1330,15 @@ impl Dialect {
         // `VALUES`.
         let open = match (self, several) {
             (
-                Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb,
+                Self::Postgres
+                | Self::MySql
+                | Self::Sqlite
+                | Self::BigQuery
+                | Self::DuckDb
+                | Self::Oracle,
                 false,
             ) => " IN (",
-            (Self::Postgres | Self::MySql | Self::BigQuery, true) => ") IN (",
+            (Self::Postgres | Self::MySql | Self::BigQuery | Self::Oracle, true) => ") IN (",
             (Self::Sqlite | Self::DuckDb, true) => ") IN (VALUES ",
         };
         shown.push_str(open);
@@ -1236,7 +1373,7 @@ impl Dialect {
         // PostgreSQL text cannot hold a NUL: see `delete_row`.
         let refused = match self {
             Self::Postgres => sent.contains('\0'),
-            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::Oracle => false,
         };
         if refused {
             return Err(Error::query("PostgreSQL text cannot hold a NUL character"));
@@ -1273,6 +1410,16 @@ impl Dialect {
             // One session in the app's own process: nothing else holds a
             // lock it could wait for.
             Self::DuckDb => false,
+            // ORA-00060 deadlock, ORA-00054 and ORA-00051 resource busy
+            // or timed out, ORA-30006 wait timeout. The number is read
+            // from `named` or from the code, written `ORA-00054` or bare.
+            Self::Oracle => {
+                let number = named.number.or_else(|| {
+                    let code = code.as_deref()?;
+                    code.strip_prefix("ORA-").unwrap_or(code).parse().ok()
+                });
+                matches!(number, Some(60 | 54 | 51 | 30006))
+            }
         }
     }
 
@@ -1288,12 +1435,18 @@ impl Dialect {
         // BigQuery has none at all.
         let locks = match self {
             Self::Postgres | Self::MySql => true,
-            Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::Oracle => false,
         };
         let lock = if lock && locks { " FOR UPDATE" } else { "" };
+        let two = match self {
+            Self::Oracle => "FETCH FIRST 2 ROWS ONLY",
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
+                "LIMIT 2"
+            }
+        };
         Sql {
             text: format!(
-                "SELECT * FROM {}{clause} LIMIT 2{lock}",
+                "SELECT * FROM {}{clause} {two}{lock}",
                 self.qualified(object)
             ),
             params,
@@ -1331,6 +1484,10 @@ impl Dialect {
             Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
                 text.push_str(&format!(" LIMIT {limit} OFFSET {}", query.offset));
             }
+            Self::Oracle => text.push_str(&format!(
+                " OFFSET {} ROWS FETCH NEXT {limit} ROWS ONLY",
+                query.offset
+            )),
         }
         Ok(Sql {
             text,
@@ -1340,7 +1497,7 @@ impl Dialect {
 
     /// The statement [`Dialect::select_rows`] runs, as a person reads it:
     /// its values written in as literals, and the page it reads as its
-    /// `LIMIT` (and `OFFSET`, past the first page). What the query history
+    /// `LIMIT` (and `OFFSET`, past the first page; Oracle's `FETCH`). What the query history
     /// keeps of a filter or a sort set on a table.
     pub fn shown_rows(
         self,
@@ -1353,9 +1510,18 @@ impl Dialect {
             ..Binds::default()
         };
         let mut text = self.rows_statement(query, key, classes, &mut binds)?;
-        text.push_str(&format!(" LIMIT {}", query.limit));
-        if query.offset > 0 {
-            text.push_str(&format!(" OFFSET {}", query.offset));
+        match self {
+            Self::Oracle if query.offset > 0 => text.push_str(&format!(
+                " OFFSET {} ROWS FETCH NEXT {} ROWS ONLY",
+                query.offset, query.limit
+            )),
+            Self::Oracle => text.push_str(&format!(" FETCH FIRST {} ROWS ONLY", query.limit)),
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
+                text.push_str(&format!(" LIMIT {}", query.limit));
+                if query.offset > 0 {
+                    text.push_str(&format!(" OFFSET {}", query.offset));
+                }
+            }
         }
         Ok(text)
     }
@@ -1480,17 +1646,23 @@ impl Dialect {
             None => key.clone(),
         };
         let limit = u64::from(lookup.limit) + 1;
+        let first = match self {
+            Self::Oracle => format!("FETCH FIRST {limit} ROWS ONLY"),
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
+                format!("LIMIT {limit}")
+            }
+        };
         let mut binds = Binds::default();
         let text = match &lookup.part {
             LookupPart::Pinned(value) => {
                 let operand = self.sent(&self.key_operand(value), &mut binds.params);
                 format!(
-                    "SELECT {columns}, {} FROM {table} WHERE {key} = {operand} LIMIT {limit}",
+                    "SELECT {columns}, {} FROM {table} WHERE {key} = {operand} {first}",
                     Matched::Key.code()
                 )
             }
             LookupPart::Matching(text) if text.is_empty() => format!(
-                "SELECT {columns}, {} FROM {table} ORDER BY 1 LIMIT {limit}",
+                "SELECT {columns}, {} FROM {table} ORDER BY 1 {first}",
                 Matched::KeyStart.code()
             ),
             LookupPart::Matching(text) => {
@@ -1526,10 +1698,18 @@ impl Dialect {
                 let order = if label.is_some() { "3, 1" } else { "2, 1" };
                 // `OFFSET 0` is for SQLite: without it the derived table
                 // is folded into the outer query, and the whole table is
-                // scanned and sorted before the limit.
+                // scanned and sorted before the limit. Oracle's row
+                // limit holds the derived table by itself, and its table
+                // aliases take no `AS`.
+                let (limit, alias) = match self {
+                    Self::Oracle => (first, "found"),
+                    Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => {
+                        (format!("LIMIT {limit} OFFSET 0"), "AS found")
+                    }
+                };
                 format!(
                     "SELECT {columns}, {how} FROM (SELECT {columns} FROM {table} WHERE {} \
-                     LIMIT {limit} OFFSET 0) AS found ORDER BY {order}",
+                     {limit}) {alias} ORDER BY {order}",
                     found.join(" OR ")
                 )
             }
@@ -1803,6 +1983,25 @@ mod tests {
             r#"SELECT * FROM "public"."users" ORDER BY "id" ASC LIMIT 301 OFFSET 0"#
         );
         assert!(sql.params.is_empty());
+    }
+
+    #[test]
+    fn oracle_pages_with_offset_and_fetch() {
+        let mut q = query();
+        q.offset = 600;
+        let sql = Dialect::Oracle
+            .select_rows(&q, &["id".into()], &[])
+            .expect("a test's filters read");
+        assert_eq!(
+            sql.text,
+            r#"SELECT * FROM "public"."users" ORDER BY "id" ASC OFFSET 600 ROWS FETCH NEXT 301 ROWS ONLY"#
+        );
+        assert!(sql.params.is_empty());
+        let one = Dialect::Oracle.select_row(&books(), &[("id".to_owned(), Value::Int(2))], true);
+        assert_eq!(
+            one.text,
+            r#"SELECT * FROM "public"."books" WHERE "id" = :1 FETCH FIRST 2 ROWS ONLY"#
+        );
     }
 
     #[test]
@@ -2100,9 +2299,11 @@ mod tests {
             // MySQL binds the page's LIMIT and OFFSET after them.
             let page = match dialect {
                 Dialect::MySql => vec![Value::Int(301), Value::Int(0)],
-                Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
-                    Vec::new()
-                }
+                Dialect::Postgres
+                | Dialect::Sqlite
+                | Dialect::BigQuery
+                | Dialect::DuckDb
+                | Dialect::Oracle => Vec::new(),
             };
             assert_eq!(
                 sql.params,
@@ -2720,6 +2921,12 @@ mod tests {
         assert!(!Dialect::Sqlite.busy(&coded("787", None)));
         assert!(!Dialect::Sqlite.busy(&coded("1811", None)));
         assert!(!Dialect::Sqlite.busy(&Error::query("no")));
+        for code in ["ORA-00054", "ORA-00060", "ORA-00051", "ORA-30006", "54"] {
+            assert!(Dialect::Oracle.busy(&coded(code, None)), "{code}");
+        }
+        assert!(Dialect::Oracle.busy(&coded("", Some(54))));
+        assert!(!Dialect::Oracle.busy(&coded("ORA-00001", None)));
+        assert!(!Dialect::Oracle.busy(&Error::query("no")));
     }
 
     /// A key that may not be the row's deletes no row: it could be
@@ -2783,7 +2990,7 @@ mod tests {
                 assert!(update.sql.text.contains(literal), "{dialect:?}: {literal}");
             }
             let bound = match dialect {
-                Dialect::Postgres | Dialect::BigQuery => 0,
+                Dialect::Postgres | Dialect::BigQuery | Dialect::Oracle => 0,
                 Dialect::MySql | Dialect::Sqlite | Dialect::DuckDb => 1,
             };
             assert_eq!(update.sql.params.len(), bound, "{dialect:?}");
@@ -2871,7 +3078,7 @@ mod tests {
                     assert_eq!(after, ") RETURNING *");
                     assert_eq!(back, Some("RETURNING *"));
                 }
-                Dialect::MySql | Dialect::BigQuery => {
+                Dialect::MySql | Dialect::BigQuery | Dialect::Oracle => {
                     assert_eq!(after, ")");
                     assert_eq!(back, None);
                 }
@@ -2887,7 +3094,7 @@ mod tests {
                     assert_eq!(clause, "DEFAULT VALUES RETURNING *");
                     assert_eq!(parts.back.map(|at| &shown[at..]), Some("RETURNING *"));
                 }
-                Dialect::BigQuery => {
+                Dialect::BigQuery | Dialect::Oracle => {
                     assert_eq!(clause, "DEFAULT VALUES");
                     assert_eq!(parts.back, None);
                 }
@@ -3627,6 +3834,258 @@ mod tests {
                 Matched::KeyStart.code()
             ],
             [0, 1, 2]
+        );
+    }
+
+    #[test]
+    fn oracle_numbers_its_placeholders_in_the_order_they_are_written() {
+        let mut q = query();
+        q.filters = vec![
+            Filter {
+                column: "age".into(),
+                op: FilterOp::Ge,
+                value: "18".into(),
+            },
+            Filter {
+                column: "name".into(),
+                op: FilterOp::Contains,
+                value: "o_".into(),
+            },
+            Filter {
+                column: "id".into(),
+                op: FilterOp::In,
+                value: "1, 2".into(),
+            },
+        ];
+        let sql = Dialect::Oracle
+            .select_rows(&q, &["id".into()], &[])
+            .expect("a test's filters read");
+        assert_eq!(
+            sql.text,
+            r#"SELECT * FROM "public"."users" WHERE "age" >= :1 AND LOWER(TO_CHAR("name")) LIKE LOWER(:2) ESCAPE '\' AND "id" IN (:3, :4) ORDER BY "id" ASC OFFSET 0 ROWS FETCH NEXT 301 ROWS ONLY"#
+        );
+        assert_eq!(
+            sql.params,
+            [text("18"), text("%o\\_%"), text("1"), text("2")]
+        );
+        let count = Dialect::Oracle.count_rows(&q, &[]).expect("filters read");
+        assert!(
+            count
+                .text
+                .starts_with(r#"SELECT count(*) FROM "public"."users" WHERE "age" >= :1 AND"#),
+            "{}",
+            count.text
+        );
+        assert_eq!(count.params.len(), 4);
+        let export = Dialect::Oracle
+            .export_rows(&query(), &["id".into()], &[], &["id".into(), "name".into()])
+            .expect("no filters");
+        assert_eq!(
+            export.text,
+            r#"SELECT "id", "name" FROM "public"."users" ORDER BY "id" ASC"#
+        );
+    }
+
+    #[test]
+    fn oracle_binds_a_row_s_key_and_its_new_values() {
+        let key = [
+            ("id".to_owned(), Value::Int(7)),
+            ("tag".to_owned(), text("x")),
+        ];
+        let sql = Dialect::Oracle.select_row(&books(), &key, false);
+        assert_eq!(
+            sql.text,
+            r#"SELECT * FROM "public"."books" WHERE "id" = :1 AND "tag" = :2 FETCH FIRST 2 ROWS ONLY"#
+        );
+        assert_eq!(sql.params, [Value::Int(7), text("x")]);
+        let row = one(
+            vec![("id", Value::Int(7))],
+            vec![typed("title", "VARCHAR2(40)", "Dune")],
+        );
+        let update = Dialect::Oracle.update_row(&books(), &row).expect("a text");
+        assert_eq!(
+            update.sql.text,
+            r#"UPDATE "public"."books" SET "title" = :1 WHERE "id" = :2"#
+        );
+        assert_eq!(update.sql.params, [text("Dune"), Value::Int(7)]);
+        assert_eq!(
+            update.shown,
+            r#"UPDATE "public"."books" SET "title" = 'Dune' WHERE "id" = 7"#
+        );
+        let mut bytes = RowQuery::new(books(), 10);
+        bytes.filters = vec![Filter {
+            column: "token".into(),
+            op: FilterOp::Eq,
+            value: "0x01ab".into(),
+        }];
+        let sql = Dialect::Oracle
+            .select_rows(&bytes, &[], &[("token".to_owned(), ColumnClass::Binary)])
+            .expect("hex reads");
+        assert!(sql.text.contains(r#""token" IN (:1, :2)"#), "{}", sql.text);
+        assert_eq!(sql.params[0], Value::Bytes(vec![1, 0xab].into()));
+    }
+
+    #[test]
+    fn oracle_writes_a_filter_s_values_in_for_the_shown_statement() {
+        let mut q = query();
+        q.filters = vec![Filter {
+            column: "name".into(),
+            op: FilterOp::Eq,
+            value: "it's".into(),
+        }];
+        let shown = Dialect::Oracle
+            .shown_rows(&q, &["id".into()], &[])
+            .expect("filters read");
+        assert!(shown.contains(r#""name" = 'it''s'"#), "{shown}");
+    }
+
+    #[test]
+    fn oracle_casts_to_text_with_to_char() {
+        assert_eq!(Dialect::Oracle.as_text(r#""id""#), r#"TO_CHAR("id")"#);
+    }
+
+    #[test]
+    fn oracle_writes_a_bare_name_only_in_upper_case() {
+        let oracle = Dialect::Oracle;
+        assert_eq!(oracle.ident("ORDERS"), "ORDERS");
+        assert_eq!(oracle.ident("ORDER_ITEMS2"), "ORDER_ITEMS2");
+        assert_eq!(oracle.ident("orders"), r#""orders""#);
+        assert_eq!(oracle.ident("Orders"), r#""Orders""#);
+        assert_eq!(oracle.ident("2ND"), r#""2ND""#);
+        assert_eq!(oracle.ident("A B"), r#""A B""#);
+        assert_eq!(oracle.ident("A$B"), r#""A$B""#);
+        assert_eq!(oracle.quote_ident("Orders"), r#""Orders""#);
+        assert!(oracle.can_quote("Orders"));
+        assert!(!oracle.can_quote(r#"a"b"#));
+        assert!(Dialect::Postgres.can_quote(r#"a"b"#));
+    }
+
+    #[test]
+    fn oracle_shows_a_page_as_fetch_first_or_offset_fetch() {
+        let mut q = query();
+        let shown = |q: &RowQuery| {
+            Dialect::Oracle
+                .shown_rows(q, &["id".into()], &[])
+                .expect("no filters")
+        };
+        assert_eq!(
+            shown(&q),
+            r#"SELECT * FROM "public"."users" ORDER BY "id" ASC FETCH FIRST 300 ROWS ONLY"#
+        );
+        q.offset = 600;
+        assert_eq!(
+            shown(&q),
+            r#"SELECT * FROM "public"."users" ORDER BY "id" ASC OFFSET 600 ROWS FETCH NEXT 300 ROWS ONLY"#
+        );
+    }
+
+    #[test]
+    fn oracle_looks_a_key_up_without_limit_or_as() {
+        let oracle = Dialect::Oracle;
+        let pinned = oracle.lookup(&looking(Some("name"), LookupPart::Pinned(Value::Int(9))));
+        assert_eq!(
+            pinned.text,
+            r#"SELECT "id", "name", 0 FROM "main"."publishers" WHERE "id" = :1 FETCH FIRST 51 ROWS ONLY"#
+        );
+        assert_eq!(pinned.params, [Value::Int(9)]);
+        let first = oracle.lookup(&looking(None, LookupPart::Matching(String::new())));
+        assert_eq!(
+            first.text,
+            r#"SELECT "id", 2 FROM "main"."publishers" ORDER BY 1 FETCH FIRST 51 ROWS ONLY"#
+        );
+        let found = oracle.lookup(&looking(Some("name"), LookupPart::Matching("ha".into())));
+        assert_eq!(
+            found.text,
+            r#"SELECT "id", "name", CASE WHEN TO_CHAR("id") = :1 THEN 0 WHEN LOWER(TO_CHAR("name")) LIKE LOWER(:2) ESCAPE '\' THEN 1 ELSE 2 END FROM (SELECT "id", "name" FROM "main"."publishers" WHERE LOWER(TO_CHAR("name")) LIKE LOWER(:3) ESCAPE '\' OR LOWER(TO_CHAR("id")) LIKE LOWER(:4) ESCAPE '\' FETCH FIRST 51 ROWS ONLY) found ORDER BY 3, 1"#
+        );
+        assert_eq!(
+            found.params,
+            [text("ha"), text("%ha%"), text("%ha%"), text("ha%")]
+        );
+    }
+
+    #[test]
+    fn oracle_writes_the_time_of_a_save_in_its_own_clock() {
+        let oracle = Dialect::Oracle;
+        let now = |type_name: &str| oracle.pending_literal(&NewValue::Now, type_name);
+        assert_eq!(now("DATE").as_deref(), Some("CURRENT_DATE"));
+        assert_eq!(now("TIMESTAMP(6)").as_deref(), Some("CURRENT_TIMESTAMP"));
+        assert_eq!(
+            now("TIMESTAMP(6) WITH TIME ZONE").as_deref(),
+            Some("CURRENT_TIMESTAMP")
+        );
+        let default = NewValue::Default { expression: None };
+        assert_eq!(
+            oracle.pending_literal(&default, "NUMBER").as_deref(),
+            Some("DEFAULT")
+        );
+    }
+
+    #[test]
+    fn oracle_writes_a_moment_as_an_ansi_literal() {
+        let oracle = Dialect::Oracle;
+        let moment = |value: &str| oracle.value_literal(&text(value), crate::ValueKind::Temporal);
+        assert_eq!(moment("2024-05-01"), "DATE '2024-05-01'");
+        assert_eq!(
+            moment("2024-05-01 10:20:30"),
+            "TIMESTAMP '2024-05-01 10:20:30'"
+        );
+        assert_eq!(
+            moment("2024-05-01T10:20:30.123456"),
+            "TIMESTAMP '2024-05-01 10:20:30.123456'"
+        );
+        assert_eq!(
+            moment("2024-05-01T10:20:30Z"),
+            "TIMESTAMP '2024-05-01 10:20:30 +00:00'"
+        );
+        assert_eq!(
+            moment("2024-05-01 10:20:30 -05:30"),
+            "TIMESTAMP '2024-05-01 10:20:30 -05:30'"
+        );
+        assert_eq!(moment("tomorrow"), "'tomorrow'");
+        assert_eq!(moment("2024-5-1"), "'2024-5-1'");
+        assert_eq!(moment("2024-05-01 10:20"), "'2024-05-01 10:20'");
+        assert_eq!(
+            moment("2024-05-01 10:20:30 Europe/Paris"),
+            "'2024-05-01 10:20:30 Europe/Paris'"
+        );
+        assert_eq!(
+            oracle.value_literal(&text("2024-05-01"), crate::ValueKind::Text),
+            "'2024-05-01'"
+        );
+    }
+
+    #[test]
+    fn oracle_writes_values_no_digits_write_and_bytes() {
+        let oracle = Dialect::Oracle;
+        let float =
+            |number: f64| oracle.value_literal(&Value::Float(number), crate::ValueKind::Numeric);
+        assert_eq!(float(f64::NAN), "TO_BINARY_DOUBLE('nan')");
+        assert_eq!(float(f64::INFINITY), "TO_BINARY_DOUBLE('inf')");
+        assert_eq!(float(f64::NEG_INFINITY), "TO_BINARY_DOUBLE('-inf')");
+        assert_eq!(float(1.5), "1.5");
+        assert_eq!(
+            oracle.value_literal(
+                &Value::Bytes(vec![0, 0xab].into()),
+                crate::ValueKind::Binary
+            ),
+            "HEXTORAW('00ab')"
+        );
+        assert_eq!(
+            oracle.value_literal(&text("it's\\"), crate::ValueKind::Text),
+            "'it''s\\'"
+        );
+        assert_eq!(
+            oracle.value_literal(&Value::Bool(true), crate::ValueKind::Bool),
+            "1"
+        );
+        assert_eq!(
+            oracle.value_literal(&text("12.50"), crate::ValueKind::Numeric),
+            "12.50"
+        );
+        assert_eq!(
+            oracle.value_literal(&Value::Null, crate::ValueKind::Other),
+            "NULL"
         );
     }
 }

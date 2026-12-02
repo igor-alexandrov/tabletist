@@ -37,6 +37,7 @@ fn saved() -> SavedConnection {
         read_only: None,
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec,
         agents: Default::default(),
     }
@@ -75,6 +76,7 @@ fn edit_production(harness: &mut Harness) {
         read_only: None,
         password: PasswordMode::Keyring,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec,
         agents: Default::default(),
     });
@@ -2337,6 +2339,7 @@ pub(crate) mod mock {
                 read_only: None,
                 password: PasswordMode::None,
                 ssh_secret: PasswordMode::None,
+                wallet_secret: PasswordMode::None,
                 spec,
                 agents: Default::default(),
             });

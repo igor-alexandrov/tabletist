@@ -22,7 +22,7 @@ use std::fmt;
 
 use sqlparser::ast::{Query, SetExpr, Statement, UtilityOption};
 use sqlparser::dialect::{
-    BigQueryDialect, DuckDbDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect,
+    BigQueryDialect, DuckDbDialect, MySqlDialect, OracleDialect, PostgreSqlDialect, SQLiteDialect,
 };
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, Tokenizer, Whitespace};
@@ -31,6 +31,7 @@ use crate::sql::TokenKind;
 use crate::{Dialect, sql};
 
 mod hidden;
+mod oracle;
 mod run;
 pub(crate) mod views;
 
@@ -39,6 +40,7 @@ pub use hidden::{
     By, Catalog, ColumnName, ColumnRead, Hidden, Relation, Source, Sources, TableName, Tables,
 };
 pub(crate) use hidden::{calls_a_refused_function, named_relations, planned};
+pub use oracle::{Bind as OracleBind, binds as oracle_binds};
 pub use run::{Answer, Limits, MASKED};
 pub(crate) use run::{Sent, answer, count_mismatch, masked, over_its_time};
 
@@ -90,6 +92,9 @@ pub struct Read {
     text: String,
     params: Vec<Param>,
     explains: bool,
+    /// For each placeholder in the text, in the text's order, the 1-based
+    /// position of the value it takes.
+    positions: Vec<usize>,
 }
 
 impl Read {
@@ -106,6 +111,12 @@ impl Read {
     /// The values for its placeholders, in the placeholders' order.
     pub fn params(&self) -> &[Param] {
         &self.params
+    }
+
+    /// For each placeholder in the text, in the text's order, the 1-based
+    /// position of the value it takes: `[2, 1, 2]` for `:2, :1, :2`.
+    pub fn positions(&self) -> &[usize] {
+        &self.positions
     }
 
     /// Whether it is an `EXPLAIN` of a query, which answers with a plan
@@ -133,6 +144,12 @@ pub enum Refusal {
     TooManyStatements,
     /// Text the checker could not read. It is refused, not guessed at.
     NotParsed,
+    /// A clause the checker does not read on this dialect, which the
+    /// database takes: what it is, and what to write instead.
+    Unsupported {
+        what: &'static str,
+        instead: &'static str,
+    },
     /// Something that writes, or takes locks, where only a read may run.
     NotReadOnly(Writes),
     /// A statement, a clause or an expression agents do not get: what it
@@ -180,6 +197,9 @@ pub enum Refusal {
     /// a file has no catalog to say what a statement reads. Agents may not
     /// use the connection until the rule is taken off.
     NotKeptOnFiles,
+    /// The same of an Oracle connection: hiding tables and masking columns
+    /// need what the database plans for a statement, which is not built.
+    NotKeptOnOracle,
 }
 
 /// How a statement reads a masked column otherwise than selecting it as it
@@ -259,7 +279,7 @@ impl Refusal {
         match self {
             Self::TooLarge(_) => "too_large",
             Self::TooManyStatements => "too_many_statements",
-            Self::NotParsed => "not_parsed",
+            Self::NotParsed | Self::Unsupported { .. } => "not_parsed",
             Self::NotReadOnly(_) => "not_read_only",
             Self::NotAllowed(_) => "not_allowed",
             Self::FunctionNotAllowed(_) => "function_not_allowed",
@@ -267,9 +287,10 @@ impl Refusal {
             Self::TableHidden { .. } => "table_hidden",
             Self::SystemCatalog => "system_catalog",
             Self::MaskedColumnUsed { .. } => "masked_column_used",
-            Self::SettingsNeedALook { .. } | Self::PolicyNeedsFixing | Self::NotKeptOnFiles => {
-                "connection_unavailable"
-            }
+            Self::SettingsNeedALook { .. }
+            | Self::PolicyNeedsFixing
+            | Self::NotKeptOnFiles
+            | Self::NotKeptOnOracle => "connection_unavailable",
         }
     }
 }
@@ -290,6 +311,10 @@ impl fmt::Display for Refusal {
             Self::NotParsed => {
                 f.write_str("Tabletist could not read this statement, so it was not run.")
             }
+            Self::Unsupported { what, instead } => write!(
+                f,
+                "Tabletist cannot read {what}, so the statement was not run. {instead}"
+            ),
             Self::NotReadOnly(writes) => {
                 let what = match writes {
                     Writes::Insert => "an INSERT",
@@ -322,6 +347,7 @@ impl fmt::Display for Refusal {
             Self::InvalidParams(ParamFault::Placeholder { written, dialect }) => {
                 let own = match dialect {
                     Dialect::Postgres => "$1, $2 and so on",
+                    Dialect::Oracle => ":1, :2 and so on",
                     Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => "?",
                 };
                 write!(
@@ -377,6 +403,10 @@ impl fmt::Display for Refusal {
             Self::NotKeptOnFiles => f.write_str(
                 "A Files connection cannot hide tables or mask columns, so agents may not use \
                  it while a rule does.",
+            ),
+            Self::NotKeptOnOracle => f.write_str(
+                "An Oracle connection cannot hide tables or mask columns yet, so agents may not \
+                 use it while a rule does.",
             ),
             Self::MaskedColumnUsed { column, how, by } => masked_sentence(f, column, how, *by),
             Self::SystemCatalog => f.write_str(
@@ -467,6 +497,22 @@ fn was(count: usize) -> String {
     }
 }
 
+/// Whether the connection's rules can be kept on a database of `dialect`:
+/// Oracle keeps neither a hidden table nor a masked column, so where
+/// `sources` hide or mask anything the connection is not used. Every read
+/// and every look at the catalog asks first.
+pub fn kept(dialect: Dialect, sources: &Sources) -> Result<(), Refusal> {
+    match dialect {
+        Dialect::Oracle if sources.guards_anything() => Err(Refusal::NotKeptOnOracle),
+        Dialect::Oracle
+        | Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => Ok(()),
+    }
+}
+
 /// Whether `sql` is one statement that reads and may run for an agent with
 /// `params`, on a database that speaks `dialect`. A statement that passes
 /// is a query (`SELECT`, `WITH … SELECT`, `VALUES`, or those joined by
@@ -499,12 +545,13 @@ pub fn check_read(dialect: Dialect, sql: &str, params: &[Param]) -> Result<Read,
         return Err(Refusal::NotAllowed(what));
     }
     let text = statement.text.as_str();
-    let explains = on_a_deep_stack(|| read_parsed(dialect, text, params))??;
+    let (explains, positions) = on_a_deep_stack(|| read_parsed(dialect, text, params))??;
     Ok(Read {
         dialect,
         text: text.to_owned(),
         params: params.to_vec(),
         explains,
+        positions,
     })
 }
 
@@ -526,19 +573,47 @@ fn on_a_deep_stack<T: Send>(check: impl FnOnce() -> T + Send) -> Result<T, Refus
 
 /// Parses `text` and checks it. Says whether it is an `EXPLAIN`. The tree
 /// is built and dropped here, on the deep stack.
-fn read_parsed(dialect: Dialect, text: &str, params: &[Param]) -> Result<bool, Refusal> {
+fn read_parsed(
+    dialect: Dialect,
+    text: &str,
+    params: &[Param],
+) -> Result<(bool, Vec<usize>), Refusal> {
     let parser: &dyn sqlparser::dialect::Dialect = match dialect {
         Dialect::Postgres => &PostgreSqlDialect {},
         Dialect::MySql => &MySqlDialect {},
         Dialect::Sqlite => &SQLiteDialect {},
         Dialect::BigQuery => &BigQueryDialect {},
         Dialect::DuckDb => &DuckDbDialect {},
+        Dialect::Oracle => &OracleDialect {},
     };
     let unread = || unread(dialect, text);
     let tokens = Tokenizer::new(parser, text)
         .tokenize()
         .map_err(|_| unread())?;
     hints_read(dialect, &tokens, text)?;
+    // What the parser cannot read is still named for what it is: Oracle's
+    // statements and clauses it fails on are refused by their words first.
+    match dialect {
+        Dialect::Oracle => {
+            oracle::links(&tokens, text)?;
+            let first = sql::words(dialect, text).into_iter().next();
+            match words_read(dialect, &own_words(dialect, text)) {
+                // What is no query is named for what it is, not for the call
+                // inside it: `CALL f()`.
+                Err(Refusal::FunctionNotAllowed(_))
+                    if !matches!(first.as_deref(), Some("SELECT" | "WITH") | None) =>
+                {
+                    return Err(Refusal::NotAllowed(named(dialect, text)));
+                }
+                done => done?,
+            }
+        }
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => {}
+    }
     let statements = Parser::new(parser)
         .with_tokens(tokens.clone())
         .parse_statements()
@@ -548,6 +623,17 @@ fn read_parsed(dialect: Dialect, text: &str, params: &[Param]) -> Result<bool, R
     let [statement] = statements.as_slice() else {
         return Err(Refusal::TooManyStatements);
     };
+    // Oracle's is `EXPLAIN PLAN FOR`, which writes to a plan table.
+    if let Statement::Explain { .. } = statement {
+        match dialect {
+            Dialect::Oracle => return Err(Refusal::NotAllowed("EXPLAIN PLAN".into())),
+            Dialect::Postgres
+            | Dialect::MySql
+            | Dialect::Sqlite
+            | Dialect::BigQuery
+            | Dialect::DuckDb => {}
+        }
+    }
     let explains = match statement {
         Statement::Query(query) => {
             query_reads(query)?;
@@ -582,8 +668,8 @@ fn read_parsed(dialect: Dialect, text: &str, params: &[Param]) -> Result<bool, R
     // The second reading, by the tokenizer written to agree with each
     // database on where a string, a comment and a dollar quote end.
     words_read(dialect, &own_words(dialect, text))?;
-    params_match(dialect, &placeholders, params)?;
-    Ok(explains)
+    let positions = params_match(dialect, &placeholders, params)?;
+    Ok((explains, positions))
 }
 
 /// Refuses a MySQL statement with an optimizer hint, in either reading of
@@ -595,7 +681,11 @@ fn read_parsed(dialect: Dialect, text: &str, params: &[Param]) -> Result<bool, R
 fn hints_read(dialect: Dialect, tokens: &[Token], text: &str) -> Result<(), Refusal> {
     match dialect {
         Dialect::MySql => {}
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => return Ok(()),
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => return Ok(()),
     }
     let parsed = tokens.iter().any(|token| match token {
         Token::Whitespace(Whitespace::MultiLineComment(body)) => body.starts_with('+'),
@@ -616,6 +706,9 @@ fn hints_read(dialect: Dialect, tokens: &[Token], text: &str) -> Result<(), Refu
 /// (`DO`, a `PRAGMA` with arguments).
 fn unread(dialect: Dialect, text: &str) -> Refusal {
     let words = sql::words(dialect, text);
+    if let Some(refusal) = oracle::unread(dialect, &words) {
+        return refusal;
+    }
     let begins_as_a_query = match words.first().map(String::as_str) {
         Some("SELECT" | "WITH" | "VALUES" | "TABLE" | "EXPLAIN" | "DESCRIBE" | "DESC") | None => {
             true
@@ -720,6 +813,14 @@ enum Piece {
     Open,
     /// `:=`
     Assign,
+    /// `)`
+    Close,
+    /// `,`
+    Comma,
+    /// `.`
+    Dot,
+    /// `+`
+    Plus,
     Other,
 }
 
@@ -747,6 +848,10 @@ fn tokens_read(dialect: Dialect, tokens: &[Token]) -> Result<Vec<String>, Refusa
             },
             Token::LParen => Piece::Open,
             Token::Assignment => Piece::Assign,
+            Token::RParen => Piece::Close,
+            Token::Comma => Piece::Comma,
+            Token::Period => Piece::Dot,
+            Token::Plus => Piece::Plus,
             _ => Piece::Other,
         });
         match token {
@@ -785,6 +890,10 @@ fn own_words(dialect: Dialect, text: &str) -> Vec<Piece> {
                 quoted: true,
             },
             TokenKind::Punctuation if written(token) == "(" => Piece::Open,
+            TokenKind::Punctuation if written(token) == ")" => Piece::Close,
+            TokenKind::Punctuation if written(token) == "," => Piece::Comma,
+            TokenKind::Punctuation | TokenKind::Operator if written(token) == "." => Piece::Dot,
+            TokenKind::Operator if written(token) == "+" => Piece::Plus,
             // `:=` is two tokens here, with nothing between them.
             TokenKind::Operator
                 if written(token) == ":"
@@ -822,12 +931,26 @@ fn words_read(dialect: Dialect, pieces: &[Piece]) -> Result<(), Refusal> {
                 Dialect::MySql => {
                     return Err(Refusal::NotAllowed("An assignment to a variable".into()));
                 }
-                Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
+                Dialect::Postgres
+                | Dialect::Sqlite
+                | Dialect::BigQuery
+                | Dialect::DuckDb
+                | Dialect::Oracle => {
                     continue;
                 }
             },
-            Piece::Open | Piece::Other => continue,
+            Piece::Open | Piece::Close | Piece::Comma | Piece::Dot | Piece::Plus | Piece::Other => {
+                continue;
+            }
         };
+        match dialect {
+            Dialect::Oracle => oracle::word_read(pieces, index)?,
+            Dialect::Postgres
+            | Dialect::MySql
+            | Dialect::Sqlite
+            | Dialect::BigQuery
+            | Dialect::DuckDb => {}
+        }
         // A pragma read as a table is one by its name alone, whatever its
         // quotes: SQLite asks for no parenthesis after it.
         if pragma_table(dialect, text) {
@@ -887,7 +1010,11 @@ fn pragma_table(dialect: Dialect, name: &str) -> bool {
         Dialect::Sqlite => name
             .get(..7)
             .is_some_and(|start| start.eq_ignore_ascii_case("pragma_")),
-        Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => false,
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => false,
     }
 }
 
@@ -1010,6 +1137,23 @@ fn effects(dialect: Dialect) -> (&'static [&'static str], &'static [&'static str
         // The fence keeps every file but the connection's out of reach,
         // and the session's settings locked: what is left runs SQL held in
         // a string, or changes what the session answers next.
+        // Refuses what runs other SQL, takes a lock, sleeps, or reaches a
+        // file, a socket or a mail server. `oracle` keeps the list of what
+        // may be called: this is the second reading of the same names.
+        Dialect::Oracle => (
+            &[
+                "sys_context",
+                "sys_dburigen",
+                "sys_xmlgen",
+                "xmltype",
+                "httpuritype",
+                "dburitype",
+                "xdburitype",
+                "uritype",
+                "bfilename",
+            ],
+            &["dbms_", "utl_"],
+        ),
         Dialect::DuckDb => (
             &[
                 "query",
@@ -1029,17 +1173,22 @@ fn effects(dialect: Dialect) -> (&'static [&'static str], &'static [&'static str
 /// (its colon stands in `tags[1:n]`), and to MySQL `@name` is a variable of
 /// the session, in one token.
 fn named_placeholder(dialect: Dialect, sign: char, next: Option<&Token>) -> Option<String> {
+    // Oracle's `:1`: the tokenizer gives the number apart from the colon.
+    if let (Dialect::Oracle, ':', Some(Token::Number(number, _))) = (dialect, sign, next) {
+        return Some(format!(":{number}"));
+    }
     let Some(Token::Word(name)) = next else {
         return None;
     };
     let named = match (dialect, sign) {
-        (Dialect::MySql | Dialect::Sqlite, ':') | (Dialect::Sqlite, '@') => true,
+        (Dialect::MySql | Dialect::Sqlite | Dialect::Oracle, ':') | (Dialect::Sqlite, '@') => true,
         (
             Dialect::Postgres
             | Dialect::MySql
             | Dialect::Sqlite
             | Dialect::BigQuery
-            | Dialect::DuckDb,
+            | Dialect::DuckDb
+            | Dialect::Oracle,
             _,
         ) => false,
     };
@@ -1051,13 +1200,18 @@ fn params_match(
     dialect: Dialect,
     placeholders: &[String],
     params: &[Param],
-) -> Result<(), Refusal> {
+) -> Result<Vec<usize>, Refusal> {
     let mut expected = 0;
+    let mut positions = Vec::with_capacity(placeholders.len());
     for written in placeholders {
         let position = match dialect {
             // `$1` may stand twice; the highest number is the count.
             Dialect::Postgres => written
                 .strip_prefix('$')
+                .and_then(|number| number.parse::<usize>().ok())
+                .filter(|number| *number > 0),
+            Dialect::Oracle => written
+                .strip_prefix(':')
                 .and_then(|number| number.parse::<usize>().ok())
                 .filter(|number| *number > 0),
             Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
@@ -1071,6 +1225,7 @@ fn params_match(
             }));
         };
         expected = expected.max(position);
+        positions.push(position);
     }
     if expected != params.len() {
         return Err(Refusal::InvalidParams(ParamFault::Count {
@@ -1088,7 +1243,7 @@ fn params_match(
         };
         return Err(Refusal::InvalidParams(fault));
     }
-    Ok(())
+    Ok(positions)
 }
 
 #[cfg(test)]
@@ -1125,6 +1280,13 @@ mod tests {
             (Refusal::TooLarge(Large::Params), "too_large"),
             (Refusal::TooManyStatements, "too_many_statements"),
             (Refusal::NotParsed, "not_parsed"),
+            (
+                Refusal::Unsupported {
+                    what: "ORDER SIBLINGS BY",
+                    instead: "Write it otherwise.",
+                },
+                "not_parsed",
+            ),
             (Refusal::NotReadOnly(Writes::Delete), "not_read_only"),
             (Refusal::NotReadOnly(Writes::Lock), "not_read_only"),
             (Refusal::NotAllowed("COPY".into()), "not_allowed"),

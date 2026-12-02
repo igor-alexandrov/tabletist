@@ -27,6 +27,7 @@ fn saved(name: &str, environment: Environment, spec: ConnectSpec) -> SavedConnec
         read_only: None,
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec,
         agents: crate::connections::Agents {
             access: AgentAccess::Read,

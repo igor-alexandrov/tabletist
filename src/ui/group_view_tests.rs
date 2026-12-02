@@ -31,6 +31,7 @@ fn add(
         read_only: None,
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        wallet_secret: PasswordMode::None,
         spec: tabletist_db::ConnectSpec::sqlite(format!("/srv/{name}.db")),
         agents: Default::default(),
     };

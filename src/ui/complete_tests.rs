@@ -2886,3 +2886,20 @@ fn an_answer_for_columns_that_were_forgotten_is_dropped() {
     answer_describe(&mut harness, "users", Ok(users()));
     assert!(harness.app.workspace(tab).unwrap().columns.is_empty());
 }
+
+#[test]
+fn an_oracle_workspace_offers_oracles_keywords_whatever_case_is_typed() {
+    let (mut harness, tab) = editor();
+    harness.app.workspace_mut(tab).expect("a workspace").driver = tabletist_db::Driver::Oracle;
+    type_text(&mut harness, "SYSD");
+    assert_eq!(labels(&harness, tab), ["sysdate"]);
+    // Another engine's words are not offered: ILIKE is PostgreSQL's.
+    let (mut other, other_tab) = editor();
+    other
+        .app
+        .workspace_mut(other_tab)
+        .expect("a workspace")
+        .driver = tabletist_db::Driver::Oracle;
+    type_text(&mut other, "ilik");
+    assert!(labels(&other, other_tab).is_empty());
+}

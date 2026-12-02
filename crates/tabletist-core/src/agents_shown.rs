@@ -351,6 +351,7 @@ mod tests {
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec: tabletist_db::ConnectSpec::sqlite("/tmp/shop.db"),
             agents: Agents {
                 access,

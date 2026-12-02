@@ -61,11 +61,15 @@ fn entry(listed: &Listed) -> Json {
         Dialect::BigQuery => ("BigQuery", "?"),
         // A Files connection: its files are DuckDB's tables.
         Dialect::DuckDb => ("DuckDB", "?"),
+        Dialect::Oracle => ("Oracle", ":1, :2"),
     };
     let mut entry = Map::new();
     entry.insert("name".into(), json!(listed.name));
     entry.insert("engine".into(), json!(engine));
     entry.insert("parameters".into(), json!(parameters));
+    if let Some(sql) = sql_rules(listed.dialect) {
+        entry.insert("sql".into(), json!(sql));
+    }
     entry.insert("access".into(), json!("read"));
     entry.insert("rows".into(), json!(listed.limits.rows));
     entry.insert("timeout_s".into(), seconds(listed.limits.timeout));
@@ -87,6 +91,23 @@ fn entry(listed: &Listed) -> Json {
         entry.insert("administrator".into(), Json::Array(rules));
     }
     Json::Object(entry)
+}
+
+/// The rules of the engine's SQL an agent gets wrong without being told,
+/// in a sentence, for the engines that have any worth a line.
+fn sql_rules(dialect: Dialect) -> Option<&'static str> {
+    match dialect {
+        Dialect::Oracle => Some(
+            "Unquoted names fold to upper case, so quote a name exactly as listed when it is \
+             not; limit rows with FETCH FIRST n ROWS ONLY, not LIMIT; a SELECT without a \
+             table reads FROM dual; only Oracle's own SQL functions may be called.",
+        ),
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => None,
+    }
 }
 
 /// What `source` hides and masks, by the names it gives: `hidden` for an
@@ -122,6 +143,30 @@ fn seconds(time: Duration) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_oracle_connection_tells_its_engine_and_its_rules() {
+        use tabletist_db::agent::{Limits, Sources};
+        let listed = |dialect| Listed {
+            id: "id".into(),
+            name: "Warehouse".into(),
+            dialect,
+            limits: Limits {
+                rows: 100,
+                timeout: Duration::from_secs(10),
+            },
+            sources: Sources::default(),
+        };
+        let oracle = entry(&listed(Dialect::Oracle));
+        assert_eq!(oracle["engine"], "Oracle");
+        assert_eq!(oracle["parameters"], ":1, :2");
+        let sql = oracle["sql"].as_str().unwrap_or_default();
+        assert!(
+            sql.contains("FETCH FIRST") && sql.contains("upper case"),
+            "{sql}"
+        );
+        assert!(entry(&listed(Dialect::Postgres)).get("sql").is_none());
+    }
 
     #[test]
     fn a_timeout_is_written_in_seconds() {

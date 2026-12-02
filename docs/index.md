@@ -1,12 +1,12 @@
 ---
 layout: home
 title: Tabletist
-description: A fast, native database client for PostgreSQL, MySQL, MariaDB, SQLite and BigQuery, and for your CSV, Parquet and JSON files.
+description: A fast, native database client for PostgreSQL, MySQL, MariaDB, SQLite, BigQuery and Oracle (read-only), and for your CSV, Parquet and JSON files.
 permalink: /
 hero:
   name: Tabletist
   text: Your databases, native and fast
-  tagline: A database client for PostgreSQL, MySQL, MariaDB, SQLite and BigQuery, and for your CSV, Parquet and JSON files. Written in Rust, for Linux, macOS and Windows.
+  tagline: A database client for PostgreSQL, MySQL, MariaDB, SQLite, BigQuery and Oracle (read-only), and for your CSV, Parquet and JSON files. Written in Rust, for Linux, macOS and Windows.
   actions:
     - theme: brand
       text: Download
@@ -32,7 +32,7 @@ features:
     link_text: Why it is fast
   - icon: 🗄️
     title: Databases and files
-    details: PostgreSQL, MySQL (MariaDB too), SQLite and BigQuery, and folders of CSV, Parquet, JSON and Excel files, with the same grid, row panel and SQL editor for each. One query joins a file to a database's live tables.
+    details: PostgreSQL, MySQL (MariaDB too), SQLite, BigQuery and Oracle (read-only), and folders of CSV, Parquet, JSON and Excel files, with the same grid, row panel and SQL editor for each. One query joins a file to a database's live tables.
     link: /connections/#files
     link_text: Open files as tables
   - icon: 🔐

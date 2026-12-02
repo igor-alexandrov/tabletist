@@ -143,6 +143,27 @@ const DUCKDB_KEYWORDS: &[&str] = &[
     "UNPIVOT",
 ];
 
+/// Oracle's own keywords, past the common ones: its hierarchical query,
+/// its pseudo-columns and clock, and its PL/SQL block words.
+const ORACLE_KEYWORDS: &[&str] = &[
+    "CONNECT",
+    "DECLARE",
+    "EXCEPTION",
+    "MINUS",
+    "MODEL",
+    "NOCYCLE",
+    "PIVOT",
+    "PRIOR",
+    "ROWID",
+    "ROWNUM",
+    "SIBLINGS",
+    "START",
+    "SYSDATE",
+    "SYSTIMESTAMP",
+    "UNPIVOT",
+    "VARCHAR2",
+];
+
 /// The keywords `dialect` highlights, in upper case: the words the editor
 /// completes too. A keyword worth completing is worth colouring, so there
 /// is one list.
@@ -153,6 +174,7 @@ pub fn keywords(dialect: Dialect) -> impl Iterator<Item = &'static str> {
         Dialect::Sqlite => SQLITE_KEYWORDS,
         Dialect::BigQuery => BIGQUERY_KEYWORDS,
         Dialect::DuckDb => DUCKDB_KEYWORDS,
+        Dialect::Oracle => ORACLE_KEYWORDS,
     };
     KEYWORDS.iter().chain(own).copied()
 }
@@ -170,7 +192,7 @@ impl Dialect {
     fn bom_is_space(self) -> bool {
         match self {
             Self::Sqlite => true,
-            Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb => false,
+            Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb | Self::Oracle => false,
         }
     }
 
@@ -178,7 +200,7 @@ impl Dialect {
     fn hash_comments(self) -> bool {
         match self {
             Self::MySql | Self::BigQuery => true,
-            Self::Postgres | Self::Sqlite | Self::DuckDb => false,
+            Self::Postgres | Self::Sqlite | Self::DuckDb | Self::Oracle => false,
         }
     }
 
@@ -186,7 +208,7 @@ impl Dialect {
     fn runs_comments(self) -> bool {
         match self {
             Self::MySql => true,
-            Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+            Self::Postgres | Self::Sqlite | Self::BigQuery | Self::DuckDb | Self::Oracle => false,
         }
     }
 
@@ -194,7 +216,7 @@ impl Dialect {
     fn nests_comments(self) -> bool {
         match self {
             Self::Postgres | Self::DuckDb => true,
-            Self::MySql | Self::Sqlite | Self::BigQuery => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::Oracle => false,
         }
     }
 
@@ -202,7 +224,7 @@ impl Dialect {
     fn backslash_escapes(self) -> bool {
         match self {
             Self::MySql | Self::BigQuery => true,
-            Self::Postgres | Self::Sqlite | Self::DuckDb => false,
+            Self::Postgres | Self::Sqlite | Self::DuckDb | Self::Oracle => false,
         }
     }
 
@@ -210,7 +232,7 @@ impl Dialect {
     fn escape_strings(self) -> bool {
         match self {
             Self::Postgres | Self::DuckDb => true,
-            Self::MySql | Self::Sqlite | Self::BigQuery => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::Oracle => false,
         }
     }
 
@@ -218,7 +240,7 @@ impl Dialect {
     pub fn backtick_names(self) -> bool {
         match self {
             Self::MySql | Self::Sqlite | Self::BigQuery => true,
-            Self::Postgres | Self::DuckDb => false,
+            Self::Postgres | Self::DuckDb | Self::Oracle => false,
         }
     }
 
@@ -226,7 +248,7 @@ impl Dialect {
     fn bracket_names(self) -> bool {
         match self {
             Self::Sqlite => true,
-            Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb => false,
+            Self::Postgres | Self::MySql | Self::BigQuery | Self::DuckDb | Self::Oracle => false,
         }
     }
 
@@ -234,14 +256,47 @@ impl Dialect {
     fn dollar_quotes(self) -> bool {
         match self {
             Self::Postgres | Self::DuckDb => true,
-            Self::MySql | Self::Sqlite | Self::BigQuery => false,
+            Self::MySql | Self::Sqlite | Self::BigQuery | Self::Oracle => false,
+        }
+    }
+
+    /// `q'[...]'` and `nq'{...}'` are strings with a delimiter of their own.
+    fn q_strings(self) -> bool {
+        match self {
+            Self::Oracle => true,
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+        }
+    }
+
+    /// `#` can stand inside a word, after its first character.
+    fn hash_in_words(self) -> bool {
+        match self {
+            Self::Oracle => true,
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+        }
+    }
+
+    /// A line that holds only `/` ends the statement before it, and is how
+    /// a PL/SQL block, whose own `;`s do not, ends (SQL*Plus's rule).
+    fn slash_ends_statements(self) -> bool {
+        match self {
+            Self::Oracle => true,
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
+        }
+    }
+
+    /// `BEGIN` opens a block of code, not a transaction.
+    fn begin_opens_a_block(self) -> bool {
+        match self {
+            Self::Oracle => true,
+            Self::Postgres | Self::MySql | Self::Sqlite | Self::BigQuery | Self::DuckDb => false,
         }
     }
 
     /// `$` can stand inside a word.
     fn dollar_in_words(self) -> bool {
         match self {
-            Self::Postgres | Self::MySql | Self::DuckDb => true,
+            Self::Postgres | Self::MySql | Self::DuckDb | Self::Oracle => true,
             Self::Sqlite | Self::BigQuery => false,
         }
     }
@@ -269,6 +324,11 @@ pub fn tokenize(dialect: Dialect, text: &str) -> Vec<Token> {
 fn next(dialect: Dialect, text: &str, start: usize) -> (TokenKind, usize) {
     let bytes = text.as_bytes();
     let byte = bytes[start];
+    if dialect.q_strings()
+        && let Some(end) = q_string_end(bytes, start)
+    {
+        return (TokenKind::String, end);
+    }
     let peek = |offset: usize| bytes.get(start + offset).copied();
     match byte {
         b if is_space(b) => (TokenKind::Whitespace, scan(bytes, start, is_space)),
@@ -310,6 +370,14 @@ fn next(dialect: Dialect, text: &str, start: usize) -> (TokenKind, usize) {
             Dialect::Postgres | Dialect::Sqlite | Dialect::DuckDb => (
                 TokenKind::QuotedIdentifier,
                 quoted_end(bytes, start, b'"', false),
+            ),
+            // No `""` inside: Oracle's quoted name ends at the next quote.
+            Dialect::Oracle => (
+                TokenKind::QuotedIdentifier,
+                bytes[start + 1..]
+                    .iter()
+                    .position(|&b| b == b'"')
+                    .map_or(bytes.len(), |offset| start + 1 + offset + 1),
             ),
         },
         b'`' if dialect.backtick_names() => (
@@ -364,7 +432,11 @@ fn next(dialect: Dialect, text: &str, start: usize) -> (TokenKind, usize) {
 fn dash_comment(dialect: Dialect, after: Option<u8>) -> bool {
     match dialect {
         Dialect::MySql => after.is_none_or(|b| is_space(b) || b.is_ascii_control()),
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => true,
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => true,
     }
 }
 
@@ -377,6 +449,7 @@ fn is_word_part(dialect: Dialect, byte: u8) -> bool {
         || byte == b'_'
         || byte >= 0x80
         || (byte == b'$' && dialect.dollar_in_words())
+        || (byte == b'#' && dialect.hash_in_words())
 }
 
 fn scan(bytes: &[u8], from: usize, keep: impl Fn(u8) -> bool) -> usize {
@@ -398,7 +471,7 @@ fn is_space(byte: u8) -> bool {
 fn line_end(dialect: Dialect, bytes: &[u8], from: usize) -> usize {
     let cr_ends = match dialect {
         Dialect::Postgres | Dialect::DuckDb => true,
-        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => false,
+        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::Oracle => false,
     };
     scan(bytes, from, |b| b != b'\n' && !(cr_ends && b == b'\r'))
 }
@@ -450,6 +523,38 @@ fn quoted_end(bytes: &[u8], start: usize, quote: u8, backslash: bool) -> usize {
         }
     }
     bytes.len()
+}
+
+/// Oracle's alternative quoting from `start`: `q'[...]'`, `Q'{...}'`,
+/// `nq'<...>'`, `q'!...!'`. The character after the quote opens the text
+/// and ends it with its partner (`[` `]`, `{` `}`, `(` `)`, `<` `>`, any
+/// other is its own) followed by a quote. No backslash, no doubling.
+/// `None` when `start` is no such string: a word that starts with `q` or
+/// `n`, or a delimiter that is a space, a quote, or not ASCII. An
+/// unterminated string runs to the end of the text.
+fn q_string_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut at = start;
+    if matches!(bytes[at], b'n' | b'N') {
+        at += 1;
+    }
+    if !matches!(bytes.get(at), Some(b'q' | b'Q')) || bytes.get(at + 1) != Some(&b'\'') {
+        return None;
+    }
+    let open = *bytes.get(at + 2)?;
+    if !open.is_ascii() || open.is_ascii_whitespace() || open == b'\'' {
+        return None;
+    }
+    let close = match open {
+        b'[' => b']',
+        b'{' => b'}',
+        b'(' => b')',
+        b'<' => b'>',
+        other => other,
+    };
+    let ends = bytes[at + 3..]
+        .windows(2)
+        .position(|pair| pair[0] == close && pair[1] == b'\'');
+    Some(ends.map_or(bytes.len(), |offset| at + 3 + offset + 2))
 }
 
 /// An `E'...'` string from `start` (the `E`). PostgreSQL continues it over a
@@ -609,22 +714,142 @@ impl<'a> Walker<'a> {
     }
 }
 
-/// The statements of `script`, split on `;` tokens. Pieces holding only
-/// whitespace and comments are dropped.
+/// The statements of `script`, split on `;` tokens (Oracle: and on a line
+/// that holds only `/`, see [`statements_from`]). Pieces holding only whitespace
+/// and comments are dropped.
 pub fn statements(dialect: Dialect, script: &str) -> Vec<Statement> {
-    statements_from(script, &tokenize(dialect, script))
+    statements_from(dialect, script, &tokenize(dialect, script))
+}
+
+/// One piece of a script before it is a [`Statement`]: the tokens of its
+/// text and the offset just past what ended it, a `;` or Oracle's `/`.
+type Piece<'a> = (&'a [Token], Option<usize>);
+
+/// The pieces of `tokens`, cut where a statement ends. Everywhere that is
+/// a `;`. Oracle's `;` also ends a plain statement, but not a PL/SQL block
+/// (`BEGIN`, `DECLARE`, `CREATE PROCEDURE` and the like), which holds
+/// `;` of its own and ends with a line that holds only `/`, as in
+/// SQL*Plus. That line ends a plain statement too, and after one that a
+/// `;` ended it is dropped.
+fn pieces<'a>(dialect: Dialect, script: &str, tokens: &'a [Token]) -> Vec<Piece<'a>> {
+    let mut found = Vec::new();
+    if !dialect.slash_ends_statements() {
+        for piece in tokens.split_inclusive(|token| token.kind == TokenKind::Semicolon) {
+            match piece.last() {
+                Some(last) if last.kind == TokenKind::Semicolon => {
+                    found.push((&piece[..piece.len() - 1], Some(last.range.end)));
+                }
+                _ => found.push((piece, None)),
+            }
+        }
+        return found;
+    }
+    let mut from = 0;
+    let mut block = None;
+    for (at, token) in tokens.iter().enumerate() {
+        if block.is_none() && is_code(token.kind) {
+            block = Some(plsql_block(script, &tokens[at..]));
+        }
+        let ends = match token.kind {
+            TokenKind::Semicolon => block == Some(false),
+            TokenKind::Operator => {
+                &script[token.range.clone()] == "/" && alone_on_its_line(script, &token.range)
+            }
+            _ => false,
+        };
+        if ends {
+            found.push((&tokens[from..at], Some(token.range.end)));
+            from = at + 1;
+            block = None;
+        }
+    }
+    if from < tokens.len() {
+        found.push((&tokens[from..], None));
+    }
+    found
+}
+
+/// Whether nothing but blanks stands on `range`'s line.
+fn alone_on_its_line(script: &str, range: &Range<usize>) -> bool {
+    let blank = |text: &str| text.bytes().all(|byte| is_space(byte) && byte != b'\n');
+    let before = script[..range.start]
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default();
+    let after = script[range.end..].split('\n').next().unwrap_or_default();
+    blank(before) && blank(after)
+}
+
+/// What a `CREATE` can make whose text the server reads up to a `/`: a
+/// PL/SQL unit or a Java source.
+const PLSQL_OBJECTS: [&str; 6] = [
+    "FUNCTION",
+    "JAVA",
+    "PACKAGE",
+    "PROCEDURE",
+    "TRIGGER",
+    "TYPE",
+];
+
+/// Whether the statement that starts at `tokens[0]` is a PL/SQL block,
+/// which only a `/` line ends: an anonymous `BEGIN` or `DECLARE`, a
+/// `CREATE [OR REPLACE] FUNCTION | PROCEDURE | PACKAGE [BODY] | TRIGGER |
+/// TYPE [BODY]` (with its `EDITIONABLE` options), or a query that opens
+/// with `WITH FUNCTION` or `WITH PROCEDURE`.
+pub(crate) fn plsql_block(script: &str, tokens: &[Token]) -> bool {
+    let mut words = tokens
+        .iter()
+        .filter(|token| is_code(token.kind))
+        .map(|token| {
+            matches!(token.kind, TokenKind::Keyword | TokenKind::Identifier)
+                .then(|| script[token.range.clone()].to_ascii_uppercase())
+        });
+    match words.next().flatten().as_deref() {
+        Some("BEGIN" | "DECLARE") => true,
+        Some("CREATE") => {
+            let mut word = words.next().flatten();
+            while matches!(
+                word.as_deref(),
+                Some(
+                    "OR" | "REPLACE"
+                        | "EDITIONABLE"
+                        | "NONEDITIONABLE"
+                        | "AND"
+                        | "COMPILE"
+                        | "RESOLVE"
+                )
+            ) {
+                word = words.next().flatten();
+            }
+            word.is_some_and(|word| PLSQL_OBJECTS.contains(&word.as_str()))
+        }
+        // `WITH function AS (...)` names a query; `WITH FUNCTION f ...`
+        // declares one.
+        Some("WITH") => {
+            matches!(
+                words.next().flatten().as_deref(),
+                Some("FUNCTION" | "PROCEDURE")
+            ) && words
+                .next()
+                .is_some_and(|name| name.as_deref() != Some("AS"))
+        }
+        _ => false,
+    }
+}
+
+/// Whether `statement` is an Oracle PL/SQL unit (an anonymous block, a
+/// stored unit, a query that declares a function): code the layout of
+/// Format does not know, which it therefore leaves as typed.
+pub(crate) fn is_plsql_unit_text(statement: &str) -> bool {
+    plsql_block(statement, &tokenize(Dialect::Oracle, statement))
 }
 
 /// [`statements`] of a `script` already tokenized into `tokens`, for a
 /// caller that needs the tokens as well (the editor colours them).
-pub fn statements_from(script: &str, tokens: &[Token]) -> Vec<Statement> {
+pub fn statements_from(dialect: Dialect, script: &str, tokens: &[Token]) -> Vec<Statement> {
     let mut found = Vec::new();
     let mut walker = Walker::new(script);
-    for piece in tokens.split_inclusive(|token| token.kind == TokenKind::Semicolon) {
-        let body: &[Token] = match piece.last() {
-            Some(last) if last.kind == TokenKind::Semicolon => &piece[..piece.len() - 1],
-            _ => piece,
-        };
+    for (body, terminator) in pieces(dialect, script, tokens) {
         let Some(first_code) = body.iter().find(|token| is_code(token.kind)) else {
             continue;
         };
@@ -635,10 +860,7 @@ pub fn statements_from(script: &str, tokens: &[Token]) -> Vec<Statement> {
             continue;
         };
         let range = first.range.start..last.range.end;
-        let end = match piece.last() {
-            Some(last) if last.kind == TokenKind::Semicolon => last.range.end,
-            _ => range.end,
-        };
+        let end = terminator.unwrap_or(range.end);
         let (start_line, start_column) = walker.at(range.start);
         let (first_line, _) = walker.at(first_code.range.start);
         found.push(Statement {
@@ -696,6 +918,50 @@ fn word_of(text: &str, token: &Token) -> Option<String> {
     }
 }
 
+/// The words that start a SQL*Plus command, which Oracle's server does not
+/// read. `SET` is one (`SET LINESIZE 80`): the `SET`s of SQL are `SET
+/// TRANSACTION` and `SET ROLE`, and a script's transaction refuses those
+/// as well.
+const SQLPLUS: [&str; 24] = [
+    "ACCEPT",
+    "BREAK",
+    "BTITLE",
+    "CLEAR",
+    "COLUMN",
+    "COMPUTE",
+    "DEFINE",
+    "DESC",
+    "DESCRIBE",
+    "DISCONNECT",
+    "EXEC",
+    "EXIT",
+    "HOST",
+    "PAUSE",
+    "PRINT",
+    "PROMPT",
+    "QUIT",
+    "REMARK",
+    "SET",
+    "SHOW",
+    "SPOOL",
+    "TIMING",
+    "TTITLE",
+    "VARIABLE",
+];
+
+/// The SQL*Plus command `statement` is, for the sentence that refuses it:
+/// a command by its word, `@` and `@@` as a script include.
+fn sqlplus_command(statement: &str, tokens: &[Token]) -> Option<String> {
+    let first = tokens.iter().find(|token| is_code(token.kind))?;
+    if &statement[first.range.clone()] == "@" {
+        return Some("@ (a SQL*Plus script include)".to_owned());
+    }
+    let word = bare_word(statement, first)?;
+    SQLPLUS
+        .contains(&word.as_str())
+        .then(|| format!("{word} (a SQL*Plus command)"))
+}
+
 /// Why `statement` must not run in a script's transaction, which
 /// Tabletist begins and ends itself, read-only or not: the statement kind
 /// it is, for the message. `None` when it may run. Matched on tokens, so
@@ -715,6 +981,9 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
         Dialect::Sqlite => refused_pragma(statement, &tokens).map(|name| format!("PRAGMA {name}")),
         // GoogleSQL has neither executable comments, escape names nor pragmas.
         Dialect::BigQuery => None,
+        // SQL*Plus's commands run in the client, not on the server, and
+        // `@file` includes a script: none of them is SQL.
+        Dialect::Oracle => sqlplus_command(statement, &tokens),
     };
     if hidden.is_some() {
         return hidden;
@@ -731,7 +1000,11 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
                 words.drain(1..3);
             }
         }
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {}
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => {}
     }
     let word = |index: usize| words.get(index).map(String::as_str).unwrap_or_default();
     match dialect {
@@ -753,10 +1026,16 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
                 return Some(format!("EXPLAIN {named}"));
             }
         }
-        Dialect::Postgres | Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => {}
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::Oracle => {}
     }
     let guarded_name = || words.iter().skip(1).find(|name| is_guarded_setting(name));
     match word(0) {
+        // An Oracle `BEGIN` opens a PL/SQL block, a statement of its own.
+        "BEGIN" if dialect.begin_opens_a_block() => {}
         first @ ("BEGIN" | "START" | "COMMIT" | "END" | "ROLLBACK" | "ABORT" | "SAVEPOINT"
         | "RELEASE") => return Some(first.to_owned()),
         // The SQL they run is a string the guard cannot read, and prepared
@@ -765,8 +1044,9 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
             Dialect::Postgres if first == "PREPARE" && word(1) == "TRANSACTION" => {
                 return Some("PREPARE TRANSACTION".into());
             }
-            // BigQuery's EXECUTE IMMEDIATE runs SQL the guard cannot read.
-            Dialect::Postgres | Dialect::MySql | Dialect::DuckDb => {
+            // BigQuery's EXECUTE IMMEDIATE and Oracle's EXECUTE run SQL the
+            // guard cannot read.
+            Dialect::Postgres | Dialect::MySql | Dialect::DuckDb | Dialect::Oracle => {
                 return Some(first.to_owned());
             }
             Dialect::BigQuery if first == "EXECUTE" => return Some(first.to_owned()),
@@ -786,7 +1066,7 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
             }
             // Refused above, whatever it resets.
             Dialect::DuckDb => return Some("RESET".into()),
-            Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery => {
+            Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::Oracle => {
                 if word(1) == "ALL" {
                     return Some("RESET ALL".into());
                 }
@@ -798,7 +1078,7 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
         "DISCARD" if word(1) == "ALL" => return Some("DISCARD ALL".into()),
         "COPY" => match dialect {
             Dialect::Postgres | Dialect::DuckDb => return Some("COPY".into()),
-            Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => {}
+            Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::Oracle => {}
         },
         _ => {}
     }
@@ -814,6 +1094,8 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
         // BigQuery has no session settings to guard, no USE: what remains
         // is MySQL's.
         Dialect::BigQuery => return None,
+        // Not built yet: no session setting of Oracle's is guarded.
+        Dialect::Oracle => return None,
         // The rest is MySQL's.
         Dialect::MySql => {}
     }
@@ -993,7 +1275,11 @@ fn set_refusal(
                 return Some("SET STATEMENT".into());
             }
         }
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {}
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => {}
     }
     let has = |wanted: &str| words.iter().skip(1).any(|word| word == wanted);
     if has("CHARACTERISTICS") {
@@ -1033,7 +1319,7 @@ fn set_refusal(
             .map(|scope| format!("SET {scope}")),
         // Every DuckDB SET is refused before this is asked.
         Dialect::DuckDb => Some("SET".into()),
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery => None,
+        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::Oracle => None,
     }
 }
 
@@ -1158,6 +1444,14 @@ pub fn kind(dialect: Dialect, statement: &str) -> StatementKind {
     let Some(first) = first else {
         return StatementKind::Read;
     };
+    match dialect {
+        Dialect::Oracle => return oracle_kind(statement, &tokens, first),
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb => {}
+    }
     let words: Vec<String> = tokens
         .iter()
         .filter_map(|token| bare_word(statement, token))
@@ -1182,7 +1476,9 @@ pub fn kind(dialect: Dialect, statement: &str) -> StatementKind {
                             "FROM" | "DESCRIBE" | "SUMMARIZE" | "PIVOT" | "UNPIVOT"
                         )
                     }
-                    Dialect::Postgres | Dialect::MySql | Dialect::BigQuery => false,
+                    Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::Oracle => {
+                        false
+                    }
                 }
         }
         None => &statement[first.range.clone()] == "(",
@@ -1191,6 +1487,113 @@ pub fn kind(dialect: Dialect, statement: &str) -> StatementKind {
         StatementKind::Read
     } else {
         StatementKind::Write
+    }
+}
+
+/// Whether the words of a `WITH` statement declare a function or procedure
+/// (`WITH FUNCTION f ...`) and do not merely name a query `function`
+/// (`WITH function AS (...)`).
+fn declares_in_with(words: &[String]) -> bool {
+    let word = |at: usize| words.get(at).map(String::as_str);
+    word(0) == Some("WITH")
+        && matches!(word(1), Some("FUNCTION" | "PROCEDURE"))
+        && word(2) != Some("AS")
+}
+
+/// What an Oracle statement reads as to [`kind`]: a query with no word in
+/// it that changes data, and nothing else. Not `WITH FUNCTION` (a PL/SQL
+/// function may write and commit on its own), not `SELECT .. FOR UPDATE`
+/// (it locks rows, and `UPDATE` is one of the words), not `EXPLAIN PLAN`
+/// (it inserts into `PLAN_TABLE`), and not a SQL*Plus command such as
+/// `DESC` or `SHOW`, which the server does not know.
+fn oracle_kind(statement: &str, tokens: &[Token], first: &Token) -> StatementKind {
+    let words: Vec<String> = tokens
+        .iter()
+        .filter_map(|token| bare_word(statement, token))
+        .collect();
+    let word = |at: usize| words.get(at).map(String::as_str);
+    let queries = match word(0) {
+        Some("SELECT" | "VALUES") => true,
+        Some("WITH") => !declares_in_with(&words),
+        Some(_) => false,
+        None => &statement[first.range.clone()] == "(",
+    };
+    if queries && !words.iter().any(|word| CHANGES.contains(&word.as_str())) {
+        StatementKind::Read
+    } else {
+        StatementKind::Write
+    }
+}
+
+/// What a statement is, by its first words. Oracle's DDL commits by
+/// itself before and after it runs, which ends the transaction a write
+/// script holds, so the editor warns before a script that has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatementClass {
+    /// `SELECT`, `VALUES`, `WITH`, or a parenthesised query, with no word
+    /// in it that changes or locks data.
+    Query,
+    /// `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `LOCK`, `CALL`, `EXPLAIN
+    /// PLAN`, and a query that locks (`SELECT .. FOR UPDATE`).
+    Dml,
+    /// `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `COMMENT`, `GRANT` and the
+    /// like: a change of the schema.
+    Ddl,
+    /// An anonymous `BEGIN` or `DECLARE` block, or a query that declares a
+    /// function in its `WITH`: code the guard cannot read. Oracle's alone.
+    Block,
+    /// Anything else: a transaction command, a SQL*Plus command, a word
+    /// not known.
+    Other,
+}
+
+/// The words that start DDL.
+const DDL_WORDS: [&str; 15] = [
+    "ALTER",
+    "ANALYZE",
+    "ASSOCIATE",
+    "AUDIT",
+    "COMMENT",
+    "CREATE",
+    "DISASSOCIATE",
+    "DROP",
+    "FLASHBACK",
+    "GRANT",
+    "NOAUDIT",
+    "PURGE",
+    "RENAME",
+    "REVOKE",
+    "TRUNCATE",
+];
+
+/// The [`StatementClass`] of `statement`.
+pub fn class(dialect: Dialect, statement: &str) -> StatementClass {
+    let tokens = tokenize(dialect, statement);
+    let words: Vec<String> = tokens
+        .iter()
+        .filter_map(|token| bare_word(statement, token))
+        .collect();
+    let first = tokens.iter().find(|token| is_code(token.kind));
+    let word = |at: usize| words.get(at).map(String::as_str);
+    let query = || {
+        if words.iter().any(|word| CHANGES.contains(&word.as_str())) {
+            StatementClass::Dml
+        } else {
+            StatementClass::Query
+        }
+    };
+    match (word(0), first) {
+        (Some("BEGIN" | "DECLARE"), _) if dialect.begin_opens_a_block() => StatementClass::Block,
+        (Some("WITH"), _) if dialect.begin_opens_a_block() && declares_in_with(&words) => {
+            StatementClass::Block
+        }
+        (Some("SELECT" | "VALUES" | "WITH"), _) => query(),
+        (None, Some(first)) if &statement[first.range.clone()] == "(" => query(),
+        (Some("INSERT" | "UPDATE" | "DELETE" | "MERGE" | "LOCK" | "CALL" | "EXPLAIN"), _) => {
+            StatementClass::Dml
+        }
+        (Some(word), _) if DDL_WORDS.contains(&word) => StatementClass::Ddl,
+        _ => StatementClass::Other,
     }
 }
 
@@ -1222,7 +1625,7 @@ pub fn changes_catalog(dialect: Dialect, statement: &str) -> bool {
     DEFINES.contains(&first.as_str())
         || match dialect {
             Dialect::Sqlite | Dialect::DuckDb => first == "ATTACH" || first == "DETACH",
-            Dialect::Postgres | Dialect::MySql | Dialect::BigQuery => false,
+            Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::Oracle => false,
         }
 }
 
@@ -1376,7 +1779,11 @@ fn unbounded_at(dialect: Dialect, statement: &str, tokens: &[Token]) -> Option<(
 fn joins_target(dialect: Dialect, verb: &Word, words: &[&Word]) -> bool {
     match dialect {
         Dialect::MySql => {}
-        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => return false,
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => return false,
     }
     words.iter().enumerate().any(|(at, word)| {
         if word.text != "ON" {
@@ -1470,7 +1877,11 @@ fn code_of(tokens: &[Token]) -> Vec<&Token> {
 /// the dialect has the statement.
 fn truncate_at(dialect: Dialect, statement: &str, tokens: &[Token]) -> Option<usize> {
     let truncates = match dialect {
-        Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => true,
+        Dialect::Postgres
+        | Dialect::MySql
+        | Dialect::BigQuery
+        | Dialect::DuckDb
+        | Dialect::Oracle => true,
         Dialect::Sqlite => false,
     };
     let (at, first) = tokens
@@ -1765,6 +2176,340 @@ mod tests {
             kinds(Dialect::MySql, r#""a;b""#),
             vec![(String, r#""a;b""#)]
         );
+    }
+
+    #[test]
+    fn oracle_strings_have_no_backslash_and_may_choose_their_quote() {
+        use TokenKind::*;
+        let oracle = Dialect::Oracle;
+        // A backslash is a character: the string ends at its quote.
+        assert_eq!(
+            kinds(oracle, r"'a\' || 'b'"),
+            vec![
+                (String, r"'a\'"),
+                (Operator, "|"),
+                (Operator, "|"),
+                (String, "'b'")
+            ]
+        );
+        assert_eq!(kinds(oracle, "'it''s;'"), vec![(String, "'it''s;'")]);
+        for text in [
+            "q'[it's; [x]]'",
+            "Q'{a;b}'",
+            "q'(a)b)'",
+            "q'<a;'b>'",
+            "q'!a;b!'",
+            "q'#a;b#'",
+            "nq'[a;b]'",
+            "NQ'~a;b~'",
+        ] {
+            assert_eq!(kinds(oracle, text), vec![(String, text)], "{text}");
+        }
+        // The partner ends it, not a quote alone: `]` then `'`.
+        assert_eq!(
+            kinds(oracle, "q'[a']b]' x"),
+            vec![(String, "q'[a']b]'"), (Identifier, "x")]
+        );
+        // Unterminated: to the end.
+        assert_eq!(kinds(oracle, "q'[abc"), vec![(String, "q'[abc")]);
+        // Not a q string: a word, or a string after a word.
+        assert_eq!(
+            kinds(oracle, "seq'x'"),
+            vec![(Identifier, "seq"), (String, "'x'")]
+        );
+        assert_eq!(
+            kinds(oracle, "q 'x'"),
+            vec![(Identifier, "q"), (String, "'x'")]
+        );
+        assert_eq!(kinds(oracle, "q"), vec![(Identifier, "q")]);
+        // Other dialects have none.
+        assert_eq!(
+            kinds(Dialect::Postgres, "q'[a]'"),
+            vec![(Identifier, "q"), (String, "'[a]'")]
+        );
+    }
+
+    #[test]
+    fn oracle_names_comments_and_binds() {
+        use TokenKind::*;
+        let oracle = Dialect::Oracle;
+        assert_eq!(
+            kinds(oracle, r#""Mixed Case" emp#id a$b"#),
+            vec![
+                (QuotedIdentifier, r#""Mixed Case""#),
+                (Identifier, "emp#id"),
+                (Identifier, "a$b")
+            ]
+        );
+        assert_eq!(
+            kinds(oracle, "select :name, :1 -- c;\n/* x; /* y */ z"),
+            vec![
+                (Keyword, "select"),
+                (Operator, ":"),
+                (Identifier, "name"),
+                (Punctuation, ","),
+                (Operator, ":"),
+                (Number, "1"),
+                (Comment, "-- c;"),
+                (Comment, "/* x; /* y */"),
+                (Identifier, "z"),
+            ]
+        );
+        // `#` does not start a comment, `[` is no name.
+        assert_eq!(kinds(oracle, "# [a]")[0], (Operator, "#"));
+    }
+
+    #[test]
+    fn statements_of_other_dialects_ignore_a_slash_line() {
+        assert_eq!(statements(Dialect::Postgres, "select 1\n/\n2;").len(), 1);
+    }
+
+    fn oracle_texts(script: &str) -> Vec<String> {
+        statements(Dialect::Oracle, script)
+            .into_iter()
+            .map(|statement| statement.text)
+            .collect()
+    }
+
+    #[test]
+    fn an_oracle_script_splits_at_semicolons_and_drops_them() {
+        assert_eq!(
+            oracle_texts("SELECT 1 FROM dual;\nUPDATE t SET a = 'x;y';\nSELECT 2 FROM dual"),
+            [
+                "SELECT 1 FROM dual",
+                "UPDATE t SET a = 'x;y'",
+                "SELECT 2 FROM dual"
+            ]
+        );
+        assert_eq!(oracle_texts("SELECT 1 FROM dual;"), ["SELECT 1 FROM dual"]);
+        assert_eq!(
+            oracle_texts("-- one;\nSELECT q'[a;b]' FROM dual; /* two; */"),
+            ["-- one;\nSELECT q'[a;b]' FROM dual"]
+        );
+        assert!(oracle_texts("  -- nothing\n;;\n").is_empty());
+        // A plain statement may end at a `/` line as well.
+        assert_eq!(
+            oracle_texts("SELECT 1 FROM dual\n/\nSELECT 2 FROM dual\n/\n"),
+            ["SELECT 1 FROM dual", "SELECT 2 FROM dual"]
+        );
+        // A trailing `;` before the `/` line is not run twice.
+        assert_eq!(
+            oracle_texts("SELECT 1 FROM dual;\n/\nSELECT 2 FROM dual"),
+            ["SELECT 1 FROM dual", "SELECT 2 FROM dual"]
+        );
+    }
+
+    #[test]
+    fn an_anonymous_block_runs_to_its_slash_and_keeps_its_last_semicolon() {
+        let script = "SELECT 1 FROM dual;\nBEGIN\n  UPDATE t SET a = 1;\n  COMMIT;\nEND;\n/\nSELECT 2 FROM dual;";
+        assert_eq!(
+            oracle_texts(script),
+            [
+                "SELECT 1 FROM dual",
+                "BEGIN\n  UPDATE t SET a = 1;\n  COMMIT;\nEND;",
+                "SELECT 2 FROM dual"
+            ]
+        );
+        assert_eq!(
+            oracle_texts("DECLARE\n  n NUMBER;\nBEGIN\n  n := 1;\nEND;\n/"),
+            ["DECLARE\n  n NUMBER;\nBEGIN\n  n := 1;\nEND;"]
+        );
+        // Lower case, and a block with no `/` at all: to the end.
+        assert_eq!(
+            oracle_texts("begin\n  null;\nend;"),
+            ["begin\n  null;\nend;"]
+        );
+    }
+
+    #[test]
+    fn a_package_body_with_nested_blocks_is_one_statement() {
+        let body = "CREATE OR REPLACE PACKAGE BODY shop AS\n  PROCEDURE p IS\n  BEGIN\n    BEGIN\n      NULL;\n    END;\n    IF 1 = 1 THEN NULL; END IF;\n  END p;\nEND shop;";
+        let script = format!("{body}\n/\nSELECT 1 FROM dual;\n");
+        assert_eq!(oracle_texts(&script), [body, "SELECT 1 FROM dual"]);
+        for head in [
+            "CREATE PACKAGE p AS PROCEDURE q; END p;",
+            "CREATE OR REPLACE EDITIONABLE FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END;",
+            "CREATE OR REPLACE PROCEDURE p IS BEGIN NULL; END;",
+            "CREATE OR REPLACE TRIGGER t BEFORE INSERT ON x BEGIN NULL; END;",
+            "CREATE OR REPLACE TYPE BODY ty AS MEMBER FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; END;",
+            "CREATE TYPE ty AS OBJECT (a NUMBER);",
+            "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual",
+        ] {
+            let script = format!("{head}\n/\nSELECT 2 FROM dual;");
+            assert_eq!(
+                oracle_texts(&script),
+                [head, "SELECT 2 FROM dual"],
+                "{head}"
+            );
+        }
+        // Not a unit: a table, a view, a query on a column named function.
+        assert_eq!(
+            oracle_texts(
+                "CREATE TABLE t (a NUMBER);\nCREATE OR REPLACE VIEW v AS SELECT 1 a FROM dual;\nWITH function AS (SELECT 1 FROM dual) SELECT * FROM function;"
+            ),
+            [
+                "CREATE TABLE t (a NUMBER)",
+                "CREATE OR REPLACE VIEW v AS SELECT 1 a FROM dual",
+                "WITH function AS (SELECT 1 FROM dual) SELECT * FROM function"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_slash_in_a_string_a_comment_or_a_sum_does_not_end_a_statement() {
+        assert_eq!(
+            oracle_texts("SELECT '\n/\n' FROM dual;\nSELECT 1 FROM dual"),
+            ["SELECT '\n/\n' FROM dual", "SELECT 1 FROM dual"]
+        );
+        assert_eq!(
+            oracle_texts("BEGIN\n  /*\n/\n*/\n  NULL; -- /\nEND;\n/"),
+            ["BEGIN\n  /*\n/\n*/\n  NULL; -- /\nEND;"]
+        );
+        assert_eq!(
+            oracle_texts("SELECT 10 / 2 FROM dual;\nSELECT 1 FROM dual;"),
+            ["SELECT 10 / 2 FROM dual", "SELECT 1 FROM dual"]
+        );
+        // Blanks around the slash are fine; other text on its line is not.
+        assert_eq!(
+            oracle_texts("BEGIN NULL; END;\n   /   \nSELECT 1 FROM dual"),
+            ["BEGIN NULL; END;", "SELECT 1 FROM dual"]
+        );
+        assert_eq!(
+            oracle_texts("SELECT 1\n/ 2 FROM dual;"),
+            ["SELECT 1\n/ 2 FROM dual"]
+        );
+        // The statement under a cursor in a block is the block.
+        let script = "BEGIN\n  NULL;\nEND;\n/\nSELECT 1 FROM dual;";
+        let found = statements(Dialect::Oracle, script);
+        let cursor = script.find("NULL").expect("a cursor spot");
+        assert_eq!(
+            statement_at(&found, cursor).map(|statement| statement.text.as_str()),
+            Some("BEGIN\n  NULL;\nEND;")
+        );
+        assert_eq!(found[0].end, script.find("\n/").expect("slash") + 2);
+        assert_eq!(found[1].start_line, 5);
+    }
+
+    #[test]
+    fn oracle_statements_are_a_query_dml_ddl_or_a_block() {
+        use StatementClass::*;
+        let oracle = |text: &str| class(Dialect::Oracle, text);
+        for (text, expected) in [
+            ("SELECT * FROM t", Query),
+            ("  -- c\nselect 1 from dual", Query),
+            ("WITH x AS (SELECT 1 a FROM dual) SELECT a FROM x", Query),
+            ("(SELECT 1 FROM dual)", Query),
+            ("VALUES (1)", Query),
+            ("SELECT * FROM t FOR UPDATE", Dml),
+            ("SELECT * FROM t FOR UPDATE NOWAIT", Dml),
+            ("INSERT INTO t VALUES (1)", Dml),
+            ("update t set a = 1", Dml),
+            ("DELETE FROM t", Dml),
+            (
+                "MERGE INTO t USING s ON (t.a = s.a) WHEN MATCHED THEN UPDATE SET t.b = 1",
+                Dml,
+            ),
+            ("LOCK TABLE t IN EXCLUSIVE MODE", Dml),
+            ("CALL p(1)", Dml),
+            ("EXPLAIN PLAN FOR SELECT 1 FROM dual", Dml),
+            ("CREATE TABLE t (a NUMBER)", Ddl),
+            ("create or replace view v as select 1 a from dual", Ddl),
+            ("ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY'", Ddl),
+            ("DROP TABLE t", Ddl),
+            ("TRUNCATE TABLE t", Ddl),
+            ("COMMENT ON TABLE t IS 'x'", Ddl),
+            ("GRANT SELECT ON t TO u", Ddl),
+            ("BEGIN NULL; END;", Block),
+            ("declare n number; begin n := 1; end;", Block),
+            (
+                "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual",
+                Block,
+            ),
+            ("COMMIT", Other),
+            ("ROLLBACK", Other),
+            ("DESC t", Other),
+            ("", Other),
+            ("-- nothing", Other),
+        ] {
+            assert_eq!(oracle(text), expected, "{text}");
+        }
+        // A CTE called `function` is a query, and a column named update too.
+        assert_eq!(
+            oracle("WITH function AS (SELECT 1 a FROM dual) SELECT a FROM function"),
+            Query
+        );
+        assert_eq!(oracle("SELECT 'UPDATE', \"update\" FROM t"), Query);
+    }
+
+    #[test]
+    fn oracle_reads_only_a_query_that_changes_and_locks_nothing() {
+        let oracle = |text: &str| kind(Dialect::Oracle, text);
+        for text in [
+            "SELECT * FROM t",
+            "select a from t where b = 'for update'",
+            "WITH x AS (SELECT 1 a FROM dual) SELECT a FROM x",
+            "(SELECT 1 FROM dual) UNION (SELECT 2 FROM dual)",
+            "SELECT 1 FROM dual -- FOR UPDATE",
+            "-- only a comment",
+        ] {
+            assert_eq!(oracle(text), StatementKind::Read, "{text}");
+        }
+        for text in [
+            "SELECT * FROM t FOR UPDATE",
+            "SELECT * FROM t FOR UPDATE OF a NOWAIT SKIP LOCKED",
+            "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual",
+            "EXPLAIN PLAN FOR SELECT 1 FROM dual",
+            "CALL p()",
+            "BEGIN NULL; END;",
+            "DECLARE n NUMBER; BEGIN NULL; END;",
+            "INSERT INTO t VALUES (1)",
+            "CREATE TABLE t (a NUMBER)",
+            "DESC t",
+            "SHOW USER",
+            "COMMIT",
+            "SET TRANSACTION READ ONLY",
+        ] {
+            assert_eq!(oracle(text), StatementKind::Write, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_oracle_script_may_hold_a_block_but_not_a_client_command() {
+        let oracle = |text: &str| refusal(Dialect::Oracle, text);
+        for text in [
+            "SELECT 1 FROM dual",
+            "BEGIN NULL; END;",
+            "begin\n  null;\nend;",
+            "DECLARE n NUMBER; BEGIN NULL; END;",
+            "CREATE OR REPLACE PROCEDURE p IS BEGIN NULL; END;",
+            "SELECT 'COMMIT' FROM dual",
+            "SELECT \"SET\" FROM t",
+            "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual",
+        ] {
+            assert_eq!(oracle(text), None, "{text}");
+        }
+        for (text, what) in [
+            ("COMMIT", "COMMIT"),
+            ("ROLLBACK", "ROLLBACK"),
+            ("SAVEPOINT a", "SAVEPOINT"),
+            ("EXECUTE IMMEDIATE 'x'", "EXECUTE"),
+            ("EXEC p(1)", "EXEC (a SQL*Plus command)"),
+            ("desc t", "DESC (a SQL*Plus command)"),
+            ("SET LINESIZE 80", "SET (a SQL*Plus command)"),
+            ("SHOW USER", "SHOW (a SQL*Plus command)"),
+            ("SPOOL out.txt", "SPOOL (a SQL*Plus command)"),
+            ("PROMPT hi", "PROMPT (a SQL*Plus command)"),
+            ("@script.sql", "@ (a SQL*Plus script include)"),
+            ("@@script.sql", "@ (a SQL*Plus script include)"),
+        ] {
+            assert_eq!(oracle(text).as_deref(), Some(what), "{text}");
+        }
+        // Other dialects still refuse BEGIN as a transaction.
+        assert_eq!(
+            refusal(Dialect::Postgres, "BEGIN").as_deref(),
+            Some("BEGIN")
+        );
+        assert_eq!(refusal(Dialect::Postgres, "DESC t"), None);
     }
 
     #[test]
@@ -2078,7 +2823,7 @@ mod tests {
             ] {
                 let tokens = tokenize(dialect, script);
                 assert_eq!(
-                    statements_from(script, &tokens),
+                    statements_from(dialect, script, &tokens),
                     statements(dialect, script),
                     "{dialect:?}"
                 );
@@ -2681,6 +3426,7 @@ mod tests {
             (Dialect::Postgres, "ILIKE"),
             (Dialect::MySql, "REGEXP"),
             (Dialect::Sqlite, "PRAGMA"),
+            (Dialect::Oracle, "CONNECT"),
         ] {
             let words: Vec<&str> = keywords(dialect).collect();
             assert!(
@@ -2697,7 +3443,13 @@ mod tests {
             }
         }
         // Each list is kept in alphabetical order.
-        for words in [KEYWORDS, POSTGRES_KEYWORDS, MYSQL_KEYWORDS, SQLITE_KEYWORDS] {
+        for words in [
+            KEYWORDS,
+            POSTGRES_KEYWORDS,
+            MYSQL_KEYWORDS,
+            SQLITE_KEYWORDS,
+            ORACLE_KEYWORDS,
+        ] {
             assert!(words.is_sorted(), "{words:?}");
         }
     }

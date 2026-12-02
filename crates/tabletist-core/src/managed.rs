@@ -103,7 +103,7 @@ impl Match {
     /// file, or its folder. A key the driver has no use for does not match.
     pub fn matches(&self, spec: &ConnectSpec, home: Option<&Path>) -> bool {
         let server = match spec.driver {
-            Driver::Postgres | Driver::MySql => true,
+            Driver::Postgres | Driver::MySql | Driver::Oracle => true,
             // BigQuery's `database` (its project) is a rule's to match; a
             // host or port rule is never its: it has neither, and a `*`
             // would match the emptiness.
@@ -150,7 +150,7 @@ impl Match {
                     .files
                     .as_ref()
                     .is_some_and(|source| reaches(path, source, home)),
-                Driver::Postgres | Driver::MySql | Driver::BigQuery => false,
+                Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Oracle => false,
             };
             if !reached {
                 return false;
@@ -231,12 +231,13 @@ fn names_a_file_in(pattern: &str, folder: &str) -> bool {
 }
 
 /// Every driver, for the words a rule's `driver` may say.
-const DRIVERS: [Driver; 5] = [
+const DRIVERS: [Driver; 6] = [
     Driver::Postgres,
     Driver::MySql,
     Driver::Sqlite,
     Driver::BigQuery,
     Driver::Files,
+    Driver::Oracle,
 ];
 
 /// The driver's word in the file, as in `connections.toml`. A new driver
@@ -248,6 +249,7 @@ fn driver_key(driver: Driver) -> &'static str {
         Driver::Sqlite => "sqlite",
         Driver::BigQuery => "bigquery",
         Driver::Files => "files",
+        Driver::Oracle => "oracle",
     }
 }
 
@@ -1073,6 +1075,25 @@ access_max = "off"
             path: None,
         };
         assert!(table.matches().is_ok());
+    }
+
+    #[test]
+    fn a_rule_may_name_the_oracle_driver_and_it_matches_a_server() {
+        let table = MatchTable {
+            driver: Some("oracle".into()),
+            host: Some("db.example.com".into()),
+            port: None,
+            database: None,
+            path: None,
+        };
+        let rule = table.matches().unwrap();
+        let spec = ConnectSpec {
+            driver: Driver::Oracle,
+            host: "db.example.com".into(),
+            ..ConnectSpec::default()
+        };
+        assert!(rule.matches(&spec, None));
+        assert!(!rule.matches(&ConnectSpec::default(), None));
     }
 
     #[cfg(unix)]

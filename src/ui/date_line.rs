@@ -295,7 +295,8 @@ fn reading_words(reading: &Reading, column: &Column, locale: Locale) -> String {
         tabletist_db::Dialect::Postgres
         | tabletist_db::Dialect::MySql
         | tabletist_db::Dialect::BigQuery
-        | tabletist_db::Dialect::DuckDb => false,
+        | tabletist_db::Dialect::DuckDb
+        | tabletist_db::Dialect::Oracle => false,
     };
     if sqlite {
         parts.push(match column.stored {

@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use tabletist_db::files::Source;
 use tabletist_db::ssh_config::{AgentSocket, ConfigHost, Proxy};
-use tabletist_db::{ConnectSpec, Driver, Filter, FilterOp, SshAuth, SshSpec, TlsMode};
+use tabletist_db::{
+    ConnectSpec, Driver, Filter, FilterOp, OracleTarget, SshAuth, SshSpec, TlsMode,
+};
 
 use crate::backend::{Event, RequestId, SessionId};
 use crate::connections::{ConnectionId, PasswordMode, SavedConnection};
@@ -166,6 +168,11 @@ pub enum Action {
     PickCaFile,
     /// Open the native folder dialog for a Files connection's folder.
     PickFolder,
+    /// Open the native folder dialog for an Oracle connection's folder
+    /// with `tnsnames.ora`.
+    PickTnsAdmin,
+    /// Open the native folder dialog for an Oracle connection's wallet.
+    PickWallet,
     /// Open the native file dialog to add files to a Files connection's
     /// list, several at once.
     PickDataFiles,
@@ -1518,6 +1525,13 @@ pub struct Workspace {
     pub save_ssh: bool,
     /// Why the next connect must ask for the SSH secret.
     pub needs_ssh_prompt: Option<String>,
+    /// How an Oracle wallet's password is kept.
+    pub wallet_mode: PasswordMode,
+    /// Save the typed wallet password in the keyring once the server
+    /// accepts it.
+    pub save_wallet: bool,
+    /// Why the next connect must ask for the wallet password.
+    pub needs_wallet_prompt: Option<String>,
     /// Where the arrow keys go.
     pub pane: Pane,
     /// The SQL editors closed in this window that had a script, newest
@@ -1661,6 +1675,8 @@ pub fn guessed_schema(driver: Driver, database: &str) -> Option<String> {
         Driver::Postgres => Some("public".to_owned()),
         Driver::Sqlite | Driver::Files => Some("main".to_owned()),
         Driver::BigQuery => None,
+        // The login's own schema is the default, and no name says it yet.
+        Driver::Oracle => None,
     }
 }
 
@@ -2216,7 +2232,29 @@ pub struct ConnectionForm {
     pub user: String,
     /// Typed in this dialog only. Empty while editing means "keep the saved one".
     pub password: String,
+    /// The database name; for Oracle, the service name.
     pub database: String,
+    /// Oracle: how the target is named (Advanced, Connect with).
+    pub oracle_kind: OracleKind,
+    /// Oracle: the SID, as typed.
+    pub oracle_sid: String,
+    /// Oracle: the TNS alias, as typed.
+    pub oracle_alias: String,
+    /// Oracle: the folder with `tnsnames.ora`, as typed; empty takes
+    /// `TNS_ADMIN`.
+    pub oracle_tns_admin: String,
+    /// Oracle: the connect descriptor, as pasted.
+    pub oracle_descriptor: String,
+    /// Oracle: the wallet folder, as typed.
+    pub wallet: String,
+    /// Oracle: the wallet's password typed in this dialog only.
+    pub wallet_password: String,
+    pub wallet_password_mode: PasswordMode,
+    /// Editing a connection whose wallet password is in the keyring.
+    pub has_saved_wallet_password: bool,
+    /// Oracle: whether the Advanced section is open. Closed each time the
+    /// dialog opens.
+    pub oracle_open: bool,
     pub tls: TlsMode,
     pub ca_file: String,
     pub password_mode: PasswordMode,
@@ -2340,6 +2378,10 @@ pub enum PickTarget {
     Folder,
     /// Files added to a Files connection's list.
     Files,
+    /// An Oracle connection's folder with `tnsnames.ora`.
+    TnsAdmin,
+    /// An Oracle connection's wallet folder.
+    Wallet,
 }
 
 /// A change to the names listed under a Files connection's path line.
@@ -2536,6 +2578,16 @@ impl Default for ConnectionForm {
             user: String::new(),
             password: String::new(),
             database: String::new(),
+            oracle_kind: OracleKind::Service,
+            oracle_sid: String::new(),
+            oracle_alias: String::new(),
+            oracle_tns_admin: String::new(),
+            oracle_descriptor: String::new(),
+            wallet: String::new(),
+            wallet_password: String::new(),
+            wallet_password_mode: PasswordMode::Keyring,
+            has_saved_wallet_password: false,
+            oracle_open: false,
             tls: TlsMode::Prefer,
             ca_file: String::new(),
             password_mode: PasswordMode::None,
@@ -2585,6 +2637,43 @@ impl Default for ConnectionForm {
             test_spec: None,
             test_secrets: tabletist_db::Secrets::default(),
             test_waiting: 0,
+        }
+    }
+}
+
+/// What an Oracle form's Connect with names the target by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OracleKind {
+    /// Host, port and a service name: the default way in.
+    #[default]
+    Service,
+    /// Host, port and the instance's SID.
+    Sid,
+    /// A name from a `tnsnames.ora`.
+    Alias,
+    /// A whole connect descriptor, pasted.
+    Descriptor,
+}
+
+impl OracleKind {
+    pub const ALL: [Self; 4] = [Self::Service, Self::Sid, Self::Alias, Self::Descriptor];
+
+    pub fn label(self) -> crate::i18n::Msgid {
+        use crate::i18n::msgid;
+        match self {
+            Self::Service => msgid("Service name"),
+            Self::Sid => msgid("SID"),
+            Self::Alias => msgid("TNS alias"),
+            Self::Descriptor => msgid("Descriptor"),
+        }
+    }
+
+    /// Whether the target has an address of its own, so that Host, Port
+    /// and an SSH tunnel do not apply.
+    pub fn has_own_address(self) -> bool {
+        match self {
+            Self::Alias | Self::Descriptor => true,
+            Self::Service | Self::Sid => false,
         }
     }
 }
@@ -2790,16 +2879,101 @@ impl ConnectionForm {
                 TlsMode::Disable | TlsMode::Prefer | TlsMode::Require => true,
                 TlsMode::VerifyCa | TlsMode::VerifyFull => false,
             },
+            // TCPS without a check of the certificate, as MySQL's; an alias
+            // or a descriptor carries an address and settings the form does
+            // not read, so it says nothing.
+            Driver::Oracle => match (self.oracle_kind.has_own_address(), self.oracle_tls()) {
+                (true, _) => false,
+                (false, TlsMode::Disable | TlsMode::Prefer | TlsMode::Require) => true,
+                (false, TlsMode::VerifyCa | TlsMode::VerifyFull) => false,
+            },
         };
-        unchecked && !self.ssh && !is_local_host(&self.host)
+        unchecked && !self.ssh_in_use() && !is_local_host(&self.host)
     }
 
     /// The environment the connection is saved with: the chosen one, else
     /// `Local` while it points at this machine.
     pub fn environment(&self) -> crate::env::Environment {
-        self.environment.unwrap_or_else(|| {
-            crate::env::Environment::for_target(self.driver, &self.host, self.ssh)
+        self.environment.unwrap_or_else(|| match self.driver {
+            Driver::Oracle if self.oracle_kind.has_own_address() => crate::env::Environment::None,
+            Driver::Oracle
+            | Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files => {
+                crate::env::Environment::for_target(self.driver, &self.host, self.ssh_in_use())
+            }
         })
+    }
+
+    /// Fills an Oracle form's target from `spec`, as an `oracle://` URL
+    /// parsed to it: Connect with follows what the URL names, an alias or a
+    /// descriptor leaves Host and Port as they were, and a wallet the URL
+    /// does not name is left as it is, as the TLS settings are.
+    pub fn fill_oracle(&mut self, spec: &ConnectSpec) {
+        self.oracle_kind = match &spec.oracle {
+            Some(OracleTarget::Sid { .. }) => OracleKind::Sid,
+            Some(OracleTarget::Alias { .. }) => OracleKind::Alias,
+            Some(OracleTarget::Descriptor { .. }) => OracleKind::Descriptor,
+            None => OracleKind::Service,
+        };
+        match &spec.oracle {
+            Some(OracleTarget::Sid { sid }) => self.oracle_sid = sid.clone(),
+            Some(OracleTarget::Alias { name, tns_admin }) => {
+                self.oracle_alias = name.clone();
+                self.oracle_tns_admin = tns_admin
+                    .as_ref()
+                    .map(|dir| tabletist_db::files::shown(dir))
+                    .unwrap_or_default();
+            }
+            Some(OracleTarget::Descriptor { text }) => self.oracle_descriptor = text.clone(),
+            None => self.database = spec.database.clone(),
+        }
+        if !self.oracle_kind.has_own_address() {
+            self.host = spec.host.clone();
+            self.port = spec.port.to_string();
+        }
+        self.user = spec.user.clone();
+        if let Some(wallet) = &spec.wallet {
+            self.wallet = tabletist_db::files::shown(wallet);
+        }
+        // Whatever the URL names is more than what the form opens on.
+        self.oracle_open |=
+            spec.wallet.is_some() || !matches!(self.oracle_kind, OracleKind::Service);
+    }
+
+    /// Whether an Oracle form's target, as Connect with chooses it, is
+    /// missing what it names: the Advanced section holds that field, and
+    /// opens where a save finds it empty.
+    pub fn oracle_target_missing(&self) -> bool {
+        match (self.driver, self.oracle_kind) {
+            (Driver::Oracle, OracleKind::Sid) => self.oracle_sid.trim().is_empty(),
+            (Driver::Oracle, OracleKind::Alias) => self.oracle_alias.trim().is_empty(),
+            (Driver::Oracle, OracleKind::Descriptor) => self.oracle_descriptor.trim().is_empty(),
+            (Driver::Oracle, OracleKind::Service)
+            | (
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files,
+                _,
+            ) => false,
+        }
+    }
+
+    /// Whether the connection goes through the tunnel as the form shows
+    /// it: the box is ticked and, for Oracle, a tunnel can go there.
+    pub fn ssh_in_use(&self) -> bool {
+        match self.driver {
+            Driver::Oracle => self.ssh && self.oracle_tunnel_refusal().is_none(),
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files => self.ssh,
+        }
     }
 
     /// Makes the form one of `driver`. Files open read-only until their own
@@ -2808,12 +2982,25 @@ impl ConnectionForm {
     pub fn retype(&mut self, driver: Driver) {
         let files = |driver: Driver| match driver {
             Driver::Files => true,
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => false,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Oracle => false,
         };
         if files(self.driver) != files(driver) {
             self.read_only = None;
         }
         self.driver = driver;
+        // Oracle offers no `prefer`.
+        match driver {
+            Driver::Oracle => self.tls = self.oracle_tls(),
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files => {}
+        }
     }
 
     /// Whether the connection is saved read-only: as set, else the
@@ -2822,6 +3009,8 @@ impl ConnectionForm {
     /// is turned off, whatever the environment.
     pub fn read_only(&self) -> bool {
         match self.driver {
+            // Version 1 of Oracle only reads, whatever the box held.
+            Driver::Oracle => return true,
             Driver::Files => return self.read_only.unwrap_or(true),
             Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {}
         }
@@ -2838,7 +3027,7 @@ impl ConnectionForm {
     fn saved_read_only(&self) -> Option<bool> {
         // A Files connection is saved as its box shows.
         match self.driver {
-            Driver::Files => return Some(self.read_only()),
+            Driver::Files | Driver::Oracle => return Some(self.read_only()),
             Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {}
         }
         let new_production = self.editing.is_none() && self.environment().read_only_by_default();
@@ -2898,6 +3087,41 @@ impl ConnectionForm {
             },
             user: spec.user.clone(),
             database: spec.database.clone(),
+            oracle_kind: match &spec.oracle {
+                Some(OracleTarget::Sid { .. }) => OracleKind::Sid,
+                Some(OracleTarget::Alias { .. }) => OracleKind::Alias,
+                Some(OracleTarget::Descriptor { .. }) => OracleKind::Descriptor,
+                None => OracleKind::Service,
+            },
+            oracle_sid: match &spec.oracle {
+                Some(OracleTarget::Sid { sid }) => sid.clone(),
+                _ => String::new(),
+            },
+            oracle_alias: match &spec.oracle {
+                Some(OracleTarget::Alias { name, .. }) => name.clone(),
+                _ => String::new(),
+            },
+            oracle_tns_admin: match &spec.oracle {
+                Some(OracleTarget::Alias {
+                    tns_admin: Some(dir),
+                    ..
+                }) => tabletist_db::files::shown(dir),
+                _ => String::new(),
+            },
+            oracle_descriptor: match &spec.oracle {
+                Some(OracleTarget::Descriptor { text }) => text.clone(),
+                _ => String::new(),
+            },
+            wallet: spec
+                .wallet
+                .as_ref()
+                .map(|dir| tabletist_db::files::shown(dir))
+                .unwrap_or_default(),
+            wallet_password_mode: match saved.wallet_secret {
+                PasswordMode::Ask => PasswordMode::Ask,
+                PasswordMode::Keyring | PasswordMode::None => PasswordMode::Keyring,
+            },
+            has_saved_wallet_password: saved.wallet_secret == PasswordMode::Keyring,
             tls: spec.tls,
             ca_file: spec
                 .ca_file
@@ -3017,7 +3241,11 @@ impl ConnectionForm {
         }
         let read = match self.driver {
             Driver::Files => self.environment() != crate::env::Environment::Production,
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => false,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Oracle => false,
         };
         self.agents.access = match read {
             true => crate::connections::AgentAccess::Read,
@@ -3033,24 +3261,41 @@ impl ConnectionForm {
         let saved = self.saved_spec.as_ref()?.driver;
         let drops = match (saved, self.driver) {
             (Driver::Postgres | Driver::MySql, Driver::Postgres | Driver::MySql)
+            | (Driver::Oracle, Driver::Oracle)
             | (Driver::Sqlite, Driver::Sqlite)
             | (Driver::BigQuery, Driver::BigQuery)
             | (Driver::Files, Driver::Files) => false,
             (
                 Driver::Postgres | Driver::MySql,
-                Driver::Sqlite | Driver::BigQuery | Driver::Files,
+                Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Oracle,
             )
             | (
                 Driver::Sqlite,
-                Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files,
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::BigQuery
+                | Driver::Files
+                | Driver::Oracle,
             )
             | (
                 Driver::BigQuery,
-                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files,
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files | Driver::Oracle,
             )
             | (
                 Driver::Files,
-                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery,
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Oracle,
+            )
+            | (
+                Driver::Oracle,
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files,
             ) => true,
         };
         drops.then_some(saved)
@@ -3096,6 +3341,7 @@ impl ConnectionForm {
                     FilesKind::Files => "Add a file.".into(),
                 }),
             },
+            Driver::Oracle => self.oracle_spec(),
             Driver::Postgres | Driver::MySql => {
                 let host = self.host.trim();
                 if host.is_empty() {
@@ -3121,27 +3367,7 @@ impl ConnectionForm {
                     );
                 }
                 let ssh = if self.ssh {
-                    let host = self.ssh_host.trim();
-                    if host.is_empty() {
-                        return Err("Enter the SSH host.".into());
-                    }
-                    // Empty port, user and key file are left to ~/.ssh/config.
-                    let port = self
-                        .typed_ssh_port()
-                        .map_err(|_| "Enter the SSH port number.".to_owned())?;
-                    let auth = match self.ssh_auth {
-                        SshAuthKind::Password => SshAuth::Password,
-                        SshAuthKind::Agent => SshAuth::Agent,
-                        SshAuthKind::KeyFile => SshAuth::KeyFile {
-                            path: self.ssh_key_file.trim().into(),
-                        },
-                    };
-                    Some(SshSpec {
-                        host: host.to_owned(),
-                        port,
-                        user: self.ssh_user.trim().to_owned(),
-                        auth,
-                    })
+                    Some(self.ssh_spec()?)
                 } else {
                     None
                 };
@@ -3153,6 +3379,8 @@ impl ConnectionForm {
                     database: self.database.trim().to_owned(),
                     sqlite_path: None,
                     bigquery_key: None,
+                    oracle: None,
+                    wallet: None,
                     tls: self.tls,
                     ca_file: (!ca_file.is_empty()).then(|| ca_file.into()),
                     ssh,
@@ -3164,14 +3392,170 @@ impl ConnectionForm {
         }
     }
 
+    /// An Oracle form's connection: the target as Connect with chooses it,
+    /// the wallet if one is named, and the tunnel only where one can go.
+    fn oracle_spec(&self) -> Result<ConnectSpec, String> {
+        let path = |text: &str| tabletist_db::files::expanded(Path::new(text.trim()));
+        let kind = self.oracle_kind;
+        let (host, port) = match kind.has_own_address() {
+            true => (String::new(), 0),
+            false => {
+                let host = self.host.trim();
+                if host.is_empty() {
+                    return Err("Enter a host.".into());
+                }
+                let port: u16 = self
+                    .port
+                    .trim()
+                    .parse()
+                    .map_err(|_| "Enter a port number.".to_owned())?;
+                (host.to_owned(), port)
+            }
+        };
+        let user = self.user.trim();
+        if user.is_empty() {
+            return Err("Enter a user name.".into());
+        }
+        let (database, oracle) = match kind {
+            OracleKind::Service => {
+                let service = self.database.trim();
+                if service.is_empty() {
+                    return Err("Enter a service name.".into());
+                }
+                (service.to_owned(), None)
+            }
+            OracleKind::Sid => {
+                let sid = self.oracle_sid.trim();
+                if sid.is_empty() {
+                    return Err("Enter a SID.".into());
+                }
+                (String::new(), Some(OracleTarget::Sid { sid: sid.into() }))
+            }
+            OracleKind::Alias => {
+                let name = self.oracle_alias.trim();
+                if name.is_empty() {
+                    return Err("Enter a TNS alias.".into());
+                }
+                let folder = self.oracle_tns_admin.trim();
+                let target = OracleTarget::Alias {
+                    name: name.into(),
+                    tns_admin: (!folder.is_empty()).then(|| path(folder)),
+                };
+                (String::new(), Some(target))
+            }
+            OracleKind::Descriptor => {
+                let text = self.oracle_descriptor.trim();
+                if text.is_empty() {
+                    return Err("Paste a connect descriptor.".into());
+                }
+                (
+                    String::new(),
+                    Some(OracleTarget::Descriptor { text: text.into() }),
+                )
+            }
+        };
+        let wallet = self.wallet.trim();
+        let ca_file = self.ca_file.trim();
+        let tls = self.oracle_tls();
+        let ssh = match (self.oracle_tunnel_refusal(), self.ssh) {
+            (None, true) => Some(self.ssh_spec()?),
+            (Some(_), _) | (None, false) => None,
+        };
+        Ok(ConnectSpec {
+            driver: Driver::Oracle,
+            host,
+            port,
+            user: user.to_owned(),
+            database,
+            sqlite_path: None,
+            bigquery_key: None,
+            oracle,
+            wallet: (!wallet.is_empty()).then(|| path(wallet)),
+            tls,
+            ca_file: (!ca_file.is_empty()).then(|| ca_file.into()),
+            ssh,
+            files: None,
+            csv: tabletist_db::files::Reading::default(),
+            attach: Vec::new(),
+        })
+    }
+
+    /// The TLS mode an Oracle form saves: Oracle has no "if the server
+    /// can", so `prefer` is `disable`, plain TCP.
+    pub fn oracle_tls(&self) -> TlsMode {
+        match self.tls {
+            TlsMode::Prefer => TlsMode::Disable,
+            TlsMode::Disable | TlsMode::Require | TlsMode::VerifyCa | TlsMode::VerifyFull => {
+                self.tls
+            }
+        }
+    }
+
+    /// Why an Oracle connection cannot go through an SSH tunnel, as the
+    /// dialog says it beside the box, or `None` where it can: a target
+    /// with an address of its own (an alias, a descriptor) and TCPS (the
+    /// certificate is checked against the tunnel's address) cannot.
+    pub fn oracle_tunnel_refusal(&self) -> Option<crate::i18n::Msgid> {
+        use crate::i18n::msgid;
+        if self.oracle_kind.has_own_address() {
+            return Some(msgid(
+                "A TNS alias or a descriptor names its own host: an SSH tunnel cannot go to it.",
+            ));
+        }
+        match self.oracle_tls() {
+            TlsMode::Disable | TlsMode::Prefer => None,
+            TlsMode::Require | TlsMode::VerifyCa | TlsMode::VerifyFull => Some(msgid(
+                "TCPS cannot go through an SSH tunnel: the certificate is checked against the \
+                 tunnel's address.",
+            )),
+        }
+    }
+
+    /// The tunnel the form asks for, or why its fields do not describe one.
+    fn ssh_spec(&self) -> Result<SshSpec, String> {
+        let host = self.ssh_host.trim();
+        if host.is_empty() {
+            return Err("Enter the SSH host.".into());
+        }
+        // Empty port, user and key file are left to ~/.ssh/config.
+        let port = self
+            .typed_ssh_port()
+            .map_err(|_| "Enter the SSH port number.".to_owned())?;
+        let auth = match self.ssh_auth {
+            SshAuthKind::Password => SshAuth::Password,
+            SshAuthKind::Agent => SshAuth::Agent,
+            SshAuthKind::KeyFile => SshAuth::KeyFile {
+                path: self.ssh_key_file.trim().into(),
+            },
+        };
+        Ok(SshSpec {
+            host: host.to_owned(),
+            port,
+            user: self.ssh_user.trim().to_owned(),
+            auth,
+        })
+    }
+
     /// Whether the fields still name the database server and login the
     /// connection was saved with.
     fn same_server(&self) -> bool {
         self.saved_spec.as_ref().is_some_and(|saved| {
-            saved.driver == self.driver
-                && saved.host == self.host.trim()
-                && self.port.trim().parse() == Ok(saved.port)
-                && saved.user == self.user.trim()
+            let address = match self.driver {
+                // An alias or a descriptor has no host or port: its own
+                // address is the server.
+                Driver::Oracle if self.oracle_kind.has_own_address() => self
+                    .oracle_spec()
+                    .is_ok_and(|now| now.oracle == saved.oracle),
+                Driver::Oracle
+                | Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files => {
+                    saved.host == self.host.trim() && self.port.trim().parse() == Ok(saved.port)
+                }
+            };
+            saved.driver == self.driver && address && saved.user == self.user.trim()
         })
     }
 
@@ -3215,6 +3599,30 @@ impl ConnectionForm {
         self.has_saved_password = false;
     }
 
+    /// Whether the wallet is the one the connection was saved with, so
+    /// that its saved password still fits.
+    fn same_wallet(&self) -> bool {
+        let now = Some(self.wallet.trim()).filter(|folder| !folder.is_empty());
+        self.saved_spec.as_ref().is_some_and(|saved| {
+            saved.wallet.as_deref()
+                == now
+                    .map(|folder| tabletist_db::files::expanded(Path::new(folder)))
+                    .as_deref()
+        })
+    }
+
+    /// Whether the keyring's wallet password may be used: one is saved and
+    /// the wallet is still the one it was saved for.
+    pub fn wallet_password_is_saved(&self) -> bool {
+        self.has_saved_wallet_password && self.same_wallet()
+    }
+
+    /// Whether a saved wallet password no longer fits the wallet: it is
+    /// dropped on save and asked for instead.
+    pub fn wallet_password_is_stale(&self) -> bool {
+        self.has_saved_wallet_password && !self.same_wallet()
+    }
+
     /// Whether a saved SSH secret belongs to the login method now chosen. A
     /// passphrase saved for a key is never used as a password.
     fn ssh_secret_fits_method(&self) -> bool {
@@ -3245,14 +3653,14 @@ impl ConnectionForm {
             // Nothing typed and nothing saved (or the saved one forgotten):
             // a server that needs no password (trust or peer
             // authentication).
-            Driver::Postgres | Driver::MySql
+            Driver::Postgres | Driver::MySql | Driver::Oracle
                 if self.password_mode == PasswordMode::Keyring
                     && self.password.is_empty()
                     && !self.has_saved_password =>
             {
                 PasswordMode::None
             }
-            Driver::Postgres | Driver::MySql => self.password_mode,
+            Driver::Postgres | Driver::MySql | Driver::Oracle => self.password_mode,
         };
         let ssh_secret = match (&spec.ssh, self.ssh_auth) {
             (None, _) | (Some(_), SshAuthKind::Agent) => PasswordMode::None,
@@ -3266,6 +3674,18 @@ impl ConnectionForm {
             }
             _ => self.ssh_secret_mode,
         };
+        let wallet_secret = match &spec.wallet {
+            None => PasswordMode::None,
+            // Nothing typed and nothing saved: a wallet with no password.
+            Some(_)
+                if self.wallet_password_mode == PasswordMode::Keyring
+                    && self.wallet_password.is_empty()
+                    && !self.has_saved_wallet_password =>
+            {
+                PasswordMode::None
+            }
+            Some(_) => self.wallet_password_mode,
+        };
         let agents = self.agents_to_saved()?;
         Ok(crate::connections::SavedConnection {
             id: self.editing.clone().unwrap_or_else(ConnectionId::new),
@@ -3275,6 +3695,7 @@ impl ConnectionForm {
             read_only: self.saved_read_only(),
             password,
             ssh_secret,
+            wallet_secret,
             spec,
             agents,
         })
@@ -3412,17 +3833,17 @@ impl ConnectionForm {
             access: self.agents.access,
             rows,
             timeout_secs,
-            // A Files connection keeps no hidden tables and no masked
-            // columns: a connection made another type loses its own,
+            // A Files or Oracle connection keeps no hidden tables and no
+            // masked columns: a connection made another type loses its own,
             // which nothing there could take off again.
             tables: match self.driver {
-                Driver::Files => tabletist_db::agent::Tables::All,
+                Driver::Files | Driver::Oracle => tabletist_db::agent::Tables::All,
                 Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {
                     self.agents_tables.tables()
                 }
             },
             masked: match self.driver {
-                Driver::Files => Vec::new(),
+                Driver::Files | Driver::Oracle => Vec::new(),
                 Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {
                     self.agents_masked.clone()
                 }
@@ -3437,6 +3858,8 @@ pub enum SecretKind {
     Database,
     SshPassword,
     SshPassphrase,
+    /// An Oracle wallet's password.
+    Wallet,
 }
 
 impl SecretKind {
@@ -3449,12 +3872,28 @@ impl SecretKind {
         }
     }
 
+    /// The wallet password this spec can use, if any: a wallet has one
+    /// to give.
+    pub fn for_wallet(spec: &ConnectSpec) -> Option<Self> {
+        spec.wallet.as_ref().map(|_| Self::Wallet)
+    }
+
     /// Where this secret goes in `secrets`.
     pub fn slot(self, secrets: &mut tabletist_db::Secrets) -> &mut Option<String> {
         match self {
             Self::Database => &mut secrets.password,
             Self::SshPassword => &mut secrets.ssh_password,
             Self::SshPassphrase => &mut secrets.ssh_passphrase,
+            Self::Wallet => &mut secrets.wallet_password,
+        }
+    }
+
+    /// The keyring account that keeps this secret for a connection.
+    pub fn account(self, id: &ConnectionId) -> String {
+        match self {
+            Self::Database => crate::secrets::password_account(id),
+            Self::SshPassword | Self::SshPassphrase => crate::secrets::ssh_account(id),
+            Self::Wallet => crate::secrets::wallet_account(id),
         }
     }
 
@@ -3464,11 +3903,15 @@ impl SecretKind {
             Self::Database => secrets.password.is_some(),
             Self::SshPassword => secrets.ssh_password.is_some(),
             Self::SshPassphrase => secrets.ssh_passphrase.is_some(),
+            Self::Wallet => secrets.wallet_password.is_some(),
         }
     }
 
     pub fn is_ssh(self) -> bool {
-        self != Self::Database
+        match self {
+            Self::SshPassword | Self::SshPassphrase => true,
+            Self::Database | Self::Wallet => false,
+        }
     }
 }
 
@@ -4734,6 +5177,8 @@ pub fn is_system_schema(driver: Driver, name: &str) -> bool {
         Driver::BigQuery => false,
         // A `.duckdb` file's schema is the person's.
         Driver::Files => false,
+        // Owner's decision: every schema is shown, Oracle's own too.
+        Driver::Oracle => false,
     }
 }
 
@@ -6806,6 +7251,8 @@ impl Workspace {
     pub fn sql_writes(&self) -> Result<(), NoWrites> {
         match self.driver {
             tabletist_db::Driver::Files => return Err(NoWrites::Files),
+            // Version 1 of Oracle only reads.
+            tabletist_db::Driver::Oracle => return Err(NoWrites::ReadOnlyConnection),
             tabletist_db::Driver::Sqlite
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
@@ -6900,6 +7347,9 @@ impl Workspace {
             ssh_mode: saved.ssh_secret,
             save_ssh: false,
             needs_ssh_prompt: None,
+            wallet_mode: saved.wallet_secret,
+            save_wallet: false,
+            needs_wallet_prompt: None,
             pane: Pane::Tree,
             recent_sql: Vec::new(),
             start_search: String::new(),
@@ -7031,7 +7481,7 @@ impl Workspace {
 
     /// The secrets a connect of this tab needs, in the order
     /// `App::authenticate` fills them: the database password, then the
-    /// SSH secret.
+    /// SSH secret, then the wallet's.
     pub fn secret_steps(&self) -> Vec<SecretStep> {
         let database = SecretStep {
             kind: SecretKind::Database,
@@ -7045,7 +7495,13 @@ impl Workspace {
             held: kind.held(&self.secrets),
             reason: self.needs_ssh_prompt.clone(),
         });
-        std::iter::once(database).chain(ssh).collect()
+        let wallet = SecretKind::for_wallet(&self.spec).map(|kind| SecretStep {
+            kind,
+            mode: self.wallet_mode,
+            held: kind.held(&self.secrets),
+            reason: self.needs_wallet_prompt.clone(),
+        });
+        std::iter::once(database).chain(ssh).chain(wallet).collect()
     }
 
     /// Whether connecting the tab asks the person for nothing: each
@@ -7186,6 +7642,9 @@ impl Workspace {
             Driver::Sqlite | Driver::Files => "main",
             // BigQuery names resolve dataset-less in no dataset.
             Driver::BigQuery => return None,
+            // The login's own schema is where a bare name goes: the
+            // connection does not say which it is yet.
+            Driver::Oracle => return None,
         };
         let schemas = self.tree.schemas.value.as_ref()?;
         let found = schemas.iter().find(|schema| *schema == name);
@@ -7313,6 +7772,14 @@ impl std::fmt::Debug for PasswordPrompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oracle_shows_every_schema_and_guesses_none() {
+        assert_eq!(guessed_schema(Driver::Oracle, "FREEPDB1"), None);
+        for schema in ["SYS", "SYSTEM", "XDB", "HR"] {
+            assert!(!is_system_schema(Driver::Oracle, schema), "{schema}");
+        }
+    }
 
     #[test]
     fn the_schema_guessed_before_the_listing_is_the_one_first_schema_most_often_picks() {
@@ -9773,6 +10240,7 @@ mod tests {
             read_only: Some(true),
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            wallet_secret: crate::connections::PasswordMode::None,
             spec: spec.clone(),
             agents: crate::connections::Agents::default(),
         };
@@ -9814,5 +10282,238 @@ mod tests {
                 overrides: spec.csv.overrides[1..].to_vec(),
             }
         );
+    }
+
+    fn oracle_form() -> ConnectionForm {
+        let mut form = ConnectionForm::default();
+        form.retype(Driver::Oracle);
+        form.host = "db.example.com".into();
+        form.port = "1521".into();
+        form.user = "app".into();
+        form.database = "FREEPDB1".into();
+        form
+    }
+
+    #[test]
+    fn an_oracle_form_names_a_service_by_default() {
+        let spec = oracle_form().to_spec().unwrap();
+        assert_eq!(spec.driver, Driver::Oracle);
+        assert_eq!(
+            (spec.host.as_str(), spec.port, spec.database.as_str()),
+            ("db.example.com", 1521, "FREEPDB1")
+        );
+        assert_eq!((spec.oracle, spec.wallet), (None, None));
+        // Oracle has no `prefer`: a new form is plain TCP.
+        assert_eq!(spec.tls, TlsMode::Disable);
+    }
+
+    #[test]
+    fn an_oracle_form_names_a_sid_an_alias_or_a_descriptor() {
+        let mut form = oracle_form();
+        form.oracle_kind = OracleKind::Sid;
+        assert_eq!(form.to_spec().unwrap_err(), "Enter a SID.");
+        form.oracle_sid = " ORCL ".into();
+        let spec = form.to_spec().unwrap();
+        assert_eq!(spec.oracle, Some(OracleTarget::Sid { sid: "ORCL".into() }));
+        // The service is not what connects, so it is not saved.
+        assert_eq!(spec.database, "");
+
+        form.oracle_kind = OracleKind::Alias;
+        assert_eq!(form.to_spec().unwrap_err(), "Enter a TNS alias.");
+        form.oracle_alias = "PRODDB".into();
+        let spec = form.to_spec().unwrap();
+        assert_eq!(
+            spec.oracle,
+            Some(OracleTarget::Alias {
+                name: "PRODDB".into(),
+                tns_admin: None,
+            })
+        );
+        // The alias carries its own address.
+        assert_eq!((spec.host.as_str(), spec.port), ("", 0));
+        form.oracle_tns_admin = "/opt/oracle/network/admin".into();
+        assert_eq!(
+            form.to_spec().unwrap().oracle,
+            Some(OracleTarget::Alias {
+                name: "PRODDB".into(),
+                tns_admin: Some("/opt/oracle/network/admin".into()),
+            })
+        );
+
+        form.oracle_kind = OracleKind::Descriptor;
+        assert_eq!(form.to_spec().unwrap_err(), "Paste a connect descriptor.");
+        form.oracle_descriptor = "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=h)(PORT=1)))".into();
+        assert_eq!(
+            form.to_spec().unwrap().oracle,
+            Some(OracleTarget::Descriptor {
+                text: form.oracle_descriptor.clone(),
+            })
+        );
+    }
+
+    #[test]
+    fn an_oracle_service_needs_its_name_and_a_host_and_a_user() {
+        let mut form = oracle_form();
+        form.database.clear();
+        assert_eq!(form.to_spec().unwrap_err(), "Enter a service name.");
+        let mut form = oracle_form();
+        form.host.clear();
+        assert_eq!(form.to_spec().unwrap_err(), "Enter a host.");
+        let mut form = oracle_form();
+        form.user.clear();
+        assert_eq!(form.to_spec().unwrap_err(), "Enter a user name.");
+        // An alias needs no host or port.
+        let mut form = oracle_form();
+        form.oracle_kind = OracleKind::Alias;
+        form.oracle_alias = "A".into();
+        form.host.clear();
+        form.port.clear();
+        assert!(form.to_spec().is_ok());
+    }
+
+    #[test]
+    fn an_oracle_wallet_is_saved_as_a_folder() {
+        let mut form = oracle_form();
+        form.wallet = " /home/ada/wallet ".into();
+        assert_eq!(
+            form.to_spec().unwrap().wallet,
+            Some("/home/ada/wallet".into())
+        );
+        form.wallet = String::new();
+        assert_eq!(form.to_spec().unwrap().wallet, None);
+    }
+
+    #[test]
+    fn an_oracle_form_comes_back_from_what_it_saved() {
+        for build in [
+            |_: &mut ConnectionForm| {},
+            |form: &mut ConnectionForm| {
+                form.oracle_kind = OracleKind::Sid;
+                form.oracle_sid = "ORCL".into();
+            },
+            |form: &mut ConnectionForm| {
+                form.oracle_kind = OracleKind::Alias;
+                form.oracle_alias = "PRODDB".into();
+                form.oracle_tns_admin = "/etc/oracle".into();
+                form.wallet = "/home/ada/wallet".into();
+            },
+            |form: &mut ConnectionForm| {
+                form.oracle_kind = OracleKind::Descriptor;
+                form.oracle_descriptor = "(DESCRIPTION=(A=B))".into();
+                form.tls = TlsMode::VerifyFull;
+                form.ca_file = "/ca.pem".into();
+            },
+        ] {
+            let mut form = oracle_form();
+            build(&mut form);
+            form.name = "Oracle".into();
+            let saved = form.to_saved().unwrap();
+            let again = ConnectionForm::from_saved(&saved);
+            assert_eq!(again.to_saved().unwrap(), saved);
+            assert_eq!(again.oracle_kind, form.oracle_kind);
+            assert_eq!(again.wallet, form.wallet);
+        }
+    }
+
+    #[test]
+    fn an_oracle_connection_is_saved_read_only_whatever_the_box_says() {
+        let mut form = oracle_form();
+        form.name = "Oracle".into();
+        form.read_only = Some(false);
+        assert!(form.read_only());
+        assert_eq!(form.to_saved().unwrap().read_only, Some(true));
+    }
+
+    #[test]
+    fn oracle_tunnels_only_to_a_host_over_tcp() {
+        let mut form = oracle_form();
+        form.ssh = true;
+        form.ssh_host = "bastion".into();
+        assert_eq!(form.oracle_tunnel_refusal(), None);
+        assert!(form.to_spec().unwrap().ssh.is_some());
+        assert!(form.ssh_in_use());
+        // TCPS checks the certificate against the tunnel's address.
+        for mode in [TlsMode::Require, TlsMode::VerifyCa, TlsMode::VerifyFull] {
+            form.tls = mode;
+            assert!(form.oracle_tunnel_refusal().is_some(), "{mode:?}");
+            assert_eq!(form.to_spec().unwrap().ssh, None, "{mode:?}");
+            assert!(!form.ssh_in_use(), "{mode:?}");
+        }
+        form.tls = TlsMode::Disable;
+        for kind in [OracleKind::Alias, OracleKind::Descriptor] {
+            form.oracle_kind = kind;
+            assert!(form.oracle_tunnel_refusal().is_some(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn an_oracle_password_can_be_intercepted_unless_the_certificate_is_checked() {
+        let mut form = oracle_form();
+        for (mode, can) in [
+            (TlsMode::Disable, true),
+            (TlsMode::Prefer, true),
+            (TlsMode::Require, true),
+            (TlsMode::VerifyCa, false),
+            (TlsMode::VerifyFull, false),
+        ] {
+            form.tls = mode;
+            assert_eq!(form.password_can_be_intercepted(), can, "{mode:?}");
+        }
+        // Nothing is said of an address the form does not read.
+        form.tls = TlsMode::Disable;
+        form.oracle_kind = OracleKind::Alias;
+        assert!(!form.password_can_be_intercepted());
+    }
+
+    #[test]
+    fn an_oracle_alias_is_not_taken_for_this_machine() {
+        let mut form = oracle_form();
+        form.host = "localhost".into();
+        assert_eq!(form.environment(), crate::env::Environment::Local);
+        form.oracle_kind = OracleKind::Alias;
+        form.host.clear();
+        assert_eq!(form.environment(), crate::env::Environment::None);
+    }
+
+    #[test]
+    fn a_pasted_oracle_url_fills_the_target() {
+        let (spec, _) = ConnectSpec::from_url(
+            "oracle://app@db.example.com:2484?sid=ORCL&wallet=/w&sslmode=verify-full",
+        )
+        .unwrap();
+        let mut form = ConnectionForm::default();
+        form.retype(Driver::Oracle);
+        form.fill_oracle(&spec);
+        assert_eq!(form.oracle_kind, OracleKind::Sid);
+        assert_eq!(form.oracle_sid, "ORCL");
+        assert_eq!(
+            (form.host.as_str(), form.port.as_str(), form.user.as_str()),
+            ("db.example.com", "2484", "app")
+        );
+        assert_eq!(form.wallet, "/w");
+        assert!(form.oracle_open);
+
+        let (alias, _) =
+            ConnectSpec::from_url("oracle:///?alias=PRODDB&tns_admin=/etc/oracle").unwrap();
+        form.fill_oracle(&alias);
+        assert_eq!(form.oracle_kind, OracleKind::Alias);
+        assert_eq!(form.oracle_alias, "PRODDB");
+        assert_eq!(form.oracle_tns_admin, "/etc/oracle");
+        // Host and port stay as they were.
+        assert_eq!(form.host, "db.example.com");
+    }
+
+    #[test]
+    fn a_saved_oracle_password_is_kept_while_the_alias_is() {
+        let mut form = oracle_form();
+        form.name = "Oracle".into();
+        form.oracle_kind = OracleKind::Alias;
+        form.oracle_alias = "PRODDB".into();
+        let mut saved = form.to_saved().unwrap();
+        saved.password = PasswordMode::Keyring;
+        let mut form = ConnectionForm::from_saved(&saved);
+        assert!(form.password_is_saved());
+        form.oracle_alias = "OTHER".into();
+        assert!(form.password_is_stale());
     }
 }
