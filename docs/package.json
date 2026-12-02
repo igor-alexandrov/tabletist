@@ -6,7 +6,8 @@
     "assets": "node scripts/repo-assets.mjs",
     "dev": "npm run assets && astro dev",
     "build": "npm run assets && astro build",
-    "check": "npm run build && node scripts/check.mjs",
+    "check": "npm test && npm run build && node scripts/check.mjs",
+    "test": "node --test src/markdown/*.test.mjs",
     "preview": "astro preview"
   },
   "dependencies": {
