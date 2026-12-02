@@ -330,4 +330,4 @@ until you answer: see
 [The connections file](/tabletist/connections-file/#agent-access-changed-outside-tabletist).
 
 The Omarchy look's keys for the Agents tab and the Settings screen are in
-[The Omarchy look](/tabletist/omarchy/#the-agents-tab).
+[Omarchy keys](/tabletist/omarchy-keys/#the-agents-tab).

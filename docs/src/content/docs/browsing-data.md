@@ -144,7 +144,7 @@ what the label does.
 
 No cell is edited and nothing is written to the database, so this works on
 a read-only connection. The Omarchy look does the same with `gl` and the
-`:label` lines of [its Structure view](/tabletist/omarchy/#the-structure-view).
+`:label` lines of [its Structure view](/tabletist/omarchy-keys/#the-structure-view).
 
 ## DDL
 

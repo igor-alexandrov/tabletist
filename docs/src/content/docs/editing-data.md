@@ -17,7 +17,7 @@ and delete rows. Pasting rows is not built yet.
 Select a cell and press Enter or F2, double-click it, or simply start
 typing. Tab moves to the next cell and keeps your change. In the Omarchy
 look `i` edits the cell, and its other keys are
-[its own](/tabletist/omarchy/#editing).
+[its own](/tabletist/omarchy-keys/#editing).
 
 Switching to another app leaves the editor open with what you typed, and
 you go on typing when you are back.
@@ -37,7 +37,7 @@ Set NULL on a column that cannot be NULL does nothing, and the cell says
 why. Pressed on a field of the row panel, the field says it.
 
 The Omarchy look uses vim keys for these. They are in
-[The Omarchy look](/tabletist/omarchy/#editing).
+[Omarchy keys](/tabletist/omarchy-keys/#editing).
 
 What you type is checked against the column's type before anything is
 sent: numbers and their ranges, booleans, enum values, the maximum length,
