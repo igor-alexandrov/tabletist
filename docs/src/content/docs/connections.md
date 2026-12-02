@@ -3,11 +3,11 @@ title: Connections
 description: Every field of a connection, connection URLs, TLS modes, SSH tunnels, host keys, passwords and read-only connections.
 ---
 
-A connection is what Tabletist needs to reach one database or one folder
-of files: where it is, how to sign in, and how careful to be with it. This
-page goes through the picker, every field, connection URLs, TLS, SSH
-tunnels, passwords and read-only connections. To save your first one,
-start with [Getting started](/tabletist/getting-started/#add-a-connection).
+A connection is what Tabletist needs to reach one database, or a folder
+or list of data files: where it is, how to sign in, and how careful to be
+with it. This page goes through the picker, every field, connection
+URLs, TLS, SSH tunnels, passwords and read-only connections. To save your
+first one, start with [Getting started](/tabletist/getting-started/#add-a-connection).
 
 ## The picker
 

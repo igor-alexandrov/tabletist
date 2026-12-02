@@ -226,8 +226,8 @@ uses 24).
   item quoted from the app keeps its own capitals.
 - Two kinds of table are drawn by their header row
   (`docs/src/markdown/tables.mjs`), so the pages stay plain Markdown: a
-  table whose headers are Option, Choices and Default (or Key, Values and
-  Without it) is drawn as a list, with an anchor on each row named after
+  table whose headers are Option, Key or Menu, then Choices or Values,
+  then Default or Without it, is drawn as a list, with an anchor on each row named after
   its first cell (`#rows-per-page`), and a Keys or Press column has its keys
   drawn as keycaps. Write keys there as `Ctrl+Shift+C`, joined by `+`;
   `npm test` covers how a cell is split into keys and words.
