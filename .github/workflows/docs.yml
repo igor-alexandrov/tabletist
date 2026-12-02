@@ -34,18 +34,21 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/setup-node@v4
         with:
-          ruby-version: "4.0"
-          bundler-cache: true
-          working-directory: docs
+          node-version: 24
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - name: Install the site's packages
+        working-directory: docs
+        run: npm ci
       - name: Build and check the site
         working-directory: docs
-        run: bin/check
+        run: npm run check
       - uses: actions/upload-pages-artifact@v5
         if: github.ref == 'refs/heads/main'
         with:
-          path: docs/_site
+          path: docs/dist
 
   deploy:
     if: github.ref == 'refs/heads/main'
