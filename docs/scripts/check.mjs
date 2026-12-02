@@ -43,6 +43,12 @@ for (const page of pages) {
 	for (const [image] of html.matchAll(/<img\b[^>]*>/g)) {
 		if (!/\salt="/.test(image)) fail(`${page}: a picture without alt text: ${image.slice(0, 100)}`);
 	}
+	// Two elements with one id make a link to it land on the first: the
+	// option rows' anchors (src/markdown/tables.mjs) sit beside the headings'.
+	const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id);
+	for (const id of new Set(ids.filter((id, index) => ids.indexOf(id) !== index))) {
+		fail(`${page}: two elements have the id ${id}`);
+	}
 	// A link that leaves /tabletist would be a broken page on igor.works.
 	for (const [, path] of html.matchAll(/(?:href|src)="(\/(?!tabletist\/|\/)[^"]*)/g)) {
 		fail(`${page}: ${path} is not under /tabletist`);

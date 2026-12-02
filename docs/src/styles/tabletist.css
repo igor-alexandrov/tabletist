@@ -81,3 +81,85 @@
 .home-footer img {
 	display: inline-block;
 }
+
+/* An option table (src/markdown/tables.mjs) as a list: each option's name
+   and its default on one line, what it does below, full width. */
+.sl-markdown-content table.options {
+	display: block;
+}
+.sl-markdown-content table.options thead {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+.sl-markdown-content table.options tbody {
+	display: block;
+}
+.sl-markdown-content table.options :is(tbody, tr, td) {
+	/* Starlight spaces each element after another; the list has its own. */
+	margin-top: 0;
+}
+.sl-markdown-content table.options tr {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: 1rem;
+	padding-block: 0.875rem;
+	border-bottom: 1px solid var(--sl-color-gray-5);
+	scroll-margin-top: calc(var(--sl-nav-height) + 1.5rem);
+}
+.sl-markdown-content table.options tr:target {
+	background: var(--sl-color-accent-low);
+}
+.sl-markdown-content table.options td {
+	display: block;
+	padding: 0;
+	border: 0;
+}
+.sl-markdown-content table.options td:nth-child(1) {
+	order: 1;
+	color: var(--sl-color-white);
+	font-weight: 600;
+}
+.sl-markdown-content table.options td:nth-child(3) {
+	order: 2;
+	margin-inline-start: auto;
+	color: var(--sl-color-gray-2);
+	font-size: var(--sl-text-sm);
+}
+.sl-markdown-content table.options td:nth-child(3)::before {
+	content: attr(data-label) ': ';
+	color: var(--sl-color-gray-3);
+}
+.sl-markdown-content table.options td:nth-child(2) {
+	order: 3;
+	flex-basis: 100%;
+	padding-top: 0.25rem;
+}
+
+/* Keys in a key table (src/markdown/tables.mjs): a cap for each key. */
+.sl-markdown-content kbd > kbd {
+	display: inline-block;
+	/* Starlight spaces each element after another, the second key too. */
+	margin: 0;
+	min-width: 1.75em;
+	padding: 0 0.4em;
+	font-family: var(--__sl-font-mono);
+	font-size: 0.85em;
+	line-height: 1.6;
+	text-align: center;
+	color: var(--sl-color-white);
+	background: var(--sl-color-gray-6);
+	border: 1px solid var(--sl-color-gray-5);
+	border-bottom-width: 2px;
+	border-radius: 4px;
+}
+.sl-markdown-content kbd:has(> kbd) {
+	font-family: inherit;
+	font-size: inherit;
+	color: var(--sl-color-gray-3);
+	white-space: nowrap;
+}
