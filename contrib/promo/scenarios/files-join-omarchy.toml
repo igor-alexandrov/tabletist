@@ -12,6 +12,7 @@ start = "connections"
 look = "omarchy"
 speak = false
 music = "calm"
+camera = "still"
 tempo = 96
 
 [[saved]]

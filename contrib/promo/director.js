@@ -453,7 +453,9 @@
   // camera: it lights the event of the moment. When the action stops, both
   // let go and show the whole window. In each of `shots`, the cuts, it is
   // set straight on the cut's framing at its first frame, and pushes in.
-  function film(timed, outro, duration, hold = 0, away = [], shots = []) {
+  // A `still` camera shows the whole window throughout, with no drift:
+  // only the spotlight follows what is done.
+  function film(timed, outro, duration, hold = 0, away = [], shots = [], still = false) {
     const framed = timed.filter(e => e.rect);
     const acts = timed.filter(e => e.kind !== "point");
     let target = WHOLE;
@@ -478,9 +480,9 @@
       // shows it whole, so it comes back as it left.
       const ending = t >= outro - LEAD || away.some(card => t >= card.from - LEAD && t < card.to);
       const since = ending ? null : quiet(acts, t);
-      const still = ending || since !== null;
+      const settled = ending || since !== null;
       let want = null;
-      if (still || t < hold) want = WHOLE;
+      if (still || settled || t < hold) want = WHOLE;
       else {
         const near = framed.filter(e => e.at > t - BEHIND && e.at <= t + LEAD + AHEAD);
         if (near.length) want = view(near.map(aim));
@@ -489,9 +491,9 @@
         moves.push({ at: t });
         target = want;
       }
-      const drift = target === WHOLE && since !== null ? DRIFT * (t - since) : 0;
+      const drift = !still && target === WHOLE && since !== null ? DRIFT * (t - since) : 0;
       if (!shot) spring(pos, vel, { x: target.x, y: target.y, zoom: target.zoom + drift }, 1 / FPS);
-      const now = still ? null : latest(framed, e => e.at <= t + GLOW);
+      const now = settled ? null : latest(framed, e => e.at <= t + GLOW);
       const [x0, y0, x1, y1] = now ? now.rect : [];
       spring(spot, spotVel, now ? lit(x0, y0, x1, y1) : WHOLE.area, 1 / FPS);
       camera.push({ ...pos });
@@ -542,11 +544,16 @@
   // What is heard when: a key for each character and key, a click, a tick
   // under a keycap (none in a cut), a soft bell as a slide comes in, a bell on the outro,
   // and in a reel a hit with it. In a cut, typing is heard a key every
-  // KEY_GAP at most. The camera's moves are silent.
+  // KEY_GAP at most. The camera's moves are silent. A calm video keeps
+  // only the clicks: no key, tick, bell or hit.
   function sounds(timed, outro, slides, random, reel, calm) {
     const all = [];
     let key = -Infinity;
     for (const e of timed) {
+      if (calm) {
+        if (e.kind === "click") all.push({ at: e.at, kind: "click", gain: 1 });
+        continue;
+      }
       if (e.kind === "type" && !(e.cut && e.at - key < KEY_GAP)) {
         all.push({ at: e.at, kind: "key", gain: 0.55 + 0.35 * random() });
         key = e.at;
@@ -580,7 +587,9 @@
       if (!scene.beats || scene.slide) return [];
       return [{ from: scene.from, to: scene.to, view: result(timed.filter(e => e.scene === index), scene) }];
     });
-    const { camera, spot } = film(timed, outro, duration, intro.to + beat / 2, slides, shots);
+    // A still camera shows the whole window throughout, cuts and all.
+    const still = record.camera === "still";
+    const { camera, spot } = film(timed, outro, duration, intro.to + beat / 2, slides, still ? [] : shots, still);
     const reel = scenes.some(scene => scene.beats);
     return {
       title: record.title,

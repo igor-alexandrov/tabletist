@@ -109,6 +109,8 @@ struct Record {
     speak: bool,
     /// The music under the video: `band` or `calm`.
     music: scenario::Music,
+    /// How the camera films: `follow` or `still`.
+    camera: scenario::Camera,
     /// The intro card and the outro card, where the scenario says
     /// anything of them.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1154,6 +1156,7 @@ fn film() {
         voice: scenario.voice.clone(),
         speak: scenario.speak,
         music: scenario.music,
+        camera: scenario.camera,
         intro: Card {
             say: scenario.intro.say.clone(),
             title: scenario.intro.title.clone(),

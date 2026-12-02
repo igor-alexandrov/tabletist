@@ -675,5 +675,28 @@ test("a calm video rings no bell and lands no hit", () => {
   assert.ok(band.includes("bell") && band.includes("hit"), band.join(","));
   const calm = kindsOf({ music: "calm" });
   assert.ok(!calm.includes("bell") && !calm.includes("hit"), calm.join(","));
-  assert.ok(calm.includes("key"), calm.join(","));
+});
+
+test("a calm video types, presses and runs without a sound; a click is still heard", () => {
+  const events = [
+    ...typing("SELECT"),
+    { scene: 0, frame: 8, kind: "press", keys: "esc", rect },
+    { scene: 0, frame: 9, kind: "command", keys: "⌘↩", rect },
+    { scene: 0, frame: 10, kind: "click", rect, where: { x: 150, y: 110 } },
+  ];
+  const kindsOf = extra => schedule({ ...record(events), speak: false, ...extra }).sounds.map(s => s.kind);
+  assert.ok(kindsOf({}).includes("key"));
+  assert.deepEqual(kindsOf({ music: "calm" }), ["click"]);
+});
+
+test("a still camera shows the whole window throughout", () => {
+  const events = [...typing("SELECT 1"), { scene: 0, frame: 10, kind: "click", rect, where: { x: 150, y: 110 } }];
+  const moving = schedule({ ...record(events), speak: false }).camera;
+  assert.ok(moving.some(c => c.zoom > 1.01), "a camera that follows zooms in");
+  const still = schedule({ ...record(events), speak: false, camera: "still" }).camera;
+  for (const c of still) {
+    assert.equal(c.zoom, 1);
+    assert.equal(c.x, WIDTH / 2);
+    assert.equal(c.y, HEIGHT / 2);
+  }
 });

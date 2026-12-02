@@ -89,7 +89,10 @@ say = "Tabletist is free. Download it today."
 - `music`: `"band"` unless `music = "calm"`: the pad alone, with no bass,
   drums, claps, hats, plucks, snare roll, riser, bells or outro hit, no
   reel lift or limiter, at level 0.5 instead of 0.85 and a mix of -20 LUFS
-  instead of -14. Clicks and keys still sound.
+  instead of -14. Typing, keys and keycaps make no sound; clicks still do.
+- `camera`: `"follow"` unless `camera = "still"`: the camera shows the
+  whole window throughout, with no zoom and no drift, in cuts too. Only
+  the spotlight follows the action.
 - A scene has a `caption` (optional: a scene without one is a move between
   two), a `say` (optional) and its `steps`. The intro and outro cards are
   not scenes: every video has them. `[intro]` and `[outro]` take a
@@ -377,7 +380,8 @@ decides time; the picture and the sound both read its output.
   back to the whole window and the spotlight lets go, so the result is seen
   whole. While it is back, the camera drifts in by `DRIFT` (1.5% a second),
   so a held shot is not a frozen one. From just before the outro, the
-  camera shows the whole window and the spotlight is off.
+  camera shows the whole window and the spotlight is off. A still camera
+  (`camera = "still"`) shows the whole window from start to end.
 - The pointer travels on a slight arc, eased in and out. It hides from the
   first character typed after its last move, as macOS hides it, and comes
   back with the next move.
@@ -432,7 +436,8 @@ decides time; the picture and the sound both read its output.
   in a reel a cut, the hook's count, that a scenario without beats
   is no reel, that an unspoken line is read (subtitles, no voice, as long
   as reading it), needs no speech file and in a reel still gives
-  subtitles, and that a calm video rings no bell and lands no hit.
+  subtitles, that a calm video rings no bell, lands no hit and makes no
+  key sound, and that a still camera shows the whole window throughout.
 
 ### 3. The composer: `contrib/promo/index.html`, `render.cjs`, `audio.js`
 

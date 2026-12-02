@@ -11,6 +11,7 @@ database = "bookshop-exports"
 start = "connections"
 speak = false
 music = "calm"
+camera = "still"
 tempo = 96
 
 [[saved]]

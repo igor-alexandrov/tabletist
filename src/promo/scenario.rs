@@ -47,6 +47,17 @@ pub enum Music {
     Calm,
 }
 
+/// How the camera films: it follows what is done, zooming in a little and
+/// back out when the action stops, or it keeps still on the whole window,
+/// where only the spotlight follows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Camera {
+    #[default]
+    Follow,
+    Still,
+}
+
 #[derive(Debug)]
 pub struct Scenario {
     /// What the end card says.
@@ -64,6 +75,8 @@ pub struct Scenario {
     pub speak: bool,
     /// The music under the video.
     pub music: Music,
+    /// How the camera films.
+    pub camera: Camera,
     /// The intro card and the outro card.
     pub intro: Intro,
     pub outro: Outro,
@@ -376,6 +389,7 @@ pub fn parse(text: &str, dir: &Path) -> Result<Scenario, String> {
         voice,
         speak: file.speak,
         music: file.music,
+        camera: file.camera,
         intro,
         outro,
         connections: file.connections,
@@ -402,6 +416,8 @@ struct File {
     speak: bool,
     #[serde(default)]
     music: Music,
+    #[serde(default)]
+    camera: Camera,
     intro: Option<RawIntro>,
     outro: Option<RawOutro>,
     #[serde(rename = "connection", default)]
@@ -1276,6 +1292,18 @@ say = "Download it today."
         let spoken = read("title = \"T\"\n[[scene]]\nsteps = [{ hold = 1 }]\n").unwrap();
         assert!(spoken.speak);
         assert_eq!(spoken.music, super::Music::Band);
+    }
+
+    #[test]
+    fn a_scenario_may_keep_its_camera_still() {
+        let still =
+            read("title = \"T\"\ncamera = \"still\"\n[[scene]]\nsteps = [{ hold = 1 }]\n").unwrap();
+        assert_eq!(still.camera, super::Camera::Still);
+        let following = read("title = \"T\"\n[[scene]]\nsteps = [{ hold = 1 }]\n").unwrap();
+        assert_eq!(following.camera, super::Camera::Follow);
+        let error = read("title = \"T\"\ncamera = \"shaky\"\n[[scene]]\nsteps = [{ hold = 1 }]\n")
+            .unwrap_err();
+        assert!(error.contains("camera"), "{error}");
     }
 
     #[test]

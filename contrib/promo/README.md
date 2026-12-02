@@ -148,6 +148,9 @@ is also a column header: the menu's item is taken, see Labels).
 - `music`: `"band"` unless the scenario says `music = "calm"`. Then the
   pad plays alone, quieter, for a video that is read, not heard (see
   What a video looks and sounds like).
+- `camera`: `"follow"` unless the scenario says `camera = "still"`. Then
+  the camera shows the whole window throughout, with no zoom and no
+  drift, in cuts too; only the spotlight follows what is done.
 - A scene has a `caption` (optional: a scene without one is a move between
   two), a `say` (optional) and its `steps`. The intro and outro cards are
   not scenes: every video has them, and `[intro]` and `[outro]` may each
@@ -270,7 +273,8 @@ Esc goes to normal mode (a second Esc where the completions are open).
 - The app fills most of the picture, about 1700 pixels wide, on a light
   stage with a soft shadow. The camera stays plain: it moves in gently
   (1.25 times at most) on what is happening, and back out to the whole
-  window when the action stops. Nothing is dimmed.
+  window when the action stops. With `camera = "still"` it never moves.
+  Nothing is dimmed.
 - Keycaps spring in for a `command` (not in a reel's cuts), above the
   subtitles when there are some. The pointer moves on a slight arc and clicks with a blue ripple.
 - The outro is the blue card again: "Download Tabletist. It's free.", the
@@ -289,7 +293,8 @@ Esc goes to normal mode (a second Esc where the completions are open).
   plucks, no snare roll or riser, no bells and no outro hit, and a reel's
   lift and limiter are skipped. It plays at 0.5 instead of 0.85, and the
   mix is set to -20 LUFS instead of -14 (the true peak is still at most
-  -1.5 dBTP). The clicks and keys still sound.
+  -1.5 dBTP). Typing, keys and keycaps make no sound; only the clicks
+  are heard.
 
 ## Where a video starts
 
