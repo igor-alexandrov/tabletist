@@ -297,6 +297,24 @@ test("a calm video's read line ends its scene when it is read, off the grid", ()
   assert.ok(scenes[0].to - scenes[0].from > said);
 });
 
+test("over a calm bed the next scene sets off as a line ends, and its own line waits for it", () => {
+  const click = scene => ({ scene, frame: scene + 1, kind: "click", rect });
+  const line = "Test reads every file to its end and says which one won't read.";
+  const read = {
+    ...record([click(0), click(1)], [{ say: line }, { say: "Then the next." }]),
+    speak: false,
+    music: "calm",
+  };
+  const { scenes, voices } = place(read);
+  const ends = voices[0].at + voices[0].seconds;
+  // The first scene ends 0.6 s before its line is read...
+  assert.ok(Math.abs(scenes[0].to - (ends - 0.6)) < 1e-9, `${scenes[0].to} s, the line ends at ${ends} s`);
+  // ...and the next line shows only once it is.
+  assert.ok(Math.abs(voices[1].at - ends) < 1e-9, `${voices[1].at} s, not ${ends} s`);
+  const shown = schedule(read).subtitles;
+  for (let i = 1; i < shown.length; i++) assert.ok(shown[i].from >= shown[i - 1].to - 1e-9, "two subtitles at once");
+});
+
 test("a short line changes nothing", () => {
   const events = [
     { scene: 0, frame: 1, kind: "command", keys: "⌘F", rect },

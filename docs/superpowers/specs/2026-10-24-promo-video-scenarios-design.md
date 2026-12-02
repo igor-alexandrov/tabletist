@@ -349,7 +349,9 @@ decides time; the picture and the sound both read its output.
   bar as ever. A line read (`speak = false`) has no 0.4 s after it: the
   next line takes its place. Over a calm bed (`music = "calm"`) a scene
   is not rounded up: it ends once its steps have settled and its line
-  is read. A short line changes nothing. The outro's line starts 0.6 s
+  is read, less 0.6 s when another scene follows, so that its pointer
+  sets off as the line goes. A line read shows only once the line
+  before it has been read. A short line changes nothing. The outro's line starts 0.6 s
   into it, and the video ends 1.2 s after the line, on a half bar, or a
   bar and a half after the outro starts, whichever is later. The timeline
   lists the lines as `voices: [{ at, file, seconds, text }]`.

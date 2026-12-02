@@ -295,7 +295,9 @@ Esc goes to normal mode (a second Esc where the completions are open).
   mix is set to -20 LUFS instead of -14 (the true peak is still at most
   -1.5 dBTP). Typing, keys and keycaps make no sound; only the clicks
   are heard. With no beat to land on, a scene ends once its steps have
-  settled and its line is read, not on the next half bar. In any video,
+  settled and its line is read, not on the next half bar, and the next
+  scene sets off 0.6 s before that line ends; its own line shows once
+  the one before has been read. In any video,
   a line read (`speak = false`) has no 0.4 s of room after it.
 
 ## Where a video starts

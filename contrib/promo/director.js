@@ -29,6 +29,9 @@
   // A line the voice says starts this far into its shot, and its scene
   // keeps this much room after it.
   const VOICE_IN = 0.2, VOICE_ROOM = 0.4;
+  // Over a calm bed, the next shot sets off this long before a line read
+  // ends: its pointer is on the way as the line goes.
+  const OVERLAP = 0.6;
   // A slide's line starts once its headline is up: index.html raises the
   // headline from HEADLINE.start into the slide, a word every
   // HEADLINE.word seconds, each taking HEADLINE.rise to be read.
@@ -168,6 +171,8 @@
     // A calm bed has no beat to land on: its scenes end when they are done.
     const calm = record.music === "calm";
     const timed = [], scenes = [], voices = [];
+    // When the last line read leaves the screen.
+    let readUntil = 0;
     let pointer = { x: WIDTH * 0.7, y: HEIGHT * 0.75 };
     // The intro is a bar, or as long as its line and the beat its card
     // takes to leave; with beats, exactly that many, its line running on
@@ -209,7 +214,11 @@
         t = to;
         return;
       }
-      if (voice) voices.push({ at: from + VOICE_IN, ...voice });
+      // A line read shows once the one before it has been read.
+      const read = calm && voice && voice.read;
+      const at = read ? Math.max(from + VOICE_IN, readUntil) : from + VOICE_IN;
+      if (voice) voices.push({ at, ...voice });
+      if (read) readUntil = at + voice.seconds;
       // A cut's steps are placed from its start, then squeezed into it.
       const cut = fixed(scene);
       const own = [];
@@ -279,8 +288,11 @@
       const reading = caption ? Math.max(READ_LEAST, READ_WORD * words(caption)) : 0;
       // A scene ends on a half bar: the next starts on the beat, without
       // waiting out a whole bar. Over a calm bed it ends when it is done,
-      // and nothing waits for the grid.
-      const done = Math.max(now, from + reading, heard(voice, from + VOICE_IN));
+      // and nothing waits for the grid; the shot after it sets off before
+      // its line read ends.
+      const next = record.scenes[index + 1];
+      const early = read && next && !next.slide && !fixed(next) ? OVERLAP : 0;
+      const done = Math.max(now, from + reading, heard(voice, at) - early);
       const to = calm ? done : onGrid(done, bar / 2);
       scenes.push({ from, to, caption, label, slide: null, beats: null });
       t = to;

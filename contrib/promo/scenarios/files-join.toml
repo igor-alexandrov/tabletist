@@ -24,18 +24,12 @@ title = "Join a CSV to Postgres"
 text = "Tabletist 0.8"
 
 [[scene]]
-say = "A folder of exports opens as a database."
+say = "Pick a folder: every CSV, Parquet and JSON file in it is a table."
 steps = [
   { click = "New connection" },
   { click = "Files" },
-  { hold = 0.4 },
-]
-
-[[scene]]
-say = "Pick the folder: every CSV, Parquet and JSON file in it is a table."
-steps = [
   { pick = "Choose a folder" },
-  { hold = 1.2 },
+  { hold = 0.4 },
 ]
 
 # The Join section is below the fold, and its rows below its header. The
@@ -52,21 +46,17 @@ steps = [
   { click = "bookshop_2" },
   { press = "cmd+a" },
   { type = "bookshop_files" },
-  { hold = 0.6 },
+  { hold = 0.3 },
 ]
 
+# A line read takes its time: each scene does enough to fill it.
 [[scene]]
-say = "Test reads every file to its end, and says which one won't read, and why."
+say = "Test reads every row and finds the bad one. One click reads that column as text."
 steps = [
   { click = "Test" },
-  { hold = 1.6 },
-]
-
-[[scene]]
-say = "One click reads that column as text, and the file reads."
-steps = [
-  { click = "Read shipped_on as text" },
   { hold = 1.2 },
+  { click = "Read shipped_on as text" },
+  { hold = 0.6 },
 ]
 
 [[scene]]
@@ -90,7 +80,7 @@ steps = [
   { command = "run_statement" },
   { hold = 0.3 },
   { click = "97.20" },
-  { hold = 2.0 },
+  { hold = 1.5 },
 ]
 
 [outro]
