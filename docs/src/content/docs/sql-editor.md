@@ -1,5 +1,5 @@
 ---
-title: SQL Editor
+title: SQL editor
 description: Run statements, choose between read-only and read-write runs, and read the results and messages.
 ---
 

@@ -1,7 +1,10 @@
 ---
-title: Build from Source
+title: Build from source
 description: Build Tabletist with Cargo on Linux, macOS or Windows.
 ---
+
+Tabletist builds with Cargo on Linux, macOS and Windows. To use it rather
+than work on it, a release from [Download](/tabletist/download/) is quicker.
 
 ## What you need
 

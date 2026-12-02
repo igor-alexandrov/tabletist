@@ -1,5 +1,5 @@
 ---
-title: Keyboard Shortcuts
+title: Keyboard shortcuts
 description: The keys of the macOS and Windows looks, and where the Omarchy look's keys are.
 ---
 
@@ -32,7 +32,7 @@ its status line instead.
 
 The same keys are written out for one system in
 [Tabletist on macOS](/tabletist/macos/#the-keyboard) and
-[The Omarchy Look](/tabletist/omarchy/#the-keyboard).
+[The Omarchy look](/tabletist/omarchy/#the-keyboard).
 
 ## Changing a key
 
@@ -229,7 +229,7 @@ These are the keys of the macOS and Windows looks. The Omarchy look has
 | Ctrl+Space, Mod+I | Complete |
 | Up, Down | Move in the completion list |
 | Tab | Accept the completion |
-| Enter | Accept the completion, except when it stays a line break: [the SQL Editor guide says when](/tabletist/sql-editor/#completion) |
+| Enter | Accept the completion, except when it stays a line break: [the SQL editor guide says when](/tabletist/sql-editor/#completion) |
 | Esc | Close the completion list |
 | Ctrl+[ | With [vim keybindings](/tabletist/sql-editor/#vim): as Esc |
 | Ctrl+R | With vim keybindings, in normal mode: redo |
@@ -250,4 +250,4 @@ In the [History tab](/tabletist/sql-editor/#history):
 The Omarchy look has keys of its own: vim letters, a `:` prompt, letters
 for its dialogs, and other chords where these would take one of vim's.
 All of them are listed in
-[The Omarchy Look](/tabletist/omarchy/#the-keyboard).
+[The Omarchy look](/tabletist/omarchy/#the-keyboard).

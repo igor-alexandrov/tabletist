@@ -3,6 +3,10 @@ title: What is Tabletist?
 description: What Tabletist does, which databases and systems it works with, and what it does not do yet.
 ---
 
+Why Tabletist exists, what it does, what it works with, and what it does
+not do yet. To try it, go to [Download](/tabletist/download/) or
+[Getting started](/tabletist/getting-started/).
+
 ## Why Tabletist
 
 **A fast, native database client.** Tabletist connects to PostgreSQL, MySQL

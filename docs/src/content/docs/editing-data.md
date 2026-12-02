@@ -1,11 +1,13 @@
 ---
-title: Editing Data
+title: Editing data
 description: Edit values in the grid, add, duplicate and delete rows, review the SQL before it runs, and what happens when someone else changed the same row.
 ---
 
+:::note
 Editing needs a writable connection. A connection with **Open read-only**
 ticked blocks every write, and that is the default for production.
 [Read about read-only connections](/tabletist/connections/#open-read-only).
+:::
 
 Today you can change values in existing rows, add rows, duplicate a row
 and delete rows. Pasting rows is not built yet.
@@ -35,7 +37,7 @@ Set NULL on a column that cannot be NULL does nothing, and the cell says
 why. Pressed on a field of the row panel, the field says it.
 
 The Omarchy look uses vim keys for these. They are in
-[The Omarchy Look](/tabletist/omarchy/#editing).
+[The Omarchy look](/tabletist/omarchy/#editing).
 
 What you type is checked against the column's type before anything is
 sent: numbers and their ranges, booleans, enum values, the maximum length,
@@ -309,6 +311,7 @@ Where the window leaves the bar little room, it says less, and
 **Discard all** and **Review SQL** move into the **…** menu beside
 **Save**.
 
+:::caution
 While changes are pending, Tabletist asks before anything that would drop
 them: closing the table's tab, its connection or the window, disconnecting,
 opening another connection in that tab, switching database, loading
@@ -320,6 +323,7 @@ stay, and save them first where one table holds them. With
 nothing is asked and the changes are discarded, except while a dialog is
 open, such as a production save's confirmation. While a save runs, these
 do nothing until it ends, and closing the window asks either way.
+:::
 
 A save to a production connection asks first, with every statement on
 screen.
@@ -482,9 +486,11 @@ count is in a line stands without its number.
   deleted before the row it points at, so marking a parent and its
   children deletes them together.
 
+:::note
 Rows cannot be deleted on a read-only connection, in a view, or in a
 table without a primary key or unique index. The key and the button say
 why.
+:::
 
 ## When someone else changed the row
 

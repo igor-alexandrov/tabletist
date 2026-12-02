@@ -3,6 +3,12 @@ title: Connections
 description: Every field of a connection, connection URLs, TLS modes, SSH tunnels, host keys, passwords and read-only connections.
 ---
 
+A connection is what Tabletist needs to reach one database or one folder
+of files: where it is, how to sign in, and how careful to be with it. This
+page goes through the picker, every field, connection URLs, TLS, SSH
+tunnels, passwords and read-only connections. To save your first one,
+start with [Getting started](/tabletist/getting-started/#add-a-connection).
+
 ## The picker
 
 Cmd/Ctrl+O (Ctrl+Shift+C in the Omarchy look) opens the picker with your
@@ -148,7 +154,7 @@ and DuckDB files (`.duckdb`). DuckDB reads them, inside Tabletist.
   file, such as a column read as text, shows under them with **Reset**
   (`R` in the Omarchy look, on the override's row); for now an override
   is written in `connections.toml` (see [Settings and
-  Files](/tabletist/settings-and-files/#the-connections-file)).
+  files](/tabletist/settings-and-files/#the-connections-file)).
   A connection that is open keeps reading its files as it did when it
   opened, Reconnect included: close it and open it again from the
   connections list to read them with the new settings.
@@ -493,7 +499,7 @@ server is on.
   changes until you save.
 
 The file keeps this in the connection's `[connections.agents]` table: see
-[Settings and Files](/tabletist/settings-and-files/#the-connections-file).
+[Settings and files](/tabletist/settings-and-files/#the-connections-file).
 
 ## Open read-only
 
@@ -502,11 +508,13 @@ Tabletist: the session itself is read-only on PostgreSQL and MySQL, and a
 SQLite file is opened read-only. A BigQuery connection is read-only with
 the box off too: see [BigQuery](#bigquery).
 
+:::caution
 An Amazon Aurora MySQL reader whose cluster does not forward writes keeps
 the session read-write whatever it is told, and refuses every write
 itself. There the SQL editor's Read-only runs and agents' reads go ahead
 on the reader's word (`innodb_read_only`), and a run fails if a failover
 makes the instance the writer while it runs.
+:::
 
 The box is ticked by default for production, and not for the other
 environments. A Files connection's is ticked whatever its environment.
