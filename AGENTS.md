@@ -180,31 +180,43 @@ requires an approval, take the review step out of the workflow.
 
 ## Website
 
-The website is a Jekyll site in `docs/`, on jekyll-vitepress-theme. `docs.yml`
-builds and checks it on a pull request that touches it, and publishes it to
-GitHub Pages from `main`. `docs/superpowers/` is not part of the site:
-`docs/_config.yml` excludes it.
+The website is an Astro site in `docs/`, on Starlight. `docs.yml` builds and
+checks it on a pull request that touches it, and publishes it to GitHub Pages
+from `main`. `docs/superpowers/` is not part of the site: only
+`docs/src/` and `docs/public/` are. It needs Node 22.23.4 or later (CI
+uses 24).
 
-    cd docs && bundle install
-    bin/check                                 # build and check, as docs.yml does
-    bundle exec jekyll serve --livereload     # http://localhost:4000/tabletist/
+    cd docs && npm ci
+    npm run check        # build and check, as docs.yml does
+    npm run dev          # http://localhost:4321/tabletist/
 
 - Update the pages when user-visible behaviour, settings, files or keys
-  change. The keys are `BINDINGS` in `crates/tabletist-core/src/keymap.rs`:
-  `_reference/keyboard-shortcuts.md` follows its macOS column, written for
-  macOS and Windows together, `_guide/macos.md` writes that column with
-  Cmd, and `_guide/omarchy.md` writes the Omarchy column, the keys of its
-  dialogs too. `_reference/settings-and-files.md` follows
+  change. The pages are `docs/src/content/docs/<name>.md`, served at
+  `/tabletist/<name>/`; the home page is `index.mdx`, where every HTML
+  tag must be closed (`<img ... />`). Each page's front matter needs a
+  `title` and a `description`: `llms.txt` lists them, and the build fails
+  without one. The keys are `BINDINGS` in
+  `crates/tabletist-core/src/keymap.rs`: `keyboard-shortcuts.md` follows its
+  macOS column, written for macOS and Windows together, `macos.md` writes
+  that column with Cmd, and `omarchy.md` writes the Omarchy column, the keys
+  of its dialogs too. `settings-and-files.md` follows
   `crates/tabletist-core/src/settings.rs` and
-  `crates/tabletist-core/src/paths.rs`.
+  `crates/tabletist-core/src/paths.rs`, and a test reads its
+  connections file example.
 - The site is served under `/tabletist`. Link to a page with
-  `{% link _guide/name.md %}` and to a file with the `relative_url` filter,
-  never with a bare `/path/`.
-- The icon and the screenshots stay in `assets/`: `docs/_plugins/repo_assets.rb`
-  publishes the icon and every picture in `assets/screenshots/`. Do not copy
-  them into `docs/`. A page shows one with `{% include shot.html %}`. The
-  site's are lossless WebP, rendered from the scenes of `src/shots.rs` (the
-  Bookshop data, never a real project's).
+  `/tabletist/name/`, never with a bare `/name/`; the build fails on a link
+  to a page or heading that does not exist. A heading's text is its anchor,
+  and the README and the app link to some (`/download/#install-it-the-release-archive`),
+  so renaming one breaks those links. A new page goes into the sidebar in
+  `docs/src/sidebar.mjs`; `llms.txt` and `llms-full.txt` list only the
+  pages there.
+- The icon and the screenshots stay in `assets/`: `docs/scripts/repo-assets.mjs`
+  copies the icon and every picture in `assets/screenshots/` into the site
+  at build time. Do not copy them into `docs/`. A page shows one as
+  `<a class="shot" href="/tabletist/assets/images/name.webp"><img src="/tabletist/assets/images/name.webp" alt="..." width="2560" height="1600" loading="lazy"></a>`,
+  with the picture's size if it is not 2560 by 1600.
+  The site's are lossless WebP, rendered from the scenes of `src/shots.rs`
+  (the Bookshop data, never a real project's).
 - The pages name no version, so a release does not touch them.
 - The paths that start `docs.yml` are listed twice, as in `packaging.yml`.
   Change them together.
