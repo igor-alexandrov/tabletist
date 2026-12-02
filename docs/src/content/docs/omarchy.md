@@ -1,5 +1,5 @@
 ---
-title: The Omarchy Look
+title: The Omarchy look
 description: How Tabletist looks and works on Linux, the keys of the Omarchy look, how it follows the Omarchy theme, and how to use your own colors.
 ---
 
@@ -228,14 +228,14 @@ Ctrl+L brings the keyboard to its columns, as it does to the rows.
 
 The label is the column that the table's rows are read by in the list of a
 foreign key that points at it:
-[Editing Data](/tabletist/editing-data/#the-label-column) says
+[Editing data](/tabletist/editing-data/#the-label-column) says
 what it does. A key or a column of bytes is not taken, and the status line
 says why.
 
 ### The DDL view
 
 `S` (or `ddl` in a table's header) shows its definition as text, as
-[Browsing Data](/tabletist/browsing-data/#ddl) says: read-only,
+[Browsing data](/tabletist/browsing-data/#ddl) says: read-only,
 with line numbers. The header says where it comes from and from which
 server, and the outline beside the text lists its parts with how much each
 holds, the part the cursor is in marked. Click a part to go to it.
@@ -335,7 +335,7 @@ A save can ask you something first. Each question has its own keys:
 | Ctrl+C | Cancel the run, while one runs. With none running it copies |
 | Esc, Ctrl+[ | In insert mode, normal mode. In normal mode, leave the editor: the letters below are read from then on |
 | Ctrl+R | In normal mode: redo |
-| vim's keys | In normal and visual mode: moves, `d` `c` `y`, `p`, `u` and Ctrl+R, `v` and `V`, as the [SQL Editor guide](/tabletist/sql-editor/#vim) lists them |
+| vim's keys | In normal and visual mode: moves, `d` `c` `y`, `p`, `u` and Ctrl+R, `v` and `V`, as the [SQL editor guide](/tabletist/sql-editor/#vim) lists them |
 | Ctrl+J | Give the keyboard to the results. Ctrl+K gives it back to the script |
 | `]e`, `[e` | Put the cursor where the last run's error is, while the script is the one that ran |
 | `=` | Format, with the keyboard out of the text. In normal mode, `==` formats the statement at the cursor and `gg=G` all of it |
@@ -355,7 +355,7 @@ While the completion list is open:
 | --- | --- |
 | Up, Down, Ctrl+P, Ctrl+N | Move in the list |
 | Tab | Accept |
-| Enter | Accept, except when it stays a line break: [the SQL Editor guide says when](/tabletist/sql-editor/#completion) |
+| Enter | Accept, except when it stays a line break: [the SQL editor guide says when](/tabletist/sql-editor/#completion) |
 | Esc | Close the list |
 
 On a result, with the keyboard out of the editor:
@@ -446,7 +446,7 @@ stand: that command gives up the keys and gets the ones this one had. The file b
 
 The Mac's keys are in [Tabletist on macOS](/tabletist/macos/#the-keyboard),
 and the keys of the macOS and Windows looks together in
-[Keyboard Shortcuts](/tabletist/keyboard-shortcuts/).
+[Keyboard shortcuts](/tabletist/keyboard-shortcuts/).
 
 ## Themes
 
@@ -496,7 +496,7 @@ theme = "~/themes/my-theme.json"
 A pin that cannot be found or read is told in the status line once a
 connection is open, and on the theme row of Settings › Appearance, and
 Tabletist follows the desktop instead. The folder and the file are described in
-[Settings and Files](/tabletist/settings-and-files/).
+[Settings and files](/tabletist/settings-and-files/).
 
 ## Settings
 

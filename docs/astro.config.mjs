@@ -2,6 +2,7 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightLinksValidator from 'starlight-links-validator';
+import { tabletistMarkdown } from './src/markdown/integration.mjs';
 import { sidebar } from './src/sidebar.mjs';
 
 // The site is served under /tabletist. Pages live flat in src/content/docs, so
@@ -53,5 +54,7 @@ export default defineConfig({
 			// Fails the build on a link to a page or a heading that does not exist.
 			plugins: [starlightLinksValidator()],
 		}),
+		// The site's own Markdown transforms: src/markdown/.
+		tabletistMarkdown(),
 	],
 });

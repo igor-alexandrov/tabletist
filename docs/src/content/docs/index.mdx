@@ -27,31 +27,31 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 
 <CardGrid>
 	<Card title="Fast, even far away" icon="rocket">
-		Written in Rust, with no browser inside. On PostgreSQL, MySQL and MariaDB, opening a table, loading a page and running a read-only SELECT usually wait on the server once, so a remote database feels close. [Why it is fast](/tabletist/speed-and-security/)
+		Written in Rust, with no browser inside. On PostgreSQL, MySQL and MariaDB, opening a table or running a read-only SELECT usually waits on the server once. [Why it is fast](/tabletist/speed-and-security/)
 	</Card>
 	<Card title="Databases and files" icon="database">
-		PostgreSQL, MySQL (MariaDB too), SQLite and BigQuery, and folders of CSV, Parquet, JSON and Excel files, with the same grid, row panel and SQL editor for each. One query joins a file to a database's live tables. [Open files as tables](/tabletist/connections/#files)
+		PostgreSQL, MySQL, MariaDB, SQLite and BigQuery, and folders of CSV, Parquet, JSON and Excel files, in the same grid and SQL editor. [Open files as tables](/tabletist/connections/#files)
 	</Card>
 	<Card title="Secure connections" icon="padlock">
-		TLS that checks the certificate when you choose verify-full, SSH tunnels (through ProxyJump and ProxyCommand too) that check the SSH server's key, and passwords kept in the system keyring, never in a file. [How connections work](/tabletist/connections/)
+		TLS that checks the certificate when you choose verify-full, SSH tunnels that check the server's key, and passwords kept in the system keyring. [How connections work](/tabletist/connections/)
 	</Card>
 	<Card title="Careful with production" icon="warning">
-		PostgreSQL, MySQL and SQLite keep read-only themselves, not a guess from the SQL. A production connection opens read-only unless you say otherwise, and a save to production asks first, with its SQL on screen.
+		A production connection opens read-only unless you say otherwise, which PostgreSQL, MySQL and SQLite keep themselves, and a save to production asks first, with its SQL on screen.
 	</Card>
 	<Card title="Edit in the grid" icon="pencil">
-		Change values, add, duplicate and delete rows, pick dates from a calendar, and search the table a one-column foreign key points at. A save is one transaction, and stops to ask when someone else changed the row. [How editing works](/tabletist/editing-data/)
+		Change values, add, duplicate and delete rows. A save is one transaction, and stops to ask when someone else changed the row. [How editing works](/tabletist/editing-data/)
 	</Card>
 	<Card title="Made for browsing" icon="magnifier">
-		Sort, filter and page on the server. Find any table with quick open, read a row's every field, follow its foreign keys, and read a table's structure and DDL. Copy a selection as CSV, JSON, Markdown or SQL, or export a table or a result to a file. [Browse a table](/tabletist/browsing-data/)
+		Sort, filter and page on the server, follow foreign keys, read a table's DDL, and copy or export what you select. [Browse a table](/tabletist/browsing-data/)
 	</Card>
 	<Card title="SQL editor" icon="forward-slash">
-		Run the statement at the cursor or the whole script, read-only or read-write, with completion, a formatter, optional Vim keys and a history of recent runs. [Open the guide](/tabletist/sql-editor/)
+		Completion, a formatter, optional Vim keys and a history of runs, with each new tab read-only until you say otherwise. [Open the guide](/tabletist/sql-editor/)
 	</Card>
 	<Card title="Agents" icon="puzzle">
-		Let Claude Code, Cursor and other agents read the databases you choose, over MCP. Reads only, within your limits, with a log of their calls. [Connect an agent](/tabletist/agents/)
+		Let Claude Code, Cursor and other agents read the databases you choose, over MCP, within your limits. [Connect an agent](/tabletist/agents/)
 	</Card>
 	<Card title="Open and signed" icon="approve-check-circle">
-		Free under the MIT license. Each release's checksums are signed, the macOS app is signed and notarized, an update installs only once it verifies, and the dependencies are audited every day. [How releases are checked](/tabletist/speed-and-security/#releases-and-updates)
+		Free under the MIT license. Each release's checksums are signed, the macOS app is notarized, and an update installs only once it verifies. [How releases are checked](/tabletist/speed-and-security/#releases-and-updates)
 	</Card>
 </CardGrid>
 
