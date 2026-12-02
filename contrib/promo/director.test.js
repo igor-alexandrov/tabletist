@@ -284,6 +284,19 @@ test("a long line lengthens its scene, with room after it, on a half bar", () =>
   assert.equal(scene.to % (bar / 2), 0);
 });
 
+test("a calm video's read line ends its scene when it is read, off the grid", () => {
+  const events = [{ scene: 0, frame: 1, kind: "command", keys: "⌘F", rect }];
+  const line = "Test reads every file to its end, and says which one won't read, and why.";
+  const read = { ...record(events, [{ say: line }]), speak: false, music: "calm" };
+  const scene = place(read).scenes[0];
+  const said = 0.2 + READ_WORD * 15;
+  assert.ok(Math.abs(scene.to - scene.from - said) < 1e-9, `${scene.to - scene.from} s, not ${said} s`);
+  // With the band, the same line's scene ends on a half bar.
+  const { scenes, bar } = place({ ...read, music: "band" });
+  assert.equal(scenes[0].to % (bar / 2), 0);
+  assert.ok(scenes[0].to - scenes[0].from > said);
+});
+
 test("a short line changes nothing", () => {
   const events = [
     { scene: 0, frame: 1, kind: "command", keys: "⌘F", rect },

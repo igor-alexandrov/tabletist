@@ -346,7 +346,10 @@ decides time; the picture and the sound both read its output.
   which it does not move; a slide's starts once its headline is up (0.3 s,
   0.07 s a word, and 0.35 s for the last to rise). A scene with a line
   lasts at least until the line ends and 0.4 s more, rounded up to a half
-  bar as ever. A short line changes nothing. The outro's line starts 0.6 s
+  bar as ever. A line read (`speak = false`) has no 0.4 s after it: the
+  next line takes its place. Over a calm bed (`music = "calm"`) a scene
+  is not rounded up: it ends once its steps have settled and its line
+  is read. A short line changes nothing. The outro's line starts 0.6 s
   into it, and the video ends 1.2 s after the line, on a half bar, or a
   bar and a half after the outro starts, whichever is later. The timeline
   lists the lines as `voices: [{ at, file, seconds, text }]`.

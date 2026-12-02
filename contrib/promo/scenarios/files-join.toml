@@ -40,7 +40,7 @@ steps = [
 
 # The Join section is below the fold, and its rows below its header. The
 # row is named after its database, bookshop_2 here, since the exports
-# have a bookshop.duckdb; the query calls it bookshop_development. It is
+# have a bookshop.duckdb; the query calls it bookshop_files. It is
 # attached before the Test, whose banner would cover the section.
 [[scene]]
 say = "Attach a saved Postgres connection, and name its schema."
@@ -51,7 +51,7 @@ steps = [
   { click = "Attach Bookshop dev" },
   { click = "bookshop_2" },
   { press = "cmd+a" },
-  { type = "bookshop_development" },
+  { type = "bookshop_files" },
   { hold = 0.6 },
 ]
 
@@ -85,7 +85,7 @@ steps = [
 say = "One query joins a CSV to live Postgres rows. Everything stays read-only."
 steps = [
   { command = "new_sql_tab" },
-  { type = "SELECT r.order_id, r.reason, o.email, o.total\n  FROM returns r\nJOIN bookshop_development.orders o ON o.id = r.order_id" },
+  { type = "SELECT r.order_id, r.reason, o.email, o.total\n  FROM returns r\nJOIN bookshop_files.orders o ON o.id = r.order_id" },
   { press = "esc" },
   { command = "run_statement" },
   { hold = 0.3 },

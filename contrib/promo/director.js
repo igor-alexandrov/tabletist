@@ -137,14 +137,15 @@
   function spoken(owner, record) {
     if (!owner || !owner.say) return null;
     if (record && record.speak === false) {
-      return { text: owner.say, file: null, seconds: Math.max(READ_LEAST, READ_WORD * words(owner.say)) };
+      return { text: owner.say, file: null, seconds: Math.max(READ_LEAST, READ_WORD * words(owner.say)), read: true };
     }
     if (!owner.speech) throw new Error(`a line to say was not measured: "${owner.say}"`);
     return { text: owner.say, file: owner.speech.file, seconds: owner.speech.seconds };
   }
 
-  // A line said from `at`: when it ends, with its room after.
-  const heard = (voice, at) => (voice ? at + voice.seconds + VOICE_ROOM : 0);
+  // A line said from `at`: when it ends, with its room after. A line read
+  // needs no breath after it: the next takes its place.
+  const heard = (voice, at) => (voice ? at + voice.seconds + (voice.read ? 0 : VOICE_ROOM) : 0);
 
   // Whether a scene, the intro or the outro lasts a fixed number of beats.
   const fixed = owner => Boolean(owner && owner.beats);
@@ -164,6 +165,8 @@
   function place(record) {
     const beat = 60 / record.tempo, bar = 4 * beat;
     const random = seeded(record.title);
+    // A calm bed has no beat to land on: its scenes end when they are done.
+    const calm = record.music === "calm";
     const timed = [], scenes = [], voices = [];
     let pointer = { x: WIDTH * 0.7, y: HEIGHT * 0.75 };
     // The intro is a bar, or as long as its line and the beat its card
@@ -275,8 +278,10 @@
       now += SETTLE;
       const reading = caption ? Math.max(READ_LEAST, READ_WORD * words(caption)) : 0;
       // A scene ends on a half bar: the next starts on the beat, without
-      // waiting out a whole bar.
-      const to = onGrid(Math.max(now, from + reading, heard(voice, from + VOICE_IN)), bar / 2);
+      // waiting out a whole bar. Over a calm bed it ends when it is done,
+      // and nothing waits for the grid.
+      const done = Math.max(now, from + reading, heard(voice, from + VOICE_IN));
+      const to = calm ? done : onGrid(done, bar / 2);
       scenes.push({ from, to, caption, label, slide: null, beats: null });
       t = to;
     });
