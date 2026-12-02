@@ -7,7 +7,9 @@ Tabletist can let coding agents, such as Claude Code and Cursor, read the
 databases you choose. An agent asks Tabletist over the Model Context
 Protocol (MCP), and Tabletist runs the query on your saved connection,
 with that connection's own login and its limits. Passwords stay in the
-system keyring and never reach the agent.
+system keyring, or come from the connection's
+[password command](/tabletist/connections/#a-password-from-a-command),
+and never reach the agent.
 
 Agents work on Linux, macOS and Windows.
 

@@ -1492,6 +1492,10 @@ pub struct Workspace {
     /// An object to open as soon as the session connects (demo mode).
     pub pending_open: Option<(ObjectRef, ObjectKind)>,
     pub password_mode: PasswordMode,
+    /// The command that prints the password, for `PasswordMode::Command`:
+    /// the backend runs it for each connect, and the tab never holds what
+    /// it prints.
+    pub password_command: Vec<String>,
     /// The secrets this tab connected with (kept in memory for Reconnect).
     pub secrets: tabletist_db::Secrets,
     /// What a Files tab's session attached, as it was when it connected:
@@ -2220,6 +2224,9 @@ pub struct ConnectionForm {
     pub tls: TlsMode,
     pub ca_file: String,
     pub password_mode: PasswordMode,
+    /// The command that prints the password, as one line
+    /// (`password_command::split` reads it), for `PasswordMode::Command`.
+    pub password_command: String,
     /// Editing a connection whose password is in the keyring, until the
     /// person deletes it from the Password field (`forget_password`).
     pub has_saved_password: bool,
@@ -2325,6 +2332,9 @@ pub struct ConnectionForm {
     pub test_spec: Option<ConnectSpec>,
     /// The secrets a running Test uses, filled as saved ones load.
     pub test_secrets: tabletist_db::Secrets,
+    /// The command the running Test gets its password from, as the form
+    /// had it when the Test started.
+    pub test_command: Option<Vec<String>>,
     /// Saved secrets the running Test still waits for.
     pub test_waiting: u8,
 }
@@ -2539,6 +2549,7 @@ impl Default for ConnectionForm {
             tls: TlsMode::Prefer,
             ca_file: String::new(),
             password_mode: PasswordMode::None,
+            password_command: String::new(),
             has_saved_password: false,
             saved_spec: None,
             url: String::new(),
@@ -2584,6 +2595,7 @@ impl Default for ConnectionForm {
             agents_chosen: false,
             test_spec: None,
             test_secrets: tabletist_db::Secrets::default(),
+            test_command: None,
             test_waiting: 0,
         }
     }
@@ -2612,6 +2624,7 @@ impl ConnectionForm {
             self.test_started = None;
             self.test_spec = None;
             self.test_secrets = tabletist_db::Secrets::default();
+            self.test_command = None;
             self.test_waiting = 0;
         }
         self.pick_request = None;
@@ -2650,6 +2663,7 @@ impl ConnectionForm {
         self.test_took = None;
         self.test_spec = None;
         self.test_secrets = tabletist_db::Secrets::default();
+        self.test_command = None;
         self.test_waiting = 0;
         self.files_tested = None;
         self.files_check = None;
@@ -2909,8 +2923,10 @@ impl ConnectionForm {
             // it still saves without one (see `to_saved`).
             password_mode: match saved.password {
                 PasswordMode::Ask => PasswordMode::Ask,
+                PasswordMode::Command => PasswordMode::Command,
                 PasswordMode::Keyring | PasswordMode::None => PasswordMode::Keyring,
             },
+            password_command: crate::password_command::join(&saved.password_command),
             has_saved_password: saved.password == PasswordMode::Keyring,
             saved_spec: Some(spec.clone()),
             ssh: spec.ssh.is_some(),
@@ -2940,7 +2956,8 @@ impl ConnectionForm {
                 _ => String::new(),
             },
             ssh_secret_mode: match saved.ssh_secret {
-                PasswordMode::Ask => PasswordMode::Ask,
+                // A file refuses a command for the SSH secret.
+                PasswordMode::Ask | PasswordMode::Command => PasswordMode::Ask,
                 PasswordMode::Keyring | PasswordMode::None => PasswordMode::Keyring,
             },
             has_saved_ssh_secret: saved.ssh_secret == PasswordMode::Keyring,
@@ -3199,13 +3216,45 @@ impl ConnectionForm {
     /// Whether the keyring's database password may be used: one is saved and
     /// the driver, host, port and user are still the ones it was saved for.
     pub fn password_is_saved(&self) -> bool {
-        self.has_saved_password && self.same_server()
+        self.has_saved_password && self.same_server() && !self.runs_command()
+    }
+
+    /// Whether the password comes from a command, as the form stands: the
+    /// box is ticked on a connection that takes a password.
+    pub fn runs_command(&self) -> bool {
+        let server = match self.driver {
+            Driver::Postgres | Driver::MySql => true,
+            Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
+        };
+        server && self.password_mode == PasswordMode::Command
+    }
+
+    /// The box that turns the Password row into the command's: ticked, the
+    /// password comes from the command; unticked, it is kept in the
+    /// keyring, as a new connection's is.
+    pub fn set_runs_command(&mut self, runs: bool) {
+        self.password_mode = if runs {
+            PasswordMode::Command
+        } else {
+            PasswordMode::Keyring
+        };
+    }
+
+    /// The command's words, as the form has them, or why they cannot be
+    /// saved.
+    pub fn command_words(&self) -> Result<Vec<String>, String> {
+        let words = crate::password_command::split(&self.password_command)
+            .map_err(|_| "A quote in the password command is not closed.".to_owned())?;
+        match words.first() {
+            Some(program) if !program.trim().is_empty() => Ok(words),
+            _ => Err("Give the command that prints the password.".into()),
+        }
     }
 
     /// Whether a saved database password no longer fits the fields (the
     /// server or user changed): it is dropped on save and asked for instead.
     pub fn password_is_stale(&self) -> bool {
-        self.has_saved_password && !self.same_server()
+        self.has_saved_password && !self.same_server() && !self.runs_command()
     }
 
     /// Drops the saved database password, as deleting it from the Password
@@ -3254,6 +3303,10 @@ impl ConnectionForm {
             }
             Driver::Postgres | Driver::MySql => self.password_mode,
         };
+        let password_command = match password {
+            PasswordMode::Command => self.command_words()?,
+            PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask => Vec::new(),
+        };
         let ssh_secret = match (&spec.ssh, self.ssh_auth) {
             (None, _) | (Some(_), SshAuthKind::Agent) => PasswordMode::None,
             // Nothing typed and nothing saved: an unencrypted key, or a
@@ -3275,6 +3328,7 @@ impl ConnectionForm {
             read_only: self.saved_read_only(),
             password,
             ssh_secret,
+            password_command,
             spec,
             agents,
         })
@@ -3493,7 +3547,8 @@ impl SecretStep {
             || (!self.held
                 && match self.mode {
                     PasswordMode::Ask => true,
-                    PasswordMode::None | PasswordMode::Keyring => false,
+                    // The backend runs it as it connects.
+                    PasswordMode::None | PasswordMode::Keyring | PasswordMode::Command => false,
                 })
     }
 }
@@ -6890,6 +6945,7 @@ impl Workspace {
             row_panel: true,
             pending_open: None,
             password_mode: saved.password,
+            password_command: saved.password_command.clone(),
             secrets,
             attached: Vec::new(),
             databases: Fetch::default(),
@@ -7267,6 +7323,7 @@ impl std::fmt::Debug for ConnectionForm {
             .field("database", &self.database)
             .field("tls", &self.tls)
             .field("password_mode", &self.password_mode)
+            .field("password_command", &self.password_command)
             .field("password", &"..")
             .finish_non_exhaustive()
     }
@@ -8795,6 +8852,76 @@ mod tests {
     }
 
     #[test]
+    fn a_password_command_is_saved_as_its_words_and_read_back_as_a_line() {
+        let mut form = ConnectionForm {
+            password: "typed before the box".into(),
+            ..ssh_form()
+        };
+        form.set_runs_command(true);
+        assert!(form.runs_command());
+        form.password_command = r#"/opt/bin/token  --profile "prod one" C:\tools"#.into();
+        let saved = form.to_saved().unwrap();
+        assert_eq!(saved.password, PasswordMode::Command);
+        assert_eq!(
+            saved.password_command,
+            ["/opt/bin/token", "--profile", "prod one", r"C:\tools"]
+        );
+        let back = ConnectionForm::from_saved(&saved);
+        assert!(back.runs_command());
+        assert_eq!(
+            back.password_command,
+            r#"/opt/bin/token --profile "prod one" C:\tools"#
+        );
+        assert!(!back.password_is_saved(), "no keyring password is used");
+        // Unticked, the Keychain box is back, ticked: with nothing typed
+        // the connection saves as needing no password, as a new one does,
+        // and no command is saved.
+        let mut back = back;
+        back.set_runs_command(false);
+        assert_eq!(back.password_mode, PasswordMode::Keyring);
+        let saved = back.to_saved().unwrap();
+        assert_eq!(saved.password, PasswordMode::None);
+        assert!(saved.password_command.is_empty());
+    }
+
+    #[test]
+    fn a_password_command_must_name_a_program_and_close_its_quotes() {
+        let mut form = ssh_form();
+        form.set_runs_command(true);
+        for (line, message) in [
+            ("", "Give the command that prints the password."),
+            ("  ", "Give the command that prints the password."),
+            (
+                "token 'prod",
+                "A quote in the password command is not closed.",
+            ),
+        ] {
+            form.password_command = line.into();
+            assert_eq!(form.to_saved().unwrap_err(), message, "{line:?}");
+        }
+        // A file has no password: the box means nothing there.
+        let mut sqlite = ConnectionForm {
+            driver: Driver::Sqlite,
+            sqlite_path: "/a.db".into(),
+            ..form
+        };
+        sqlite.password_command.clear();
+        assert!(!sqlite.runs_command());
+        assert_eq!(sqlite.to_saved().unwrap().password, PasswordMode::None);
+    }
+
+    #[test]
+    fn a_password_from_a_command_asks_nobody() {
+        let step = SecretStep {
+            kind: SecretKind::Database,
+            mode: PasswordMode::Command,
+            held: false,
+            reason: None,
+        };
+        assert!(!step.asks_person());
+    }
+
+    #[test]
     fn a_saved_connection_keeps_the_built_in_rule_whatever_the_settings_say() {
         let saved = crate::connections::SavedConnection {
             read_only: None,
@@ -9773,6 +9900,7 @@ mod tests {
             read_only: Some(true),
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec: spec.clone(),
             agents: crate::connections::Agents::default(),
         };

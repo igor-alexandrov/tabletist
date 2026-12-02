@@ -1,5 +1,6 @@
 //! Saved connections, stored as `connections.toml` (see `file`). Specs
-//! only: passwords live in the OS keyring, never in this file. When each
+//! only: passwords live in the OS keyring, or come from a command, never
+//! from this file. When each
 //! connection last connected is kept apart, with the state.
 
 use std::collections::BTreeMap;
@@ -36,6 +37,10 @@ pub enum PasswordMode {
     Keyring,
     /// Asked for on every connect.
     Ask,
+    /// Printed by the connection's `password_command`, run before each new
+    /// database connection (`crate::password_command`). The database
+    /// password's only: an SSH secret is kept or asked for.
+    Command,
 }
 
 /// What agents may do on a connection, through the MCP server. In the
@@ -122,6 +127,10 @@ pub struct SavedConnection {
     /// How the SSH password or key passphrase is kept, when there is one.
     #[serde(default)]
     pub ssh_secret: PasswordMode,
+    /// The program and its arguments that print the password, for
+    /// `PasswordMode::Command`; empty for every other mode.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub password_command: Vec<String>,
     pub spec: ConnectSpec,
     /// What agents may do on it. The JSON of older versions has none, and
     /// reads as Off.
@@ -130,6 +139,11 @@ pub struct SavedConnection {
 }
 
 impl SavedConnection {
+    /// The command that prints its password, where it gets it so.
+    pub fn command(&self) -> Option<&[String]> {
+        command_of(self.password, &self.password_command)
+    }
+
     /// Whether the connection is read-only: the user's choice, else its
     /// environment's default. A user who never chose follows the
     /// environment when it changes.
@@ -140,6 +154,15 @@ impl SavedConnection {
     /// The access its sessions open with.
     pub fn access(&self) -> tabletist_db::Access {
         access(self.spec.driver, self.read_only, self.environment)
+    }
+}
+
+/// The command a connection whose password is kept as `mode` runs for it:
+/// `command`, for `PasswordMode::Command` and no other.
+pub fn command_of(mode: PasswordMode, command: &[String]) -> Option<&[String]> {
+    match mode {
+        PasswordMode::Command => Some(command),
+        PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask => None,
     }
 }
 
@@ -341,8 +364,16 @@ impl StoredConnection {
             group: None,
             environment,
             read_only: self.read_only,
-            password: self.password,
-            ssh_secret: self.ssh_secret,
+            // A file of that age had no command to give one.
+            password: match self.password {
+                PasswordMode::Command => PasswordMode::Ask,
+                mode @ (PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask) => mode,
+            },
+            ssh_secret: match self.ssh_secret {
+                PasswordMode::Command => PasswordMode::Ask,
+                mode @ (PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask) => mode,
+            },
+            password_command: Vec::new(),
             spec: self.spec,
             agents: Default::default(),
         };
@@ -735,6 +766,7 @@ mod tests {
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
             spec: ConnectSpec::sqlite(file),
             agents: Default::default(),
         }

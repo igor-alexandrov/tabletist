@@ -31,6 +31,7 @@ fn add(
         read_only: None,
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        password_command: Vec::new(),
         spec: tabletist_db::ConnectSpec::sqlite(format!("/srv/{name}.db")),
         agents: Default::default(),
     };

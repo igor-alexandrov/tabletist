@@ -109,6 +109,11 @@ pub enum Error {
     ConnectionLost(String),
     #[error("invalid connection settings: {0}")]
     InvalidSpec(String),
+    /// The command that prints a connection's password failed, before
+    /// anything was sent to the server: why, in words that start with
+    /// "the password command". Never what it printed.
+    #[error("{0}")]
+    PasswordCommand(String),
     #[error("not supported: {0}")]
     Unsupported(&'static str),
     #[error("{0}")]

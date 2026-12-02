@@ -829,6 +829,10 @@ pub fn describe_error(locale: impl fastframe_i18n::Locale, error: &tabletist_db:
                 return message.clone();
             }
         },
+        Error::PasswordCommand(_) => gettext(
+            locale,
+            "Run it in a terminal to see why, or change it in the connection's settings.",
+        ),
         Error::Query { message, .. } => return message.clone(),
         other => return other.to_string(),
     };

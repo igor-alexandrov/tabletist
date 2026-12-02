@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-29 13:17-0500\n"
+"POT-Creation-Date: 2026-12-02 16:33-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -212,6 +212,13 @@ msgid ""
 msgstr ""
 "Não foi possível alcançar o servidor. Verifique o host e a porta, e se o "
 "servidor está em execução."
+
+#: crates/tabletist-core/src/format.rs
+msgid ""
+"Run it in a terminal to see why, or change it in the connection's settings."
+msgstr ""
+"Execute-o em um terminal para ver o motivo, ou altere-o nas configurações da "
+"conexão."
 
 #: crates/tabletist-core/src/format.rs
 msgid "The SSH login failed."
@@ -4289,6 +4296,10 @@ msgstr ""
 "ficam guardadas até você salvar, e salvar regrava o arquivo inteiro."
 
 #: src/ui/connect_dialog/mod.rs
+msgid "For a token that expires, such as gcloud sql generate-login-token."
+msgstr "Para um token que expira, como gcloud sql generate-login-token."
+
+#: src/ui/connect_dialog/mod.rs
 msgid "Hosts from ~/.ssh/config"
 msgstr "Hosts do ~/.ssh/config"
 
@@ -4329,6 +4340,10 @@ msgid "Passphrase"
 msgstr "Frase secreta"
 
 #: src/ui/connect_dialog/mod.rs
+msgid "Password from a command"
+msgstr "Senha de um comando"
+
+#: src/ui/connect_dialog/mod.rs
 #, rust-format
 msgid "Read {n} file · {size}"
 msgid_plural "Read {n} files · {size}"
@@ -4345,6 +4360,10 @@ msgstr[1] "{read} de {n} arquivos lidos"
 #: src/ui/connect_dialog/mod.rs
 msgid "Required"
 msgstr "Obrigatório"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Run before each connect. What it prints is the password."
+msgstr "Executado antes de cada conexão. O que ele imprime é a senha."
 
 #: src/ui/connect_dialog/mod.rs src/ui/picker.rs
 msgid "SSH password"
@@ -4676,6 +4695,10 @@ msgstr "Abrir em somente leitura"
 #: src/ui/connect_dialog/sheet.rs
 msgid "Parameters"
 msgstr "Parâmetros"
+
+#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+msgid "Password command"
+msgstr "Comando da senha"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Port"
@@ -11131,6 +11154,10 @@ msgstr "TLS, não verificado"
 #: src/ui/workspace.rs
 msgid "The connection's settings are not valid"
 msgstr "As configurações da conexão não são válidas"
+
+#: src/ui/workspace.rs
+msgid "The password command failed"
+msgstr "O comando da senha falhou"
 
 #: src/ui/workspace.rs
 msgid ""

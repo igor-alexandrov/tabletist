@@ -254,6 +254,7 @@ pub fn demo_setup(app: &mut App) {
         read_only: None,
         password: crate::connections::PasswordMode::None,
         ssh_secret: crate::connections::PasswordMode::None,
+        password_command: Vec::new(),
         spec: tabletist_db::ConnectSpec::sqlite(&path),
         agents: Default::default(),
     };

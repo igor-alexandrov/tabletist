@@ -3793,9 +3793,20 @@ impl App {
                 let mut secrets = Secrets::default();
                 let mut loads = Vec::new();
                 let ssh_kind = SecretKind::for_ssh(&spec);
+                // A password from a command is the backend's to fetch.
+                let command = match form.runs_command() {
+                    true => match form.command_words() {
+                        Ok(words) => Some(words),
+                        Err(message) => {
+                            form.test = TestState::Failed(message);
+                            return;
+                        }
+                    },
+                    false => None,
+                };
                 for (kind, typed, saved, stale, account) in [
                     (
-                        Some(SecretKind::Database),
+                        command.is_none().then_some(SecretKind::Database),
                         &form.password,
                         form.password_is_saved(),
                         form.password_is_stale(),
@@ -3829,6 +3840,7 @@ impl App {
                 }
                 form.test_spec = Some(spec.clone());
                 form.test_secrets = secrets.clone();
+                form.test_command = command.clone();
                 form.test_waiting = loads.len() as u8;
                 if loads.is_empty() {
                     form.test_started = Some(std::time::Instant::now());
@@ -3838,6 +3850,7 @@ impl App {
                         request,
                         spec,
                         secrets,
+                        password_command: command,
                         host_keys: self.host_keys.clone(),
                         attach,
                     });
@@ -4410,7 +4423,13 @@ impl App {
                 self.prompt_password(tab, step.kind, step.reason);
                 return;
             }
-            if step.held || step.mode == PasswordMode::None {
+            let fetched = match step.mode {
+                // None needed, or printed by its command as the backend
+                // connects: never held, so each connect runs it again.
+                PasswordMode::None | PasswordMode::Command => true,
+                PasswordMode::Keyring | PasswordMode::Ask => false,
+            };
+            if step.held || fetched {
                 continue;
             }
             // Not held, and kept in the keyring.
@@ -4472,8 +4491,15 @@ impl App {
         workspace.secrets = secrets.clone();
         workspace.connect_started = Some(std::time::Instant::now());
         let (session, spec, access) = (workspace.session, workspace.spec.clone(), workspace.access);
+        let password_command =
+            crate::connections::command_of(workspace.password_mode, &workspace.password_command)
+                .map(<[String]>::to_vec);
         // A blank answer means "no password" to the server.
         let mut secrets = secrets;
+        // The command's answer is the only password sent with it.
+        if password_command.is_some() {
+            secrets.password = None;
+        }
         for slot in [
             &mut secrets.password,
             &mut secrets.ssh_password,
@@ -4502,6 +4528,7 @@ impl App {
             request,
             spec,
             secrets,
+            password_command,
             host_keys: self.host_keys.clone(),
             access,
             attach,
@@ -4910,7 +4937,10 @@ impl App {
                 // its server may have started asking for one, and the
                 // prompt is where it is typed (and saved, which keeps it
                 // in the keyring from then on).
-                let rejected = matches!(error, Error::Auth(_));
+                // Not one a command printed: what was typed would serve one
+                // connect, and Reconnect runs the command again.
+                let rejected = matches!(error, Error::Auth(_))
+                    && workspace.password_mode != PasswordMode::Command;
                 if rejected {
                     // Never resend or save a password the server refused.
                     workspace.secrets.password = None;
@@ -5485,6 +5515,7 @@ impl App {
                                         request: test,
                                         spec,
                                         secrets: form.test_secrets.clone(),
+                                        password_command: form.test_command.clone(),
                                         host_keys: self.host_keys.clone(),
                                         attach,
                                     });
@@ -6839,7 +6870,9 @@ impl App {
                 return;
             }
         };
-        let typed = (!form.password.is_empty()).then(|| form.password.clone());
+        // Nothing typed is kept or sent for a password a command prints.
+        let typed = (!form.password.is_empty() && saved.password != PasswordMode::Command)
+            .then(|| form.password.clone());
         let typed_ssh = (!form.ssh_secret.is_empty()).then(|| form.ssh_secret.clone());
         // A secret saved for a server the connection no longer points at is
         // deleted, so connecting asks for the new one instead of sending it.
@@ -11593,6 +11626,7 @@ mod tests {
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec: ConnectSpec::sqlite("/tmp/local.db"),
             agents: Default::default(),
         };
@@ -17273,6 +17307,7 @@ masked = ["orders.email"]
             read_only: None,
             password: mode,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         };
@@ -18091,6 +18126,100 @@ masked = ["orders.email"]
         assert!(sent_secrets(&app).is_empty());
     }
 
+    /// A password a command prints is the backend's to fetch: the connect
+    /// goes out at once with the command and no password, and with it
+    /// again on Reconnect, which runs it again. Neither a command that
+    /// failed nor a token the server refused asks anybody.
+    #[test]
+    fn a_password_command_connects_unasked_and_runs_again_on_reconnect() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        let words: Vec<String> = vec!["gcloud".into(), "sql".into(), "generate-login-token".into()];
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .password_command = words.clone();
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect { tab, conn });
+        let connect = |app: &App| match app.backend.sent.last() {
+            Some(Command::Connect {
+                session,
+                request,
+                secrets,
+                password_command,
+                ..
+            }) => {
+                assert_eq!(secrets.password, None);
+                assert_eq!(password_command.as_deref(), Some(&words[..]));
+                (*session, *request)
+            }
+            other => panic!("{other:?}"),
+        };
+        let (mut session, mut request) = connect(&app);
+        for error in [
+            Error::PasswordCommand("the password command ended with exit status 1".into()),
+            Error::Auth("the token has expired".into()),
+        ] {
+            app.apply(Action::Backend(Event::ConnectFailed {
+                session,
+                request,
+                error,
+            }));
+            assert!(app.dialog.is_none(), "nobody is asked");
+            assert!(app.workspace(tab).unwrap().needs_prompt.is_none());
+            app.apply(Action::Reconnect(tab));
+            (session, request) = connect(&app);
+        }
+        assert!(sent_secrets(&app).is_empty(), "the keyring is never read");
+    }
+
+    /// Ticking the box deletes the password the keyring kept, keeps
+    /// nothing typed, and the Test fetches its password from the command.
+    #[test]
+    fn switching_to_a_password_command_deletes_the_saved_password() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Keyring);
+        app.apply(Action::EditConnection(conn.clone()));
+        form(&mut app).password = "typed".into();
+        form(&mut app).set_runs_command(true);
+        form(&mut app).password_command = "aws rds generate-db-auth-token".into();
+        app.apply(Action::TestConnection);
+        match app.backend.sent.last() {
+            Some(Command::Test {
+                secrets,
+                password_command,
+                ..
+            }) => {
+                assert_eq!(secrets.password, None);
+                assert_eq!(
+                    password_command.as_deref(),
+                    Some(
+                        &[
+                            "aws".to_owned(),
+                            "rds".into(),
+                            "generate-db-auth-token".into()
+                        ][..]
+                    )
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        app.apply(Action::SaveConnection { connect: false });
+        let saved = app.connections.get(&conn).unwrap();
+        assert_eq!(saved.password, PasswordMode::Command);
+        assert_eq!(
+            saved.password_command,
+            ["aws", "rds", "generate-db-auth-token"]
+        );
+        assert!(matches!(
+            sent_secrets(&app).as_slice(),
+            [Command::StoreSecret { secret: None, account, .. }]
+                if *account == password_account(&conn)
+        ));
+    }
+
     #[test]
     fn changing_to_ask_deletes_the_saved_password() {
         let (mut app, _dir) = app();
@@ -18589,6 +18718,7 @@ masked = ["orders.email"]
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         };
@@ -18838,6 +18968,7 @@ masked = ["orders.email"]
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         };
@@ -18949,6 +19080,7 @@ masked = ["orders.email"]
                 read_only: None,
                 password: PasswordMode::None,
                 ssh_secret: PasswordMode::None,
+                password_command: Vec::new(),
                 spec,
                 agents: Default::default(),
             };

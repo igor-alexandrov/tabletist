@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-29 13:17-0500\n"
+"POT-Creation-Date: 2026-12-02 16:33-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -212,6 +212,13 @@ msgid ""
 msgstr ""
 "Не удалось связаться с сервером. Проверьте хост и порт и убедитесь, что "
 "сервер запущен."
+
+#: crates/tabletist-core/src/format.rs
+msgid ""
+"Run it in a terminal to see why, or change it in the connection's settings."
+msgstr ""
+"Запустите её в терминале, чтобы увидеть причину, или измените её в "
+"настройках подключения."
 
 #: crates/tabletist-core/src/format.rs
 msgid "The SSH login failed."
@@ -4301,6 +4308,12 @@ msgstr ""
 "хранятся до сохранения, а сохранение перезаписывает файл целиком."
 
 #: src/ui/connect_dialog/mod.rs
+msgid "For a token that expires, such as gcloud sql generate-login-token."
+msgstr ""
+"Для токена с ограниченным сроком действия, например gcloud sql generate-"
+"login-token."
+
+#: src/ui/connect_dialog/mod.rs
 msgid "Hosts from ~/.ssh/config"
 msgstr "Хосты из ~/.ssh/config"
 
@@ -4341,6 +4354,10 @@ msgid "Passphrase"
 msgstr "Парольная фраза"
 
 #: src/ui/connect_dialog/mod.rs
+msgid "Password from a command"
+msgstr "Пароль из команды"
+
+#: src/ui/connect_dialog/mod.rs
 #, rust-format
 msgid "Read {n} file · {size}"
 msgid_plural "Read {n} files · {size}"
@@ -4359,6 +4376,11 @@ msgstr[2] "Прочитано {read} из {n} файлов"
 #: src/ui/connect_dialog/mod.rs
 msgid "Required"
 msgstr "Обязательно"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Run before each connect. What it prints is the password."
+msgstr ""
+"Запускается перед каждым подключением. То, что она выводит, и есть пароль."
 
 #: src/ui/connect_dialog/mod.rs src/ui/picker.rs
 msgid "SSH password"
@@ -4693,6 +4715,10 @@ msgstr "Открывать только для чтения"
 #: src/ui/connect_dialog/sheet.rs
 msgid "Parameters"
 msgstr "Параметры"
+
+#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+msgid "Password command"
+msgstr "Команда для пароля"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Port"
@@ -11240,6 +11266,10 @@ msgstr "TLS, не проверен"
 #: src/ui/workspace.rs
 msgid "The connection's settings are not valid"
 msgstr "Настройки подключения недействительны"
+
+#: src/ui/workspace.rs
+msgid "The password command failed"
+msgstr "Команда для пароля завершилась с ошибкой"
 
 #: src/ui/workspace.rs
 msgid ""

@@ -1,6 +1,7 @@
 //! The saved connections a Files connection's session attaches: what the
 //! app sends with a Connect or a Test, and their secrets, which only the
-//! backend reads, from the keyring, as the session opens. No password
+//! backend reads, from the keyring or a password command, as the session
+//! opens. No password
 //! comes from the app, or goes into the spec, the log or History.
 
 use tabletist_db::files::{Attach, Attaching};
@@ -29,6 +30,8 @@ pub struct AttachSaved {
     pub spec: ConnectSpec,
     pub password: PasswordMode,
     pub ssh_secret: PasswordMode,
+    /// The command that prints the password, for `PasswordMode::Command`.
+    pub password_command: Vec<String>,
 }
 
 impl AttachTo {
@@ -46,6 +49,7 @@ impl AttachTo {
                         spec: saved.spec.clone(),
                         password: saved.password,
                         ssh_secret: saved.ssh_secret,
+                        password_command: saved.password_command.clone(),
                     }),
             })
             .collect()
@@ -122,6 +126,14 @@ async fn read(
                     Ok(None) => return Err(cannot("the keyring has no password for it")),
                     Err(error) => return Err(cannot(&error.to_string())),
                 },
+                // Run again for each session it is attached to, as for
+                // its own.
+                PasswordMode::Command => {
+                    match crate::password_command::run(&saved.password_command).await {
+                        Ok(secret) => *kind.slot(&mut secrets) = Some(secret),
+                        Err(failure) => return Err(cannot(&failure.to_string())),
+                    }
+                }
             }
         }
         each.push(Attaching {
@@ -157,6 +169,7 @@ mod tests {
                 spec,
                 password,
                 ssh_secret: PasswordMode::None,
+                password_command: Vec::new(),
             }),
         }
     }
@@ -235,6 +248,30 @@ mod tests {
         }
         let each = attaching(vec![file], &Keyring::memory()).await.unwrap();
         assert_eq!(each[0].secrets, Secrets::default());
+    }
+
+    /// A password a command prints is fetched as the connection is
+    /// attached, each time, and a command that fails says why.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_password_command_is_run_as_it_is_attached() {
+        let keyring = Keyring::memory();
+        let with = |script: &str| {
+            let mut attach = to("shop", postgres(), PasswordMode::Command);
+            if let Some(saved) = &mut attach.saved {
+                saved.password_command = vec!["sh".into(), "-c".into(), script.into()];
+            }
+            attach
+        };
+        let each = attaching(vec![with("echo t0ken")], &keyring).await.unwrap();
+        assert_eq!(each[0].secrets.password.as_deref(), Some("t0ken"));
+        let Err(error) = attaching(vec![with("exit 2")], &keyring).await else {
+            panic!("it was attached");
+        };
+        assert_eq!(
+            error.to_string(),
+            "could not connect: Can't attach shop: the password command ended with exit status 2"
+        );
     }
 
     #[tokio::test]

@@ -46,6 +46,8 @@ pub struct Agentable {
     pub spec: ConnectSpec,
     pub password: PasswordMode,
     pub ssh_secret: PasswordMode,
+    /// The command that prints the password, for `PasswordMode::Command`.
+    pub password_command: Vec<String>,
     pub limits: Limits,
     /// What agents may not read of it, and the columns whose values they
     /// get masked: the person's, and each matching rule's of the
@@ -93,6 +95,7 @@ pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
             spec: saved.spec.clone(),
             password: saved.password,
             ssh_secret: saved.ssh_secret,
+            password_command: saved.password_command.clone(),
             limits: Limits {
                 rows: saved.agents.rows,
                 timeout: Duration::from_secs(u64::from(saved.agents.timeout_secs)),
@@ -135,6 +138,7 @@ pub fn reaching(
                         spec: agentable.spec.clone(),
                         password: agentable.password,
                         ssh_secret: agentable.ssh_secret,
+                        password_command: agentable.password_command.clone(),
                     }),
                 }),
             };
@@ -1072,6 +1076,15 @@ async fn opened(
                 Ok(None) => return Err(unavailable("the keyring has no password for it")),
                 Err(error) => return Err(unavailable(&error.to_string())),
             },
+            // Run for each session an agent's call opens, so one opened
+            // after the token expired gets a new one. Why it failed goes
+            // back without its stderr, which may name the person's account.
+            PasswordMode::Command => {
+                match crate::password_command::run(&agentable.password_command).await {
+                    Ok(secret) => *kind.slot(&mut secrets) = Some(secret),
+                    Err(failure) => return Err(unavailable(&failure.reason())),
+                }
+            }
         }
     }
     Connection::connect_with(&agentable.spec, &secrets, host_keys, Access::ReadOnly)
@@ -1241,6 +1254,7 @@ mod tests {
             read_only: Some(false),
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: AgentSettings {
                 access: AgentAccess::Read,
@@ -1478,6 +1492,33 @@ mod tests {
             gateway.open("payroll", &stop).await,
             Err(Failure::Unavailable)
         ));
+    }
+
+    /// A password a command prints is fetched for each session an agent's
+    /// call opens, unlike one asked for each time: a command that fails
+    /// leaves the connection unavailable, and nothing else.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_password_command_is_run_for_each_session_an_agent_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = dir.path().join("runs");
+        let sh = |script: String| vec!["sh".to_owned(), "-c".to_owned(), script];
+        let spec = ConnectSpec::sqlite(bookshop(dir.path(), "shop.db"));
+        let mut shop = saved("shop", "Shop", Environment::Dev, spec.clone());
+        shop.password = PasswordMode::Command;
+        shop.password_command = sh(format!("echo run >> '{}'; echo t0ken", runs.display()));
+        let mut failing = saved("failing", "Failing", Environment::Dev, spec);
+        failing.password = PasswordMode::Command;
+        failing.password_command = sh("echo nope >&2; exit 1".into());
+        let gateway = AppGateway::new(Keyring::memory());
+        gateway.set_policy(agentable(&[shop, failing]), HostKeys::default());
+        let stop = CancellationToken::new();
+        assert!(gateway.open("shop", &stop).await.is_ok());
+        assert!(matches!(
+            gateway.open("failing", &stop).await,
+            Err(Failure::Unavailable)
+        ));
+        assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\n");
     }
 
     /// A keyring that is locked: a read would ask the person to unlock it,

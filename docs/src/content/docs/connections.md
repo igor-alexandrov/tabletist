@@ -168,7 +168,8 @@ and DuckDB files (`.duckdb`). DuckDB reads them, inside Tabletist.
   says whether its files are "Read-only" or "Editable", and what it
   joins: "Joins Bookshop · dev", with "+1", "+2" for the others
   (`joins bookshop_development` in the Omarchy look). An attached
-  connection is always read-only, even when the files are editable. Its password comes from the keyring as
+  connection is always read-only, even when the files are editable. Its password comes from the keyring, or
+  from its [password command](#a-password-from-a-command), as
   the Files connection opens, and its SSH tunnel, if it has one, is
   opened then too; a connection whose password is asked for on every
   connect, or a MySQL one that names no database, cannot be attached. If
@@ -319,8 +320,10 @@ you and a remote server can read the password. To prevent that, use
 `verify-full` or an SSH tunnel. The dialog warns you when this applies.
 
 A MySQL server can ask for the password in plain text
-(`mysql_clear_password`), as AWS RDS IAM authentication does: type the
-token from `aws rds generate-db-auth-token` as the password. Tabletist
+(`mysql_clear_password`), as AWS RDS IAM authentication does: give
+`aws rds generate-db-auth-token` as the connection's
+[password command](#a-password-from-a-command), or type its token as the
+password. Tabletist
 sends it only over an encrypted connection. Choose `require` or
 `verify-full`; with `disable`, or when `prefer` finds no TLS, the
 connection fails instead.
@@ -433,6 +436,50 @@ authentication), the connection is saved as needing no password
 (`password = "none"`), and Tabletist and agents connect without asking
 from then on. Should the server start asking for a password, Tabletist
 asks you for it again, and saves it in the keyring once it is accepted.
+
+### A password from a command
+
+Some databases log in with a token that expires in place of a password:
+Google Cloud SQL's IAM authentication (`gcloud sql generate-login-token`,
+an hour), AWS RDS's (`aws rds generate-db-auth-token`, 15 minutes), Azure
+Database for PostgreSQL with Microsoft Entra ID
+(`az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv`).
+For these, tick **Password from a command** under a PostgreSQL or MySQL
+connection's password, and write the command in the **Password command**
+field that takes the password field's place:
+
+```text
+/opt/homebrew/bin/gcloud sql generate-login-token
+```
+
+Tabletist runs it before each new connection to the database: when the
+connection opens, on **Reconnect**, when a session closed for being idle
+is opened again, for **Test**, when a Files connection that attaches it
+opens, and for each session an agent opens. What it prints is the
+password, without the line ending after it, so a reconnect after the
+token expired gets a new one. Nothing is kept in the keyring, and an
+agent can use the connection, unlike one whose password is asked for on
+every connect.
+
+- The command is its words, split at spaces; put a word with spaces in
+  `"double"` or `'single'` quotes. It is not run through a shell, so
+  `|`, `>` and `$VARIABLES` mean nothing to it: for those, write
+  `sh -c '…'`. A backslash is an ordinary character.
+- It gets nothing on its input and may take 30 seconds. It must print
+  one line, and end without a failure.
+- On macOS, Tabletist opened from the Finder or the Dock finds programs
+  only in the system's own folders: give the command's whole path, as
+  `which gcloud` prints it in a terminal. On Windows, name a `.cmd` or
+  `.bat` program with its extension: `gcloud.cmd`.
+- What it prints is sent to the server and nowhere else: it is not kept,
+  logged or shown.
+
+When the command fails, the connection says **The password command
+failed**, why (the status it ended with, or that it printed nothing, or
+took too long), and the last line it wrote to its error output, which is
+where `gcloud`, `aws` and `az` say what to do. Nothing asks for a
+password: fix what it says, or the command, and **Reconnect** runs it
+again. Agents get why it failed, without that line.
 
 ## Agents
 

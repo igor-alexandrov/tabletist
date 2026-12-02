@@ -308,6 +308,7 @@ mod mcp {
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
             spec: ConnectSpec::sqlite(database),
             agents: Agents {
                 access: AgentAccess::Read,
@@ -385,6 +386,7 @@ mod mcp {
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
             spec: ConnectSpec::sqlite(database),
             agents: Agents {
                 access: AgentAccess::Read,

@@ -31,9 +31,13 @@ use crate::util::toml_string;
 /// know a key refuses only a file it would lose it from, and one that
 /// would read agents' tables as all of them, or a masked column's values
 /// as they are, never reads the file. 9 has the group the person put a
-/// connection in (`group`), and 10 the saved connections a Files
-/// connection attaches (`[[connections.attach]]`).
-pub(super) const VERSION: u32 = 10;
+/// connection in (`group`), 10 the saved connections a Files
+/// connection attaches (`[[connections.attach]]`), and 11 a password a
+/// command prints (`password = "command"`, `password_command`).
+pub(super) const VERSION: u32 = 11;
+
+/// The version that has attached connections and no password command.
+const ATTACH_VERSION: u32 = 10;
 
 /// The version that has groups and no connection a Files one attaches.
 const GROUPS_VERSION: u32 = 9;
@@ -61,7 +65,7 @@ pub(super) const NAME: &str = "connections.toml";
 
 const HEADER: &str = "\
 # Tabletist's saved connections. No password is kept here: those are in the
-# system's keyring.
+# system's keyring, or printed by a connection's password_command.
 #
 # Edit it while Tabletist is closed. A connection without an `id` line gets
 # one at the next start. Tabletist writes the whole file again when a
@@ -117,6 +121,7 @@ struct Entry {
     password: PasswordMode,
     #[serde(default)]
     ssh_secret: PasswordMode,
+    password_command: Option<Vec<String>>,
     driver: Driver,
     #[serde(default)]
     host: String,
@@ -418,6 +423,14 @@ impl Entry {
     /// The connection the entry describes. `named` is set when it had no
     /// id and was given one.
     fn connection(self, named: &mut bool) -> Result<SavedConnection, String> {
+        let password_command = self.password_command(&self.name)?;
+        if self.ssh_secret == PasswordMode::Command {
+            return Err(format!(
+                "connection {:?}: `ssh_secret` cannot be \"command\"; a command prints the \
+                 database password only",
+                self.name
+            ));
+        }
         let id = match self.id {
             Some(id) if !id.trim().is_empty() => ConnectionId(id),
             Some(_) => return Err(format!("connection {:?} has an empty id", self.name)),
@@ -520,6 +533,7 @@ impl Entry {
             read_only: self.read_only,
             password: self.password,
             ssh_secret: self.ssh_secret,
+            password_command,
             spec: ConnectSpec {
                 driver: self.driver,
                 host: self.host,
@@ -537,6 +551,46 @@ impl Entry {
             },
             agents,
         })
+    }
+}
+
+impl Entry {
+    /// The command that prints the password, as `password` and
+    /// `password_command` say together. Its words are not repeated in a
+    /// problem, as no value in this file is.
+    fn password_command(&self, connection: &str) -> Result<Vec<String>, String> {
+        let server = match self.driver {
+            Driver::Postgres | Driver::MySql => true,
+            Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
+        };
+        match (self.password, &self.password_command) {
+            (PasswordMode::Command, _) if !server => Err(format!(
+                "connection {connection:?}: only a PostgreSQL or MySQL connection gets its \
+                 password from a command"
+            )),
+            (PasswordMode::Command, None) => Err(format!(
+                "connection {connection:?}: `password = \"command\"` needs a `password_command`"
+            )),
+            (PasswordMode::Command, Some(words))
+                if words
+                    .first()
+                    .is_none_or(|program| program.trim().is_empty()) =>
+            {
+                Err(format!(
+                    "connection {connection:?}: its `password_command` names no program"
+                ))
+            }
+            (PasswordMode::Command, Some(words)) => Ok(words.clone()),
+            (PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask, Some(_)) => {
+                Err(format!(
+                    "connection {connection:?}: a `password_command` is run only with \
+                     `password = \"command\"`"
+                ))
+            }
+            (PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask, None) => {
+                Ok(Vec::new())
+            }
+        }
     }
 }
 
@@ -742,6 +796,7 @@ fn password(mode: PasswordMode) -> &'static str {
         PasswordMode::None => "none",
         PasswordMode::Keyring => "keyring",
         PasswordMode::Ask => "ask",
+        PasswordMode::Command => "command",
     }
 }
 
@@ -787,16 +842,21 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
     let attaches = connections
         .iter()
         .any(|saved| saved.spec.files.is_some() && !saved.spec.attach.is_empty());
-    let version = match (attaches, groups, csv, files, masks, hides, agents) {
-        (true, _, _, _, _, _, _) => VERSION,
-        (false, true, _, _, _, _, _) => GROUPS_VERSION,
-        (false, false, true, _, _, _, _) => CSV_VERSION,
-        (false, false, false, true, _, _, _) => FILES_VERSION,
-        (false, false, false, false, true, _, _) => MASKED_VERSION,
-        (false, false, false, false, false, true, _) => TABLES_VERSION,
-        (false, false, false, false, false, false, true) => AGENTS_VERSION,
-        (false, false, false, false, false, false, false) => FIRST_VERSION,
-    };
+    let commands = connections.iter().any(|saved| saved.command().is_some());
+    // The newest of what the file holds needs.
+    let version = [
+        (commands, VERSION),
+        (attaches, ATTACH_VERSION),
+        (groups, GROUPS_VERSION),
+        (csv, CSV_VERSION),
+        (files, FILES_VERSION),
+        (masks, MASKED_VERSION),
+        (hides, TABLES_VERSION),
+        (agents, AGENTS_VERSION),
+    ]
+    .into_iter()
+    .find_map(|(holds, version)| holds.then_some(version))
+    .unwrap_or(FIRST_VERSION);
     let mut out = format!("{HEADER}version = {version}\n");
     for connection in connections {
         let spec = &connection.spec;
@@ -816,6 +876,10 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
         }
         if server || connection.password != PasswordMode::None {
             lines.text("password", password(connection.password));
+        }
+        if let Some(command) = connection.command() {
+            let words: Vec<String> = command.iter().map(|word| toml_string(word)).collect();
+            lines.bare("password_command", format!("[{}]", words.join(", ")));
         }
         if spec.ssh.is_some() || connection.ssh_secret != PasswordMode::None {
             lines.text("ssh_secret", password(connection.ssh_secret));
@@ -963,6 +1027,7 @@ mod tests {
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         }
@@ -1356,8 +1421,8 @@ auth = "key-file"
         let said = |text: &str| read(text).unwrap_err().to_string();
         assert!(said("").contains("missing field `version`"), "{}", said(""));
         assert_eq!(
-            said("version = 11\n"),
-            "it is version 11 of the file, written by a newer Tabletist; this one reads version 10"
+            said("version = 12\n"),
+            "it is version 12 of the file, written by a newer Tabletist; this one reads version 11"
         );
         assert_eq!(
             said("version = 2\n"),
@@ -2097,6 +2162,89 @@ as         = "development"
         assert_eq!(
             read.connections[0].spec.files,
             Some(Source::Folder("/data/exports".into()))
+        );
+    }
+
+    /// A password a command prints: `password = "command"` and the
+    /// command's words, in version 11, written only where a connection
+    /// gets its password so.
+    #[test]
+    fn a_password_command_is_written_in_version_eleven() {
+        let mut connections = bookshop();
+        connections[0].password = PasswordMode::Command;
+        connections[0].password_command = vec![
+            "gcloud".into(),
+            "sql".into(),
+            "generate-login-token".into(),
+            "it's \"quoted\"".into(),
+        ];
+        let text = write(&connections).unwrap();
+        assert!(text.contains("\nversion = 11\n"), "{text}");
+        assert!(
+            text.contains(
+                "password         = \"command\"\npassword_command = [\"gcloud\", \"sql\", \
+                 \"generate-login-token\", \"it's \\\"quoted\\\"\"]\n"
+            ),
+            "{text}"
+        );
+        assert_eq!(read(&text).unwrap().connections, connections);
+        // Kept in the keyring again: no command is written, and the file
+        // is as old as the rest lets it be.
+        connections[0].password = PasswordMode::Keyring;
+        let text = write(&connections).unwrap();
+        assert!(!text.contains("password_command ="), "{text}");
+        assert!(!text.contains("version = 11"), "{text}");
+    }
+
+    /// `password = "command"` and `password_command` go together, on a
+    /// connection that takes a password, for the database's password
+    /// alone; a problem never repeats the command's words.
+    #[test]
+    fn a_password_command_goes_with_its_mode_on_a_server() {
+        let problem = |lines: &str, driver: &str| {
+            let text = format!(
+                "version = 11\n\n[[connections]]\nid = \"a\"\nname = \"Prod\"\n\
+                 driver = \"{driver}\"\n{lines}"
+            );
+            read(&text).unwrap_err().what
+        };
+        let postgres = |lines: &str| problem(lines, "postgres");
+        assert!(postgres("password = \"command\"\n").contains("needs a `password_command`"));
+        assert!(
+            postgres("password = \"command\"\npassword_command = []\n")
+                .contains("names no program")
+        );
+        assert!(
+            postgres("password = \"command\"\npassword_command = [\" \"]\n")
+                .contains("names no program")
+        );
+        let stray = postgres("password = \"ask\"\npassword_command = [\"s3cret-word\"]\n");
+        assert!(
+            stray.contains("only with `password = \"command\"`"),
+            "{stray}"
+        );
+        assert!(!stray.contains("s3cret"), "{stray}");
+        assert!(
+            postgres(
+                "password = \"command\"\npassword_command = [\"t\"]\nssh_secret = \"command\"\n"
+            )
+            .contains("`ssh_secret` cannot be")
+        );
+        assert!(
+            problem(
+                "sqlite_path = \"/a.db\"\npassword = \"command\"\npassword_command = [\"t\"]\n",
+                "sqlite"
+            )
+            .contains("only a PostgreSQL or MySQL connection")
+        );
+        let read = read(
+            "version = 11\n\n[[connections]]\nid = \"a\"\nname = \"Prod\"\ndriver = \"mysql\"\n\
+             password = \"command\"\npassword_command = [\"aws\", \"rds\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read.connections[0].command(),
+            Some(&["aws".to_owned(), "rds".to_owned()][..])
         );
     }
 }

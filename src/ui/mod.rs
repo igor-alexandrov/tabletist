@@ -4137,6 +4137,7 @@ value_tags   = true
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec: tabletist_db::ConnectSpec::sqlite(format!("/tmp/{name}.db")),
             agents: Default::default(),
         };
@@ -4240,6 +4241,7 @@ value_tags   = true
                     read_only: None,
                     password: crate::connections::PasswordMode::None,
                     ssh_secret: crate::connections::PasswordMode::None,
+                    password_command: Vec::new(),
                     spec,
                     agents: Default::default(),
                 });
@@ -4313,6 +4315,7 @@ value_tags   = true
                 read_only: None,
                 password: crate::connections::PasswordMode::Ask,
                 ssh_secret: crate::connections::PasswordMode::None,
+                password_command: Vec::new(),
                 spec,
                 agents: Default::default(),
             });
@@ -4837,6 +4840,7 @@ value_tags   = true
                 read_only: None,
                 password: crate::connections::PasswordMode::None,
                 ssh_secret: crate::connections::PasswordMode::None,
+                password_command: Vec::new(),
                 spec,
                 agents: Default::default(),
             });
@@ -4906,6 +4910,29 @@ value_tags   = true
         );
         assert!(harness.has(
             "There is no \"connect anyway\". Change the TLS mode or the host in the connection."
+        ));
+    }
+
+    #[test]
+    fn a_failed_password_command_says_so_and_what_it_wrote() {
+        let mut harness = Harness::new();
+        harness.set_look(crate::theme::Look::macos());
+        let failed = tabletist_db::Error::PasswordCommand(
+            "the password command ended with exit status 1: ERROR: no active account".into(),
+        );
+        fail_connect(&mut harness, failed);
+        assert!(harness.has("The password command failed"));
+        assert!(
+            harness
+                .has("Run it in a terminal to see why, or change it in the connection's settings.")
+        );
+        assert!(
+            harness.has("the password command ended with exit status 1: ERROR: no active account")
+        );
+        harness.click("Edit connection");
+        assert!(matches!(
+            harness.app.dialog,
+            Some(crate::model::Dialog::Connection(_))
         ));
     }
 
@@ -10041,6 +10068,37 @@ value_tags   = true
         );
     }
 
+    /// The box under the password turns its row into the command's, in
+    /// every look, and back.
+    #[test]
+    fn the_password_command_box_swaps_the_password_row_for_the_commands() {
+        for look in Look::ALL {
+            let mut harness = Harness::new();
+            harness.set_look(look);
+            new_connection(&mut harness);
+            harness.click(if look.terminal {
+                "postgresql"
+            } else {
+                "PostgreSQL"
+            });
+            let (password, command) = (look.label("Password"), look.label("Password command"));
+            let keyring = keyring_word(&look);
+            assert!(harness.has(&password), "{}", look.name);
+            assert!(!harness.has(&command), "{}", look.name);
+            harness.click("Password from a command");
+            assert!(harness.has(&command), "{}", look.name);
+            assert!(!harness.has(&password), "{}", look.name);
+            assert!(!harness.has(keyring), "no keyring box in {}", look.name);
+            let Some(crate::model::Dialog::Connection(form)) = &harness.app.dialog else {
+                panic!("the dialog closed in {}", look.name);
+            };
+            assert!(form.runs_command(), "{}", look.name);
+            harness.click("Password from a command");
+            assert!(harness.has(&password), "{}", look.name);
+            assert!(harness.has(keyring), "{}", look.name);
+        }
+    }
+
     #[test]
     fn choosing_postgres_shows_its_fields() {
         let mut harness = Harness::new();
@@ -10159,6 +10217,7 @@ value_tags   = true
             read_only: None,
             password: crate::connections::PasswordMode::Ask,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         };
@@ -10193,6 +10252,7 @@ value_tags   = true
             read_only: None,
             password: crate::connections::PasswordMode::Ask,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         };
@@ -10877,6 +10937,7 @@ value_tags   = true
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         };
@@ -11088,7 +11149,9 @@ value_tags   = true
     #[test]
     fn a_tall_form_that_fits_the_window_opens_whole() {
         for look in crate::theme::Look::ALL {
-            let mut harness = Harness::with_size(egui::vec2(1280.0, 1100.0));
+            // Room for the whole form, the Password from a command box's
+            // line included.
+            let mut harness = Harness::with_size(egui::vec2(1280.0, 1140.0));
             harness.set_look(look);
             let id = add_saved_with_tunnel(&mut harness);
             harness.settle();
@@ -11785,6 +11848,7 @@ value_tags   = true
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         };
@@ -11812,6 +11876,7 @@ value_tags   = true
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         };

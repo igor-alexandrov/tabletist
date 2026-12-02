@@ -688,6 +688,10 @@ fn failure_title(
             Icon::CircleAlert,
             say(msgid("The connection's settings are not valid")),
         ),
+        Error::PasswordCommand(_) => (
+            Icon::SquareTerminal,
+            say(msgid("The password command failed")),
+        ),
         _ => (Icon::CircleAlert, say(msgid("Could not connect"))),
     }
 }
@@ -734,7 +738,7 @@ fn failure(
     // The settings are what is wrong: changing them comes first.
     let edit_first = matches!(
         error,
-        Some(Error::Auth(_) | Error::Tls(_) | Error::InvalidSpec(_))
+        Some(Error::Auth(_) | Error::Tls(_) | Error::InvalidSpec(_) | Error::PasswordCommand(_))
     );
     let tls = matches!(error, Some(Error::Tls(_)));
     let conn = workspace.conn_id.clone();

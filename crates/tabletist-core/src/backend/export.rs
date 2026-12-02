@@ -880,6 +880,7 @@ mod tests {
                     spec: ConnectSpec::sqlite(dir.path().join("bookshop.db")),
                     password: crate::connections::PasswordMode::None,
                     ssh_secret: crate::connections::PasswordMode::None,
+                    password_command: Vec::new(),
                 }),
             }],
         };
