@@ -219,11 +219,11 @@ msgstr "O login SSH falhou."
 
 #: crates/tabletist-core/src/format.rs
 msgid "The SSH server could not be reached."
-msgstr "Não foi possível alcançar o servidor SSH."
+msgstr "Não foi possível conectar ao servidor SSH."
 
 #: crates/tabletist-core/src/format.rs
 msgid "The SSH server could not reach the database."
-msgstr "O servidor SSH não conseguiu alcançar o banco de dados."
+msgstr "O servidor SSH não conseguiu se conectar ao banco de dados."
 
 #: crates/tabletist-core/src/format.rs
 msgid "The connection was lost."
@@ -860,7 +860,7 @@ msgstr "Escolher onde fica o foco do teclado"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Clear the history, as asked"
-msgstr "Limpar o histórico, conforme pedido"
+msgstr "Limpar o histórico, na confirmação"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Clear the start screen's search"
@@ -1320,7 +1320,7 @@ msgstr "Instalar a atualização e reiniciar, quando :update perguntar"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Keep mine and reload"
-msgstr "Manter os meus e recarregar"
+msgstr "Manter minhas alterações e recarregar"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Keep the connection, as asked"
@@ -1328,7 +1328,7 @@ msgstr "Manter a conexão, na confirmação"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Keep the history, as asked"
-msgstr "Manter o histórico, conforme pedido"
+msgstr "Manter o histórico, na confirmação"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Keep the query history, as the settings ask"
@@ -2409,13 +2409,13 @@ msgstr "Seleção: {rows} por {cols}"
 #: crates/tabletist-core/src/update/download.rs
 msgid "Couldn't reach github.com. Check the connection to the internet."
 msgstr ""
-"Não foi possível alcançar github.com. Verifique a conexão com a internet."
+"Não foi possível acessar o github.com. Verifique a conexão com a internet."
 
 #: crates/tabletist-core/src/update/check.rs
 #, rust-format
 msgid "Couldn't reach github.com: the connection timed out after {secs} s."
 msgstr ""
-"Não foi possível alcançar github.com: o tempo limite da conexão se esgotou "
+"Não foi possível acessar o github.com: o tempo limite da conexão se esgotou "
 "após {secs} s."
 
 #: crates/tabletist-core/src/update/check.rs
@@ -2912,7 +2912,7 @@ msgstr "Desfazer"
 
 #: src/menu.rs src/ui/data_view.rs
 msgid "View"
-msgstr "Visualizar"
+msgstr "Visualização"
 
 #: src/menu.rs
 msgid "Window"
@@ -3827,7 +3827,7 @@ msgstr "{type} aceita de {min} a {max}"
 
 #: src/ui/conflict_prompt.rs
 msgid "Keep mine, reload row"
-msgstr "Manter os meus, recarregar a linha"
+msgstr "Manter minhas alterações, recarregar a linha"
 
 #: src/ui/conflict_prompt.rs
 #, rust-format
@@ -3929,13 +3929,14 @@ msgstr "Os agentes podem consultar os arquivos, nunca alterá-los."
 #: src/ui/connect_dialog/agents.rs
 #, rust-format
 msgid "Agents don't reach {name}: it hides tables or masks columns."
-msgstr "Os agentes não alcançam {name}: ela oculta tabelas ou mascara colunas."
+msgstr ""
+"Os agentes não têm acesso a {name}: ela oculta tabelas ou mascara colunas."
 
 #: src/ui/connect_dialog/agents.rs
 #, rust-format
 msgid "Agents don't reach {name}: its own agent access is Off."
 msgstr ""
-"Os agentes não alcançam {name}: o acesso de agentes dela está desativado."
+"Os agentes não têm acesso a {name}: o acesso de agentes dela está desativado."
 
 #: src/ui/connect_dialog/agents.rs
 msgid ""
@@ -4009,7 +4010,7 @@ msgstr "Colunas mascaradas"
 
 #: src/ui/connect_dialog/agents.rs
 msgid "Off · agents can't reach this connection"
-msgstr "Desativado · os agentes não alcançam esta conexão"
+msgstr "Desativado · os agentes não têm acesso a esta conexão"
 
 #: src/ui/connect_dialog/agents.rs
 msgid "Only"
@@ -4591,7 +4592,7 @@ msgstr "{values} como vazio em {column}"
 #: src/ui/connect_dialog/reading.rs
 #, rust-format
 msgid "{values} read as empty in {column}"
-msgstr "{values} lido como vazio em {column}"
+msgstr "{values} lidos como vazios em {column}"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Authentication"
@@ -4711,7 +4712,7 @@ msgstr "Salvar e conectar"
 
 #: src/ui/connect_dialog/sheet.rs
 msgid "Saved for the next connect. Off, it is asked for every time."
-msgstr "Salva para a próxima conexão. Desativado, é pedido toda vez."
+msgstr "Fica salva para a próxima conexão. Se desativado, é pedida toda vez."
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 #: src/ui/workspace.rs
@@ -5477,7 +5478,7 @@ msgstr "View materializada"
 msgid ""
 "Not included: owner, grants, sequences owned by the table, row-level policies"
 msgstr ""
-"Não incluído: proprietário, permissões, sequências pertencentes à tabela, "
+"Não incluídos: proprietário, permissões, sequências pertencentes à tabela, "
 "políticas em nível de linha"
 
 #: src/ui/ddl.rs
@@ -5559,7 +5560,7 @@ msgstr "abrir no editor sql"
 
 #: src/ui/ddl.rs
 msgid "owner · grants · owned sequences"
-msgstr "proprietário · permissões · sequências próprias"
+msgstr "proprietário · permissões · sequências pertencentes"
 
 #: src/ui/ddl.rs
 msgid "read again"
@@ -6432,11 +6433,11 @@ msgstr "Filtros"
 
 #: src/ui/history.rs
 msgid "Grid save"
-msgstr "Gravação na grade"
+msgstr "Salvar na grade"
 
 #: src/ui/history.rs
 msgid "Grid saves"
-msgstr "Gravações na grade"
+msgstr "Salvar na grade"
 
 #: src/ui/history.rs
 msgid "History is off"
@@ -6606,13 +6607,13 @@ msgstr "copiar sql"
 #: src/ui/history.rs
 msgid "every statement run here: SQL editor, grid saves, filters and agents"
 msgstr ""
-"todas as instruções executadas aqui: editor SQL, gravações na grade, filtros "
-"e agentes"
+"todas as instruções executadas aqui: editor SQL, edições salvas na grade, "
+"filtros e agentes"
 
 #: src/ui/history.rs
 #, rust-format
 msgid "ignored: {words}"
-msgstr "ignorado: {words}"
+msgstr "ignorados: {words}"
 
 #: src/ui/history.rs
 msgid "in the Agents Log"
@@ -7214,7 +7215,8 @@ msgstr "gravar"
 #: src/ui/partial.rs
 #, rust-format
 msgid "Line {line} has a value of another type than the lines before it."
-msgstr "A linha {line} tem um valor de outro tipo que as linhas anteriores."
+msgstr ""
+"A linha {line} tem um valor de tipo diferente do das linhas anteriores."
 
 #: src/ui/partial.rs
 #, rust-format
@@ -7240,7 +7242,8 @@ msgstr "A linha {row} tem '{value}' em {column}, {kind}."
 #, rust-format
 msgid "Row {row} has {found} values, where the file's rows have {expected}."
 msgstr ""
-"A linha {row} tem {found} valores, e as linhas do arquivo têm {expected}."
+"A linha {row} tem {found} valores, enquanto as linhas do arquivo têm "
+"{expected}."
 
 #: src/ui/partial.rs
 #, rust-format
@@ -7907,7 +7910,7 @@ msgstr "view materializada"
 
 #: src/ui/quick_open.rs
 msgid "none connected"
-msgstr "nenhum conectado"
+msgstr "nenhuma conectada"
 
 #: src/ui/quick_open.rs
 msgid "off here"
@@ -8363,7 +8366,7 @@ msgstr[1] "… mais {n} bytes · mostrando os primeiros {shown}"
 #, rust-format
 msgid "… {n} more elements"
 msgid_plural "… {n} more elements"
-msgstr[0] "… mais {n} elementos"
+msgstr[0] "… mais {n} elemento"
 msgstr[1] "… mais {n} elementos"
 
 #: src/ui/settings/agents.rs
@@ -8735,11 +8738,11 @@ msgstr "Verificar atualizações"
 
 #: src/ui/settings/mod.rs
 msgid "Close brackets"
-msgstr "Fechar colchetes"
+msgstr "Fechar parênteses e colchetes"
 
 #: src/ui/settings/mod.rs
 msgid "Close brackets and quotes"
-msgstr "Fechar parênteses e aspas"
+msgstr "Fechar parênteses, colchetes e aspas"
 
 #: src/ui/settings/mod.rs
 msgid "Closes server sessions; tabs stay and reconnect on use"
@@ -8872,7 +8875,7 @@ msgstr "Novas conexões production abrem em somente leitura"
 
 #: src/ui/settings/mod.rs
 msgid "New tabs run in"
-msgstr "Novas abas executam em"
+msgstr "Novas abas abrem em"
 
 #: src/ui/settings/mod.rs
 msgid "Notify when an agent connects"
@@ -9325,20 +9328,20 @@ msgstr "Redefinir tudo"
 
 #: src/ui/settings/sheet.rs
 msgid "Reset all Editor settings to their defaults?"
-msgstr "Redefinir todas as configurações de Editor para o padrão?"
+msgstr "Redefinir todas as configurações da aba Editor para o padrão?"
 
 #: src/ui/settings/sheet.rs
 msgid "Reset all General settings to their defaults?"
-msgstr "Redefinir todas as configurações de Geral para o padrão?"
+msgstr "Redefinir todas as configurações da aba Geral para o padrão?"
 
 #: src/ui/settings/sheet.rs
 #, rust-format
 msgid "Reset all keyboard shortcuts? Your {n} change will be removed."
 msgid_plural "Reset all keyboard shortcuts? Your {n} changes will be removed."
 msgstr[0] ""
-"Redefinir todos os atalhos de teclado? {n} alteração sua será removida."
+"Redefinir todos os atalhos de teclado? Sua {n} alteração será removida."
 msgstr[1] ""
-"Redefinir todos os atalhos de teclado? {n} alterações suas serão removidas."
+"Redefinir todos os atalhos de teclado? Suas {n} alterações serão removidas."
 
 #: src/ui/settings/sheet.rs
 msgid "Reset every option on this tab?"
@@ -10647,7 +10650,7 @@ msgstr "Esta execução foi somente leitura"
 
 #: src/ui/sql_results.rs
 msgid "This tab runs read-only"
-msgstr "Esta aba executa em somente leitura"
+msgstr "Esta aba está em modo somente leitura"
 
 #: src/ui/sql_results.rs
 msgid ""
@@ -10933,7 +10936,7 @@ msgstr "Lido com"
 
 #: src/ui/structure.rs
 msgid "References"
-msgstr "Referencia"
+msgstr "Referências"
 
 #: src/ui/structure.rs
 msgid "Unique"
