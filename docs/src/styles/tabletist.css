@@ -1,0 +1,83 @@
+/* The icon's blues, as on the current site. */
+:root {
+	--sl-color-accent-low: #172554;
+	--sl-color-accent: #2563eb;
+	--sl-color-accent-high: #bfdbfe;
+}
+:root[data-theme='light'] {
+	--sl-color-accent-low: #dbeafe;
+	--sl-color-accent: #1d4ed8;
+	--sl-color-accent-high: #1e3a8a;
+}
+
+/* Screenshots: a frame around each, and no link styling. */
+.sl-markdown-content a.shot {
+	display: block;
+	margin-block: 1.25rem;
+	text-decoration: none;
+}
+.sl-markdown-content a.shot img {
+	display: block;
+	max-width: 100%;
+	height: auto;
+	border: 1px solid var(--sl-color-gray-5);
+	border-radius: 10px;
+	box-shadow: 0 8px 28px rgba(0, 0, 0, 0.12);
+}
+
+/* The home page: a wide screenshot under the hero text. */
+.hero {
+	grid-template-columns: 1fr !important;
+	text-align: center;
+	justify-items: center;
+}
+.hero > .hero-html {
+	order: 2;
+	width: 100%;
+	max-width: 64rem;
+}
+.hero-shot {
+	width: 100%;
+	height: auto;
+	border-radius: 12px;
+	box-shadow: 0 12px 48px rgba(0, 0, 0, 0.25);
+}
+.hero .sl-flex {
+	align-items: center;
+}
+.hero .actions {
+	justify-content: center;
+}
+.shot-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 1.5rem;
+}
+.shot-grid figure {
+	margin: 0;
+}
+.shot-grid a.shot {
+	margin: 0 0 0.5rem !important;
+}
+.shot-grid figcaption {
+	color: var(--sl-color-gray-2);
+	font-size: var(--sl-text-sm);
+}
+@media (max-width: 50rem) {
+	.shot-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+/* The home page's footer: the license, the MacPip badge and the copyright. */
+.home-footer {
+	margin-top: 4rem;
+	padding-top: 1.5rem;
+	border-top: 1px solid var(--sl-color-hairline);
+	text-align: center;
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-sm);
+}
+.home-footer img {
+	display: inline-block;
+}

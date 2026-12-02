@@ -186,9 +186,10 @@ jobs:
             > .review/pr.json
           from=$(git -C pr-head merge-base "origin/$BASE" HEAD)
           git -C pr-head diff --no-ext-diff --no-textconv --stat=200 "$from" HEAD > .review/files.txt
-          # The lock file and the plans are long and are not what is reviewed.
+          # The lock files and the plans are long and are not what is reviewed.
           git -C pr-head diff --no-ext-diff --no-textconv "$from" HEAD \
-            -- . ':(exclude)Cargo.lock' ':(exclude)docs/superpowers' > .review/pr.diff
+            -- . ':(exclude)Cargo.lock' ':(exclude)docs/package-lock.json' \
+            ':(exclude)docs/superpowers' > .review/pr.diff
           # What earlier reviews already said on the lines, so it is not said twice.
           gh api --paginate "repos/$GH_REPO/pulls/$PR/comments" \
             --jq '.[] | select(.user.login == "github-actions[bot]") | {path, line, body}' \
