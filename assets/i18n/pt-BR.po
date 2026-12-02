@@ -4592,7 +4592,7 @@ msgstr "{values} como vazio em {column}"
 #: src/ui/connect_dialog/reading.rs
 #, rust-format
 msgid "{values} read as empty in {column}"
-msgstr "{values} lidos como vazios em {column}"
+msgstr "{values} como vazio em {column}"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Authentication"
@@ -6613,7 +6613,7 @@ msgstr ""
 #: src/ui/history.rs
 #, rust-format
 msgid "ignored: {words}"
-msgstr "ignorados: {words}"
+msgstr "ignorado: {words}"
 
 #: src/ui/history.rs
 msgid "in the Agents Log"
