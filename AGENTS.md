@@ -199,18 +199,24 @@ uses 24).
   without one. The keys are `BINDINGS` in
   `crates/tabletist-core/src/keymap.rs`: `keyboard-shortcuts.md` follows its
   macOS column, written for macOS and Windows together, `macos.md` writes
-  that column with Cmd, and `omarchy.md` writes the Omarchy column, the keys
-  of its dialogs too. `settings-and-files.md` follows
+  that column with Cmd, and `omarchy-keys.md` writes the Omarchy column, the
+  keys of its dialogs too. The settings pages (`settings-window.md`,
+  `settings-file.md`, `connections-file.md`, `files-and-command-line.md`
+  and `administrator-policy.md`) follow
   `crates/tabletist-core/src/settings.rs` and
-  `crates/tabletist-core/src/paths.rs`, and a test reads its
-  connections file example.
+  `crates/tabletist-core/src/paths.rs`, and a test reads
+  `connections-file.md`'s example.
 - The site is served under `/tabletist`. Link to a page with
   `/tabletist/name/`, never with a bare `/name/`; the build fails on a link
   to a page or heading that does not exist. A heading's text is its anchor,
   and the README and the app link to some (`/download/#install-it-the-release-archive`),
   so renaming one breaks those links. A new page goes into the sidebar in
   `docs/src/sidebar.mjs`; `llms.txt` and `llms-full.txt` list only the
-  pages there.
+  pages there. When a page is split, links to its old headings keep
+  working: `docs/src/moved.json` names, for each id the old page lost, the
+  page and heading where it is now, `MovedAnchors.astro` sends a link
+  there, and `npm run check` fails on an entry that does not land. Read
+  the old page's ids from its built HTML before the split.
 - The icon and the screenshots stay in `assets/`: `docs/scripts/repo-assets.mjs`
   copies the icon and every picture in `assets/screenshots/` into the site
   at build time. Do not copy them into `docs/`. A page shows one as
