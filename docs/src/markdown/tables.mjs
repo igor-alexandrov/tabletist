@@ -8,7 +8,9 @@
 // - A key column (Keys, Press) has its keys drawn as keycaps.
 
 import GithubSlugger from 'github-slugger';
-import { splitCode, splitKeys } from './keys.mjs';
+import { lookKey, writtenCodeNodes, writtenNodes } from './caps.mjs';
+import { splitKeys } from './keys.mjs';
+import { checkKey, looksOf, seenThrough, writtenFor } from './looks.mjs';
 
 const OPTION_HEADERS = [
 	['Option', 'Key', 'Menu'],
@@ -32,32 +34,34 @@ function copy(node) {
 	};
 }
 
-const element = (tagName, properties, children) => ({ type: 'element', tagName, properties, children });
-const text = (value) => ({ type: 'text', value });
-
-/** One combination: <kbd><kbd>Ctrl</kbd>+<kbd>P</kbd></kbd>, as HTML writes one. */
-function keycaps(keys) {
-	const children = keys.flatMap((key, index) => [
-		...(index > 0 ? [text('+')] : []),
-		element('kbd', {}, [text(key)]),
-	]);
-	return element('kbd', {}, children);
-}
-
-function partsToNodes(parts) {
-	return parts.map((part) =>
-		part.keys ? keycaps(part.keys) : part.code !== undefined ? element('code', {}, [text(part.code)]) : text(part.text),
-	);
-}
-
-/** A key cell's children, with its keys as keycaps. */
-function keyCell(cell) {
+/**
+ * A key cell's children: its text as keys for every look that sees the
+ * table (`seen`), its code spans as keycaps, and anything else, such as a
+ * marked key, as it is.
+ */
+function keyCell(cell, seen) {
 	const children = cell.children.flatMap((child) => {
-		if (child.type === 'text') return partsToNodes(splitKeys(child.value));
-		if (isElement(child, 'code')) return partsToNodes(splitCode(textOf(child)));
+		if (child.type === 'text') {
+			if (!splitKeys(child.value).some((part) => part.keys)) return [copy(child)];
+			checkKey(child.value, {}, writtenFor(seen));
+			return [lookKey(child.value, {}, seen, writtenNodes(child.value))];
+		}
+		if (isElement(child, 'code')) return writtenCodeNodes(textOf(child));
 		return [copy(child)];
 	});
 	return { ...copy(cell), children };
+}
+
+/** The looks that see a node, by the passages (directives.mjs) it sits in. */
+function seenAt(node, ctx) {
+	const passages = [];
+	for (let parent = ctx.parent(node); parent; parent = ctx.parent(parent)) {
+		const looks = parent.properties?.dataLooks;
+		if (parent.type === 'element' && (parent.properties?.className ?? []).includes('look-text') && looks) {
+			passages.unshift(looksOf(Object.fromEntries(String(looks).split(' ').map((look) => [look, '']))));
+		}
+	}
+	return seenThrough(passages);
 }
 
 // A table drawn with display: block or flex is no longer a table to some
@@ -77,7 +81,7 @@ export function tablesPlugin() {
 		name: 'tabletist-tables',
 		element: {
 			filter: ['table'],
-			visit(table) {
+			visit(table, ctx) {
 				const head = childrenOf(childrenOf(table, 'thead')[0], 'tr')[0];
 				if (!head) return;
 				const headers = cellsOf(head).map((cell) => textOf(cell).trim());
@@ -92,6 +96,7 @@ export function tablesPlugin() {
 					result.properties.className = [...(result.properties.className ?? []), 'options'];
 					markRoles(result);
 				}
+				const seen = seenAt(table, ctx);
 				const body = childrenOf(result, 'tbody')[0];
 				for (const row of childrenOf(body, 'tr')) {
 					const cells = cellsOf(row);
@@ -104,7 +109,7 @@ export function tablesPlugin() {
 					for (const column of keyColumns) {
 						if (!cells[column]) continue;
 						const index = row.children.indexOf(cells[column]);
-						row.children[index] = keyCell(cells[column]);
+						row.children[index] = keyCell(cells[column], seen);
 					}
 				}
 				return result;
