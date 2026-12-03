@@ -4731,6 +4731,12 @@ impl App {
                 else {
                     return;
                 };
+                // Switched to a command while the write ran: the command
+                // stays, and the password it no longer uses goes.
+                if *mode(saved, store.ssh) == PasswordMode::Command {
+                    self.store_secret(&store.conn, store.ssh, None, false);
+                    return;
+                }
                 *mode(saved, store.ssh) = PasswordMode::Keyring;
                 self.save_connections();
                 for tab in &mut self.tabs {
@@ -18173,6 +18179,44 @@ masked = ["orders.email"]
             (session, request) = connect(&app);
         }
         assert!(sent_secrets(&app).is_empty(), "the keyring is never read");
+    }
+
+    /// A password typed at the prompt is written to the keyring once the
+    /// server takes it. If the person switched the connection to a command
+    /// before that write ended, the command stays, and the password the
+    /// write left in the keyring is deleted.
+    #[test]
+    fn a_keyring_write_that_ends_after_a_switch_to_a_command_keeps_the_command() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Ask);
+        app.store_secret(&conn, false, Some(SecretString("pw".into())), true);
+        let Some(Command::StoreSecret { request, .. }) = app.backend.sent.last() else {
+            panic!("expected the keyring write")
+        };
+        let request = *request;
+        {
+            let saved = app
+                .connections
+                .connections
+                .iter_mut()
+                .find(|saved| saved.id == conn)
+                .unwrap();
+            saved.password = PasswordMode::Command;
+            saved.password_command = vec!["token".into()];
+        }
+        app.apply(Action::Backend(Event::SecretStored {
+            request,
+            result: Ok(()),
+        }));
+        assert_eq!(
+            app.connections.get(&conn).unwrap().password,
+            PasswordMode::Command
+        );
+        assert!(matches!(
+            app.backend.sent.last(),
+            Some(Command::StoreSecret { secret: None, account, .. })
+                if *account == password_account(&conn)
+        ));
     }
 
     /// Ticking the box deletes the password the keyring kept, keeps
