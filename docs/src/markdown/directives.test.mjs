@@ -41,7 +41,7 @@ test('looks that draw a key alike share one span, and the macOS look draws its o
 });
 
 test('a key the macOS look names its own way keeps its name in the other looks', async () => {
-	const page = await html('| Keys | Do |\n| --- | --- |\n| Arrows, Enter | Pick |\n| Ctrl+Shift+C | Open |');
+	const page = await html(':::look{mac win omarchy all}\n| Keys | Do |\n| --- | --- |\n| Arrows, Enter | Pick |\n| Ctrl+Shift+C | Open |\n\n:::');
 	assert.equal(variant(page, 'mac'), 'Arrows, <kbd class="mac"><kbd>Return</kbd></kbd>');
 	assert.equal(variant(page, 'win omarchy'), 'Arrows, <kbd><kbd>Enter</kbd></kbd>');
 	assert.match(page, /data-looks="win omarchy" data-pagefind-ignore=""><kbd><kbd>Ctrl<\/kbd>\+<kbd>Shift<\/kbd>\+<kbd>C<\/kbd><\/kbd>/);
@@ -65,6 +65,13 @@ test('a key table draws its keys for each look that sees it', async () => {
 	assert.equal(variant(page, 'mac'), `<kbd class="mac">${MAC_SHIFT}${MAC_COMMAND}<kbd>C</kbd></kbd>, <kbd class="mac"><kbd>Esc</kbd></kbd>`);
 	assert.equal(variant(page, 'win'), '<kbd><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd></kbd>, <kbd><kbd>Esc</kbd></kbd>');
 	assert.equal(variant(page, 'omarchy'), undefined);
+});
+
+test('a key table in no passage is drawn as written, in every look', async () => {
+	const page = await html('| Keys | Do |\n| --- | --- |\n| Ctrl+Shift+C | Open |\n| Backspace, Delete | Remove |');
+	assert.doesNotMatch(page, /look-key|look-variant|Return|Forward/);
+	assert.match(page, /<td><kbd><kbd>Ctrl<\/kbd>\+<kbd>Shift<\/kbd>\+<kbd>C<\/kbd><\/kbd><\/td>/);
+	assert.match(page, /<td><kbd><kbd>Backspace<\/kbd><\/kbd>, <kbd><kbd>Delete<\/kbd><\/kbd><\/td>/);
 });
 
 test('a key cell with no keys stays as it is', async () => {

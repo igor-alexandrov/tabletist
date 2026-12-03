@@ -154,9 +154,12 @@ too.
 
 ### 6. Key tables follow the switch
 
-The key tables' cells (`Keys`, `Press`) get the same variants: Mod
-becomes ⌘ or Ctrl with no marker, and a literal Cmd or Ctrl is drawn in
-the chosen look's style. A cell that names two systems ("Ctrl+Cmd+1, 2,
+The key tables' cells (`Keys`, `Press`) in a `:look` passage get the same
+variants: Mod becomes ⌘ or Ctrl with no marker, and a literal Cmd or Ctrl
+is drawn in the chosen look's style. A key table in no passage is drawn
+as written, in every look: a page not yet marked writes its tables for
+one look (Omarchy keys for Omarchy, macOS for macOS), and redrawing them
+would give a Mac reader Return and Delete for keys pressed on Omarchy. A cell that names two systems ("Ctrl+Cmd+1, 2,
 3 on macOS, Alt+1, 2, 3 on Windows") is written with `:key` and shows
 one. With no look chosen, a key table reads as today. The rule of 2
 holds here too: a Mod in a key table the Omarchy look can see fails the
@@ -246,3 +249,6 @@ Three runs, a pull request each, each from `main`:
   page build does; and `npm run check` fails on an empty page and on a
   `:::` swallowed by a table. Key variants are grouped by how they are
   drawn, so two looks share a span only when their caps are the same.
+- After the pull request's review: a key table follows the switch only
+  inside a `:look` passage, so the pages runs 2 and 3 mark keep their
+  tables as written until then.

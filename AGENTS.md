@@ -248,10 +248,11 @@ uses 24).
   (`docs/src/markdown/written.mjs`). Leave out `all` for a look's own
   wording of what an `all` passage beside it says for every look. A key
   with Mod that the Omarchy look sees needs an `omarchy` value, or the
-  build fails; a key table's Mod follows the same rule. Keep a marker on
-  one line, leave a blank line between a table and a closing `:::`, and
-  write a `[` or `]` key as `\[` or `\]` in a label; put no marker in a
-  heading (the build fails). `npm run check` fails on a marker left as
+  build fails; a key table's Mod follows the same rule. A key table follows
+  the switch only inside a `:look` passage; outside one it is drawn as
+  written, in every look. Keep a marker on one line, leave a blank line
+  between a table and a closing `:::`, and write a `[` or `]` key as `\[`
+  or `\]` in a label; put no marker in a heading (the build fails). `npm run check` fails on a marker left as
   text, an empty page, and a `:::` a table swallowed.
 - A `:::caution` aside is for what can lose work or write where it should
   not (production, read-only, edits discarded without asking); a `:::note`

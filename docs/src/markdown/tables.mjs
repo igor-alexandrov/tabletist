@@ -5,7 +5,10 @@
 //   which tabletist.css draws as a list, a link anchor on each row named after
 //   the option ("Rows per page" is #rows-per-page), and its last header on
 //   each last cell, as the label the list writes before the default.
-// - A key column (Keys, Press) has its keys drawn as keycaps.
+// - A key column (Keys, Press) has its keys drawn as keycaps: in a :look
+//   passage (directives.mjs), as each look that sees it draws them; outside
+//   one, as they are written, since a page not yet marked writes its tables
+//   for one look (Omarchy keys for Omarchy, macOS for macOS).
 
 import GithubSlugger from 'github-slugger';
 import { lookKey, writtenCodeNodes, writtenNodes } from './caps.mjs';
@@ -36,14 +39,16 @@ function copy(node) {
 
 /**
  * A key cell's children: its text as keys for every look that sees the
- * table (`seen`), its code spans as keycaps, and anything else, such as a
- * marked key, as it is.
+ * table (`seen`), or as written when the table is in no passage
+ * (`marked` false); its code spans as keycaps; and anything else, such as
+ * a marked key, as it is.
  */
-function keyCell(cell, seen) {
+function keyCell(cell, seen, marked) {
 	const children = cell.children.flatMap((child) => {
 		if (child.type === 'text') {
 			if (!splitKeys(child.value).some((part) => part.keys)) return [copy(child)];
 			checkKey(child.value, {}, writtenFor(seen));
+			if (!marked) return writtenNodes(child.value);
 			return [lookKey(child.value, {}, seen, writtenNodes(child.value))];
 		}
 		if (isElement(child, 'code')) return writtenCodeNodes(textOf(child));
@@ -52,8 +57,8 @@ function keyCell(cell, seen) {
 	return { ...copy(cell), children };
 }
 
-/** The looks that see a node, by the passages (directives.mjs) it sits in. */
-function seenAt(node, ctx) {
+/** The looks of each passage (directives.mjs) a node sits in, outermost first. */
+function passagesAt(node, ctx) {
 	const passages = [];
 	for (let parent = ctx.parent(node); parent; parent = ctx.parent(parent)) {
 		const looks = parent.properties?.dataLooks;
@@ -61,7 +66,7 @@ function seenAt(node, ctx) {
 			passages.unshift(looksOf(Object.fromEntries(String(looks).split(' ').map((look) => [look, '']))));
 		}
 	}
-	return seenThrough(passages);
+	return passages;
 }
 
 // A table drawn with display: block or flex is no longer a table to some
@@ -96,7 +101,8 @@ export function tablesPlugin() {
 					result.properties.className = [...(result.properties.className ?? []), 'options'];
 					markRoles(result);
 				}
-				const seen = seenAt(table, ctx);
+				const passages = passagesAt(table, ctx);
+				const seen = seenThrough(passages);
 				const body = childrenOf(result, 'tbody')[0];
 				for (const row of childrenOf(body, 'tr')) {
 					const cells = cellsOf(row);
@@ -109,7 +115,7 @@ export function tablesPlugin() {
 					for (const column of keyColumns) {
 						if (!cells[column]) continue;
 						const index = row.children.indexOf(cells[column]);
-						row.children[index] = keyCell(cells[column], seen);
+						row.children[index] = keyCell(cells[column], seen, passages.length > 0);
 					}
 				}
 				return result;
