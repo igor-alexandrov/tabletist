@@ -141,8 +141,8 @@ takes what you type (:key[Mod+P] opens the same search from anywhere):
 | Keys | Do |
 | --- | --- |
 | Up, Down | Move among the matches |
-| Return | Open the one picked |
-| Alt+Return | Open it in a new SQL editor |
+| Enter | Open the one picked |
+| Alt+Enter | Open it in a new SQL editor |
 | Esc | Clear the search |
 
 ## Tables
@@ -234,8 +234,8 @@ These are the keys of the macOS and Windows looks. The Omarchy look has
 | Keys | Do |
 | --- | --- |
 | Mod+T | New SQL editor |
-| Mod+Return | Run the statement at the cursor, the whole script or the selection, as Settings › Editor says |
-| Mod+Shift+Return | Run all |
+| Mod+Enter | Run the statement at the cursor, the whole script or the selection, as Settings › Editor says |
+| Mod+Shift+Enter | Run all |
 | Mod+. | Cancel the run |
 | Mod+Shift+F | Format |
 | Tab, Shift+Tab | Indent, outdent: at the cursor, or every line of the selection |
@@ -256,7 +256,7 @@ In the [History tab](/tabletist/sql-editor/#history):
 | Keys | Do |
 | --- | --- |
 | Up, Down | Move among the statements |
-| Mod+Return | Run the selected read again, in a new SQL editor |
+| Mod+Enter | Run the selected read again, in a new SQL editor |
 | Mod+C | Copy the selected statement |
 | Mod+F | Search the statements |
 | Mod+Alt+A | On an agent's statement: show its call in the Agents Log |
