@@ -14,7 +14,7 @@ details.
 Tabletist is written in Rust and draws its own window, so there is no
 browser inside. Connecting, queries, exports and downloads run away from
 the window, so it keeps answering while the database works, and
-Cmd/Ctrl+. (Ctrl+C in the Omarchy look) cancels a running query.
+:key[Mod+.]{omarchy="Ctrl+C"} cancels a running query.
 
 Sorting, filtering and paging are done by the server, and only the page
 you look at comes over the network, so a table of millions of rows opens

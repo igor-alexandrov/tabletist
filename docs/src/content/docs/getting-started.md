@@ -27,8 +27,8 @@ first start does.
 ## Add a connection
 
 Open Tabletist. With nothing saved yet, the picker says
-**No connections yet**. Press Cmd/Ctrl+N for a new connection (`n` in the
-Omarchy look).
+**No connections yet**. Press :key[Mod+N]{omarchy="`n`"} for a new
+connection.
 
 <a class="shot" href="/tabletist/assets/images/macos-connections.webp"><img src="/tabletist/assets/images/macos-connections.webp" alt="The connection picker with five saved connections, each tagged with its environment and when it was last used" width="2560" height="1600" loading="lazy"></a>
 
@@ -47,7 +47,7 @@ Omarchy look).
 <a class="shot" href="/tabletist/assets/images/macos-connection-edit.webp"><img src="/tabletist/assets/images/macos-connection-edit.webp" alt="The connection dialog for a production database behind an SSH tunnel, after a test that passed" width="2880" height="1800" loading="lazy"></a>
 
 If you have a connection URL, paste it in the **URL** tab instead and press
-**Fill** (in the Omarchy look, press `u` for **Paste URL**). For example:
+**Fill**:look[ (in the Omarchy look, press `u` for **Paste URL**)]{omarchy all}. For example:
 
 ```text
 postgres://app@db.example.com:5432/shop?sslmode=verify-full
@@ -59,18 +59,16 @@ TLS, SSH tunnels and where passwords are kept are covered in
 ## Find your way around
 
 - **The header** holds a chip for each open connection. Click one to
-  switch, or press Cmd/Ctrl+1 to 9 (Ctrl+Shift+1 to 9 in the Omarchy
-  look). The chip of the connection you are in lists the server's other
-  databases: pick one to switch to it, or Cmd/Ctrl-click it to open it in
+  switch, or press :key[Mod+1 to 9]{omarchy="Ctrl+Shift+1 to 9"}. The chip of the connection you are in lists the server's other
+  databases: pick one to switch to it, or :look[Cmd/Ctrl-click]{all}:look[Cmd-click]{mac}:look[Ctrl-click]{win linux omarchy} it to open it in
   a new window beside this one.
-- **The sidebar** lists the tables and views of one schema. On macOS and
-  Windows the ones you opened recently are on top. Cmd/Ctrl+B shows or
-  hides it.
-- **Quick open** (Cmd/Ctrl+P) finds any table or view by name, from
+- **The sidebar** lists the tables and views of one schema.
+  :key[Mod+B]{omarchy="Ctrl+B"} shows or hides it.
+- **Quick open** (:key[Mod+P]{omarchy="Ctrl+P"}) finds any table or view by name, from
   anywhere in the window.
 - **Tabs** hold the tables and SQL editors you have open.
 - **The row panel** on the right shows every field of the selected row.
-  Cmd/Ctrl+Shift+R shows or hides it.
+  :key[Mod+Shift+R]{omarchy="Ctrl+Shift+R"} shows or hides it.
 
 Press `?` for a list of the keys, when no text field has the keyboard and
 no dialog is open. They are described in
