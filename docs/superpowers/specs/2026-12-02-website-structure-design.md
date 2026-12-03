@@ -84,11 +84,11 @@ Pages stay flat in `docs/src/content/docs/`, so each URL is its file name.
   The ids people link to are the old pages' ids, which never change, so
   the map is written once and only shrinks if a page is removed. An id
   that became a page's title (`the-connections-file`) maps to its page
-  with no heading. `omarchy.md` has two Settings headings today
-  (`#settings`, the keys of Settings, and `#settings-1`, the look's).
-  After the split `#settings` names the look's Settings on `omarchy/`, and
-  neither id is mapped: `#settings` lands on the look's Settings and
-  `#settings-1` at the top of `omarchy/`, which links to Omarchy keys.
+  with no heading. `omarchy.md` had two Settings headings (`#settings`,
+  the keys of Settings, and `#settings-1`, the look's). The look's is
+  renamed The Settings screen, so `#settings` goes to
+  `omarchy-keys/#settings` and `#settings-1`, added to the map by hand,
+  to `omarchy/#the-settings-screen` (review of #424).
 - **The redirect.** The three old pages carry a small inline script, put
   on them by a component that reads `moved.json` for the page it is on.
   When the URL's hash names an id that the page does not have and the map

@@ -140,7 +140,9 @@
 		"editing": "omarchy-keys/#editing",
 		"the-sql-editor": "omarchy-keys/#the-sql-editor",
 		"the-history-tab": "omarchy-keys/#the-history-tab",
-		"settings--keyboard": "omarchy-keys/#settings--keyboard"
+		"settings": "omarchy-keys/#settings",
+		"settings--keyboard": "omarchy-keys/#settings--keyboard",
+		"settings-1": "omarchy/#the-settings-screen"
 	},
 	"editing-data": {
 		"edit-files": "editing-files/",

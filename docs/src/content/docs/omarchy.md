@@ -66,7 +66,7 @@ connection is open, and on the theme row of Settings › Appearance, and
 Tabletist follows the desktop instead. The folder and the file are described in
 [Files and command line](/tabletist/files-and-command-line/).
 
-## Settings
+## The Settings screen
 
 Cmd/Ctrl+, opens Settings. In the Omarchy look it is a full screen with
 `settings.toml` shown beside the options. Edits made to the file in your
