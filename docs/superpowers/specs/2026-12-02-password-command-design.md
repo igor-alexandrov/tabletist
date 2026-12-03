@@ -84,6 +84,9 @@ from a command"), and brought in line with the code the same day:
   stdout stops it ("printed more than 64 KB"), and only the last 4 KB of
   stderr are kept. One line ending is taken off the end, so a blank line
   after the token is a second line.
+- Its own end decides: once it ends, what it wrote has half a second to
+  arrive. A process it leaves in the background with its output open
+  holds nothing up.
 - The token goes from the command to the connect on the backend: the app
   never holds it, and it is never logged, written to History or to the
   agents' log, or shown.
