@@ -107,6 +107,21 @@ passage are `:key` as anywhere else. A marker stays on one line (a label
 broken over two lines loses its attributes), and a table needs a blank
 line before a closing `:::`.
 
+A table row whose first cell, or a list item whose one paragraph, is made
+of passages alone (spaces aside) is itself a passage for what they name
+together: the row or the item is shown in those looks, its keys are seen
+by them alone, and the Markdown copies leave it out, line and all, when
+it does not name `all`. So an option for one look, or an option each look
+names its own way, is written
+
+```
+| :look[**Theme** (Omarchy)]{all}:look[**Theme**]{omarchy} | ... |
+| :look[**Row density** (Omarchy: row height)]{all}:look[**Row density**]{mac win}:look[**row height**]{omarchy} | ... |
+```
+
+and its anchor is named after the `all` words, as today
+(`#theme-omarchy`, `#row-density-omarchy-row-height`).
+
 ### 4. The all-looks text
 
 The no-JavaScript page, the `.md` copies and `llms-full.txt` are built
@@ -117,7 +132,9 @@ from the markers, in one style:
   - alike: `Esc`;
   - different: `Ctrl+Cmd+1 on macOS, Alt+1 on Windows`;
   - the Omarchy look's, where it differs and the look can see the key:
-    ` (Ctrl+C in the Omarchy look)` after the rest;
+    ` (Ctrl+C in the Omarchy look)` after the rest. Where it is Windows'
+    key, `Cmd/Ctrl` already says it and nothing is added, and two
+    systems' keys end `on Windows and in the Omarchy look`;
   - a backticked value keeps its backticks.
 - A `:look` passage that names `all` is its text, without the marker;
   one that does not is left out, with its blank lines.
@@ -252,3 +269,13 @@ Three runs, a pull request each, each from `main`:
 - After the pull request's review: a key table follows the switch only
   inside a `:look` passage, so the pages runs 2 and 3 mark keep their
   tables as written until then.
+- While building run 2: the Settings pages' option tables have rows for
+  one look ("Theme (Omarchy)") and options each look names its own way
+  ("Row density (Omarchy: row height)"), and Settings file has list items
+  for one look. A row or a list item made of passages alone is a passage
+  itself, so those show in their looks with their own names and keep their
+  anchors. In the Omarchy look rows take the app's own lowercase names,
+  including four the page did not give before ("timestamptz zone",
+  "production opens read-only", "confirm close with edits", "calendar for
+  dates"). `Cmd/Ctrl+, (Ctrl+, in the Omarchy look)` repeated itself, so a
+  key whose Omarchy value is Windows' is written once.

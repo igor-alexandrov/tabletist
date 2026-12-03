@@ -25,7 +25,8 @@ test('the reading with every look written out', () => {
 	assert.equal(writtenKey('Esc'), 'Esc');
 	assert.equal(writtenKey('Ctrl+Cmd+1', { win: 'Alt+1' }), 'Ctrl+Cmd+1 on macOS, Alt+1 on Windows (Ctrl+Cmd+1 in the Omarchy look)');
 	assert.equal(writtenKey('Ctrl+Cmd+1', { win: 'Alt+1' }, only('mac', 'win')), 'Ctrl+Cmd+1 on macOS, Alt+1 on Windows');
-	assert.equal(writtenKey('Mod+P', { omarchy: 'Ctrl+P' }), 'Cmd/Ctrl+P (Ctrl+P in the Omarchy look)');
+	assert.equal(writtenKey('Mod+P', { omarchy: 'Ctrl+P' }), 'Cmd/Ctrl+P');
+	assert.equal(writtenKey('Cmd+0', { win: 'Ctrl+0', omarchy: 'Ctrl+0' }), 'Cmd+0 on macOS, Ctrl+0 on Windows and in the Omarchy look');
 	assert.equal(writtenKey('Mod+W', {}, only('mac', 'win')), 'Cmd/Ctrl+W');
 	assert.equal(writtenKey('Mod+W', {}, only('mac')), 'Cmd+W');
 	assert.equal(writtenKey('Mod+W', { omarchy: 'Ctrl+W' }, only('omarchy')), 'Ctrl+W');

@@ -5,6 +5,7 @@
 // chosen (directives.mjs).
 
 import { markdownToMdast } from 'satteri';
+import { looksOfBlock } from './directives.mjs';
 import { checkKey, looksOf, seenThrough, writtenFor, writtenKey } from './looks.mjs';
 
 const FEATURES = { directive: true, gfm: true };
@@ -12,14 +13,21 @@ const isLook = (node) => (node.type === 'textDirective' || node.type === 'contai
 const isKey = (node) => node.type === 'textDirective' && node.name === 'key';
 const textOf = (node) => (node.value !== undefined ? node.value : (node.children ?? []).map(textOf).join(''));
 
-/** The directives at the top of a node's subtree, the ones not inside another. */
-function outermost(node) {
+/**
+ * The directives at the top of a node's subtree, the ones not inside
+ * another, each with the looks of the rows and list items for some looks it
+ * sits in.
+ */
+function outermost(node, rows = []) {
 	return (node.children ?? []).flatMap((child) => {
 		if (isLook(child) || isKey(child)) {
 			if (node.type === 'heading') throw new Error(`:${child.name} in a heading`);
-			return [child];
+			return [{ node: child, rows }];
 		}
-		return outermost(child);
+		const block = looksOfBlock(child);
+		// A row or a list item for looks chosen alone is left out, line and all.
+		if (block && !block.includes('all')) return [{ node: child, rows, drop: true }];
+		return outermost(child, block ? [...rows, block] : rows);
 	});
 }
 
@@ -29,13 +37,20 @@ function outermost(node) {
  * leaves the page empty, while one here, in the .md copies' route, fails the
  * build.
  */
-function rewrite(source, from, to, nodes, passages) {
+function rewrite(source, from, to, nodes, outer) {
 	let result = '';
 	let at = from;
-	for (const node of nodes) {
+	for (const { node, rows, drop } of nodes) {
+		const passages = [...outer, ...rows];
 		const start = node.position.start.offset;
 		const end = node.position.end.offset;
 		result += source.slice(at, start);
+		if (drop) {
+			at = end;
+			if (source.startsWith('\r\n', at)) at += 2;
+			else if (source[at] === '\n') at += 1;
+			continue;
+		}
 		if (isKey(node)) {
 			const looks = writtenFor(seenThrough(passages));
 			checkKey(textOf(node), node.attributes ?? {}, looks);
