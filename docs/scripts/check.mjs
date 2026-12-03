@@ -43,6 +43,12 @@ for (const page of pages) {
 	for (const [image] of html.matchAll(/<img\b[^>]*>/g)) {
 		if (!/\salt="/.test(image)) fail(`${page}: a picture without alt text: ${image.slice(0, 100)}`);
 	}
+	// Two elements with one id make a link to it land on the first: the
+	// option rows' anchors (src/markdown/tables.mjs) sit beside the headings'.
+	const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id);
+	for (const id of new Set(ids.filter((id, index) => ids.indexOf(id) !== index))) {
+		fail(`${page}: two elements have the id ${id}`);
+	}
 	// A link that leaves /tabletist would be a broken page on igor.works.
 	for (const [, path] of html.matchAll(/(?:href|src)="(\/(?!tabletist\/|\/)[^"]*)/g)) {
 		fail(`${page}: ${path} is not under /tabletist`);
@@ -56,6 +62,33 @@ for (const file of ['llms.txt', 'llms-full.txt', 'robots.txt', 'sitemap.xml', 's
 for (const page of pages.filter((file) => file.endsWith('/index.html'))) {
 	const markdown = `${page.slice(0, -'/index.html'.length)}.md`;
 	if (!existsSync(join(dist, markdown))) fail(`${markdown} is not in the site`);
+}
+
+// A link to a heading of a page that was split goes on to the heading's new
+// page (src/moved.json, src/components/MovedAnchors.astro). Each id there has
+// left its old page, which carries the script, and is where the map says.
+const idsOf = (page) => {
+	const file = join(dist, page, 'index.html');
+	if (!existsSync(file)) return null;
+	return new Set([...readFileSync(file, 'utf8').matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id));
+};
+const moved = JSON.parse(readFileSync(join(dist, '..', 'src', 'moved.json'), 'utf8'));
+for (const [old, map] of Object.entries(moved)) {
+	const still = idsOf(old);
+	if (!still) {
+		fail(`moved.json: ${old}/ is not in the site`);
+		continue;
+	}
+	if (!readFileSync(join(dist, old, 'index.html'), 'utf8').includes('location.replace(')) {
+		fail(`${old}/index.html: no script sends its moved headings on`);
+	}
+	for (const [id, to] of Object.entries(map)) {
+		const [page, heading] = to.split('/#');
+		const there = idsOf(page.replace(/\/$/, ''));
+		if (still.has(id)) fail(`moved.json: ${old}/#${id} is still on ${old}/`);
+		if (!there) fail(`moved.json: ${old}/#${id} goes to ${to}, which is not in the site`);
+		else if (heading && !there.has(heading)) fail(`moved.json: ${old}/#${id} goes to ${to}, which has no such id`);
+	}
 }
 
 // docs/ also holds the project's specs and plans. They are not the website.

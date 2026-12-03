@@ -1,7 +1,12 @@
 ---
-title: Browsing Data
+title: Browsing data
 description: The sidebar, the data grid, sorting, filters, the row panel, and the Structure and DDL views.
 ---
+
+Everything you do with a table short of changing it: find it in the sidebar,
+page, sort and filter its rows, read one row in full, look at its structure
+and DDL, and copy or export what you select. Changing it is in
+[Editing data](/tabletist/editing-data/).
 
 ## The sidebar
 
@@ -22,7 +27,7 @@ word after it, the settings); in the Omarchy look `/` in the sidebar
 filters its list.
 
 System schemas such as `pg_catalog` and `information_schema` are hidden.
-[A setting](/tabletist/settings-and-files/#the-settings-file)
+[A setting](/tabletist/settings-file/)
 shows them.
 
 ## The data grid
@@ -34,7 +39,7 @@ tags.
 <a class="shot" href="/tabletist/assets/images/macos-table.webp"><img src="/tabletist/assets/images/macos-table.webp" alt="A table's data grid sorted by a column, with a row open in the row panel beside it" width="2560" height="1600" loading="lazy"></a>
 
 - **Pages.** The grid loads 1,000 rows at a time unless you change
-  [Rows per page](/tabletist/settings-and-files/#the-settings-window)
+  [Rows per page](/tabletist/settings-window/#rows-per-page)
   in Settings. Cmd/Ctrl+Alt+Left and Right move between pages.
 - **Moving.** The arrows move a cell at a time. Cmd/Ctrl with an arrow
   goes to the first or last row, or the first or last column, in the
@@ -128,7 +133,7 @@ Above the columns, **Label for foreign keys** names the column that this
 table's rows are read by in the list of a foreign key that points at it,
 and says whether the app picked it (**Automatic**) or you did (**Set by
 you**). The column itself is tagged **label**.
-[Editing Data](/tabletist/editing-data/#the-label-column) says
+[Editing data](/tabletist/editing-data/#the-label-column) says
 what the label does.
 
 - **Change…** (Cmd/Ctrl+L) opens the chooser of columns.
@@ -139,7 +144,7 @@ what the label does.
 
 No cell is edited and nothing is written to the database, so this works on
 a read-only connection. The Omarchy look does the same with `gl` and the
-`:label` lines of [its Structure view](/tabletist/omarchy/#the-structure-view).
+`:label` lines of [its Structure view](/tabletist/omarchy-keys/#the-structure-view).
 
 ## DDL
 

@@ -1,0 +1,265 @@
+---
+title: The connections file
+description: Every key of a saved connection in connections.toml, an example, and agent access changed outside Tabletist.
+---
+
+Saved connections are kept in `connections.toml`, one `[[connections]]`
+table for each. This page shows an example and every key, how Tabletist
+reads the file and what it does with one it cannot read, and how it
+takes agent access changed outside Tabletist.
+
+```toml
+version = 3
+
+[[connections]]
+id          = "6a0c1f0e-5a52-4b7b-9c56-3f0c8f2f7a11"
+name        = "Bookshop production"
+environment = "production"
+read_only   = true
+password    = "keyring"
+ssh_secret  = "ask"
+driver      = "postgres"
+host        = "db.example.com"
+port        = 5432
+user        = "app"
+database    = "bookshop_production"
+tls         = "verify-full"
+ca_file     = "/etc/ssl/bookshop-ca.pem"
+
+[connections.ssh]
+host = "bastion.example.com"
+port = 2222
+user = "deploy"
+auth = "key-file"
+key  = "/home/ada/.ssh/id_ed25519"
+
+[[connections]]
+name        = "Bookshop on disk"
+environment = "local"
+driver      = "sqlite"
+sqlite_path = "/home/ada/bookshop.db"
+```
+
+A Files connection names its folder, or its files, in a
+`[connections.source]` table of its own, a path under your home folder
+written with `~`:
+
+```toml
+[[connections]]
+id          = "c2f1a9d4-1b7e-4f31-8e0a-5d4e2b9c7a10"
+name        = "Bookshop exports"
+environment = "local"
+read_only   = true
+driver      = "files"
+
+[connections.source]
+folder = "~/Data/bookshop-exports"
+```
+
+`files = ["~/Data/bookshop-exports/orders.csv", "…"]` takes the place of
+`folder` for a list of files. A source has one of the two, and only a
+Files connection has one. A file that holds a Files connection says
+`version = 7`.
+
+| Key | Values | Without it |
+| --- | --- | --- |
+| `id` | Any text that no other connection has | Tabletist gives the connection one at the next start |
+| `name` | Text | Required |
+| `group` | Text: the group the picker lists the connection under. A file that holds one says `version = 9` | The picker's own: a name the connection shares with another that has no group (or that name as its group), else Local or Remote |
+| `environment` | `local`, `dev`, `staging`, `production`, `none` | `none` |
+| `read_only` | `true`, `false` | As the environment has it: read-only on production. A Files connection: read-only |
+| `password` | `none`, `keyring`, `ask`, `command` | `none` |
+| `password_command` | With `password = "command"`, and only then: the program that prints the password and its arguments, a list of strings. A file that holds one says `version = 11` | None |
+| `ssh_secret` | `none`, `keyring`, `ask` | `none` |
+| `driver` | `postgres`, `mysql`, `sqlite`, `files` | Required |
+| `host`, `user`, `database` | Text | Empty |
+| `port` | A number up to 65535 | 5432 for PostgreSQL, 3306 for MySQL |
+| `tls` | `disable`, `prefer`, `require`, `verify-ca`, `verify-full` | `prefer` |
+| `ca_file` | The path of a certificate file, PEM or DER | None |
+| `sqlite_path` | The path of a SQLite file | None |
+
+How a Files connection reads its CSV files is its `[connections.csv]`
+table, written only when it is not the defaults, and a change for one
+file is an `[[connections.override]]` table each:
+
+```toml
+[connections.csv]
+header    = "detect"
+delimiter = ";"
+types     = "sample"
+
+[[connections.override]]
+file    = "returns.csv"
+column  = "returned_at"
+read_as = "text"
+```
+
+| Key | Values | Without it |
+| --- | --- | --- |
+| `header` | `detect`, `yes`, `no` | `detect` |
+| `delimiter` | `detect`, `","`, `";"`, `"\t"`, `"\|"`: for `.csv` files, a `.tsv` is always read with a tab | `detect` |
+| `types` | `sample` (from the first 20,000 rows), `all` (from every row), `text` (every column as text) | `sample` |
+
+An override names its `file`, by its name with the extension, as the
+folder has it, which is every file of that name, or by its path
+(`~/Data/archive/orders.csv`), which is that file alone: in a list of
+files from two folders, two files can share a name. It has one of `read_as = "text"` with the `column` it
+reads as text, `null_values = ["N/A"]` (one value or more) with the
+`column` whose values these are read as empty, or `skip = true`, which
+leaves the file out. A column matches the file's in any case. An
+override of a column the file does not have, or of a file the
+connection does not open, does nothing. A file that holds either table
+says `version = 8`.
+
+The saved connections a Files connection attaches are an
+`[[connections.attach]]` table each, in the order they were ticked:
+
+```toml
+[[connections.attach]]
+connection = "6f1c2a9e-…"
+as         = "bookshop_dev"
+```
+
+| Key | Values |
+| --- | --- |
+| `connection` | The `id` of a saved PostgreSQL, MySQL or SQLite connection: renaming it changes nothing here |
+| `as` | The name SQL calls it by: lowercase letters, digits and `_`, once in the connection, and none of DuckDB's own (`main`, `memory`, `system`, `temp`, `information_schema`, `pg_catalog`) |
+
+No password is kept here: each comes from the keyring when the Files
+connection opens. A connection the file attaches that was deleted since
+is said when the Files connection opens, and let go the next time it is
+edited. A file that holds one says `version = 10`.
+
+A PostgreSQL or MySQL connection whose password is a token that expires
+gets it from a command, run before each new connection to the database
+(see [A password from a command](/tabletist/connections/#a-password-from-a-command)):
+
+```toml
+[[connections]]
+name             = "Bookshop production"
+environment      = "production"
+password         = "command"
+password_command = ["gcloud", "sql", "generate-login-token"]
+driver           = "postgres"
+host             = "10.20.0.5"
+user             = "ada@example.com"
+tls              = "require"
+```
+
+For AWS RDS, `["aws", "rds", "generate-db-auth-token", "--hostname",
+"…", "--port", "5432", "--username", "…"]`, with the connection's own
+`host`, `port` and `user`; for Azure,
+`["az", "account", "get-access-token", "--resource-type", "oss-rdbms",
+"--query", "accessToken", "-o", "tsv"]`. The SSH secret is never a
+command's.
+
+A tunnel is the connection's `[connections.ssh]` table: `host`, and
+optionally `port` and `user`, `auth` (`password`, `key-file` or `agent`),
+and with `key-file` the `key` to use.
+
+What agents may do on a connection is its `[connections.agents]` table:
+`access` (`off` or `read`), `rows`, the most rows of an answer (1 to 5000),
+and `timeout_secs`, how long a statement may run (1 to 60). Without the
+table, or a key of it, a connection is `off`, with 500 rows and 10 seconds.
+
+The table can also say which tables agents may not read, with one of two
+lists:
+
+```toml
+[connections.agents]
+access = "read"
+hidden = ["customers", "sales.orders"]
+```
+
+`hidden` names the tables agents may not read, and every other one they
+may. `only` names the tables they may read, and no others, the ones made
+later included: `only = []` hides every table. A name without a schema is
+that table in every schema, and a name with a dot or a double quote in it
+is written in double quotes, with the quote doubled: `sales."q1.orders"`.
+A view over a hidden table is hidden with it, and so are a partition and a
+child table of one. While anything is hidden, agents may not read the
+system catalogs either (`information_schema`, `pg_catalog`, `mysql`,
+`sqlite_schema` and the rest). If a table that `hidden` names is renamed
+or dropped, agents may not use the connection at all until you take the
+name out of the list or put the right one in.
+
+`masked` names the columns whose values agents get as `•••`, every value,
+an empty one too:
+
+```toml
+[connections.agents]
+access = "read"
+masked = ["orders.email", "sales.customers.phone"]
+```
+
+An entry is a table and a column, or a schema, a table and a column, each
+part written as in `hidden`. One without a schema is that column of the
+table of that name in every schema. Agents may select a masked column as
+it is, and may not filter, join, sort, group or compute on it, nor on any
+column of the same name in any table. A view that reads one is refused,
+and so is any view over its table on MySQL. Its partitions and child
+tables have it masked too, and so does a generated column of its table.
+If a column that `masked` names is renamed or dropped, agents may not use
+the connection at all until you take it out of the list or put the right
+one in.
+
+A file in which a connection masks a column says `version = 6`, one in
+which a connection hides a table and masks none says `version = 5`, one
+in which a connection has the table and neither hides nor masks says
+`version = 4`, and one in which none has it stays `version = 3`. Agents
+use the table only while
+`[mcp] enabled` is `true` in `settings.toml`. **Stop agents here**, in a
+connection's Agents tab, stops the agents working on it and sets its
+`access` to `off`, so that an agent that connects again does not see it.
+
+## Agent access changed outside Tabletist
+
+A change to either file that lets agents do more than Tabletist last
+showed you is not applied at once: turning `[mcp] enabled` on, a
+connection's `access` up from `off`, a connection hiding less (a name
+taken out of `hidden` or put into `only`, or a `hidden` list made an
+`only` one), or a connection masking less: a name taken out of `masked`,
+or one that named a column in every schema made to name it in one.
+Tabletist says what
+changed in a bar under the top of the window, and until you answer,
+agents may do what they could before. **Keep** applies the change. **Put
+back** undoes it in the files: it turns `[mcp] enabled` off, sets the
+connection's `access` back to `off`, or puts its tables or its masked
+columns back as they were, and leaves your other settings and connections
+as they are. While a name taken out of `masked` is held, a column put into
+it at the same time is masked at once. A change that
+lets agents do less applies at once.
+
+Turning agents on in Tabletist itself, with **Turn on** in a connection's
+Agents tab or the switch in **Settings › Agents**, is never held. Tabletist keeps what it showed you in
+`agents_shown.json`. Without that file, the first time a version with this
+check starts, whatever you turned on by hand is held once.
+
+Edit the file while Tabletist is closed. Tabletist writes the whole file
+again when you change a connection, so a comment you add is not kept.
+
+Tabletist reads the file strictly. A key it does not know, or a value a key
+cannot have, is an error and not something it skips: a line such as
+`read_onyl = true` must not pass for a connection that may write. When the
+file cannot be read, Tabletist starts with no connections, says which line
+is wrong, and keeps the file beside itself as `connections.toml.bad` (or
+`.bad.1` when that name is taken: the notice says which). Fix the line and
+rename the file back. When each connection last connected is kept. What
+Tabletist says of the line never repeats a value written on it.
+
+Until you rename the file back or remove it, every start says that it is
+there, and loads no connection.
+
+Versions before this one kept the connections in `connections.json`.
+Tabletist reads that file once, at the first start that finds no
+`connections.toml`, writes `connections.toml` and `last_used.json` from
+it, tells you, and leaves it where it is. If the old file itself cannot
+be read, it is kept aside in the same way and nothing is written for
+it, so it is read again once it is mended.
+
+At the next start, which finds `connections.toml`, Tabletist notes in its
+state folder that the connections have moved (`connections.moved`). From
+then on `connections.json` is not read again, whatever becomes of the new
+file: the connections of the day they moved do not come back in place of a
+`connections.toml` that was kept aside or removed. To have the old file
+read once more, remove `connections.moved` as well.

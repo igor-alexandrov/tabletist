@@ -1670,15 +1670,14 @@ masked       = ["orders.email", "\"odd.schema\".orders.phone"]
         assert_eq!(ssh.auth, SshAuth::KeyFile { path: "/id".into() });
     }
 
-    /// The example on the website's page of files is a file the app reads,
-    /// and its first connection is one the app writes just so.
+    /// The example on the website's page of the connections file is a file
+    /// the app reads, and its first connection is one the app writes just so.
     #[test]
     fn the_websites_example_is_read_and_written_as_it_shows() {
         // Windows checks the page out with CRLF line ends.
-        let page = include_str!("../../../../docs/src/content/docs/settings-and-files.md")
+        let page = include_str!("../../../../docs/src/content/docs/connections-file.md")
             .replace("\r\n", "\n");
-        let (_, section) = page.split_once("## The connections file").unwrap();
-        let (_, block) = section.split_once("```toml\n").unwrap();
+        let (_, block) = page.split_once("```toml\n").unwrap();
         let (example, _) = block.split_once("```").unwrap();
         let read = read(example).unwrap();
         // The second connection is shown without an id.

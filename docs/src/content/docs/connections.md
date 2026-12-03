@@ -3,6 +3,12 @@ title: Connections
 description: Every field of a connection, connection URLs, TLS modes, SSH tunnels, host keys, passwords and read-only connections.
 ---
 
+A connection is what Tabletist needs to reach one database, or a folder
+or list of data files: where it is, how to sign in, and how careful to be
+with it. This page goes through the picker, every field, connection
+URLs, TLS, SSH tunnels, passwords and read-only connections. To save your
+first one, start with [Getting started](/tabletist/getting-started/#add-a-connection).
+
 ## The picker
 
 Cmd/Ctrl+O (Ctrl+Shift+C in the Omarchy look) opens the picker with your
@@ -147,8 +153,8 @@ and DuckDB files (`.duckdb`). DuckDB reads them, inside Tabletist.
   three on one line, and how many overrides there are. A change for one
   file, such as a column read as text, shows under them with **Reset**
   (`R` in the Omarchy look, on the override's row); for now an override
-  is written in `connections.toml` (see [Settings and
-  Files](/tabletist/settings-and-files/#the-connections-file)).
+  is written in `connections.toml` (see [The connections
+  file](/tabletist/connections-file/)).
   A connection that is open keeps reading its files as it did when it
   opened, Reconnect included: close it and open it again from the
   connections list to read them with the new settings.
@@ -189,7 +195,7 @@ and DuckDB files (`.duckdb`). DuckDB reads them, inside Tabletist.
   read. A statement that would read another file on the computer, write
   a file or install anything is refused, and the SQL editor only reads.
   With **Open read-only** off, a file's table is edited in the grid and
-  saved: see [Edit files](/tabletist/editing-data/#edit-files).
+  saved: see [Editing files](/tabletist/editing-files/).
   The box's note says that saving rewrites the whole file, and names
   the largest file a save would write again: "Editing is on. Changes
   are kept until you save; saving rewrites the whole file, so orders.csv
@@ -197,7 +203,7 @@ and DuckDB files (`.duckdb`). DuckDB reads them, inside Tabletist.
   line in the warning colour: `[ ] editing on · changes wait for :w,
   which rewrites the whole file (orders.csv 1.6 gb)`. A `.duckdb` file
   is never written again in full: its tables are changed in place
-  ([Edit a .duckdb file](/tabletist/editing-data/#edit-a-duckdb-file)),
+  ([Edit a .duckdb file](/tabletist/editing-files/#edit-a-duckdb-file)),
   so with one the note adds "; .duckdb files are changed in place." (on
   Omarchy `; .duckdb files change in place`), and with only those it
   says "Editing is on. Changes are kept until you save; .duckdb files
@@ -398,7 +404,7 @@ connection. If the key really did change:
 
 1. Quit Tabletist. It reads the file when it starts and writes it when
    you trust a host, so an edit made while it runs can be lost.
-2. Open [`known_hosts.json`](/tabletist/settings-and-files/#files)
+2. Open [`known_hosts.json`](/tabletist/files-and-command-line/)
    and remove the server's entry from `hosts`. Keep the file valid JSON:
    the last entry has no comma after it.
 3. Start Tabletist and connect. It asks about the new key.
@@ -547,7 +553,7 @@ server is on.
   changes until you save.
 
 The file keeps this in the connection's `[connections.agents]` table: see
-[Settings and Files](/tabletist/settings-and-files/#the-connections-file).
+[The connections file](/tabletist/connections-file/).
 
 ## Open read-only
 
@@ -556,18 +562,20 @@ Tabletist: the session itself is read-only on PostgreSQL and MySQL, and a
 SQLite file is opened read-only. A BigQuery connection is read-only with
 the box off too: see [BigQuery](#bigquery).
 
+:::caution
 An Amazon Aurora MySQL reader whose cluster does not forward writes keeps
 the session read-write whatever it is told, and refuses every write
 itself. There the SQL editor's Read-only runs and agents' reads go ahead
 on the reader's word (`innodb_read_only`), and a run fails if a failover
 makes the instance the writer while it runs.
+:::
 
 The box is ticked by default for production, and not for the other
 environments. A Files connection's is ticked whatever its environment.
 Turn it off to edit. A change applies from the next time
 you connect. Where a new production connection's box starts is
 **New production connections open read-only** in
-[Settings](/tabletist/settings-and-files/#the-settings-window).
+[Settings](/tabletist/settings-window/).
 
 Production stays careful with the box off too:
 

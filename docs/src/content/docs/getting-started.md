@@ -1,7 +1,10 @@
 ---
-title: Getting Started
+title: Getting started
 description: Look around with the sample database, then save a connection to your own.
 ---
+
+Try Tabletist on its sample database, save a connection to your own, and
+learn the few keys that get you around.
 
 ## Look around first
 
@@ -70,7 +73,7 @@ TLS, SSH tunnels and where passwords are kept are covered in
 
 Press `?` for a list of the keys, when no text field has the keyboard and
 no dialog is open. They are described in
-[Keyboard Shortcuts](/tabletist/keyboard-shortcuts/).
+[Keyboard shortcuts](/tabletist/keyboard-shortcuts/).
 
 ## Next
 

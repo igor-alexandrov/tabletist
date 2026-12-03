@@ -1,0 +1,110 @@
+---
+title: The administrator's policy
+description: The limits an administrator sets in managed.toml for everyone on the computer, for agents and for each connection.
+---
+
+An administrator can set limits that nobody else on the computer can
+raise, in `managed.toml`. It is kept where only an administrator can
+write, and no variable moves it:
+
+| System | File |
+| --- | --- |
+| Linux | `/etc/tabletist/managed.toml` |
+| macOS | `/Library/Application Support/Tabletist/managed.toml` |
+| Windows | Not read yet |
+
+The file is a floor under your own settings. Each of its limits is
+combined with yours, and the stricter one is in force. Nothing in
+`settings.toml` or `connections.toml` can lift it, and nothing of it is
+written into them: when a rule is removed, you have your own settings
+back. A coding agent runs as you and can edit your files, so this is the
+one limit it cannot undo, as long as it cannot act as an administrator.
+
+```toml
+version = 1
+
+[agents]
+allowed = true           # false: agents cannot be turned on
+log_days_min = 90        # the log of agents' calls keeps a call at least this long
+
+[[rules]]
+name = "Bookshop production"
+match = { driver = "postgres", host = "db.example.com", database = "bookshop_*" }
+read_only = true
+access_max = "read"
+rows_max = 500
+timeout_max_secs = 10
+hidden = ["customers"]
+masked = ["orders.email"]
+
+[[rules]]
+name = "Analytics replica"
+match = { driver = "postgres", host = "replica.example.com" }
+visible_only = ["books", "authors", "orders"]
+
+[[rules]]
+name = "Shared files"
+match = { driver = "sqlite", path = "/srv/shared/*.db" }
+access_max = "off"
+```
+
+| Key | Values | Without it |
+| --- | --- | --- |
+| `version` | `1` | Required |
+| `agents.allowed` | `true`, `false` | `true` |
+| `agents.unmatched` | `"off"`: agents are Off on a connection no rule matches. `"as_set"`: such a connection is as you set it | `"off"` when the file has a rule, `"as_set"` when it has none |
+| `agents.log_days_min` | 1 to 3650 | No least |
+| `rules[].name` | Text | Required |
+| `rules[].match` | `driver`, `host`, `port`, `database`, `path`, each optional, at least one | Required |
+| `rules[].read_only` | `true`: your own sessions on the connection are read-only | As the connection's box says |
+| `rules[].access_max` | `"off"`, `"read"` | No ceiling |
+| `rules[].rows_max` | 1 to 5000 | No ceiling |
+| `rules[].timeout_max_secs` | 1 to 60 | No ceiling |
+| `rules[].hidden` | Tables agents may not read, named as in `connections.toml`: `customers`, or `sales.customers` | Nothing hidden |
+| `rules[].visible_only` | The only tables agents may read, named the same way. Not in a rule that has `hidden` | Every table |
+| `rules[].masked` | Columns whose values agents get as `•••`: `orders.email`, or `sales.orders.email` | Nothing masked |
+
+A rule matches a connection by what it reaches. Each key in `match` must
+match, and `*` in it stands for any run of characters. `host` is compared
+without regard to case, and through an SSH tunnel it is the database's
+host. `path` is a SQLite file's. On a Files connection it matches any
+path the connection reads: its folder, or a file the pattern names
+directly in it, such as `/srv/exports/*.csv`; for a list of files, any
+one of them, or the folder it is in. In `path`, `~` is your home folder.
+A connection's path is compared after its `.` and `..` are taken out,
+so `/home/ada/../../srv/exports` counts as `/srv/exports`; a link is not
+followed. `driver` is `postgres`, `mysql`, `sqlite` or `files`. A key
+the connection has no use for, such as `path` on PostgreSQL, does not
+match. Every rule that
+matches a connection applies. A Files connection can hide no table and
+mask no column: while a rule that matches one has `hidden`,
+`visible_only` or `masked`, agents may not use it at all.
+
+A rule's tables and columns apply beside your own. A table is visible
+to agents only if your Tables setting and every matching rule let it be
+seen, so two `visible_only` lists leave the tables both name. A column
+is masked if you or any matching rule masks it. A view over a hidden
+table is hidden with it, as with your own.
+
+An entry in `hidden` or `masked` that names nothing in the database
+closes the connection to agents, as yours does: a table that was
+renamed is hidden by nothing under its new name. A rule may match
+several databases, and each must have what it names. An entry in
+`visible_only` that names nothing hides more, and stops nothing.
+
+When a rule is why an agent is refused, it is told so, with the same
+code as for your own settings: "customers is hidden for agents by your
+administrator's policy.", or, for a stale entry, "Agents may not use
+this connection until your administrator's policy is fixed.", which
+names no entry. `list_connections` gives each rule's entries apart from
+yours, under `administrator`, without the rule's name.
+
+The file is read when Tabletist starts. The connection editor and
+Settings show your own settings, not the administrator's limits.
+
+Tabletist reads the file strictly. A key it does not know, a value a key
+cannot have, or a version other than 1 makes the whole file unreadable,
+and then, until it is mended, agents are off and every connection is
+read-only. Tabletist says so under the top of the window, with the line,
+and never repeats a value written on it. A file that is not there is no
+policy.

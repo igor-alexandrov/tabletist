@@ -77,7 +77,8 @@ from the disk image as the
   font installed on the Mac (Menlo, or one of your own), which the menu
   lists after them.
 
-<a class="shot" href="/tabletist/assets/images/macos-table-dark.webp"><img src="/tabletist/assets/images/macos-table-dark.webp" alt="The same window in the dark appearance" width="2560" height="1600" loading="lazy"></a>
+<a class="shot dark:sl-hidden" href="/tabletist/assets/images/macos-table-dark.webp"><img src="/tabletist/assets/images/macos-table-dark.webp" alt="The same window in the dark appearance" width="2560" height="1600" loading="lazy"></a>
+<a class="shot light:sl-hidden" href="/tabletist/assets/images/macos-table.webp"><img src="/tabletist/assets/images/macos-table.webp" alt="The same window in the light appearance" width="2560" height="1600" loading="lazy"></a>
 
 ## The keyboard
 
@@ -275,7 +276,7 @@ In its DDL view:
 
 While the completion list is open, Up and Down move in it, Tab accepts
 and Esc closes it. Return accepts too, except when it stays a line break:
-[the SQL Editor guide says when](/tabletist/sql-editor/#completion).
+[the SQL editor guide says when](/tabletist/sql-editor/#completion).
 
 macOS may keep Ctrl+Space for switching input sources. Cmd+I always
 reaches Tabletist.
@@ -323,4 +324,4 @@ is, and **Reveal in Finder** takes you there.
 
 <a class="shot" href="/tabletist/assets/images/macos-settings.webp"><img src="/tabletist/assets/images/macos-settings.webp" alt="The Settings window, with the path of the settings file at the bottom" width="2560" height="1600" loading="lazy"></a>
 
-[Every file is described in Settings and Files](/tabletist/settings-and-files/#files).
+[Every file is described in Files and command line](/tabletist/files-and-command-line/).

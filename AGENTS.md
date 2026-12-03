@@ -188,7 +188,7 @@ from `main`. `docs/superpowers/` is not part of the site: only
 uses 24).
 
     cd docs && npm ci
-    npm run check        # build and check, as docs.yml does
+    npm run check        # test, build and check, as docs.yml does
     npm run dev          # http://localhost:4321/tabletist/
 
 - Update the pages when user-visible behaviour, settings, files or keys
@@ -199,25 +199,48 @@ uses 24).
   without one. The keys are `BINDINGS` in
   `crates/tabletist-core/src/keymap.rs`: `keyboard-shortcuts.md` follows its
   macOS column, written for macOS and Windows together, `macos.md` writes
-  that column with Cmd, and `omarchy.md` writes the Omarchy column, the keys
-  of its dialogs too. `settings-and-files.md` follows
+  that column with Cmd, and `omarchy-keys.md` writes the Omarchy column, the
+  keys of its dialogs too. The settings pages (`settings-window.md`,
+  `settings-file.md`, `connections-file.md`, `files-and-command-line.md`
+  and `administrator-policy.md`) follow
   `crates/tabletist-core/src/settings.rs` and
-  `crates/tabletist-core/src/paths.rs`, and a test reads its
-  connections file example.
+  `crates/tabletist-core/src/paths.rs`, and a test reads
+  `connections-file.md`'s example.
 - The site is served under `/tabletist`. Link to a page with
   `/tabletist/name/`, never with a bare `/name/`; the build fails on a link
   to a page or heading that does not exist. A heading's text is its anchor,
   and the README and the app link to some (`/download/#install-it-the-release-archive`),
   so renaming one breaks those links. A new page goes into the sidebar in
   `docs/src/sidebar.mjs`; `llms.txt` and `llms-full.txt` list only the
-  pages there.
+  pages there. When a page is split, links to its old headings keep
+  working: `docs/src/moved.json` names, for each id the old page lost, the
+  page and heading where it is now, `MovedAnchors.astro` sends a link
+  there, and `npm run check` fails on an entry that does not land. Read
+  the old page's ids from its built HTML before the split.
 - The icon and the screenshots stay in `assets/`: `docs/scripts/repo-assets.mjs`
   copies the icon and every picture in `assets/screenshots/` into the site
   at build time. Do not copy them into `docs/`. A page shows one as
   `<a class="shot" href="/tabletist/assets/images/name.webp"><img src="/tabletist/assets/images/name.webp" alt="..." width="2560" height="1600" loading="lazy"></a>`,
   with the picture's size if it is not 2560 by 1600.
   The site's are lossless WebP, rendered from the scenes of `src/shots.rs`
-  (the Bookshop data, never a real project's).
+  (the Bookshop data, never a real project's). Where `name-dark.webp` sits
+  beside `name.webp`, the site shows it in dark mode by itself
+  (`docs/src/markdown/shots.mjs`): a page names the light one only. A
+  link whose class is more than `shot` is left alone, as on `macos.md`,
+  which shows the other appearance than the reader's on purpose.
+- Page titles and headings are in sentence case ("Browsing data"); a menu
+  item quoted from the app keeps its own capitals.
+- Two kinds of table are drawn by their header row
+  (`docs/src/markdown/tables.mjs`), so the pages stay plain Markdown: a
+  table whose headers are Option, Key or Menu, then Choices or Values,
+  then Default or Without it, is drawn as a list, with an anchor on each row named after
+  its first cell (`#rows-per-page`), and a Keys or Press column has its keys
+  drawn as keycaps. Write keys there as `Ctrl+Shift+C`, joined by `+`;
+  `npm test` covers how a cell is split into keys and words.
+- A `:::caution` aside is for what can lose work or write where it should
+  not (production, read-only, edits discarded without asking); a `:::note`
+  for what a reader needs before a task (a writable connection, a server
+  feature). Plain paragraphs carry the rest.
 - The pages name no version, so a release does not touch them.
 - The paths that start `docs.yml` are listed twice, as in `packaging.yml`.
   Change them together.

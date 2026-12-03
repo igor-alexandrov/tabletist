@@ -2,7 +2,11 @@
 // Starlight's own footer, then the Simple Analytics image that counts a visit
 // without JavaScript. Every page has the footer, so every page counts once.
 import Default from '@astrojs/starlight/components/Footer.astro';
+import MovedAnchors from './MovedAnchors.astro';
+import ShotZoom from './ShotZoom.astro';
 ---
 
 <Default><slot /></Default>
+<ShotZoom />
+<MovedAnchors />
 <noscript><img src="https://queue.simpleanalyticscdn.com/noscript.gif" alt="" referrerpolicy="no-referrer-when-downgrade" /></noscript>
