@@ -16,15 +16,11 @@ group the prefix is dropped (`book_covers` shows as `covers`), the group's
 tables stand in from its name, and a line runs along them; the pointer
 over one shows its full name. Groups have
 one level: `book_cover_sizes` sits under `book_` as `cover_sizes`. You can
-also list them flat, with full names. On macOS and Windows, the objects you opened recently
-are listed above them.
+also list them flat, with full names. :look[On macOS and Windows, the objects you opened recently are listed above them.]{all}:look[The objects you opened recently are listed above them.]{mac win}
 
-Quick open (Cmd+P on macOS, Ctrl+P on Windows and Omarchy) finds any
+Quick open (:key[Mod+P]{omarchy="Ctrl+P"}) finds any
 table or view by name without the sidebar, in this connection or in every
-open one. On macOS and Windows the sidebar's "Find any object…" field
-opens it, and `>` typed first lists the commands instead (and, with a
-word after it, the settings); in the Omarchy look `/` in the sidebar
-filters its list.
+open one. :look[On macOS and Windows the sidebar's "Find any object…" field opens it, and `>` typed first lists the commands instead (and, with a word after it, the settings); in the Omarchy look `/` in the sidebar filters its list.]{all}:look[The sidebar's "Find any object…" field opens it, and `>` typed first lists the commands instead (and, with a word after it, the settings).]{mac win}:look[In the sidebar, `/` filters its list.]{omarchy}
 
 System schemas such as `pg_catalog` and `information_schema` are hidden.
 [A setting](/tabletist/settings-file/)
@@ -40,26 +36,22 @@ tags.
 
 - **Pages.** The grid loads 1,000 rows at a time unless you change
   [Rows per page](/tabletist/settings-window/#rows-per-page)
-  in Settings. Cmd/Ctrl+Alt+Left and Right move between pages.
-- **Moving.** The arrows move a cell at a time. Cmd/Ctrl with an arrow
-  goes to the first or last row, or the first or last column, in the
-  macOS and Windows looks.
+  in Settings. :key[Mod+Alt+Left and Right]{omarchy="Ctrl+Alt+Left and Right"} move between pages.
+- **Moving.** The arrows move a cell at a time. :look[Cmd/Ctrl with an arrow goes to the first or last row, or the first or last column, in the macOS and Windows looks.]{all}:look[:key[Mod] with an arrow goes to the first or last row, or the first or last column.]{mac win}
 - **Sorting.** Click a column's header to sort by it: ascending, then
   descending, then not at all. The server does the sorting.
 - **Counts.** The footer shows the range you are looking at and the
   table's size. For a large table the size is the database's estimate, such
   as `~1.2M`. Click **Count** for the exact number.
-- **Cancel.** Cmd/Ctrl+. cancels a running query. In the Omarchy look
-  the key is Ctrl+C.
-- **Reload.** Cmd/Ctrl+R loads the page again. In the Omarchy look the
-  key is `R`.
+- **Cancel.** :key[Mod+.]{omarchy="Ctrl+C"} cancels a running query.
+- **Reload.** :key[Mod+R]{omarchy="`R`"} loads the page again.
 
 A table without a primary key is marked **Unordered**: its rows may move
 between pages.
 
 ## Filters
 
-Press Cmd/Ctrl+F, or click **Add filter**. A filter is a list of
+Press :key[Mod+F]{omarchy="Ctrl+F"}, or click **Add filter**. A filter is a list of
 conditions, and a row must match all of them. Each condition is a column,
 an operator and a value:
 
@@ -84,7 +76,7 @@ On MySQL, a raw WHERE reads `"..."` as a string, and names take backticks.
 ## The row panel
 
 Select a row and the panel on the right shows every one of its fields,
-with long text and JSON documents laid out to read. Cmd/Ctrl+Shift+R
+with long text and JSON documents laid out to read. :key[Mod+Shift+R]{omarchy="Ctrl+Shift+R"}
 shows or hides it, and a connection opens with it as its window last
 left it.
 
@@ -108,10 +100,8 @@ text; on SQLite a number reads as a number, `true` and `false` as 1 and
 0, and `null` as NULL. On PostgreSQL a text column that holds JSON is cast
 to `jsonb` first.
 The whole document's first and last lines offer only **Copy value**.
-From the keyboard, press Right on a JSON field to go into its tree (`l`
-in the Omarchy look), move to a line, and copy its value with Mod+C or its
-path with Cmd+Alt+C on macOS and Ctrl+Shift+C on Windows (`yy` and `yp`).
-In the macOS and Windows looks, Shift+F10 opens its menu.
+From the keyboard, press :key[Right]{omarchy="`l`"} on a JSON field to go into its tree, move to a line, and copy its value with :key[Mod+C]{omarchy="`yy`"} or its path with :key[Cmd+Alt+C]{win="Ctrl+Shift+C" omarchy="`yp`"}.
+:look[In the macOS and Windows looks, Shift+F10 opens its menu.]{all}:look[:key[Shift+F10] opens its menu.]{mac win}
 
 A foreign key has a link next to it that opens the row it points to.
 
@@ -136,20 +126,20 @@ you**). The column itself is tagged **label**.
 [Editing data](/tabletist/editing-data/#the-label-column) says
 what the label does.
 
-- **Change…** (Cmd/Ctrl+L) opens the chooser of columns.
-- Click a column's line and press Cmd/Ctrl+Alt+L to use that column, or
-  right-click the line for **Use as label**. With the keyboard, Tab or F6
-  comes to the columns, and Up and Down move between them.
+:::look{mac win all}
+- **Change…** (:key[Mod+L]) opens the chooser of columns.
+- Click a column's line and press :key[Mod+Alt+L] to use that column, or
+  right-click the line for **Use as label**. With the keyboard, :key[Tab] or :key[F6]
+  comes to the columns, and :key[Up] and :key[Down] move between them.
 - **Use Automatic** hands the pick back to the app.
+:::
 
 No cell is edited and nothing is written to the database, so this works on
-a read-only connection. The Omarchy look does the same with `gl` and the
-`:label` lines of [its Structure view](/tabletist/omarchy-keys/#the-structure-view).
+a read-only connection. :look[The Omarchy look does the same with `gl` and the `:label` lines of [its Structure view](/tabletist/omarchy-keys/#the-structure-view).]{omarchy all}
 
 ## DDL
 
-Ctrl+Cmd+1, 2 and 3 show a table's rows, its structure and its DDL on
-macOS, and Alt+1, 2 and 3 on Windows.
+:look[Ctrl+Cmd+1, 2 and 3 show a table's rows, its structure and its DDL on macOS, and Alt+1, 2 and 3 on Windows.]{all}:look[:key[Ctrl+Cmd+1], :key[2] and :key[3] show a table's rows, its structure and its DDL.]{mac}:look[:key[Alt+1], :key[2] and :key[3] show a table's rows, its structure and its DDL.]{win}:look[`r`, `s` and `S` show a table's rows, its structure and its DDL, from any of them.]{omarchy}
 
 **DDL**, the third view of a table, a view or a materialized view, shows
 its definition as text you can select and copy but not change, in the SQL
@@ -180,7 +170,7 @@ view only ends one with `;` where it has none, and sets the statements
 apart.
 
 The definition is read once, the first time the view shows, and kept with
-the tab: Reload (Cmd/Ctrl+R, or **Reload** over the text) reads it again,
+the tab: Reload:look[ (Cmd/Ctrl+R, or **Reload** over the text)]{all}:look[ (:key[Mod+R], or **Reload** over the text)]{mac win}:look[ (`R`)]{omarchy} reads it again,
 with the rows and the structure, as Reload does in the other views.
 Reading it only reads the catalog, and adds nothing to History. Where the
 connection's user may not read it, the view shows the database's error
@@ -189,8 +179,8 @@ and **Try again**, never part of a text; Rows and Structure still work.
 Over the text, **Table**, **Indexes**, **Triggers** and **Comments** go to
 that part, with how many statements each holds; a part with nothing is not
 listed, and the one at the top of the text is marked. A part near the end
-cannot come to the top: its link stays marked until you scroll. **Copy** (Cmd/Ctrl+Shift+C) copies the selected text, or all of it
-with nothing selected. **Open in SQL editor** (Alt+Enter, Option+Return on macOS) puts
+cannot come to the top: its link stays marked until you scroll. **Copy**:look[ (Cmd/Ctrl+Shift+C)]{all}:look[ (:key[Mod+Shift+C])]{mac win}:look[ (`y`)]{omarchy} copies the selected text, or all of it
+with nothing selected. **Open in SQL editor**:look[ (Alt+Enter, Option+Return on macOS)]{all}:look[ (:key[Option+Return])]{mac}:look[ (:key[Alt+Enter])]{win}:look[ (`e`)]{omarchy} puts
 the text in a new SQL editor that runs nothing until you run it. It opens
 read-only or not as Settings › Editor says for a new tab, and always
 read-only on production or on a connection that cannot write. On
@@ -198,20 +188,24 @@ production, the table's name has the production badge beside it.
 
 ## Selecting
 
-Each row has its number at the left of the grid. On macOS and Windows:
+Each row has its number at the left of the grid.:look[ On macOS and Windows:]{all}
 
+:::look{mac win all}
 - Click a cell to select it. Drag over cells, Shift-click another cell,
-  or hold Shift and press the arrows to select the cells between them.
+  or hold :key[Shift] and press the arrows to select the cells between them.
   The footer says how many rows and columns they are.
 - Click a row's number to select the row. Shift-click another number to
-  select the rows between them, and Cmd/Ctrl-click one to add it or take
-  it out. Shift+Space selects the rows of the selected cells, and
-  Cmd/Ctrl+A every row loaded.
+  select the rows between them, and :look[Cmd/Ctrl-click]{all}:look[Cmd-click]{mac}:look[Ctrl-click]{win} one to add it or take
+  it out. :key[Shift+Space] selects the rows of the selected cells, and
+  :key[Mod+A] every row loaded.
+:::
 
+:::look{omarchy all}
 In the Omarchy look, `v` starts a selection of cells on the cursor's
 cell, `Ctrl+V` a block, and `V` whole rows. The moves stretch it, the
 status line says its mode (`-- VISUAL --`, `-- VISUAL BLOCK --`,
-`-- VISUAL LINE --`) and its size, and Esc leaves it.
+`-- VISUAL LINE --`) and its size, and :key[Esc] leaves it.
+:::
 
 A selection holds the rows loaded on the page. Filtering, sorting,
 reloading and going to another page end it. A SQL result's rows are
@@ -219,11 +213,9 @@ selected the same way.
 
 ## Copying
 
-On macOS and Windows, Cmd/Ctrl+C copies the selection with tabs between
-the values and a line for each row (the selected cell alone, without a
-selection), and Cmd/Ctrl+Shift+C its rows whole. In the Omarchy look `y`
-copies the selection, so `v` then `y` copies the cell, and `yy` copies the
-cursor's row. One cell alone is copied as it is: its tabs and line breaks
+:look[On macOS and Windows, Cmd/Ctrl+C copies the selection with tabs between the values and a line for each row (the selected cell alone, without a selection), and Cmd/Ctrl+Shift+C its rows whole.]{all}:look[:key[Mod+C] copies the selection with tabs between the values and a line for each row (the selected cell alone, without a selection), and :key[Mod+Shift+C] its rows whole.]{mac win}
+:look[In the Omarchy look `y` copies the selection, so `v` then `y` copies the cell, and `yy` copies the cursor's row.]{all}:look[`y` copies the selection, with tabs between the values and a line for each row, so `v` then `y` copies the cell, and `yy` copies the cursor's row.]{omarchy}
+One cell alone is copied as it is: its tabs and line breaks
 kept, a NULL as `NULL`, and a 16-byte value as the UUID the grid shows.
 Anything more, rows or a range, is written with a tab, a line break, a
 carriage return or a backslash inside a value as `\t`, `\n`, `\r` or
@@ -231,7 +223,7 @@ carriage return or a backslash inside a value as `\t`, `\n`, `\r` or
 
 **Copy as** copies the selection in another format: CSV, TSV, JSON,
 Markdown or SQL INSERT, or only the names of its columns, ready for a
-`SELECT` list. Open it with Cmd/Ctrl+Alt+C (`gy` in the Omarchy look) and
+`SELECT` list. Open it with :key[Mod+Alt+C]{omarchy="`gy`"} and
 pick with one letter: `C`, `T`, `J`, `M`, `S` or `N`. A right-click on a
 cell offers it too, as does **Copy row ▾** at the top of the row panel for
 its row. With no range selected it copies the cursor's row. Values are
@@ -247,36 +239,28 @@ copied, and the toast says so. Copying records nothing in the history.
 ## Exporting
 
 **Export…** writes a table, or a SQL editor's result, to a file or to
-the clipboard: in the table's header, in **File › Export…**, or with
-Cmd/Ctrl+Shift+E on the table in front or the one selected in the
-sidebar. In the Omarchy look press `E` on the rows or on a table in the
-sidebar, or type `:export`, or `:export json` to start in that format.
+the clipboard: in the table's header:look[, in **File › Export…**,]{mac win all} or with :look[Cmd/Ctrl+Shift+E]{all}:look[:key[Mod+Shift+E]]{mac win}:look[`E`]{omarchy} on the table in front or the one selected in the
+sidebar.:look[ In the Omarchy look press `E` on the rows or on a table in the sidebar, or type `:export`, or `:export json` to start in that format.]{all}:look[ Type `:export`, or `:export json` to start in that format.]{omarchy}
 
 There are other ways in:
 
 - **The sidebar:** right-click a table or view for **Open**,
   **Structure**, **DDL**, **Copy name** and **Export…**. **Import…** is
   there for later.
-- **Quick open:** `> Export reviews…` exports the table in front, and
-  `> Export a table…` lists the connection's tables and views for you to
-  pick one, which opens with the export over it. With a table or view
-  picked in quick open, Cmd/Ctrl+Shift+E (`Ctrl+E` in the Omarchy look)
-  opens it with the export over it. **File › Export a Table…** is the
-  same as the second row. It has no key of its own: give it one in
-  **Settings › Keyboard**.
+- **Quick open:** :look[`> Export reviews…` exports the table in front, and `> Export a table…` lists the connection's tables and views for you to pick one, which opens with the export over it.]{mac win all}
+  :look[With]{mac win all}:look[with]{omarchy} a table or view picked in quick open, :key[Mod+Shift+E]{omarchy="Ctrl+E"}
+  opens it with the export over it.:look[ **File › Export a Table…** is the same as the second row. It has no key of its own: give it one in **Settings › Keyboard**.]{mac win all}
 - **The grid:** right-click a table's or a result's rows for **Export selection…**. It
   starts on the selected rows (on a single cell, its row). A block of
   cells starts on its own columns too, ticked under **Choose**, so the
   export holds just what you selected. With a range selected,
-  Cmd/Ctrl+Shift+E, `E` and the header's **Export…** start the same way;
+  :look[Cmd/Ctrl+Shift+E, `E`]{all}:look[:key[Mod+Shift+E]]{mac win}:look[`E`]{omarchy} and the header's **Export…** start the same way;
   with none they start on all the rows matching the filter.
 - **Copy as:** when a table's selection is more than the clipboard takes,
   the toast offers **Export…**, which opens the export of that selection
   in the same format, to a file (Copy rows as TSV's, with every column).
-  In the Omarchy look the status line says `E export`, and the selection
-  stays for `E`. A SQL result's copy offers the same.
-- **The row panel:** **Copy row ▾** ends with **Export row…**
-  (Cmd/Ctrl+Shift+E on the panel, `E` in the Omarchy look), which exports
+  :look[In the Omarchy look the status line says `E export`, and the selection stays for `E`.]{omarchy all} A SQL result's copy offers the same.
+- **The row panel:** **Copy row ▾** ends with **Export row…**:look[ (Cmd/Ctrl+Shift+E on the panel, `E` in the Omarchy look)]{all}:look[ (:key[Mod+Shift+E] on the panel)]{mac win}:look[ (`E`)]{omarchy}, which exports
   the panel's row alone, whatever else is selected.
 
 The sheet asks for:
@@ -289,9 +273,7 @@ The sheet asks for:
   others are read again from the database. **Count exactly** counts the
   rows matching a filter, which have no estimate.
 - **Columns:** all of them, or **Choose** to leave some out and reorder
-  them. Space includes or leaves out a column, Alt+Up and Alt+Down move it
-  (`K` and `J` in the Omarchy look), and in the macOS look a drag on its
-  handle moves it too.
+  them. :key[Space] includes or leaves out a column, :look[Alt+Up and Alt+Down move it (`K` and `J` in the Omarchy look), and in the macOS look a drag on its handle moves it too.]{all}:look[:key[Alt+Up] and :key[Alt+Down] move it, and a drag on its handle moves it too.]{mac win}:look[`K` and `J` move it.]{omarchy}
 - **Destination:** a file, or the clipboard (up to 10,000 rows and 20 MB).
 
 **Review SQL** shows the `SELECT` the export will run, before anything
@@ -301,32 +283,16 @@ read-only connections can export too. A change not yet saved is not
 exported, and the sheet says so. Values are written as the database
 holds them, and a value the grid cuts off at 256 KiB is written whole.
 
-In the macOS look the system's save panel names the file (on Linux, the
-desktop's). In the Omarchy look the sheet's **save to** line does: your downloads folder
-first, and a name you type without a folder goes there too. As you type,
-the line lists up to eight names of its folder that start with what you
-typed, folders first: Ctrl+N and Ctrl+P (or Down and Up) move in the
-list, Enter takes a name (a folder then lists its own), and Esc closes
-the list. Names starting with a dot are listed once you type the dot.
-Ctrl+O opens the desktop's save dialog instead; the name you choose there
-fills the line, and nothing is written until you press Enter. Changing the
-format changes the name's ending, and typing a known ending changes the
-format. `:w ~/Downloads/reviews.csv` writes the table straight away, in
-the format of its ending, with the filter and the sort, and `:w!` replaces
-a file of that name. `:w` alone still saves your changes to the database.
+:look[In the macOS look the system's save panel names the file (on Linux, the desktop's).]{all}:look[The system's save panel names the file (on Linux, the desktop's).]{mac win}
+:look[In the Omarchy look the sheet's **save to** line does: your downloads folder first, and a name you type without a folder goes there too. As you type, the line lists up to eight names of its folder that start with what you typed, folders first: :key[Ctrl+N] and :key[Ctrl+P] (or :key[Down] and :key[Up]) move in the list, :key[Enter] takes a name (a folder then lists its own), and :key[Esc] closes the list. Names starting with a dot are listed once you type the dot. :key[Ctrl+O] opens the desktop's save dialog instead; the name you choose there fills the line, and nothing is written until you press :key[Enter]. Changing the format changes the name's ending, and typing a known ending changes the format. `:w ~/Downloads/reviews.csv` writes the table straight away, in the format of its ending, with the filter and the sort, and `:w!` replaces a file of that name. `:w` alone still saves your changes to the database.]{omarchy all}
 
 The file is written to a hidden temporary file beside it, then renamed
 into place, so a cancel or a failure never leaves half a file under its
 name. It is readable by your account only. While it runs the toast shows
 how far it is (hide it with ×; the pill at the bottom right brings it
-back), with **Cancel**; the Omarchy status line shows it too, and
-`:export cancel` stops it. When it is done the toast offers **Show in
-Finder** (**Show in folder** on Windows and Linux, `go` in the Omarchy
-look). A failure stays until you dismiss it,
+back), with **Cancel**:look[; the Omarchy status line shows it too, and `:export cancel` stops it]{omarchy all}. When it is done the toast offers :look[**Show in Finder** (**Show in folder** on Windows and Linux, `go` in the Omarchy look)]{all}:look[**Show in Finder**]{mac}:look[**Show in folder**]{win}:look[**Show in folder** (`go`)]{omarchy}. A failure stays until you dismiss it,
 with what to do next: **Try again**, **Choose folder…** or **Review SQL**.
-In the Omarchy look `:export` does what the line offers: it tries again,
-shows the SQL after a timeout, or opens the float for another name, and
-Esc puts the line away.
+:look[In the Omarchy look `:export` does what the line offers: it tries again, shows the SQL after a timeout, or opens the float for another name, and :key[Esc] puts the line away.]{omarchy all}
 
 Tabletist sets no time limit on an export, but the server's own still
 applies: on PostgreSQL an export is one statement, so a
@@ -336,27 +302,14 @@ written, so slow writing counts too, up to the last rows; writing them
 out after that does not. An export it ends fails with **Review SQL**;
 ask for a longer limit, or export fewer rows at a time.
 
-Several exports can run at once, each on its own connection. In the
-macOS and Windows looks their toasts stack at the bottom, the newest
-last, each with its own **Cancel** and ×, and each hidden one is a pill
-of its own at the bottom right. Cmd/Ctrl+Shift+E and **File › Export…**
-always open the sheet for one more, and quick open finds **Cancel
-exporting reviews.csv** (**Cancel copying** for the clipboard) for each
-one running, once you type a word or `>`. The Omarchy status line
-names them all while two or more run (`2 exports · reviews.csv 58% ·
-events.jsonl 4,000 rows · :export cancel`), and `:export cancel` then asks
-which: a digit, or Ctrl+N and Ctrl+P then Enter, cancels the one picked,
-and Esc closes it. An end takes the line while it shows, the last to end
-first, and `go`, Esc and `:export` act on that one.
+Several exports can run at once, each on its own connection.
+:look[In the macOS and Windows looks their toasts stack at the bottom, the newest last, each with its own **Cancel** and ×, and each hidden one is a pill of its own at the bottom right. Cmd/Ctrl+Shift+E and **File › Export…** always open the sheet for one more, and quick open finds **Cancel exporting reviews.csv** (**Cancel copying** for the clipboard) for each one running, once you type a word or `>`.]{all}:look[Their toasts stack at the bottom, the newest last, each with its own **Cancel** and ×, and each hidden one is a pill of its own at the bottom right. :key[Mod+Shift+E] and **File › Export…** always open the sheet for one more, and quick open finds **Cancel exporting reviews.csv** (**Cancel copying** for the clipboard) for each one running, once you type a word or `>`.]{mac win}
+:look[The Omarchy status line names them all while two or more run (`2 exports · reviews.csv 58% · events.jsonl 4,000 rows · :export cancel`), and `:export cancel` then asks which: a digit, or :key[Ctrl+N] and :key[Ctrl+P] then :key[Enter], cancels the one picked, and :key[Esc] closes it. An end takes the line while it shows, the last to end first, and `go`, :key[Esc] and `:export` act on that one.]{omarchy all}
 
 An export to the clipboard that turns out larger than the clipboard
-takes offers **Export…** to a file instead (`:export` in the Omarchy
-look).
+takes offers **Export…** to a file instead:look[ (`:export` in the Omarchy look)]{all}:look[ (`:export`)]{omarchy}.
 
-In the macOS and Windows looks Cmd/Ctrl+Shift+' moves the keyboard to
-the newest export's toast (or to Copy as's offer): Tab and Shift+Tab go
-round every toast's buttons, top to bottom, Return or Space presses one,
-and Esc gives the keyboard back to where it was.
+:look[In the macOS and Windows looks Cmd/Ctrl+Shift+' moves the keyboard to the newest export's toast (or to Copy as's offer): Tab and Shift+Tab go round every toast's buttons, top to bottom, Return or Space presses one, and Esc gives the keyboard back to where it was.]{all}:look[:key[Mod+Shift+'] moves the keyboard to the newest export's toast (or to Copy as's offer): :key[Tab] and :key[Shift+Tab] go round every toast's buttons, top to bottom, :key[Enter] or :key[Space] presses one, and :key[Esc] gives the keyboard back to where it was.]{mac win}
 
 When an export to a file finishes while Tabletist is not the window in
 front, it tells you: a desktop notification on Linux ("Exported 31,400
@@ -371,10 +324,7 @@ nothing. **File › Import…** is there for later and does nothing yet.
 
 A [SQL editor's](/tabletist/sql-editor/) result exports as a table
 does: **Export…** at the right of the results bar (on Results and on
-Messages), Cmd/Ctrl+Shift+E, `E` on the result's rows or `:export` in the
-Omarchy look, **Export selection…** on the rows' right-click menu, and
-`> Export result of Query 1…` in quick open, and **File › Export…** with
-the editor in front. **Copy as** beside it opens
+Messages), :look[Cmd/Ctrl+Shift+E, `E` on the result's rows or `:export` in the Omarchy look]{all}:look[:key[Mod+Shift+E]]{mac win}:look[`E` on the result's rows or `:export`]{omarchy}, **Export selection…** on the rows' right-click menu:look[, and `> Export result of Query 1…` in quick open, and **File › Export…** with the editor in front]{mac win all}. **Copy as** beside it opens
 the [Copy as](#copying) menu on the cells you picked. The sheet is
 **Export result**, and its file is named `query-1.csv` (for Query 1).
 
@@ -396,8 +346,7 @@ Its rows are:
 
 SQL INSERT writes into a table named `result`, with no `CREATE TABLE`
 (there is no table to read one from). Nothing exports while the editor
-runs, nor a result with no rows. `:w ~/Downloads/query-1.csv`
-writes the rows already loaded, at once. Running it again is recorded in
+runs, nor a result with no rows. :look[`:w ~/Downloads/query-1.csv` writes the rows already loaded, at once.]{omarchy all} Running it again is recorded in
 the history as an **Export** of the editor ("Query 1"); exporting the
 loaded or selected rows records nothing.
 
