@@ -69,15 +69,21 @@ from a command"), and brought in line with the code the same day:
 
 - On the backend, never on the UI thread, right before each new database
   connection: an open, a Reconnect, a session woken after it was closed for
-  being idle, the dialog's Test, a Files connection that attaches it, and
-  each session an agent opens. Nothing is cached: a reconnect after the token
+  being idle, the dialog's Test, an export's own session, a Files
+  connection that attaches it, and each session an agent opens. Nothing is cached: a reconnect after the token
   expired gets a new one.
 - Run as its words, not through a shell. Stdin is empty. What it prints on
   stdout is the password, less the line ending at its end; one line, not
   empty. The program is found on the `PATH`; the pages say to give the whole
   path on macOS, where an app opened from the Finder or the Dock has a short
   one, and to name `gcloud.cmd` with its extension on Windows.
-- It may take 30 seconds; then it is stopped.
+- It may take 30 seconds; then it is stopped. An agent's open gets those
+  30 seconds for each command it runs on top of its own 20, so the
+  command's limit is the one that stops it.
+- Its output is read as it runs into bounded buffers: more than 64 KB on
+  stdout stops it ("printed more than 64 KB"), and only the last 4 KB of
+  stderr are kept. One line ending is taken off the end, so a blank line
+  after the token is a second line.
 - The token goes from the command to the connect on the backend: the app
   never holds it, and it is never logged, written to History or to the
   agents' log, or shown.

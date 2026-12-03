@@ -18219,6 +18219,35 @@ masked = ["orders.email"]
         ));
     }
 
+    /// An export opens a session of its own: it gets the command, to run
+    /// as that session opens, and no password of the tab's.
+    #[test]
+    fn an_export_from_a_password_command_connection_takes_the_command() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .password_command = vec!["gcloud".into(), "sql".into()];
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect { tab, conn });
+        app.workspace_mut(tab).unwrap().secrets.password = Some("stale".into());
+        let opener = app.export_opener(app.workspace(tab).unwrap());
+        assert_eq!(
+            opener.password_command.as_deref(),
+            Some(&["gcloud".to_owned(), "sql".into()][..])
+        );
+        assert_eq!(opener.secrets.password, None);
+        // A connection that keeps its password sends the tab's, and no
+        // command.
+        app.workspace_mut(tab).unwrap().password_mode = PasswordMode::Keyring;
+        let opener = app.export_opener(app.workspace(tab).unwrap());
+        assert_eq!(opener.password_command, None);
+        assert_eq!(opener.secrets.password.as_deref(), Some("stale"));
+    }
+
     /// Ticking the box deletes the password the keyring kept, keeps
     /// nothing typed, and the Test fetches its password from the command.
     #[test]
