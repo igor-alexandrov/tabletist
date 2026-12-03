@@ -272,7 +272,8 @@ pub fn show(
     };
     let mut actions = Vec::new();
     if !look.terminal {
-        status_bar(ui, skin, searching);
+        let named = super::pane_hints::Named::of(ui.ctx(), tab, workspace);
+        status_bar(ui, skin, searching, named);
     }
     // The boards' `surface`: the content's white (the window's colour
     // here), as a table's grid and the Agents tab have it.
@@ -1376,8 +1377,14 @@ fn search_footer(ui: &mut egui::Ui, keys: &Keys, skin: Skin<'_>) {
     );
 }
 
-/// The macOS status bar under the screen: that no table is open.
-fn status_bar(ui: &mut egui::Ui, skin: Skin<'_>, searching: bool) {
+/// The desktop looks' status bar under the screen: the pane the shortcuts
+/// reach (`named`), and that no table is open.
+fn status_bar(
+    ui: &mut egui::Ui,
+    skin: Skin<'_>,
+    searching: bool,
+    named: Option<super::pane_hints::Named>,
+) {
     let (look, palette) = (skin.look, skin.palette);
     egui::Panel::bottom(egui::Id::new(("start-status", skin.tab.0)))
         .exact_size(STATUS_BAR)
@@ -1396,9 +1403,15 @@ fn status_bar(ui: &mut egui::Ui, skin: Skin<'_>, searching: bool) {
             let text = gettext(skin.locale, "No table open");
             let rect = ui.max_rect();
             let y = rect.center().y + 0.5;
+            // The pane the shortcuts reach leads the bar.
+            let mut x = rect.left();
+            if let Some(named) = named {
+                let word = named.word().say(skin.locale);
+                x += widgets::paint_pane_pill(ui, x, y, &word, look, palette) + 16.0;
+            }
             widgets::paint_label(
                 ui,
-                rect.left(),
+                x,
                 y,
                 Text::one(look, widgets::secondary(look), &text, status),
             );

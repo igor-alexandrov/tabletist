@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-24 23:47-0500\n"
+"POT-Creation-Date: 2026-12-03 13:40-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -214,6 +214,55 @@ msgstr ""
 "сервер запущен."
 
 #: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It could not start: {error}."
+msgstr "Не удалось её запустить: {error}."
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It ended with exit status {code}."
+msgstr "Она завершилась с кодом выхода {code}."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed more than one line."
+msgstr "Она вывела больше одной строки."
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It printed more than {n} KB."
+msgid_plural "It printed more than {n} KB."
+msgstr[0] "Она вывела больше {n} КБ."
+msgstr[1] "Она вывела больше {n} КБ."
+msgstr[2] "Она вывела больше {n} КБ."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed nothing."
+msgstr "Она ничего не вывела."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed something that is not text."
+msgstr "Она вывела не текст."
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It took longer than {n} second."
+msgid_plural "It took longer than {n} seconds."
+msgstr[0] "Она работала дольше {n} секунды."
+msgstr[1] "Она работала дольше {n} секунд."
+msgstr[2] "Она работала дольше {n} секунд."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It was stopped before it ended."
+msgstr "Её остановили до того, как она завершилась."
+
+#: crates/tabletist-core/src/format.rs
+msgid ""
+"Run it in a terminal to see why, or change it in the connection's settings."
+msgstr ""
+"Запустите её в терминале, чтобы увидеть причину, или измените её в "
+"настройках подключения."
+
+#: crates/tabletist-core/src/format.rs
 msgid "The SSH login failed."
 msgstr "Не удалось войти по SSH."
 
@@ -224,6 +273,10 @@ msgstr "Не удалось связаться с SSH-сервером."
 #: crates/tabletist-core/src/format.rs
 msgid "The SSH server could not reach the database."
 msgstr "SSH-серверу не удалось связаться с базой данных."
+
+#: crates/tabletist-core/src/format.rs
+msgid "The command is empty."
+msgstr "Команда пуста."
 
 #: crates/tabletist-core/src/format.rs
 msgid "The connection was lost."
@@ -735,8 +788,9 @@ msgstr "Добавить строку после последней"
 #: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
 #: src/app/commands.rs src/menu.rs src/ui/agent_access.rs
 #: src/ui/connect_dialog/agents.rs src/ui/connect_dialog/redis.rs
-#: src/ui/history.rs src/ui/object_tabs.rs src/ui/picker.rs
-#: src/ui/quick_open.rs src/ui/settings/agents.rs src/ui/sidebar.rs
+#: src/ui/history.rs src/ui/object_tabs.rs src/ui/pane_hints.rs
+#: src/ui/picker.rs src/ui/quick_open.rs src/ui/settings/agents.rs
+#: src/ui/sidebar.rs
 msgid "Agents"
 msgstr "Агенты"
 
@@ -904,6 +958,10 @@ msgid "Close the exports to cancel"
 msgstr "Закрыть список экспортов для отмены"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Close the groups"
+msgstr "Закрыть список групп"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Close the history's filter line, and keep it"
 msgstr "Закрыть строку фильтра истории, сохранив её"
 
@@ -1015,6 +1073,14 @@ msgstr "Копировать строку как…"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Copy the DDL"
 msgstr "Копировать DDL"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Copy the JSON line's path"
+msgstr "Копировать путь строки JSON"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Copy the JSON line's value"
+msgstr "Копировать значение строки JSON"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Copy the command that connects an agent"
@@ -1239,8 +1305,16 @@ msgid "Fold or unfold the key's group"
 msgstr "Свернуть или развернуть группу ключа"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Fold the JSON line's node"
+msgstr "Свернуть узел строки JSON"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Fold the documents"
 msgstr "Свернуть документы"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Fold, or go in or up, in a JSON tree"
+msgstr "Свернуть или перейти внутрь или вверх в дереве JSON"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Forget the saved password"
@@ -1259,6 +1333,10 @@ msgid "Global"
 msgstr "Общие"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Go into a JSON value's tree"
+msgstr "Перейти в дерево значения JSON"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Go to connection window"
 msgstr "Перейти к окну подключения"
 
@@ -1269,6 +1347,10 @@ msgstr "Перейти к строке"
 #: crates/tabletist-core/src/keymap.rs src/ui/help.rs
 msgid "Grid and editing"
 msgstr "Таблица и правка"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Group the connections by group or by environment"
+msgstr "Группировать подключения по группам или по средам"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Help, all keys"
@@ -1373,6 +1455,10 @@ msgid "List the commands alone"
 msgstr "Показать только команды"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Move among the groups"
+msgstr "Перемещаться по группам"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Move among what agents may do"
 msgstr "Перемещаться по правам агентов"
 
@@ -1387,6 +1473,10 @@ msgstr "Перемещаться по столбцам в «Структуре»
 #: crates/tabletist-core/src/keymap.rs
 msgid "Move by field"
 msgstr "Перемещаться по полям"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Move by line in a JSON tree"
+msgstr "Перемещаться по строкам дерева JSON"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Move by line in the DDL"
@@ -1446,6 +1536,10 @@ msgstr "Сдвинуть столбец вниз"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Move the column up"
 msgstr "Сдвинуть столбец вверх"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Move the connection to a group, or a new one"
+msgstr "Перенести подключение в группу или в новую"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Move to the toast"
@@ -1571,6 +1665,10 @@ msgstr "Открыть DDL в редакторе SQL"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Open the DDL view"
 msgstr "Открыть просмотр DDL"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Open the JSON line's menu"
+msgstr "Открыть меню строки JSON"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Open the connection again"
@@ -1749,6 +1847,10 @@ msgid "Put away a failed export's line"
 msgstr "Убрать строку неудавшегося экспорта"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Put the connection in the highlighted group"
+msgstr "Перенести подключение в выделенную группу"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Read the column a Files connection's Test could not read as text"
 msgstr ""
 "Читать как текст столбец, который не прочитала проверка подключения Files"
@@ -1807,6 +1909,10 @@ msgid "Reload"
 msgstr "Обновить"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Rename the connection's group"
+msgstr "Переименовать группу подключения"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Reopen closed tabs"
 msgstr "Открыть закрытые вкладки снова"
 
@@ -1818,7 +1924,8 @@ msgstr "Сбросить переопределение CSV под курсор�
 msgid "Reset the option"
 msgstr "Сбросить параметр"
 
-#: crates/tabletist-core/src/keymap.rs src/ui/sql_results.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/pane_hints.rs
+#: src/ui/sql_results.rs
 msgid "Results"
 msgstr "Результаты"
 
@@ -1855,7 +1962,7 @@ msgid "Run without timeout"
 msgstr "Выполнить без тайм-аута"
 
 #: crates/tabletist-core/src/keymap.rs src/ui/help.rs src/ui/history.rs
-#: src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
+#: src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
 msgid "SQL editor"
 msgstr "Редактор SQL"
 
@@ -2292,6 +2399,10 @@ msgstr[0] "{count} ключ"
 msgstr[1] "{count} ключа"
 msgstr[2] "{count} ключей"
 
+#: crates/tabletist-core/src/model.rs
+msgid "A quote in the password command is not closed."
+msgstr "В команде для пароля не закрыта кавычка."
+
 #: crates/tabletist-core/src/model.rs src/ui/agents.rs src/ui/history.rs
 msgid "Agent"
 msgstr "Агент"
@@ -2300,7 +2411,8 @@ msgstr "Агент"
 msgid "Appearance"
 msgstr "Оформление"
 
-#: crates/tabletist-core/src/model.rs src/ui/settings/terminal.rs
+#: crates/tabletist-core/src/model.rs src/ui/pane_hints.rs
+#: src/ui/settings/terminal.rs
 msgid "Data"
 msgstr "Данные"
 
@@ -2326,6 +2438,10 @@ msgstr "Форматирование · {format}"
 #: crates/tabletist-core/src/model.rs src/ui/settings/sheet.rs
 msgid "General"
 msgstr "Основные"
+
+#: crates/tabletist-core/src/model.rs
+msgid "Give the command that prints the password."
+msgstr "Укажите команду, которая выводит пароль."
 
 #: crates/tabletist-core/src/model.rs src/ui/settings/terminal.rs
 msgid "Grid"
@@ -3233,8 +3349,8 @@ msgstr[0] "Остановлен {n} агент. Доступ к {name} тепе�
 msgstr[1] "Остановлено {n} агента. Доступ к {name} теперь выключен."
 msgstr[2] "Остановлено {n} агентов. Доступ к {name} теперь выключен."
 
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/quick_open.rs
-#: src/ui/start.rs
+#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/pane_hints.rs
+#: src/ui/quick_open.rs src/ui/start.rs
 msgid "Tables"
 msgstr "Таблицы"
 
@@ -3488,6 +3604,28 @@ msgstr[2] "описано {n} таблиц"
 msgid "{what} returned"
 msgstr "в ответе: {what}"
 
+#: src/ui/attach_list.rs
+#, rust-format
+msgid "Attach {name} {environment}"
+msgstr "Присоединить {name} {environment}"
+
+#: src/ui/attach_list.rs
+msgid "SQL name"
+msgstr "Имя в SQL"
+
+#: src/ui/attach_list.rs
+msgid "as"
+msgstr "как"
+
+#: src/ui/attach_list.rs
+msgid "not attached"
+msgstr "не присоединено"
+
+#: src/ui/attach_list.rs src/ui/data_view.rs src/ui/ddl.rs src/ui/export.rs
+#: src/ui/row_panel.rs src/ui/settings/mod.rs src/ui/workspace.rs
+msgid "read-only"
+msgstr "только чтение"
+
 #: src/ui/calendar.rs src/ui/filter_bar.rs
 msgid "Apply"
 msgstr "Применить"
@@ -3578,9 +3716,9 @@ msgstr "{weekday}, {day} {month} {year}"
 msgid "Cancel export"
 msgstr "Отменить экспорт"
 
-#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/help.rs
-#: src/ui/quick_open.rs src/ui/review.rs src/ui/settings/terminal.rs
-#: src/ui/workspace.rs
+#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/group_list.rs
+#: src/ui/help.rs src/ui/quick_open.rs src/ui/review.rs
+#: src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "close"
 msgstr "закрыть"
 
@@ -3618,12 +3756,20 @@ msgstr[1] "Не более {n} цифр до запятой"
 msgstr[2] "Не более {n} цифр до запятой"
 
 #: src/ui/cell_editor.rs
+msgid "Attached connections open read-only"
+msgstr "Присоединённые подключения открываются только для чтения"
+
+#: src/ui/cell_editor.rs
 msgid "Binary values cannot be edited yet"
 msgstr "Двоичные значения пока нельзя изменять"
 
 #: src/ui/cell_editor.rs
 msgid "Computed by the database"
 msgstr "Вычисляется базой данных"
+
+#: src/ui/cell_editor.rs
+msgid "Excel files open read-only"
+msgstr "Файлы Excel открываются только для чтения"
 
 #: src/ui/cell_editor.rs
 msgid "No decimals."
@@ -3649,6 +3795,12 @@ msgstr "Подключение только для чтения"
 #: src/ui/cell_editor.rs
 msgid "Restore the row to edit it."
 msgstr "Восстановите строку, чтобы изменить её."
+
+#: src/ui/cell_editor.rs
+msgid "Rows moved in the file since this page was read. Reload to edit."
+msgstr ""
+"Строки в файле сдвинулись с тех пор, как эта страница была прочитана. "
+"Перезагрузите, чтобы изменять."
 
 #: src/ui/cell_editor.rs
 #, rust-format
@@ -3798,6 +3950,14 @@ msgstr "У {table} нет первичного ключа, поэтому стр
 #: src/ui/cell_editor.rs
 #, rust-format
 msgid ""
+"{table} opens read-only: a save couldn't write its rows back as they are"
+msgstr ""
+"{table} открывается только для чтения: сохранение не смогло бы записать её "
+"строки обратно как есть"
+
+#: src/ui/cell_editor.rs
+#, rust-format
+msgid ""
 "{table}'s key cannot be matched exactly, so a row can't be targeted safely"
 msgstr ""
 "Ключ {table} нельзя сопоставить точно, поэтому строку нельзя надёжно указать"
@@ -3933,6 +4093,18 @@ msgstr ""
 #: src/ui/connect_dialog/agents.rs
 msgid "Agents can query the files, never change them."
 msgstr "Агенты могут запрашивать файлы, но не изменять их."
+
+#: src/ui/connect_dialog/agents.rs
+#, rust-format
+msgid "Agents don't reach {name}: it hides tables or masks columns."
+msgstr ""
+"Агенты не обращаются к {name}: в нём скрыты таблицы или замаскированы "
+"столбцы."
+
+#: src/ui/connect_dialog/agents.rs
+#, rust-format
+msgid "Agents don't reach {name}: its own agent access is Off."
+msgstr "Агенты не обращаются к {name}: у него самого доступ агентов выключен."
 
 #: src/ui/connect_dialog/agents.rs
 msgid ""
@@ -4076,6 +4248,10 @@ msgid "table.column"
 msgstr "таблица.столбец"
 
 #: src/ui/connect_dialog/files.rs
+msgid "Add"
+msgstr "Добавить"
+
+#: src/ui/connect_dialog/files.rs
 msgid "Add files"
 msgstr "Добавить файлы"
 
@@ -4132,13 +4308,72 @@ msgstr "нет · {key} добавляет файлы"
 msgid "pick"
 msgstr "выбрать"
 
-#: src/ui/connect_dialog/group.rs
+#: src/ui/connect_dialog/group.rs src/ui/picker.rs
 msgid "Group name"
 msgstr "Название группы"
 
-#: src/ui/connect_dialog/group.rs
+#: src/ui/connect_dialog/group.rs src/ui/group_list.rs src/ui/picker.rs
 msgid "New group…"
 msgstr "Новая группа…"
+
+#: src/ui/connect_dialog/join.rs
+msgid "Asks for its password on every connect"
+msgstr "Спрашивает пароль при каждом подключении"
+
+#: src/ui/connect_dialog/join.rs
+msgid "Attach"
+msgstr "Присоединить"
+
+#: src/ui/connect_dialog/join.rs
+msgid ""
+"Attach a saved connection to join a file to its live tables in one query. "
+"Optional."
+msgstr ""
+"Присоедините сохранённое подключение, чтобы соединить файл с его живыми "
+"таблицами в одном запросе. Необязательно."
+
+#: src/ui/connect_dialog/join.rs
+#, rust-format
+msgid "Attached as {names}"
+msgstr "Присоединены как {names}"
+
+#: src/ui/connect_dialog/join.rs
+msgid "Attached connections open read-only here, as the files do."
+msgstr ""
+"Присоединённые подключения открываются здесь только для чтения, как и файлы."
+
+#: src/ui/connect_dialog/join.rs
+msgid ""
+"Attached connections open read-only here, even when the files are editable."
+msgstr ""
+"Присоединённые подключения здесь открываются только для чтения, даже когда "
+"файлы можно изменять."
+
+#: src/ui/connect_dialog/join.rs
+msgid "Join with saved connections"
+msgstr "Соединение с сохранёнными подключениями"
+
+#: src/ui/connect_dialog/join.rs
+msgid "Names no database"
+msgstr "Не указана база данных"
+
+#: src/ui/connect_dialog/join.rs
+msgid "No saved PostgreSQL, MySQL or SQLite connection to attach."
+msgstr ""
+"Нет сохранённого подключения PostgreSQL, MySQL или SQLite, которое можно "
+"присоединить."
+
+#: src/ui/connect_dialog/join.rs
+msgid "None attached · optional"
+msgstr "Ничего не присоединено · необязательно"
+
+#: src/ui/connect_dialog/join.rs
+msgid "Saved connections to attach"
+msgstr "Сохранённые подключения для присоединения"
+
+#: src/ui/connect_dialog/join.rs
+msgid "optional"
+msgstr "необязательно"
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Changes the fields below"
@@ -4153,14 +4388,77 @@ msgid "Choose a database file"
 msgstr "Выбрать файл базы данных"
 
 #: src/ui/connect_dialog/mod.rs
+msgid "Downloading the Excel reader for DuckDB…"
+msgstr "Загрузка модуля чтения Excel для DuckDB…"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Downloading the MySQL reader for DuckDB…"
+msgstr "Загрузка модуля чтения MySQL для DuckDB…"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Downloading the PostgreSQL reader for DuckDB…"
+msgstr "Загрузка модуля чтения PostgreSQL для DuckDB…"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Downloading the SQLite reader for DuckDB…"
+msgstr "Загрузка модуля чтения SQLite для DuckDB…"
+
+#: src/ui/connect_dialog/mod.rs
+msgid ""
+"Editing is on. Changes are kept until you save; .duckdb files are changed in "
+"place, in a transaction."
+msgstr ""
+"Изменение включено. Изменения хранятся до сохранения; файлы .duckdb "
+"изменяются на месте, в одной транзакции."
+
+#: src/ui/connect_dialog/mod.rs
+#, rust-format
+msgid ""
+"Editing is on. Changes are kept until you save; saving rewrites the whole "
+"file, so {file} ({size}) is written again in full."
+msgstr ""
+"Изменение включено. Изменения хранятся до сохранения; сохранение "
+"перезаписывает файл целиком, так что {file} ({size}) записывается заново "
+"полностью."
+
+#: src/ui/connect_dialog/mod.rs
+#, rust-format
+msgid ""
+"Editing is on. Changes are kept until you save; saving rewrites the whole "
+"file, so {file} ({size}) is written again in full; .duckdb files are changed "
+"in place."
+msgstr ""
+"Изменение включено. Изменения хранятся до сохранения; сохранение "
+"перезаписывает файл целиком, так что {file} ({size}) записывается заново "
+"полностью; файлы .duckdb изменяются на месте."
+
+#: src/ui/connect_dialog/mod.rs
+msgid ""
+"Editing is on. Changes are kept until you save; saving rewrites the whole "
+"file."
+msgstr ""
+"Изменение включено. Изменения хранятся до сохранения; сохранение "
+"перезаписывает файл целиком."
+
+#: src/ui/connect_dialog/mod.rs
 msgid "Files connections have no URL. Choose a folder or files under Source."
 msgstr ""
 "У подключений к файлам нет URL. Выберите папку или файлы в разделе "
 "«Источник»."
 
 #: src/ui/connect_dialog/mod.rs
-msgid "Files open read-only."
-msgstr "Файлы открываются только для чтения."
+msgid ""
+"Files open read-only. Turn off to edit: changes are kept until you save, and "
+"saving rewrites the whole file."
+msgstr ""
+"Файлы открываются только для чтения. Выключите, чтобы изменять: изменения "
+"хранятся до сохранения, а сохранение перезаписывает файл целиком."
+
+#: src/ui/connect_dialog/mod.rs
+msgid "For a token that expires, such as gcloud sql generate-login-token."
+msgstr ""
+"Для токена с ограниченным сроком действия, например gcloud sql generate-"
+"login-token."
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Hosts from ~/.ssh/config"
@@ -4203,6 +4501,10 @@ msgid "Passphrase"
 msgstr "Парольная фраза"
 
 #: src/ui/connect_dialog/mod.rs
+msgid "Password from a command"
+msgstr "Пароль из команды"
+
+#: src/ui/connect_dialog/mod.rs
 #, rust-format
 msgid "Read {n} file · {size}"
 msgid_plural "Read {n} files · {size}"
@@ -4221,6 +4523,11 @@ msgstr[2] "Прочитано {read} из {n} файлов"
 #: src/ui/connect_dialog/mod.rs
 msgid "Required"
 msgstr "Обязательно"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Run before each connect. What it prints is the password."
+msgstr ""
+"Запускается перед каждым подключением. То, что она выводит, и есть пароль."
 
 #: src/ui/connect_dialog/mod.rs src/ui/picker.rs
 msgid "SSH password"
@@ -4662,7 +4969,7 @@ msgid "Delete"
 msgstr "Удалить"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/settings/terminal.rs
+#: src/ui/picker.rs src/ui/settings/terminal.rs
 msgid "Environment"
 msgstr "Среда"
 
@@ -4676,6 +4983,7 @@ msgid ""
 msgstr "Заполняет параметры. Пароль из URL переносится в поле пароля."
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/group_list.rs src/ui/picker.rs
 msgid "Group"
 msgstr "Группа"
 
@@ -4699,6 +5007,10 @@ msgstr "Открывать только для чтения"
 #: src/ui/connect_dialog/sheet.rs
 msgid "Parameters"
 msgstr "Параметры"
+
+#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+msgid "Password command"
+msgstr "Команда для пароля"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "SSH host"
@@ -4780,6 +5092,10 @@ msgid "Default for production"
 msgstr "По умолчанию для production"
 
 #: src/ui/connect_dialog/terminal.rs
+msgid "Editing on"
+msgstr "Изменение включено"
+
+#: src/ui/connect_dialog/terminal.rs
 msgid "Files open read-only"
 msgstr "Файлы открываются только для чтения"
 
@@ -4808,8 +5124,38 @@ msgstr "Хост SSH : Порт"
 msgid "SSH tunnel"
 msgstr "Туннель SSH"
 
-#: src/ui/connect_dialog/terminal.rs src/ui/export.rs src/ui/structure.rs
-#: src/ui/workspace.rs
+#: src/ui/connect_dialog/terminal.rs
+msgid "Turn off to edit; saving rewrites the whole file"
+msgstr "Выключите, чтобы изменять; сохранение перезаписывает файл целиком"
+
+#: src/ui/connect_dialog/terminal.rs
+#, rust-format
+msgid "changes wait for {key}, which rewrites the whole file"
+msgstr "изменения ждут {key}, которое перезаписывает файл целиком"
+
+#: src/ui/connect_dialog/terminal.rs
+#, rust-format
+msgid "changes wait for {key}, which rewrites the whole file ({file} {size})"
+msgstr ""
+"изменения ждут {key}, которое перезаписывает файл целиком ({file} {size})"
+
+#: src/ui/connect_dialog/terminal.rs
+#, rust-format
+msgid ""
+"changes wait for {key}, which rewrites the whole file ({file} "
+"{size}); .duckdb files change in place"
+msgstr ""
+"изменения ждут {key}, которое перезаписывает файл целиком ({file} {size}); "
+"файлы .duckdb изменяются на месте"
+
+#: src/ui/connect_dialog/terminal.rs
+#, rust-format
+msgid "changes wait for {key}; .duckdb files change in place, in a transaction"
+msgstr ""
+"изменения ждут {key}; файлы .duckdb изменяются на месте, в одной транзакции"
+
+#: src/ui/connect_dialog/terminal.rs src/ui/export.rs src/ui/group_list.rs
+#: src/ui/structure.rs src/ui/workspace.rs
 msgid "choose"
 msgstr "выбрать"
 
@@ -4914,7 +5260,7 @@ msgstr "Точно посчитать строки"
 msgid "Counting…"
 msgstr "Подсчёт…"
 
-#: src/ui/data_view.rs src/ui/sidebar.rs
+#: src/ui/data_view.rs src/ui/pane_hints.rs src/ui/sidebar.rs
 msgid "DDL"
 msgstr "DDL"
 
@@ -5011,7 +5357,7 @@ msgstr "Выполнение запроса…"
 msgid "Sort"
 msgstr "Сортировка"
 
-#: src/ui/data_view.rs src/ui/sidebar.rs
+#: src/ui/data_view.rs src/ui/pane_hints.rs src/ui/sidebar.rs
 msgid "Structure"
 msgstr "Структура"
 
@@ -5081,11 +5427,6 @@ msgstr[2] "новых строк отброшено"
 #: src/ui/data_view.rs
 msgid "open rows"
 msgstr "открыть строки"
-
-#: src/ui/data_view.rs src/ui/ddl.rs src/ui/export.rs src/ui/row_panel.rs
-#: src/ui/settings/mod.rs src/ui/workspace.rs
-msgid "read-only"
-msgstr "только чтение"
 
 #: src/ui/data_view.rs src/ui/pending_bar.rs
 msgid "row deleted"
@@ -6327,6 +6668,12 @@ msgstr "не равно NULL"
 msgid "starts with"
 msgstr "начинается с"
 
+#: src/ui/group_list.rs src/ui/pane_hints.rs src/ui/picker.rs
+#: src/ui/quick_open.rs src/ui/settings/terminal.rs src/ui/sql_complete.rs
+#: src/ui/start.rs src/ui/workspace.rs
+msgid "move"
+msgstr "перемещение"
+
 #: src/ui/help.rs src/ui/settings/keyboard_sheet.rs
 #, rust-format
 msgid "Commands bound to {keys}"
@@ -6745,6 +7092,24 @@ msgid "Collapse {name}"
 msgstr "Свернуть {name}"
 
 #: src/ui/json_view.rs
+#, rust-format
+msgid "Copied the path to {path}"
+msgstr "Скопирован путь к {path}"
+
+#: src/ui/json_view.rs
+#, rust-format
+msgid "Copied {path}"
+msgstr "Скопировано: {path}"
+
+#: src/ui/json_view.rs
+msgid "Copy path"
+msgstr "Копировать путь"
+
+#: src/ui/json_view.rs src/ui/redis.rs
+msgid "Copy value"
+msgstr "Копировать значение"
+
+#: src/ui/json_view.rs
 msgid "Expand all"
 msgstr "Развернуть все"
 
@@ -6752,6 +7117,10 @@ msgstr "Развернуть все"
 #, rust-format
 msgid "Expand {name}"
 msgstr "Развернуть {name}"
+
+#: src/ui/json_view.rs
+msgid "The whole document has no path"
+msgstr "У всего документа нет пути"
 
 #: src/ui/json_view.rs src/ui/redis.rs
 #, rust-format
@@ -6768,6 +7137,11 @@ msgid_plural "{n} keys"
 msgstr[0] "{n} ключ"
 msgstr[1] "{n} ключа"
 msgstr[2] "{n} ключей"
+
+#: src/ui/json_view.rs
+#, rust-format
+msgid "{path}, end"
+msgstr "{path}, конец"
 
 #: src/ui/key_picker.rs
 msgid "Esc cancels"
@@ -6966,6 +7340,16 @@ msgstr "{table} по запросу «{text}»"
 msgid "Row yanked"
 msgstr "Строка скопирована"
 
+#: src/ui/keys.rs
+#, rust-format
+msgid "{connection} has no group of its own to rename"
+msgstr "У подключения {connection} нет своей группы для переименования"
+
+#: src/ui/keys.rs
+#, rust-format
+msgid "{group} holds connections the list put there itself"
+msgstr "В группе {group} есть подключения, которые список поместил туда сам"
+
 #: src/ui/label_chooser.rs src/ui/settings/updates.rs
 #: src/ui/settings/updates_terminal.rs
 msgid "Automatic"
@@ -7075,6 +7459,23 @@ msgstr "включён сервер агентов"
 msgid "{rest}, and {last}"
 msgstr "{rest} и {last}"
 
+#: src/ui/not_allowed.rs
+#, rust-format
+msgid "Can't read {path}."
+msgstr "Не удалось прочитать {path}."
+
+#: src/ui/not_allowed.rs src/ui/partial.rs
+msgid "Open Privacy & Security"
+msgstr "Открыть «Конфиденциальность и безопасность»"
+
+#: src/ui/not_allowed.rs src/ui/partial.rs
+msgid "macOS hasn't allowed Tabletist to open this file."
+msgstr "macOS не разрешила Tabletist открыть этот файл."
+
+#: src/ui/not_allowed.rs
+msgid "macOS hasn't allowed Tabletist to open this folder."
+msgstr "macOS не разрешила Tabletist открыть эту папку."
+
 #: src/ui/object_tabs.rs src/ui/sidebar.rs
 msgid "New SQL editor"
 msgstr "Новый редактор SQL"
@@ -7097,6 +7498,14 @@ msgstr "Вкладка {name}"
 msgid "{name} tab, unsaved"
 msgstr "Вкладка {name}, не сохранена"
 
+#: src/ui/pane_hints.rs
+msgid "Row panel"
+msgstr "Панель строки"
+
+#: src/ui/pane_hints.rs src/ui/start.rs
+msgid "Start"
+msgstr "Начало"
+
 #: src/ui/pane_hints.rs src/ui/workspace.rs
 msgid "copy as"
 msgstr "копировать как"
@@ -7115,7 +7524,7 @@ msgctxt "key hint"
 msgid "filter"
 msgstr "фильтр"
 
-#: src/ui/pane_hints.rs
+#: src/ui/pane_hints.rs src/ui/row_panel.rs
 msgid "fold"
 msgstr "свернуть"
 
@@ -7123,11 +7532,9 @@ msgstr "свернуть"
 msgid "grid"
 msgstr "таблица"
 
-#: src/ui/pane_hints.rs src/ui/picker.rs src/ui/quick_open.rs
-#: src/ui/settings/terminal.rs src/ui/sql_complete.rs src/ui/start.rs
-#: src/ui/workspace.rs
-msgid "move"
-msgstr "перемещение"
+#: src/ui/pane_hints.rs src/ui/workspace.rs
+msgid "line"
+msgstr "строка"
 
 #: src/ui/pane_hints.rs src/ui/quick_open.rs src/ui/sidebar.rs src/ui/start.rs
 #: src/ui/workspace.rs
@@ -7139,6 +7546,10 @@ msgstr "открыть"
 msgid "panes"
 msgstr "панели"
 
+#: src/ui/pane_hints.rs
+msgid "path"
+msgstr "путь"
+
 #: src/ui/pane_hints.rs src/ui/workspace.rs
 msgid "review"
 msgstr "просмотр"
@@ -7148,9 +7559,14 @@ msgctxt "key hint"
 msgid "row"
 msgstr "строка"
 
-#: src/ui/pane_hints.rs src/ui/settings/mod.rs src/ui/sidebar.rs
+#: src/ui/pane_hints.rs src/ui/row_panel.rs src/ui/settings/mod.rs
+#: src/ui/sidebar.rs
 msgid "tree"
 msgstr "дерево"
+
+#: src/ui/pane_hints.rs
+msgid "value"
+msgstr "значение"
 
 #: src/ui/pane_hints.rs src/ui/review.rs src/ui/workspace.rs
 #: src/ui/write_prompts.rs
@@ -7394,6 +7810,128 @@ msgstr "Столбец {column} обязателен"
 
 #: src/ui/pending_bar.rs
 #, rust-format
+msgid ""
+"{file} changed on disk since you opened it. Reload to see the new version; "
+"your {n} change stays pending."
+msgid_plural ""
+"{file} changed on disk since you opened it. Reload to see the new version; "
+"your {n} changes stay pending."
+msgstr[0] ""
+"{file} изменился на диске после того, как вы его открыли. Перезагрузите, "
+"чтобы увидеть новую версию; ваше {n} изменение остаётся в ожидании."
+msgstr[1] ""
+"{file} изменился на диске после того, как вы его открыли. Перезагрузите, "
+"чтобы увидеть новую версию; ваши {n} изменения остаются в ожидании."
+msgstr[2] ""
+"{file} изменился на диске после того, как вы его открыли. Перезагрузите, "
+"чтобы увидеть новую версию; ваши {n} изменений остаются в ожидании."
+
+#: src/ui/pending_bar.rs
+#, rust-format
+msgid ""
+"{file} couldn't be saved: another program has it open. Your {n} change stays "
+"pending."
+msgid_plural ""
+"{file} couldn't be saved: another program has it open. Your {n} changes stay "
+"pending."
+msgstr[0] ""
+"Не удалось сохранить {file}: он открыт в другой программе. Ваше {n} "
+"изменение остаётся в ожидании."
+msgstr[1] ""
+"Не удалось сохранить {file}: он открыт в другой программе. Ваши {n} "
+"изменения остаются в ожидании."
+msgstr[2] ""
+"Не удалось сохранить {file}: он открыт в другой программе. Ваши {n} "
+"изменений остаются в ожидании."
+
+#: src/ui/pending_bar.rs
+#, rust-format
+msgid ""
+"{file} couldn't be saved: another tab, export or agent of Tabletist has it "
+"open. Your {n} change stays pending."
+msgid_plural ""
+"{file} couldn't be saved: another tab, export or agent of Tabletist has it "
+"open. Your {n} changes stay pending."
+msgstr[0] ""
+"Не удалось сохранить {file}: он открыт в другой вкладке, выгрузке или агенте "
+"Tabletist. Ваше {n} изменение остаётся в ожидании."
+msgstr[1] ""
+"Не удалось сохранить {file}: он открыт в другой вкладке, выгрузке или агенте "
+"Tabletist. Ваши {n} изменения остаются в ожидании."
+msgstr[2] ""
+"Не удалось сохранить {file}: он открыт в другой вкладке, выгрузке или агенте "
+"Tabletist. Ваши {n} изменений остаются в ожидании."
+
+#: src/ui/pending_bar.rs
+#, rust-format
+msgid ""
+"{file} couldn't be saved: its folder can't be written to. Your {n} change "
+"stays pending."
+msgid_plural ""
+"{file} couldn't be saved: its folder can't be written to. Your {n} changes "
+"stay pending."
+msgstr[0] ""
+"Не удалось сохранить {file}: в его папку нельзя записывать. Ваше {n} "
+"изменение остаётся в ожидании."
+msgstr[1] ""
+"Не удалось сохранить {file}: в его папку нельзя записывать. Ваши {n} "
+"изменения остаются в ожидании."
+msgstr[2] ""
+"Не удалось сохранить {file}: в его папку нельзя записывать. Ваши {n} "
+"изменений остаются в ожидании."
+
+#: src/ui/pending_bar.rs
+#, rust-format
+msgid ""
+"{file} couldn't be saved: the file itself is read-only. Your {n} change "
+"stays pending."
+msgid_plural ""
+"{file} couldn't be saved: the file itself is read-only. Your {n} changes "
+"stay pending."
+msgstr[0] ""
+"Не удалось сохранить {file}: сам файл только для чтения. Ваше {n} изменение "
+"остаётся в ожидании."
+msgstr[1] ""
+"Не удалось сохранить {file}: сам файл только для чтения. Ваши {n} изменения "
+"остаются в ожидании."
+msgstr[2] ""
+"Не удалось сохранить {file}: сам файл только для чтения. Ваши {n} изменений "
+"остаются в ожидании."
+
+#: src/ui/pending_bar.rs
+#, rust-format
+msgid "{file} couldn't be saved: {why}. Your {n} change stays pending."
+msgid_plural "{file} couldn't be saved: {why}. Your {n} changes stay pending."
+msgstr[0] ""
+"Не удалось сохранить {file}: {why}. Ваше {n} изменение остаётся в ожидании."
+msgstr[1] ""
+"Не удалось сохранить {file}: {why}. Ваши {n} изменения остаются в ожидании."
+msgstr[2] ""
+"Не удалось сохранить {file}: {why}. Ваши {n} изменений остаются в ожидании."
+
+#: src/ui/pending_bar.rs
+#, rust-format
+msgid ""
+"{file} was read again since you changed these rows. Reload to see it as it "
+"is now; your {n} change stays pending."
+msgid_plural ""
+"{file} was read again since you changed these rows. Reload to see it as it "
+"is now; your {n} changes stay pending."
+msgstr[0] ""
+"{file} был прочитан заново после того, как вы изменили эти строки. "
+"Перезагрузите, чтобы увидеть его как есть сейчас; ваше {n} изменение "
+"остаётся в ожидании."
+msgstr[1] ""
+"{file} был прочитан заново после того, как вы изменили эти строки. "
+"Перезагрузите, чтобы увидеть его как есть сейчас; ваши {n} изменения "
+"остаются в ожидании."
+msgstr[2] ""
+"{file} был прочитан заново после того, как вы изменили эти строки. "
+"Перезагрузите, чтобы увидеть его как есть сейчас; ваши {n} изменений "
+"остаются в ожидании."
+
+#: src/ui/pending_bar.rs
+#, rust-format
 msgid "{n} can't be deleted."
 msgid_plural "{n} can't be deleted."
 msgstr[0] "Нельзя удалить: {n}."
@@ -7449,6 +7987,14 @@ msgstr[1] "Нужно заполнить {n} значения"
 msgstr[2] "Нужно заполнить {n} значений"
 
 #: src/ui/picker.rs
+msgid "-- GROUP --"
+msgstr "-- ГРУППА --"
+
+#: src/ui/picker.rs
+msgid "-- RENAME --"
+msgstr "-- ПЕРЕИМЕНОВАНИЕ --"
+
+#: src/ui/picker.rs
 msgid ""
 "Add a PostgreSQL, MySQL or SQLite database, or a folder of data files, to "
 "start browsing."
@@ -7476,12 +8022,34 @@ msgid "Duplicate"
 msgstr "Дублировать"
 
 #: src/ui/picker.rs
+msgid "Editable"
+msgstr "Можно изменять"
+
+#: src/ui/picker.rs
 msgid "Edit…"
 msgstr "Изменить…"
 
 #: src/ui/picker.rs
 msgid "Find connection…"
 msgstr "Найти подключение…"
+
+#: src/ui/picker.rs
+msgid "Group connections by"
+msgstr "Группировать подключения по"
+
+#: src/ui/picker.rs
+#, rust-format
+msgid "Group {group}"
+msgstr "Группа {group}"
+
+#: src/ui/picker.rs
+msgid "Groups"
+msgstr "Группы"
+
+#: src/ui/picker.rs
+#, rust-format
+msgid "Joins {name}"
+msgstr "Соединяется с {name}"
 
 #: src/ui/picker.rs
 #, rust-format
@@ -7502,6 +8070,10 @@ msgid "No connections yet"
 msgstr "Подключений пока нет"
 
 #: src/ui/picker.rs
+msgid "No environment"
+msgstr "Без среды"
+
+#: src/ui/picker.rs
 msgid "No joins"
 msgstr "Без соединений"
 
@@ -7516,6 +8088,10 @@ msgstr "Пароли хранятся в Связке ключей macOS"
 #: src/ui/picker.rs
 msgid "Passwords are stored in the system keyring"
 msgstr "Пароли хранятся в системной связке ключей"
+
+#: src/ui/picker.rs
+msgid "Rename group…"
+msgstr "Переименовать группу…"
 
 #: src/ui/picker.rs
 msgid "SSH secret"
@@ -7578,12 +8154,34 @@ msgid "duplicate"
 msgstr "дублировать"
 
 #: src/ui/picker.rs
+msgctxt "view"
+msgid "env"
+msgstr "среда"
+
+#: src/ui/picker.rs
 msgid "filter connections"
 msgstr "фильтр подключений"
 
 #: src/ui/picker.rs
+msgctxt "key hint"
+msgid "group"
+msgstr "группа"
+
+#: src/ui/picker.rs
+msgid "groups"
+msgstr "группы"
+
+#: src/ui/picker.rs
+msgid "groups/env"
+msgstr "группы/среда"
+
+#: src/ui/picker.rs
 msgid "key's passphrase"
 msgstr "парольную фразу ключа"
+
+#: src/ui/picker.rs
+msgid "new group:"
+msgstr "новая группа:"
 
 #: src/ui/picker.rs
 msgid "open"
@@ -7597,6 +8195,15 @@ msgstr "пароль"
 #, rust-format
 msgid "password and {secret}"
 msgstr "пароль и {secret}"
+
+#: src/ui/picker.rs
+msgid "rename group"
+msgstr "переименовать группу"
+
+#: src/ui/picker.rs
+#, rust-format
+msgid "rename {group}:"
+msgstr "переименовать {group}:"
 
 #: src/ui/picker.rs
 msgid "secrets: keychain"
@@ -7800,10 +8407,6 @@ msgstr "Выберите ключ, чтобы увидеть его значен
 #: src/ui/redis.rs
 msgid "Copy key"
 msgstr "Скопировать ключ"
-
-#: src/ui/redis.rs
-msgid "Copy value"
-msgstr "Скопировать значение"
 
 #: src/ui/redis.rs
 msgid "Expires in"
@@ -10366,6 +10969,10 @@ msgid "schema"
 msgstr "схема"
 
 #: src/ui/sql_editor.rs
+msgid "A file is edited in its table, then saved."
+msgstr "Файл изменяют в его таблице, затем сохраняют."
+
+#: src/ui/sql_editor.rs
 msgid "A read-write run is still going in this tab. Cancel it or wait for it."
 msgstr "В этой вкладке ещё идёт запуск с записью. Отмените его или дождитесь."
 
@@ -10489,8 +11096,20 @@ msgid "{seconds} s"
 msgstr "{seconds} с"
 
 #: src/ui/sql_results.rs
+#, rust-format
+msgid ""
+"A Files connection's scripts only read, so {database} refused {statement}."
+msgstr ""
+"Скрипты подключения к файлам только читают, поэтому {database} отклонил "
+"{statement}."
+
+#: src/ui/sql_results.rs
 msgid "Allow writes in this tab"
 msgstr "Разрешить запись в этой вкладке"
+
+#: src/ui/sql_results.rs
+msgid "Change the rows in the file's table, then save them."
+msgstr "Измените строки в таблице файла, затем сохраните их."
 
 #: src/ui/sql_results.rs
 msgid "Committed"
@@ -10503,6 +11122,10 @@ msgid ""
 msgstr ""
 "Каждый запуск здесь выполняется в транзакции только для чтения, поэтому "
 "{database} отклонил {statement}."
+
+#: src/ui/sql_results.rs
+msgid "Files are edited in their tables"
+msgstr "Файлы изменяют в их таблицах"
 
 #: src/ui/sql_results.rs
 #, rust-format
@@ -10717,10 +11340,6 @@ msgstr "Недавние в этом подключении"
 #: src/ui/start.rs
 msgid "Restart"
 msgstr "Перезапустить"
-
-#: src/ui/start.rs
-msgid "Start"
-msgstr "Начало"
 
 #: src/ui/start.rs
 msgid "Start typing to search"
@@ -11116,6 +11735,10 @@ msgid "The connection's settings are not valid"
 msgstr "Настройки подключения недействительны"
 
 #: src/ui/workspace.rs
+msgid "The password command failed"
+msgstr "Команда для пароля завершилась с ошибкой"
+
+#: src/ui/workspace.rs
 msgid ""
 "There is no \"connect anyway\". Change the TLS mode or the host in the "
 "connection."
@@ -11195,10 +11818,6 @@ msgstr "инспектор"
 #: src/ui/workspace.rs
 msgid "leave editor"
 msgstr "выйти из редактора"
-
-#: src/ui/workspace.rs
-msgid "line"
-msgstr "строка"
 
 #: src/ui/workspace.rs
 msgid "log"

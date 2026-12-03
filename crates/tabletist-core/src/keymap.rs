@@ -244,6 +244,8 @@ pub enum When {
     Conflict,
     /// The box of what agents may do on a connection, in the terminal look.
     AgentAccess,
+    /// The list of the groups a connection can go in, in the terminal look.
+    GroupList,
     /// The question about leaving with pending changes.
     Leaving,
     /// The question before a run that changes every row of a table.
@@ -289,8 +291,9 @@ pub enum When {
     /// The terminal look's `:export cancel` asks which of the exports
     /// running to cancel.
     CancelExports,
-    /// The float's save to line has the keyboard, with the names it
-    /// starts listed under it.
+    /// A path line has the keyboard, with the names it starts listed
+    /// under it: the float's save to line, or a Files connection's folder
+    /// field or add line in the terminal look.
     PathListed,
     /// A button of a toast has the keyboard (⌘⇧' put it there).
     ToastFocused,
@@ -298,6 +301,9 @@ pub enum When {
     /// keys that move among the matches, open one and clear the search are
     /// read then, and only then.
     StartSearch,
+    /// A line of the row panel's JSON tree has the keys: its own keys
+    /// come before the field's.
+    JsonTree,
 }
 
 /// The mode a chord holds in: with the keyboard in a text field (insert),
@@ -497,6 +503,12 @@ commands! {
     ConnectAgain = "connect_again",
     MoveInConnections = "move_in_connections",
     FilterConnections = "filter_connections",
+    MoveToGroup = "move_to_group",
+    ToggleConnectionsBy = "toggle_connections_by",
+    RenameGroup = "rename_group",
+    MoveInGroupList = "move_in_group_list",
+    ChooseGroup = "choose_group",
+    CloseGroupList = "close_group_list",
     // Navigation.
     FindObject = "find_object",
     FilterObjects = "filter_objects",
@@ -578,6 +590,13 @@ commands! {
     PreviousRow = "previous_row",
     NextRow = "next_row",
     FoldDocuments = "fold_documents",
+    EnterJson = "enter_json",
+    MoveInJson = "move_in_json",
+    StepInJson = "step_in_json",
+    FoldJsonNode = "fold_json_node",
+    CopyJsonValue = "copy_json_value",
+    CopyJsonPath = "copy_json_path",
+    OpenJsonMenu = "open_json_menu",
     EditCell = "edit_cell",
     ReplaceCell = "replace_cell",
     CommitDown = "commit_down",
@@ -908,6 +927,24 @@ impl Command {
             C::ConnectAgain => info(msgid("Open the connection again"), "", Window),
             C::MoveInConnections => info(msgid("Move in the connections"), "", Window),
             C::FilterConnections => info(msgid("Filter the connections"), "", Window),
+            C::MoveToGroup => info(
+                msgid("Move the connection to a group, or a new one"),
+                "",
+                Window,
+            ),
+            C::RenameGroup => info(msgid("Rename the connection's group"), "", Window),
+            C::ToggleConnectionsBy => info(
+                msgid("Group the connections by group or by environment"),
+                "",
+                Window,
+            ),
+            C::MoveInGroupList => info(msgid("Move among the groups"), "", Prompts),
+            C::ChooseGroup => info(
+                msgid("Put the connection in the highlighted group"),
+                "",
+                Prompts,
+            ),
+            C::CloseGroupList => info(msgid("Close the groups"), "", Prompts),
             C::FindObject => info(msgid("Find any object"), "Find any object", Navigation),
             C::FilterObjects => info(msgid("Filter the sidebar's objects"), "", Navigation),
             C::LeaveFilter => info(msgid("Leave the filter for the tree"), "", Navigation),
@@ -1062,6 +1099,13 @@ impl Command {
             C::PreviousRow => info(msgid("Previous row in inspector"), INSPECTOR_ROWS, Editing),
             C::NextRow => info(msgid("Next row in inspector"), INSPECTOR_ROWS, Editing),
             C::FoldDocuments => info(msgid("Fold the documents"), "", Editing),
+            C::EnterJson => info(msgid("Go into a JSON value's tree"), "", Editing),
+            C::MoveInJson => info(msgid("Move by line in a JSON tree"), "", Editing),
+            C::StepInJson => info(msgid("Fold, or go in or up, in a JSON tree"), "", Editing),
+            C::FoldJsonNode => info(msgid("Fold the JSON line's node"), "", Editing),
+            C::CopyJsonValue => info(msgid("Copy the JSON line's value"), "", Editing),
+            C::CopyJsonPath => info(msgid("Copy the JSON line's path"), "", Editing),
+            C::OpenJsonMenu => info(msgid("Open the JSON line's menu"), "", Editing),
             C::EditCell => info(msgid("Edit cell"), "Edit cell", Editing),
             C::ReplaceCell => info(msgid("Edit cell from nothing"), "Edit cell", Editing),
             C::CommitDown => info(msgid("Commit cell and move down"), COMMIT, Editing),
@@ -1721,6 +1765,18 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("j"), k("k"), k("up"), k("down")]).shown("j/k"),
         ),
         bind(C::FilterConnections, CONNECTIONS, NONE, keys(&[k("/")])),
+        bind(C::MoveToGroup, CONNECTIONS, NONE, keys(&[k("m")])),
+        bind(C::RenameGroup, CONNECTIONS, NONE, keys(&[k("R")])),
+        bind(C::ToggleConnectionsBy, CONNECTIONS, NONE, keys(&[k("g")])),
+        bind(
+            C::MoveInGroupList,
+            PROMPT,
+            NONE,
+            keys(&[k("j"), k("k")]).shown("j/k"),
+        )
+        .when(When::GroupList),
+        bind(C::ChooseGroup, PROMPT, NONE, keys(&[k("enter")])).when(When::GroupList),
+        bind(C::CloseGroupList, PROMPT, NONE, keys(&[k("esc")])).when(When::GroupList),
         // Navigation.
         // Quick open, from anywhere in a connection's window. The Omarchy
         // `/` filters the sidebar's tree where it is.
@@ -2061,6 +2117,58 @@ pub const BINDINGS: &[Binding] = {
             NONE,
             keys(&[k("za")]),
         ),
+        // The row panel's JSON tree: Right (`l`) on its field goes in, and
+        // there its own keys come before the field's.
+        bind(
+            C::EnterJson,
+            INSPECTOR,
+            keys(&[k("right")]),
+            keys(&[k("l"), k("right")]).shown("l"),
+        ),
+        bind(
+            C::MoveInJson,
+            INSPECTOR,
+            keys(&[k("up"), k("down"), k("home"), k("end")]),
+            keys(&[
+                k("j"),
+                k("k"),
+                k("gg"),
+                k("G"),
+                k("up"),
+                k("down"),
+                k("home"),
+                k("end"),
+            ])
+            .shown("j/k"),
+        )
+        .when(When::JsonTree),
+        bind(
+            C::StepInJson,
+            INSPECTOR,
+            keys(&[k("left"), k("right")]),
+            keys(&[k("h"), k("l"), k("left"), k("right")]).shown("h/l"),
+        )
+        .when(When::JsonTree),
+        bind(C::FoldJsonNode, INSPECTOR, NONE, keys(&[k("za")])).when(When::JsonTree),
+        // As a Mac's Finder copies a path (Copy as Pathname), and Windows'
+        // Explorer (Copy as path).
+        bind(
+            C::CopyJsonValue,
+            INSPECTOR,
+            keys(&[k("cmd+c")]),
+            keys(&[k("yy")]),
+        )
+        .when(When::JsonTree),
+        bind(
+            C::CopyJsonPath,
+            INSPECTOR,
+            keys(&[k("cmd+alt+c")]),
+            keys(&[k("yp")]),
+        )
+        .when(When::JsonTree)
+        .windows(keys(&[k("cmd+shift+c")])),
+        // Windows' key for a context menu: egui has none for the menu key.
+        bind(C::OpenJsonMenu, INSPECTOR, keys(&[k("shift+f10")]), NONE).when(When::JsonTree),
         bind(
             C::EditCell,
             GRID,
@@ -2328,7 +2436,8 @@ pub const BINDINGS: &[Binding] = {
         bind(C::CancelExportPick, PROMPT, NONE, keys(&[k("enter")])).when(When::CancelExports),
         bind(C::CloseCancelExport, PROMPT, NONE, keys(&[k("esc")])).when(When::CancelExports),
         // The float's save to line (spec 4, S15 and S16): the system's
-        // dialog, and the names the line starts.
+        // dialog, and the names the line starts. A Files connection's path
+        // lines take the names' keys too.
         bind(C::ExportPickFile, PROMPT, NONE, keys(&[k("ctrl+o")])).when(When::Export),
         bind(C::PathNext, PROMPT, NONE, keys(&[k("ctrl+n"), k("down")])).when(When::PathListed),
         bind(C::PathPrevious, PROMPT, NONE, keys(&[k("ctrl+p"), k("up")])).when(When::PathListed),
@@ -4286,7 +4395,7 @@ pub enum Fixed {
 }
 
 /// The commands whose key says which way to go.
-const DIRECTIONS: [Command; 9] = [
+const DIRECTIONS: [Command; 11] = [
     Command::MoveRow,
     Command::MoveColumn,
     Command::MovePage,
@@ -4296,6 +4405,8 @@ const DIRECTIONS: [Command; 9] = [
     Command::MoveInAgentSessions,
     Command::MoveInHistory,
     Command::MoveInStructure,
+    Command::MoveInJson,
+    Command::StepInJson,
 ];
 
 /// The commands read where nothing asks the keymap for another key.
@@ -5173,6 +5284,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_json_trees_keys_come_before_its_fields_while_it_has_them() {
+        let keymap = Keymap::default();
+        let in_tree = |when: When| when == When::JsonTree;
+        let on_field = |_: When| false;
+        let typed = |holds: &dyn Fn(When) -> bool, keys: &str| {
+            keymap.typed(Layout::Omarchy, Scope::Inspector, holds, keys)
+        };
+        for (keys, tree, field) in [
+            ("yy", Command::CopyJsonValue, Command::YankRow),
+            ("j", Command::MoveInJson, Command::MoveField),
+            ("l", Command::StepInJson, Command::EnterJson),
+            ("za", Command::FoldJsonNode, Command::FoldDocuments),
+        ] {
+            assert_eq!(typed(&in_tree, keys), Typed::Command(tree), "{keys}");
+            assert_eq!(typed(&on_field, keys), Typed::Command(field), "{keys}");
+        }
+        assert_eq!(typed(&in_tree, "yp"), Typed::Command(Command::CopyJsonPath));
+        assert_eq!(typed(&in_tree, "G"), Typed::Command(Command::MoveInJson));
+        // The chords: Finder's and Explorer's copy of a path, and Windows'
+        // key for a context menu, which the terminal look has no need of.
+        let chords = |layout, command| -> Vec<&str> {
+            keymap
+                .chords_now(layout, command, Scope::Inspector, true)
+                .collect()
+        };
+        assert_eq!(chords(Layout::Mac, Command::CopyJsonValue), ["cmd+c"]);
+        assert_eq!(chords(Layout::Mac, Command::CopyJsonPath), ["cmd+alt+c"]);
+        assert_eq!(
+            chords(Layout::Windows, Command::CopyJsonPath),
+            ["cmd+shift+c"]
+        );
+        assert_eq!(chords(Layout::Mac, Command::OpenJsonMenu), ["shift+f10"]);
+        assert_eq!(
+            chords(Layout::Windows, Command::OpenJsonMenu),
+            ["shift+f10"]
+        );
+        assert!(chords(Layout::Omarchy, Command::OpenJsonMenu).is_empty());
+        assert_eq!(chords(Layout::Mac, Command::EnterJson), ["right"]);
     }
 
     #[test]

@@ -488,6 +488,8 @@ fn menus(
                     name: Some(limit_name(*choice, locale)),
                     selected: *choice == bar.limit,
                     disabled: None,
+                    badge: None,
+                    rule_before: false,
                 })
                 .collect()
         },
@@ -516,6 +518,8 @@ fn menus(
                     name: Some(timeout_name(*choice, locale)),
                     selected: *choice == bar.secs,
                     disabled: None,
+                    badge: None,
+                    rule_before: false,
                 })
                 .collect()
         },
@@ -562,6 +566,7 @@ fn mode_does(mode: RunMode) -> Msgid {
 /// says where it cannot be picked.
 fn no_writes(no: NoWrites) -> Msgid {
     match no {
+        NoWrites::Files => msgid("A file is edited in its table, then saved."),
         NoWrites::ReadOnlyConnection => msgid("This connection opens read-only."),
         NoWrites::Unconfirmed => UNCONFIRMED,
     }
@@ -574,7 +579,7 @@ fn switch_tip(bar: &Bar<'_>) -> String {
     let does = say(mode_does(bar.mode));
     match bar.writes {
         Ok(()) => does.into_owned(),
-        Err(no @ NoWrites::ReadOnlyConnection) => format!(
+        Err(no @ (NoWrites::Files | NoWrites::ReadOnlyConnection)) => format!(
             "{}. {}",
             say(msgid(
                 "Every query runs in a read-only transaction that is rolled back"
@@ -656,7 +661,9 @@ fn switch(ui: &mut Ui, rect: Rect, bar: &Bar<'_>) -> Option<RunMode> {
     // A control that is off, as the design's: all of it at 45 %.
     let fade = |color: Color32| match writes {
         Ok(()) => color,
-        Err(NoWrites::ReadOnlyConnection | NoWrites::Unconfirmed) => color.gamma_multiply(0.45),
+        Err(NoWrites::Files | NoWrites::ReadOnlyConnection | NoWrites::Unconfirmed) => {
+            color.gamma_multiply(0.45)
+        }
     };
     let painter = ui.painter().clone();
     let (pad, gap) = if look.terminal {
@@ -1287,6 +1294,9 @@ fn footer(
     let mode = vim_mode(ui.ctx(), &look, tab, workspace, settings)
         .and_then(crate::vim::Mode::label)
         .map(|label| label.say(locale).into_owned());
+    // And before it, the pane the shortcuts reach.
+    let named = super::pane_hints::Named::of(ui.ctx(), tab, workspace)
+        .map(|named| named.word().say(locale).into_owned());
     egui::Panel::bottom(Id::new(("sql-footer", tab.0, id.0)))
         .exact_size(33.0)
         .resizable(false)
@@ -1300,6 +1310,9 @@ fn footer(
             let status = palette.secondary.lerp_to_gamma(palette.dim, 0.5);
             let role = widgets::secondary(&look);
             let width = |text: &str| role.width(ui.ctx(), look.faces, text);
+            let pill = named.as_deref().map_or(0.0, |named| {
+                widgets::pane_pill_width(ui, named, &look, &palette) + 16.0
+            });
             // 20 in from the ends, everything 16 apart. What gives way as
             // the room runs out: the transaction, the server, the result.
             let (left, right, gap) = (rect.left() + 20.0, rect.right() - 20.0, 16.0);
@@ -1319,6 +1332,7 @@ fn footer(
                     .chain(mode.as_deref())
                     .map(|text| width(text) + gap)
                     .sum::<f32>()
+                    + pill
                     + width(&cursor)
             };
             let keep = (0..=3)
@@ -1336,6 +1350,9 @@ fn footer(
                 x -= gap;
             }
             let mut x = left;
+            if let Some(named) = &named {
+                x += widgets::paint_pane_pill(ui, x, center, named, &look, &palette) + gap;
+            }
             if let Some(mode) = &mode {
                 let text = Text::one(&look, role, mode, palette.accent);
                 x += widgets::paint_label(ui, x, center, text) + gap;

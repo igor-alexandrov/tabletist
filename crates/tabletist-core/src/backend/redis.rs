@@ -332,8 +332,10 @@ mod tests {
             request: RequestId(1),
             spec: ConnectSpec::redis("127.0.0.1", server.port),
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         match backend.wait(WAIT) {
             Some(Event::Connected { .. }) => backend,

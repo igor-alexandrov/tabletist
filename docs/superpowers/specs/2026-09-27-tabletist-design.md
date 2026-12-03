@@ -422,7 +422,10 @@ pub enum Error {
 ```
 
 Messages are shown to the user as-is. Passwords and secrets never appear in
-errors or logs.
+errors or logs. One exception: a connection's password command that fails
+shows the last line it wrote to stderr, on the person's screen only, never
+in a log or to an agent (`2026-12-02-password-command-design.md`, "When it
+fails"). What the command prints as the password is never shown.
 
 ## 5. The app
 

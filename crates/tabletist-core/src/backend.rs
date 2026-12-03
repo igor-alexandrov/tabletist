@@ -19,13 +19,15 @@ use crate::connections::SavedConnections;
 use crate::secrets::{Keyring, SecretString};
 
 mod agents;
+pub mod attach;
 pub mod export;
 mod history;
 mod redis;
 mod updates;
 
 pub use agents::{
-    Agentable, AgentsCommand, AgentsEvent, AppGateway, LOG_PAGE, agent_names, agentable,
+    Agentable, AgentsCommand, AgentsEvent, AppGateway, LOG_PAGE, LeftOut, agent_names, agentable,
+    reach_attachments, reaching,
 };
 pub use history::{HistoryCommand, HistoryEvent};
 pub use redis::{RedisAnswer, RedisAsk};
@@ -68,17 +70,27 @@ pub enum Command {
         request: RequestId,
         spec: ConnectSpec,
         secrets: Secrets,
+        /// The command that prints the password, run here before the
+        /// connect: the app never holds what it prints.
+        password_command: Option<Vec<String>>,
         /// The SSH host keys the user trusts.
         host_keys: HostKeys,
         /// Whether the session may write.
         access: Access,
+        /// The saved connections a Files connection attaches: their
+        /// secrets are read from the keyring as it opens.
+        attach: Vec<attach::AttachTo>,
     },
     /// Connect and close again, for the dialog's Test button.
     Test {
         request: RequestId,
         spec: ConnectSpec,
         secrets: Secrets,
+        /// As a Connect's.
+        password_command: Option<Vec<String>>,
         host_keys: HostKeys,
+        /// As a Connect's.
+        attach: Vec<attach::AttachTo>,
     },
     /// Stops the check in full that a Files connection's Test `request`
     /// started, where it still runs: the dialog closed, or what it tested
@@ -299,6 +311,10 @@ pub enum Command {
     Reveal {
         path: PathBuf,
     },
+    /// Opens System Settings at Privacy & Security, Files and Folders, on
+    /// macOS, where a Files connection's folder may be allowed; nothing
+    /// elsewhere. Nothing is answered: a failure is logged.
+    OpenPrivacySettings,
     /// A desktop notification of `summary` over `body`, with no action:
     /// on Linux over D-Bus (what mako shows on Omarchy); nothing elsewhere,
     /// where the window asks for attention instead. Nothing is answered.
@@ -306,16 +322,20 @@ pub enum Command {
         summary: String,
         body: String,
     },
-    /// The names of `folder` that start with `start`, for the export
-    /// float's path line `typed` (spec 4, S15): read off the UI thread, a
-    /// slow or network disk taking what it takes. Answered with
-    /// [`Event::FolderListed`], no names where the folder cannot be read.
+    /// The names of `folder` that start with `start`, for a path line
+    /// `typed`: the export float's (spec 4, S15) or a Files connection's in
+    /// the terminal look. Read off the UI thread, a slow or network disk
+    /// taking what it takes. Answered with [`Event::FolderListed`], no
+    /// names where the folder cannot be read.
     ListFolder {
-        /// The sheet's (`ExportSheet::asked`).
+        /// The sheet's (`ExportSheet::asked`), or the connection form's
+        /// listing (`ConnectionForm::files_listing`).
         asked: u64,
         typed: String,
         folder: PathBuf,
         start: String,
+        /// The names the line offers.
+        keep: crate::source_names::Keep,
     },
     /// Signals `done` once every save sent before it is on disk.
     Flush {
@@ -501,6 +521,12 @@ pub enum Event {
     SourceRead {
         request: RequestId,
         result: Result<tabletist_db::files::Scan, String>,
+    },
+    /// DuckDB is downloading `reader` for Test `request`: the Test's
+    /// status says so until it answers.
+    FilesDownloading {
+        request: RequestId,
+        reader: tabletist_db::files::Reader,
     },
     /// A Files connection's Test: what it read of every file.
     FilesTested {
@@ -1683,13 +1709,14 @@ impl Drop for SettingsReader {
 }
 
 /// Watches the settings file `path` and starts the task that reads it
-/// whenever it changes, and once at the start. Says too whether every
-/// place an edit can be made is watched (see [`SettingsWatcher::follow`]).
+/// whenever it changes, and once at the start. The task says first whether
+/// every place an edit can be made is watched (see
+/// [`SettingsWatcher::follow`]).
 fn watch_settings(
     path: PathBuf,
     outbox: Outbox,
     written: Written,
-) -> notify::Result<(SettingsReader, bool)> {
+) -> notify::Result<SettingsReader> {
     use notify::Watcher as _;
     let (changed, changes) = tokio_mpsc::unbounded_channel();
     // The file as it is now: it was loaded before there was a watch, and a
@@ -1740,7 +1767,7 @@ fn watch_settings(
     let follow = move || tokio::task::block_in_place(|| watch.follow());
     let read = move |path| read_file(path, Arc::clone(&written));
     let reader = tokio::spawn(read_settings(path, live, changes, outbox, follow, read));
-    Ok((SettingsReader(reader.abort_handle()), live))
+    Ok(SettingsReader(reader.abort_handle()))
 }
 
 /// The settings file as the reader found it.
@@ -1843,9 +1870,10 @@ const READ_AGAIN_MAX: Duration = Duration::from_secs(1);
 /// leads to: nothing that is watched says when that place appears.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 
-/// Sends the settings file's text each time it changes, once the changes
-/// have settled, and says so when it can no longer see every change, or
-/// can again ([`Event::SettingsWatch`]). A read that fails is tried again,
+/// Says whether it sees every change of the settings file, `live`, and
+/// then sends the file's text each time it changes, once the changes have
+/// settled, and says so when it can no longer see every change, or can
+/// again ([`Event::SettingsWatch`]). A read that fails is tried again,
 /// `READ_TRIES` times in all, and one the file changed under is not sent.
 /// Runs until it is stopped ([`SettingsReader`]) or nothing is left that
 /// could wake it. `follow` looks where the file is now
@@ -1863,6 +1891,11 @@ async fn read_settings<W, R, F>(
     R: Fn(PathBuf) -> F,
     F: Future<Output = std::io::Result<Found>>,
 {
+    // Before any text, here and not by the worker that started the task:
+    // on a busy machine the worker can be held up for longer than a change
+    // takes to settle, and the file's first text would then reach the app
+    // before it knew whether it sees every change.
+    outbox.emit(Event::SettingsWatch { live });
     // What was sent last: the same text is not news, whatever woke us.
     let mut sent: Option<String> = None;
     let mut look_again = tokio::time::Instant::now() + LOOK_AGAIN;
@@ -2067,6 +2100,28 @@ fn can_run(file: &std::path::Path) -> bool {
     {
         file.is_file()
     }
+}
+
+/// Where System Settings shows which apps may open the files in which
+/// folders.
+#[cfg(target_os = "macos")]
+const PRIVACY_FILES_AND_FOLDERS: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
+
+/// Opens System Settings at Privacy & Security, Files and Folders, with
+/// `open`, which hands the link to System Settings, not to the browser.
+/// Nothing to open elsewhere.
+fn open_privacy_settings() -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("open")
+            .arg(PRIVACY_FILES_AND_FOLDERS)
+            .status()?;
+        if !status.success() {
+            return Err(std::io::Error::other(format!("open exited with {status}")));
+        }
+    }
+    Ok(())
 }
 
 /// The program that shows where `path` is kept on this system, and what
@@ -2314,50 +2369,69 @@ impl Worker {
                 session,
                 request,
                 spec,
-                secrets,
+                mut secrets,
+                password_command,
                 host_keys,
                 access,
+                attach,
             } => {
                 self.connecting.insert(session);
                 let outbox = self.outbox.clone();
                 let ready = self.ready.clone();
+                let keyring = self.keyring.clone();
                 tokio::spawn(async move {
                     let started = tokio::time::Instant::now();
-                    let outcome = Connection::connect_with(&spec, &secrets, &host_keys, access)
-                        .await
-                        .map(|connection| {
-                            let driver = connection.driver();
-                            let encrypted = connection.is_encrypted();
-                            // What the session says it is, not what was
-                            // asked for: the UI shows and trusts this.
-                            let opened = connection.access();
-                            let cancel = connection.cancel_handle();
-                            let (queue, commands) = tokio_mpsc::unbounded_channel();
-                            let (stop, stopped) = tokio::sync::oneshot::channel();
-                            let running = Arc::new(Mutex::new(Running {
-                                grace: grace_after(started.elapsed()),
-                                ..Running::default()
-                            }));
-                            tokio::spawn(run_session(
-                                session,
-                                connection,
-                                commands,
-                                stopped,
-                                Arc::clone(&running),
-                                outbox,
-                            ));
-                            (
-                                driver,
-                                encrypted,
-                                opened,
-                                SessionHandle {
-                                    queue,
-                                    cancel,
-                                    running,
-                                    _stop: stop,
-                                },
-                            )
-                        });
+                    let filled =
+                        crate::password_command::fill(&mut secrets, password_command.as_deref())
+                            .await;
+                    let connected = match (filled, attach.is_empty()) {
+                        (Err(error), _) => Err(error),
+                        (Ok(()), true) => {
+                            Connection::connect_with(&spec, &secrets, &host_keys, access).await
+                        }
+                        (Ok(()), false) => match attach::attaching(attach, &keyring).await {
+                            Ok(attaching) => {
+                                Connection::connect_files(
+                                    &spec, &attaching, &host_keys, access, None,
+                                )
+                                .await
+                            }
+                            Err(error) => Err(error),
+                        },
+                    };
+                    let outcome = connected.map(|connection| {
+                        let driver = connection.driver();
+                        let encrypted = connection.is_encrypted();
+                        // What the session says it is, not what was
+                        // asked for: the UI shows and trusts this.
+                        let opened = connection.access();
+                        let cancel = connection.cancel_handle();
+                        let (queue, commands) = tokio_mpsc::unbounded_channel();
+                        let (stop, stopped) = tokio::sync::oneshot::channel();
+                        let running = Arc::new(Mutex::new(Running {
+                            grace: grace_after(started.elapsed()),
+                            ..Running::default()
+                        }));
+                        tokio::spawn(run_session(
+                            session,
+                            connection,
+                            commands,
+                            stopped,
+                            Arc::clone(&running),
+                            outbox,
+                        ));
+                        (
+                            driver,
+                            encrypted,
+                            opened,
+                            SessionHandle {
+                                queue,
+                                cancel,
+                                running,
+                                _stop: stop,
+                            },
+                        )
+                    });
                     let _ = ready.send(Ready {
                         session,
                         request,
@@ -2368,8 +2442,10 @@ impl Worker {
             Command::Test {
                 request,
                 spec,
-                secrets,
+                mut secrets,
+                password_command,
                 host_keys,
+                attach,
             } => {
                 let outbox = self.outbox.clone();
                 // A Files connection's Test reads the start of every file
@@ -2385,8 +2461,25 @@ impl Worker {
                     | tabletist_db::Driver::Redis => false,
                 };
                 if files {
+                    let keyring = self.keyring.clone();
+                    let told = outbox.clone();
+                    let downloading: tabletist_db::files::Downloading = Arc::new(move |reader| {
+                        told.emit(Event::FilesDownloading { request, reader });
+                    });
                     let task = tokio::spawn(async move {
-                        let connection = match Connection::open_files_to_test(&spec).await {
+                        let opened = match attach::attaching(attach, &keyring).await {
+                            Ok(attaching) => {
+                                Connection::open_files_to_test_with(
+                                    &spec,
+                                    &attaching,
+                                    &host_keys,
+                                    Some(downloading),
+                                )
+                                .await
+                            }
+                            Err(error) => Err(error),
+                        };
+                        let connection = match opened {
                             Ok(connection) => connection,
                             Err(error) => {
                                 outbox.emit(Event::FilesTested {
@@ -2430,9 +2523,18 @@ impl Worker {
                     return;
                 }
                 tokio::spawn(async move {
-                    let connected =
-                        Connection::connect_with(&spec, &secrets, &host_keys, Access::ReadOnly)
-                            .await;
+                    let connected = match crate::password_command::fill(
+                        &mut secrets,
+                        password_command.as_deref(),
+                    )
+                    .await
+                    {
+                        Ok(()) => {
+                            Connection::connect_with(&spec, &secrets, &host_keys, Access::ReadOnly)
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    };
                     match spec.driver {
                         // A Redis server says what it is, and what its
                         // databases hold.
@@ -2568,17 +2670,15 @@ impl Worker {
             Command::Save { path, file } => self.saves.save(path, file, &self.outbox),
             Command::WatchSettings { path } => {
                 let written = Arc::clone(&self.saves.settings_written);
-                let live = match watch_settings(path, self.outbox.clone(), written) {
-                    Ok((reader, live)) => {
-                        self.settings_watch = Some(reader);
-                        live
-                    }
+                // The reader says whether the watch is live, before the
+                // first text it sends.
+                match watch_settings(path, self.outbox.clone(), written) {
+                    Ok(reader) => self.settings_watch = Some(reader),
                     Err(error) => {
                         log::warn!("could not watch the settings file: {error}");
-                        false
+                        self.outbox.emit(Event::SettingsWatch { live: false });
                     }
-                };
-                self.outbox.emit(Event::SettingsWatch { live });
+                }
             }
             Command::LoadZones => {
                 let outbox = self.outbox.clone();
@@ -2661,9 +2761,10 @@ impl Worker {
                 lock(&self.exports).insert(id, stopper.clone());
                 let exports = Arc::clone(&self.exports);
                 let outbox = self.outbox.clone();
+                let keyring = self.keyring.clone();
                 tokio::spawn(async move {
                     let told = outbox.clone();
-                    export::run(*job, stopper, move |state| {
+                    export::run(*job, stopper, &keyring, move |state| {
                         told.emit(Event::Export { job: id, state });
                     })
                     .await;
@@ -2677,15 +2778,23 @@ impl Worker {
                     }
                 });
             }
+            Command::OpenPrivacySettings => {
+                tokio::task::spawn_blocking(|| {
+                    if let Err(error) = open_privacy_settings() {
+                        log::warn!("could not open Privacy & Security: {error}");
+                    }
+                });
+            }
             Command::ListFolder {
                 asked,
                 typed,
                 folder,
                 start,
+                keep,
             } => {
                 let outbox = self.outbox.clone();
                 tokio::task::spawn_blocking(move || {
-                    let names = list_folder(&folder, &start);
+                    let names = list_folder(&folder, &start, keep);
                     outbox.emit(Event::FolderListed {
                         asked,
                         typed,
@@ -2775,6 +2884,7 @@ fn session_of(command: &Command) -> SessionId {
         | Command::Export(_)
         | Command::CancelExport(_)
         | Command::Reveal { .. }
+        | Command::OpenPrivacySettings
         | Command::Notify { .. }
         | Command::ListFolder { .. }
         | Command::Agents(_)
@@ -2784,9 +2894,14 @@ fn session_of(command: &Command) -> SessionId {
 }
 
 /// The names of `folder` the path line offers for `start` (see
-/// [`crate::export_sheet::completions`]); none where it cannot be read. A
-/// name that is not UTF-8 is left out: the line could not write it.
-fn list_folder(folder: &Path, start: &str) -> Vec<crate::export_sheet::Listed> {
+/// [`crate::export_sheet::completions`]), of those `keep` keeps; none
+/// where it cannot be read. A name that is not UTF-8 is left out: the
+/// line could not write it.
+fn list_folder(
+    folder: &Path,
+    start: &str,
+    keep: crate::source_names::Keep,
+) -> Vec<crate::export_sheet::Listed> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -2799,7 +2914,8 @@ fn list_folder(folder: &Path, start: &str) -> Vec<crate::export_sheet::Listed> {
             .is_ok_and(|kind| kind.is_dir() || (kind.is_symlink() && entry.path().is_dir()));
         Some((name, folder))
     });
-    crate::export_sheet::completions(names, start)
+    let kept = names.filter(|(name, folder)| keep.keeps(name, *folder));
+    crate::export_sheet::completions(kept, start)
 }
 
 /// The requests a queued command answers: one, or none, or the two of an
@@ -2845,6 +2961,7 @@ fn requests_of(command: &Command) -> Vec<RequestId> {
         | Command::Export(_)
         | Command::CancelExport(_)
         | Command::Reveal { .. }
+        | Command::OpenPrivacySettings
         | Command::Notify { .. }
         | Command::ListFolder { .. }
         | Command::Agents(_)
@@ -3000,6 +3117,7 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
         | Command::Export(_)
         | Command::CancelExport(_)
         | Command::Reveal { .. }
+        | Command::OpenPrivacySettings
         | Command::Notify { .. }
         | Command::ListFolder { .. }
         | Command::Agents(_)
@@ -3440,6 +3558,7 @@ async fn run_session(
             | Command::Export(_)
             | Command::CancelExport(_)
             | Command::Reveal { .. }
+            | Command::OpenPrivacySettings
             | Command::Notify { .. }
             | Command::ListFolder { .. }
             | Command::Agents(_)
@@ -4068,8 +4187,10 @@ mod tests {
                 request: RequestId(10),
                 spec,
                 secrets: Secrets::default(),
+                password_command: None,
                 host_keys: HostKeys::default(),
                 access,
+                attach: Vec::new(),
             });
             match backend.wait(WAIT) {
                 Some(Event::Connected { access: opened, .. }) => assert_eq!(opened, access),
@@ -4089,8 +4210,10 @@ mod tests {
             request: RequestId(10),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         assert!(matches!(
             backend.wait(WAIT),
@@ -4147,12 +4270,13 @@ mod tests {
             std::fs::write(dir.path().join(name), "").unwrap();
         }
         let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
-        let mut ask = |start: &str, folder: PathBuf| {
+        let mut ask_keeping = |start: &str, folder: PathBuf, keep| {
             backend.send(Command::ListFolder {
                 asked: 7,
                 typed: format!("~/x/{start}"),
                 folder,
                 start: start.to_owned(),
+                keep,
             });
             match backend.wait(WAIT) {
                 Some(Event::FolderListed {
@@ -4168,6 +4292,9 @@ mod tests {
                 }
                 other => panic!("expected the names, got {other:?}"),
             }
+        };
+        let mut ask = |start: &str, folder: PathBuf| {
+            ask_keeping(start, folder, crate::source_names::Keep::All)
         };
         let owned = |names: &[(&str, bool)]| {
             names
@@ -4202,6 +4329,42 @@ mod tests {
         }
     }
 
+    /// A Files connection's lines: its folder field lists folders, its
+    /// add line folders and the files a Files connection reads.
+    #[test]
+    fn a_files_line_lists_only_what_it_takes() {
+        use crate::source_names::Keep;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("returns-2025")).unwrap();
+        for name in ["returns.csv", "returns.xlsx", "returns-notes.txt"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        let mut ask = |keep| {
+            backend.send(Command::ListFolder {
+                asked: 8,
+                typed: "/data/ret".into(),
+                folder: dir.path().to_path_buf(),
+                start: "ret".into(),
+                keep,
+            });
+            match backend.wait(WAIT) {
+                Some(Event::FolderListed {
+                    asked: 8, names, ..
+                }) => names
+                    .into_iter()
+                    .map(|listed| listed.name)
+                    .collect::<Vec<_>>(),
+                other => panic!("expected the names, got {other:?}"),
+            }
+        };
+        assert_eq!(ask(Keep::Folders), ["returns-2025"]);
+        assert_eq!(
+            ask(Keep::Readable),
+            ["returns-2025", "returns.csv", "returns.xlsx"]
+        );
+    }
+
     #[test]
     fn a_failed_connect_reports_its_error() {
         let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
@@ -4210,8 +4373,10 @@ mod tests {
             request: RequestId(1),
             spec: ConnectSpec::sqlite("/definitely/not/here.db"),
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         assert!(matches!(
             backend.wait(WAIT),
@@ -4300,7 +4465,9 @@ mod tests {
             request: RequestId(7),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
+            attach: Vec::new(),
         });
         let checks = match backend.wait(WAIT) {
             Some(Event::FilesTested {
@@ -4352,7 +4519,9 @@ mod tests {
                 request: RequestId(8),
                 spec,
                 secrets: Secrets::default(),
+                password_command: None,
                 host_keys: HostKeys::default(),
+                attach: Vec::new(),
             });
             worker.handle(Command::StopCheck {
                 request: RequestId(8),
@@ -4376,7 +4545,9 @@ mod tests {
             request: RequestId(5),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
+            attach: Vec::new(),
         });
         assert!(matches!(
             backend.wait(WAIT),
@@ -4397,8 +4568,10 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         assert!(matches!(backend.wait(WAIT), Some(Event::Connected { .. })));
         let mut slow = RowQuery::new(ObjectRef::new("main", "big"), 10);
@@ -4454,8 +4627,10 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         assert!(matches!(backend.wait(WAIT), Some(Event::Connected { .. })));
         (backend, session)
@@ -4942,8 +5117,10 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         for command in queued {
             worker.handle(command);
@@ -7361,6 +7538,7 @@ mod tests {
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec: ConnectSpec::sqlite("/tmp/a.db"),
             agents: Default::default(),
         });
@@ -7420,8 +7598,10 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         assert!(matches!(backend.wait(WAIT), Some(Event::Connected { .. })));
         backend.send(Command::Close { session });
@@ -7447,8 +7627,10 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         assert!(matches!(backend.wait(WAIT), Some(Event::Connected { .. })));
         let mut slow = RowQuery::new(ObjectRef::new("main", "big"), 10);
@@ -7559,7 +7741,9 @@ mod tests {
                 password: Some("hunter2".into()),
                 ..Secrets::default()
             },
+            password_command: None,
             host_keys: HostKeys::default(),
+            attach: Vec::new(),
         };
         assert!(!format!("{command:?}").contains("hunter2"));
     }
@@ -7639,8 +7823,10 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         assert!(matches!(backend.wait(WAIT), Some(Event::Connected { .. })));
         backend.send(Command::ListDatabases {
@@ -7692,8 +7878,10 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access,
+            attach: Vec::new(),
         });
         assert!(matches!(backend.wait(WAIT), Some(Event::Connected { .. })));
         (dir, backend, session)
@@ -8505,6 +8693,27 @@ mod tests {
     }
 
     const PAGE_500: &str = "[data]\npage_size = 500\n";
+
+    #[test]
+    fn the_reader_says_whether_it_is_live_before_any_text() {
+        paused().block_on(async {
+            // The file is there from the start, and read at once.
+            let (changed, events, _) = reader(|_| found(PAGE_500));
+            changed.send(()).unwrap();
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let events: Vec<_> = events.try_iter().collect();
+            assert!(
+                matches!(
+                    events.as_slice(),
+                    [
+                        Event::SettingsWatch { live: true },
+                        Event::SettingsFile { .. }
+                    ]
+                ),
+                "{events:?}"
+            );
+        });
+    }
 
     #[test]
     fn a_settings_file_that_cannot_be_read_is_tried_again() {

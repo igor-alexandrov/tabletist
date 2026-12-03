@@ -1,5 +1,6 @@
 //! Saved connections, stored as `connections.toml` (see `file`). Specs
-//! only: passwords live in the OS keyring, never in this file. When each
+//! only: passwords live in the OS keyring, or come from a command, never
+//! from this file. When each
 //! connection last connected is kept apart, with the state.
 
 use std::collections::BTreeMap;
@@ -13,6 +14,7 @@ use crate::paths::AppDirs;
 
 pub(crate) mod file;
 pub mod groups;
+pub mod join;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ConnectionId(pub String);
@@ -35,6 +37,10 @@ pub enum PasswordMode {
     Keyring,
     /// Asked for on every connect.
     Ask,
+    /// Printed by the connection's `password_command`, run before each new
+    /// database connection (`crate::password_command`). The database
+    /// password's only: an SSH secret is kept or asked for.
+    Command,
 }
 
 /// What agents may do on a connection, through the MCP server. In the
@@ -121,6 +127,10 @@ pub struct SavedConnection {
     /// How the SSH password or key passphrase is kept, when there is one.
     #[serde(default)]
     pub ssh_secret: PasswordMode,
+    /// The program and its arguments that print the password, for
+    /// `PasswordMode::Command`; empty for every other mode.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub password_command: Vec<String>,
     pub spec: ConnectSpec,
     /// What agents may do on it. The JSON of older versions has none, and
     /// reads as Off.
@@ -129,25 +139,61 @@ pub struct SavedConnection {
 }
 
 impl SavedConnection {
+    /// The command that prints its password, where it gets it so.
+    pub fn command(&self) -> Option<&[String]> {
+        command_of(self.password, &self.password_command)
+    }
+
     /// Whether the connection is read-only: the user's choice, else its
     /// environment's default. A user who never chose follows the
     /// environment when it changes.
     pub fn read_only(&self) -> bool {
-        self.read_only
-            .unwrap_or(self.environment.read_only_by_default())
+        read_only_of(self.spec.driver, self.read_only, self.environment)
     }
 
     /// The access its sessions open with.
     pub fn access(&self) -> tabletist_db::Access {
-        access(self.read_only, self.environment)
+        access(self.spec.driver, self.read_only, self.environment)
     }
 }
 
-/// The access a session opens with: read-only as the box says, else as
-/// `environment` has it by default. An open tab asks with its own
-/// environment, which a relabelled saved entry does not change.
-pub fn access(read_only: Option<bool>, environment: Environment) -> tabletist_db::Access {
-    if read_only.unwrap_or(environment.read_only_by_default()) {
+/// The command a connection whose password is kept as `mode` runs for it:
+/// `command`, for `PasswordMode::Command` and no other.
+pub fn command_of(mode: PasswordMode, command: &[String]) -> Option<&[String]> {
+    match mode {
+        PasswordMode::Command => Some(command),
+        PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask => None,
+    }
+}
+
+/// Whether a connection of `driver` is read-only: as the box says, else as
+/// `environment` has it by default. Files are read-only until the box is
+/// turned off, whatever the environment.
+fn read_only_of(
+    driver: tabletist_db::Driver,
+    read_only: Option<bool>,
+    environment: Environment,
+) -> bool {
+    use tabletist_db::Driver;
+    read_only.unwrap_or(match driver {
+        // Redis is read-only in this version.
+        Driver::Files | Driver::Redis => true,
+        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery => {
+            environment.read_only_by_default()
+        }
+    })
+}
+
+/// The access a session of `driver` opens with: read-only as the box
+/// says, else by default: Files read-only, others as `environment` has it
+/// (see `SavedConnection::read_only`). An open tab asks with its
+/// own environment, which a relabelled saved entry does not change.
+pub fn access(
+    driver: tabletist_db::Driver,
+    read_only: Option<bool>,
+    environment: Environment,
+) -> tabletist_db::Access {
+    if read_only_of(driver, read_only, environment) {
         tabletist_db::Access::ReadOnly
     } else {
         tabletist_db::Access::Writable
@@ -319,8 +365,16 @@ impl StoredConnection {
             group: None,
             environment,
             read_only: self.read_only,
-            password: self.password,
-            ssh_secret: self.ssh_secret,
+            // A file of that age had no command to give one.
+            password: match self.password {
+                PasswordMode::Command => PasswordMode::Ask,
+                mode @ (PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask) => mode,
+            },
+            ssh_secret: match self.ssh_secret {
+                PasswordMode::Command => PasswordMode::Ask,
+                mode @ (PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask) => mode,
+            },
+            password_command: Vec::new(),
             spec: self.spec,
             agents: Default::default(),
         };
@@ -713,6 +767,7 @@ mod tests {
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
             spec: ConnectSpec::sqlite(file),
             agents: Default::default(),
         }
@@ -1313,5 +1368,25 @@ mod tests {
         assert_eq!(connection.access(), tabletist_db::Access::ReadOnly);
         connection.read_only = Some(false);
         assert_eq!(connection.access(), tabletist_db::Access::Writable);
+    }
+
+    #[test]
+    fn files_open_read_only_whatever_the_environment_until_the_box_is_off() {
+        let mut files = saved("Bookshop exports", "/bookshop.db");
+        files.spec = tabletist_db::ConnectSpec::files(tabletist_db::files::Source::Folder(
+            "/data/bookshop-exports".into(),
+        ));
+        files.read_only = None;
+        for environment in [Environment::Local, Environment::Dev, Environment::None] {
+            files.environment = environment;
+            assert_eq!(
+                files.access(),
+                tabletist_db::Access::ReadOnly,
+                "{environment:?}"
+            );
+            assert!(files.read_only());
+        }
+        files.read_only = Some(false);
+        assert_eq!(files.access(), tabletist_db::Access::Writable);
     }
 }

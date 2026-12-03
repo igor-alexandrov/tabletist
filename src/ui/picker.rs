@@ -9,7 +9,8 @@ use crate::app::App;
 use crate::connections::{ConnectionId, SavedConnection, SavedConnections};
 use crate::i18n::{Msgid, fill, gettext, msgid, pmsgid};
 use crate::keymap::Command;
-use crate::model::{Action, ConnTabContent, PickerState};
+use crate::model::{Action, ConnTabContent, GroupNaming, Naming, PickerState};
+use crate::settings::ConnectionsBy;
 use crate::style::Icon;
 use crate::theme::{Look, Palette};
 use crate::typography::{Text, TextRole};
@@ -65,14 +66,79 @@ fn is_local(connection: &SavedConnection) -> bool {
     crate::connections::groups::stays_on_this_machine(spec.driver, &spec.host, spec.ssh.is_some())
 }
 
-/// The connections the picker lists, in its order: grouped and filtered by
-/// the search. Keys move through this list.
-pub fn visible(connections: &SavedConnections, search: &str) -> Vec<ConnectionId> {
+/// The connections the picker lists, in its order: headed as `by` says
+/// and filtered by the search. Keys move through this list.
+pub fn visible(
+    connections: &SavedConnections,
+    search: &str,
+    by: ConnectionsBy,
+) -> Vec<ConnectionId> {
     let found = connections.search(search);
-    groups(&found)
+    sections(connections, &found, by)
         .into_iter()
-        .flat_map(|group| group.connections.into_iter().map(|c| c.id.clone()))
+        .flat_map(|section| section.group.connections.into_iter().map(|c| c.id.clone()))
         .collect()
+}
+
+/// A heading of the list and its rows, in either view, and what folds it.
+struct Section<'a> {
+    /// The heading's title is the group's, or the environment's name.
+    group: Group<'a>,
+    fold: Fold,
+}
+
+/// What a heading folds by: a group's title, or an environment, which
+/// fold apart.
+#[derive(Debug, Clone, PartialEq)]
+enum Fold {
+    Group,
+    Environment(crate::env::Environment),
+}
+
+/// The rows of `found`, a search's of `saved`, under the headings `by`
+/// gives them. An environment's heading is named in English but No
+/// environment, as the window says it, by [`environment_title`].
+fn sections<'a>(
+    saved: &'a SavedConnections,
+    found: &[&'a SavedConnection],
+    by: ConnectionsBy,
+) -> Vec<Section<'a>> {
+    use crate::connections::groups;
+    let all: Vec<&SavedConnection> = saved.connections.iter().collect();
+    match by {
+        // Each row under the heading it has without the search.
+        ConnectionsBy::Groups => groups::found(&all, found)
+            .into_iter()
+            .map(|group| Section {
+                group,
+                fold: Fold::Group,
+            })
+            .collect(),
+        ConnectionsBy::Environment => groups::by_environment(&all, found)
+            .into_iter()
+            .map(|(environment, connections)| Section {
+                group: Group {
+                    title: String::new(),
+                    connections,
+                },
+                fold: Fold::Environment(environment),
+            })
+            .collect(),
+    }
+}
+
+/// An environment's heading: its English name, or No environment in the
+/// window's language, in the look's case.
+fn environment_title(
+    environment: crate::env::Environment,
+    look: &Look,
+    locale: crate::i18n::Locale,
+) -> String {
+    let title = match environment.heading() {
+        Some(name) => name.to_owned(),
+        None => msgid("No environment").say(locale).into_owned(),
+    };
+    look.label(&title)
 }
 
 /// How a connection's TLS reads in the list, and whether it is fine.
@@ -136,6 +202,8 @@ struct Asked {
     tab: crate::model::ConnTabId,
     /// Where each saved connection opens, and what agents may do on it.
     openings: HashMap<ConnectionId, Opening>,
+    /// How the list heads its connections.
+    by: ConnectionsBy,
 }
 
 impl Asked {
@@ -172,7 +240,11 @@ fn asked(app: &App) -> Asked {
             (connection.id.clone(), opening)
         })
         .collect();
-    Asked { tab, openings }
+    Asked {
+        tab,
+        openings,
+        by: app.settings.connections_by,
+    }
 }
 
 /// A picker tab's router: the backdrop and the header's frame, the
@@ -234,14 +306,7 @@ fn frame(ui: &mut egui::Ui, paint: &super::Paint, full: Rect) -> Rect {
     };
     ui.painter().rect_filled(full, CornerRadius::ZERO, backdrop);
     let header = Rect::from_min_size(full.min, vec2(full.width(), header_height(look)));
-    let drag = ui.interact(
-        header,
-        ui.id().with("picker-drag"),
-        Sense::CLICK | Sense::DRAG,
-    );
-    if drag.drag_started() {
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-    }
+    widgets::title_bar_drag(ui, header);
     let header_fill = if look.terminal {
         palette.panel
     } else {
@@ -394,21 +459,34 @@ fn body(
         key(Command::FilterConnections),
     );
     let agent_access = key(Command::ChangeAgentAccess);
+    let (to_group, rename_group) = (key(Command::MoveToGroup), key(Command::RenameGroup));
+    let switch_view = key(Command::ToggleConnectionsBy);
     let again = key(Command::ConnectAgain);
     let answers = (
         key(Command::ConfirmDeleteConnection),
         key(Command::KeepConnection),
     );
-    // Search.
+    // Search, and the switch of the view after it.
     let focus = std::mem::take(&mut picker.focus_search);
+    let switch = ViewSwitch::new(ui, asked.by, &look, locale);
     let (field, style, hint) = if look.terminal {
-        // The terminal filters on its own line under the header.
+        // The terminal filters on its own line under the header, the
+        // switch and its key at the line's right.
         let line = Rect::from_min_size(pos2(full.left(), below), vec2(full.width(), FILTER_LINE));
         widgets::hline(ui, line.x_range(), line.bottom() - 0.5, palette.outline);
+        let right = line.right() - side;
+        let at = switch.show(
+            ui,
+            (right, line.center().y),
+            &key(Command::ToggleConnectionsBy),
+            &look,
+            &palette,
+        );
+        actions.extend(at.1);
         (
             Rect::from_min_max(
                 pos2(line.left() + side - 8.0, line.top()),
-                pos2(line.right() - side, line.bottom() - 1.0),
+                pos2((at.0 - 16.0).max(line.left() + side), line.bottom() - 1.0),
             ),
             widgets::FieldStyle {
                 fill: None,
@@ -421,8 +499,18 @@ fn body(
         // 24 past the count (and the header's 12 gap).
         let left = x + 12.0 + 24.0;
         // The design's 320 is its content: with 10 of padding and a
-        // 1 pt border each side the box is 342 by 36.
-        let right = (left + 342.0).min(line.new_left - 16.0);
+        // 1 pt border each side the box is 342 by 36. The switch follows
+        // it, 12 on, and the box gives up its width first.
+        let right = (left + 342.0).min(line.new_left - 16.0 - switch.width - 12.0);
+        let after = right.max(left) + 12.0;
+        let at = switch.show(
+            ui,
+            (after + switch.width, y),
+            &key(Command::ToggleConnectionsBy),
+            &look,
+            &palette,
+        );
+        actions.extend(at.1);
         (
             Rect::from_min_max(pos2(left, y - 18.0), pos2(right.max(left), y + 18.0)),
             widgets::FieldStyle {
@@ -451,9 +539,11 @@ fn body(
         search,
         selected,
         folded,
+        folded_environments,
         deleting,
+        naming,
         ..
-    } = &*picker;
+    } = picker;
 
     // Footer. While the list asks whether to delete a connection, the
     // question stands in place of the keys, and the footer grows to hold
@@ -477,6 +567,16 @@ fn body(
     let footer_y = footer.top() + 1.0 + (footer.height() - 1.0) / 2.0;
     if let Some(question) = question {
         question.show(ui, (footer, footer_side, footer_y), tab, skin, &mut actions);
+    } else if let Some(asking) = naming.as_mut().filter(|_| look.terminal) {
+        let place = (footer, footer_side, footer_y);
+        status_prompt(
+            ui,
+            place,
+            asking,
+            tab,
+            (&look, &palette, locale),
+            &mut actions,
+        );
     } else {
         let small = widgets::secondary(&look);
         // The terminal look floats no toast: what was just done (the font
@@ -493,6 +593,9 @@ fn body(
                 msgid("connect / show"),
                 pmsgid("key hint", "another"),
                 msgid("edit"),
+                pmsgid("key hint", "group"),
+                msgid("rename group"),
+                msgid("groups/env"),
                 msgid("new"),
                 msgid("duplicate"),
                 msgid("delete"),
@@ -505,14 +608,17 @@ fn body(
                 (&connect, &*words[1], true),
                 (&again, &*words[2], true),
                 (&edit, &*words[3], true),
-                (&new_key, &*words[4], true),
-                (&duplicate, &*words[5], true),
-                (&delete, &*words[6], true),
-                (&filter, &*words[7], true),
+                (&to_group, &*words[4], true),
+                (&rename_group, &*words[5], true),
+                (&switch_view, &*words[6], true),
+                (&new_key, &*words[7], true),
+                (&duplicate, &*words[8], true),
+                (&delete, &*words[9], true),
+                (&filter, &*words[10], true),
             ];
             // Where agents can reach the app.
             if crate::endpoint::AVAILABLE {
-                hints.push((&agent_access, &*words[8], true));
+                hints.push((&agent_access, &*words[11], true));
             }
             // What does not fit beside the keyring's note gives way, from the
             // end: the window may be as narrow as 720.
@@ -633,13 +739,34 @@ fn body(
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 // macOS: 20 above the groups and between them. Terminal: 8.
                 ui.add_space(if look.terminal { 8.0 } else { 20.0 });
-                for (number, group) in groups(&found).into_iter().enumerate() {
+                let named = renamable(saved);
+                for (number, section) in sections(saved, &found, asked.by).into_iter().enumerate() {
                     if number > 0 && !look.terminal {
                         ui.add_space(20.0);
                     }
-                    // Folded by its title in any case, as the groups are merged.
-                    let open = !folded.iter().any(|title| same(title, &group.title));
-                    group_header(ui, &group, open, side, &look, &palette, &mut actions, tab);
+                    let Section { mut group, fold } = section;
+                    let (open, renamable) = match &fold {
+                        // Folded by its title in any case, as the groups
+                        // are merged.
+                        Fold::Group => (
+                            !folded.iter().any(|title| same(title, &group.title)),
+                            named.iter().any(|title| same(title, &group.title)),
+                        ),
+                        // An environment is no group of the person's.
+                        Fold::Environment(environment) => {
+                            group.title = environment_title(*environment, &look, locale);
+                            (!folded_environments.contains(environment), false)
+                        }
+                    };
+                    let heading = Heading {
+                        group: &group,
+                        fold,
+                        open,
+                        side,
+                        tab,
+                        renamable,
+                    };
+                    group_header(ui, heading, naming, (&look, &palette, locale), &mut actions);
                     if !open {
                         continue;
                     }
@@ -708,18 +835,147 @@ fn body(
     actions
 }
 
-/// A group's heading: a chevron that folds it, its title and count.
-#[allow(clippy::too_many_arguments)] // one call site per look
-fn group_header(
-    ui: &mut egui::Ui,
-    group: &Group<'_>,
+/// The titles of the headings that can be renamed, judged on every saved
+/// connection under each: a search can hide the rows the rule put there.
+fn renamable(saved: &SavedConnections) -> Vec<String> {
+    let all: Vec<&SavedConnection> = saved.connections.iter().collect();
+    groups(&all)
+        .into_iter()
+        .filter(crate::connections::groups::renamable)
+        .map(|group| group.title)
+        .collect()
+}
+
+/// The switch between the list by groups and by environment: the
+/// segmented control after the search on macOS and Windows, `groups` and
+/// `env` and their key at the right of the terminal's filter line.
+struct ViewSwitch {
+    by: ConnectionsBy,
+    names: [String; 2],
+    /// Each segment's width on macOS: the longer name's, padded.
+    segment: f32,
+    width: f32,
+    /// What screen readers call the control.
+    label: String,
+}
+
+impl ViewSwitch {
+    fn new(ui: &egui::Ui, by: ConnectionsBy, look: &Look, locale: crate::i18n::Locale) -> Self {
+        let names = if look.terminal {
+            [msgid("groups"), pmsgid("view", "env")]
+        } else {
+            [msgid("Groups"), msgid("Environment")]
+        }
+        .map(|name| name.say(locale).into_owned());
+        let role = TextRole::pick(look, TextRole::FieldLabel, TextRole::OCaption);
+        let measure = |text: &str| role.width(ui.ctx(), look.faces, text);
+        let (segment, width) = if look.terminal {
+            // As `segmented` lays them out: each word 6 in from its sides,
+            // and the frame's 1.
+            let cells: f32 = names.iter().map(|name| measure(name) + 12.0).sum();
+            (0.0, cells + 2.0)
+        } else {
+            let segment = names.iter().map(|name| measure(name)).fold(0.0, f32::max) + 20.0;
+            (segment, 2.0 * segment + 4.0)
+        };
+        let label = msgid("Group connections by").say(locale).into_owned();
+        Self {
+            by,
+            names,
+            segment,
+            width,
+            label,
+        }
+    }
+
+    /// Draws it with its right end at `right`, centred on `y`, and the
+    /// terminal's key after it. Returns where its left end is, and the
+    /// view it asks for.
+    fn show(
+        &self,
+        ui: &mut egui::Ui,
+        (right, y): (f32, f32),
+        key: &crate::keymap::Written,
+        look: &Look,
+        palette: &Palette,
+    ) -> (f32, Vec<Action>) {
+        let mut right = right;
+        if look.terminal {
+            right -= widgets::paint_text_right(
+                ui,
+                right,
+                y,
+                Text::one(look, TextRole::OBody, key.as_str(), palette.dim),
+            ) + 8.0;
+        }
+        let height = if look.terminal { 20.0 } else { 26.0 };
+        let pad = if look.terminal { 1.0 } else { 2.0 };
+        let place = Rect::from_min_size(
+            pos2(right - self.width, y - (height + 2.0 * pad) / 2.0),
+            vec2(self.width, height + 2.0 * pad),
+        );
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
+        let segments = [
+            widgets::Segment::Text(&self.names[0]),
+            widgets::Segment::Text(&self.names[1]),
+        ];
+        let chosen = match self.by {
+            ConnectionsBy::Groups => 0,
+            ConnectionsBy::Environment => 1,
+        };
+        let group = widgets::Group {
+            name: &self.label,
+            description: None,
+        };
+        let clicked = widgets::segmented(
+            &mut child,
+            &segments,
+            chosen,
+            vec2(self.segment, height),
+            Some(group),
+            look,
+            palette,
+        );
+        let asks = match clicked {
+            Some(0) if chosen != 0 => vec![Action::SetConnectionsBy(ConnectionsBy::Groups)],
+            Some(1) if chosen != 1 => vec![Action::SetConnectionsBy(ConnectionsBy::Environment)],
+            _ => Vec::new(),
+        };
+        (place.left(), asks)
+    }
+}
+
+/// What a heading shows.
+struct Heading<'g, 'a> {
+    /// Whether the heading's group, whole and not only what the search
+    /// shows of it, is the person's to rename.
+    renamable: bool,
+    group: &'g Group<'a>,
+    /// What a click on it folds.
+    fold: Fold,
     open: bool,
     side: f32,
-    look: &Look,
-    palette: &Palette,
-    actions: &mut Vec<Action>,
     tab: crate::model::ConnTabId,
+}
+
+/// A group's heading: a chevron that folds it, its title and count. On
+/// macOS and Windows a group the person named is renamed from its
+/// right-click menu, and while it is its title is a field (`naming`).
+fn group_header(
+    ui: &mut egui::Ui,
+    heading: Heading<'_, '_>,
+    naming: &mut Option<GroupNaming>,
+    (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
+    actions: &mut Vec<Action>,
 ) {
+    let Heading {
+        group,
+        fold,
+        open,
+        side,
+        tab,
+        renamable,
+    } = heading;
     // macOS: the heading's line and 8 below it. Terminal: 4 above a 30 pt
     // row.
     let height = if look.terminal { 34.0 } else { 16.0 + 8.0 };
@@ -728,6 +984,11 @@ fn group_header(
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &group.title));
     let title = &group.title;
     let count = group.connections.len().to_string();
+    // The heading being renamed, here: macOS and Windows only, as the
+    // terminal look asks in its status line.
+    let renaming = naming.as_mut().filter(|naming| {
+        !look.terminal && matches!(&naming.what, Naming::Rename(from) if same(from, title))
+    });
     if look.terminal {
         let y = rect.top() + 4.0 + 15.0;
         let x = rect.left() + side;
@@ -754,12 +1015,22 @@ fn group_header(
             ui,
             Rect::from_center_size(pos2(x + 6.0, y), vec2(12.0, 12.0)),
         );
-        let width = widgets::paint_text(
-            ui,
-            x + 20.0,
-            y,
-            Text::one(look, TextRole::GroupLabel, title, palette.secondary),
-        );
+        let width = match renaming {
+            Some(renaming) => rename_field(
+                ui,
+                pos2(x + 20.0, y),
+                renaming,
+                tab,
+                (look, locale),
+                actions,
+            ),
+            None => widgets::paint_text(
+                ui,
+                x + 20.0,
+                y,
+                Text::one(look, TextRole::GroupLabel, title, palette.secondary),
+            ),
+        };
         widgets::paint_text(
             ui,
             x + 20.0 + width + 8.0,
@@ -768,11 +1039,132 @@ fn group_header(
         );
     }
     if response.clicked() {
-        actions.push(Action::FoldConnectionGroup {
-            tab,
-            group: group.title.clone(),
+        actions.push(match fold {
+            Fold::Group => Action::FoldConnectionGroup {
+                tab,
+                group: group.title.clone(),
+            },
+            Fold::Environment(environment) => Action::FoldEnvironment { tab, environment },
         });
     }
+    // Only a group the person named is theirs to rename.
+    if !look.terminal && renamable {
+        menu::context(&response, look, palette, |ui| {
+            let rename = msgid("Rename group…").say(locale);
+            if menu::Item::action(&rename)
+                .show(ui, look, palette)
+                .clicked()
+            {
+                actions.push(Action::NameGroup {
+                    tab,
+                    what: Naming::Rename(title.clone()),
+                });
+            }
+        });
+    }
+}
+
+/// The field a heading's title becomes while it is renamed, its left end
+/// at `at`'s x and centred on its y. Enter renames, Esc or a click away
+/// keeps the title. Returns its width.
+fn rename_field(
+    ui: &mut egui::Ui,
+    at: egui::Pos2,
+    renaming: &mut GroupNaming,
+    tab: crate::model::ConnTabId,
+    (look, locale): (&Look, crate::i18n::Locale),
+    actions: &mut Vec<Action>,
+) -> f32 {
+    let size = vec2(170.0, 26.0);
+    let place = Rect::from_min_size(pos2(at.x, at.y - size.y / 2.0), size);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
+    let field = child.add_sized(
+        size,
+        widgets::field(
+            &child,
+            &mut renaming.typed,
+            look,
+            TextRole::GroupLabel,
+            size.y,
+            8,
+        )
+        .id(ui.id().with("rename-group")),
+    );
+    let name = msgid("Group name").say(locale);
+    field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, &name));
+    answer_naming(ui, &field, renaming, tab, actions);
+    size.x
+}
+
+/// Gives a naming's field the keyboard when it was asked for, and answers
+/// it once the field lets the keyboard go: Enter keeps what was typed,
+/// anything else (Esc, a click away) leaves everything as it was.
+fn answer_naming(
+    ui: &egui::Ui,
+    field: &egui::Response,
+    naming: &mut GroupNaming,
+    tab: crate::model::ConnTabId,
+    actions: &mut Vec<Action>,
+) {
+    if std::mem::take(&mut naming.focus) {
+        field.request_focus();
+    } else if field.lost_focus() {
+        let keep = ui.input_mut(crate::ui::keys::take_enter);
+        actions.push(Action::AnswerGroupName { tab, keep });
+    }
+}
+
+/// The terminal look's status line while a group is named: the mode, what
+/// is asked ("new group:", "rename Experiments:"), and the field.
+fn status_prompt(
+    ui: &mut egui::Ui,
+    (footer, side, y): (Rect, f32, f32),
+    asking: &mut GroupNaming,
+    tab: crate::model::ConnTabId,
+    (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
+    actions: &mut Vec<Action>,
+) {
+    let small = widgets::secondary(look);
+    let (mode, asked) = match &asking.what {
+        Naming::New(_) => (
+            msgid("-- GROUP --"),
+            msgid("new group:").say(locale).into_owned(),
+        ),
+        Naming::Rename(from) => (
+            msgid("-- RENAME --"),
+            fill(&msgid("rename {group}:").say(locale), &[("{group}", from)]),
+        ),
+    };
+    let mut x = footer.left() + side;
+    let mode = mode.say(locale);
+    x += widgets::paint_text(
+        ui,
+        x,
+        y,
+        Text::one(look, TextRole::OGroup, &mode, palette.accent),
+    ) + 16.0;
+    // The field keeps 240 of the line, or what there is: a long title
+    // in what is asked is cut short, not the field pushed past the edge.
+    let right = footer.right() - side;
+    let room = (right - x - 6.0 - 240.0).max(40.0);
+    let shown = crate::ui::grid::ellipsize(&asked, room, false, |text| {
+        small.width(ui.ctx(), look.faces, text)
+    });
+    x += widgets::paint_text(ui, x, y, Text::one(look, small, &shown, palette.text)) + 6.0;
+    let height = 22.0;
+    let place = Rect::from_min_max(
+        pos2(x, y - height / 2.0),
+        pos2(right.max(x + 80.0), y + height / 2.0),
+    );
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
+    let field = child.add_sized(
+        place.size(),
+        widgets::field(&child, &mut asking.typed, look, small, height, 4)
+            .frame(egui::Frame::NONE)
+            .id(ui.id().with("name-group")),
+    );
+    field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, &asked));
+    answer_naming(ui, &field, asking, tab, actions);
 }
 
 /// How rows draw.
@@ -865,14 +1257,79 @@ pub(crate) fn target(connection: &SavedConnection) -> (String, String) {
 pub(crate) struct FileRowText {
     pub second: String,
     pub middle: (String, String),
-    pub right: Option<(Msgid, Msgid)>,
+    pub right: Option<(Msgid, Joins)>,
+}
+
+/// What a Files connection joins, as its list row says it: the first of
+/// the saved connections it attaches that is still saved, and how many
+/// more there are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Joins {
+    None,
+    Some {
+        /// Its name and environment, as the list names it: "Bookshop · dev".
+        first: String,
+        /// The name SQL calls it by: the terminal look's line says that.
+        sql: String,
+        more: usize,
+    },
+}
+
+impl Joins {
+    /// What `spec` attaches, of the connections in `store`.
+    fn of(spec: &tabletist_db::ConnectSpec, store: &SavedConnections) -> Self {
+        let mut saved = spec.attach.iter().filter_map(|each| {
+            let connection = store.get(&ConnectionId(each.connection.clone()))?;
+            Some((each, connection))
+        });
+        let Some((each, connection)) = saved.next() else {
+            return Self::None;
+        };
+        let first = match connection.environment.named(crate::env::Platform::Native) {
+            Some(environment) => format!("{} · {environment}", connection.name),
+            None => connection.name.clone(),
+        };
+        Self::Some {
+            first,
+            sql: each.name.clone(),
+            more: saved.count(),
+        }
+    }
+
+    /// The macOS row's words: "Joins Bookshop · dev +1", or "No joins".
+    pub(crate) fn say(&self, locale: crate::i18n::Locale) -> String {
+        match self {
+            Self::None => msgid("No joins").say(locale).into_owned(),
+            Self::Some { first, more, .. } => joins(first, *more, locale),
+        }
+    }
+
+    /// The terminal look's words after its line: "joins bookshop_dev +1",
+    /// or none.
+    fn terminal(&self, locale: crate::i18n::Locale) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Some { sql, more, .. } => Some(joins(sql, *more, locale)),
+        }
+    }
+}
+
+/// "Joins {name}", and "+1", "+2" for the others.
+fn joins(name: &str, more: usize, locale: crate::i18n::Locale) -> String {
+    let name = match more {
+        0 => name.to_owned(),
+        more => format!("{name} +{more}"),
+    };
+    fill(&msgid("Joins {name}").say(locale), &[("{name}", &name)])
 }
 
 /// [`FileRowText`] of `connection`, with what a scan of its files found
-/// (`facts`, which may be on its way). `None` for a server's.
+/// (`facts`, which may be on its way), and the saved connections in
+/// `store`, which name what it joins. `None` for a server's.
 pub(crate) fn file_row_text(
     connection: &SavedConnection,
     facts: Option<&crate::model::SourceFacts>,
+    store: &SavedConnections,
 ) -> Option<FileRowText> {
     use crate::model::SourceFacts;
     use tabletist_db::Driver;
@@ -928,18 +1385,26 @@ pub(crate) fn file_row_text(
             Some(FileRowText {
                 second,
                 middle,
-                // Editing files is not built: every one reads only.
-                right: Some((msgid("Read-only"), msgid("No joins"))),
+                right: Some((
+                    match connection.read_only() {
+                        true => msgid("Read-only"),
+                        false => msgid("Editable"),
+                    },
+                    Joins::of(spec, store),
+                )),
             })
         }
     }
 }
 
 /// The terminal look's line under a Files connection's name: `files ·
-/// ~/Data/bookshop-exports · 4 files · 2.5 gb`. `None` for any other.
+/// ~/Data/bookshop-exports · 4 files · 2.5 gb · joins bookshop_dev`.
+/// `None` for any other.
 pub(crate) fn terminal_files_line(
     connection: &SavedConnection,
     facts: Option<&crate::model::SourceFacts>,
+    store: &SavedConnections,
+    locale: crate::i18n::Locale,
 ) -> Option<String> {
     use tabletist_db::Driver;
     match connection.spec.driver {
@@ -948,25 +1413,32 @@ pub(crate) fn terminal_files_line(
             return None;
         }
     }
-    let text = file_row_text(connection, facts)?;
+    let text = file_row_text(connection, facts, store)?;
     let source = match &connection.spec.files {
         Some(tabletist_db::files::Source::Folder(folder)) => tabletist_db::files::shown(folder),
         Some(source) => source.summary(),
         None => String::new(),
     };
     let counted = text.second.strip_prefix("Files").unwrap_or_default();
-    // The look's case for its words, and the path as it is.
-    Some(format!("files · {source}{}", counted.to_lowercase()))
+    let joins = text
+        .right
+        .and_then(|(_, joins)| joins.terminal(locale))
+        .map(|joins| format!(" · {}", joins.to_lowercase()))
+        .unwrap_or_default();
+    // The look's case for its words, and the path and names as they are.
+    Some(format!("files · {source}{}{joins}", counted.to_lowercase()))
 }
 
 /// The row's own response, answering a click by selecting and a double
 /// click, Enter or a screen reader by choosing it: an open connection
 /// shows, another connects. `selected` is whether the row is the list's
 /// selection, which the keys act on.
+#[allow(clippy::too_many_arguments)] // one call site per look
 fn row_response(
     ui: &mut egui::Ui,
     rect: Rect,
     connection: &SavedConnection,
+    store: &SavedConnections,
     selected: bool,
     opening: Opening,
     skin: RowSkin<'_>,
@@ -1040,6 +1512,7 @@ fn row_response(
         if item(ui, msgid("Delete")) {
             actions.push(Action::AskDeleteConnection(id.clone()));
         }
+        group_part(ui, connection, store, tab, (look, palette, locale), actions);
         if let Some(access) = opening.agents {
             agents_part(ui, &id, access, (look, palette, locale), actions);
         }
@@ -1177,6 +1650,55 @@ fn question_button<'a>(label: &'a str, deletes: bool, look: &Look) -> ButtonSpec
     if deletes { button.danger() } else { button }
 }
 
+/// The Group part of a row's menus: the groups `connection` can be put
+/// in, of the saved connections in `store`, its own ticked, and New
+/// group…, which opens its form at Group (macOS, Windows) or asks in the
+/// status line (the terminal look).
+fn group_part(
+    ui: &mut egui::Ui,
+    connection: &SavedConnection,
+    store: &SavedConnections,
+    tab: crate::model::ConnTabId,
+    (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
+    actions: &mut Vec<Action>,
+) {
+    use crate::connections::groups;
+    menu::heading(ui, &gettext(locale, "Group"), look, palette);
+    let choices = groups::Choices::for_row(connection, &store.connections);
+    let current = choices.shown(groups::own(connection)).to_owned();
+    for title in &choices.titles {
+        let ticked = same(title, &current);
+        let name = fill(&msgid("Group {group}").say(locale), &[("{group}", title)]);
+        if menu::Item::choice(title, ticked)
+            .name(&name)
+            .show(ui, look, palette)
+            .clicked()
+            && !ticked
+        {
+            actions.push(Action::SetConnectionGroup {
+                conn: connection.id.clone(),
+                group: title.clone(),
+            });
+        }
+    }
+    let more = msgid("New group…").say(locale);
+    if menu::Item::choice(&more, false)
+        .show(ui, look, palette)
+        .clicked()
+    {
+        // It opens a form, or asks in the status line: the menu goes.
+        ui.close();
+        let conn = connection.id.clone();
+        actions.push(match look.terminal {
+            true => Action::NameGroup {
+                tab,
+                what: Naming::New(conn),
+            },
+            false => Action::NewGroupFor(conn),
+        });
+    }
+}
+
 /// The Agents part of a row's menus: what agents may do on it, the
 /// editor at its Agents part, and its Agents tab.
 fn agents_part(
@@ -1280,7 +1802,16 @@ fn mac_row(
         pos2(card.right(), rect.bottom()),
     );
     let is_selected = selected == Some(&connection.id);
-    let response = row_response(ui, rect, connection, is_selected, opening, skin, actions);
+    let response = row_response(
+        ui,
+        rect,
+        connection,
+        store,
+        is_selected,
+        opening,
+        skin,
+        actions,
+    );
     let rows = (card.height() / height).round() as usize;
     // The card's inner corners: its 10 less its border.
     let round = |on: bool| if on { 9 } else { 0 };
@@ -1382,7 +1913,7 @@ fn mac_row(
         laid.paint_left(ui.painter(), tag.left() + 7.0, top);
         widgets::announce(ui, tag, &text);
     }
-    let files = file_row_text(connection, facts);
+    let files = file_row_text(connection, facts, store);
     let user = &connection.spec.user;
     let label = connection.spec.driver.label();
     let second = match &files {
@@ -1456,7 +1987,7 @@ fn mac_row(
     }
     // A Files connection says whether it writes and what it joins where a
     // server says its TLS and its tunnel.
-    if let Some((writes, joins)) = files.as_ref().and_then(|files| files.right) {
+    if let Some((writes, joins)) = files.as_ref().and_then(|files| files.right.clone()) {
         let writes = writes.say(locale);
         widgets::paint_label(
             ui,
@@ -1464,7 +1995,11 @@ fn mac_row(
             top,
             Text::one(look, small, &writes, palette.secondary),
         );
+        // Cut to the column: an attachment's name can be long.
         let joins = joins.say(locale);
+        let joins = crate::ui::grid::ellipsize(&joins, 150.0 - 12.0, false, |text| {
+            small.width(ui.ctx(), look.faces, text)
+        });
         widgets::paint_label(
             ui,
             security_x,
@@ -1603,6 +2138,8 @@ fn mac_row(
         {
             actions.push(Action::AskDeleteConnection(id.clone()));
         }
+        let tab = opening.tab;
+        group_part(ui, connection, store, tab, (look, palette, locale), actions);
         if let Some(access) = opening.agents {
             agents_part(ui, &id, access, (look, palette, locale), actions);
         }
@@ -1635,7 +2172,16 @@ fn terminal_row(
     let (rect, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), row_height(look)), Sense::hover());
     let is_selected = selected == Some(&connection.id);
-    let response = row_response(ui, rect, connection, is_selected, opening, skin, actions);
+    let response = row_response(
+        ui,
+        rect,
+        connection,
+        store,
+        is_selected,
+        opening,
+        skin,
+        actions,
+    );
     let center = rect.center().y;
     if is_selected {
         ui.painter()
@@ -1757,7 +2303,7 @@ fn terminal_row(
     // "dev@localhost:5433/bookshop_development · tls verify-full · no ssh",
     // the separators kept with their neighbours as the design writes them.
     // A Files connection's line is its own: what it opens, and how much.
-    let said = match terminal_files_line(connection, facts) {
+    let said = match terminal_files_line(connection, facts, store, locale) {
         Some(files) => Text::new(look).add(small, &files, palette.dim),
         None => Text::new(look)
             .add(small, &format!("{line} ·"), palette.dim)
@@ -1802,6 +2348,7 @@ mod tests {
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec: tabletist_db::ConnectSpec::sqlite("/tmp/fixture.db"),
             agents: Default::default(),
         };
@@ -1845,6 +2392,7 @@ mod tests {
             read_only: Some(true),
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         }
@@ -1882,7 +2430,8 @@ mod tests {
                 "returns.csv",
             ],
         );
-        let text = file_row_text(&folder, Some(&facts)).unwrap();
+        let none = SavedConnections::default();
+        let text = file_row_text(&folder, Some(&facts), &none).unwrap();
         assert_eq!(text.second, "Files · 4 files · 2.5 GB");
         assert_eq!(
             text.middle,
@@ -1893,11 +2442,20 @@ mod tests {
         );
         assert_eq!(
             text.right
-                .map(|(writes, joins)| (writes.english(), joins.english())),
-            Some(("Read-only", "No joins"))
+                .map(|(writes, joins)| (writes.english(), joins.say(crate::i18n::Locale::English))),
+            Some(("Read-only", "No joins".to_owned()))
+        );
+        // With its box off, its files are edited.
+        let mut editable = folder.clone();
+        editable.read_only = Some(false);
+        let text = file_row_text(&editable, Some(&facts), &none).unwrap();
+        assert_eq!(
+            text.right.map(|(writes, _)| writes.english()),
+            Some("Editable")
         );
         assert_eq!(
-            terminal_files_line(&folder, Some(&facts)).as_deref(),
+            terminal_files_line(&folder, Some(&facts), &none, crate::i18n::Locale::English)
+                .as_deref(),
             Some("files · /data/bookshop-exports · 4 files · 2.5 gb")
         );
         // The path keeps its case in the terminal look's line.
@@ -1905,11 +2463,11 @@ mod tests {
             "/srv/Data/Bookshop-Exports".into(),
         )));
         assert_eq!(
-            terminal_files_line(&cased, None).as_deref(),
+            terminal_files_line(&cased, None, &none, crate::i18n::Locale::English).as_deref(),
             Some("files · /srv/Data/Bookshop-Exports")
         );
         // Before the files are read: the type alone.
-        assert_eq!(file_row_text(&folder, None).unwrap().second, "Files");
+        assert_eq!(file_row_text(&folder, None, &none).unwrap().second, "Files");
         // A list: its first files, then their folder.
         let list = saved(tabletist_db::ConnectSpec::files(Source::Files(vec![
             "/data/bookshop-exports/orders.csv".into(),
@@ -1919,7 +2477,7 @@ mod tests {
             "/data/bookshop-exports",
             &["orders.csv", "customers.parquet"],
         );
-        let text = file_row_text(&list, Some(&facts)).unwrap();
+        let text = file_row_text(&list, Some(&facts), &none).unwrap();
         assert_eq!(text.second, "Files · 2 files · 1.2 GB");
         assert_eq!(
             text.middle,
@@ -1935,9 +2493,11 @@ mod tests {
         let sqlite = saved(tabletist_db::ConnectSpec::sqlite(
             "/code/bookshop/storage/development.sqlite3",
         ));
+        let none = SavedConnections::default();
         let text = file_row_text(
             &sqlite,
             Some(&crate::model::SourceFacts::File { size: 12_400_000 }),
+            &none,
         )
         .unwrap();
         assert_eq!(text.second, "SQLite · 12.4 MB");
@@ -1950,9 +2510,68 @@ mod tests {
             )
         );
         assert_eq!(text.right, None);
-        assert_eq!(terminal_files_line(&sqlite, None), None);
+        assert_eq!(
+            terminal_files_line(&sqlite, None, &none, crate::i18n::Locale::English),
+            None
+        );
         // A server's row is its own.
         let (server, _) = tabletist_db::ConnectSpec::from_url("postgres://me@db/app").unwrap();
-        assert_eq!(file_row_text(&saved(server), None), None);
+        assert_eq!(file_row_text(&saved(server), None, &none), None);
+    }
+
+    #[test]
+    fn a_files_row_says_the_first_connection_it_joins_and_how_many_more() {
+        use tabletist_db::files::{Attach, Source};
+        let mut store = SavedConnections::default();
+        let mut dev = saved(tabletist_db::ConnectSpec::sqlite("/data/bookshop.db"));
+        dev.name = "Bookshop".into();
+        dev.environment = crate::env::Environment::Dev;
+        let mut scratch = saved(tabletist_db::ConnectSpec::sqlite("/data/scratch.db"));
+        scratch.name = "Scratch".into();
+        scratch.environment = crate::env::Environment::None;
+        let attach = |saved: &SavedConnection, name: &str| Attach {
+            connection: saved.id.0.clone(),
+            name: name.into(),
+        };
+        let mut spec =
+            tabletist_db::ConnectSpec::files(Source::Folder("/data/bookshop-exports".into()));
+        // A deleted one isn't counted.
+        spec.attach = vec![
+            Attach {
+                connection: "deleted".into(),
+                name: "gone".into(),
+            },
+            attach(&dev, "bookshop_development"),
+        ];
+        store.upsert(dev.clone());
+        store.upsert(scratch.clone());
+        let files = saved(spec.clone());
+        let said = |files: &SavedConnection| {
+            let text = file_row_text(files, None, &store).unwrap();
+            let line =
+                terminal_files_line(files, None, &store, crate::i18n::Locale::English).unwrap();
+            (
+                text.right.unwrap().1.say(crate::i18n::Locale::English),
+                line,
+            )
+        };
+        assert_eq!(
+            said(&files),
+            (
+                "Joins Bookshop · dev".to_owned(),
+                "files · /data/bookshop-exports · joins bookshop_development".to_owned()
+            )
+        );
+        spec.attach.push(attach(&scratch, "scratch"));
+        assert_eq!(
+            said(&saved(spec.clone())),
+            (
+                "Joins Bookshop · dev +1".to_owned(),
+                "files · /data/bookshop-exports · joins bookshop_development +1".to_owned()
+            )
+        );
+        // One of no environment is named alone.
+        spec.attach = vec![attach(&scratch, "scratch")];
+        assert_eq!(said(&saved(spec)).0, "Joins Scratch");
     }
 }

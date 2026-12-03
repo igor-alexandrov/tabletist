@@ -829,10 +829,65 @@ pub fn describe_error(locale: impl fastframe_i18n::Locale, error: &tabletist_db:
                 return message.clone();
             }
         },
+        Error::PasswordCommand(failure) => {
+            let hint = gettext(
+                locale,
+                "Run it in a terminal to see why, or change it in the connection's settings.",
+            );
+            return format!("{} {hint}", password_command_failure(locale, failure));
+        }
         Error::Query { message, .. } => return message.clone(),
         other => return other.to_string(),
     };
     sentence.into_owned()
+}
+
+/// Why a password command gave no password, as one sentence in the
+/// person's language, under a title that names the command. Its stderr
+/// stays in the error's English details.
+fn password_command_failure(
+    locale: impl fastframe_i18n::Locale,
+    failure: &tabletist_db::PasswordCommandFailure,
+) -> String {
+    use crate::i18n::{fill, gettext, ngettext};
+    use tabletist_db::PasswordCommandFailure as Failure;
+    match failure {
+        Failure::NoCommand => gettext(locale, "The command is empty.").into_owned(),
+        Failure::Start(error) => fill(
+            &gettext(locale, "It could not start: {error}."),
+            &[("{error}", error)],
+        ),
+        Failure::Status {
+            code: Some(code), ..
+        } => fill(
+            &gettext(locale, "It ended with exit status {code}."),
+            &[("{code}", &code.to_string())],
+        ),
+        Failure::Status { code: None, .. } => {
+            gettext(locale, "It was stopped before it ended.").into_owned()
+        }
+        Failure::TimedOut { seconds } => fill(
+            &ngettext(
+                locale,
+                "It took longer than {n} second.",
+                "It took longer than {n} seconds.",
+                seconds,
+            ),
+            &[("{n}", &seconds.to_string())],
+        ),
+        Failure::Nothing => gettext(locale, "It printed nothing.").into_owned(),
+        Failure::Lines => gettext(locale, "It printed more than one line.").into_owned(),
+        Failure::NotText => gettext(locale, "It printed something that is not text.").into_owned(),
+        Failure::TooMuch { kb } => fill(
+            &ngettext(
+                locale,
+                "It printed more than {n} KB.",
+                "It printed more than {n} KB.",
+                kb,
+            ),
+            &[("{n}", &kb.to_string())],
+        ),
+    }
 }
 
 /// The most characters of what a database said that a message or an error
@@ -1607,5 +1662,56 @@ mod tests {
             describe_error(Marked, &Error::query("syntax error at \"x\"")),
             "syntax error at \"x\""
         );
+    }
+
+    /// Why a password command failed is a whole phrase of the catalog,
+    /// its values put in; what it wrote to stderr stays in the details.
+    #[test]
+    fn a_password_command_failure_is_said_in_the_persons_language() {
+        use tabletist_db::{Error, PasswordCommandFailure as Failure};
+        let failed = Error::PasswordCommand(Failure::Status {
+            code: Some(1),
+            stderr: Some("ERROR: no active account".into()),
+        });
+        assert_eq!(
+            describe_error(crate::i18n::Locale::English, &failed),
+            "It ended with exit status 1. Run it in a terminal to see why, or change it in \
+             the connection's settings."
+        );
+        assert_eq!(
+            describe_error(Marked, &failed),
+            "[It ended with exit status 1.] [Run it in a terminal to see why, or change it in \
+             the connection's settings.]"
+        );
+        assert_eq!(
+            describe_error(
+                crate::i18n::Locale::English,
+                &Error::PasswordCommand(Failure::TimedOut { seconds: 1 })
+            ),
+            "It took longer than 1 second. Run it in a terminal to see why, or change it in \
+             the connection's settings."
+        );
+        for failure in [
+            Failure::NoCommand,
+            Failure::Start("No such file or directory (os error 2)".into()),
+            Failure::Status {
+                code: None,
+                stderr: Some("killed".into()),
+            },
+            Failure::TimedOut { seconds: 30 },
+            Failure::Nothing,
+            Failure::Lines,
+            Failure::NotText,
+            Failure::TooMuch { kb: 64 },
+        ] {
+            let described = describe_error(Marked, &Error::PasswordCommand(failure.clone()));
+            let (reason, hint) = described.split_once("] [").expect("two sentences");
+            assert!(
+                reason.starts_with('[') && hint.ends_with(']'),
+                "{described}"
+            );
+            assert!(!described.contains("killed"), "{described}");
+            assert!(!described.contains('{'), "a placeholder left: {described}");
+        }
     }
 }

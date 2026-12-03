@@ -1,0 +1,306 @@
+/* The icon's blues, as on the current site. */
+:root {
+	--sl-color-accent-low: #172554;
+	--sl-color-accent: #2563eb;
+	--sl-color-accent-high: #bfdbfe;
+}
+:root[data-theme='light'] {
+	--sl-color-accent-low: #dbeafe;
+	--sl-color-accent: #1d4ed8;
+	--sl-color-accent-high: #1e3a8a;
+}
+
+/* Screenshots: a frame around each, and no link styling. */
+.sl-markdown-content a.shot {
+	display: block;
+	margin-block: 1.25rem;
+	text-decoration: none;
+}
+.sl-markdown-content a.shot img {
+	display: block;
+	max-width: 100%;
+	height: auto;
+	border: 1px solid var(--sl-color-gray-5);
+	border-radius: 10px;
+	box-shadow: 0 8px 28px rgba(0, 0, 0, 0.12);
+}
+
+/* The home page: a wide screenshot under the hero text. */
+.hero {
+	grid-template-columns: 1fr !important;
+	text-align: center;
+	justify-items: center;
+}
+.hero > .hero-html {
+	order: 2;
+	width: 100%;
+	max-width: 64rem;
+}
+.hero-shot {
+	width: 100%;
+	height: auto;
+	border-radius: 12px;
+	box-shadow: 0 12px 48px rgba(0, 0, 0, 0.25);
+}
+.hero .sl-flex {
+	align-items: center;
+}
+.hero .actions {
+	justify-content: center;
+}
+.shot-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 1.5rem;
+}
+.shot-grid figure {
+	margin: 0;
+}
+.shot-grid a.shot {
+	margin: 0 0 0.5rem !important;
+}
+.shot-grid figcaption {
+	color: var(--sl-color-gray-2);
+	font-size: var(--sl-text-sm);
+}
+@media (max-width: 50rem) {
+	.shot-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+/* The home page's footer: the license, the MacPip badge and the copyright. */
+.home-footer {
+	margin-top: 4rem;
+	padding-top: 1.5rem;
+	border-top: 1px solid var(--sl-color-hairline);
+	text-align: center;
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-sm);
+}
+.home-footer img {
+	display: inline-block;
+}
+
+/* An option table (src/markdown/tables.mjs) as a list: each option's name
+   and its default on one line, what it does below, full width. */
+.sl-markdown-content table.options {
+	display: block;
+}
+.sl-markdown-content table.options thead {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+.sl-markdown-content table.options tbody {
+	display: block;
+}
+.sl-markdown-content table.options :is(tbody, tr, td) {
+	/* Starlight spaces each element after another; the list has its own. */
+	margin-top: 0;
+}
+.sl-markdown-content table.options tr {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: 1rem;
+	padding-block: 0.875rem;
+	border-bottom: 1px solid var(--sl-color-gray-5);
+	scroll-margin-top: calc(var(--sl-nav-height) + 1.5rem);
+}
+.sl-markdown-content table.options tr:target {
+	background: var(--sl-color-accent-low);
+}
+.sl-markdown-content table.options td {
+	display: block;
+	padding: 0;
+	border: 0;
+}
+.sl-markdown-content table.options td:nth-child(1) {
+	order: 1;
+	color: var(--sl-color-white);
+	font-weight: 600;
+}
+.sl-markdown-content table.options td:nth-child(3) {
+	order: 2;
+	margin-inline-start: auto;
+	color: var(--sl-color-gray-2);
+	font-size: var(--sl-text-sm);
+}
+.sl-markdown-content table.options td:nth-child(3)::before {
+	content: attr(data-label) ': ';
+	color: var(--sl-color-gray-3);
+}
+.sl-markdown-content table.options td:nth-child(2) {
+	order: 3;
+	flex-basis: 100%;
+	padding-top: 0.25rem;
+}
+
+/* Keys in a key table (src/markdown/tables.mjs): a cap for each key. */
+.sl-markdown-content kbd > kbd {
+	display: inline-block;
+	/* Starlight spaces each element after another, the second key too. */
+	margin: 0;
+	min-width: 1.75em;
+	padding: 0 0.4em;
+	font-family: var(--__sl-font-mono);
+	font-size: 0.85em;
+	line-height: 1.6;
+	text-align: center;
+	color: var(--sl-color-white);
+	background: var(--sl-color-gray-6);
+	border: 1px solid var(--sl-color-gray-5);
+	border-bottom-width: 2px;
+	border-radius: 4px;
+}
+.sl-markdown-content kbd:has(> kbd) {
+	font-family: inherit;
+	font-size: inherit;
+	color: var(--sl-color-gray-3);
+	white-space: nowrap;
+}
+
+/* A screenshot opened large over the page (src/components/ShotZoom.astro). */
+.shot-zoom {
+	max-width: 96vw;
+	max-height: 96vh;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	overflow: visible;
+}
+.shot-zoom::backdrop {
+	background: rgba(0, 0, 0, 0.8);
+}
+.shot-zoom img {
+	display: block;
+	max-width: 96vw;
+	max-height: 92vh;
+	width: auto;
+	height: auto;
+	border-radius: 8px;
+	cursor: zoom-out;
+}
+.shot-zoom button {
+	/* On the picture, so a short window cannot cut it off. */
+	position: absolute;
+	top: 0.5rem;
+	inset-inline-end: 0.5rem;
+	width: 2rem;
+	height: 2rem;
+	color: #fff;
+	background: rgba(0, 0, 0, 0.6);
+	border: 0;
+	border-radius: 50%;
+	font-size: 1.5rem;
+	line-height: 1;
+	cursor: pointer;
+}
+.sl-markdown-content a.shot {
+	cursor: zoom-in;
+}
+
+/* A screenshot's copy for the other theme (src/markdown/shots.mjs).
+   Starlight's own rule for these classes is in a layer, so the unlayered
+   display: block on a.shot above would win over it. */
+[data-theme='light'] .sl-markdown-content a.shot.light\:sl-hidden,
+[data-theme='dark'] .sl-markdown-content a.shot.dark\:sl-hidden {
+	display: none;
+}
+
+/* The home page: less space above the headline, and the cards three across
+   on a wide screen. */
+@media (min-width: 50rem) {
+	.hero {
+		padding-block: clamp(1.25rem, calc(0.5rem + 5vmin), 5rem);
+	}
+}
+@media (min-width: 72rem) {
+	.card-grid {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}
+
+/* The look switch (src/components/LookSwitch.astro): a menu drawn as
+   Starlight's theme menu beside it, the keyboard icon before the look
+   chosen and a caret after it. Without JavaScript no look is set, and it
+   is hidden. */
+:root:not([data-look]) .look-switch {
+	display: none;
+}
+.look-switch label {
+	position: relative;
+	display: flex;
+	align-items: center;
+	color: var(--sl-color-gray-2);
+}
+.look-switch label:hover {
+	color: var(--sl-color-white);
+}
+.look-switch svg {
+	position: absolute;
+	pointer-events: none;
+}
+.look-switch .look-switch-icon {
+	inset-inline-start: 0;
+}
+.look-switch .look-switch-caret {
+	inset-inline-end: 0;
+}
+.look-switch select {
+	border: 0;
+	padding-block: 0.625rem;
+	padding-inline: calc(16px + 0.375rem) calc(16px + 0.25rem);
+	background-color: transparent;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+	appearance: none;
+}
+.look-switch select:focus-visible {
+	outline: 2px solid var(--sl-color-accent);
+	outline-offset: 2px;
+	border-radius: 0.25rem;
+}
+.look-switch option {
+	background-color: var(--sl-color-bg-nav);
+	color: var(--sl-color-gray-1);
+}
+@media (min-width: 50rem) {
+	.look-switch select {
+		font-size: var(--sl-text-sm);
+	}
+}
+/* In the menu's footer on a narrow screen, first, on a line of its own. */
+.mobile-preferences .look-switch {
+	order: -1;
+	flex-basis: 100%;
+	padding-block: 0.75rem 0.25rem;
+}
+
+/* What the look chosen shows (src/markdown/directives.mjs): the passages
+   that name it, and its keys. With no look chosen, the passages that name
+   all, and the keys as every look writes them. */
+:root:not([data-look]) [data-looks]:not([data-looks~='all']),
+:root[data-look='mac'] [data-looks]:not([data-looks~='mac']),
+:root[data-look='win'] [data-looks]:not([data-looks~='win']),
+:root[data-look='linux'] [data-looks]:not([data-looks~='linux']),
+:root[data-look='omarchy'] [data-looks]:not([data-looks~='omarchy']) {
+	display: none;
+}
+
+/* Keys in a sentence are caps too, and a combination never wraps. */
+.sl-markdown-content .look-key {
+	white-space: nowrap;
+}
+.sl-markdown-content .look-key [data-looks='all'] {
+	white-space: normal;
+}
+/* The macOS look's caps sit side by side, with no + between. */
+.sl-markdown-content kbd.mac > kbd + kbd {
+	margin-inline-start: 0.125em;
+}

@@ -433,7 +433,8 @@ fn ddl_footer(app: &App, ui: &mut egui::Ui, tab: ConnTabId, object_tab: TabId) {
         return;
     };
     if let Some(object) = workspace.object_tab(object_tab) {
-        super::ddl::footer(ui, paint, tab, object, workspace.driver);
+        let named = super::pane_hints::Named::of(ui.ctx(), tab, workspace);
+        super::ddl::footer(ui, paint, tab, (object, workspace.driver), named);
     }
 }
 
@@ -635,7 +636,7 @@ fn connecting(
     if let Some(cancel) = cancel
         && cancel.show_at(ui, button, &look, &palette).clicked()
     {
-        actions.push(Action::Disconnect(tab));
+        actions.push(Action::CancelConnecting(tab));
     }
     actions
 }
@@ -702,6 +703,10 @@ fn failure_title(
             Icon::CircleAlert,
             say(msgid("The connection's settings are not valid")),
         ),
+        Error::PasswordCommand(_) => (
+            Icon::SquareTerminal,
+            say(msgid("The password command failed")),
+        ),
         _ => (Icon::CircleAlert, say(msgid("Could not connect"))),
     }
 }
@@ -726,15 +731,29 @@ fn failure(
         SessionStatus::Disconnected(error) => Some(error),
         _ => None,
     };
-    let (icon, title) = failure_title(error, &workspace.spec, say);
-    let sentence = error
-        .map(|error| crate::format::describe_error(locale, error))
-        .unwrap_or_default();
+    // A Files connection's folder macOS's privacy settings refused: the
+    // dialog's words, and the way to where it may be allowed first.
+    let refused = match error {
+        Some(Error::Connect(message)) => {
+            crate::ui::not_allowed::NotAllowed::of(message, &look, locale)
+        }
+        _ => None,
+    };
+    let (icon, title) = match &refused {
+        Some(refused) => (Icon::Lock, refused.lead.clone()),
+        None => failure_title(error, &workspace.spec, say),
+    };
+    let sentence = match &refused {
+        Some(refused) => refused.text.clone(),
+        None => error
+            .map(|error| crate::format::describe_error(locale, error))
+            .unwrap_or_default(),
+    };
     let raw = error.map(ToString::to_string).unwrap_or_default();
     // The settings are what is wrong: changing them comes first.
     let edit_first = matches!(
         error,
-        Some(Error::Auth(_) | Error::Tls(_) | Error::InvalidSpec(_))
+        Some(Error::Auth(_) | Error::Tls(_) | Error::InvalidSpec(_) | Error::PasswordCommand(_))
     );
     let tls = matches!(error, Some(Error::Tls(_)));
     let conn = workspace.conn_id.clone();
@@ -781,42 +800,86 @@ fn failure(
             .layout(ui.ctx())
             .label(&mut ui);
     }
-    let (mut retry, mut edit) = (false, false);
     let details = format!("{title}\n{raw}");
-    ui.horizontal(|ui| {
-        let height = states::button_height(&look);
-        let (again, change, copy) = (
-            say(msgid("Retry")),
-            say(msgid("Edit connection")),
-            say(msgid("Copy details")),
-        );
-        // The button that fixes the cause is the primary one.
-        fn lead(button: ButtonSpec<'_>, first: bool) -> ButtonSpec<'_> {
-            if first { button.primary() } else { button }
-        }
-        let retry_button = lead(states::button(&again, &look).label("Retry"), !edit_first);
-        let edit_button = lead(
-            states::button(&change, &look).label("Edit connection"),
-            edit_first,
-        );
-        if edit_first {
-            edit = edit_button.show(ui, height, &look, &palette).clicked();
-            retry = retry_button.show(ui, height, &look, &palette).clicked();
-        } else {
-            retry = retry_button.show(ui, height, &look, &palette).clicked();
-            edit = edit_button.show(ui, height, &look, &palette).clicked();
-        }
-        // A prompt the user closed has no error, so nothing to copy.
-        if error.is_none() {
-            return;
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let copy = states::button(&copy, &look).label("Copy details").quiet();
-            if copy.show(ui, height, &look, &palette).clicked() {
-                ui.ctx().copy_text(details.clone());
+    let height = states::button_height(&look);
+    let (again, change, copy) = (
+        say(msgid("Retry")),
+        say(msgid("Edit connection")),
+        say(msgid("Copy details")),
+    );
+    // The button that fixes the cause is the primary one.
+    fn lead(button: ButtonSpec<'_>, first: bool) -> ButtonSpec<'_> {
+        if first { button.primary() } else { button }
+    }
+    let retry_button = lead(
+        states::button(&again, &look).label("Retry"),
+        !edit_first && refused.is_none(),
+    );
+    let edit_button = lead(
+        states::button(&change, &look).label("Edit connection"),
+        edit_first,
+    );
+    let mut buttons = Vec::new();
+    if let Some(refused) = &refused {
+        let open = states::button(&refused.button, &look)
+            .label("Open Privacy & Security")
+            .primary();
+        buttons.push((Pressed::Privacy, open));
+    }
+    if edit_first {
+        buttons.push((Pressed::Edit, edit_button));
+        buttons.push((Pressed::Retry, retry_button));
+    } else {
+        buttons.push((Pressed::Retry, retry_button));
+        buttons.push((Pressed::Edit, edit_button));
+    }
+    // A prompt the user closed has no error, so nothing to copy.
+    let copy_button = error
+        .is_some()
+        .then(|| states::button(&copy, &look).label("Copy details").quiet());
+    // One row while it fits the card; past that the buttons wrap, and
+    // Copy details takes a line of its own, still at the right.
+    let gap = ui.spacing().item_spacing.x;
+    let needed = buttons
+        .iter()
+        .map(|(_, button)| button.width(&ui, &look))
+        .chain(copy_button.iter().map(|button| button.width(&ui, &look)))
+        .map(|each| each + gap)
+        .sum::<f32>()
+        - gap;
+    let fits = needed <= ui.available_width();
+    let mut pressed = Vec::new();
+    let mut copied = false;
+    let (inline, below) = match fits {
+        true => (copy_button, None),
+        false => (None, copy_button),
+    };
+    let row = |ui: &mut egui::Ui| {
+        for (which, button) in buttons {
+            if button.show(ui, height, &look, &palette).clicked() {
+                pressed.push(which);
             }
-        });
-    });
+        }
+        if let Some(copy) = inline {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                copied |= copy.show(ui, height, &look, &palette).clicked();
+            });
+        }
+    };
+    match fits {
+        true => ui.horizontal(row),
+        false => ui.horizontal_wrapped(row),
+    };
+    if let Some(copy) = below {
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), height),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| copied |= copy.show(ui, height, &look, &palette).clicked(),
+        );
+    }
+    if copied {
+        ui.ctx().copy_text(details);
+    }
     if tls {
         let note = say(msgid(
             "There is no \"connect anyway\". Change the TLS mode or the host in the connection.",
@@ -826,14 +889,22 @@ fn failure(
             .layout(ui.ctx())
             .label(&mut ui);
     }
-    let mut actions = Vec::new();
-    if retry {
-        actions.push(Action::Reconnect(tab));
-    }
-    if edit {
-        actions.push(Action::EditConnection(conn));
-    }
-    actions
+    pressed
+        .into_iter()
+        .map(|which| match which {
+            Pressed::Privacy => Action::OpenPrivacySettings,
+            Pressed::Retry => Action::Reconnect(tab),
+            Pressed::Edit => Action::EditConnection(conn.clone()),
+        })
+        .collect()
+}
+
+/// A connect-failure card's button that was pressed.
+#[derive(Clone, Copy)]
+enum Pressed {
+    Privacy,
+    Retry,
+    Edit,
 }
 
 /// What the connection bar says: the open connections, and more about the
@@ -1517,18 +1588,9 @@ fn top_bar(
         .frame(Frame::new().fill(tint))
         .show(ui, |ui| {
             let rect = ui.max_rect();
-            // The empty bar moves the window, as a title bar does. Only
-            // the pointer can: it is no stop for the Tab key.
-            let drag = ui.interact(rect, ui.id().with("drag"), Sense::CLICK | Sense::DRAG);
+            // The empty bar moves the window, as a title bar does.
+            widgets::title_bar_drag(ui, rect);
             focus::region(ui, Region::Header, rect);
-            if drag.drag_started() {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-            if drag.double_clicked() {
-                let maximized = ui.input(|input| input.viewport().maximized.unwrap_or(false));
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-            }
             widgets::hline(ui, rect.x_range(), rect.bottom() - 0.5, border);
             if look.terminal {
                 // Its row starts after the window buttons, as the picker's
@@ -1615,8 +1677,9 @@ fn mac_bar(
             ui,
             Rect::from_center_size(connections.center(), vec2(16.0, 16.0)),
         );
-        if response
-            .on_hover_text(connections_hint(look, locale, &info.connections_key))
+        let name = connections_name(look, locale);
+        if widgets::Tip::keyed(&name, &info.connections_key)
+            .on(response, look)
             .clicked()
         {
             actions.push(Action::ShowConnections);
@@ -1890,8 +1953,9 @@ fn terminal_bar(
             StrokeKind::Inside,
         );
         text.paint_left(ui.painter(), button.left() + 9.0, center);
-        if response
-            .on_hover_text(connections_hint(look, locale, &info.connections_key))
+        let name = connections_name(look, locale);
+        if widgets::Tip::keyed(&name, &info.connections_key)
+            .on(response, look)
             .clicked()
         {
             actions.push(Action::ShowConnections);
@@ -2115,15 +2179,11 @@ fn label_copy(look: &Look, role: TextRole, text: &str) -> Text {
 
 /// The Connections button's tooltip: its name and the key that does the
 /// same, as the look spells both.
-fn connections_hint(
-    look: &Look,
-    locale: crate::i18n::Locale,
-    key: &crate::keymap::Written,
-) -> String {
-    // The key is written by the keymap, in the look's own case: only the
-    // name is the look's to lower.
-    let name = look.label(&gettext(locale, "Connections"));
-    format!("{name} · {key}")
+/// The name the Connections button's tooltip reads before its key. The
+/// key is written by the keymap, in the look's own case: only the name is
+/// the look's to lower.
+fn connections_name(look: &Look, locale: crate::i18n::Locale) -> String {
+    look.label(&gettext(locale, "Connections"))
 }
 
 /// How an environment badge draws.
@@ -3131,6 +3191,7 @@ fn status_line(
     let held = Held::of(ui.ctx(), tab, workspace);
     let own = |editable: bool, pending: pane_hints::Pending| match held {
         Held::Filter => Some(pane_hints::filter(keymap, layout, locale)),
+        Held::Json => Some(pane_hints::json_tree(keymap, layout, locale)),
         Held::Panel => Some(pane_hints::panel(
             ui.ctx(),
             keymap,
@@ -4426,17 +4487,12 @@ mod tests {
     }
 
     #[test]
-    fn the_connections_hint_names_the_key_as_the_look_spells_it() {
+    fn the_connections_tooltip_lowers_its_name_and_not_its_key() {
+        // The key after the name is the keymap's, as the look writes it
+        // (`ctrl+shift+c`): only the name is the look's to lower.
         let locale = crate::i18n::Locale::default();
-        let keymap = crate::keymap::Keymap::default();
-        let hint = |look: Look| {
-            let layout = crate::keymap::Layout::of(&look);
-            let key = keymap.key(layout, Command::Connections);
-            connections_hint(&look, locale, &key)
-        };
-        assert_eq!(hint(Look::macos()), "Connections · ⌘O");
-        assert_eq!(hint(Look::standard()), "Connections · Ctrl+O");
-        assert_eq!(hint(Look::omarchy()), "connections · ctrl+shift+c");
+        assert_eq!(connections_name(&Look::macos(), locale), "Connections");
+        assert_eq!(connections_name(&Look::omarchy(), locale), "connections");
     }
 
     #[test]

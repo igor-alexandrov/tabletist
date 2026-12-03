@@ -6,7 +6,10 @@
 mod agents;
 mod choice;
 mod files;
+#[cfg(test)]
+pub(crate) use files::source_line_id;
 mod group;
+mod join;
 mod reading;
 mod redis;
 mod sheet;
@@ -23,7 +26,8 @@ use crate::env::{EnvColors, Environment, Platform, env_colors};
 use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext};
 use crate::keymap::{Command, Keymap, Scope};
 use crate::model::{
-    Action, ConnectionForm, FilesKind, LoadedTables, SshAuthKind, SshHints, TestState,
+    Action, ConnectionForm, FilesFound, FilesKind, LoadedTables, SourceNames, SshAuthKind,
+    SshHints, TestState,
 };
 use crate::style::Icon;
 use crate::theme::{self, Look, Palette};
@@ -67,18 +71,87 @@ fn is_files(form: &ConnectionForm) -> bool {
     }
 }
 
-/// Whether the read-only box is on and cannot be turned off: a Files
-/// connection's, until editing files is built, and a Redis one's, which
-/// sends only the read commands on `redis::READS`.
+/// Whether the read-only box is on and cannot be turned off: a Redis
+/// connection's, which sends only the read commands on `redis::READS`.
 fn read_only_fixed(form: &ConnectionForm) -> bool {
     match form.driver {
-        Driver::Files | Driver::Redis => true,
-        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => false,
+        Driver::Redis => true,
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {
+            false
+        }
     }
 }
 
-/// What a Files connection's read-only box says.
-const FILES_READ_ONLY_NOTE: Msgid = msgid("Files open read-only.");
+/// What a Files connection's read-only box says while it is on.
+const FILES_READ_ONLY_NOTE: Msgid = msgid(
+    "Files open read-only. Turn off to edit: changes are kept until you save, and saving \
+     rewrites the whole file.",
+);
+
+/// The largest of the form's files a save writes again whole, with its
+/// size as the found line says it: what the note of a Files connection
+/// that edits names. `None` until the Source is read, or where it has none.
+fn largest_rewritten(form: &ConnectionForm) -> Option<(String, String)> {
+    let FilesFound::Read(scan) = &form.files_found else {
+        return None;
+    };
+    let reading = &form.files_csv;
+    let file = scan
+        .files
+        .iter()
+        .filter(|file| file.format.rewritten() && !reading.skips(&file.path))
+        .max_by_key(|file| file.size)?;
+    Some((
+        tabletist_db::files::file_name(&file.path),
+        tabletist_db::files::size_text(file.size),
+    ))
+}
+
+/// Whether the form's files read so far hold a `.duckdb` file a save
+/// would change in place: one not skipped.
+fn changes_in_place(form: &ConnectionForm) -> bool {
+    let FilesFound::Read(scan) = &form.files_found else {
+        return false;
+    };
+    scan.files
+        .iter()
+        .any(|file| file.format.is_database() && !form.files_csv.skips(&file.path))
+}
+
+/// What a Files connection's read-only box says while it is off: that a
+/// save writes a whole file, and the largest it would, and that a
+/// `.duckdb` file is changed in place.
+fn files_editing_note(form: &ConnectionForm, locale: Locale) -> String {
+    match (largest_rewritten(form), changes_in_place(form)) {
+        (Some((file, size)), true) => crate::i18n::fill(
+            &gettext(
+                locale,
+                "Editing is on. Changes are kept until you save; saving rewrites the whole file, \
+                 so {file} ({size}) is written again in full; .duckdb files are changed in place.",
+            ),
+            &[("{file}", &file), ("{size}", &size)],
+        ),
+        (None, true) => gettext(
+            locale,
+            "Editing is on. Changes are kept until you save; .duckdb files are changed in place, \
+             in a transaction.",
+        )
+        .into_owned(),
+        (Some((file, size)), false) => crate::i18n::fill(
+            &gettext(
+                locale,
+                "Editing is on. Changes are kept until you save; saving rewrites the whole file, \
+                 so {file} ({size}) is written again in full.",
+            ),
+            &[("{file}", &file), ("{size}", &size)],
+        ),
+        (None, false) => gettext(
+            locale,
+            "Editing is on. Changes are kept until you save; saving rewrites the whole file.",
+        )
+        .into_owned(),
+    }
+}
 
 /// Why a Files connection's URL tab is off, as its tooltip says it.
 const NO_URL: Msgid =
@@ -357,7 +430,35 @@ pub fn show(
     // it again on each one, and a last time on the first frame shown.
     let focus_name = form.focus_name;
     form.focus_name &= measuring;
+    // So with Group's field, when the form opens at it (New group… in a
+    // row's menu): its ask is kept for the first frame shown.
+    let keep_group = form.focus_group && measuring;
     let mut actions: Vec<Action> = wanted.into_iter().collect();
+    // The names under a Files path line, while they show: their keys come
+    // before the form's Enter and Esc, and are not the line's to move its
+    // cursor with. Enter held from the press that took a name takes
+    // nothing more.
+    let on_line =
+        ctx.memory(|memory| memory.focused()) == Some(files::source_line_id(form.files_kind));
+    if look.terminal && is_files(form) && on_line && form.lit_source_name().is_some() {
+        ctx.input_mut(|input| {
+            let pick = on(input, Command::PathPick);
+            if pick.count > 0 {
+                crate::ui::keys::take_enter(input);
+                if pick.fresh {
+                    actions.push(Action::SourceNames(SourceNames::Take(None)));
+                }
+            } else if on(input, Command::ClosePathList).count > 0 {
+                actions.push(Action::SourceNames(SourceNames::Close));
+            } else {
+                let step = on(input, Command::PathNext).count as isize
+                    - on(input, Command::PathPrevious).count as isize;
+                if step != 0 {
+                    actions.push(Action::SourceNames(SourceNames::Move(step)));
+                }
+            }
+        });
+    }
     // The dialog's own keys are taken before anything draws: a focused
     // button would read the chord that saves and connects as a press of
     // itself. An open list keeps them, as it keeps Escape. A press of its
@@ -439,6 +540,7 @@ pub fn show(
                     body(ui, form, &skin, focus_name, &mut actions);
                 }
             });
+        form.focus_group |= keep_group;
         messages.show(ui, &skin, &mut actions);
         if look.terminal {
             terminal_footer(ui, form, &skin, &mut actions);
@@ -466,6 +568,12 @@ pub fn show(
         // The override whose row has the keyboard, which `R` resets (the
         // terminal look's key).
         let mut reset = reading::focused_override(ctx, form);
+        // The attach list's row whose box has the keyboard, and the row
+        // the arrows move it to.
+        let attaching = is_files(form)
+            .then(|| crate::ui::attach_list::focused(ctx, form.joinable.len()))
+            .flatten();
+        let mut moved_to = None;
         let toggle_url = ctx.input_mut(|input| {
             // The form's cancel closes the dialog, unless it is closing an
             // open list first.
@@ -544,8 +652,16 @@ pub fn show(
                         _ => true,
                     }
                 });
-                // The arrows move through the list of files.
-                if is_files(form) && form.files_kind == FilesKind::Files {
+                // The arrows move through the attach list while one of its
+                // boxes has the keyboard, else through the list of files.
+                if let Some(at) = attaching {
+                    let step = moves(input, keymap, layout);
+                    let rows = form.joinable.len() as isize;
+                    let next = (at as isize + step).clamp(0, rows - 1) as usize;
+                    if next != at {
+                        moved_to = Some(crate::ui::attach_list::toggle_id(next));
+                    }
+                } else if is_files(form) && form.files_kind == FilesKind::Files {
                     let rows = form.files_list.len();
                     let step = moves(input, keymap, layout);
                     if rows > 0 && step != 0 {
@@ -560,6 +676,9 @@ pub fn show(
         // memory, which sits behind the same lock.
         if toggle_url {
             show_url(ctx, form, !form.url_mode);
+        }
+        if let Some(id) = moved_to {
+            ctx.memory_mut(|memory| memory.request_focus(id));
         }
     }
     resets_once(&mut actions);
@@ -880,6 +999,22 @@ fn forget_saved_password(
     if asked.fresh {
         actions.push(Action::ForgetSavedPassword);
     }
+}
+
+/// The box that gets the password from a command, in place of the
+/// Password field.
+fn command_box_label() -> Msgid {
+    msgid("Password from a command")
+}
+
+/// What the box is for, where it says so on hover.
+fn command_box_hover() -> Msgid {
+    msgid("For a token that expires, such as gcloud sql generate-login-token.")
+}
+
+/// What the command's field does, under it.
+fn command_note() -> Msgid {
+    msgid("Run before each connect. What it prints is the password.")
 }
 
 /// The password's mode as a check box: saved in the keyring, or asked for
@@ -1207,9 +1342,38 @@ struct Messages {
     cap: f32,
     /// An unknown SSH host key: the button that trusts it follows.
     untrusted: bool,
-    /// A Files connection's partial Test: the banner of the first file it
-    /// could not read, with its fixes, under the notices, and its height.
-    partial: Option<(crate::ui::partial::Partial, f32)>,
+    /// A Files connection's banner under the notices, and its height: the
+    /// partial Test's of the first file it could not read, with its fixes,
+    /// or the "not allowed" state's, with the way to Privacy & Security.
+    banner: Option<(Shown, f32)>,
+}
+
+/// The banner the messages show: a Test that read some files, or one that
+/// macOS's privacy settings refused. Never both: one Test passed, the
+/// other failed.
+enum Shown {
+    Partial(crate::ui::partial::Partial),
+    NotAllowed(crate::ui::not_allowed::NotAllowed),
+}
+
+impl Shown {
+    fn banner(&self) -> crate::ui::banner::Banner<'_> {
+        match self {
+            Self::Partial(partial) => partial.banner(),
+            Self::NotAllowed(refused) => refused.banner(),
+        }
+    }
+
+    /// What pressing the banner's action at `at` asks for.
+    fn action(&self, at: usize) -> Option<Action> {
+        match self {
+            Self::Partial(partial) if partial.opens_privacy(at) => {
+                Some(Action::OpenPrivacySettings)
+            }
+            Self::Partial(partial) => partial.fix(at).map(Action::FixFile),
+            Self::NotAllowed(_) => Some(Action::OpenPrivacySettings),
+        }
+    }
 }
 
 impl Messages {
@@ -1223,9 +1387,16 @@ impl Messages {
             texts.push((message.into(), palette.danger));
         }
         let mut untrusted = false;
+        let mut refused = None;
         match &form.test {
             TestState::Idle | TestState::Running(_) | TestState::Passed => {}
-            TestState::Failed(message) => texts.push((message.into(), palette.danger)),
+            // macOS's refusal is the banner's to say, with its button.
+            TestState::Failed(message) => {
+                match crate::ui::not_allowed::NotAllowed::of(message, look, skin.locale) {
+                    Some(not_allowed) => refused = Some(not_allowed),
+                    None => texts.push((message.into(), palette.danger)),
+                }
+            }
             TestState::Untrusted {
                 host, fingerprint, ..
             } => {
@@ -1254,22 +1425,24 @@ impl Messages {
                 .collect()
         };
         let partial = form.first_failure().map(|failure| {
-            let partial = crate::ui::partial::of(
+            Shown::Partial(crate::ui::partial::of(
                 ctx,
                 failure,
                 skin.look,
                 skin.locale,
                 &crate::ui::partial::FORM_KEYS,
-            );
+            ))
+        });
+        let banner = partial.or(refused.map(Shown::NotAllowed)).map(|shown| {
             let width = width - 2.0 * Self::side(skin);
-            let height = partial.banner().height(ctx, width, look, skin.palette);
-            (partial, height)
+            let height = shown.banner().height(ctx, width, look, skin.palette);
+            (shown, height)
         });
         let mut messages = Self {
             notices: lay(wrap),
             cap,
             untrusted,
-            partial,
+            banner,
         };
         // Texts that will scroll leave room for the scroll bar.
         if messages.texts_height(skin) > cap {
@@ -1319,7 +1492,7 @@ impl Messages {
     /// The height the messages take in the dialog: nothing when nothing
     /// went wrong.
     fn height(&self, skin: &Skin) -> f32 {
-        if self.notices.is_empty() && self.partial.is_none() {
+        if self.notices.is_empty() && self.banner.is_none() {
             return 0.0;
         }
         let button = if self.untrusted {
@@ -1327,7 +1500,7 @@ impl Messages {
         } else {
             0.0
         };
-        let banner = match (&self.partial, self.notices.is_empty()) {
+        let banner = match (&self.banner, self.notices.is_empty()) {
             (Some((_, height)), true) => *height,
             (Some((_, height)), false) => Self::GAP + height,
             (None, _) => 0.0,
@@ -1340,7 +1513,7 @@ impl Messages {
     }
 
     fn show(self, ui: &mut Ui, skin: &Skin, actions: &mut Vec<Action>) {
-        if self.notices.is_empty() && self.partial.is_none() {
+        if self.notices.is_empty() && self.banner.is_none() {
             return;
         }
         let noticed = !self.notices.is_empty();
@@ -1381,17 +1554,17 @@ impl Messages {
                             }
                         });
                 }
-                // The partial Test's banner, over the footer, with its fixes.
-                if let Some((partial, _)) = &self.partial {
+                // The banner over the footer, with its actions.
+                if let Some((shown, _)) = &self.banner {
                     if noticed {
                         ui.add_space(Self::GAP);
                     }
-                    if let Some(fix) = partial
+                    if let Some(action) = shown
                         .banner()
                         .show(ui, look, palette)
-                        .and_then(|at| partial.fix(at))
+                        .and_then(|at| shown.action(at))
                     {
-                        actions.push(Action::FixFile(fix));
+                        actions.push(action);
                     }
                 }
                 // The way out of an unknown host key stays in reach however
@@ -1422,9 +1595,24 @@ enum Status {
     Partial(String),
 }
 
+/// What the footer says while DuckDB downloads `reader`.
+fn downloading(reader: tabletist_db::files::Reader) -> Msgid {
+    use tabletist_db::files::Reader;
+    match reader {
+        Reader::Excel => msgid("Downloading the Excel reader for DuckDB…"),
+        Reader::Postgres => msgid("Downloading the PostgreSQL reader for DuckDB…"),
+        Reader::MySql => msgid("Downloading the MySQL reader for DuckDB…"),
+        Reader::Sqlite => msgid("Downloading the SQLite reader for DuckDB…"),
+    }
+}
+
 fn status(form: &ConnectionForm, skin: &Skin) -> Option<Status> {
     match form.test {
-        TestState::Running(_) => Some(Status::Running(skin.say(msgid("Testing…")))),
+        // DuckDB downloads a reader the first time a connection needs it.
+        TestState::Running(_) => Some(Status::Running(match form.files_downloading {
+            None => skin.say(msgid("Testing…")),
+            Some(reader) => skin.say(downloading(reader)),
+        })),
         TestState::Passed if form.redis_probe.is_some() => {
             let probe = form.redis_probe.as_ref()?;
             Some(

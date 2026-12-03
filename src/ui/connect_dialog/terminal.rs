@@ -14,10 +14,10 @@ use crate::ui::widgets::{self, ButtonSpec};
 
 use super::choice::{Choice, Group, choose, driver_choice, driver_height, environment_choice};
 use super::{
-    Skin, StatusAt, TLS_MODES, ca_field, connection_line, field_with_button, file_field,
-    forget_saved_password, hint, input, intercept_warning, keeps, named, note, paint_status,
-    set_keeps, show_url, ssh_host_field, ssh_host_note, ssh_key_hint, ssh_port_hint,
-    ssh_secret_name, ssh_user_hint, subtitle, title, url_field,
+    Skin, StatusAt, TLS_MODES, ca_field, command_box_label, command_note, connection_line,
+    field_with_button, file_field, forget_saved_password, hint, input, intercept_warning, keeps,
+    named, note, paint_status, set_keeps, show_url, ssh_host_field, ssh_host_note, ssh_key_hint,
+    ssh_port_hint, ssh_secret_name, ssh_user_hint, subtitle, title, url_field,
 };
 
 /// The terminal look: one tinted line with the title, the connection, and
@@ -172,6 +172,56 @@ pub(super) fn terminal_footer(
         && let Some((_, _, Some((_, action)))) = keys.into_iter().nth(index)
     {
         actions.push(action);
+    }
+}
+
+/// What a Files connection's read-only row says while it edits: that a
+/// save writes a whole file, and the largest it would, and that a
+/// `.duckdb` file changes in place. `key` is the grid's Save changes, as
+/// the look writes it.
+fn terminal_editing_note(form: &ConnectionForm, key: &str, locale: crate::i18n::Locale) -> String {
+    match (
+        super::largest_rewritten(form),
+        super::changes_in_place(form),
+    ) {
+        (Some((file, size)), true) => crate::i18n::fill(
+            &gettext(
+                locale,
+                "changes wait for {key}, which rewrites the whole file ({file} {size}); .duckdb \
+                 files change in place",
+            ),
+            &[
+                ("{key}", key),
+                ("{file}", &file),
+                ("{size}", &size.to_lowercase()),
+            ],
+        ),
+        (None, true) => crate::i18n::fill(
+            &gettext(
+                locale,
+                "changes wait for {key}; .duckdb files change in place, in a transaction",
+            ),
+            &[("{key}", key)],
+        ),
+        (Some((file, size)), false) => crate::i18n::fill(
+            &gettext(
+                locale,
+                "changes wait for {key}, which rewrites the whole file ({file} {size})",
+            ),
+            // The size in the look's case, as its list rows write it.
+            &[
+                ("{key}", key),
+                ("{file}", &file),
+                ("{size}", &size.to_lowercase()),
+            ],
+        ),
+        (None, false) => crate::i18n::fill(
+            &gettext(
+                locale,
+                "changes wait for {key}, which rewrites the whole file",
+            ),
+            &[("{key}", key)],
+        ),
     }
 }
 
@@ -367,6 +417,7 @@ pub(super) fn terminal_body(
                 Driver::Files => {
                     super::files::terminal(ui, form, skin, actions);
                     super::reading::section(ui, form, skin, actions);
+                    super::join::section(ui, form, skin, actions);
                 }
                 Driver::Postgres | Driver::MySql => {
                     terminal_section(ui, &skin.say(msgid("Server")), skin);
@@ -388,22 +439,51 @@ pub(super) fn terminal_body(
             let line = role.row_height(ui.ctx(), look.faces);
             terminal_row_of(ui, &skin.say(msgid("Read-only")), line, skin, |ui, _| {
                 let name = gettext(skin.locale, "Open read-only");
+                // A Files connection's says what a save does to its files,
+                // and while it edits, in the warning's colour.
+                // Redis's is fixed on: this version sends it only reads.
                 let fixed = super::read_only_fixed(form);
-                let production = format!("· {}", skin.say(msgid("Default for production")));
-                let (promise, note) = match form.driver {
-                    // Fixed on: this version sends only reads.
-                    Driver::Redis => (skin.say(msgid("Only read commands run")), String::new()),
-                    Driver::Sqlite
-                    | Driver::Postgres
-                    | Driver::MySql
-                    | Driver::BigQuery
-                    | Driver::Files => match fixed {
-                        true => (skin.say(msgid("Files open read-only")), String::new()),
-                        false => (
-                            skin.say(msgid("Block every write from this app")),
-                            production,
+                let (promise, note, tone) = match (super::is_files(form), form.read_only()) {
+                    _ if fixed => (
+                        skin.say(msgid("Only read commands run")),
+                        String::new(),
+                        palette.dim,
+                    ),
+                    // In the look's own case, as its board writes them.
+                    (true, true) => (
+                        look.label(&skin.say(msgid("Files open read-only"))),
+                        format!(
+                            "· {}",
+                            look.label(
+                                &skin
+                                    .say(msgid("Turn off to edit; saving rewrites the whole file"))
+                            )
                         ),
-                    },
+                        palette.dim,
+                    ),
+                    (true, false) => (
+                        look.label(&skin.say(msgid("Editing on"))),
+                        format!(
+                            "· {}",
+                            terminal_editing_note(
+                                form,
+                                crate::ui::keys::written_in(
+                                    ui.ctx(),
+                                    look,
+                                    Command::SaveChanges,
+                                    crate::keymap::Scope::Grid,
+                                )
+                                .as_str(),
+                                skin.locale,
+                            )
+                        ),
+                        palette.warning,
+                    ),
+                    (false, _) => (
+                        skin.say(msgid("Block every write from this app")),
+                        format!("· {}", skin.say(msgid("Default for production"))),
+                        palette.dim,
+                    ),
                 };
                 // The note goes under the promise where one line has no
                 // room for both: no row may widen the dialog.
@@ -422,7 +502,7 @@ pub(super) fn terminal_body(
                     if changed {
                         form.read_only = Some(on);
                     }
-                    widgets::label(ui, role, &note, palette.dim, look);
+                    widgets::label(ui, role, &note, tone, look);
                 };
                 if one_line {
                     draw(ui);
@@ -492,6 +572,42 @@ fn terminal_server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions:
         ui.add(input(ui, &mut form.user, role, height, skin))
             .labelled_by(label);
     });
+    if form.runs_command() {
+        terminal_row(
+            ui,
+            &skin.say(msgid("Password command")),
+            skin,
+            |ui, label| {
+                ui.add(input(ui, &mut form.password_command, role, height, skin))
+                    .labelled_by(label);
+            },
+        );
+        let line = widgets::secondary(skin.look).row_height(ui.ctx(), skin.look.faces);
+        terminal_row_of(ui, "", line, skin, |ui, _| {
+            note(ui, &skin.say(command_note()), skin.palette.dim, skin);
+        });
+    } else {
+        terminal_password(ui, form, skin, actions);
+    }
+    terminal_row(ui, "", skin, |ui, _| {
+        let mut runs = form.runs_command();
+        let text = skin.say(command_box_label());
+        let name = command_box_label().say(skin.locale);
+        if terminal_check(ui, &mut runs, &text, &name, skin.palette.success, skin).changed() {
+            form.set_runs_command(runs);
+        }
+    });
+}
+
+/// The terminal look's Password row: the field, and the keyring check.
+fn terminal_password(
+    ui: &mut Ui,
+    form: &mut ConnectionForm,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    let role = TextRole::OBody;
+    let height = skin.field_height();
     let forgettable = form.password.is_empty() && form.password_is_saved();
     let saved = if form.password_is_saved() {
         skin.say(skin.saved_hint())

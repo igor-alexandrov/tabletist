@@ -101,9 +101,10 @@ fn doing(held: &Held) -> Msgid {
             | Action::FollowForeignKey { .. }
             | Action::OpenFiltered { .. } => msgid("filtering with pending edits"),
             Action::SwitchDatabase { .. } => msgid("switching database with pending edits"),
-            Action::CloseConnTab(_) | Action::Disconnect(_) | Action::Connect { .. } => {
-                msgid("disconnecting with pending edits")
-            }
+            Action::CloseConnTab(_)
+            | Action::Disconnect(_)
+            | Action::CancelConnecting(_)
+            | Action::Connect { .. } => msgid("disconnecting with pending edits"),
             _ => msgid("going on with pending edits"),
         },
         Held::CloseWindow => msgid("closing the window with pending edits"),
@@ -148,7 +149,10 @@ fn before_title(held: &Held, save: bool, locale: Locale) -> std::borrow::Cow<'st
                 gettext(locale, "Save {changes} before switching database?"),
                 gettext(locale, "Discard {changes} before switching database?"),
             ),
-            Action::CloseConnTab(_) | Action::Disconnect(_) | Action::Connect { .. } => either(
+            Action::CloseConnTab(_)
+            | Action::Disconnect(_)
+            | Action::CancelConnecting(_)
+            | Action::Connect { .. } => either(
                 gettext(locale, "Save {changes} before disconnecting?"),
                 gettext(locale, "Discard {changes} before disconnecting?"),
             ),

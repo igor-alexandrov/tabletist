@@ -286,6 +286,47 @@ pub(crate) fn digit_asked(
     found
 }
 
+/// `R` on the Connections list's row `conn`: the status line asks for
+/// a new title of its group, one the person named. A row with no group
+/// of its own says so instead, for the toast's while.
+fn rename_group(
+    ctx: &egui::Context,
+    app: &App,
+    tab: crate::model::ConnTabId,
+    conn: &crate::connections::ConnectionId,
+) -> Option<Action> {
+    use crate::connections::groups;
+    let connection = app.connections.get(conn)?;
+    let all: Vec<&crate::connections::SavedConnection> =
+        app.connections.connections.iter().collect();
+    let shown = groups::groups(&all);
+    let heading = shown
+        .iter()
+        .find(|group| group.connections.iter().any(|each| each.id == *conn))?;
+    if groups::own(connection).is_some() && groups::renamable(heading) {
+        return Some(Action::NameGroup {
+            tab,
+            what: crate::model::Naming::Rename(heading.title.clone()),
+        });
+    }
+    // A row of its own group, under a heading the rule fills too.
+    let words = match groups::own(connection) {
+        Some(_) => crate::i18n::msgid("{group} holds connections the list put there itself"),
+        None => crate::i18n::msgid("{connection} has no group of its own to rename"),
+    };
+    // The look's case for the words, and the names as they are, filled in
+    // one pass: a name that writes `{group}` stays as it is.
+    let said = crate::i18n::fill(
+        &app.look.label(&words.say(app.locale)),
+        &[
+            ("{connection}", &connection.name),
+            ("{group}", &heading.title),
+        ],
+    );
+    crate::ui::toast::say(ctx, &said);
+    None
+}
+
 /// The characters this frame typed with nothing held but Shift: the text
 /// events where there are any, else the keys that went down, as the
 /// characters they type on a US keyboard (a test's bare key press sends
@@ -666,6 +707,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // Normal mode: no text field has the keyboard. A chord the keymap
     // gives to normal mode is the field's own while one has it.
     let normal = !editing;
+    // The row panel's JSON tree has the keys, or its field does and goes
+    // into it: their keys are read before the field's and the grid's,
+    // which share some of them (the arrows, the copy, Esc).
+    let in_json = !editing && app.dialog.is_none() && json_keys(app, ctx, field, normal);
     // Something of the tab in front is loading or running: its cancel has
     // something to cancel.
     let busy = app.is_busy(active);
@@ -807,7 +852,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         // A fresh press only: an Esc held to close a dialog over the tab
         // repeats after the dialog is gone.
         if give_up && on(input, Command::CancelConnecting, Scope::Global).fresh {
-            actions.push(Action::Disconnect(active));
+            actions.push(Action::CancelConnecting(active));
         }
         // A fresh press only: held down, it would add a row a frame.
         if let Some((tab, id)) = adds
@@ -1335,7 +1380,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 // cell of that column.
                 (0, Some(col), Some((tab, id)), _) => {
                     let stop = crate::ui::row_panel::field_stop(tab, id, col);
-                    ctx.memory_mut(|memory| memory.surrender_focus(stop));
+                    let tree = crate::ui::json_view::tree_stop(stop);
+                    ctx.memory_mut(|memory| {
+                        memory.surrender_focus(stop);
+                        memory.surrender_focus(tree);
+                    });
                     actions.push(Action::FieldFocused { tab, id, col });
                     actions.push(Action::GridKeys(tab));
                 }
@@ -1382,7 +1431,14 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     if terminal {
         held_copy(ctx, open);
     }
-    if !editing && any_grid {
+    // Text selected in a label (a line of the row panel's JSON tree) is
+    // what the copy copies: egui's, not the grid's cell.
+    let label_text = ctx
+        .with_plugin(|labels: &mut egui::text_selection::LabelSelectionState| {
+            labels.has_selection()
+        })
+        .unwrap_or(false);
+    if !editing && any_grid && !label_text {
         // The row's chord first: with Shift exact neither is the other's.
         // They come as the window's copy, which `presses` reads. A look
         // with no chord for them copies nothing here. A table's grid or a
@@ -1425,7 +1481,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // that opens a field is taken before anything reads what it typed.
     if app.dialog.is_none() {
         let keyboard = !editing && grid && !tree_arrows && !focused;
-        let on_field = field.filter(|_| !editing);
+        // In a field's tree the field's keys are the tree's own.
+        let on_field = field.filter(|_| !editing && !in_json);
         editing_keys(app, ctx, (keyboard, normal), on_field, &mut actions);
     }
     // The History tab's keys that are no letters, in every look: its
@@ -1813,6 +1870,100 @@ fn completion_keys(
 fn inserts_text(event: &egui::Event) -> bool {
     crate::ui::sql_text::is_typed(event)
         || matches!(event, egui::Event::Paste(text) if !text.is_empty())
+}
+
+/// The keys of the row panel's JSON tree, where the field `field` of the
+/// table on screen has it: they are left for the tree to answer as it is
+/// drawn (`json_view::ask`). On the field itself, the key that goes into
+/// its tree, where its value is drawn as one. Returns whether the tree
+/// has the keys. While a menu is open, its keys are its own.
+fn json_keys(app: &App, ctx: &egui::Context, field: Option<usize>, normal: bool) -> bool {
+    use crate::ui::json_view::{self, Ask};
+    let (Some(col), Some((tab, id))) = (field, app.active_object()) else {
+        return false;
+    };
+    let stop = crate::ui::row_panel::field_stop(tab, id, col);
+    let (keymap, layout, scope) = (&app.keymap, app.layout(), Scope::Inspector);
+    let on = |command: Command| {
+        ctx.input_mut(|input| asked(input, keymap, layout, command, scope, normal))
+    };
+    if !json_view::has_keys(ctx, stop) {
+        if json_view::drawn(ctx, stop) && on(Command::EnterJson).fresh {
+            json_view::enter(ctx, stop);
+        }
+        return false;
+    }
+    if egui::Popup::is_any_open(ctx) {
+        return true;
+    }
+    // Each chord its ask, and whether a held key repeats it: the moves
+    // do, the copies, the menu and Esc do not. Letters are read with the
+    // letters.
+    let ways = [
+        (Command::MoveInJson, [("up", Ask::Up), ("down", Ask::Down)]),
+        (
+            Command::StepInJson,
+            [("left", Ask::Left), ("right", Ask::Right)],
+        ),
+    ];
+    let mut chords: Vec<(&'static str, Ask, bool)> = Vec::new();
+    for (command, named) in ways {
+        for keys in keymap.chords_now(layout, command, scope, normal) {
+            let way = match keys {
+                "home" => Ask::First,
+                "end" => Ask::Last,
+                _ => match named.iter().find(|(chord, _)| *chord == keys) {
+                    Some((_, way)) => *way,
+                    None => continue,
+                },
+            };
+            chords.push((keys, way, true));
+        }
+    }
+    let once = [
+        (Command::CopyJsonPath, Ask::CopyPath),
+        (Command::CopyJsonValue, Ask::CopyValue),
+        (Command::OpenJsonMenu, Ask::Menu),
+        (Command::BackToGrid, Ask::Leave),
+    ];
+    // Text a drag selected in a line copies as that text: the tree keeps
+    // the keys through the drag, and its copies leave the chord to egui.
+    let selected = ctx
+        .with_plugin(|labels: &mut egui::text_selection::LabelSelectionState| {
+            labels.has_selection()
+        })
+        .unwrap_or(false);
+    for (command, ask) in once {
+        let copy = matches!(command, Command::CopyJsonPath | Command::CopyJsonValue);
+        if copy && selected {
+            continue;
+        }
+        for keys in keymap.chords_now(layout, command, scope, normal) {
+            chords.push((keys, ask, false));
+        }
+    }
+    // The asks in the order the keys came, however many came this frame.
+    let mut asks = Vec::new();
+    ctx.input_mut(|input| {
+        let held = input.modifiers;
+        input.events.retain(|event| {
+            let pressed = chords.iter().find_map(|&(keys, ask, repeats)| {
+                press_of(layout, held, event, keys).map(|fresh| (ask, repeats || fresh))
+            });
+            match pressed {
+                Some((ask, true)) => {
+                    asks.push(ask);
+                    false
+                }
+                Some((_, false)) => false,
+                None => true,
+            }
+        });
+    });
+    for ask in asks {
+        json_view::ask(ctx, stop, ask);
+    }
+    true
 }
 
 /// The chords that edit the cells of the table on screen: they open an
@@ -2716,6 +2867,12 @@ fn letters(
         let on = |command: Command| {
             ctx.input_mut(|input| asked(input, &app.keymap, layout, command, scope, true))
         };
+        // A group being named has the keys, its field or not yet: the
+        // field is drawn after this, and letters typed right after `R`
+        // are the name's, not the list's (`dd`), as with the `:` prompt.
+        if picker.naming.is_some() {
+            return;
+        }
         // While the list asks whether to delete a connection, its answers
         // are the only keys: nothing connects, moves or deletes meanwhile.
         // A connection gone some other way (connections.toml read again)
@@ -2840,6 +2997,16 @@ fn letters(
                 }
                 (Some(Command::ChangeAgentAccess), Some(conn)) if crate::endpoint::AVAILABLE => {
                     actions.push(Action::OpenAgentAccess(conn.clone()));
+                }
+                (Some(Command::ToggleConnectionsBy), _) => {
+                    let by = app.settings.connections_by.other();
+                    actions.push(Action::SetConnectionsBy(by));
+                }
+                (Some(Command::MoveToGroup), Some(conn)) => {
+                    actions.push(Action::OpenGroupList(conn.clone()));
+                }
+                (Some(Command::RenameGroup), Some(conn)) => {
+                    actions.extend(rename_group(ctx, app, tab, conn));
                 }
                 _ => {}
             }
@@ -3063,7 +3230,13 @@ fn letters(
         offers(Command::ShowAllRows),
         offers(Command::RunWithoutTimeout),
     );
+    // The row panel's field whose JSON tree has the keys.
+    let json = field
+        .zip(active)
+        .map(|(col, id)| crate::ui::row_panel::field_stop(tab, id, col));
+    let in_json = json.is_some_and(|stop| crate::ui::json_view::has_keys(ctx, stop));
     let holds = |when: crate::keymap::When| match when {
+        crate::keymap::When::JsonTree => in_json,
         // The DDL view shows no row panel: its brackets are its own
         // (`]]`, `[[`), not the panel's step.
         crate::keymap::When::InspectorOpen => panel && !ddl_shows,
@@ -3709,6 +3882,39 @@ fn letters(
                         rows,
                         cols,
                     });
+                }
+            }
+            // The row panel's JSON tree: `l` goes into it from its field,
+            // and there its letters are its own.
+            (Some(Command::EnterJson), _) => {
+                if let Some(stop) = json {
+                    crate::ui::json_view::enter(ctx, stop);
+                }
+            }
+            (
+                Some(
+                    command @ (Command::MoveInJson
+                    | Command::StepInJson
+                    | Command::FoldJsonNode
+                    | Command::CopyJsonValue
+                    | Command::CopyJsonPath),
+                ),
+                _,
+            ) => {
+                use crate::ui::json_view::Ask;
+                let ask = match (command, char) {
+                    (Command::MoveInJson, 'k') => Ask::Up,
+                    (Command::MoveInJson, 'g') => Ask::First,
+                    (Command::MoveInJson, 'G') => Ask::Last,
+                    (Command::MoveInJson, _) => Ask::Down,
+                    (Command::StepInJson, 'h') => Ask::Left,
+                    (Command::StepInJson, _) => Ask::Right,
+                    (Command::FoldJsonNode, _) => Ask::Fold,
+                    (Command::CopyJsonValue, _) => Ask::CopyValue,
+                    _ => Ask::CopyPath,
+                };
+                if let Some(stop) = json {
+                    crate::ui::json_view::ask(ctx, stop, ask);
                 }
             }
             // On a field of the row panel `j` and `k` step the fields.

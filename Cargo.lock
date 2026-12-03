@@ -1427,9 +1427,9 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -1710,7 +1710,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 [[package]]
 name = "dpi"
 version = "0.1.1"
-source = "git+https://github.com/crmne/winit?rev=0bed9dc0a7db02590a279fb8bac795fa39ee6948#0bed9dc0a7db02590a279fb8bac795fa39ee6948"
+source = "git+https://github.com/crmne/winit?rev=e85070917e34c420b6273785820a9e29ca10dae1#e85070917e34c420b6273785820a9e29ca10dae1"
 
 [[package]]
 name = "dpi"
@@ -1758,7 +1758,7 @@ dependencies = [
 [[package]]
 name = "ecolor"
 version = "0.36.2"
-source = "git+https://github.com/crmne/egui?rev=6ce633ba5f7f64d19ef6d204f9377da560bb546b#6ce633ba5f7f64d19ef6d204f9377da560bb546b"
+source = "git+https://github.com/crmne/egui?rev=df1eace6bd5b30e4764d8dfcf4ef0132477630a0#df1eace6bd5b30e4764d8dfcf4ef0132477630a0"
 dependencies = [
  "bytemuck",
  "emath",
@@ -1794,7 +1794,7 @@ dependencies = [
 [[package]]
 name = "eframe"
 version = "0.36.2"
-source = "git+https://github.com/crmne/egui?rev=6ce633ba5f7f64d19ef6d204f9377da560bb546b#6ce633ba5f7f64d19ef6d204f9377da560bb546b"
+source = "git+https://github.com/crmne/egui?rev=df1eace6bd5b30e4764d8dfcf4ef0132477630a0#df1eace6bd5b30e4764d8dfcf4ef0132477630a0"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1821,6 +1821,7 @@ dependencies = [
  "serde",
  "static_assertions",
  "wasm-bindgen",
+ "wayland-sys",
  "web-sys",
  "web-time",
  "wgpu",
@@ -1831,7 +1832,7 @@ dependencies = [
 [[package]]
 name = "egui"
 version = "0.36.2"
-source = "git+https://github.com/crmne/egui?rev=6ce633ba5f7f64d19ef6d204f9377da560bb546b#6ce633ba5f7f64d19ef6d204f9377da560bb546b"
+source = "git+https://github.com/crmne/egui?rev=df1eace6bd5b30e4764d8dfcf4ef0132477630a0#df1eace6bd5b30e4764d8dfcf4ef0132477630a0"
 dependencies = [
  "accesskit",
  "ahash",
@@ -1852,7 +1853,7 @@ dependencies = [
 [[package]]
 name = "egui-wgpu"
 version = "0.36.2"
-source = "git+https://github.com/crmne/egui?rev=6ce633ba5f7f64d19ef6d204f9377da560bb546b#6ce633ba5f7f64d19ef6d204f9377da560bb546b"
+source = "git+https://github.com/crmne/egui?rev=df1eace6bd5b30e4764d8dfcf4ef0132477630a0#df1eace6bd5b30e4764d8dfcf4ef0132477630a0"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1871,7 +1872,7 @@ dependencies = [
 [[package]]
 name = "egui-winit"
 version = "0.36.2"
-source = "git+https://github.com/crmne/egui?rev=6ce633ba5f7f64d19ef6d204f9377da560bb546b#6ce633ba5f7f64d19ef6d204f9377da560bb546b"
+source = "git+https://github.com/crmne/egui?rev=df1eace6bd5b30e4764d8dfcf4ef0132477630a0#df1eace6bd5b30e4764d8dfcf4ef0132477630a0"
 dependencies = [
  "accesskit_winit",
  "arboard",
@@ -1893,7 +1894,7 @@ dependencies = [
 [[package]]
 name = "egui_extras"
 version = "0.36.2"
-source = "git+https://github.com/crmne/egui?rev=6ce633ba5f7f64d19ef6d204f9377da560bb546b#6ce633ba5f7f64d19ef6d204f9377da560bb546b"
+source = "git+https://github.com/crmne/egui?rev=df1eace6bd5b30e4764d8dfcf4ef0132477630a0#df1eace6bd5b30e4764d8dfcf4ef0132477630a0"
 dependencies = [
  "ahash",
  "egui",
@@ -1908,7 +1909,7 @@ dependencies = [
 [[package]]
 name = "egui_glow"
 version = "0.36.2"
-source = "git+https://github.com/crmne/egui?rev=6ce633ba5f7f64d19ef6d204f9377da560bb546b#6ce633ba5f7f64d19ef6d204f9377da560bb546b"
+source = "git+https://github.com/crmne/egui?rev=df1eace6bd5b30e4764d8dfcf4ef0132477630a0#df1eace6bd5b30e4764d8dfcf4ef0132477630a0"
 dependencies = [
  "bytemuck",
  "egui",
@@ -1921,7 +1922,7 @@ dependencies = [
 [[package]]
 name = "egui_kittest"
 version = "0.36.2"
-source = "git+https://github.com/crmne/egui?rev=6ce633ba5f7f64d19ef6d204f9377da560bb546b#6ce633ba5f7f64d19ef6d204f9377da560bb546b"
+source = "git+https://github.com/crmne/egui?rev=df1eace6bd5b30e4764d8dfcf4ef0132477630a0#df1eace6bd5b30e4764d8dfcf4ef0132477630a0"
 dependencies = [
  "eframe",
  "egui",
@@ -1966,7 +1967,7 @@ dependencies = [
 [[package]]
 name = "emath"
 version = "0.36.2"
-source = "git+https://github.com/crmne/egui?rev=6ce633ba5f7f64d19ef6d204f9377da560bb546b#6ce633ba5f7f64d19ef6d204f9377da560bb546b"
+source = "git+https://github.com/crmne/egui?rev=df1eace6bd5b30e4764d8dfcf4ef0132477630a0#df1eace6bd5b30e4764d8dfcf4ef0132477630a0"
 dependencies = [
  "bytemuck",
  "serde",
@@ -2068,7 +2069,7 @@ dependencies = [
 [[package]]
 name = "epaint"
 version = "0.36.2"
-source = "git+https://github.com/crmne/egui?rev=6ce633ba5f7f64d19ef6d204f9377da560bb546b#6ce633ba5f7f64d19ef6d204f9377da560bb546b"
+source = "git+https://github.com/crmne/egui?rev=df1eace6bd5b30e4764d8dfcf4ef0132477630a0#df1eace6bd5b30e4764d8dfcf4ef0132477630a0"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -2094,7 +2095,7 @@ dependencies = [
 [[package]]
 name = "epaint_default_fonts"
 version = "0.36.2"
-source = "git+https://github.com/crmne/egui?rev=6ce633ba5f7f64d19ef6d204f9377da560bb546b#6ce633ba5f7f64d19ef6d204f9377da560bb546b"
+source = "git+https://github.com/crmne/egui?rev=df1eace6bd5b30e4764d8dfcf4ef0132477630a0#df1eace6bd5b30e4764d8dfcf4ef0132477630a0"
 
 [[package]]
 name = "equivalent"
@@ -2166,17 +2167,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
+name = "fastframe-desktop"
+version = "0.17.2"
+source = "git+https://github.com/crmne/fastframe?tag=v0.17.2#e71de0621157bb62f26e5e5842cb4c900aaefa0a"
+dependencies = [
+ "log",
+ "mac-usernotifications",
+ "zbus",
+]
+
+[[package]]
 name = "fastframe-dirs"
-version = "0.16.1"
-source = "git+https://github.com/crmne/fastframe?tag=v0.16.1#ebc7cecb7cfb229e3d6849abd17bff953506fdb8"
+version = "0.17.2"
+source = "git+https://github.com/crmne/fastframe?tag=v0.17.2#e71de0621157bb62f26e5e5842cb4c900aaefa0a"
 dependencies = [
  "directories",
 ]
 
 [[package]]
 name = "fastframe-fonts"
-version = "0.16.1"
-source = "git+https://github.com/crmne/fastframe?tag=v0.16.1#ebc7cecb7cfb229e3d6849abd17bff953506fdb8"
+version = "0.17.2"
+source = "git+https://github.com/crmne/fastframe?tag=v0.17.2#e71de0621157bb62f26e5e5842cb4c900aaefa0a"
 dependencies = [
  "directories",
  "egui",
@@ -2188,8 +2199,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-i18n"
-version = "0.16.1"
-source = "git+https://github.com/crmne/fastframe?tag=v0.16.1#ebc7cecb7cfb229e3d6849abd17bff953506fdb8"
+version = "0.17.2"
+source = "git+https://github.com/crmne/fastframe?tag=v0.17.2#e71de0621157bb62f26e5e5842cb4c900aaefa0a"
 dependencies = [
  "include-po",
  "polib",
@@ -2199,16 +2210,16 @@ dependencies = [
 
 [[package]]
 name = "fastframe-icons"
-version = "0.16.1"
-source = "git+https://github.com/crmne/fastframe?tag=v0.16.1#ebc7cecb7cfb229e3d6849abd17bff953506fdb8"
+version = "0.17.2"
+source = "git+https://github.com/crmne/fastframe?tag=v0.17.2#e71de0621157bb62f26e5e5842cb4c900aaefa0a"
 dependencies = [
  "egui",
 ]
 
 [[package]]
 name = "fastframe-log"
-version = "0.16.1"
-source = "git+https://github.com/crmne/fastframe?tag=v0.16.1#ebc7cecb7cfb229e3d6849abd17bff953506fdb8"
+version = "0.17.2"
+source = "git+https://github.com/crmne/fastframe?tag=v0.17.2#e71de0621157bb62f26e5e5842cb4c900aaefa0a"
 dependencies = [
  "env_logger",
  "jiff",
@@ -2217,8 +2228,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-text"
-version = "0.16.1"
-source = "git+https://github.com/crmne/fastframe?tag=v0.16.1#ebc7cecb7cfb229e3d6849abd17bff953506fdb8"
+version = "0.17.2"
+source = "git+https://github.com/crmne/fastframe?tag=v0.17.2#e71de0621157bb62f26e5e5842cb4c900aaefa0a"
 dependencies = [
  "egui",
  "zbus",
@@ -2226,8 +2237,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-theme"
-version = "0.16.1"
-source = "git+https://github.com/crmne/fastframe?tag=v0.16.1#ebc7cecb7cfb229e3d6849abd17bff953506fdb8"
+version = "0.17.2"
+source = "git+https://github.com/crmne/fastframe?tag=v0.17.2#e71de0621157bb62f26e5e5842cb4c900aaefa0a"
 dependencies = [
  "directories",
  "egui",
@@ -2238,9 +2249,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastframe-titlebar"
+version = "0.17.2"
+source = "git+https://github.com/crmne/fastframe?tag=v0.17.2#e71de0621157bb62f26e5e5842cb4c900aaefa0a"
+dependencies = [
+ "directories",
+ "eframe",
+ "egui",
+ "fastframe-desktop",
+ "fastframe-icons",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+]
+
+[[package]]
 name = "fastframe-update"
-version = "0.16.1"
-source = "git+https://github.com/crmne/fastframe?tag=v0.16.1#ebc7cecb7cfb229e3d6849abd17bff953506fdb8"
+version = "0.17.2"
+source = "git+https://github.com/crmne/fastframe?tag=v0.17.2#e71de0621157bb62f26e5e5842cb4c900aaefa0a"
 dependencies = [
  "anyhow",
  "fastframe-dirs",
@@ -2496,6 +2523,12 @@ name = "futures-task"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd"
+
+[[package]]
+name = "futures-timer"
+version = "3.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af43fadb8a98512d547e37b4e92e0ced13e205c061b87b4623eff01d918d6968"
 
 [[package]]
 name = "futures-util"
@@ -3719,6 +3752,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
+name = "mac-usernotifications"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08adbb1b9e11709f9ce628dd7471208e5dd3ad35a245dbc81e59a36dce3f3780"
+dependencies = [
+ "block2 0.6.2",
+ "futures-channel",
+ "futures-lite",
+ "futures-timer",
+ "log",
+ "objc2 0.6.4",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications 0.3.2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "manyhow"
 version = "0.11.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4293,7 +4344,7 @@ dependencies = [
  "bitflags 2.13.2",
  "block2 0.5.1",
  "objc2 0.5.2",
- "objc2-core-location",
+ "objc2-core-location 0.2.2",
  "objc2-foundation 0.2.2",
 ]
 
@@ -4327,7 +4378,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
 dependencies = [
  "bitflags 2.13.2",
+ "block2 0.6.2",
  "dispatch2",
+ "libc",
  "objc2 0.6.4",
 ]
 
@@ -4369,6 +4422,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-location"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca347214e24bc973fc025fd0d36ebb179ff30536ed1f80252706db19ee452009"
+dependencies = [
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-core-text"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4405,6 +4468,7 @@ checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
+ "libc",
  "objc2 0.6.4",
  "objc2-core-foundation",
 ]
@@ -4514,13 +4578,13 @@ dependencies = [
  "objc2-cloud-kit",
  "objc2-core-data",
  "objc2-core-image",
- "objc2-core-location",
+ "objc2-core-location 0.2.2",
  "objc2-foundation 0.2.2",
  "objc2-link-presentation",
  "objc2-quartz-core 0.2.2",
  "objc2-symbols",
  "objc2-uniform-type-identifiers",
- "objc2-user-notifications",
+ "objc2-user-notifications 0.2.2",
 ]
 
 [[package]]
@@ -4555,8 +4619,21 @@ dependencies = [
  "bitflags 2.13.2",
  "block2 0.5.1",
  "objc2 0.5.2",
- "objc2-core-location",
+ "objc2-core-location 0.2.2",
  "objc2-foundation 0.2.2",
+]
+
+[[package]]
+name = "objc2-user-notifications"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2 0.6.2",
+ "objc2 0.6.4",
+ "objc2-core-location 0.3.2",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]
@@ -6690,7 +6767,7 @@ dependencies = [
 
 [[package]]
 name = "tabletist"
-version = "0.7.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -6704,6 +6781,7 @@ dependencies = [
  "fastframe-log",
  "fastframe-text",
  "fastframe-theme",
+ "fastframe-titlebar",
  "fastframe-update",
  "image",
  "jiff",
@@ -6739,7 +6817,7 @@ dependencies = [
 
 [[package]]
 name = "tabletist-core"
-version = "0.7.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
@@ -6769,6 +6847,7 @@ dependencies = [
  "tokio-util",
  "toml",
  "ureq",
+ "url",
  "uuid",
  "windows-native-keyring-store",
  "zbus",
@@ -6862,7 +6941,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.5",
  "windows-sys 0.61.2",
@@ -8370,7 +8449,7 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "git+https://github.com/crmne/winit?rev=0bed9dc0a7db02590a279fb8bac795fa39ee6948#0bed9dc0a7db02590a279fb8bac795fa39ee6948"
+source = "git+https://github.com/crmne/winit?rev=e85070917e34c420b6273785820a9e29ca10dae1#e85070917e34c420b6273785820a9e29ca10dae1"
 dependencies = [
  "ahash",
  "android-activity",

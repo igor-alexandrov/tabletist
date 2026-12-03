@@ -89,6 +89,17 @@ pub(crate) fn map_error(error: rusqlite::Error) -> Error {
             let message = message.clone().unwrap_or_else(|| error.to_string());
             match failure.code {
                 ErrorCode::OperationInterrupted => Error::Cancelled,
+                // An interrupt that lands while SQLite declares a pragma's
+                // table (the first `pragma_table_xinfo` and the like a
+                // connection reads, as a structure does) fails that
+                // declaration with SQLITE_ERROR, and keeps the interrupt's
+                // own message.
+                ErrorCode::Unknown
+                    if failure.extended_code == rusqlite::ffi::SQLITE_ERROR
+                        && message == "interrupted" =>
+                {
+                    Error::Cancelled
+                }
                 ErrorCode::CannotOpen | ErrorCode::NotADatabase => Error::Connect(message),
                 _ => Error::Query {
                     code: Some(failure.extended_code.to_string()),
@@ -1081,6 +1092,7 @@ impl Adapter for Conn {
                 )));
             }
             Ok(Structure {
+                unedited: None,
                 columns,
                 primary_key: primary_key(connection, &object)?,
                 indexes: indexes(connection, &object)?,
@@ -1201,6 +1213,7 @@ impl Adapter for Conn {
             values.truncate(limit);
             let columns = column_metas(declared, &values);
             Ok(RowPage {
+                positions: None,
                 columns,
                 rows: values,
                 has_more,
@@ -1996,6 +2009,8 @@ fn foreign_keys(
 #[cfg(test)]
 mod tests {
     use super::{code_only, counts_changes, named};
+    use crate::Error;
+    use rusqlite::ErrorCode;
 
     #[test]
     fn a_failure_is_named_from_its_code_and_its_message() {
@@ -2038,6 +2053,35 @@ mod tests {
             named(2067, "UNIQUE constraint failed: books.isbn").number,
             None
         );
+    }
+
+    /// An interrupt that lands while SQLite declares a pragma's table (the
+    /// first `pragma_table_xinfo` and the like a connection reads) comes
+    /// back as SQLITE_ERROR "interrupted", not SQLITE_INTERRUPT: still a
+    /// cancel. A statement left running keeps the interrupt pending, and
+    /// the parser looks for one only at a blank and where the text ends:
+    /// SQL with no blank, its `;` written out, gets as far as the pragma's
+    /// table, whose declaration has blanks.
+    #[test]
+    fn an_interrupt_while_a_pragmas_table_is_declared_is_a_cancel() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        let mut running = connection.prepare("SELECT 1 UNION ALL SELECT 2").unwrap();
+        let mut rows = running.query([]).unwrap();
+        rows.next().unwrap();
+        connection.get_interrupt_handle().interrupt();
+        let error = connection
+            .prepare("SELECT*FROM\"pragma_table_list\";")
+            .map(|_| ())
+            .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                rusqlite::Error::SqliteFailure(failure, Some(message))
+                    if failure.code == ErrorCode::Unknown && message == "interrupted"
+            ),
+            "{error:?}"
+        );
+        assert!(matches!(super::map_error(error), Error::Cancelled));
     }
 
     #[test]

@@ -1,0 +1,125 @@
+// Checks the built site in dist/ (npm run check builds it first). The build
+// itself fails on a link to a missing page or heading (starlight-links-
+// validator); this checks what that does not see.
+
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const dist = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
+const failures = [];
+const fail = (message) => failures.push(message);
+
+// Written with / on every system, so the names compare alike on Windows.
+const files = readdirSync(dist, { recursive: true }).map((file) => String(file).replaceAll('\\', '/'));
+const pages = files.filter((file) => file.endsWith('.html')).sort();
+if (pages.length === 0) fail('no pages in dist/');
+
+// Every page loads Simple Analytics once in its head, and counts a visit
+// without JavaScript once in its body.
+const SCRIPT = '<script async defer src="https://scripts.simpleanalyticscdn.com/latest.js">';
+const IMAGE = '<noscript><img src="https://queue.simpleanalyticscdn.com/noscript.gif"';
+const count = (text, part) => text.split(part).length - 1;
+
+for (const page of pages) {
+	const html = readFileSync(join(dist, page), 'utf8');
+	const [head, rest] = html.split('</head>');
+	if (count(html, SCRIPT) !== 1 || count(head, SCRIPT) !== 1) {
+		fail(`${page}: the Simple Analytics script is not in its head exactly once`);
+	}
+	if (count(html, IMAGE) !== 1 || count(rest ?? '', IMAGE) !== 1) {
+		fail(`${page}: the Simple Analytics image is not in its body exactly once`);
+	}
+
+	// The site is served under /tabletist: every link and picture there,
+	// written by hand in a page (the screenshots) or by Starlight, is a file.
+	for (const [, path] of html.matchAll(/(?:href|src)="\/tabletist\/([^"#?]*)/g)) {
+		const file = decodeURI(path);
+		if (!existsSync(join(dist, file)) && !existsSync(join(dist, file, 'index.html'))) {
+			fail(`${page}: /tabletist/${path} is not in the site`);
+		}
+	}
+	// Every picture says what it shows (html-proofer checked this before).
+	for (const [image] of html.matchAll(/<img\b[^>]*>/g)) {
+		if (!/\salt="/.test(image)) fail(`${page}: a picture without alt text: ${image.slice(0, 100)}`);
+	}
+	// Two elements with one id make a link to it land on the first: the
+	// option rows' anchors (src/markdown/tables.mjs) sit beside the headings'.
+	const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id);
+	for (const id of new Set(ids.filter((id, index) => ids.indexOf(id) !== index))) {
+		fail(`${page}: two elements have the id ${id}`);
+	}
+	// A link that leaves /tabletist would be a broken page on igor.works.
+	for (const [, path] of html.matchAll(/(?:href|src)="(\/(?!tabletist\/|\/)[^"]*)/g)) {
+		fail(`${page}: ${path} is not under /tabletist`);
+	}
+}
+
+// What the Jekyll site served at these URLs stays.
+for (const file of ['llms.txt', 'llms-full.txt', 'robots.txt', 'sitemap.xml', 'sitemap-0.xml', 'index.md', '404.html']) {
+	if (!existsSync(join(dist, file))) fail(`${file} is not in the site`);
+}
+for (const page of pages.filter((file) => file.endsWith('/index.html'))) {
+	const markdown = `${page.slice(0, -'/index.html'.length)}.md`;
+	if (!existsSync(join(dist, markdown))) fail(`${markdown} is not in the site`);
+}
+
+// A link to a heading of a page that was split goes on to the heading's new
+// page (src/moved.json, src/components/MovedAnchors.astro). Each id there has
+// left its old page, which carries the script, and is where the map says.
+const idsOf = (page) => {
+	const file = join(dist, page, 'index.html');
+	if (!existsSync(file)) return null;
+	return new Set([...readFileSync(file, 'utf8').matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id));
+};
+const moved = JSON.parse(readFileSync(join(dist, '..', 'src', 'moved.json'), 'utf8'));
+for (const [old, map] of Object.entries(moved)) {
+	const still = idsOf(old);
+	if (!still) {
+		fail(`moved.json: ${old}/ is not in the site`);
+		continue;
+	}
+	if (!readFileSync(join(dist, old, 'index.html'), 'utf8').includes('location.replace(')) {
+		fail(`${old}/index.html: no script sends its moved headings on`);
+	}
+	for (const [id, to] of Object.entries(map)) {
+		const [page, heading] = to.split('/#');
+		const there = idsOf(page.replace(/\/$/, ''));
+		if (still.has(id)) fail(`moved.json: ${old}/#${id} is still on ${old}/`);
+		if (!there) fail(`moved.json: ${old}/#${id} goes to ${to}, which is not in the site`);
+		else if (heading && !there.has(heading)) fail(`moved.json: ${old}/#${id} goes to ${to}, which has no such id`);
+	}
+}
+
+// A look marker (src/markdown/directives.mjs) is HTML in a page and words in
+// the Markdown copies (src/markdown/written.mjs). One left as it is was not
+// read as one: a typo in its name, a table that swallowed a ::: line, or
+// a label broken over two lines, which leaves its {omarchy=...} as text.
+const MARKER = /:key\[|:look\[|:::look\b|\{(?:mac|win|linux|omarchy|all)\b/;
+// A ::: a table swallowed shows as a cell (or a paragraph) of colons. The
+// .md copies keep their asides' ::: lines, so only the pages are looked at.
+// A cell has attributes (src/markdown/tables.mjs gives it role="cell").
+const SWALLOWED = /<(?:td|p)\b[^>]*>:{3,}/;
+for (const file of files.filter((file) => /\.(html|md|txt)$/.test(file))) {
+	const text = readFileSync(join(dist, file), 'utf8');
+	if (MARKER.test(text)) fail(`${file}: a :key or :look marker is left as it is`);
+	if (file.endsWith('.html') && SWALLOWED.test(text)) fail(`${file}: a ::: line is a table's cell or a paragraph`);
+}
+
+// A Markdown plugin's error (src/markdown/) is logged, and the page built
+// with nothing in it: every page has its text (Starlight's 404 page draws
+// its own).
+for (const page of pages.filter((file) => file !== '404.html')) {
+	if (/<div class="sl-markdown-content">\s*<\/div>/.test(readFileSync(join(dist, page), 'utf8'))) {
+		fail(`${page}: the page has no text; the build logged why`);
+	}
+}
+
+// docs/ also holds the project's specs and plans. They are not the website.
+if (files.some((file) => file.startsWith('superpowers'))) fail('docs/superpowers was published');
+
+if (failures.length > 0) {
+	for (const failure of failures) console.error(`check: ${failure}`);
+	process.exit(1);
+}
+console.log(`check: ${pages.length} pages`);

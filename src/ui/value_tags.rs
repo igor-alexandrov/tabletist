@@ -1,7 +1,7 @@
 //! Value tags: the colours of values from a closed set. Only three kinds of
 //! column get them: a PostgreSQL enum, a text column whose CHECK constraint
 //! is a plain value list (both from the catalog, never from the rows), and
-//! booleans (true in the first slot, false in the second). Everything else
+//! booleans (false in the first slot, true in the second). Everything else
 //! is plain text, however its values repeat.
 
 use egui::Color32;
@@ -66,9 +66,10 @@ impl<'a> Tags<'a> {
     }
 }
 
-/// A boolean's tag: the two values of a closed set, true first.
+/// A boolean's tag: the two values of a closed set, false first, so that
+/// true takes the blue and false the tan (tan on true read as a warning).
 fn bool_style(flag: bool) -> Style {
-    Style::Tag(usize::from(!flag))
+    Style::Tag(usize::from(flag))
 }
 
 /// The desktop looks' fixed slots, (fill, text) on a light palette. They
@@ -245,6 +246,7 @@ mod tests {
     fn free_text_is_plain_however_its_values_repeat() {
         let structure = structure(&[("kind", None)]);
         let page = RowPage {
+            positions: None,
             columns: vec![meta("kind", ValueKind::Text)],
             rows: ["bug", "bug", "task", "task", "bug"]
                 .iter()
@@ -290,13 +292,20 @@ mod tests {
     }
 
     #[test]
-    fn booleans_are_the_first_two_tags() {
+    fn booleans_are_the_first_two_tags_false_first() {
         let tags = Tags::of(&meta("done", ValueKind::Bool), None);
         assert_eq!(tags, Tags::Bool);
-        assert_eq!(tags.style(&Value::Bool(true)), Some(Style::Tag(0)));
-        assert_eq!(tags.style(&Value::Bool(false)), Some(Style::Tag(1)));
-        assert_eq!(tags.style(&Value::Int(1)), Some(Style::Tag(0)), "SQLite");
-        assert_eq!(tags.style(&Value::Int(0)), Some(Style::Tag(1)), "SQLite");
+        // True is blue and false is tan: tan read as a warning on true.
+        assert_eq!(tags.style(&Value::Bool(false)), Some(Style::Tag(0)));
+        assert_eq!(tags.style(&Value::Bool(true)), Some(Style::Tag(1)));
+        assert_eq!(tags.style(&Value::Int(0)), Some(Style::Tag(0)), "SQLite");
+        assert_eq!(tags.style(&Value::Int(1)), Some(Style::Tag(1)), "SQLite");
+        let light = Palette::light();
+        let (true_ink, _) = style_colors(Style::Tag(1), &Look::macos(), &light);
+        assert_eq!(true_ink, hex(0x1E4F8A), "true is blue");
+        let omarchy = Look::omarchy();
+        let (true_ink, _) = style_colors(Style::Tag(1), &omarchy, &light);
+        assert_eq!(true_ink, light.info, "true is the terminal's cyan");
         assert_eq!(tags.style(&Value::Int(2)), None);
         // Neither reads as an environment: no red, no green.
         for look in Look::ALL {

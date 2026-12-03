@@ -23,6 +23,34 @@ pub struct Named {
     /// The file a Files connection's table could not be read from, and
     /// why, where DuckDB's words name a row, a value or a line of it.
     pub file: Option<crate::files::Failure>,
+    /// Why a save to a Files connection's file wrote nothing, where it is
+    /// the file's own doing: the person's changes stay as they were.
+    pub unsaved: Option<Unsaved>,
+}
+
+/// Why a save to a file wrote nothing, by the file's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unsaved {
+    /// The file changed on disk since its table was read.
+    Changed(String),
+    /// Its folder could not be written to.
+    Unwritable(String),
+    /// The file itself is read-only: its permissions, or Windows' read-only
+    /// attribute, keep it from being written.
+    Protected(String),
+    /// It was read again since the rows to save were read: they may not
+    /// be where they were.
+    Reread(String),
+    /// Another program has it open: a `.duckdb` file it holds can't be
+    /// opened to write.
+    Busy(String),
+    /// Another session of this app has it open, which on Windows keeps a
+    /// `.duckdb` file from being opened to write: an export, an agent, a
+    /// second window.
+    OpenHere(String),
+    /// It could not be written, for another reason: the file's name and
+    /// the system's words.
+    Failed(String, String),
 }
 
 /// Everything that can go wrong talking to a database. Messages are shown to
@@ -81,6 +109,10 @@ pub enum Error {
     ConnectionLost(String),
     #[error("invalid connection settings: {0}")]
     InvalidSpec(String),
+    /// The command that prints a connection's password failed, before
+    /// anything was sent to the server: why, never what it printed.
+    #[error("{0}")]
+    PasswordCommand(PasswordCommandFailure),
     #[error("not supported: {0}")]
     Unsupported(&'static str),
     #[error("{0}")]
@@ -105,6 +137,80 @@ impl Error {
             self,
             Self::ConnectionLost(_) | Self::LeftReadOnly | Self::LeftTransaction
         )
+    }
+}
+
+/// Why the command that prints a connection's password gave none: a kind
+/// and its values, so the interface says it in the person's language. Its
+/// English words ([`reason`](Self::reason), and `Display` with the line
+/// the command wrote to stderr) are for agents, the log and the error's
+/// details. None of them is what it printed on stdout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasswordCommandFailure {
+    /// It has no words.
+    NoCommand,
+    /// It could not be started: the system's words.
+    Start(String),
+    /// It ended with a failure, and the last line it wrote to stderr.
+    /// `code` is `None` where a signal stopped it.
+    Status {
+        code: Option<i32>,
+        stderr: Option<String>,
+    },
+    /// It ran longer than its time, `seconds`, and was stopped.
+    TimedOut { seconds: u64 },
+    /// It printed nothing.
+    Nothing,
+    /// It printed more than one line.
+    Lines,
+    /// What it printed is not UTF-8.
+    NotText,
+    /// It printed more than `kb` kilobytes, and was stopped.
+    TooMuch { kb: usize },
+}
+
+impl PasswordCommandFailure {
+    /// Why, in English, without what the command wrote to stderr, which
+    /// may name the person's account: for an agent and the log.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::NoCommand => "the password command is empty".into(),
+            Self::Start(error) => format!("the password command could not start: {error}"),
+            Self::Status {
+                code: Some(code), ..
+            } => format!("the password command ended with exit status {code}"),
+            Self::Status { code: None, .. } => {
+                "the password command was stopped before it ended".into()
+            }
+            Self::TimedOut { seconds } => {
+                format!("the password command took longer than {seconds} seconds")
+            }
+            Self::Nothing => "the password command printed nothing".into(),
+            Self::Lines => "the password command printed more than one line".into(),
+            Self::NotText => "the password command printed something that is not text".into(),
+            Self::TooMuch { kb } => format!("the password command printed more than {kb} KB"),
+        }
+    }
+}
+
+/// Why in English, with the last line the command wrote to stderr: the
+/// error's details.
+impl fmt::Display for PasswordCommandFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.reason())?;
+        match self {
+            Self::Status {
+                stderr: Some(stderr),
+                ..
+            } => write!(f, ": {stderr}"),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl From<PasswordCommandFailure> for Error {
+    fn from(failure: PasswordCommandFailure) -> Self {
+        Self::PasswordCommand(failure)
     }
 }
 

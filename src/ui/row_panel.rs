@@ -12,7 +12,7 @@ use tabletist_db::{Value, ValueKind};
 use crate::edit::{Editor, Lock, State, Table, Unset};
 use crate::format;
 use crate::i18n::{Msgid, gettext, msgid, ngettext, pgettext};
-use crate::keymap::Command;
+use crate::keymap::{Command, Scope};
 use crate::model::{Action, CellPos, ConnTabId, RowFields, Tab, TabId, Workspace};
 use crate::style::Icon;
 use crate::theme::{Look, Palette};
@@ -52,7 +52,11 @@ pub fn focused_field(
     columns: usize,
 ) -> Option<usize> {
     let focused = ctx.memory(|memory| memory.focused())?;
-    (0..columns).find(|col| field_stop(tab, id, *col) == focused)
+    // A field's JSON tree is the field's too.
+    (0..columns).find(|col| {
+        let stop = field_stop(tab, id, *col);
+        stop == focused || json_view::tree_stop(stop) == focused
+    })
 }
 /// The most it can be dragged to.
 const WIDEST: f32 = 560.0;
@@ -892,16 +896,20 @@ fn draw(
                 // Three 30 pt buttons, 4 apart, 8 in from the right.
                 let y = header.top() + 26.0;
                 let mut right = header.right() - 8.0;
-                for (icon, label, enabled, action) in [
+                // No key closes the panel from inside it: its × names the
+                // one that does from the rows beside it.
+                for (icon, label, (command, scope), enabled, action) in [
                     (
                         Icon::X,
                         msgid("Close the row panel"),
+                        (Command::ToggleInspector, Scope::Grid),
                         true,
                         Action::ToggleRowPanel(tab),
                     ),
                     (
                         Icon::ChevronDown,
                         msgid("Next row"),
+                        (Command::NextRow, Scope::Inspector),
                         can_next,
                         Action::MoveSelection {
                             tab,
@@ -913,6 +921,7 @@ fn draw(
                     (
                         Icon::ChevronUp,
                         msgid("Previous row"),
+                        (Command::PreviousRow, Scope::Inspector),
                         can_prev,
                         Action::MoveSelection {
                             tab,
@@ -925,11 +934,14 @@ fn draw(
                     let place = Rect::from_min_size(pos2(right - 30.0, y - 15.0), vec2(30.0, 30.0));
                     right -= 34.0;
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
+                    let name = label.say(locale);
+                    let key = crate::ui::keys::written_in(ui.ctx(), &look, command, scope);
+                    let tip = widgets::Tip::keyed(&name, &key);
                     child.add_enabled_ui(enabled, |ui| {
                         let button = widgets::icon_button_sized(
                             ui,
                             icon,
-                            &label.say(locale),
+                            (&name, tip),
                             vec2(30.0, 30.0),
                             14.0,
                             &look,
@@ -1209,8 +1221,11 @@ fn draw(
                 locale,
                 fold,
                 texts,
-                copy_key: source.table,
                 fresh: fresh.as_ref(),
+                engine: crate::json_part::Engine::of(
+                    workspace.driver,
+                    workspace.server_version.value.as_deref(),
+                ),
             };
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -1474,11 +1489,11 @@ struct FieldSkin<'a> {
     fold: bool,
     /// The selected row's text, formatted by the app.
     texts: Option<&'a crate::model::RowFields>,
-    /// Whether `y` copies the selected cell: in a table, not in a result.
-    copy_key: bool,
     /// The form of the new row the panel shows. `None` for a row that is
     /// loaded: a page's, a result's.
     fresh: Option<&'a Fresh>,
+    /// The engine a document's paths are written for.
+    engine: crate::json_part::Engine,
 }
 
 /// What is pending in the column `col` of the row `texts` is of.
@@ -1581,7 +1596,6 @@ fn field(
         palette,
         locale,
         texts,
-        copy_key,
         fresh,
         ..
     } = skin;
@@ -1893,24 +1907,26 @@ fn field(
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(copy));
         if look.terminal {
-            // "za fold · v y copy", keys in the text colour, at the right. A
-            // SQL result has no `y`: the hint offers only the fold.
+            // "l tree · za fold", keys in the text colour, at the right. A
+            // field that takes no keys (a SQL result's) has no way into its
+            // tree: the hint offers only the fold.
             let role = TextRole::OCaption;
             let key = |command| crate::ui::keys::written(ui.ctx(), look, command);
-            let (fold, copy) = (key(Command::FoldDocuments), key(Command::CopyCells));
-            let hints = Text::new(look)
-                .add(role, &fold, palette.text)
-                .space(role, " ");
-            let hints = if copy_key {
-                hints
-                    .add(role, "fold ·", palette.dim)
+            let (fold, into) = (key(Command::FoldDocuments), key(Command::EnterJson));
+            let word = |text: Msgid| look.label(&text.say(locale));
+            let mut hints = Text::new(look);
+            if part != Part::Read {
+                hints = hints
+                    .add(role, &into, palette.text)
                     .space(role, " ")
-                    .add(role, &copy, palette.text)
-                    .space(role, " ")
-                    .add(role, "copy", palette.dim)
-            } else {
-                hints.add(role, "fold", palette.dim)
-            };
+                    .add(role, &format!("{} ·", word(msgid("tree"))), palette.dim)
+                    .space(role, " ");
+            }
+            let hints = hints.add(role, &fold, palette.text).space(role, " ").add(
+                role,
+                &word(msgid("fold")),
+                palette.dim,
+            );
             let hints = widgets::paint_text_right(ui, line.right(), line.center().y, hints);
             if caption_button(&mut child, Icon::Copy, &copy_label, false, look, palette).clicked() {
                 ui.ctx().copy_text(format::plain_text(value));
@@ -2037,6 +2053,8 @@ fn field(
                 // box of a plain value does: the design's pending
                 // document has the amber line round it.
                 edge: tone.map(|tone| tone.edge(look, palette)),
+                // A row the form has no part in takes no keys.
+                stop: (part != Part::Read).then_some(stop),
             };
             value_of(
                 ui, tab, tab_id, row, col, column, value, info, tag, skin, read, actions,
@@ -2661,6 +2679,9 @@ struct Reading<'a> {
     /// The line round a document's frame, where its cell is pending or in
     /// trouble.
     edge: Option<egui::Color32>,
+    /// The field's keyboard stop, where the field takes the keys: a
+    /// document's tree takes them from it.
+    stop: Option<Id>,
 }
 
 /// What a field's value came to on screen.
@@ -2705,6 +2726,7 @@ fn value_of(
         pad,
         color,
         edge,
+        stop,
     } = read;
     let request = texts.and_then(|texts| texts.request);
     let column_name = format::display_safe(&column.name);
@@ -2732,8 +2754,15 @@ fn value_of(
             ui.add_space(if look.terminal { 10.0 } else { 6.0 });
         }
         let id = Id::new(("row-panel-json", tab, tab_id, request, row, col));
+        let field = json_view::Field {
+            name: &column_name,
+            column: &column.name,
+            kind: column.kind,
+            engine: skin.engine,
+            stop,
+        };
         if look.terminal {
-            json_view::show(ui, id, &doc, &column_name, locale, palette, look);
+            json_view::show(ui, id, &doc, field, locale, palette, look);
         } else {
             Frame::new()
                 .fill(palette.window)
@@ -2744,7 +2773,7 @@ fn value_of(
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    json_view::show(ui, id, &doc, &column_name, locale, palette, look);
+                    json_view::show(ui, id, &doc, field, locale, palette, look);
                 });
         }
         return shown;
@@ -3575,6 +3604,7 @@ mod tests {
             .chain(std::iter::repeat_n(0, 96))
             .collect();
         harness.answer_rows(RowPage {
+            positions: None,
             columns: vec![
                 column("title", "text", ValueKind::Text),
                 column("subtitle", "text", ValueKind::Text),

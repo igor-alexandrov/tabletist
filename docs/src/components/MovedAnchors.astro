@@ -1,0 +1,27 @@
+---
+// On a page that was split (src/moved.json), a link to a heading that moved
+// to another page goes on to that page and heading. A heading the page still
+// has, or none, leaves the page alone.
+import moved from '../moved.json';
+
+const map = moved[Astro.locals.starlightRoute.entry.id as keyof typeof moved];
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+---
+
+{
+	map && (
+		<script is:inline define:vars={{ map, base }}>
+			const follow = () => {
+				let id = location.hash.slice(1);
+				try {
+					id = decodeURIComponent(id);
+				} catch {
+					// A malformed hash (#100%) is looked up as it is written.
+				}
+				if (id && !document.getElementById(id) && map[id]) location.replace(base + map[id]);
+			};
+			addEventListener('hashchange', follow);
+			follow();
+		</script>
+	)
+}

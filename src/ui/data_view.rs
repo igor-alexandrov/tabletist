@@ -13,7 +13,7 @@ use tabletist_db::{NewValue, SortDir, Value, ValueKind};
 use crate::edit::{EditorPlace, Pending, RowMark, State, Table, Told, Unset};
 use crate::format;
 use crate::i18n::{Msgid, gettext, msgid, ngettext};
-use crate::keymap::Keymap;
+use crate::keymap::{Command, Keymap, Scope};
 use crate::model::{
     Action, CellPos, ConnTabId, EditStart, ObjectTab, ObjectView, TabId, Workspace,
 };
@@ -155,6 +155,22 @@ fn fit_parts(parts: &[String], room: f32, width: impl Fn(&str) -> f32) -> Option
         .find(|text| width(text) <= room)
 }
 
+/// [`fit_parts`] of a header whose `parts` begin with why its table is not
+/// edited, where `reasoned`: the reason stays first while it fits, else the
+/// rest shows without it. Its node names the whole summary either way.
+pub(super) fn fit_header(
+    parts: &[String],
+    reasoned: bool,
+    room: f32,
+    width: impl Fn(&str) -> f32,
+) -> Option<String> {
+    fit_parts(parts, room, &width).or_else(|| {
+        reasoned
+            .then(|| fit_parts(parts.get(1..).unwrap_or_default(), room, &width))
+            .flatten()
+    })
+}
+
 /// Paints `text` from `x`, centred on `y`, and names it `name` for screen
 /// readers (the whole text, when the painted one is cut). Returns its width.
 pub fn paint_named(ui: &egui::Ui, x: f32, y: f32, text: Text, name: &str) -> f32 {
@@ -216,10 +232,20 @@ pub fn header(
     // pointer: the terminal's bar says it in its own tag.
     let production =
         Some(workspace.environment).filter(|env| env.is_production() && !look.terminal);
-    let parts = match (look.terminal, view) {
+    let mut parts = match (look.terminal, view) {
         (true, ObjectView::Ddl) => super::ddl::subtitle(object, locale),
         _ => subtitle(object, &look, locale),
     };
+    // A file's table its connection does not edit, though it may write,
+    // says why first: "Excel files open read-only".
+    let never = Table::of(workspace, object).and_then(|table| table.never());
+    let reasoned = matches!(
+        never,
+        Some(crate::edit::Lock::Unedited(_) | crate::edit::Lock::Unmatched)
+    );
+    if let (true, Some(lock)) = (reasoned, never) {
+        parts.insert(0, look.label(&cell_editor::lock_text(lock, &name, locale)));
+    }
     let summary = parts.join(" · ");
     // Why Add row cannot be pressed, where it cannot: the table takes no
     // row, or its page is not there yet.
@@ -315,9 +341,9 @@ pub fn header(
                     grid::ellipsize(&name, room.max(0.0), false, |text| width(title_role, text));
                 let x =
                     left + paint_named(ui, left, center, title(&shown, palette.text), &name) + 16.0;
-                if let Some(shown) =
-                    fit_parts(&parts, left + room - x, |text| width(sub_role, text))
-                {
+                if let Some(shown) = fit_header(&parts, reasoned, left + room - x, |text| {
+                    width(sub_role, text)
+                }) {
                     paint_named(ui, x, center, sub(&shown, palette.dim), &summary);
                 }
                 // `rows  structure  ddl`, the active one underlined, in
@@ -509,7 +535,7 @@ pub fn header(
                 widgets::announce(ui, named, env.label(platform));
                 title_width += 8.0 + width;
             }
-            let sub_width = fit_parts(&parts, room, |text| width(sub_role, text))
+            let sub_width = fit_header(&parts, reasoned, room, |text| width(sub_role, text))
                 .map_or(0.0, |shown| {
                     paint_named(ui, left, sub_y, sub(&shown, palette.dim), &summary)
                 });
@@ -541,10 +567,10 @@ pub fn header(
                     WidgetInfo::selected(WidgetType::Button, true, selected, label.as_ref())
                 });
                 view_tab(ui, &response, selected);
-                // "Rows · ⌃⌘1" under the pointer.
+                // "Rows ⌃⌘1" under the pointer, the key dimmed.
                 let response = match key.is_empty() {
                     true => response,
-                    false => response.on_hover_text(format!("{label} · {}", &**key)),
+                    false => widgets::Tip::keyed(label.as_ref(), key).on(response, &look),
                 };
                 let radius = look.radius.saturating_sub(2);
                 focus::hint(ui, &response, cell, focus::Ring::Edge { radius });
@@ -1236,6 +1262,9 @@ pub fn footer(
     } else {
         None
     };
+    // The pane the shortcuts reach leads the bar.
+    let named = super::pane_hints::Named::of(ui.ctx(), tab, workspace)
+        .map(|named| named.word().say(locale).into_owned());
     let mut actions = Vec::new();
     egui::Panel::bottom(Id::new(("object-footer", tab.0, object_tab.0)))
         .exact_size(33.0)
@@ -1255,6 +1284,11 @@ pub fn footer(
             ui.add_space(1.0);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
+                // Whether the right end keeps what is selected and the time.
+                let (mut keep_state, mut keep_timing) = (true, true);
+                if let Some(named) = &named {
+                    widgets::pane_pill(ui, named, &look, &palette);
+                }
                 if view == ObjectView::Data {
                     let range = range
                         .clone()
@@ -1269,45 +1303,82 @@ pub fn footer(
                         });
                     note(ui, &range, status, &look);
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    for (enabled, icon, label, action) in [
+                    for (enabled, icon, label, command, action) in [
                         (
                             can_prev,
                             Icon::ChevronLeft,
                             msgid("Previous page"),
+                            Command::PreviousPage,
                             Action::PrevPage { tab, object_tab },
                         ),
                         (
                             can_next,
                             Icon::ChevronRight,
                             msgid("Next page"),
+                            Command::NextPage,
                             Action::NextPage { tab, object_tab },
                         ),
                     ] {
+                        let name = label.say(locale);
+                        let key = keymap.key_in(paint.layout(), command, Scope::Grid);
+                        let named = (name.as_ref(), widgets::Tip::keyed(&name, &key));
                         ui.add_enabled_ui(enabled, |ui| {
-                            if pager(ui, icon, &label.say(locale), enabled, &palette).clicked() {
+                            if pager(ui, icon, named, enabled, (&look, &palette)).clicked() {
                                 actions.push(action);
                             }
                         });
                     }
                     ui.spacing_mut().item_spacing.x = 16.0;
                     ui.add_space(14.0);
+                    let width =
+                        |text: &str| widgets::secondary(&look).width(ui.ctx(), look.faces, text);
+                    // A state with nothing to say takes no room.
+                    let state_width = if state.is_empty() {
+                        0.0
+                    } else {
+                        width(&state) + 16.0
+                    };
+                    // The right end's own piece: while a count runs, the
+                    // Cancel query button (24 pt) and its spinner, which stay;
+                    // otherwise the time. The gap before it is the one after
+                    // the last note, already counted in the notes.
+                    let end_width = if counting {
+                        24.0 + 16.0 + ui.spacing().interact_size.y
+                    } else {
+                        timing.as_ref().map_or(0.0, |query| width(query))
+                    };
+                    // The notes the left side draws after the columns.
+                    let notes = [
+                        filtered.then(|| gettext(locale, "Filtered")),
+                        if counting {
+                            Some(gettext(locale, "Counting…"))
+                        } else {
+                            can_count.then(|| gettext(locale, "Count"))
+                        },
+                        unordered.then(|| gettext(locale, "Unordered")),
+                    ];
+                    let notes_width = notes
+                        .iter()
+                        .flatten()
+                        .map(|note| width(note) + 16.0)
+                        .sum::<f32>();
+                    // Where the room runs out the right end gives way: what
+                    // is selected first, then the time. A running count's
+                    // button and spinner stay.
+                    let room = ui.available_width() - notes_width;
+                    keep_timing = counting || end_width <= room;
+                    keep_state = keep_timing && state_width + end_width <= room;
+                    let taken = [(keep_state, state_width), (keep_timing, end_width)]
+                        .iter()
+                        .filter(|(kept, _)| *kept)
+                        .map(|(_, width)| width)
+                        .sum::<f32>();
                     // The columns in view, where the footer has the room: what
                     // its right end says comes first.
-                    if let Some(columns) = &columns {
-                        let width = |text: &str| {
-                            widgets::secondary(&look).width(ui.ctx(), look.faces, text)
-                        };
-                        let query = timing.as_ref();
-                        // A state with nothing to say takes no room.
-                        let state_width = if state.is_empty() {
-                            0.0
-                        } else {
-                            width(&state) + 16.0
-                        };
-                        let taken = state_width + query.map_or(0.0, |query| 16.0 + width(query));
-                        if ui.available_width() >= width(columns) + 16.0 + taken {
-                            note(ui, columns, status, &look);
-                        }
+                    if let Some(columns) = &columns
+                        && room >= width(columns) + 16.0 + taken
+                    {
+                        note(ui, columns, status, &look);
                     }
                     if filtered {
                         note(ui, &gettext(locale, "Filtered"), palette.accent, &look)
@@ -1349,10 +1420,12 @@ pub fn footer(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 16.0;
                     if counting {
-                        if widgets::icon_button(
+                        let label = gettext(locale, "Cancel query");
+                        let key = keymap.key_in(paint.layout(), Command::CancelQuery, Scope::Grid);
+                        if widgets::icon_button_tipped(
                             ui,
                             Icon::CircleX,
-                            &gettext(locale, "Cancel query"),
+                            (&label, widgets::Tip::keyed(&label, &key)),
                             &look,
                             &palette,
                         )
@@ -1361,10 +1434,10 @@ pub fn footer(
                             actions.push(Action::CancelQuery(tab));
                         }
                         ui.spinner();
-                    } else if let Some(timing) = &timing {
+                    } else if let Some(timing) = timing.as_ref().filter(|_| keep_timing) {
                         note(ui, timing, status, &look);
                     }
-                    if !state.is_empty() {
+                    if !state.is_empty() && keep_state {
                         note(ui, &state, status, &look);
                     }
                 });
@@ -1377,9 +1450,9 @@ pub fn footer(
 fn pager(
     ui: &mut egui::Ui,
     icon: Icon,
-    label: &str,
+    (label, tip): (&str, widgets::Tip<'_>),
     enabled: bool,
-    palette: &Palette,
+    (look, palette): (&Look, &Palette),
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
@@ -1396,7 +1469,7 @@ fn pager(
     };
     icon.image(tint, 12.0)
         .paint_at(ui, Rect::from_center_size(rect.center(), vec2(12.0, 12.0)));
-    response.on_hover_text(label)
+    tip.on(response, look)
 }
 
 /// What the grid's header says under a column's name, and whether the
@@ -1643,7 +1716,9 @@ pub fn show(
     // A deleted row's minus stands where the row's key begins.
     let delete_marker = crate::edit::Table::of(workspace, object)
         .and_then(|table| table.key())
-        .and_then(|key| key.into_iter().min());
+        // A file's row is found by its place, not a column: the minus
+        // stands at its start.
+        .map(|key| key.into_iter().min().unwrap_or(0));
     let (unset, lacking) = new_row_columns(workspace, object);
     let target = object.edits.editor.as_ref().and_then(|editor| {
         let how = (hold, &editor_keys, calendar.as_ref());
@@ -3124,6 +3199,7 @@ mod tests {
             kind,
         };
         RowPage {
+            positions: None,
             columns: vec![
                 column("id", "int8", ValueKind::Numeric),
                 column("book_id", "int8", ValueKind::Numeric),
@@ -3522,7 +3598,7 @@ mod tests {
         );
         assert_eq!(
             style(&Value::Bool(true), ValueKind::Bool, &Tags::Bool),
-            (false, Style::Tag(0))
+            (false, Style::Tag(1))
         );
     }
 

@@ -105,17 +105,27 @@ pub(crate) fn redis_config(
         .map_err(tls_error)
 }
 
-/// The CA file's certificates, or the operating system's roots.
+/// The CA file's certificates, or the operating system's roots. The file is
+/// PEM, or one binary DER certificate (most `.cer` files), which mysql_async
+/// also falls back to.
 fn roots(ca_file: Option<&Path>) -> Result<Arc<rustls::RootCertStore>> {
     let mut roots = rustls::RootCertStore::empty();
     match ca_file {
         Some(path) => {
-            let certificates = CertificateDer::pem_file_iter(path).map_err(|error| {
+            let bytes = std::fs::read(path).map_err(|error| {
                 Error::Tls(format!("could not read {}: {error}", path.display()))
             })?;
-            for certificate in certificates {
+            for certificate in CertificateDer::pem_slice_iter(&bytes) {
                 let certificate = certificate.map_err(tls_error)?;
                 roots.add(certificate).map_err(tls_error)?;
+            }
+            if roots.is_empty() && !bytes.is_empty() {
+                roots.add(CertificateDer::from(bytes)).map_err(|_| {
+                    Error::Tls(format!(
+                        "{} holds no PEM or DER certificate",
+                        path.display()
+                    ))
+                })?;
             }
             if roots.is_empty() {
                 return Err(Error::Tls(format!(
@@ -125,17 +135,31 @@ fn roots(ca_file: Option<&Path>) -> Result<Arc<rustls::RootCertStore>> {
             }
         }
         None => {
-            for certificate in rustls_native_certs::load_native_certs().certs {
-                let _ = roots.add(certificate);
-            }
-            if roots.is_empty() {
-                return Err(Error::Tls(
-                    "no trusted certificates found on this system".into(),
-                ));
-            }
+            roots.add_parsable_certificates(system_roots()?);
         }
     }
     Ok(Arc::new(roots))
+}
+
+/// Why a check against the system's certificates cannot be made.
+const NO_SYSTEM_ROOTS: &str = "no trusted certificates found on this system";
+
+/// The operating system's trusted root certificates: the Keychain's trust
+/// settings on macOS, the system store on Windows, the CA bundle on Linux.
+/// Only those rustls can use as roots are kept, since mysql_async fails the
+/// connection on the first one it cannot add. Read afresh on each call, so
+/// a certificate trusted while the app runs counts from the next connect.
+pub(crate) fn system_roots() -> Result<Vec<CertificateDer<'static>>> {
+    let mut check = rustls::RootCertStore::empty();
+    let certificates: Vec<_> = rustls_native_certs::load_native_certs()
+        .certs
+        .into_iter()
+        .filter(|certificate| check.add(certificate.clone()).is_ok())
+        .collect();
+    if certificates.is_empty() {
+        return Err(Error::Tls(NO_SYSTEM_ROOTS.into()));
+    }
+    Ok(certificates)
 }
 
 /// libpq's `sslmode` for our mode. Certificate checks happen in rustls, so
@@ -316,17 +340,42 @@ mod tests {
             client_config(TlsMode::VerifyFull, Some(&missing)),
             Err(Error::Tls(_))
         ));
-        let empty = dir.path().join("empty.pem");
-        std::fs::write(&empty, "no certificates here").unwrap();
-        assert!(matches!(
-            client_config(TlsMode::VerifyCa, Some(&empty)),
-            Err(Error::Tls(_))
-        ));
+        let garbage = dir.path().join("garbage.pem");
+        std::fs::write(&garbage, "no certificates here").unwrap();
+        // Neither PEM nor a DER certificate: the DER fallback refuses it too.
+        match client_config(TlsMode::VerifyCa, Some(&garbage)) {
+            Err(Error::Tls(message)) => {
+                assert!(
+                    message.ends_with("holds no PEM or DER certificate"),
+                    "{message}"
+                )
+            }
+            other => panic!("expected a TLS error, got {:?}", other.map(|_| ())),
+        }
         // `require` with a CA file uses it, like libpq, so a bad one fails.
         assert!(matches!(
-            client_config(TlsMode::Require, Some(&empty)),
+            client_config(TlsMode::Require, Some(&garbage)),
             Err(Error::Tls(_))
         ));
+        let empty = dir.path().join("empty.pem");
+        std::fs::write(&empty, "").unwrap();
+        match client_config(TlsMode::VerifyFull, Some(&empty)) {
+            Err(Error::Tls(message)) => {
+                assert!(message.ends_with("holds no certificates"), "{message}")
+            }
+            other => panic!("expected a TLS error, got {:?}", other.map(|_| ())),
+        }
+    }
+
+    /// Most `.cer` files are one certificate in binary DER, not PEM.
+    #[test]
+    fn a_der_ca_file_builds_a_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let ca = dir.path().join("ca.cer");
+        // The same CA as ca.pem, written with `openssl x509 -outform der`.
+        std::fs::write(&ca, include_bytes!("../tests/tls/ca.der")).unwrap();
+        assert!(client_config(TlsMode::VerifyCa, Some(&ca)).is_ok());
+        assert!(client_config(TlsMode::VerifyFull, Some(&ca)).is_ok());
     }
 
     #[test]
