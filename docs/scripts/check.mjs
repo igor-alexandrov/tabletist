@@ -98,7 +98,8 @@ for (const [old, map] of Object.entries(moved)) {
 const MARKER = /:key\[|:look\[|:::look\b|\{(?:mac|win|omarchy|all)\b/;
 // A ::: a table swallowed shows as a cell (or a paragraph) of colons. The
 // .md copies keep their asides' ::: lines, so only the pages are looked at.
-const SWALLOWED = /<(?:td|p)>:{3,}/;
+// A cell has attributes (src/markdown/tables.mjs gives it role="cell").
+const SWALLOWED = /<(?:td|p)\b[^>]*>:{3,}/;
 for (const file of files.filter((file) => /\.(html|md|txt)$/.test(file))) {
 	const text = readFileSync(join(dist, file), 'utf8');
 	if (MARKER.test(text)) fail(`${file}: a :key or :look marker is left as it is`);

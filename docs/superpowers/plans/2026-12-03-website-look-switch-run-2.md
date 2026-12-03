@@ -17,7 +17,7 @@ This is run 2 of 3. It builds on run 1 (#425); run 3 marks the other pages.
 - Modify `docs/src/markdown/looks.mjs` (`rowLooks`; `writtenKey` writes a key once where the Omarchy look's is Windows'), `directives.mjs` (`looksOfBlock`, keys in such a row or item, the item's `data-looks`), `tables.mjs` (the row's `data-looks`, its anchor from the `all` words, key cells per row), `written.mjs` (rows and items in the copies), and their tests.
 - Modify `docs/src/content/docs/settings-window.md`, `docs/src/content/docs/settings-file.md`, `AGENTS.md`, the spec.
 
-Run every command from `docs/` unless it says otherwise. Every commit builds.
+Run `npm`, `node` and `npx` from `docs/` and `git` from the repository root. Every commit builds.
 
 ---
 

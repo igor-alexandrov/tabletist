@@ -238,7 +238,7 @@ uses 24).
   drawn as keycaps. Write keys there as `Ctrl+Shift+C`, joined by `+`;
   `npm test` covers how a cell is split into keys and words.
 - The header's look switch (macOS, Windows, Omarchy) shows one look's keys
-  and text. A key in a sentence is `:key[Mod+Alt+C]{omarchy="`gy`"}`: the
+  and text. A key in a sentence is ``:key[Mod+Alt+C]{omarchy="`gy`"}``: the
   label is the key in every look, with Mod as Cmd or Ctrl, and `mac`,
   `win` or `omarchy` give a look its own (in backticks, a vim sequence or
   a `:` command). Text for some looks is `:look[...]{omarchy all}` or a

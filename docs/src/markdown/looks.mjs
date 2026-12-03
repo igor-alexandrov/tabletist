@@ -41,7 +41,9 @@ export function rowLooks(cellChildren, passageLooks) {
 	return NAMES.filter((name) => named.has(name));
 }
 
-const MOD = /(?<![\p{L}\p{N}])Mod(?=\+|$)/gu;
+// Mod as a word of its own: before a +, a comma, a space or the end, never
+// inside a word ("Modal").
+const MOD = /(?<![\p{L}\p{N}])Mod(?![\p{L}\p{N}])/gu;
 
 /** One look's key: its own value, or the label with Mod as Cmd or Ctrl. */
 export function keyFor(look, label, attributes = {}) {

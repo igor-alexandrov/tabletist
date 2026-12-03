@@ -9,6 +9,9 @@ test('Mod is Cmd in the macOS look and Ctrl in the others', () => {
 	assert.equal(keyFor('win', 'Mod+Alt+C'), 'Ctrl+Alt+C');
 	assert.equal(keyFor('omarchy', 'Mod+Alt+C'), 'Ctrl+Alt+C');
 	assert.equal(keyFor('mac', 'Mod'), 'Cmd');
+	// So is a Mod alone before a comma or a word.
+	assert.equal(keyFor('mac', 'Mod, Alt'), 'Cmd, Alt');
+	assert.equal(keyFor('win', 'Mod or Alt'), 'Ctrl or Alt');
 	// A word that holds Mod is not the key.
 	assert.equal(keyFor('mac', 'Modal+X'), 'Modal+X');
 });
@@ -61,6 +64,8 @@ test('passages narrow the looks that see what is in them', () => {
 test('a Mod the Omarchy look sees needs a key of its own', () => {
 	assert.throws(() => checkKey('Mod+I', {}, only('mac', 'win', 'omarchy')), /Mod and no omarchy value/);
 	assert.doesNotThrow(() => checkKey('Mod+I', { omarchy: 'Enter' }, only('mac', 'win', 'omarchy')));
+	assert.throws(() => checkKey('Mod, Alt', {}, only('mac', 'win', 'omarchy')), /Mod and no omarchy value/);
+	assert.doesNotThrow(() => checkKey('Modal+X', {}, only('mac', 'win', 'omarchy')));
 	assert.doesNotThrow(() => checkKey('Mod+I', {}, only('mac', 'win')));
 	assert.doesNotThrow(() => checkKey('Ctrl+P', {}, only('mac', 'win', 'omarchy')));
 	assert.throws(() => checkKey('', {}, only('mac')), /has no key/);
