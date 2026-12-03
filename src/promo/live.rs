@@ -551,6 +551,7 @@ mod tests {
             request: RequestId(id),
             spec: ConnectSpec::files(Source::Folder(folder.into())),
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
