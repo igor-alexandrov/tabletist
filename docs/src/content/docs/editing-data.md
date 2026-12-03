@@ -228,7 +228,7 @@ the rows that match are listed under the cell with their ids.
 | Move in the list | Up, Down, Page Up, Page Down |
 | Set the cell to the highlighted row | Enter, or Tab to move on |
 | Take a row with the pointer | Click it |
-| Choose the column that labels the list | Cmd/Ctrl+L, or click the label at the list's foot |
+| Choose the column that labels the list | :look[Cmd/Ctrl+L, or click the label at the list's foot]{all}:look[:key[Mod+L], or click the label at the list's foot]{mac win}:look[:key[Ctrl+L]]{omarchy} |
 | Leave the cell as it was | Esc |
 
 The list is searched by the table's [label column](#the-label-column) and

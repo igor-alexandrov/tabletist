@@ -139,7 +139,7 @@ a read-only connection. :look[The Omarchy look does the same with `gl` and the `
 
 ## DDL
 
-:look[Ctrl+Cmd+1, 2 and 3 show a table's rows, its structure and its DDL on macOS, and Alt+1, 2 and 3 on Windows.]{all}:look[:key[Ctrl+Cmd+1], :key[2] and :key[3] show a table's rows, its structure and its DDL.]{mac}:look[:key[Alt+1], :key[2] and :key[3] show a table's rows, its structure and its DDL.]{win}:look[`r`, `s` and `S` show a table's rows, its structure and its DDL, from any of them.]{omarchy}
+:look[Ctrl+Cmd+1, 2 and 3 show a table's rows, its structure and its DDL on macOS, and Alt+1, 2 and 3 on Windows.]{all}:look[:key[Ctrl+Cmd+1], :key[Ctrl+Cmd+2] and :key[Ctrl+Cmd+3] show a table's rows, its structure and its DDL.]{mac}:look[:key[Alt+1], :key[Alt+2] and :key[Alt+3] show a table's rows, its structure and its DDL.]{win}:look[`r`, `s` and `S` show a table's rows, its structure and its DDL, from any of them.]{omarchy}
 
 **DDL**, the third view of a table, a view or a materialized view, shows
 its definition as text you can select and copy but not change, in the SQL
