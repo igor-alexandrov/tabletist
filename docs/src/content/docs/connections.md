@@ -322,8 +322,8 @@ you and a remote server can read the password. To prevent that, use
 A MySQL server can ask for the password in plain text
 (`mysql_clear_password`), as AWS RDS IAM authentication does: give
 `aws rds generate-db-auth-token` as the connection's
-[password command](#a-password-from-a-command), or type its token as the
-password. Tabletist
+[password command](#a-password-from-a-command), with the connection's
+own host, port and user, or type its token as the password. Tabletist
 sends it only over an encrypted connection. Choose `require` or
 `verify-full`; with `disable`, or when `prefer` finds no TLS, the
 connection fails instead.
@@ -450,6 +450,13 @@ field that takes the password field's place:
 
 ```text
 /opt/homebrew/bin/gcloud sql generate-login-token
+```
+
+AWS's needs the server and the user the token is for, the same host,
+port and user as the connection's fields:
+
+```text
+/opt/homebrew/bin/aws rds generate-db-auth-token --hostname shop.abc123.eu-west-1.rds.amazonaws.com --port 3306 --username app --region eu-west-1
 ```
 
 Tabletist runs it before each new connection to the database: when the

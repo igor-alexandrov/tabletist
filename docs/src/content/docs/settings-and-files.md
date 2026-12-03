@@ -622,7 +622,8 @@ tls              = "require"
 ```
 
 For AWS RDS, `["aws", "rds", "generate-db-auth-token", "--hostname",
-"…", "--port", "5432", "--username", "…"]`; for Azure,
+"…", "--port", "5432", "--username", "…"]`, with the connection's own
+`host`, `port` and `user`; for Azure,
 `["az", "account", "get-access-token", "--resource-type", "oss-rdbms",
 "--query", "accessToken", "-o", "tsv"]`. The SSH secret is never a
 command's.
