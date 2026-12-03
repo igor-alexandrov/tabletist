@@ -440,4 +440,7 @@ Five runs, a pull request each, each from `main`:
   Keyboard shortcuts the Omarchy look's Editing group is "Editing in the
   Omarchy look", as the classic looks have an Editing section; its other
   groups keep their names and anchors. The macOS part keeps the keys
-  macOS keeps for itself, which its key tables said.
+  macOS keeps for itself, which its key tables said. After the pull
+  request's review: the Omarchy look runs on Linux too, so installing,
+  the Secret Service, SSH agents and the files are in a part both Linux
+  looks see ("Tabletist on Linux"), after the Omarchy part.

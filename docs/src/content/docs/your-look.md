@@ -247,15 +247,6 @@ choice:
 look = "classic"
 ```
 
-### Install on Linux
-
-The AppImage runs without installing anything, and the release archive
-installs `tabletist` with an entry in the app launcher; Homebrew builds
-it too. The [Download page](/tabletist/download/#linux) has each. The
-AppImage, and `tabletist` run from the unpacked archive's folder,
-install a newer version themselves with **Download and install** in
-**Settings › Updates**.
-
 ### The window on Linux
 
 - **The frame is the desktop's.** Under it, the bar of the open
@@ -285,37 +276,6 @@ Its keys are Windows' keys:
 [Keyboard shortcuts](/tabletist/keyboard-shortcuts/) draws them for this
 look, and the keys the system keeps are the ones Windows keeps. In
 `settings.toml`, a key written with `cmd` is Ctrl here.
-
-### The Secret Service
-
-A password field in the connection dialog has a **Keyring** checkbox.
-Ticked, the password is kept by the Secret Service (GNOME Keyring,
-KWallet) under `dev.tabletist.Tabletist`. Not ticked, Tabletist asks for
-the password when you connect.
-[Read about passwords](/tabletist/connections/#passwords).
-
-### SSH agents on Linux
-
-For an SSH tunnel that signs in with your agent, Tabletist uses the agent
-`~/.ssh/config` names for the host with `IdentityAgent`, which is how
-1Password's agent is found. Without one it uses `SSH_AUTH_SOCK`.
-[Read about SSH tunnels](/tabletist/connections/#ssh-tunnels).
-
-### Files on Linux
-
-Tabletist keeps its settings in one folder and its state in another:
-
-```text
-~/.config/tabletist
-~/.local/state/tabletist
-```
-
-`XDG_CONFIG_HOME` and `XDG_STATE_HOME` move them. The first holds
-`settings.toml`, `connections.toml`, `known_hosts.json` and the `themes`
-folder; the second the logs and the history. **Settings** shows where
-the settings file is, and **Show in folder** takes you there.
-
-[Every file is described in Files and command line](/tabletist/files-and-command-line/).
 
 ::::
 
@@ -407,5 +367,52 @@ and so do :key[Ctrl+=] and :key[Ctrl+-] anywhere in the window, which the status
 says for 4 seconds; :key[Ctrl+0], or `R` on the row, puts back 13.
 
 <a class="shot" href="/tabletist/assets/images/omarchy-settings.webp"><img src="/tabletist/assets/images/omarchy-settings.webp" alt="The Settings screen in the Omarchy look: the options on the left and settings.toml on the right" width="2880" height="1800" loading="lazy"></a>
+
+::::
+
+::::look{linux omarchy all}
+
+## Tabletist on Linux
+
+Both looks run on Linux, and what follows holds in either.
+
+### Install on Linux
+
+The AppImage runs without installing anything, and the release archive
+installs `tabletist` with an entry in the app launcher; Homebrew builds
+it too. The [Download page](/tabletist/download/#linux) has each. The
+AppImage, and `tabletist` run from the unpacked archive's folder,
+install a newer version themselves from **Settings › Updates**.
+
+### The Secret Service
+
+A password field in the connection dialog has a :look[**Keyring**]{linux all}:look[keyring]{omarchy} checkbox.
+Ticked, the password is kept by the Secret Service (GNOME Keyring,
+KWallet) under `dev.tabletist.Tabletist`. Not ticked, Tabletist asks for
+the password when you connect.
+[Read about passwords](/tabletist/connections/#passwords).
+
+### SSH agents on Linux
+
+For an SSH tunnel that signs in with your agent, Tabletist uses the agent
+`~/.ssh/config` names for the host with `IdentityAgent`, which is how
+1Password's agent is found. Without one it uses `SSH_AUTH_SOCK`.
+[Read about SSH tunnels](/tabletist/connections/#ssh-tunnels).
+
+### Files on Linux
+
+Tabletist keeps its settings in one folder and its state in another:
+
+```text
+~/.config/tabletist
+~/.local/state/tabletist
+```
+
+`XDG_CONFIG_HOME` and `XDG_STATE_HOME` move them. The first holds
+`settings.toml`, `connections.toml`, `known_hosts.json` and the `themes`
+folder; the second the logs and the history.
+:look[**Settings** shows where the settings file is, and **Show in folder** takes you there.]{linux all}:look[In Settings, :key[Ctrl+E] opens `settings.toml` in your editor.]{omarchy}
+
+[Every file is described in Files and command line](/tabletist/files-and-command-line/).
 
 ::::

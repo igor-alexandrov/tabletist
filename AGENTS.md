@@ -201,7 +201,8 @@ uses 24).
   every look's keys, its macOS column written for the classic looks
   together, and the Omarchy column, the keys of its dialogs too, in its
   Omarchy look section. `your-look.md` holds each look's own window,
-  install, keyring and files, a part per look; `omarchy.md`,
+  install, keyring and files, a part per look and one both Linux looks
+  share; `omarchy.md`,
   `omarchy-keys.md` and `macos.md` only say where their text went. The settings pages (`settings-window.md`,
   `settings-file.md`, `connections-file.md`, `files-and-command-line.md`
   and `administrator-policy.md`) follow

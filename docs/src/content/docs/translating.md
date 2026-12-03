@@ -85,7 +85,7 @@ Then run `assets/i18n/update.sh`, which adds "German" to every catalog
 to translate, and name the language where the docs list them:
 `docs/src/content/docs/settings-window.md` (the Language row),
 `docs/src/content/docs/settings-file.md` (`interface.language`),
-`docs/src/content/docs/omarchy-keys.md` (the `h` `l` keys) and the
+`docs/src/content/docs/keyboard-shortcuts.md` (the Omarchy look's `h` `l` keys) and the
 top of this page.
 
 The Rust compiler finds a `match` that misses the new variant. Tests
