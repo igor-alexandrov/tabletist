@@ -193,11 +193,11 @@ pub async fn run_within(words: &[String], timeout: Duration) -> Result<String, F
     // the stream ends.
     let printed = Kept::default();
     let errors = Kept::default();
-    let mut read_stdout = tokio::spawn(head(stdout, STDOUT_MAX, printed.clone()));
-    let mut read_stderr = tokio::spawn(tail(stderr, STDERR_KEPT, errors.clone()));
+    let mut read_stdout = Reader(tokio::spawn(head(stdout, STDOUT_MAX, printed.clone())));
+    let mut read_stderr = Reader(tokio::spawn(tail(stderr, STDERR_KEPT, errors.clone())));
     let ran = tokio::time::timeout(timeout, async {
         let status = tokio::select! {
-            fits = &mut read_stdout => {
+            fits = &mut read_stdout.0 => {
                 if matches!(fits, Ok(false)) {
                     // Too much: stopped and waited for at once, whatever
                     // still holds its stderr open.
@@ -211,7 +211,7 @@ pub async fn run_within(words: &[String], timeout: Duration) -> Result<String, F
                 // It ended: what it printed is in the pipe by now. A
                 // process it left running in the background, holding the
                 // pipe open, does not keep the answer waiting.
-                let read = tokio::time::timeout(GRACE, &mut read_stdout).await;
+                let read = tokio::time::timeout(GRACE, &mut read_stdout.0).await;
                 if matches!(read, Ok(Ok(false))) {
                     return Err(Failure::TooMuch);
                 }
@@ -221,7 +221,7 @@ pub async fn run_within(words: &[String], timeout: Duration) -> Result<String, F
         let status = status.map_err(|error| Failure::Start(error.to_string()))?;
         if !status.success() {
             // Likewise for its last words on stderr.
-            let _ = tokio::time::timeout(GRACE, &mut read_stderr).await;
+            let _ = tokio::time::timeout(GRACE, &mut read_stderr.0).await;
             return Err(Failure::Status {
                 code: status.code(),
                 stderr: last_line(&errors.taken()),
@@ -230,10 +230,20 @@ pub async fn run_within(words: &[String], timeout: Duration) -> Result<String, F
         password_of(printed.taken())
     })
     .await;
-    // Neither reads on for a process left in the background.
-    read_stdout.abort();
-    read_stderr.abort();
+    // Neither reader reads on for a process left in the background: each
+    // stops as it is dropped here, or wherever the run is dropped.
     ran.unwrap_or(Err(Failure::TimedOut))
+}
+
+/// A task that reads one of the command's streams, stopped when it is
+/// dropped: the run's end, however it ends. A run dropped half way (a Test
+/// stopped) leaves no reader on a pipe a background process holds open.
+struct Reader<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for Reader<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// How long what the command wrote may take to arrive once it ended.
@@ -511,6 +521,22 @@ mod tests {
             // A long token is not too much.
             let token = "t".repeat(STDOUT_MAX - 1);
             assert_eq!(run(&sh(&format!("echo {token}"))).await.unwrap(), token);
+        }
+
+        /// A reader stops as it is dropped, as a run dropped half way
+        /// drops it.
+        #[tokio::test]
+        async fn a_reader_stops_when_it_is_dropped() {
+            let reader = Reader(tokio::spawn(std::future::pending::<()>()));
+            let task = reader.0.abort_handle();
+            drop(reader);
+            let stopped = tokio::time::timeout(Duration::from_secs(5), async {
+                while !task.is_finished() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert!(stopped.is_ok(), "the reader still runs");
         }
 
         /// A process the command leaves running in the background, with
