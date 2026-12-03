@@ -148,9 +148,11 @@ ca_file          = "/home/ada/bookshop-server-ca.pem"
 ```
 
 The token logs in as you, so check the server before it is sent:
-`verify-full` with the server's CA, as here, or `verify-ca` where the
-server's certificate does not carry the host's name. `require` encrypts
-the connection but takes any server's word for who it is.
+`verify-full` with the server's CA, as here. On PostgreSQL, where the
+server's certificate does not carry the host's name, `verify-ca` checks
+the certificate against the CA but not the name; MySQL has no
+`verify-ca` yet. `require` encrypts the connection but takes any
+server's word for who it is.
 
 For AWS RDS, `["aws", "rds", "generate-db-auth-token", "--hostname",
 "…", "--port", "5432", "--username", "…"]`, with the connection's own
