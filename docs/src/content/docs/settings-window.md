@@ -77,7 +77,7 @@ window:look[; on the Omarchy screen its letters are the preview's then, and only
 | **Wrap** | On or off. On, a line longer than the editor wraps at its width and the editor scrolls down alone. The line keeps one number, on its first row, and a click in the gutter beside any of its rows puts the cursor at its start. Off, long lines scroll sideways | Off |
 | :look[**Keywords** (in Format · Cmd/Ctrl+Shift+F; Omarchy: format · `=` in normal mode)]{all}:look[**Keywords** (in Format · :key[Mod+Shift+F])]{mac win}:look[**Keywords** (in format · `=` in normal mode)]{omarchy} | UPPERCASE, lowercase or Keep: the case Format writes reserved words in. Keep leaves them as you typed them. Names, strings and comments never change | :look[UPPERCASE on macOS and Windows, lowercase in the Omarchy look]{all}:look[UPPERCASE]{mac win}:look[lowercase]{omarchy} |
 | **Commas** | Trailing (at the end of an item's line) or Leading (at the start of the next item's, on the edge of the river), in the lists Format breaks: a `SELECT`'s and a `WITH`'s. A comma with a comment after it, on its line or the next, stays at the end of its line | Trailing |
-| :look[**Keep query history** (Omarchy: keep)]{all}:look[**Keep query history**]{mac win}:look[**keep**]{omarchy} | The last 100, 1,000 or 10,000 statements of each connection, on this computer, or Don't keep: every statement run from the SQL editor, a grid's save, a filter or sort you set, and agents' runs, as the [History tab](/tabletist/sql-editor/#history) shows them. Results are never kept. Don't keep records nothing more, and asks whether to delete what is kept :look[(Omarchy: `D` deletes, `n` keeps)]{all}:look[(`D` deletes, `n` keeps)]{omarchy}. **Show History** beside it :look[(Omarchy: Enter)]{all}:look[(:key[Enter])]{omarchy} shows the window's History tab | Last 1,000 |
+| :look[**Keep query history** (Omarchy: keep)]{all}:look[**Keep query history**]{mac win}:look[**keep**]{omarchy} | The last 100, 1,000 or 10,000 statements of each connection, on this computer, or Don't keep: every statement run from the SQL editor, a grid's save, a filter or sort you set, and agents' runs, as the [History tab](/tabletist/sql-editor/#history) shows them. Results are never kept. Don't keep records nothing more, and asks whether to delete what is kept:look[ (Omarchy: `D` deletes, `n` keeps)]{all}:look[ (`D` deletes, `n` keeps)]{omarchy}. **Show History** beside it :look[(Omarchy: Enter)]{all}:look[(:key[Enter])]{omarchy} shows the window's History tab | Last 1,000 |
 
 ::::look{mac win all}
 :::caution
@@ -115,13 +115,13 @@ Tabletist cannot replace itself (another tool's copy, a release with no
 build for this computer, and Windows, which updates from the release
 page), **Release notes on GitHub** takes the place of **Download and
 install**. While a version is offered, Updates has a dot in the window's
-list of panes :look[(Omarchy: a `●` after `updates`)]{all}:look[(a `●` after `updates`)]{omarchy}:look[, and the Omarchy look's status line says `0.4.0 available · :update` for 8 seconds, once a day at most]{omarchy all}.
+list of panes:look[ (Omarchy: a `●` after `updates`)]{all}:look[ (a `●` after `updates`)]{omarchy}:look[, and the Omarchy look's status line says `0.4.0 available · :update` for 8 seconds, once a day at most]{omarchy all}.
 Nothing opens over your work.
 
 **Download and install** :look[(Omarchy: `U`)]{all}:look[(`U`)]{omarchy} downloads the version offered
 beside the app, in a folder of its own (`.tabletist-update-…`, deleted on
 a cancel or a failure, and by the next download), and the card shows how
-much came and about how long is left, with **Cancel** :look[(Omarchy: Ctrl+C)]{all}:look[(:key[Ctrl+C])]{omarchy}.
+much came and about how long is left, with **Cancel**:look[ (Omarchy: Ctrl+C)]{all}:look[ (:key[Ctrl+C])]{omarchy}.
 When the network goes, or is not there as the download starts, the card
 says **Waiting for the network** and the download tries again every 2
 seconds, and goes on where it stopped once the network is back; after 10
@@ -151,7 +151,7 @@ its save dialog. With any of them, the card says **Finish your
 work first** and lists them (`Bookshop · dev: 3 unsaved edits in
 book_covers`, `Bookshop · dev: query running for 1 min 12 s`,
 `Bookshop · dev: exporting reviews.csv`), with
-**Restart when done** :look[(Omarchy: `U`)]{all}:look[(`U`)]{omarchy}, which restarts as soon as the list
+**Restart when done**:look[ (Omarchy: `U`)]{all}:look[ (`U`)]{omarchy}, which restarts as soon as the list
 is empty and no other dialog is open, and **Show them**, which closes Settings and
 brings the first window with work forward, on its tab. Nothing is
 dropped to restart. Once Restart when done is chosen, the card says
