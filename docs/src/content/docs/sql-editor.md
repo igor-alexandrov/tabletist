@@ -3,18 +3,18 @@ title: SQL editor
 description: Run statements, choose between read-only and read-write runs, and read the results and messages.
 ---
 
-Press Cmd/Ctrl+T for a new SQL editor. Each one is a tab named
+Press :key[Mod+T]{omarchy="Ctrl+T"} for a new SQL editor. Each one is a tab named
 **Query 1**, **Query 2** and so on, and belongs to the connection it was
 opened on.
 
 ## Run
 
-- **Run** (Cmd/Ctrl+Return) runs the statement the cursor is in, or the
+- **Run** (:key[Mod+Enter]{omarchy="Ctrl+Enter"}) runs the statement the cursor is in, or the
   whole script where **Settings › Editor** says so. With text selected,
   it runs what you selected, exactly.
-- **Run all** (Cmd/Ctrl+Shift+Return) runs the whole script, or what you
+- **Run all** (:key[Mod+Shift+Enter]{omarchy="Ctrl+Shift+Enter"}) runs the whole script, or what you
   selected.
-- Cmd/Ctrl+. cancels a run. In the Omarchy look the key is Ctrl+C.
+- :key[Mod+.]{omarchy="Ctrl+C"} cancels a run.
 
 <a class="shot" href="/tabletist/assets/images/macos-sql.webp"><img src="/tabletist/assets/images/macos-sql.webp" alt="A SQL editor with two statements, the result of the one at the cursor under it" width="2560" height="1600" loading="lazy"></a>
 
@@ -30,8 +30,7 @@ follows it.
 
 ## Read-only and read-write
 
-The toolbar's switch (Cmd/Ctrl+Shift+M; `:ro` and `:rw` in the Omarchy
-look) sets what a run may do.
+The toolbar's switch:look[ (Cmd/Ctrl+Shift+M; `:ro` and `:rw` in the Omarchy look)]{all}:look[ (:key[Mod+Shift+M])]{mac win}:look[ (`:ro` and `:rw`)]{omarchy} sets what a run may do.
 
 - **Read-only.** The run happens in a read-only transaction that is
   rolled back. Nothing is changed.
@@ -52,9 +51,8 @@ an `UPDATE` or a `DELETE` with no `WHERE` or `LIMIT` of its own (a
 table with its `ON` counts as one), and a `TRUNCATE`. The
 question names the table and, where the sidebar has the database's count
 of its rows, about how many it holds: "Update every row in
-book_covers?". **Cancel** sends nothing; **Run anyway** runs it. In the
-Omarchy look the question takes the status line's place: `y` runs, `n`,
-Enter or Esc does not. **Settings › Editor** can stop the question for
+book_covers?". :look[**Cancel** sends nothing; **Run anyway** runs it. In the Omarchy look the question takes the status line's place: `y` runs, `n`, Enter or Esc does not.]{all}:look[**Cancel** sends nothing; **Run anyway** runs it.]{mac win}:look[The question takes the status line's place: `y` runs, `n`, :key[Enter] or :key[Esc] does not.]{omarchy}
+**Settings › Editor** can stop the question for
 `UPDATE` and `DELETE`; a `TRUNCATE` always asks.
 
 A new tab opens in Read-only. With **New tabs run in** set to Follow
@@ -78,7 +76,7 @@ run that was rolled back leaves the sidebar as it is.
 ## Results and messages
 
 **Results** shows the rows of the statement you ran. Select a row and
-press Cmd/Ctrl+Shift+R (Enter in the Omarchy look) to read every field of
+press :key[Mod+Shift+R]{omarchy="Enter"} to read every field of
 it in the row panel. When the limit cut a result short, it says "Limited
 to 1,000 rows", and **Show all** runs that statement again, alone, with no
 limit (it keeps the timeout). It is offered for a run that only read,
@@ -105,25 +103,23 @@ back.
 
 ## Format
 
-**Format** (Cmd/Ctrl+Shift+F; in the Omarchy look `=` with the keyboard
-out of the text, and with [vim keys](#vim) `==` and `gg=G`) lays
+**Format**:look[ (Cmd/Ctrl+Shift+F; in the Omarchy look `=` with the keyboard out of the text, and with [vim keys](#vim) `==` and `gg=G`)]{all}:look[ (:key[Mod+Shift+F])]{mac win}:look[ (`=` with the keyboard out of the text, and with [vim keys](#vim) `==` and `gg=G`)]{omarchy} lays
 queries out in river style, with reserved words in the case
-**Settings › Editor** sets (upper case on macOS and Windows and lower
-case in the Omarchy look until you choose, or as you typed them), the
+**Settings › Editor** sets:look[ (upper case on macOS and Windows and lower case in the Omarchy look until you choose, or as you typed them)]{all}:look[ (upper case until you choose, or as you typed them)]{mac win}:look[ (lower case until you choose, or as you typed them)]{omarchy}, the
 commas of a `SELECT`'s or a `WITH`'s list trailing or leading, and a
 `CASE`'s parts in by the indent set. It formats the statements in the selection, or the whole
 script when nothing is selected. Only whitespace and the case of
 keywords change, and one undo takes it back.
 
-Tab puts in an indent (two spaces until you set four or a tab), at the
+:key[Tab] puts in an indent (two spaces until you set four or a tab), at the
 start of every line a selection touches when there is one (blank lines
-stay blank), and Shift+Tab takes one off. Enter starts the new line
+stay blank), and :key[Shift+Tab] takes one off. :key[Enter] starts the new line
 with the spaces and tabs the line it breaks starts with, so what follows
-the cursor keeps its column. While the completion list is open, Tab
+the cursor keeps its column. While the completion list is open, :key[Tab]
 accepts its row first.
 
 A bracket or a quote you type gets its closing one, which you type over,
-or delete with Backspace while the pair is empty. Typed over a selection,
+or delete with :key[Backspace] while the pair is empty. Typed over a selection,
 the two go round it. **Settings › Editor** turns this off. There, Wrap
 wraps long lines at the editor's width, each numbered once.
 
@@ -131,9 +127,8 @@ wraps long lines at the editor's width, each numbered once.
 
 With **Settings › Editor › Keybindings** set to Vim (the Omarchy look's
 own), the editor has vim's modes. A new tab is in insert mode, where you
-type as in any editor and the status line (on macOS and Windows, the
-footer) says `-- INSERT --`. Esc (or Ctrl+[) goes to normal mode, where
-the cursor is a block and keys are commands; Esc there gives the keyboard
+type as in any editor and the :look[status line (on macOS and Windows, the footer)]{all}:look[footer]{mac win}:look[status line]{omarchy} says `-- INSERT --`. :key[Esc] (or :key[Ctrl+\[]) goes to normal mode, where
+the cursor is a block and keys are commands; :key[Esc] there gives the keyboard
 up, to the results and the sidebar, where the keys of the results and of
 the error marks (`]e`, `[e`) work. Coming back, the editor is in the mode
 it was left in.
@@ -149,8 +144,8 @@ In normal mode:
   lines (`dd`, `cc`, `yy`); `>` and `<` indent and outdent the same way;
   `x` `X` `D` `Y`, `p` `P` to put back what was deleted or yanked, `J`
   to join lines, `r` to replace a character, `~` to change its case.
-- `u` undoes and Ctrl+R redoes: a command is a step, and so is an
-  insert, from the key that started it to Esc. Moving the cursor is not.
+- `u` undoes and :key[Ctrl+R] redoes: a command is a step, and so is an
+  insert, from the key that started it to :key[Esc]. Moving the cursor is not.
   The last 100 steps are kept, holding no more than 16 MB of script
   together: a very large script keeps fewer.
 - `==` formats the statement at the cursor, `gg=G` the whole script, and
@@ -164,31 +159,29 @@ selection, `o` goes to its other end, and `d` (or `x`), `c` (or `s`),
 `y`, `>`, `<`, `=`, `J`, `~`, `u`, `U` and `p` act on it. What a visual
 selection holds is what Run runs. Text objects (`iw`, `i(`), `.`,
 search, registers, marks, macros and paging (`Ctrl+F`, `Ctrl+D`) are not
-there; the field's own keys (copy, paste, select all, Page Up and Page
-Down) work in every mode.
+there; the field's own keys (copy, paste, select all, :key[Page Up] and :key[Page Down])
+work in every mode.
 
 ## Completion
 
 Keywords, schemas, tables, views and the columns of the tables in your
-statement are offered while you type. Ctrl+Space asks for the list
-anywhere, and so does Cmd/Ctrl+I on macOS and Windows. **Settings ›
+statement are offered while you type. :key[Ctrl+Space] asks for the list
+anywhere:look[, and so does Cmd/Ctrl+I on macOS and Windows]{all}:look[, and so does :key[Mod+I]]{mac win}. **Settings ›
 Editor** can have the list open only when you ask, or never, and sets
 the case keywords are offered in.
 
 <a class="shot" href="/tabletist/assets/images/macos-sql-complete.webp"><img src="/tabletist/assets/images/macos-sql-complete.webp" alt="The completion list under a table name being typed, offering the tables that match" width="2560" height="1600" loading="lazy"></a>
 
-Tab accepts the highlighted row, and Esc closes the list. Enter accepts
+:key[Tab] accepts the highlighted row, and :key[Esc] closes the list. :key[Enter] accepts
 too once you moved in the list or asked for it. When the list opened by
 itself and its row is only a guess (it does not begin with what you
-typed), or is what you typed already, Enter stays a line break.
+typed), or is what you typed already, :key[Enter] stays a line break.
 
 ## History
 
 Each connection window has a **History** tab: every statement run on the
-connection, the newest first and grouped by day. Show it with Cmd/Ctrl+Y,
-**View › History** on macOS, the clock at the right of the sidebar's SQL
-Editor button, `> History` in quick open, or `:history` in the Omarchy
-look. It never opens by itself, and closes like any tab.
+connection, the newest first and grouped by day. :look[Show it with Cmd/Ctrl+Y, **View › History** on macOS, the clock at the right of the sidebar's SQL Editor button, `> History` in quick open, or `:history` in the Omarchy look.]{all}:look[Show it with :key[Mod+Y], **View › History**, the clock at the right of the sidebar's SQL Editor button, or `> History` in quick open.]{mac}:look[Show it with :key[Mod+Y], the clock at the right of the sidebar's SQL Editor button, or `> History` in quick open.]{win}:look[Show it with `:history`.]{omarchy}
+It never opens by itself, and closes like any tab.
 
 It keeps every source, each marked as such:
 
@@ -225,9 +218,7 @@ editor, which runs nothing until you switch it to read-write and run it.
 
 The filters above the list choose a source and a result, and **Search
 SQL…** finds a text in the statements, in any case; an agent's entry is
-found by its agent and tool alone. In the Omarchy look `/` opens the same
-filter as a line: plain words search the SQL, and `source:` and `result:`
-choose.
+found by its agent and tool alone. :look[In the Omarchy look `/` opens the same filter as a line: plain words search the SQL, and `source:` and `result:` choose.]{omarchy all}
 
 The history is kept on this computer, never with a result's rows: the
 last 1,000 statements of each connection, which **Settings › Editor ›

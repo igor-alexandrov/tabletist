@@ -110,7 +110,7 @@ claude mcp add tabletist -- "C:\Users\Ada Lovelace\AppData\Local\Programs\Tablet
 
 Copy gives the one your Tabletist needs.
 
-In the Omarchy look, `y` on the Agents pane copies Claude Code's command.
+:look[In the Omarchy look, `y` on the Agents pane copies Claude Code's command.]{omarchy all}
 
 ## Allow a connection
 
@@ -123,8 +123,7 @@ least rows per answer and statement timeout of the Files connection's
 and theirs. **Read** lets agents read a connection. Set
 it in any of these places:
 
-- In Connections: a row's "…" menu, or `a` on a row in the Omarchy
-  look.
+- In Connections: :look[a row's "…" menu, or `a` on a row in the Omarchy look.]{all}:look[a row's "…" menu.]{mac win}:look[a row's "…" menu, or `a` on a row.]{omarchy}
 - In the connection's form: its **Agents** section, which also has the
   rows per answer and the statement timeout.
 - In the connection's Agents tab, while it says agents can't use it:
@@ -230,9 +229,7 @@ waits for your answer: see [below](#changes-made-outside-tabletist).
 ## See what agents do
 
 Each connection window has an Agents tab for its connection. It opens
-from the **Agents** entry at the bottom of the sidebar, from Cmd+Option+A
-on macOS, Ctrl+Alt+A on Windows, or `ga` and `:agents` in the Omarchy
-look, from quick open on macOS and Windows, from Connections, and from
+from the **Agents** entry at the bottom of the sidebar, from :look[Cmd+Option+A on macOS, Ctrl+Alt+A on Windows, or `ga` and `:agents` in the Omarchy look, from quick open on macOS and Windows]{all}:look[:key[Mod+Alt+A], from quick open]{mac win}:look[`ga` and `:agents`]{omarchy}, from Connections, and from
 **Show Agents tab** in **Settings › Agents**. Nothing an agent does opens
 it for you.
 
@@ -263,8 +260,7 @@ how long it took, and how it ended. Rows themselves are never logged. The
 log is read from its file, so it shows past calls with the server off and
 with agents' access off. **Settings › Agents › Keep the activity log**
 says for how many days a call is kept. Open it with **Show log** or the
-switch at the tab's top, or `l` in the Omarchy look, and `:agents log`
-from anywhere in the window.
+switch at the tab's top:look[, or `l` in the Omarchy look, and `:agents log` from anywhere in the window]{all}:look[, or `l`, and `:agents log` from anywhere in the window]{omarchy}.
 
 A call that brought a statement is in its connection's
 [History tab](/tabletist/sql-editor/#history) too, among what you
@@ -280,10 +276,7 @@ agent of those that called or **All agents**, one way a call ended
 **stopped**) or **All results**, and **Search requests…**, which finds
 the text anywhere in a statement or in the tables `describe_schema` was
 asked for, English letters in either case. The count then says how many
-calls match. In the Omarchy look, `L` switches between this connection
-and all of them, and `/` opens the other filters over the list, with the
-keyboard in the search: Tab moves to the agents and the results, Enter
-or Space picks one, and Esc closes them and keeps them. A line under the
+calls match. :look[In the Omarchy look, `L` switches between this connection and all of them, and `/` opens the other filters over the list, with the keyboard in the search: :key[Tab] moves to the agents and the results, :key[Enter] or :key[Space] picks one, and :key[Esc] closes them and keeps them.]{omarchy all} A line under the
 bar says what they are set to.
 
 ### A call's details
@@ -297,13 +290,12 @@ database: this one for a call on this connection, another that is open,
 or one that opens and connects for it. Its values come first, as the log
 keeps them, in a comment line each (`-- $1 = 9100000000000000004` on
 PostgreSQL, `?1` on SQLite, `? #1` on MySQL), for you to put in its
-placeholders. A call on a connection deleted since cannot be opened. In
-the Omarchy look `j` and `k` move among the calls, Enter shows the
-details, `o` opens the statement, and Esc closes them.
+placeholders. A call on a connection deleted since cannot be opened.
+:look[In the Omarchy look `j` and `k` move among the calls, :key[Enter] shows the details, `o` opens the statement, and :key[Esc] closes them.]{omarchy all}
 
 ### Export
 
-**Export…**, at the bar's right, or `E` in the Omarchy look, saves every
+**Export…**, at the bar's right,:look[ or `E` in the Omarchy look,]{all}:look[ or `E`,]{omarchy} saves every
 call that passes the filters, not only those on the screen, the newest
 first as the list shows them. Name the file `.jsonl` (or `.ndjson`) for
 JSON Lines, one object a line; anything else is CSV, with a line of the
@@ -329,5 +321,4 @@ Agents cannot change Tabletist's files through MCP. A program that edits
 until you answer: see
 [The connections file](/tabletist/connections-file/#agent-access-changed-outside-tabletist).
 
-The Omarchy look's keys for the Agents tab and the Settings screen are in
-[Omarchy keys](/tabletist/omarchy-keys/#the-agents-tab).
+:look[The Omarchy look's keys for the Agents tab and the Settings screen are in [Omarchy keys](/tabletist/omarchy-keys/#the-agents-tab).]{omarchy all}
