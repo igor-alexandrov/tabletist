@@ -131,6 +131,9 @@ async fn read(
                 PasswordMode::Command => {
                     match crate::password_command::run(&saved.password_command).await {
                         Ok(secret) => *kind.slot(&mut secrets) = Some(secret),
+                        // An agent's open logs why: without the command's
+                        // stderr, which may name the person's account.
+                        Err(failure) if quietly => return Err(cannot(&failure.reason())),
                         Err(failure) => return Err(cannot(&failure.to_string())),
                     }
                 }
@@ -266,6 +269,28 @@ mod tests {
         let each = attaching(vec![with("echo t0ken")], &keyring).await.unwrap();
         assert_eq!(each[0].secrets.password.as_deref(), Some("t0ken"));
         let Err(error) = attaching(vec![with("exit 2")], &keyring).await else {
+            panic!("it was attached");
+        };
+        assert_eq!(
+            error.to_string(),
+            "could not connect: Can't attach shop: the password command ended with exit status 2"
+        );
+    }
+
+    /// An agent's attach says why its command failed without the
+    /// command's stderr, which goes to the app's log from there.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agents_attach_leaves_the_commands_stderr_out() {
+        let mut attach = to("shop", postgres(), PasswordMode::Command);
+        if let Some(saved) = &mut attach.saved {
+            saved.password_command = vec![
+                "sh".into(),
+                "-c".into(),
+                "echo 'ada@example.com' >&2; exit 2".into(),
+            ];
+        }
+        let Err(error) = attaching_quietly(vec![attach], &Keyring::memory()).await else {
             panic!("it was attached");
         };
         assert_eq!(

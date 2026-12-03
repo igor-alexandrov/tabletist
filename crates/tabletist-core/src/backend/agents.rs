@@ -312,7 +312,8 @@ const CHORES_EVERY: Duration = Duration::from_secs(60);
 const RETENTION_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// How long opening a connection for an agent may take, its read of the
-/// keyring and an SSH tunnel's among it.
+/// keyring and an SSH tunnel's among it. Each password command it runs has
+/// its own time on top ([`open_time`]).
 const CONNECT_TIME: Duration = Duration::from_secs(20);
 
 /// The server in the backend, while it runs.
@@ -1007,17 +1008,32 @@ impl Gateway for AppGateway {
 /// or whose SSH host is not trusted yet. Why it failed goes to the app's
 /// log, never to the agent: it can name a host or a user.
 ///
-/// All of it within [`CONNECT_TIME`]: the keyring does one job at a time,
+/// All of it within [`open_time`]: the keyring does one job at a time,
 /// and a read for a tab may be waiting on the person to unlock it.
 async fn connect(
     keyring: &Keyring,
     agentable: &Agentable,
     host_keys: &HostKeys,
 ) -> Result<Connection, Failure> {
-    match tokio::time::timeout(CONNECT_TIME, opened(keyring, agentable, host_keys)).await {
+    let within = open_time(agentable);
+    match tokio::time::timeout(within, opened(keyring, agentable, host_keys)).await {
         Ok(opened) => opened,
         Err(_) => Err(unavailable("it took too long to open")),
     }
+}
+
+/// How long opening `agentable` may take: [`CONNECT_TIME`], and the whole
+/// of a password command's own time for each it runs, its own and those of
+/// what a Files connection attaches, so that a command is stopped by its
+/// own limit and not by the open's.
+fn open_time(agentable: &Agentable) -> Duration {
+    let own = crate::connections::command_of(agentable.password, &agentable.password_command);
+    let attached = agentable.attach.iter().filter_map(|to| {
+        let saved = to.saved.as_ref()?;
+        crate::connections::command_of(saved.password, &saved.password_command)
+    });
+    let commands = own.into_iter().chain(attached).count();
+    CONNECT_TIME + crate::password_command::TIMEOUT * u32::try_from(commands).unwrap_or(u32::MAX)
 }
 
 fn unavailable(why: &str) -> Failure {
@@ -1519,6 +1535,38 @@ mod tests {
             Err(Failure::Unavailable)
         ));
         assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\n");
+    }
+
+    /// A password command has its own whole time within an open, beside
+    /// the open's: one that takes 25 of its 30 seconds is not cut short.
+    #[test]
+    fn each_password_command_adds_its_own_time_to_an_open() {
+        let spec = ConnectSpec::sqlite("/shop.db");
+        let mut shop = saved("shop", "Shop", Environment::Dev, spec.clone());
+        let plain = agentable(std::slice::from_ref(&shop));
+        assert_eq!(open_time(&plain[0]), CONNECT_TIME);
+        shop.password = PasswordMode::Command;
+        shop.password_command = vec!["token".into()];
+        let mut command = agentable(std::slice::from_ref(&shop));
+        assert_eq!(
+            open_time(&command[0]),
+            CONNECT_TIME + crate::password_command::TIMEOUT
+        );
+        command[0].attach = vec![AttachTo {
+            name: "other".into(),
+            saved: Some(super::super::attach::AttachSaved {
+                id: ConnectionId("other".into()),
+                environment: Environment::Dev,
+                spec,
+                password: PasswordMode::Command,
+                ssh_secret: PasswordMode::None,
+                password_command: vec!["token".into()],
+            }),
+        }];
+        assert_eq!(
+            open_time(&command[0]),
+            CONNECT_TIME + 2 * crate::password_command::TIMEOUT
+        );
     }
 
     /// A keyring that is locked: a read would ask the person to unlock it,
