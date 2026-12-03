@@ -189,27 +189,32 @@ pub async fn run_within(words: &[String], timeout: Duration) -> Result<String, F
     };
     // Both streams are read as it runs, each into a bounded buffer: a
     // command that never stops printing cannot fill the app's memory.
+    // Stderr is read beside stdout, so that neither waits on the other.
+    let mut read_stderr = tokio::spawn(tail(stderr, STDERR_KEPT));
     let ran = tokio::time::timeout(timeout, async {
-        let (printed, stderr) = tokio::join!(head(stdout, STDOUT_MAX), tail(stderr, STDERR_KEPT));
-        if printed.is_none() {
-            // Too much: it is stopped, and waited for below.
+        let Some(printed) = head(stdout, STDOUT_MAX).await else {
+            // Too much: stopped and waited for at once, whatever still
+            // holds its stderr open.
             let _ = child.start_kill();
+            let _ = child.wait().await;
+            return Err(Failure::TooMuch);
+        };
+        let status = child
+            .wait()
+            .await
+            .map_err(|error| Failure::Start(error.to_string()))?;
+        if !status.success() {
+            let stderr = (&mut read_stderr).await.unwrap_or_default();
+            return Err(Failure::Status {
+                code: status.code(),
+                stderr: last_line(&stderr),
+            });
         }
-        (printed, stderr, child.wait().await)
+        password_of(printed)
     })
     .await;
-    let Ok((printed, stderr, status)) = ran else {
-        return Err(Failure::TimedOut);
-    };
-    let printed = printed.ok_or(Failure::TooMuch)?;
-    let status = status.map_err(|error| Failure::Start(error.to_string()))?;
-    if !status.success() {
-        return Err(Failure::Status {
-            code: status.code(),
-            stderr: last_line(&stderr),
-        });
-    }
-    password_of(printed)
+    read_stderr.abort();
+    ran.unwrap_or(Err(Failure::TimedOut))
 }
 
 /// The password in what the command printed: one line, less one line
@@ -443,6 +448,14 @@ mod tests {
                     stderr: Some("ERROR: last".into())
                 }
             );
+            // Stopped as soon as stdout is too much, though its stderr
+            // stays open.
+            let started = std::time::Instant::now();
+            assert_eq!(
+                run(&sh("yes | head -c 65537; exec sleep 20")).await,
+                Err(Failure::TooMuch)
+            );
+            assert!(started.elapsed() < Duration::from_secs(10));
             // A long token is not too much.
             let token = "t".repeat(STDOUT_MAX - 1);
             assert_eq!(run(&sh(&format!("echo {token}"))).await.unwrap(), token);
