@@ -1093,8 +1093,9 @@ async fn opened(
                 Err(error) => return Err(unavailable(&error.to_string())),
             },
             // Run for each session an agent's call opens, so one opened
-            // after the token expired gets a new one. Why it failed goes
-            // back without its stderr, which may name the person's account.
+            // after the token expired gets a new one. Why it failed goes to
+            // the log without its stderr, which may name the person's
+            // account; the agent is told the connection is unavailable.
             PasswordMode::Command => {
                 match crate::password_command::run(&agentable.password_command).await {
                     Ok(secret) => *kind.slot(&mut secrets) = Some(secret),

@@ -492,7 +492,9 @@ failed**, why (the status it ended with, or that it printed nothing, or
 took too long), and the last line it wrote to its error output, which is
 where `gcloud`, `aws` and `az` say what to do. Nothing asks for a
 password: fix what it says, or the command, and **Reconnect** runs it
-again. Agents get why it failed, without that line.
+again. An agent is told Tabletist could not open the connection, and to
+open it in Tabletist to see why; the reason, without that line, goes to
+Tabletist's log.
 
 ## Agents
 

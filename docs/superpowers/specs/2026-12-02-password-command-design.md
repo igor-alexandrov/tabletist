@@ -116,8 +116,11 @@ from a command"), and brought in line with the code the same day:
   password does today, with no prompt.
 - The dialog's Test says the raw error in its line, as it does for every
   failure ("the password command took longer than 30 seconds").
-- An agent's call gets "its password command failed", with why but not the
-  stderr line, which may name the person's account.
+- An agent's call gets what any connection that will not open gives it:
+  "Tabletist could not open {connection}. Open it in Tabletist to see
+  why." The reason, without the stderr line, which may name the person's
+  account, goes to Tabletist's log. A Files connection that attaches it
+  does the same for its agents.
 
 ### Agents and attaching
 
