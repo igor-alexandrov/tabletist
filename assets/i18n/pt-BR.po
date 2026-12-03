@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-02 16:33-0500\n"
+"POT-Creation-Date: 2026-12-02 19:49-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -214,6 +214,46 @@ msgstr ""
 "servidor está em execução."
 
 #: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It could not start: {error}."
+msgstr "Não foi possível iniciá-lo: {error}."
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It ended with exit status {code}."
+msgstr "Ele terminou com o código de saída {code}."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed more than one line."
+msgstr "Ele imprimiu mais de uma linha."
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It printed more than {n} KB."
+msgid_plural "It printed more than {n} KB."
+msgstr[0] "Ele imprimiu mais de {n} KB."
+msgstr[1] "Ele imprimiu mais de {n} KB."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed nothing."
+msgstr "Ele não imprimiu nada."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed something that is not text."
+msgstr "Ele imprimiu algo que não é texto."
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It took longer than {n} second."
+msgid_plural "It took longer than {n} seconds."
+msgstr[0] "Ele levou mais de {n} segundo."
+msgstr[1] "Ele levou mais de {n} segundos."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It was stopped before it ended."
+msgstr "Ele foi interrompido antes de terminar."
+
+#: crates/tabletist-core/src/format.rs
 msgid ""
 "Run it in a terminal to see why, or change it in the connection's settings."
 msgstr ""
@@ -231,6 +271,10 @@ msgstr "Não foi possível conectar ao servidor SSH."
 #: crates/tabletist-core/src/format.rs
 msgid "The SSH server could not reach the database."
 msgstr "O servidor SSH não conseguiu se conectar ao banco de dados."
+
+#: crates/tabletist-core/src/format.rs
+msgid "The command is empty."
+msgstr "O comando está vazio."
 
 #: crates/tabletist-core/src/format.rs
 msgid "The connection was lost."

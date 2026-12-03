@@ -86,78 +86,16 @@ fn written(word: &str) -> String {
     }
 }
 
-/// Why the command gave no password. Its words start with "the password
-/// command", and none of them is what it printed on stdout.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Failure {
-    /// It has no words.
-    NoCommand,
-    /// It could not be started: the system's words.
-    Start(String),
-    /// It ended with a failure, and the last line it wrote to stderr.
-    Status {
-        code: Option<i32>,
-        stderr: Option<String>,
-    },
-    /// It ran longer than [`TIMEOUT`], and was stopped.
-    TimedOut,
-    /// It printed nothing.
-    Nothing,
-    /// It printed more than one line.
-    Lines,
-    /// What it printed is not UTF-8.
-    NotText,
-    /// It printed more than [`STDOUT_MAX`] bytes, and was stopped.
-    TooMuch,
-}
+/// Why the command gave no password: a kind and its values, which the
+/// interface says in the person's language
+/// ([`crate::format::describe_error`]), and English words for agents and
+/// the log. None of them is what it printed on stdout.
+pub use tabletist_db::PasswordCommandFailure as Failure;
 
-impl Failure {
-    /// Why, without what the command wrote to stderr, which may name the
-    /// person's account: for an agent.
-    pub fn reason(&self) -> String {
-        match self {
-            Self::NoCommand => "the password command is empty".into(),
-            Self::Start(error) => format!("the password command could not start: {error}"),
-            Self::Status {
-                code: Some(code), ..
-            } => {
-                format!("the password command ended with exit status {code}")
-            }
-            Self::Status { code: None, .. } => {
-                "the password command was stopped before it ended".into()
-            }
-            Self::TimedOut => format!(
-                "the password command took longer than {} seconds",
-                TIMEOUT.as_secs()
-            ),
-            Self::Nothing => "the password command printed nothing".into(),
-            Self::Lines => "the password command printed more than one line".into(),
-            Self::NotText => "the password command printed something that is not text".into(),
-            Self::TooMuch => format!(
-                "the password command printed more than {} KB",
-                STDOUT_MAX / 1024
-            ),
-        }
-    }
-}
-
-/// Why, with the last line the command wrote to stderr: for the person.
-impl std::fmt::Display for Failure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.reason())?;
-        match self {
-            Self::Status {
-                stderr: Some(stderr),
-                ..
-            } => write!(f, ": {stderr}"),
-            _ => Ok(()),
-        }
-    }
-}
-
-impl From<Failure> for tabletist_db::Error {
-    fn from(failure: Failure) -> Self {
-        Self::PasswordCommand(failure.to_string())
+/// [`Failure::TooMuch`] for [`STDOUT_MAX`].
+fn too_much() -> Failure {
+    Failure::TooMuch {
+        kb: STDOUT_MAX / 1024,
     }
 }
 
@@ -203,7 +141,7 @@ pub async fn run_within(words: &[String], timeout: Duration) -> Result<String, F
                     // still holds its stderr open.
                     let _ = child.start_kill();
                     let _ = child.wait().await;
-                    return Err(Failure::TooMuch);
+                    return Err(too_much());
                 }
                 child.wait().await
             }
@@ -213,7 +151,7 @@ pub async fn run_within(words: &[String], timeout: Duration) -> Result<String, F
                 // pipe open, does not keep the answer waiting.
                 let read = tokio::time::timeout(GRACE, &mut read_stdout.0).await;
                 if matches!(read, Ok(Ok(false))) {
-                    return Err(Failure::TooMuch);
+                    return Err(too_much());
                 }
                 status
             }
@@ -232,7 +170,9 @@ pub async fn run_within(words: &[String], timeout: Duration) -> Result<String, F
     .await;
     // Neither reader reads on for a process left in the background: each
     // stops as it is dropped here, or wherever the run is dropped.
-    ran.unwrap_or(Err(Failure::TimedOut))
+    ran.unwrap_or(Err(Failure::TimedOut {
+        seconds: timeout.as_secs(),
+    }))
 }
 
 /// A task that reads one of the command's streams, stopped when it is
@@ -412,7 +352,7 @@ mod tests {
             "the password command ended with exit status 1"
         );
         assert_eq!(
-            tabletist_db::Error::from(Failure::TimedOut).to_string(),
+            tabletist_db::Error::from(Failure::TimedOut { seconds: 30 }).to_string(),
             "the password command took longer than 30 seconds"
         );
     }
@@ -494,7 +434,7 @@ mod tests {
         #[tokio::test]
         async fn a_command_that_never_stops_printing_is_stopped() {
             let started = std::time::Instant::now();
-            assert_eq!(run(&sh("yes")).await, Err(Failure::TooMuch));
+            assert_eq!(run(&sh("yes")).await, Err(too_much()));
             // Stopped at once, not at the timeout.
             assert!(started.elapsed() < Duration::from_secs(10));
             // Its stderr is read to the end, its last line kept.
@@ -515,7 +455,7 @@ mod tests {
             let started = std::time::Instant::now();
             assert_eq!(
                 run(&sh("yes | head -c 65537; exec sleep 20")).await,
-                Err(Failure::TooMuch)
+                Err(too_much())
             );
             assert!(started.elapsed() < Duration::from_secs(10));
             // A long token is not too much.
@@ -567,7 +507,7 @@ mod tests {
         async fn a_command_that_takes_too_long_is_stopped() {
             let started = std::time::Instant::now();
             let slow = run_within(&sh("sleep 20; echo late"), Duration::from_millis(200)).await;
-            assert_eq!(slow, Err(Failure::TimedOut));
+            assert!(matches!(slow, Err(Failure::TimedOut { .. })), "{slow:?}");
             assert!(started.elapsed() < Duration::from_secs(10));
         }
 

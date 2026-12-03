@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-02 16:33-0500\n"
+"POT-Creation-Date: 2026-12-02 19:49-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -214,6 +214,48 @@ msgstr ""
 "сервер запущен."
 
 #: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It could not start: {error}."
+msgstr "Не удалось её запустить: {error}."
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It ended with exit status {code}."
+msgstr "Она завершилась с кодом выхода {code}."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed more than one line."
+msgstr "Она вывела больше одной строки."
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It printed more than {n} KB."
+msgid_plural "It printed more than {n} KB."
+msgstr[0] "Она вывела больше {n} КБ."
+msgstr[1] "Она вывела больше {n} КБ."
+msgstr[2] "Она вывела больше {n} КБ."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed nothing."
+msgstr "Она ничего не вывела."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed something that is not text."
+msgstr "Она вывела не текст."
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It took longer than {n} second."
+msgid_plural "It took longer than {n} seconds."
+msgstr[0] "Она работала дольше {n} секунды."
+msgstr[1] "Она работала дольше {n} секунд."
+msgstr[2] "Она работала дольше {n} секунд."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It was stopped before it ended."
+msgstr "Её остановили до того, как она завершилась."
+
+#: crates/tabletist-core/src/format.rs
 msgid ""
 "Run it in a terminal to see why, or change it in the connection's settings."
 msgstr ""
@@ -231,6 +273,10 @@ msgstr "Не удалось связаться с SSH-сервером."
 #: crates/tabletist-core/src/format.rs
 msgid "The SSH server could not reach the database."
 msgstr "SSH-серверу не удалось связаться с базой данных."
+
+#: crates/tabletist-core/src/format.rs
+msgid "The command is empty."
+msgstr "Команда пуста."
 
 #: crates/tabletist-core/src/format.rs
 msgid "The connection was lost."

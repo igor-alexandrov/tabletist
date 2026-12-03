@@ -60,7 +60,7 @@ pub use dialect::{
     escape_like, quote_literal,
 };
 pub use duck::{FILE_COPY, FILE_POSITION, FileFacts, FilesRead, Unedited, set_extension_directory};
-pub use error::{Error, Named, Result, SshStage, Unsaved};
+pub use error::{Error, Named, PasswordCommandFailure, Result, SshStage, Unsaved};
 pub use lookup::{Lookup, LookupPage, LookupPart, LookupRow, Matched};
 pub use query::{Filter, FilterOp, Positions, RowPage, RowQuery, Sort, SortDir};
 pub use script::{

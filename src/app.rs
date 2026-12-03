@@ -18169,7 +18169,10 @@ masked = ["orders.email"]
         };
         let (mut session, mut request) = connect(&app);
         for error in [
-            Error::PasswordCommand("the password command ended with exit status 1".into()),
+            Error::PasswordCommand(tabletist_db::PasswordCommandFailure::Status {
+                code: Some(1),
+                stderr: None,
+            }),
             Error::Auth("the token has expired".into()),
         ] {
             app.apply(Action::Backend(Event::ConnectFailed {

@@ -4917,15 +4917,17 @@ value_tags   = true
     fn a_failed_password_command_says_so_and_what_it_wrote() {
         let mut harness = Harness::new();
         harness.set_look(crate::theme::Look::macos());
-        let failed = tabletist_db::Error::PasswordCommand(
-            "the password command ended with exit status 1: ERROR: no active account".into(),
-        );
+        let failed =
+            tabletist_db::Error::PasswordCommand(tabletist_db::PasswordCommandFailure::Status {
+                code: Some(1),
+                stderr: Some("ERROR: no active account".into()),
+            });
         fail_connect(&mut harness, failed);
         assert!(harness.has("The password command failed"));
-        assert!(
-            harness
-                .has("Run it in a terminal to see why, or change it in the connection's settings.")
-        );
+        assert!(harness.has(
+            "It ended with exit status 1. Run it in a terminal to see why, or change it in the \
+             connection's settings."
+        ));
         assert!(
             harness.has("the password command ended with exit status 1: ERROR: no active account")
         );
