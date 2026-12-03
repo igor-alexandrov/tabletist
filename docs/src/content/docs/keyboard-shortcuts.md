@@ -202,8 +202,8 @@ In a [Redis](/tabletist/connections/#redis) window:
 ## Editing
 
 :::look{all}
-These are the keys of the macOS and Windows looks. The Omarchy look has
-[its own](/tabletist/keyboard-shortcuts/#editing-in-the-omarchy-look).
+These are the keys of the macOS and Windows looks and of Linux's classic
+look. The Omarchy look has [its own](/tabletist/keyboard-shortcuts/#editing-in-the-omarchy-look).
 :::
 
 | Keys | Do |
@@ -581,9 +581,9 @@ cursor is on.
 A date or time cell has no key for the time of the save: type `now()`
 into it.
 
-The `:` prompt takes `w`, `e!` and `diff` on a table, the `label` lines in
-its Structure view, `ddl` from any pane, `ro` and `rw` in a SQL editor, and
-nothing else.
+On a table, `:w`, `:e!` and `:diff` act on the pending changes. The `:`
+prompt's other commands are in the tables of
+[The Omarchy look](#the-omarchy-look), each with where it works.
 
 <a class="shot" href="/tabletist/assets/images/omarchy-edit-review.webp"><img src="/tabletist/assets/images/omarchy-edit-review.webp" alt="The :diff panel above the status line, showing the statement a save will run" width="2560" height="1600" loading="lazy"></a>
 
