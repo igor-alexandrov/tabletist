@@ -197,10 +197,12 @@ uses 24).
   tag must be closed (`<img ... />`). Each page's front matter needs a
   `title` and a `description`: `llms.txt` lists them, and the build fails
   without one. The keys are `BINDINGS` in
-  `crates/tabletist-core/src/keymap.rs`: `keyboard-shortcuts.md` follows its
-  macOS column, written for macOS and Windows together, `macos.md` writes
-  that column with Cmd, and `omarchy-keys.md` writes the Omarchy column, the
-  keys of its dialogs too. The settings pages (`settings-window.md`,
+  `crates/tabletist-core/src/keymap.rs`: `keyboard-shortcuts.md` holds
+  every look's keys, its macOS column written for the classic looks
+  together, and the Omarchy column, the keys of its dialogs too, in its
+  Omarchy look section. `your-look.md` holds each look's own window,
+  install, keyring and files, a part per look; `omarchy.md`,
+  `omarchy-keys.md` and `macos.md` only say where their text went. The settings pages (`settings-window.md`,
   `settings-file.md`, `connections-file.md`, `files-and-command-line.md`
   and `administrator-policy.md`) follow
   `crates/tabletist-core/src/settings.rs` and
@@ -226,7 +228,7 @@ uses 24).
   (the Bookshop data, never a real project's). Where `name-dark.webp` sits
   beside `name.webp`, the site shows it in dark mode by itself
   (`docs/src/markdown/shots.mjs`): a page names the light one only. A
-  link whose class is more than `shot` is left alone, as on `macos.md`,
+  link whose class is more than `shot` is left alone, as on `your-look.md`,
   which shows the other appearance than the reader's on purpose.
 - Page titles and headings are in sentence case ("Browsing data"); a menu
   item quoted from the app keeps its own capitals.

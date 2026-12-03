@@ -80,8 +80,8 @@ Hyprland first), macOS and Windows.
 - **Looks at home.** A macOS look in IBM Plex, and on Linux the Omarchy
   look: square, keyboard first, with vim keys. **Settings › Keyboard**
   changes the keys.
-  Read about [the Omarchy look](/tabletist/omarchy/) and
-  [Tabletist on macOS](/tabletist/macos/).
+  [Your look](/tabletist/your-look/) says how each look works on its
+  system.
 - **Speaks your language.** The app is in English, Português (Brasil) and
   Русский: **Settings › General › Language**, or your system's language.
   [Help translate it](/tabletist/translating/).
