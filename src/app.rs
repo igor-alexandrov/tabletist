@@ -4243,6 +4243,10 @@ impl App {
         };
         saved.spec = spec;
         saved.spec.database = database;
+        // And how its password comes, which goes with that server: a
+        // command the saved connection was given since is for another.
+        saved.password = workspace.password_mode;
+        saved.password_command = workspace.password_command.clone();
         let window = self.picker_tab();
         let id = window.id;
         self.tabs.insert(index + 1, window);
@@ -18217,6 +18221,58 @@ masked = ["orders.email"]
             Some(Command::StoreSecret { secret: None, account, .. })
                 if *account == password_account(&conn)
         ));
+    }
+
+    /// Another database opened beside a window is on that window's server,
+    /// and gets its password as the window does: a command the saved
+    /// connection was given since, for its new server, is not run for it.
+    #[test]
+    fn another_database_beside_a_window_runs_the_windows_command() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        let set_command = |app: &mut App, words: &[&str]| {
+            let saved = app
+                .connections
+                .connections
+                .iter_mut()
+                .find(|saved| saved.id == conn)
+                .unwrap();
+            saved.password_command = words.iter().map(|word| (*word).to_owned()).collect();
+        };
+        set_command(&mut app, &["old-token"]);
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect {
+            tab,
+            conn: conn.clone(),
+        });
+        // Edited since, for another server.
+        set_command(&mut app, &["new-token"]);
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .spec
+            .host = "elsewhere.example.com".into();
+        app.apply(Action::OpenDatabaseInNewWindow {
+            tab,
+            database: "reports".into(),
+        });
+        match app.backend.sent.last() {
+            Some(Command::Connect {
+                spec,
+                password_command,
+                ..
+            }) => {
+                assert_eq!(spec.host, "db.example.com");
+                assert_eq!(spec.database, "reports");
+                assert_eq!(
+                    password_command.as_deref(),
+                    Some(&["old-token".to_owned()][..])
+                );
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     /// An export opens a session of its own: it gets the command, to run
