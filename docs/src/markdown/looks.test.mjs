@@ -9,6 +9,9 @@ test('Mod is Cmd in the macOS look and Ctrl in the others', () => {
 	assert.equal(keyFor('win', 'Mod+Alt+C'), 'Ctrl+Alt+C');
 	assert.equal(keyFor('omarchy', 'Mod+Alt+C'), 'Ctrl+Alt+C');
 	assert.equal(keyFor('mac', 'Mod'), 'Cmd');
+	// So is a Mod alone before a comma or a word.
+	assert.equal(keyFor('mac', 'Mod, Alt'), 'Cmd, Alt');
+	assert.equal(keyFor('win', 'Mod or Alt'), 'Ctrl or Alt');
 	// A word that holds Mod is not the key.
 	assert.equal(keyFor('mac', 'Modal+X'), 'Modal+X');
 });
@@ -25,7 +28,8 @@ test('the reading with every look written out', () => {
 	assert.equal(writtenKey('Esc'), 'Esc');
 	assert.equal(writtenKey('Ctrl+Cmd+1', { win: 'Alt+1' }), 'Ctrl+Cmd+1 on macOS, Alt+1 on Windows (Ctrl+Cmd+1 in the Omarchy look)');
 	assert.equal(writtenKey('Ctrl+Cmd+1', { win: 'Alt+1' }, only('mac', 'win')), 'Ctrl+Cmd+1 on macOS, Alt+1 on Windows');
-	assert.equal(writtenKey('Mod+P', { omarchy: 'Ctrl+P' }), 'Cmd/Ctrl+P (Ctrl+P in the Omarchy look)');
+	assert.equal(writtenKey('Mod+P', { omarchy: 'Ctrl+P' }), 'Cmd/Ctrl+P');
+	assert.equal(writtenKey('Cmd+0', { win: 'Ctrl+0', omarchy: 'Ctrl+0' }), 'Cmd+0 on macOS, Ctrl+0 on Windows and in the Omarchy look');
 	assert.equal(writtenKey('Mod+W', {}, only('mac', 'win')), 'Cmd/Ctrl+W');
 	assert.equal(writtenKey('Mod+W', {}, only('mac')), 'Cmd+W');
 	assert.equal(writtenKey('Mod+W', { omarchy: 'Ctrl+W' }, only('omarchy')), 'Ctrl+W');
@@ -60,6 +64,8 @@ test('passages narrow the looks that see what is in them', () => {
 test('a Mod the Omarchy look sees needs a key of its own', () => {
 	assert.throws(() => checkKey('Mod+I', {}, only('mac', 'win', 'omarchy')), /Mod and no omarchy value/);
 	assert.doesNotThrow(() => checkKey('Mod+I', { omarchy: 'Enter' }, only('mac', 'win', 'omarchy')));
+	assert.throws(() => checkKey('Mod, Alt', {}, only('mac', 'win', 'omarchy')), /Mod and no omarchy value/);
+	assert.doesNotThrow(() => checkKey('Modal+X', {}, only('mac', 'win', 'omarchy')));
 	assert.doesNotThrow(() => checkKey('Mod+I', {}, only('mac', 'win')));
 	assert.doesNotThrow(() => checkKey('Ctrl+P', {}, only('mac', 'win', 'omarchy')));
 	assert.throws(() => checkKey('', {}, only('mac')), /has no key/);

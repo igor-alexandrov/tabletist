@@ -31,7 +31,7 @@ This is run 1 of 3. Run 2 converts Settings window and Settings file; run 3 the 
 
 Every commit builds. The key tables' new rule (a Mod the Omarchy look can see needs an Omarchy key) fails on today's Keyboard shortcuts, so Task 4 changes the tables and marks that page in one commit.
 
-Run every command from `docs/` unless it says otherwise. `npm ci` first if `node_modules` is missing.
+Run `npm`, `node` and `npx` from `docs/` and `git` from the repository root. `npm ci` first if `node_modules` is missing.
 
 ---
 

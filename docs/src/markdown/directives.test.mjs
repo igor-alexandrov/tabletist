@@ -74,6 +74,37 @@ test('a key table in no passage is drawn as written, in every look', async () =>
 	assert.match(page, /<td><kbd><kbd>Backspace<\/kbd><\/kbd>, <kbd><kbd>Delete<\/kbd><\/kbd><\/td>/);
 });
 
+test('an option row whose name is passages is shown in their looks, and keeps its anchor', async () => {
+	const page = await html(
+		'| Option | Choices | Default |\n| --- | --- | --- |\n' +
+			'| :look[**Theme** (Omarchy)]{all}:look[**Theme**]{omarchy} | Follow Omarchy | Follow Omarchy |\n' +
+			'| :look[**Row density** (Omarchy: row height)]{all}:look[**Row density**]{mac win}:look[**row height**]{omarchy} | Compact | Regular |\n' +
+			'| **Wrap** :look[(macOS)]{mac all} | On or off | Off |',
+	);
+	assert.match(page, /<tr role="row" data-looks="omarchy all" id="theme-omarchy">/);
+	assert.match(page, /<tr role="row" data-looks="mac win omarchy all" id="row-density-omarchy-row-height">/);
+	// A name with words outside a passage is every look's row.
+	assert.match(page, /<tr role="row" id="wrap-macos">/);
+});
+
+test('a row for some looks is a passage: its keys are drawn for those looks alone', async () => {
+	const page = await html('| Option | Choices |\n| --- | --- |\n| :look[**Scale** (macOS and Windows)]{all}:look[**Scale**]{mac win} | :key[Mod+=] steps it |');
+	assert.match(page, /<tr data-looks="mac win all">/);
+	assert.match(page, /<span data-looks="all"><kbd><kbd>Cmd\/Ctrl<\/kbd>\+<kbd>=<\/kbd><\/kbd><\/span>/);
+	assert.equal(variant(page, 'omarchy'), undefined);
+	// Outside such a row the Omarchy look sees the key, and needs its own.
+	await assert.rejects(html('| Option | Choices |\n| --- | --- |\n| **Scale** | :key[Mod+=] steps it |'), /Mod and no omarchy value/);
+});
+
+test('a list item made of passages alone is shown in their looks', async () => {
+	const page = await html('- Every look.\n- :look[On macOS, :key[Mod+Q].]{mac all}\n- In :look[Omarchy]{omarchy} words.');
+	assert.match(page, /<li>Every look.<\/li>/);
+	assert.match(page, /<li data-looks="mac all">/);
+	// Only macOS sees the key, so Mod needs no Omarchy value.
+	assert.equal(variant(page, 'mac'), `<kbd class="mac">${MAC_COMMAND}<kbd>Q</kbd></kbd>`);
+	assert.match(page, /<li>In <span class="look-text" data-looks="omarchy">Omarchy<\/span> words.<\/li>/);
+});
+
 test('a key cell with no keys stays as it is', async () => {
 	const page = await html('| Keys | Do |\n| --- | --- |\n| Click a row’s number | Select it |');
 	assert.match(page, /<td>Click a row’s number<\/td>/);

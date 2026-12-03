@@ -28,7 +28,22 @@ export function seenThrough(passages) {
 	return seen;
 }
 
-const MOD = /(?<![\p{L}\p{N}])Mod(?=\+|$)/gu;
+/**
+ * The looks of a table row whose first cell is made of passages alone, which
+ * the row then is for: what they name together, in order. `passageLooks`
+ * gives a node's names, or undefined for anything but a passage.
+ */
+export function rowLooks(cellChildren, passageLooks) {
+	const parts = cellChildren.filter((child) => !(child.type === 'text' && !child.value.trim()));
+	const names = parts.map(passageLooks);
+	if (names.length === 0 || names.some((looks) => looks === undefined)) return undefined;
+	const named = new Set(names.flat());
+	return NAMES.filter((name) => named.has(name));
+}
+
+// Mod as a word of its own: before a +, a comma, a space or the end, never
+// inside a word ("Modal").
+const MOD = /(?<![\p{L}\p{N}])Mod(?![\p{L}\p{N}])/gu;
 
 /** One look's key: its own value, or the label with Mod as Cmd or Ctrl. */
 export function keyFor(look, label, attributes = {}) {
@@ -61,22 +76,26 @@ export const writtenFor = (seen) => (seen.size > 0 ? seen : new Set(LOOKS));
 
 /**
  * The key as the reading with every look written out says it, for the looks
- * that see it: "Cmd/Ctrl+Alt+C (`gy` in the Omarchy look)".
+ * that see it: "Cmd/Ctrl+Alt+C (`gy` in the Omarchy look)". Where the
+ * Omarchy look's key is Windows', "Cmd/Ctrl" already says it, and two
+ * systems' keys end "on Windows and in the Omarchy look".
  */
 export function writtenKey(label, attributes = {}, seen = new Set(LOOKS)) {
 	const mac = keyFor('mac', label, attributes);
 	const win = keyFor('win', label, attributes);
 	const omarchy = keyFor('omarchy', label, attributes);
+	const both = seen.has('mac') && seen.has('win');
+	const asWindows = both && seen.has('omarchy') && omarchy === win;
 	let main;
-	if (seen.has('mac') && seen.has('win')) {
+	if (both) {
 		if (mac === win) main = mac;
 		else if (hasMod(label) && !attributes.mac && !attributes.win) main = label.replace(MOD, 'Cmd/Ctrl');
-		else main = `${mac} on macOS, ${win} on Windows`;
+		else main = `${mac} on macOS, ${win} on Windows${asWindows ? ' and in the Omarchy look' : ''}`;
 	} else if (seen.has('mac')) main = mac;
 	else if (seen.has('win')) main = win;
 	if (!seen.has('omarchy')) return main ?? label;
 	if (main === undefined) return omarchy;
-	return omarchy === main ? main : `${main} (${omarchy} in the Omarchy look)`;
+	return omarchy === main || asWindows ? main : `${main} (${omarchy} in the Omarchy look)`;
 }
 
 // The macOS look draws modifiers as the symbols its menus use, in their

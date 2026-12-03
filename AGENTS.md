@@ -238,7 +238,7 @@ uses 24).
   drawn as keycaps. Write keys there as `Ctrl+Shift+C`, joined by `+`;
   `npm test` covers how a cell is split into keys and words.
 - The header's look switch (macOS, Windows, Omarchy) shows one look's keys
-  and text. A key in a sentence is `:key[Mod+Alt+C]{omarchy="`gy`"}`: the
+  and text. A key in a sentence is ``:key[Mod+Alt+C]{omarchy="`gy`"}``: the
   label is the key in every look, with Mod as Cmd or Ctrl, and `mac`,
   `win` or `omarchy` give a look its own (in backticks, a vim sequence or
   a `:` command). Text for some looks is `:look[...]{omarchy all}` or a
@@ -252,7 +252,11 @@ uses 24).
   the switch only inside a `:look` passage; outside one it is drawn as
   written, in every look. Keep a marker on one line, leave a blank line
   between a table and a closing `:::`, and write a `[` or `]` key as `\[`
-  or `\]` in a label; put no marker in a heading (the build fails). `npm run check` fails on a marker left as
+  or `\]` in a label; put no marker in a heading (the build fails). A
+  table row whose first cell, or a list item whose one paragraph, is made
+  of `:look` passages alone is shown in their looks: name an option for
+  one look `:look[**Theme** (Omarchy)]{all}:look[**Theme**]{omarchy}`,
+  which keeps its anchor (`#theme-omarchy`). `npm run check` fails on a marker left as
   text, an empty page, and a `:::` a table swallowed.
 - A `:::caution` aside is for what can lose work or write where it should
   not (production, read-only, edits discarded without asking); a `:::note`

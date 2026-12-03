@@ -22,10 +22,8 @@ switch and keycaps", light and dark.
 
 ## Out of scope
 
-- Converting every page. This spec ships in three runs (below); the first
+- Converting every page. This spec ships in four runs (below); the first
   converts one page.
-- Changing what the Omarchy keys and Tabletist on macOS pages list. They
-  describe one look each and are read as they are.
 - Keys in pictures or alt text.
 
 ## The design
@@ -107,6 +105,21 @@ passage are `:key` as anywhere else. A marker stays on one line (a label
 broken over two lines loses its attributes), and a table needs a blank
 line before a closing `:::`.
 
+A table row whose first cell, or a list item whose one paragraph, is made
+of passages alone (spaces aside) is itself a passage for what they name
+together: the row or the item is shown in those looks, its keys are seen
+by them alone, and the Markdown copies leave it out, line and all, when
+it does not name `all`. So an option for one look, or an option each look
+names its own way, is written
+
+```
+| :look[**Theme** (Omarchy)]{all}:look[**Theme**]{omarchy} | ... |
+| :look[**Row density** (Omarchy: row height)]{all}:look[**Row density**]{mac win}:look[**row height**]{omarchy} | ... |
+```
+
+and its anchor is named after the `all` words, as today
+(`#theme-omarchy`, `#row-density-omarchy-row-height`).
+
 ### 4. The all-looks text
 
 The no-JavaScript page, the `.md` copies and `llms-full.txt` are built
@@ -117,7 +130,9 @@ from the markers, in one style:
   - alike: `Esc`;
   - different: `Ctrl+Cmd+1 on macOS, Alt+1 on Windows`;
   - the Omarchy look's, where it differs and the look can see the key:
-    ` (Ctrl+C in the Omarchy look)` after the rest;
+    ` (Ctrl+C in the Omarchy look)` after the rest. Where it is Windows'
+    key, `Cmd/Ctrl` already says it and nothing is added, and two
+    systems' keys end `on Windows and in the Omarchy look`;
   - a backticked value keeps its backticks.
 - A `:look` passage that names `all` is its text, without the marker;
   one that does not is left out, with its blank lines.
@@ -182,6 +197,9 @@ its anchor. Its body is in `::::look{mac win all}`, and the Omarchy look
 sees a note in its place pointing to Omarchy keys' Settings keyboard
 section.
 
+Run 4 (section 10) puts the Omarchy keys page's tables here in the
+note's place.
+
 ### 8. Checks
 
 - `node --test`: the key resolution per look (Mod, the Mac names and
@@ -206,14 +224,64 @@ The Website section says how to mark a key and a passage, that Mod needs
 an Omarchy value where the Omarchy look can see it, and that the
 all-looks text is built from the markers.
 
+### 10. One page for the looks
+
+With a switch in the header, the Looks group reads oddly: The Omarchy
+look and Omarchy keys are about one look whatever look is chosen,
+Tabletist on macOS too, and the Windows look has no page. Run 4 replaces
+the group with one page that follows the switch.
+
+**Your look** (`your-look.md`, `/tabletist/your-look/`), last in the Use
+group; the Looks group goes from `sidebar.mjs`, and `llms.txt` follows.
+
+- An opening every look sees: Settings › Appearance › Interface picks
+  the classic look or the Omarchy look, on every system; the classic look
+  is the system's own, macOS's on a Mac, Windows' on Windows, and on
+  Linux macOS's with its keys written with Ctrl. The switch in the header
+  picks which part of the page shows.
+- `::::look{mac all}`: today's Tabletist on macOS without its key
+  tables: install, the window, the Keychain, SSH agents, the files.
+- `::::look{win all}`: a Windows part written the same way: install, the
+  window and its menu bar, Credential Manager, the SSH agent (OpenSSH,
+  then Pageant), the files under `%APPDATA%` and `%LOCALAPPDATA%`. It is
+  gathered from what the site already says (Download, Connections, Files
+  and command line, Agents) and checked against the app's code; nothing
+  in it is new behaviour.
+- `::::look{omarchy all}`: today's The Omarchy look: themes, pinning a
+  theme, your own colors, the Settings screen, the font and its size.
+
+Each part's headings are unique across the page ("Files on macOS",
+"Files on Windows"), so no anchor gets a number; "On this page" hides the
+other looks' headings, as on Keyboard shortcuts. Without JavaScript and
+in the `.md` copies the three parts follow one another.
+
+**Keyboard shortcuts takes the Omarchy keys.** The Omarchy keys page's
+opening and tables go into the "The Omarchy look" section, in
+`::::look{omarchy all}`, in place of its note, keeping their groups; their
+headings are made unique against the macOS and Windows sections'. "Changing
+a key"'s note for the Omarchy look points to that section's Settings ›
+Keyboard group. Tabletist on macOS's key tables go: Keyboard shortcuts in
+the macOS look shows the same keys, drawn as the macOS look draws them.
+
+**Old addresses.** `moved.json` sends `omarchy/`, `omarchy-keys/` and
+`macos/`, and each of their anchors, to where that text now is; the
+check already fails on an entry that goes nowhere. Links in other pages
+(13, in 6 pages, Keyboard shortcuts among them) go to the new places.
+
+AGENTS.md's Website section says `keyboard-shortcuts.md` holds every
+look's keys (the Omarchy column in its Omarchy section) and that
+`your-look.md` holds each look's own window, files and system, in place
+of what it says of `macos.md` and `omarchy-keys.md`.
+
 ## How it ships
 
-Three runs, a pull request each, each from `main`:
+Four runs, a pull request each, each from `main`:
 
 1. The switch, the markers, the caps, the all-looks text, the checks,
    and Keyboard shortcuts converted.
 2. Settings window and Settings file.
-3. Every other page.
+3. Every other page but the three of the Looks group.
+4. One page for the looks (section 10).
 
 ## Decisions
 
@@ -252,3 +320,21 @@ Three runs, a pull request each, each from `main`:
 - After the pull request's review: a key table follows the switch only
   inside a `:look` passage, so the pages runs 2 and 3 mark keep their
   tables as written until then.
+- While building run 2: the Settings pages' option tables have rows for
+  one look ("Theme (Omarchy)") and options each look names its own way
+  ("Row density (Omarchy: row height)"), and Settings file has list items
+  for one look. A row or a list item made of passages alone is a passage
+  itself, so those show in their looks with their own names and keep their
+  anchors. In the Omarchy look rows take the app's own lowercase names,
+  including four the page did not give before ("timestamptz zone",
+  "production opens read-only", "confirm close with edits", "calendar for
+  dates"). `Cmd/Ctrl+, (Ctrl+, in the Omarchy look)` repeated itself, so a
+  key whose Omarchy value is Windows' is written once.
+- After run 2's pull request: with the switch in the header, the Looks
+  group reads oddly (Igor: "if we have a switch between the OSs on the
+  top, than 'The Omarchy look' page looks weird when macOS or Windows is
+  selected"). One page that follows the switch replaces it (Igor: "Yes,
+  one page"): "Your look", last in Use; the Omarchy keys go into Keyboard
+  shortcuts; the Windows look gets a part of its own, gathered from the
+  site and checked against the code; and it ships as run 4, after run 3.
+  (Igor chose each of these as offered.)
