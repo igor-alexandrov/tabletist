@@ -72,30 +72,40 @@ parses:
   Ctrl in the others.
 - `mac`, `win` and `omarchy` give a look its own key instead.
 - A value in backticks is read as a key table's code span is: a vim
-  sequence (`` `gy` ``, a cap per letter) or a `:` command, which stays
-  code.
+  sequence (`` `gy` ``, one cap, as the Omarchy key tables draw it) or a
+  `:` command, which stays code.
 - A key with Mod that the Omarchy look can see (it is not inside a
   passage for macOS and Windows only) needs an `omarchy` value, or the
   build fails and names the page and the key. The Omarchy look's Mod is
   not Ctrl often enough to assume it.
 - A `[` or `]` key is written `\[` or `\]` in the label.
+- An empty label, or an attribute other than `mac`, `win` and `omarchy`,
+  fails the build.
+- No marker goes in a heading: its words would go into the heading's
+  anchor and its "On this page" entry once for each look. A marker in a
+  heading fails the build.
 
 ### 3. Marking text: `:look`
 
 ```
-:look[In the Omarchy look `v` starts a selection.]{omarchy}
+:look[In the Omarchy look `v` starts a selection.]{omarchy all}
 :look[On macOS and Windows,]{all}
+:look[Mod, Ctrl or Alt]{all}:look[:key[Cmd], :key[Ctrl] or :key[Alt]]{mac}
 
-:::look{mac win}
+:::look{mac win all}
 A paragraph, list or table for the macOS and Windows looks.
 :::
 ```
 
 A passage is shown only in the looks it names. `all` names the all-looks
-reading (no JavaScript, the Markdown copies): it carries the words that
+reading (no JavaScript, the Markdown copies): a passage that names it is
+part of that reading, and one that does not is a look's own wording,
+shown only when that look is chosen. `{all}` alone carries the words that
 only make sense when every look is written out, such as "On macOS and
-Windows,". An unknown name fails the build. Keys inside a passage are
-`:key` as anywhere else.
+Windows,". An unknown name, or none, fails the build. Keys inside a
+passage are `:key` as anywhere else. A marker stays on one line (a label
+broken over two lines loses its attributes), and a table needs a blank
+line before a closing `:::`.
 
 ### 4. The all-looks text
 
@@ -109,24 +119,26 @@ from the markers, in one style:
   - the Omarchy look's, where it differs and the look can see the key:
     ` (Ctrl+C in the Omarchy look)` after the rest;
   - a backticked value keeps its backticks.
-- A `:look` passage is its text, without the marker; one that does not
-  name `all` and names every look is the same. A `:look[…]{all}` passage
-  shows here only.
+- A `:look` passage that names `all` is its text, without the marker;
+  one that does not is left out, with its blank lines.
 
 So `**Cancel.** :key[Mod+.]{omarchy="Ctrl+C"} cancels a running query.`
 reads "**Cancel.** Cmd/Ctrl+. (Ctrl+C in the Omarchy look) cancels a
 running query." This is a rewording of today's text where a page wrote
 the Omarchy key in a second sentence; the meaning stays.
 
-The page's HTML carries this text in a `<span class="look-all">`, and
-each distinct key as caps in a span marked `data-looks="mac"` (or
-`"win omarchy"` when two looks share it). CSS shows `.look-all` while no
-look is chosen and the matching variant once one is. The variants carry
+The page's HTML carries this text in a span marked `data-looks="all"`,
+and each distinct drawing of the key as caps in a span marked
+`data-looks="mac"` (or `"win omarchy"` when two looks draw it alike).
+CSS shows the `all` span while no look is chosen and the matching variant
+once one is. The variants carry
 `data-pagefind-ignore`, so search indexes the all-looks text once.
 
-The `.md` copies use the same function on the page source
-(`src/markdown/looks.mjs`, which reads the source with Sätteri and
-replaces each marker by its text), so no marker reaches a copy.
+The `.md` copies use the same rules on the page source
+(`src/markdown/written.mjs`, which reads the source with Sätteri and
+replaces each marker by its text), so no marker reaches a copy. It checks
+each key as the page build does, so a bad marker fails the build here
+too.
 
 ### 5. Keycaps per look
 
@@ -136,8 +148,8 @@ replaces each marker by its text), so no marker reaches a copy.
   macOS menus use: ⌃ ⌥ ⇧ ⌘. Alt and Option are ⌥. Enter is Return,
   Backspace is Delete and Delete is Forward Delete. Each symbol cap holds
   its name for screen readers ("Command") in visually hidden text.
-- A vim sequence is a cap per letter with a space between; a `:` command
-  stays code.
+- A vim sequence is one cap, as the Omarchy key tables draw it; a `:`
+  command stays code.
 - A combination never wraps inside itself.
 
 ### 6. Key tables follow the switch
@@ -154,21 +166,32 @@ them out of the Omarchy look's sight.
 ### 7. Keyboard shortcuts in the Omarchy look
 
 The page's tables are the macOS and Windows looks' keys. Its sections go
-in `:::look{mac win all}`; its last section, "The Omarchy look", becomes
-a note in `:::look{omarchy all}` saying the Omarchy look's keys are in
-[Omarchy keys](/tabletist/omarchy-keys/). A small script in the switch
+in `::::look{mac win all}`; its last section, "The Omarchy look", goes in
+`::::look{omarchy all}`, its text in a note saying the Omarchy look's keys
+are in [Omarchy keys](/tabletist/omarchy-keys/). Sentences in the macOS
+and Windows part that speak of the Omarchy look go in `{all}`. A small script in the switch
 hides "On this page" entries whose heading is hidden, and shows them
 again when the look changes. Both pages keep their URLs and headings, so
 `moved.json` needs nothing.
+
+"Changing a key" stays visible in every look, since other pages link to
+its anchor. Its body is in `::::look{mac win all}`, and the Omarchy look
+sees a note in its place pointing to Omarchy keys' Settings keyboard
+section.
 
 ### 8. Checks
 
 - `node --test`: the key resolution per look (Mod, the Mac names and
   order, backticked values), the all-looks text for each rule in 4, the
   directives to HTML, and the build errors (Mod with no Omarchy value
-  where the Omarchy look sees it, an unknown look).
-- `scripts/check.mjs`: no `:key[` or `:look[` or `:::look` left in a built
-  page, a `.md` copy, `llms.txt` or `llms-full.txt`.
+  where the Omarchy look sees it, an unknown look, an empty label, a
+  marker in a heading).
+- `scripts/check.mjs`: no `:key[`, `:look[`, `:::look` or a `{mac`,
+  `{win`, `{omarchy` or `{all` left in a built page, a `.md` copy,
+  `llms.txt` or `llms-full.txt`; no page (but the 404 page) with an
+  empty content area, which is what a marker error that Astro only logs
+  leaves; and no `:::` line drawn as a table cell or a paragraph, which
+  is what a closing `:::` with no blank line after a table leaves.
 - Not a test: the look of the caps and the switch. They are checked by
   eye in headless Chromium for each run (switch, a reload keeping the
   choice, another page keeping it, the page without JavaScript), as the
@@ -211,3 +234,15 @@ Three runs, a pull request each, each from `main`:
   key tables following the switch by themselves, the build failing on a
   Mod with no Omarchy key, and Keyboard shortcuts converted in run 1.
   ("Approve, write the spec".)
+- While building run 1: a vim sequence is one cap, as the key tables
+  already draw it, not a cap per letter as the first mockup did; the
+  canvas was changed to match. A one-look wording beside an `{all}`
+  wording needed passages that the all-looks reading leaves out, so a
+  passage is part of that reading only when it names `all`, as this
+  spec's first draft said.
+- After the code review of run 1: a marker in a heading fails the build;
+  "Changing a key" stays for every look, with a pointer for Omarchy, so
+  its anchor works from other pages; the `.md` copies check keys as the
+  page build does; and `npm run check` fails on an empty page and on a
+  `:::` swallowed by a table. Key variants are grouped by how they are
+  drawn, so two looks share a span only when their caps are the same.
