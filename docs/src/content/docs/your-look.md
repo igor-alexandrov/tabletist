@@ -294,8 +294,8 @@ Its keys, grouped by where they work, are in
 ### Themes
 
 On Omarchy, Tabletist follows the current theme and recolors when you
-switch themes, while it runs. On another Linux desktop it follows the
-system's light or dark setting.
+switch themes, while it runs. On another Linux desktop, light or dark is
+**Settings › Appearance**'s choice.
 
 Tabletist maps an Omarchy theme onto its own palette with a template. The
 one it ships is
