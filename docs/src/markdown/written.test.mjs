@@ -32,6 +32,8 @@ test('the .md copy writes every marker out', () => {
 		writtenOut('| A | B |\n| --- | --- |\n| :look[**Scale** (macOS and Windows)]{all}:look[**Scale**]{mac win} | :key[Mod+=] steps it |\n'),
 		'| A | B |\n| --- | --- |\n| **Scale** (macOS and Windows) | Cmd/Ctrl+= steps it |\n',
 	);
+	// Linux's classic look's keys read as Windows'.
+	assert.equal(writtenOut(':look[Press :key[Mod+F].]{linux all}\n'), 'Press Ctrl+F.\n');
 	// A nested item left out takes its indent: the next item keeps its level.
 	assert.equal(writtenOut('- Parent\n  - :look[Hidden]{omarchy}\n- Sibling\n'), '- Parent\n- Sibling\n');
 	// Line ends written as on Windows.
