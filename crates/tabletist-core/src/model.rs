@@ -3241,13 +3241,15 @@ impl ConnectionForm {
     }
 
     /// The command's words, as the form has them, or why they cannot be
-    /// saved.
-    pub fn command_words(&self) -> Result<Vec<String>, String> {
+    /// saved, for the dialog to say in the person's language.
+    pub fn command_words(&self) -> Result<Vec<String>, crate::i18n::Msgid> {
         let words = crate::password_command::split(&self.password_command)
-            .map_err(|_| "A quote in the password command is not closed.".to_owned())?;
+            .map_err(|_| crate::i18n::msgid("A quote in the password command is not closed."))?;
         match words.first() {
             Some(program) if !program.trim().is_empty() => Ok(words),
-            _ => Err("Give the command that prints the password.".into()),
+            _ => Err(crate::i18n::msgid(
+                "Give the command that prints the password.",
+            )),
         }
     }
 
@@ -3304,7 +3306,9 @@ impl ConnectionForm {
             Driver::Postgres | Driver::MySql => self.password_mode,
         };
         let password_command = match password {
-            PasswordMode::Command => self.command_words()?,
+            PasswordMode::Command => self
+                .command_words()
+                .map_err(|why| why.english().to_owned())?,
             PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask => Vec::new(),
         };
         let ssh_secret = match (&spec.ssh, self.ssh_auth) {

@@ -3762,6 +3762,7 @@ impl App {
                 fix,
             } => self.fix_table_file(tab, object_tab, fix),
             Action::TestConnection => {
+                let locale = self.locale;
                 let request = RequestId(self.next_id());
                 let Some(Dialog::Connection(form)) = &mut self.dialog else {
                     return;
@@ -3797,8 +3798,8 @@ impl App {
                 let command = match form.runs_command() {
                     true => match form.command_words() {
                         Ok(words) => Some(words),
-                        Err(message) => {
-                            form.test = TestState::Failed(message);
+                        Err(why) => {
+                            form.test = TestState::Failed(why.say(locale).into_owned());
                             return;
                         }
                     },
@@ -6791,6 +6792,7 @@ impl App {
                 .unzip(),
             _ => (None, None),
         };
+        let locale = self.locale;
         let Some(Dialog::Connection(form)) = &mut self.dialog else {
             return;
         };
@@ -6867,6 +6869,14 @@ impl App {
             let rules =
                 form.agents_tables.tables().hides_anything() || !form.agents_masked.is_empty();
             form.message = Some(retype_question(form.name.trim(), from, form.driver, rules));
+            return;
+        }
+        // Said in the person's language, where the form's older refusals
+        // are still English: the command is checked before the rest.
+        if form.runs_command()
+            && let Err(why) = form.command_words()
+        {
+            form.message = Some(why.say(locale).into_owned());
             return;
         }
         let mut saved = match form.to_saved() {
@@ -18266,6 +18276,33 @@ masked = ["orders.email"]
         assert_eq!(
             sent(&app).2,
             ["/opt/homebrew/bin/gcloud", "sql", "generate-login-token"]
+        );
+    }
+
+    /// Why a password command cannot be tested or saved is said in the
+    /// person's language, by the Test and by Save alike.
+    #[test]
+    fn a_password_command_that_cannot_be_used_is_refused_in_the_persons_language() {
+        let (mut app, _dir) = app();
+        app.locale = crate::i18n::Locale::Russian;
+        let conn = postgres_saved(&mut app, PasswordMode::Keyring);
+        app.apply(Action::EditConnection(conn));
+        form(&mut app).set_runs_command(true);
+        form(&mut app).password_command = "token 'prod".into();
+        app.apply(Action::TestConnection);
+        assert!(
+            matches!(
+                &form(&mut app).test,
+                TestState::Failed(message) if message == "В команде для пароля не закрыта кавычка."
+            ),
+            "{:?}",
+            form(&mut app).test
+        );
+        form(&mut app).password_command = "  ".into();
+        app.apply(Action::SaveConnection { connect: false });
+        assert_eq!(
+            form(&mut app).message.as_deref(),
+            Some("Укажите команду, которая выводит пароль.")
         );
     }
 

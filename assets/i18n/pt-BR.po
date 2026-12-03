@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-02 19:49-0500\n"
+"POT-Creation-Date: 2026-12-02 23:17-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -2320,6 +2320,10 @@ msgstr "{name} aceita outras teclas"
 msgid "{name} takes typed keys"
 msgstr "{name} aceita teclas digitadas"
 
+#: crates/tabletist-core/src/model.rs
+msgid "A quote in the password command is not closed."
+msgstr "Uma aspa no comando da senha não foi fechada."
+
 #: crates/tabletist-core/src/model.rs src/ui/agents.rs src/ui/history.rs
 msgid "Agent"
 msgstr "Agente"
@@ -2355,6 +2359,10 @@ msgstr "Formatação · {format}"
 #: crates/tabletist-core/src/model.rs src/ui/settings/sheet.rs
 msgid "General"
 msgstr "Geral"
+
+#: crates/tabletist-core/src/model.rs
+msgid "Give the command that prints the password."
+msgstr "Informe o comando que imprime a senha."
 
 #: crates/tabletist-core/src/model.rs src/ui/settings/terminal.rs
 msgid "Grid"

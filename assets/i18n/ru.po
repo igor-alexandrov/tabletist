@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-02 19:49-0500\n"
+"POT-Creation-Date: 2026-12-02 23:17-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -2313,6 +2313,10 @@ msgstr "«{name}» принимает другие клавиши"
 msgid "{name} takes typed keys"
 msgstr "«{name}» принимает вводимые клавиши"
 
+#: crates/tabletist-core/src/model.rs
+msgid "A quote in the password command is not closed."
+msgstr "В команде для пароля не закрыта кавычка."
+
 #: crates/tabletist-core/src/model.rs src/ui/agents.rs src/ui/history.rs
 msgid "Agent"
 msgstr "Агент"
@@ -2348,6 +2352,10 @@ msgstr "Форматирование · {format}"
 #: crates/tabletist-core/src/model.rs src/ui/settings/sheet.rs
 msgid "General"
 msgstr "Основные"
+
+#: crates/tabletist-core/src/model.rs
+msgid "Give the command that prints the password."
+msgstr "Укажите команду, которая выводит пароль."
 
 #: crates/tabletist-core/src/model.rs src/ui/settings/terminal.rs
 msgid "Grid"
