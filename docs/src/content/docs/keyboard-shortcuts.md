@@ -194,6 +194,17 @@ In a table's [DDL view](/tabletist/browsing-data/#ddl):
 | Mod+Shift+C | Copy the DDL: the selected text, or all of it |
 | Alt+Enter | Open the DDL in a new SQL editor |
 
+In a [Redis](/tabletist/connections/#redis) window:
+
+| Keys | Do |
+| --- | --- |
+| Arrows, Home, End | Move in the keys. Right opens a group, Left closes it or goes to its group |
+| Enter | Open the key, or open or close the group |
+| Mod+F | Filter the keys by a pattern |
+| Mod+R | Scan the keys again |
+| Mod+Shift+D | Switch database |
+| Mod+C | Copy the value's selected cell |
+
 ## Editing
 
 :::look{all}

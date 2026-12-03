@@ -630,7 +630,7 @@ pub fn attach_name(spec: &crate::ConnectSpec) -> String {
             .unwrap_or_default()
             .to_owned(),
         Driver::Postgres if spec.database.is_empty() => spec.user.clone(),
-        Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files => {
+        Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files | Driver::Redis => {
             spec.database.clone()
         }
     };
@@ -645,7 +645,7 @@ pub fn attached_schema(spec: &crate::ConnectSpec) -> String {
     match spec.driver {
         Driver::Postgres => "public".into(),
         Driver::MySql => spec.database.clone(),
-        Driver::Sqlite | Driver::BigQuery | Driver::Files => "main".into(),
+        Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => "main".into(),
     }
 }
 
@@ -674,7 +674,7 @@ impl Reader {
             Driver::Postgres => Some(Self::Postgres),
             Driver::MySql => Some(Self::MySql),
             Driver::Sqlite => Some(Self::Sqlite),
-            Driver::BigQuery | Driver::Files => None,
+            Driver::BigQuery | Driver::Files | Driver::Redis => None,
         }
     }
 

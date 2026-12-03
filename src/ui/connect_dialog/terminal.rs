@@ -270,7 +270,12 @@ pub(super) fn terminal_row_of(
 /// A cell `width` wide on a terminal row, for a field that would take the
 /// whole line otherwise. It is as tall as the field in it: the row centres
 /// what it holds, and a cell of no height would hang from the row's middle.
-fn cell(ui: &mut Ui, width: f32, skin: &Skin, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+pub(super) fn cell(
+    ui: &mut Ui,
+    width: f32,
+    skin: &Skin,
+    add: impl FnOnce(&mut Ui) -> Response,
+) -> Response {
     ui.allocate_ui_with_layout(
         vec2(width, skin.field_height()),
         egui::Layout::top_down(egui::Align::Min),
@@ -295,7 +300,7 @@ pub(super) fn terminal_section(ui: &mut Ui, text: &str, skin: &Skin) {
 
 /// The terminal look's check box: `[x]` and what it turns on. `mark` is
 /// the colour of a set mark.
-fn terminal_check(
+pub(super) fn terminal_check(
     ui: &mut Ui,
     checked: &mut bool,
     text: &str,
@@ -328,14 +333,14 @@ fn terminal_check(
 }
 
 /// The terminal look's "keyring" check after a secret; returns its width.
-fn terminal_keyring_width(ui: &Ui, skin: &Skin) -> f32 {
+pub(super) fn terminal_keyring_width(ui: &Ui, skin: &Skin) -> f32 {
     let text = format!("[x] {}", skin.say(skin.keyring()));
     TextRole::OBody.width(ui.ctx(), skin.look.faces, &text)
 }
 
 /// The terminal look's "keyring" check; screen readers hear `name`, which
 /// says whose secret it keeps.
-fn terminal_keyring(ui: &mut Ui, mode: &mut PasswordMode, name: Msgid, skin: &Skin) {
+pub(super) fn terminal_keyring(ui: &mut Ui, mode: &mut PasswordMode, name: Msgid, skin: &Skin) {
     let mut keep = keeps(*mode);
     let text = skin.say(skin.keyring());
     let name = name.say(skin.locale);
@@ -367,7 +372,7 @@ pub(super) fn terminal_body(
             ui.set_width(ui.available_width());
             if form.url_mode {
                 terminal_row(ui, &skin.say(msgid("URL")), skin, |ui, label| {
-                    let field = url_field(ui, form, skin).labelled_by(label);
+                    let field = url_field(ui, form, skin, actions).labelled_by(label);
                     // The fields are in view under the URL, so they must
                     // show what will be saved: a URL fills them when the
                     // keyboard leaves it, by Enter or to edit a field.
@@ -420,6 +425,14 @@ pub(super) fn terminal_body(
                     terminal_section(ui, &skin.say(msgid("Security")), skin);
                     terminal_security(ui, form, skin, actions);
                 }
+                Driver::Redis => {
+                    terminal_section(ui, &skin.say(msgid("Server")), skin);
+                    super::redis::terminal_server(ui, form, skin, actions);
+                    terminal_section(ui, &skin.say(msgid("Security")), skin);
+                    super::redis::terminal_security(ui, form, skin, actions);
+                    terminal_ssh(ui, form, skin, actions);
+                    super::redis::terminal_browsing(ui, form, skin);
+                }
             }
             terminal_section(ui, &skin.say(msgid("Safety")), skin);
             // A line of text, as tall as the text.
@@ -428,7 +441,14 @@ pub(super) fn terminal_body(
                 let name = gettext(skin.locale, "Open read-only");
                 // A Files connection's says what a save does to its files,
                 // and while it edits, in the warning's colour.
+                // Redis's is fixed on: this version sends it only reads.
+                let fixed = super::read_only_fixed(form);
                 let (promise, note, tone) = match (super::is_files(form), form.read_only()) {
+                    _ if fixed => (
+                        skin.say(msgid("Only read commands run")),
+                        String::new(),
+                        palette.dim,
+                    ),
                     // In the look's own case, as its board writes them.
                     (true, true) => (
                         look.label(&skin.say(msgid("Files open read-only"))),
@@ -474,7 +494,12 @@ pub(super) fn terminal_body(
                     // The environment's colour, as text can take it.
                     let mark = skin.env_ink(&skin.env);
                     let mut on = form.read_only();
-                    if terminal_check(ui, &mut on, &promise, &name, mark, skin).changed() {
+                    let changed = ui
+                        .add_enabled_ui(!fixed, |ui| {
+                            terminal_check(ui, &mut on, &promise, &name, mark, skin).changed()
+                        })
+                        .inner;
+                    if changed {
                         form.read_only = Some(on);
                     }
                     widgets::label(ui, role, &note, tone, look);
@@ -485,9 +510,19 @@ pub(super) fn terminal_body(
                     ui.vertical(draw);
                 }
             });
-            // What agents may do on it, where they can reach the app.
+            // What agents may do on it, where they can reach the app:
+            // nothing yet on Redis, which says so.
             if crate::endpoint::AVAILABLE {
-                super::agents::terminal(ui, form, skin, actions);
+                match form.driver {
+                    Driver::Redis => super::redis::agents(ui, skin),
+                    Driver::Sqlite
+                    | Driver::Postgres
+                    | Driver::MySql
+                    | Driver::BigQuery
+                    | Driver::Files => {
+                        super::agents::terminal(ui, form, skin, actions);
+                    }
+                }
             }
         });
 }
@@ -603,8 +638,6 @@ fn terminal_security(
     skin: &Skin,
     actions: &mut Vec<Action>,
 ) {
-    let role = TextRole::OBody;
-    let height = skin.field_height();
     let heading = skin.say(msgid("SSL mode"));
     terminal_row_of(ui, &heading, Group::Words.height(), skin, |ui, _| {
         let options = TLS_MODES.map(|(mode, label)| (mode, Choice::plain(label.english())));
@@ -628,6 +661,13 @@ fn terminal_security(
         intercept_warning(ui, skin);
         ui.add_space(8.0);
     }
+    terminal_ssh(ui, form, skin, actions);
+}
+
+/// The terminal look: the box that turns the SSH tunnel on, and its rows.
+fn terminal_ssh(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec<Action>) {
+    let role = TextRole::OBody;
+    let height = skin.field_height();
     terminal_row(ui, &skin.say(msgid("SSH tunnel")), skin, |ui, _| {
         let name = gettext(skin.locale, "Connect through SSH tunnel");
         terminal_check(

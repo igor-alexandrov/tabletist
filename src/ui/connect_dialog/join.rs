@@ -45,6 +45,8 @@ fn engine(driver: Driver) -> &'static str {
         Driver::Sqlite => "SQLite",
         Driver::BigQuery => "BigQuery",
         Driver::Files => "Files",
+        // Never listed: no Redis connection can be attached.
+        Driver::Redis => "Redis",
     }
 }
 

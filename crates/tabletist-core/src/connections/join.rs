@@ -52,12 +52,12 @@ pub fn joinable(connections: &[SavedConnection]) -> Vec<Joinable> {
                     .and_then(std::path::Path::file_name)
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default(),
-                Driver::BigQuery | Driver::Files => return None,
+                Driver::BigQuery | Driver::Files | Driver::Redis => return None,
             };
             // An SSH secret counts only where there is a tunnel: a server's.
             let tunnelled = match spec.driver {
                 Driver::Postgres | Driver::MySql => spec.ssh.is_some(),
-                Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
+                Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => false,
             };
             let ssh_secret = match tunnelled {
                 true => saved.ssh_secret,
@@ -68,7 +68,11 @@ pub fn joinable(connections: &[SavedConnection]) -> Vec<Joinable> {
                 .any(|mode| mode == PasswordMode::Ask);
             let no_database = match spec.driver {
                 Driver::MySql => spec.database.trim().is_empty(),
-                Driver::Postgres | Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
+                Driver::Postgres
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files
+                | Driver::Redis => false,
             };
             let blocked = match (asks, no_database) {
                 (true, _) => Some(Blocked::AsksPassword),
