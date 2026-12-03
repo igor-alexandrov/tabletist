@@ -17,6 +17,14 @@ pub const TIMEOUT: Duration = Duration::from_secs(30);
 /// The most of the command's stderr a failure says.
 const STDERR_CHARS: usize = 200;
 
+/// The most a password may be. A token is a few kilobytes at most: a
+/// command that prints more is stopped, and nothing it printed is kept.
+pub const STDOUT_MAX: usize = 64 * 1024;
+
+/// The most of the end of the command's stderr kept while it runs, to find
+/// its last line in.
+const STDERR_KEPT: usize = 4 * 1024;
+
 /// A line with a quote that is not closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unclosed;
@@ -99,6 +107,8 @@ pub enum Failure {
     Lines,
     /// What it printed is not UTF-8.
     NotText,
+    /// It printed more than [`STDOUT_MAX`] bytes, and was stopped.
+    TooMuch,
 }
 
 impl Failure {
@@ -123,6 +133,10 @@ impl Failure {
             Self::Nothing => "the password command printed nothing".into(),
             Self::Lines => "the password command printed more than one line".into(),
             Self::NotText => "the password command printed something that is not text".into(),
+            Self::TooMuch => format!(
+                "the password command printed more than {} KB",
+                STDOUT_MAX / 1024
+            ),
         }
     }
 }
@@ -162,34 +176,89 @@ pub async fn run_within(words: &[String], timeout: Duration) -> Result<String, F
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        // Stopped when the time is up: the wait is dropped with it.
+        // Stopped when the time is up: dropped with this function.
         .kill_on_drop(true);
     // No console window flashes up beside the app for a console program.
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let child = command
+    let mut child = command
         .spawn()
         .map_err(|error| Failure::Start(error.to_string()))?;
-    let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
-        Err(_) => return Err(Failure::TimedOut),
-        Ok(Err(error)) => return Err(Failure::Start(error.to_string())),
-        Ok(Ok(output)) => output,
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(Failure::Start("its output could not be read".into()));
     };
-    if !output.status.success() {
+    // Both streams are read as it runs, each into a bounded buffer: a
+    // command that never stops printing cannot fill the app's memory.
+    let ran = tokio::time::timeout(timeout, async {
+        let (printed, stderr) = tokio::join!(head(stdout, STDOUT_MAX), tail(stderr, STDERR_KEPT));
+        if printed.is_none() {
+            // Too much: it is stopped, and waited for below.
+            let _ = child.start_kill();
+        }
+        (printed, stderr, child.wait().await)
+    })
+    .await;
+    let Ok((printed, stderr, status)) = ran else {
+        return Err(Failure::TimedOut);
+    };
+    let printed = printed.ok_or(Failure::TooMuch)?;
+    let status = status.map_err(|error| Failure::Start(error.to_string()))?;
+    if !status.success() {
         return Err(Failure::Status {
-            code: output.status.code(),
-            stderr: last_line(&output.stderr),
+            code: status.code(),
+            stderr: last_line(&stderr),
         });
     }
-    let printed = String::from_utf8(output.stdout).map_err(|_| Failure::NotText)?;
-    let password = printed.trim_end_matches(['\r', '\n']);
-    if password.is_empty() {
+    password_of(printed)
+}
+
+/// The password in what the command printed: one line, less one line
+/// ending at its end. A blank line after it is a second line.
+fn password_of(printed: Vec<u8>) -> Result<String, Failure> {
+    let printed = String::from_utf8(printed).map_err(|_| Failure::NotText)?;
+    let line = match printed.strip_suffix('\n') {
+        Some(line) => line.strip_suffix('\r').unwrap_or(line),
+        None => &printed,
+    };
+    if line.is_empty() {
         return Err(Failure::Nothing);
     }
-    if password.contains('\n') {
+    if line.contains(['\n', '\r']) {
         return Err(Failure::Lines);
     }
-    Ok(password.to_owned())
+    Ok(line.to_owned())
+}
+
+/// All of `stream`, or `None` once it is longer than `most` bytes; it is
+/// read no further then.
+async fn head(mut stream: impl tokio::io::AsyncRead + Unpin, most: usize) -> Option<Vec<u8>> {
+    use tokio::io::AsyncReadExt as _;
+    let mut kept = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match stream.read(&mut chunk).await {
+            Ok(0) | Err(_) => return Some(kept),
+            Ok(read) if kept.len() + read > most => return None,
+            Ok(read) => kept.extend_from_slice(&chunk[..read]),
+        }
+    }
+}
+
+/// The last `most` bytes of `stream`, read to its end.
+async fn tail(mut stream: impl tokio::io::AsyncRead + Unpin, most: usize) -> Vec<u8> {
+    use tokio::io::AsyncReadExt as _;
+    let mut kept = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match stream.read(&mut chunk).await {
+            Ok(0) | Err(_) => return kept,
+            Ok(read) => {
+                kept.extend_from_slice(&chunk[..read]);
+                let over = kept.len().saturating_sub(most);
+                kept.drain(..over);
+            }
+        }
+    }
 }
 
 /// The last line of `stderr` with anything in it, trimmed, at most
@@ -346,7 +415,37 @@ mod tests {
             assert_eq!(run(&sh("true")).await, Err(Failure::Nothing));
             assert_eq!(run(&sh("printf '\\n'")).await, Err(Failure::Nothing));
             assert_eq!(run(&sh("printf 'a\\nb\\n'")).await, Err(Failure::Lines));
+            assert_eq!(
+                run(&sh("printf 'token\\n\\n'")).await,
+                Err(Failure::Lines),
+                "a blank line after it is a second line"
+            );
+            assert_eq!(run(&sh("printf 'token\\r'")).await, Err(Failure::Lines));
             assert_eq!(run(&sh("printf '\\377'")).await, Err(Failure::NotText));
+        }
+
+        #[tokio::test]
+        async fn a_command_that_never_stops_printing_is_stopped() {
+            let started = std::time::Instant::now();
+            assert_eq!(run(&sh("yes")).await, Err(Failure::TooMuch));
+            // Stopped at once, not at the timeout.
+            assert!(started.elapsed() < Duration::from_secs(10));
+            // Its stderr is read to the end, its last line kept.
+            let noisy = run(&sh(
+                "yes noise | head -n 200000 >&2; echo 'ERROR: last' >&2; exit 4",
+            ))
+            .await
+            .unwrap_err();
+            assert_eq!(
+                noisy,
+                Failure::Status {
+                    code: Some(4),
+                    stderr: Some("ERROR: last".into())
+                }
+            );
+            // A long token is not too much.
+            let token = "t".repeat(STDOUT_MAX - 1);
+            assert_eq!(run(&sh(&format!("echo {token}"))).await.unwrap(), token);
         }
 
         #[tokio::test]
