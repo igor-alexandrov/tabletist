@@ -251,8 +251,13 @@ pub struct App {
     /// The window's own title bar the connection bar shares (macOS),
     /// measured from the window every frame; zero elsewhere.
     pub titlebar: TitleBar,
-    /// The OS theme seen last frame, to notice light/dark switches.
+    /// The OS theme seen last frame, to notice light/dark switches: the
+    /// window's, else the desktop's (`desktop_scheme`).
     system_theme: Option<egui::Theme>,
+    /// The light or dark the desktop prefers, where the window does not
+    /// say it (Linux, through the portal: `crate::color_scheme`). `None`
+    /// until read, and where the desktop names neither.
+    desktop_scheme: Option<egui::Theme>,
     /// Whether the desktop's themes are followed (not in tests or a demo's
     /// screenshot).
     pub(crate) follow_desktop: bool,
@@ -528,6 +533,7 @@ impl App {
             host_keys_error,
             titlebar: TitleBar::default(),
             system_theme: None,
+            desktop_scheme: None,
             follow_desktop: false,
             theme_changed: false,
             window_theme: egui::SystemTheme::SystemDefault,
@@ -5585,6 +5591,9 @@ impl App {
                 self.font_read = true;
             }
             Event::Fonts(families) => self.installed_fonts = families,
+            // Drawn by the next `logic`, which sees the system's light or
+            // dark change.
+            Event::ColorScheme(scheme) => self.desktop_scheme = scheme,
             Event::Theme { asked, read } => {
                 // Reads end in any order: one older than the newest taken
                 // saw a theme of Omarchy's that is gone, and one that read
@@ -9251,8 +9260,15 @@ impl App {
             // Not in tests or a demo's screenshot, which must not watch the
             // user's directories any more than they scan them.
             self.watch_settings();
+            // Linux, where the window does not say it (macOS and Windows
+            // do): before the first frame, which would draw a light
+            // desktop's window dark, and then on each change.
+            if cfg!(target_os = "linux") {
+                self.desktop_scheme = self.backend.read_color_scheme();
+                self.backend.send(Command::FollowColorScheme);
+            }
         }
-        self.system_theme = ctx.system_theme();
+        self.system_theme = self.system_theme(ctx);
         self.palette = self.resolve_palette();
         self.apply_style(ctx);
         // In tests and the demo too: the zones are a database, not the
@@ -9551,6 +9567,13 @@ impl App {
         }
     }
 
+    /// The light or dark of the system: the window's, else the desktop's
+    /// where the window does not say (Linux). `None` where neither names
+    /// one, which draws dark.
+    fn system_theme(&self, ctx: &egui::Context) -> Option<egui::Theme> {
+        ctx.system_theme().or(self.desktop_scheme)
+    }
+
     fn resolve_palette(&self) -> Palette {
         theme::resolve(
             &self.look,
@@ -9580,7 +9603,7 @@ impl App {
         }
         let scanned = self.themes.poll();
         let read = std::mem::take(&mut self.desktop_read);
-        let system = ctx.system_theme();
+        let system = self.system_theme(ctx);
         if scanned || renamed || read || system != self.system_theme {
             self.system_theme = system;
             let palette = self.resolve_palette();
@@ -11055,6 +11078,56 @@ mod tests {
         assert_eq!(harness.app.palette, nord.with_readable_labels());
         // Tests do not follow the desktop: no scan of the themes directory.
         assert!(!harness.app.themes.loading());
+    }
+
+    #[test]
+    fn system_follows_the_desktops_light_or_dark_where_the_window_does_not_say() {
+        // Linux's classic look, and the Omarchy look on another desktop
+        // than Omarchy's: the window names no system theme there.
+        for (look, theme) in [
+            (
+                crate::theme::Look::standard(),
+                crate::settings::Theme::System,
+            ),
+            (crate::theme::Look::omarchy(), crate::settings::Theme::Unset),
+        ] {
+            let mut harness = Harness::new();
+            harness.app.look = look;
+            harness.app.themes = Catalog::preview(Vec::new(), false);
+            let settings = Settings {
+                theme: theme.clone(),
+                ..harness.app.settings.clone()
+            };
+            harness.app.apply_settings(settings);
+            let mut told = |scheme| {
+                harness
+                    .app
+                    .apply(Action::Backend(Event::ColorScheme(scheme)));
+                harness.app.logic(&harness.ctx.clone());
+                harness.app.palette
+            };
+            assert_eq!(
+                told(Some(egui::Theme::Light)),
+                Palette::light(),
+                "{}",
+                look.name
+            );
+            // A change while running.
+            assert_eq!(
+                told(Some(egui::Theme::Dark)),
+                Palette::dark(),
+                "{}",
+                look.name
+            );
+            assert_eq!(
+                told(Some(egui::Theme::Light)),
+                Palette::light(),
+                "{}",
+                look.name
+            );
+            // The desktop names neither (no portal, no preference): dark.
+            assert_eq!(told(None), Palette::dark(), "{}", look.name);
+        }
     }
 
     /// A harness in the terminal look, following an Omarchy palette, with

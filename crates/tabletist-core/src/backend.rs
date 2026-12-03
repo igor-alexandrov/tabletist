@@ -250,6 +250,10 @@ pub enum Command {
     },
     /// Reads the time zone database whole. Answered with [`Event::Zones`].
     LoadZones,
+    /// Follows the light or dark the desktop prefers, where the window
+    /// does not say it ([`crate::color_scheme`]). Answered with
+    /// [`Event::ColorScheme`] once read, and on each change.
+    FollowColorScheme,
     /// Opens the settings file `path` in the editor, written from `text`
     /// first when it is not there. Answered with
     /// [`Event::SettingsFileOpened`].
@@ -598,6 +602,9 @@ pub enum Event {
     Fonts(Vec<String>),
     /// The time zone database, read whole ([`Command::LoadZones`]).
     Zones(Arc<crate::zones::Zones>),
+    /// The light or dark the desktop prefers, `None` where it names
+    /// neither ([`Command::FollowColorScheme`]).
+    ColorScheme(Option<egui::Theme>),
     /// The settings file changed on disk: its text. `own` when it is, byte
     /// for byte, what the backend itself wrote there last: the app's own
     /// save coming back, which it must not take for someone else's change.
@@ -648,6 +655,9 @@ impl Outbox {
         }
     }
 }
+
+/// The most [`Backend::read_color_scheme`] waits for the portal.
+pub const COLOR_SCHEME_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 
 pub struct Backend {
     commands: Option<tokio_mpsc::UnboundedSender<Command>>,
@@ -789,6 +799,22 @@ impl Backend {
         if commands.send(command).is_err() {
             log::error!("the backend has stopped");
         }
+    }
+
+    /// The light or dark the desktop prefers, read on the runtime while
+    /// the caller waits: before the first frame, which would otherwise be
+    /// drawn dark on a light desktop. A portal that is slow to answer
+    /// holds the window up for [`COLOR_SCHEME_WAIT`] at most, and its
+    /// answer comes later through [`Command::FollowColorScheme`]. `None`
+    /// without a runtime (tests), and where the window says it itself.
+    pub fn read_color_scheme(&self) -> Option<egui::Theme> {
+        let runtime = self.runtime.as_ref()?;
+        runtime.block_on(async {
+            tokio::time::timeout(COLOR_SCHEME_WAIT, crate::color_scheme::read())
+                .await
+                .ok()
+                .flatten()
+        })
     }
 
     /// Events that arrived since the last poll. Never blocks.
@@ -2638,6 +2664,12 @@ impl Worker {
                     outbox.emit(Event::Zones(Arc::new(crate::zones::Zones::load())));
                 });
             }
+            Command::FollowColorScheme => {
+                let outbox = self.outbox.clone();
+                tokio::spawn(crate::color_scheme::follow(move |scheme| {
+                    outbox.emit(Event::ColorScheme(scheme));
+                }));
+            }
             Command::EditSettingsFile { path, text } => {
                 let outbox = self.outbox.clone();
                 let written = Arc::clone(&self.saves.settings_written);
@@ -2825,6 +2857,7 @@ fn session_of(command: &Command) -> SessionId {
         | Command::Save { .. }
         | Command::WatchSettings { .. }
         | Command::LoadZones
+        | Command::FollowColorScheme
         | Command::EditSettingsFile { .. }
         | Command::RevealSettingsFile { .. }
         | Command::OpenKeysList { .. }
@@ -2901,6 +2934,7 @@ fn requests_of(command: &Command) -> Vec<RequestId> {
         | Command::Save { .. }
         | Command::WatchSettings { .. }
         | Command::LoadZones
+        | Command::FollowColorScheme
         | Command::EditSettingsFile { .. }
         | Command::RevealSettingsFile { .. }
         | Command::OpenKeysList { .. }
@@ -3048,6 +3082,7 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
         | Command::Save { .. }
         | Command::WatchSettings { .. }
         | Command::LoadZones
+        | Command::FollowColorScheme
         | Command::EditSettingsFile { .. }
         | Command::RevealSettingsFile { .. }
         | Command::OpenKeysList { .. }
@@ -3484,6 +3519,7 @@ async fn run_session(
             | Command::Save { .. }
             | Command::WatchSettings { .. }
             | Command::LoadZones
+            | Command::FollowColorScheme
             | Command::EditSettingsFile { .. }
             | Command::RevealSettingsFile { .. }
             | Command::OpenKeysList { .. }

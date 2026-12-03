@@ -276,6 +276,7 @@ impl Live {
                 | Command::Save { .. }
                 | Command::WatchSettings { .. }
                 | Command::LoadZones
+                | Command::FollowColorScheme
                 | Command::EditSettingsFile { .. }
                 | Command::RevealSettingsFile { .. }
                 | Command::OpenKeysList { .. }
