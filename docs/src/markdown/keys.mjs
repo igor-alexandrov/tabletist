@@ -29,7 +29,7 @@ const NAMED = [
 	'Down',
 	'Left',
 	'Right',
-	'F1[0-2]',
+	'F1[0-9]',
 	'F[1-9]',
 ];
 

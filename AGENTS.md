@@ -237,6 +237,23 @@ uses 24).
   its first cell (`#rows-per-page`), and a Keys or Press column has its keys
   drawn as keycaps. Write keys there as `Ctrl+Shift+C`, joined by `+`;
   `npm test` covers how a cell is split into keys and words.
+- The header's look switch (macOS, Windows, Omarchy) shows one look's keys
+  and text. A key in a sentence is `:key[Mod+Alt+C]{omarchy="`gy`"}`: the
+  label is the key in every look, with Mod as Cmd or Ctrl, and `mac`,
+  `win` or `omarchy` give a look its own (in backticks, a vim sequence or
+  a `:` command). Text for some looks is `:look[...]{omarchy all}` or a
+  `:::look{mac win all}` block, shown in the looks it names; `all` keeps it
+  in the reading with every look written out, which pages show without
+  JavaScript and the `.md` copies and `llms-full.txt` are built from
+  (`docs/src/markdown/written.mjs`). Leave out `all` for a look's own
+  wording of what an `all` passage beside it says for every look. A key
+  with Mod that the Omarchy look sees needs an `omarchy` value, or the
+  build fails; a key table's Mod follows the same rule. A key table follows
+  the switch only inside a `:look` passage; outside one it is drawn as
+  written, in every look. Keep a marker on one line, leave a blank line
+  between a table and a closing `:::`, and write a `[` or `]` key as `\[`
+  or `\]` in a label; put no marker in a heading (the build fails). `npm run check` fails on a marker left as
+  text, an empty page, and a `:::` a table swallowed.
 - A `:::caution` aside is for what can lose work or write where it should
   not (production, read-only, edits discarded without asking); a `:::note`
   for what a reader needs before a task (a writable connection, a server

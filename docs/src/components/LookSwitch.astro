@@ -1,0 +1,85 @@
+---
+// The look switch: which of the three looks, macOS, Windows or Omarchy, the
+// pages show keys and text for (src/markdown/looks.mjs). ThemeSelect.astro
+// puts it in the header and in the menu's footer on a narrow screen.
+// ThemeProvider.astro sets the look before the page is drawn; a click here
+// changes it on <html data-look>, which tabletist.css reads, and keeps it
+// for every page. Without JavaScript it is hidden and the pages read with
+// every look written out.
+const looks = [
+	{ value: 'mac', label: 'macOS' },
+	{ value: 'win', label: 'Windows' },
+	{ value: 'omarchy', label: 'Omarchy' },
+];
+---
+
+<tabletist-look-switch class="look-switch" title="Show the keys and text of one look">
+	<fieldset>
+		<legend class="sr-only">Look</legend>
+		<svg class="look-switch-icon" width="16" height="16" viewBox="0 0 18 18" aria-hidden="true">
+			<rect x="1.5" y="4" width="15" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"></rect>
+			<path d="M4.5 7h1M8.5 7h1M12.5 7h1M5 11h8" stroke="currentColor" stroke-width="1.4"></path>
+		</svg>
+		{
+			looks.map(({ value, label }) => (
+				<label>
+					<input type="radio" value={value} autocomplete="off" />
+					<span>{label}</span>
+				</label>
+			))
+		}
+	</fieldset>
+</tabletist-look-switch>
+
+<script>
+	const KEY = 'tabletist-look';
+	const LOOKS = ['mac', 'win', 'omarchy'];
+
+	/** Hides the "On this page" entries whose heading this look does not show. */
+	function followToc() {
+		for (const link of document.querySelectorAll<HTMLAnchorElement>('starlight-toc a, mobile-starlight-toc a')) {
+			let id = link.hash.slice(1);
+			try {
+				id = decodeURIComponent(id);
+			} catch {
+				// A malformed hash is looked up as it is written.
+			}
+			const heading = id ? document.getElementById(id) : null;
+			const hidden = heading !== null && heading.closest('[data-looks]') !== null && heading.getClientRects().length === 0;
+			const item = link.closest('li');
+			if (item) item.style.display = hidden ? 'none' : '';
+		}
+	}
+
+	function show(look: string) {
+		document.documentElement.dataset.look = look;
+		for (const input of document.querySelectorAll<HTMLInputElement>('tabletist-look-switch input')) {
+			input.checked = input.value === look;
+		}
+		followToc();
+	}
+
+	let switches = 0;
+
+	class LookSwitch extends HTMLElement {
+		connectedCallback() {
+			// Each copy (the header's, the menu's) is a radio group of its own.
+			const name = `tabletist-look-${switches++}`;
+			for (const input of this.querySelectorAll<HTMLInputElement>('input')) {
+				input.name = name;
+				input.checked = input.value === document.documentElement.dataset.look;
+				input.addEventListener('change', () => {
+					if (!input.checked || !LOOKS.includes(input.value)) return;
+					try {
+						localStorage.setItem(KEY, input.value);
+					} catch {
+						// Without storage the choice lasts for this page.
+					}
+					show(input.value);
+				});
+			}
+		}
+	}
+	customElements.define('tabletist-look-switch', LookSwitch);
+	followToc();
+</script>

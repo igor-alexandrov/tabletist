@@ -5,10 +5,15 @@
 //   which tabletist.css draws as a list, a link anchor on each row named after
 //   the option ("Rows per page" is #rows-per-page), and its last header on
 //   each last cell, as the label the list writes before the default.
-// - A key column (Keys, Press) has its keys drawn as keycaps.
+// - A key column (Keys, Press) has its keys drawn as keycaps: in a :look
+//   passage (directives.mjs), as each look that sees it draws them; outside
+//   one, as they are written, since a page not yet marked writes its tables
+//   for one look (Omarchy keys for Omarchy, macOS for macOS).
 
 import GithubSlugger from 'github-slugger';
-import { splitCode, splitKeys } from './keys.mjs';
+import { lookKey, writtenCodeNodes, writtenNodes } from './caps.mjs';
+import { splitKeys } from './keys.mjs';
+import { checkKey, looksOf, seenThrough, writtenFor } from './looks.mjs';
 
 const OPTION_HEADERS = [
 	['Option', 'Key', 'Menu'],
@@ -32,32 +37,36 @@ function copy(node) {
 	};
 }
 
-const element = (tagName, properties, children) => ({ type: 'element', tagName, properties, children });
-const text = (value) => ({ type: 'text', value });
-
-/** One combination: <kbd><kbd>Ctrl</kbd>+<kbd>P</kbd></kbd>, as HTML writes one. */
-function keycaps(keys) {
-	const children = keys.flatMap((key, index) => [
-		...(index > 0 ? [text('+')] : []),
-		element('kbd', {}, [text(key)]),
-	]);
-	return element('kbd', {}, children);
-}
-
-function partsToNodes(parts) {
-	return parts.map((part) =>
-		part.keys ? keycaps(part.keys) : part.code !== undefined ? element('code', {}, [text(part.code)]) : text(part.text),
-	);
-}
-
-/** A key cell's children, with its keys as keycaps. */
-function keyCell(cell) {
+/**
+ * A key cell's children: its text as keys for every look that sees the
+ * table (`seen`), or as written when the table is in no passage
+ * (`marked` false); its code spans as keycaps; and anything else, such as
+ * a marked key, as it is.
+ */
+function keyCell(cell, seen, marked) {
 	const children = cell.children.flatMap((child) => {
-		if (child.type === 'text') return partsToNodes(splitKeys(child.value));
-		if (isElement(child, 'code')) return partsToNodes(splitCode(textOf(child)));
+		if (child.type === 'text') {
+			if (!splitKeys(child.value).some((part) => part.keys)) return [copy(child)];
+			checkKey(child.value, {}, writtenFor(seen));
+			if (!marked) return writtenNodes(child.value);
+			return [lookKey(child.value, {}, seen, writtenNodes(child.value))];
+		}
+		if (isElement(child, 'code')) return writtenCodeNodes(textOf(child));
 		return [copy(child)];
 	});
 	return { ...copy(cell), children };
+}
+
+/** The looks of each passage (directives.mjs) a node sits in, outermost first. */
+function passagesAt(node, ctx) {
+	const passages = [];
+	for (let parent = ctx.parent(node); parent; parent = ctx.parent(parent)) {
+		const looks = parent.properties?.dataLooks;
+		if (parent.type === 'element' && (parent.properties?.className ?? []).includes('look-text') && looks) {
+			passages.unshift(looksOf(Object.fromEntries(String(looks).split(' ').map((look) => [look, '']))));
+		}
+	}
+	return passages;
 }
 
 // A table drawn with display: block or flex is no longer a table to some
@@ -77,7 +86,7 @@ export function tablesPlugin() {
 		name: 'tabletist-tables',
 		element: {
 			filter: ['table'],
-			visit(table) {
+			visit(table, ctx) {
 				const head = childrenOf(childrenOf(table, 'thead')[0], 'tr')[0];
 				if (!head) return;
 				const headers = cellsOf(head).map((cell) => textOf(cell).trim());
@@ -92,6 +101,8 @@ export function tablesPlugin() {
 					result.properties.className = [...(result.properties.className ?? []), 'options'];
 					markRoles(result);
 				}
+				const passages = passagesAt(table, ctx);
+				const seen = seenThrough(passages);
 				const body = childrenOf(result, 'tbody')[0];
 				for (const row of childrenOf(body, 'tr')) {
 					const cells = cellsOf(row);
@@ -104,7 +115,7 @@ export function tablesPlugin() {
 					for (const column of keyColumns) {
 						if (!cells[column]) continue;
 						const index = row.children.indexOf(cells[column]);
-						row.children[index] = keyCell(cells[column]);
+						row.children[index] = keyCell(cells[column], seen, passages.length > 0);
 					}
 				}
 				return result;

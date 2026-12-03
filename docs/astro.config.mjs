@@ -28,6 +28,10 @@ export default defineConfig({
 			components: {
 				// Adds the Simple Analytics image for visits without JavaScript.
 				Footer: './src/components/Footer.astro',
+				// The look switch (LookSwitch.astro) before the theme menu, and
+				// the script that sets the look before the page is drawn.
+				ThemeSelect: './src/components/ThemeSelect.astro',
+				ThemeProvider: './src/components/ThemeProvider.astro',
 			},
 			head: [
 				// Simple Analytics: cookie-free visit counts, in igor.works'

@@ -224,3 +224,98 @@
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 	}
 }
+
+/* The look switch (src/components/LookSwitch.astro): three radio buttons
+   drawn as one pill, the chosen one filled as the sidebar marks the page
+   you are on. Without JavaScript no look is set, and it is hidden. */
+:root:not([data-look]) .look-switch {
+	display: none;
+}
+.look-switch fieldset {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	color: var(--sl-color-gray-3);
+}
+.look-switch label {
+	position: relative;
+	display: inline-flex;
+}
+.look-switch label:first-of-type {
+	margin-inline-start: 0.125rem;
+}
+.look-switch input {
+	position: absolute;
+	inset: 0;
+	opacity: 0;
+	margin: 0;
+	cursor: pointer;
+}
+.look-switch label span {
+	display: inline-flex;
+	align-items: center;
+	height: 1.625rem;
+	padding: 0 0.625rem;
+	border-radius: 999px;
+	font-size: var(--sl-text-sm);
+	color: var(--sl-color-gray-2);
+}
+.look-switch label:hover span {
+	color: var(--sl-color-white);
+	background: var(--sl-color-gray-6);
+}
+.look-switch input:checked + span {
+	/* No bolder weight: the pill keeps its width as the choice moves. */
+	color: var(--sl-color-text-accent);
+	background: var(--sl-color-accent-low);
+}
+.look-switch input:focus-visible + span {
+	outline: 2px solid var(--sl-color-accent);
+	outline-offset: 2px;
+}
+.look-switch .look-switch-icon {
+	flex: none;
+}
+/* The three as one pill: a hairline around them. */
+.look-switch fieldset {
+	position: relative;
+}
+.look-switch fieldset::after {
+	content: '';
+	position: absolute;
+	inset: -2px -2px -2px calc(16px + 0.375rem - 2px);
+	border: 1px solid var(--sl-color-gray-5);
+	border-radius: 999px;
+	pointer-events: none;
+}
+/* In the menu's footer on a narrow screen, first, on a line of its own. */
+.mobile-preferences .look-switch {
+	order: -1;
+	flex-basis: 100%;
+	padding-block: 0.75rem 0.25rem;
+}
+
+/* What the look chosen shows (src/markdown/directives.mjs): the passages
+   that name it, and its keys. With no look chosen, the passages that name
+   all, and the keys as every look writes them. */
+:root:not([data-look]) [data-looks]:not([data-looks~='all']),
+:root[data-look='mac'] [data-looks]:not([data-looks~='mac']),
+:root[data-look='win'] [data-looks]:not([data-looks~='win']),
+:root[data-look='omarchy'] [data-looks]:not([data-looks~='omarchy']) {
+	display: none;
+}
+
+/* Keys in a sentence are caps too, and a combination never wraps. */
+.sl-markdown-content .look-key {
+	white-space: nowrap;
+}
+.sl-markdown-content .look-key [data-looks='all'] {
+	white-space: normal;
+}
+/* The macOS look's caps sit side by side, with no + between. */
+.sl-markdown-content kbd.mac > kbd + kbd {
+	margin-inline-start: 0.125em;
+}
