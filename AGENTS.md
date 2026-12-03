@@ -237,12 +237,16 @@ uses 24).
   its first cell (`#rows-per-page`), and a Keys or Press column has its keys
   drawn as keycaps. Write keys there as `Ctrl+Shift+C`, joined by `+`;
   `npm test` covers how a cell is split into keys and words.
-- The header's look switch (macOS, Windows, Omarchy) shows one look's keys
-  and text. A key in a sentence is ``:key[Mod+Alt+C]{omarchy="`gy`"}``: the
+- The header's look switch (macOS, Windows, Linux (Omarchy), Linux
+  (Classic)) shows one look's keys and text. A key in a sentence is ``:key[Mod+Alt+C]{omarchy="`gy`"}``: the
   label is the key in every look, with Mod as Cmd or Ctrl, and `mac`,
   `win` or `omarchy` give a look its own (in backticks, a vim sequence or
-  a `:` command). Text for some looks is `:look[...]{omarchy all}` or a
-  `:::look{mac win all}` block, shown in the looks it names; `all` keeps it
+  a `:` command). Linux's classic look, `linux`, binds Windows' keys: it
+  reads `win`'s value and takes none of its own. Text for some looks is
+  `:look[...]{omarchy all}` or a `:::look{mac win linux all}` block, shown
+  in the looks it names; name `linux` with `mac` and `win` for the classic
+  looks, but not for macOS or Windows the system (the menu bar, Finder,
+  the taskbar, `%APPDATA%`); `all` keeps it
   in the reading with every look written out, which pages show without
   JavaScript and the `.md` copies and `llms-full.txt` are built from
   (`docs/src/markdown/written.mjs`). Leave out `all` for a look's own

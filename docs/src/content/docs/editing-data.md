@@ -16,7 +16,7 @@ connection are edited the same way; what a save writes to the file is in
 
 ## Change a value
 
-:look[Select a cell and press Enter or F2, double-click it, or simply start typing. Tab moves to the next cell and keeps your change. In the Omarchy look `i` edits the cell, and its other keys are [its own](/tabletist/omarchy-keys/#editing).]{all}:look[Select a cell and press :key[Enter] or :key[F2], double-click it, or simply start typing. :key[Tab] moves to the next cell and keeps your change.]{mac win}:look[`i` edits the cell, and :key[Tab] moves to the next cell and keeps your change. The other keys are [the Omarchy look's own](/tabletist/omarchy-keys/#editing).]{omarchy}
+:look[Select a cell and press Enter or F2, double-click it, or simply start typing. Tab moves to the next cell and keeps your change. In the Omarchy look `i` edits the cell, and its other keys are [its own](/tabletist/omarchy-keys/#editing).]{all}:look[Select a cell and press :key[Enter] or :key[F2], double-click it, or simply start typing. :key[Tab] moves to the next cell and keeps your change.]{mac win linux}:look[`i` edits the cell, and :key[Tab] moves to the next cell and keeps your change. The other keys are [the Omarchy look's own](/tabletist/omarchy-keys/#editing).]{omarchy}
 
 Switching to another app leaves the editor open with what you typed, and
 you go on typing when you are back.
@@ -35,7 +35,7 @@ reach the row panel's fields, or double-click the value there.
 
 :::
 
-:::look{mac win}
+:::look{mac win linux}
 | To | Press |
 | --- | --- |
 | Set the value to NULL | Mod+Backspace |
@@ -123,7 +123,7 @@ for a date or a timestamp. A pick rewrites the field's text, as typing
 would: what the line says is still what is stored.
 
 :look[The Omarchy look draws the month, and a timestamp's time, under its line, which says the day before the edit too (`was 15 jan`); they take no click, and their keys come later.]{omarchy all}
-:look[Turn the calendar off with **Show a calendar when editing dates** in Settings › General, or `:set nocalendar` in the Omarchy look: the line stays.]{all}:look[Turn the calendar off with **Show a calendar when editing dates** in Settings › General: the line stays.]{mac win}:look[Turn the calendar off with **calendar for dates** in Settings › General, or `:set nocalendar`: the line stays.]{omarchy}
+:look[Turn the calendar off with **Show a calendar when editing dates** in Settings › General, or `:set nocalendar` in the Omarchy look: the line stays.]{all}:look[Turn the calendar off with **Show a calendar when editing dates** in Settings › General: the line stays.]{mac win linux}:look[Turn the calendar off with **calendar for dates** in Settings › General, or `:set nocalendar`: the line stays.]{omarchy}
 
 #### Zones
 
@@ -228,7 +228,7 @@ the rows that match are listed under the cell with their ids.
 | Move in the list | Up, Down, Page Up, Page Down |
 | Set the cell to the highlighted row | Enter, or Tab to move on |
 | Take a row with the pointer | Click it |
-| Choose the column that labels the list | :look[Cmd/Ctrl+L, or click the label at the list's foot]{all}:look[:key[Mod+L], or click the label at the list's foot]{mac win}:look[:key[Ctrl+L]]{omarchy} |
+| Choose the column that labels the list | :look[Cmd/Ctrl+L, or click the label at the list's foot]{all}:look[:key[Mod+L], or click the label at the list's foot]{mac win linux}:look[:key[Ctrl+L]]{omarchy} |
 | Leave the cell as it was | Esc |
 
 The list is searched by the table's [label column](#the-label-column) and
@@ -252,16 +252,16 @@ in a new row and in a copy too. A key of several columns is edited as text.
 
 The label column is what a row of the other table is read by: each line of
 the list shows it beside the row's id, and it is what your text is searched
-in. :look[The foot of the list names it, **Label name · Automatic**. The Omarchy look names it in the status line.]{all}:look[The foot of the list names it, **Label name · Automatic**.]{mac win}:look[The status line names it.]{omarchy}
+in. :look[The foot of the list names it, **Label name · Automatic**. The Omarchy look names it in the status line.]{all}:look[The foot of the list names it, **Label name · Automatic**.]{mac win linux}:look[The status line names it.]{omarchy}
 
 Automatic is the table's first text column that is not a key. To pick
-another, press :look[Cmd/Ctrl+L or click the label at the foot]{all}:look[:key[Mod+L] or click the label at the foot]{mac win}:look[:key[Ctrl+L]]{omarchy}. A chooser opens
+another, press :look[Cmd/Ctrl+L or click the label at the foot]{all}:look[:key[Mod+L] or click the label at the foot]{mac win linux}:look[:key[Ctrl+L]]{omarchy}. A chooser opens
 beside the list. The cell stays in edit, with your text as you left it.
 
 | To | Press |
 | --- | --- |
 | Move in the chooser | Up, Down:look[ (`j` and `k` too in the Omarchy look)]{all}:look[ (`j` and `k` too)]{omarchy} |
-| :look[Jump to a column]{mac win all} | Type the letter its name begins with:look[ (not in the Omarchy look, where letters are keys)]{all} |
+| :look[Jump to a column]{mac win linux all} | Type the letter its name begins with:look[ (not in the Omarchy look, where letters are keys)]{all} |
 | Choose the highlighted line | Enter, or click it |
 | Close the chooser and keep the label | Esc |
 
@@ -283,7 +283,7 @@ The same choice can be made with no cell open, in the table's
 read-only connection, where no cell opens, that is where it is made.
 
 When a column you chose is renamed or dropped, the label goes back to
-Automatic and :look[the list says so once (the status line does, in the Omarchy look)]{all}:look[the list says so once]{mac win}:look[the status line says so once]{omarchy}. A table that has only its key column has nothing to choose, and
+Automatic and :look[the list says so once (the status line does, in the Omarchy look)]{all}:look[the list says so once]{mac win linux}:look[the status line says so once]{omarchy}. A table that has only its key column has nothing to choose, and
 says so.
 
 An id you type yourself is looked up when you leave the cell. If no row
@@ -304,8 +304,8 @@ appears with what you can do with them.
 - **Save** (:key[Mod+S]{omarchy="Ctrl+S"}) writes all of them in one transaction. Either
   every change is written or none is.
 - **Discard all** drops them, and shows its key:look[ (`:e!` in the Omarchy look)]{all}:look[ (`:e!`)]{omarchy}.
-  :look[In the macOS and Windows looks, Esc on the grid with no cell being edited asks before it drops them.]{all}:look[:key[Esc] on the grid with no cell being edited asks before it drops them.]{mac win}
-- **Review SQL**:look[ (Cmd/Ctrl+Shift+D; `:diff` in the Omarchy look)]{all}:look[ (:key[Mod+Shift+D])]{mac win}:look[ (`:diff`)]{omarchy} shows the
+  :look[In the macOS and Windows looks, Esc on the grid with no cell being edited asks before it drops them.]{all}:look[:key[Esc] on the grid with no cell being edited asks before it drops them.]{mac win linux}
+- **Review SQL**:look[ (Cmd/Ctrl+Shift+D; `:diff` in the Omarchy look)]{all}:look[ (:key[Mod+Shift+D])]{mac win linux}:look[ (`:diff`)]{omarchy} shows the
   statements a save will run.
   **Copy SQL** in that panel copies them.
 
@@ -336,7 +336,7 @@ screen.
 
 ## Add a row
 
-Press **Add row** in the table's header:look[, or Cmd/Ctrl+N while the rows are in front]{all}:look[, or :key[Mod+N] while the rows are in front]{mac win}. The new row appears at the top of the grid, with the cursor in
+Press **Add row** in the table's header:look[, or Cmd/Ctrl+N while the rows are in front]{all}:look[, or :key[Mod+N] while the rows are in front]{mac win linux}. The new row appears at the top of the grid, with the cursor in
 its first value that has to be given. :look[In the Omarchy look, `o` opens the row below the cursor's row and `O` above it.]{omarchy all}
 
 A new row is green until it is saved, and each of its cells says what the
@@ -363,7 +363,7 @@ transaction. Only the columns you set are sent, and **Review SQL** shows
 the `INSERT`. After the save the row shows what the database stored: its
 id, its defaults. It stays where it was until the next reload or sort.
 
-- :look[Backspace or Delete drops a new row that is not saved yet (`dd` in the Omarchy look).]{all}:look[:key[Backspace] or :key[Delete] drops a new row that is not saved yet.]{mac win}:look[`dd` drops a new row that is not saved yet.]{omarchy}
+- :look[Backspace or Delete drops a new row that is not saved yet (`dd` in the Omarchy look).]{all}:look[:key[Backspace] or :key[Delete] drops a new row that is not saved yet.]{mac win linux}:look[`dd` drops a new row that is not saved yet.]{omarchy}
   **Discard all** drops every new row with the other changes.
 - If the database refuses the row, nothing is written. The row stays, in
   red, with the database's words on it.
@@ -392,7 +392,7 @@ cannot be edited or deleted once it is saved.
 
 ## Duplicate a row
 
-:::look{mac win all}
+:::look{mac win linux all}
 Select a row and press :key[Mod+D], or **Duplicate** in the row panel's
 footer, under the row's fields. A copy of the row appears at the top of
 the grid as a new row, to be changed and saved like any other.
@@ -413,7 +413,7 @@ yanked row stays for the next `p`, through a reload too. `yy` also puts
 the row on the clipboard, unless it is a new row that is not saved yet.
 :::
 
-:::look{mac win all}
+:::look{mac win linux all}
 With several rows selected, :key[Mod+D] copies each of them: the copies
 stand at the top in the grid's order, and the first is the one to edit.
 :::
@@ -449,22 +449,22 @@ were cleared and why, and which were not copied and why.
 
 ## Delete a row
 
-:look[Select a row and press Backspace (Delete works too), or press **Delete** in the row panel. In the Omarchy look the key is `dd`.]{all}:look[Select a row and press :key[Backspace] (:key[Delete] works too), or press **Delete** in the row panel.]{mac win}:look[Select a row and press `dd`, or press **Delete** in the row panel.]{omarchy}
+:look[Select a row and press Backspace (Delete works too), or press **Delete** in the row panel. In the Omarchy look the key is `dd`.]{all}:look[Select a row and press :key[Backspace] (:key[Delete] works too), or press **Delete** in the row panel.]{mac win linux}:look[Select a row and press `dd`, or press **Delete** in the row panel.]{omarchy}
 The row is marked:
 it stays where it is, struck through on a red tint, until you save.
 Nothing has reached the database yet.
 
 Press the key again on a marked row to restore it, or press **Restore**
-in the row panel, or undo:look[ (Cmd/Ctrl+Z, `u` in the Omarchy look)]{all}:look[ (:key[Mod+Z])]{mac win}:look[ (`u`)]{omarchy}. Edits you had made to the row are
+in the row panel, or undo:look[ (Cmd/Ctrl+Z, `u` in the Omarchy look)]{all}:look[ (:key[Mod+Z])]{mac win linux}:look[ (`u`)]{omarchy}. Edits you had made to the row are
 kept while it is marked and come back with it. They are not saved while
 it is.
 
 A new row that is not saved yet is dropped by the same key, and leaves
 nothing to save.
 
-:::look{mac win all}
+:::look{mac win linux all}
 To delete several rows at once, select them first: click a row's number
-and Shift-click or :look[Cmd/Ctrl-click]{all}:look[Cmd-click]{mac}:look[Ctrl-click]{win} others, or select cells across the rows
+and Shift-click or :look[Cmd/Ctrl-click]{all}:look[Cmd-click]{mac}:look[Ctrl-click]{win linux} others, or select cells across the rows
 (hold :key[Shift] and press the :key[Up] or :key[Down] arrow). The footer says how many are
 selected. :key[Backspace] then marks every row the selection covers. Pressed again
 it restores them all, and where only some of them were marked it marks the

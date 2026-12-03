@@ -28,7 +28,7 @@ test('a key reads as every look writes it, then as each look draws it', async ()
 	const page = await html('Open it with :key[Mod+Alt+C]{omarchy="`gy`"} and pick.');
 	assert.match(page, /<span class="look-key"><span data-looks="all">Cmd\/Ctrl\+Alt\+C \(<code>gy<\/code> in the Omarchy look\)<\/span>/);
 	assert.equal(variant(page, 'mac'), `<kbd class="mac">${MAC_OPTION}${MAC_COMMAND}<kbd>C</kbd></kbd>`);
-	assert.equal(variant(page, 'win'), '<kbd><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd></kbd>');
+	assert.equal(variant(page, 'win linux'), '<kbd><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd></kbd>');
 	// A vim sequence is one cap, as the Omarchy look's key tables draw it.
 	assert.equal(variant(page, 'omarchy'), '<kbd><kbd>gy</kbd></kbd>');
 });
@@ -36,7 +36,7 @@ test('a key reads as every look writes it, then as each look draws it', async ()
 test('looks that draw a key alike share one span, and the macOS look draws its own', async () => {
 	const page = await html('Press :key[Esc].');
 	assert.equal(variant(page, 'mac'), '<kbd class="mac"><kbd>Esc</kbd></kbd>');
-	assert.equal(variant(page, 'win omarchy'), '<kbd><kbd>Esc</kbd></kbd>');
+	assert.equal(variant(page, 'win linux omarchy'), '<kbd><kbd>Esc</kbd></kbd>');
 	assert.equal((page.match(/look-variant/g) ?? []).length, 2);
 });
 
@@ -105,6 +105,13 @@ test('a list item made of passages alone is shown in their looks', async () => {
 	assert.match(page, /<li>In <span class="look-text" data-looks="omarchy">Omarchy<\/span> words.<\/li>/);
 });
 
+test("Linux's classic look draws its keys as the Windows look does", async () => {
+	const page = await html(':::look{mac win linux}\n| Keys | Do |\n| --- | --- |\n| Mod+Shift+C | Copy |\n\n:::\n\n:look[Press :key[Ctrl+Cmd+1]{win="Alt+1"}.]{linux}');
+	assert.match(page, /<div class="look-text" data-looks="mac win linux">/);
+	assert.equal(variant(page, 'win linux'), '<kbd><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd></kbd>');
+	assert.match(page, /<span class="look-text" data-looks="linux">Press <span class="look-key"><span data-looks="all">Alt\+1<\/span><span class="look-variant" data-looks="linux" data-pagefind-ignore=""><kbd><kbd>Alt<\/kbd>\+<kbd>1<\/kbd><\/kbd>/);
+});
+
 test('a key cell with no keys stays as it is', async () => {
 	const page = await html('| Keys | Do |\n| --- | --- |\n| Click a row’s number | Select it |');
 	assert.match(page, /<td>Click a row’s number<\/td>/);
@@ -113,7 +120,8 @@ test('a key cell with no keys stays as it is', async () => {
 test('a Mod the Omarchy look sees, and a look not known, fail the build', async () => {
 	await assert.rejects(html('Press :key[Mod+F].'), /Mod and no omarchy value/);
 	await assert.rejects(html('| Keys | Do |\n| --- | --- |\n| Mod+F | Filter |'), /Mod and no omarchy value/);
-	await assert.rejects(html(':look[Hi]{linux}'), /names linux/);
+	await assert.rejects(html(':look[Hi]{gnome}'), /names gnome/);
+	await assert.rejects(html('Press :key[Mod+R]{omarchy="`R`" linux="Ctrl+R"}.'), /names linux/);
 	// What only the reading with every look written out shows is written for every look.
 	await assert.rejects(html(':look[Hold :key[Mod+C] to copy.]{all}'), /Mod and no omarchy value/);
 });

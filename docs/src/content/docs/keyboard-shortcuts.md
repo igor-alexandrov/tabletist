@@ -3,21 +3,20 @@ title: Keyboard shortcuts
 description: The keys of the macOS and Windows looks, and where the Omarchy look's keys are.
 ---
 
-::::look{mac win all}
+::::look{mac win linux all}
 Press :key[?] in the app for a shorter version of this list, with the keys of
 the look you are using. It leaves out the keys of the dialogs and of the
 lists that open in an editor, which are here. Type in its search field
 to find a command by its name, its group or its keys (`ctrl+r`, `cmd r`,
-`⌘R`), or press keys in it with :look[Mod, Ctrl or Alt]{all}:look[:key[Cmd], :key[Ctrl] or :key[Alt]]{mac}:look[:key[Ctrl] or :key[Alt]]{win} held to list the commands
+`⌘R`), or press keys in it with :look[Mod, Ctrl or Alt]{all}:look[:key[Cmd], :key[Ctrl] or :key[Alt]]{mac}:look[:key[Ctrl] or :key[Alt]]{win linux} held to list the commands
 they are keys of. :key[Esc] clears the search, and closes the list once it is
 clear.
 
-The menu bar:look[ on macOS and Windows]{all} shows the keys of this page, and your
-own from **Settings › Keyboard**.
+:look[The menu bar:look[ on macOS and Windows]{all} shows the keys of this page, and your own from **Settings › Keyboard**.]{mac win all}
 
 A button with a key says it in its tooltip, dimmed after its name: the
 key that does the same in the pane the button is in. The tree's reload
-button says :look[**Reload ⌘R** on macOS and **Reload Ctrl+R** on Windows]{all}:look[**Reload ⌘R**]{mac}:look[**Reload Ctrl+R**]{win}:
+button says :look[**Reload ⌘R** on macOS and **Reload Ctrl+R** on Windows]{all}:look[**Reload ⌘R**]{mac}:look[**Reload Ctrl+R**]{win linux}:
 that key reloads the tree while the tree has the keyboard, and the rows
 while a table has it. A tab's close button names :key[Mod+W] on the tab in
 front only, the one that key closes.
@@ -48,14 +47,14 @@ keys of its own:
 [Omarchy keys](/tabletist/omarchy-keys/#settings--keyboard) lists them.
 :::
 
-::::look{mac win all}
+::::look{mac win linux all}
 Every key in this page is a default. **Settings › Keyboard** lists the
 commands with their keys and the scope each key works in: the same keys
 can do different things in different scopes (:key[Mod+N] is New connection in
 the picker and Add row on a table), and a key of the whole window counts
 in every scope. Click a shortcut and press the new keys: they are saved at
 once, and every list, hint and tooltip names them from then on. A key
-needs :look[Mod, Ctrl or Alt]{all}:look[:key[Cmd], :key[Ctrl] or :key[Alt]]{mac}:look[:key[Ctrl] or :key[Alt]]{win} with it, or is a function key (:key[F1] to :key[F19]).
+needs :look[Mod, Ctrl or Alt]{all}:look[:key[Cmd], :key[Ctrl] or :key[Alt]]{mac}:look[:key[Ctrl] or :key[Alt]]{win linux} with it, or is a function key (:key[F1] to :key[F19]).
 
 A key the system keeps, or one Tabletist keeps for itself (the keys that
 move, :key[Mod+1] to :key[9]), is refused, and so is one another command has in the
@@ -67,7 +66,7 @@ the pointer, a button that puts its defaults back (a default another
 command has been given since stays that command's); **Reset all…** puts
 every key back. The search field finds a command by
 its name or its group, or by its keys when you type them (`ctrl+r`) or
-press them in it with :look[Mod, Ctrl or Alt]{all}:look[:key[Cmd], :key[Ctrl] or :key[Alt]]{mac}:look[:key[Ctrl] or :key[Alt]]{win} held, and **Changed** lists the keys you changed. **Export cheat sheet**
+press them in it with :look[Mod, Ctrl or Alt]{all}:look[:key[Cmd], :key[Ctrl] or :key[Alt]]{mac}:look[:key[Ctrl] or :key[Alt]]{win linux} held, and **Changed** lists the keys you changed. **Export cheat sheet**
 saves the keys in force as a Markdown file.
 
 A few commands are not built yet, among them Ask AI, Explain and Commit:
@@ -80,7 +79,7 @@ in `settings.toml`, in
 [tables of their own](/tabletist/settings-file/#the-keys).
 ::::
 
-::::look{mac win all}
+::::look{mac win linux all}
 
 ## Connections
 
@@ -142,8 +141,8 @@ takes what you type (:key[Mod+P] opens the same search from anywhere):
 | Keys | Do |
 | --- | --- |
 | Up, Down | Move among the matches |
-| Return | Open the one picked |
-| Alt+Return | Open it in a new SQL editor |
+| Enter | Open the one picked |
+| Alt+Enter | Open it in a new SQL editor |
 | Esc | Clear the search |
 
 ## Tables
@@ -210,7 +209,7 @@ These are the keys of the macOS and Windows looks. The Omarchy look has
 | Mod+D | [Duplicate the selected rows](/tabletist/editing-data/#duplicate-a-row), as new rows at the top of the grid |
 | Backspace, Delete | [Delete the row](/tabletist/editing-data/#delete-a-row): mark it for deletion, or restore a marked row. A new row that is not saved yet is dropped |
 | Shift+arrows | [Select cells](/tabletist/browsing-data/#selecting) from the selected one. :key[Shift] with a click, or a drag, selects through to the clicked cell. :key[Backspace] then [deletes their rows](/tabletist/editing-data/#delete-a-row) |
-| Click a row's number | Select the row. Shift-click selects through to another, :look[Mod-click]{all}:look[Cmd-click]{mac}:look[Ctrl-click]{win} adds or takes out one |
+| Click a row's number | Select the row. Shift-click selects through to another, :look[Mod-click]{all}:look[Cmd-click]{mac}:look[Ctrl-click]{win linux} adds or takes out one |
 | Shift+Space | Select the rows of the selected cells |
 | Mod+A | Select every row loaded |
 | Mod+C, Mod+Shift+C | Copy the selection as tab-separated values, or its rows whole. One cell is copied as it is |
@@ -235,8 +234,8 @@ These are the keys of the macOS and Windows looks. The Omarchy look has
 | Keys | Do |
 | --- | --- |
 | Mod+T | New SQL editor |
-| Mod+Return | Run the statement at the cursor, the whole script or the selection, as Settings › Editor says |
-| Mod+Shift+Return | Run all |
+| Mod+Enter | Run the statement at the cursor, the whole script or the selection, as Settings › Editor says |
+| Mod+Shift+Enter | Run all |
 | Mod+. | Cancel the run |
 | Mod+Shift+F | Format |
 | Tab, Shift+Tab | Indent, outdent: at the cursor, or every line of the selection |
@@ -257,7 +256,7 @@ In the [History tab](/tabletist/sql-editor/#history):
 | Keys | Do |
 | --- | --- |
 | Up, Down | Move among the statements |
-| Mod+Return | Run the selected read again, in a new SQL editor |
+| Mod+Enter | Run the selected read again, in a new SQL editor |
 | Mod+C | Copy the selected statement |
 | Mod+F | Search the statements |
 | Mod+Alt+A | On an agent's statement: show its call in the Agents Log |

@@ -1,15 +1,20 @@
-// The three looks a page can be read in, and how a marked key reads in each.
+// The four looks a page can be read in, and how a marked key reads in each:
+// macOS, Windows, Linux's classic look (linux) and the Omarchy look.
 //
 // A page marks a key as :key[Mod+Alt+C]{omarchy="`gy`"}: the label is the
 // key in every look, Mod standing for Cmd in the macOS look and Ctrl in the
-// others, and mac, win or omarchy give a look a key of its own. A value in
-// backticks is a vim sequence or a : command. A passage is :look[...]{omarchy}
-// or a :::look{mac win} block, shown in the looks it names; it names all to
+// others, and mac, win or omarchy give a look a key of its own. Linux's
+// classic look binds the Windows look's keys (the app's Layout::Windows), so
+// it reads win's and has no value of its own. A value in backticks is a vim
+// sequence or a : command. A passage is :look[...]{omarchy} or a
+// :::look{mac win linux} block, shown in the looks it names; it names all to
 // be part of the reading with every look written out too (no JavaScript, the
 // .md copies): :look[In the Omarchy look `v` selects.]{omarchy all}.
 
-export const LOOKS = ['mac', 'win', 'omarchy'];
+export const LOOKS = ['mac', 'win', 'linux', 'omarchy'];
 const NAMES = [...LOOKS, 'all'];
+// The looks a :key can give a key of their own.
+const KEY_LOOKS = ['mac', 'win', 'omarchy'];
 
 /** The looks a passage's attributes name, or an error for a name not known. */
 export function looksOf(attributes) {
@@ -45,9 +50,9 @@ export function rowLooks(cellChildren, passageLooks) {
 // inside a word ("Modal").
 const MOD = /(?<![\p{L}\p{N}])Mod(?![\p{L}\p{N}])/gu;
 
-/** One look's key: its own value, or the label with Mod as Cmd or Ctrl. */
+/** One look's key: its own value (Windows' for Linux's classic look), or the label with Mod as Cmd or Ctrl. */
 export function keyFor(look, label, attributes = {}) {
-	const own = attributes[look];
+	const own = attributes[look === 'linux' ? 'win' : look];
 	if (own !== undefined && own !== '') return own;
 	return label.replace(MOD, look === 'mac' ? 'Cmd' : 'Ctrl');
 }
@@ -60,8 +65,8 @@ const hasMod = (label) => new RegExp(MOD.source, 'u').test(label);
  */
 export function checkKey(label, attributes, seen) {
 	if (label.trim() === '') throw new Error(':key[] has no key');
-	const unknown = Object.keys(attributes ?? {}).filter((name) => !LOOKS.includes(name));
-	if (unknown.length > 0) throw new Error(`:key[${label}] names ${unknown.join(', ')}, not one of ${LOOKS.join(', ')}`);
+	const unknown = Object.keys(attributes ?? {}).filter((name) => !KEY_LOOKS.includes(name));
+	if (unknown.length > 0) throw new Error(`:key[${label}] names ${unknown.join(', ')}, not one of ${KEY_LOOKS.join(', ')}`);
 	if (seen.has('omarchy') && hasMod(label) && !attributes?.omarchy) {
 		throw new Error(`:key[${label}] has Mod and no omarchy value, and the Omarchy look sees it`);
 	}
@@ -84,7 +89,9 @@ export function writtenKey(label, attributes = {}, seen = new Set(LOOKS)) {
 	const mac = keyFor('mac', label, attributes);
 	const win = keyFor('win', label, attributes);
 	const omarchy = keyFor('omarchy', label, attributes);
-	const both = seen.has('mac') && seen.has('win');
+	// Linux's classic look has Windows' keys, which "Ctrl" and "on Windows" already say.
+	const seesWin = seen.has('win') || seen.has('linux');
+	const both = seen.has('mac') && seesWin;
 	const asWindows = both && seen.has('omarchy') && omarchy === win;
 	let main;
 	if (both) {
@@ -92,7 +99,7 @@ export function writtenKey(label, attributes = {}, seen = new Set(LOOKS)) {
 		else if (hasMod(label) && !attributes.mac && !attributes.win) main = label.replace(MOD, 'Cmd/Ctrl');
 		else main = `${mac} on macOS, ${win} on Windows${asWindows ? ' and in the Omarchy look' : ''}`;
 	} else if (seen.has('mac')) main = mac;
-	else if (seen.has('win')) main = win;
+	else if (seesWin) main = win;
 	if (!seen.has('omarchy')) return main ?? label;
 	if (main === undefined) return omarchy;
 	return omarchy === main || asWindows ? main : `${main} (${omarchy} in the Omarchy look)`;
@@ -121,7 +128,7 @@ export function macKeys(keys) {
 	];
 }
 
-/** One combination's keys as the Windows and Omarchy looks draw them. */
+/** One combination's keys as the Windows, Linux classic and Omarchy looks draw them. */
 export function otherKeys(keys) {
 	return keys.map((key) => ({ key: key === 'Cmd/Ctrl' || key === 'Mod' ? 'Ctrl' : key }));
 }

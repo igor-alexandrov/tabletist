@@ -95,7 +95,7 @@ for (const [old, map] of Object.entries(moved)) {
 // the Markdown copies (src/markdown/written.mjs). One left as it is was not
 // read as one: a typo in its name, a table that swallowed a ::: line, or
 // a label broken over two lines, which leaves its {omarchy=...} as text.
-const MARKER = /:key\[|:look\[|:::look\b|\{(?:mac|win|omarchy|all)\b/;
+const MARKER = /:key\[|:look\[|:::look\b|\{(?:mac|win|linux|omarchy|all)\b/;
 // A ::: a table swallowed shows as a cell (or a paragraph) of colons. The
 // .md copies keep their asides' ::: lines, so only the pages are looked at.
 // A cell has attributes (src/markdown/tables.mjs gives it role="cell").

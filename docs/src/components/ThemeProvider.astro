@@ -2,7 +2,8 @@
 // Starlight's theme script, then the look's: before the page is drawn, the
 // look chosen on an earlier page (LookSwitch.astro), or a guess from the
 // system: a Mac, an iPhone or an iPad gets macOS, Windows gets Windows,
-// Linux gets Omarchy (Tabletist's look there), and anything else macOS.
+// Linux gets the Omarchy look (Tabletist's look there until you choose its
+// classic one), and anything else macOS.
 // Without JavaScript no look is set, and the pages read with every look
 // written out.
 import Default from '@astrojs/starlight/components/ThemeProvider.astro';
@@ -11,7 +12,7 @@ import Default from '@astrojs/starlight/components/ThemeProvider.astro';
 <Default />
 <script is:inline>
 	(() => {
-		const LOOKS = ['mac', 'win', 'omarchy'];
+		const LOOKS = ['mac', 'win', 'linux', 'omarchy'];
 		let look = null;
 		try {
 			look = localStorage.getItem('tabletist-look');

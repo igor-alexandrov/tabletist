@@ -125,7 +125,7 @@ least rows per answer and statement timeout of the Files connection's
 and theirs. **Read** lets agents read a connection. Set
 it in any of these places:
 
-- In Connections: :look[a row's "…" menu, or `a` on a row in the Omarchy look.]{all}:look[a row's "…" menu.]{mac win}:look[a row's "…" menu, or `a` on a row.]{omarchy}
+- In Connections: :look[a row's "…" menu, or `a` on a row in the Omarchy look.]{all}:look[a row's "…" menu.]{mac win linux}:look[a row's "…" menu, or `a` on a row.]{omarchy}
 - In the connection's form: its **Agents** section, which also has the
   rows per answer and the statement timeout.
 - In the connection's Agents tab, while it says agents can't use it:
@@ -231,7 +231,7 @@ waits for your answer: see [below](#changes-made-outside-tabletist).
 ## See what agents do
 
 Each connection window has an Agents tab for its connection. It opens
-from the **Agents** entry at the bottom of the sidebar, from :look[Cmd+Option+A on macOS, Ctrl+Alt+A on Windows, or `ga` and `:agents` in the Omarchy look, from quick open on macOS and Windows]{all}:look[:key[Mod+Alt+A], from quick open]{mac win}:look[`ga` and `:agents`]{omarchy}, from Connections, and from
+from the **Agents** entry at the bottom of the sidebar, from :look[Cmd+Option+A on macOS, Ctrl+Alt+A on Windows, or `ga` and `:agents` in the Omarchy look, from quick open on macOS and Windows]{all}:look[:key[Mod+Alt+A], from quick open]{mac win linux}:look[`ga` and `:agents`]{omarchy}, from Connections, and from
 **Show Agents tab** in **Settings › Agents**. Nothing an agent does opens
 it for you.
 

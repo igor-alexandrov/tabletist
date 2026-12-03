@@ -30,7 +30,7 @@ follows it.
 
 ## Read-only and read-write
 
-The toolbar's switch:look[ (Cmd/Ctrl+Shift+M; `:ro` and `:rw` in the Omarchy look)]{all}:look[ (:key[Mod+Shift+M])]{mac win}:look[ (`:ro` and `:rw`)]{omarchy} sets what a run may do.
+The toolbar's switch:look[ (Cmd/Ctrl+Shift+M; `:ro` and `:rw` in the Omarchy look)]{all}:look[ (:key[Mod+Shift+M])]{mac win linux}:look[ (`:ro` and `:rw`)]{omarchy} sets what a run may do.
 
 - **Read-only.** The run happens in a read-only transaction that is
   rolled back. Nothing is changed.
@@ -51,7 +51,7 @@ an `UPDATE` or a `DELETE` with no `WHERE` or `LIMIT` of its own (a
 table with its `ON` counts as one), and a `TRUNCATE`. The
 question names the table and, where the sidebar has the database's count
 of its rows, about how many it holds: "Update every row in
-book_covers?". :look[**Cancel** sends nothing; **Run anyway** runs it. In the Omarchy look the question takes the status line's place: `y` runs, `n`, Enter or Esc does not.]{all}:look[**Cancel** sends nothing; **Run anyway** runs it.]{mac win}:look[The question takes the status line's place: `y` runs, `n`, :key[Enter] or :key[Esc] does not.]{omarchy}
+book_covers?". :look[**Cancel** sends nothing; **Run anyway** runs it. In the Omarchy look the question takes the status line's place: `y` runs, `n`, Enter or Esc does not.]{all}:look[**Cancel** sends nothing; **Run anyway** runs it.]{mac win linux}:look[The question takes the status line's place: `y` runs, `n`, :key[Enter] or :key[Esc] does not.]{omarchy}
 **Settings › Editor** can stop the question for
 `UPDATE` and `DELETE`; a `TRUNCATE` always asks.
 
@@ -103,9 +103,9 @@ back.
 
 ## Format
 
-**Format**:look[ (Cmd/Ctrl+Shift+F; in the Omarchy look `=` with the keyboard out of the text, and with [vim keys](#vim) `==` and `gg=G`)]{all}:look[ (:key[Mod+Shift+F])]{mac win}:look[ (`=` with the keyboard out of the text, and with [vim keys](#vim) `==` and `gg=G`)]{omarchy} lays
+**Format**:look[ (Cmd/Ctrl+Shift+F; in the Omarchy look `=` with the keyboard out of the text, and with [vim keys](#vim) `==` and `gg=G`)]{all}:look[ (:key[Mod+Shift+F])]{mac win linux}:look[ (`=` with the keyboard out of the text, and with [vim keys](#vim) `==` and `gg=G`)]{omarchy} lays
 queries out in river style, with reserved words in the case
-**Settings › Editor** sets:look[ (upper case on macOS and Windows and lower case in the Omarchy look until you choose, or as you typed them)]{all}:look[ (upper case until you choose, or as you typed them)]{mac win}:look[ (lower case until you choose, or as you typed them)]{omarchy}, the
+**Settings › Editor** sets:look[ (upper case on macOS and Windows and lower case in the Omarchy look until you choose, or as you typed them)]{all}:look[ (upper case until you choose, or as you typed them)]{mac win linux}:look[ (lower case until you choose, or as you typed them)]{omarchy}, the
 commas of a `SELECT`'s or a `WITH`'s list trailing or leading, and a
 `CASE`'s parts in by the indent set. It formats the statements in the selection, or the whole
 script when nothing is selected. Only whitespace and the case of
@@ -127,7 +127,7 @@ wraps long lines at the editor's width, each numbered once.
 
 With **Settings › Editor › Keybindings** set to Vim (the Omarchy look's
 own), the editor has vim's modes. A new tab is in insert mode, where you
-type as in any editor and the :look[status line (on macOS and Windows, the footer)]{all}:look[footer]{mac win}:look[status line]{omarchy} says `-- INSERT --`. :key[Esc] (or :key[Ctrl+\[]) goes to normal mode, where
+type as in any editor and the :look[status line (on macOS and Windows, the footer)]{all}:look[footer]{mac win linux}:look[status line]{omarchy} says `-- INSERT --`. :key[Esc] (or :key[Ctrl+\[]) goes to normal mode, where
 the cursor is a block and keys are commands; :key[Esc] there gives the keyboard
 up, to the results and the sidebar, where the keys of the results and of
 the error marks (`]e`, `[e`) work. Coming back, the editor is in the mode
@@ -166,7 +166,7 @@ work in every mode.
 
 Keywords, schemas, tables, views and the columns of the tables in your
 statement are offered while you type. :key[Ctrl+Space] asks for the list
-anywhere:look[, and so does Cmd/Ctrl+I on macOS and Windows]{all}:look[, and so does :key[Mod+I]]{mac win}. **Settings ›
+anywhere:look[, and so does Cmd/Ctrl+I on macOS and Windows]{all}:look[, and so does :key[Mod+I]]{mac win linux}. **Settings ›
 Editor** can have the list open only when you ask, or never, and sets
 the case keywords are offered in.
 
@@ -180,7 +180,7 @@ typed), or is what you typed already, :key[Enter] stays a line break.
 ## History
 
 Each connection window has a **History** tab: every statement run on the
-connection, the newest first and grouped by day. :look[Show it with Cmd/Ctrl+Y, **View › History** on macOS, the clock at the right of the sidebar's SQL Editor button, `> History` in quick open, or `:history` in the Omarchy look.]{all}:look[Show it with :key[Mod+Y], **View › History**, the clock at the right of the sidebar's SQL Editor button, or `> History` in quick open.]{mac}:look[Show it with :key[Mod+Y], the clock at the right of the sidebar's SQL Editor button, or `> History` in quick open.]{win}:look[Show it with `:history`.]{omarchy}
+connection, the newest first and grouped by day. :look[Show it with Cmd/Ctrl+Y, **View › History** on macOS, the clock at the right of the sidebar's SQL Editor button, `> History` in quick open, or `:history` in the Omarchy look.]{all}:look[Show it with :key[Mod+Y], **View › History**, the clock at the right of the sidebar's SQL Editor button, or `> History` in quick open.]{mac}:look[Show it with :key[Mod+Y], the clock at the right of the sidebar's SQL Editor button, or `> History` in quick open.]{win linux}:look[Show it with `:history`.]{omarchy}
 It never opens by itself, and closes like any tab.
 
 It keeps every source, each marked as such:
