@@ -152,6 +152,9 @@ pub mod quick_open;
 mod quick_open_tests;
 #[cfg(test)]
 mod reading_csv_tests;
+pub mod redis;
+#[cfg(test)]
+mod redis_tests;
 pub mod review;
 pub mod row_form;
 pub mod row_panel;
@@ -284,7 +287,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             tabletist_db::Driver::Sqlite
             | tabletist_db::Driver::Postgres
             | tabletist_db::Driver::MySql
-            | tabletist_db::Driver::BigQuery => false,
+            | tabletist_db::Driver::BigQuery
+            | tabletist_db::Driver::Redis => false,
         },
         _ => false,
     };
@@ -3770,7 +3774,7 @@ value_tags   = true
             .app
             .apply(Action::Backend(crate::backend::Event::Tested {
                 request,
-                result: Ok(()),
+                result: Ok(None),
             }));
         let tab = harness.app.active_tab_id();
         harness
@@ -10451,7 +10455,7 @@ value_tags   = true
         harness.app.apply(crate::model::Action::Backend(
             crate::backend::Event::Tested {
                 request,
-                result: Ok(()),
+                result: Ok(None),
             },
         ));
         let tree = harness.settle();

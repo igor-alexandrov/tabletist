@@ -26,6 +26,7 @@ pub mod json;
 pub mod json_part;
 pub mod key_picker;
 pub mod keymap;
+pub mod keyspace;
 pub mod known_hosts;
 pub mod labels;
 pub mod managed;

@@ -10,9 +10,9 @@ not do yet. To try it, go to [Download](/tabletist/download/) or
 ## Why Tabletist
 
 **A fast, native database client.** Tabletist connects to PostgreSQL, MySQL
-(and MariaDB), SQLite and BigQuery, and opens folders of CSV, Parquet, JSON
-and Excel files as tables. It is written in Rust and draws its own
-window, so there is no browser inside. It runs on Linux (Omarchy and
+(and MariaDB), SQLite, BigQuery and Redis, and opens folders of CSV,
+Parquet, JSON and Excel files as tables. It is written in Rust and draws its
+own window, so there is no browser inside. It runs on Linux (Omarchy and
 Hyprland first), macOS and Windows.
 
 <a class="shot" href="/tabletist/assets/images/macos-table.webp"><img src="/tabletist/assets/images/macos-table.webp" alt="Tabletist with a table's data grid, the sidebar of tables on the left and the row panel on the right" width="2560" height="1600" loading="lazy"></a>
@@ -105,6 +105,9 @@ Tabletist is young. These are the limits you are most likely to meet:
 - A BigQuery connection is read-only: BigQuery has no transactions to
   edit rows with. It has no DDL view, and agents cannot read it once it
   hides a table or masks a column.
+- A Redis connection is read-only, to a standalone server: no Sentinel,
+  Cluster or Unix socket, no editing of values or expiries, no command
+  console, and no agents yet.
 - On a Files connection the SQL editor only reads: edit the files in the
   grid. Excel files open read-only, and only their first sheet.
 - The Brazilian Portuguese translation has not had a native speaker's
