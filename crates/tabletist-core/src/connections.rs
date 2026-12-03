@@ -176,7 +176,8 @@ fn read_only_of(
 ) -> bool {
     use tabletist_db::Driver;
     read_only.unwrap_or(match driver {
-        Driver::Files => true,
+        // Redis is read-only in this version.
+        Driver::Files | Driver::Redis => true,
         Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery => {
             environment.read_only_by_default()
         }

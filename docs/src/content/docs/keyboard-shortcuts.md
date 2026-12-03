@@ -188,6 +188,17 @@ In a table's [DDL view](/tabletist/browsing-data/#ddl):
 | Mod+Shift+C | Copy the DDL: the selected text, or all of it |
 | Alt+Enter | Open the DDL in a new SQL editor |
 
+In a [Redis](/tabletist/connections/#redis) window:
+
+| Keys | Do |
+| --- | --- |
+| Arrows, Home, End | Move in the keys. Right opens a group, Left closes it or goes to its group |
+| Enter | Open the key, or open or close the group |
+| Mod+F | Filter the keys by a pattern |
+| Mod+R | Scan the keys again |
+| Mod+Shift+D | Switch database |
+| Mod+C | Copy the value's selected cell |
+
 ## Editing
 
 :::look{all}
@@ -382,6 +393,19 @@ numbered; once you type, it lists what matches. Its commands stay on `:`.
 A group's tables are drawn two cells in, with a `│` before them and
 without the group's prefix. The status line names the table under the
 cursor in full: `book_covers · table · 13 rows`.
+
+### A Redis window
+
+| Keys | Do |
+| --- | --- |
+| `j` `k`, arrows, Home, End | Move in the keys |
+| Enter | Open the key, or open or close the group |
+| `za` | Fold the group the cursor is in |
+| `/` | Filter the keys by a pattern |
+| `r` | Scan the keys again |
+| `y` | Copy the value |
+| `Y` | Copy the key |
+| Ctrl+Shift+D | Switch database |
 
 ### The start screen
 

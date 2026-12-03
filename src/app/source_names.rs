@@ -67,7 +67,13 @@ impl App {
         // Only a Files connection's Source has path lines.
         match form.driver {
             Driver::Files => {}
-            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => return,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis => {
+                return;
+            }
         }
         // One listing at a time: the one on its way is followed by another
         // for the line as it is then (`source_listed`).

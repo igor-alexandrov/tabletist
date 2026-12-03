@@ -1,11 +1,11 @@
 ---
 title: Tabletist
-description: A fast, native database client for PostgreSQL, MySQL, MariaDB, SQLite and BigQuery, and for your CSV, Parquet and JSON files.
+description: A fast, native database client for PostgreSQL, MySQL, MariaDB, SQLite, BigQuery and Redis, and for your CSV, Parquet and JSON files.
 template: splash
 editUrl: false
 hero:
   title: Your databases, native and fast
-  tagline: A database client for PostgreSQL, MySQL, MariaDB, SQLite and BigQuery, and for your CSV, Parquet and JSON files. Written in Rust, for Linux, macOS and Windows.
+  tagline: A database client for PostgreSQL, MySQL, MariaDB, SQLite, BigQuery and Redis, and for your CSV, Parquet and JSON files. Written in Rust, for Linux, macOS and Windows.
   image:
     html: |
       <img class="hero-shot dark:sl-hidden" src="/tabletist/assets/images/macos-table.webp" width="2560" height="1600" alt="Tabletist in its macOS look: a table's data grid, the sidebar of tables on the left and the row panel on the right" />
@@ -30,7 +30,7 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 		Written in Rust, with no browser inside. On PostgreSQL, MySQL and MariaDB, opening a table or running a read-only SELECT usually waits on the server once. [Why it is fast](/tabletist/speed-and-security/)
 	</Card>
 	<Card title="Databases and files" icon="database">
-		PostgreSQL, MySQL, MariaDB, SQLite and BigQuery, and folders of CSV, Parquet, JSON and Excel files, in the same grid and SQL editor. [Open files as tables](/tabletist/connections/#files)
+		PostgreSQL, MySQL, MariaDB, SQLite and BigQuery, and folders of CSV, Parquet, JSON and Excel files, in the same grid and SQL editor, and Redis's keys and values. [Open files as tables](/tabletist/connections/#files)
 	</Card>
 	<Card title="Secure connections" icon="padlock">
 		TLS that checks the certificate when you choose verify-full, SSH tunnels that check the server's key, and passwords kept in the system keyring. [How connections work](/tabletist/connections/)
