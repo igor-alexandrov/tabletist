@@ -32,10 +32,26 @@ fn binary() -> String {
     std::env::var("TABLETIST_TEST_REDIS_SERVER").unwrap_or_else(|_| "redis-server".into())
 }
 
-/// A port nothing listens on, for now.
+/// A port nothing listens on, for now, and that no other server of this
+/// process was given: two tests that start servers at once would
+/// otherwise share one, and the one that lost the bind would talk to the
+/// other's server until that test ends.
 fn free_port() -> Option<u16> {
-    let listener = TcpListener::bind("127.0.0.1:0").ok()?;
-    Some(listener.local_addr().ok()?.port())
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static GIVEN: OnceLock<Mutex<HashSet<u16>>> = OnceLock::new();
+    let given = GIVEN.get_or_init(|| Mutex::new(HashSet::new()));
+    for _ in 0..100 {
+        let listener = TcpListener::bind("127.0.0.1:0").ok()?;
+        let port = listener.local_addr().ok()?.port();
+        let mut given = given
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if given.insert(port) {
+            return Some(port);
+        }
+    }
+    None
 }
 
 /// One command as RESP: an array of bulk strings.
@@ -108,9 +124,15 @@ impl TestServer {
                 return None;
             }
         };
-        let server = Self { child, port, dir };
+        let mut server = Self { child, port, dir };
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
+            // Its own server, not one that took the port first: a server
+            // that could not bind it has exited.
+            if let Ok(Some(status)) = server.child.try_wait() {
+                println!("skipped: redis-server exited on {port} ({status})");
+                return None;
+            }
             if TcpStream::connect(("127.0.0.1", port)).is_ok() {
                 return Some(server);
             }
