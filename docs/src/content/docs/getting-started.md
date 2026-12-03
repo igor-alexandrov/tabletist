@@ -61,7 +61,7 @@ TLS, SSH tunnels and where passwords are kept are covered in
   switch, or press :key[Mod+1 to 9]{omarchy="Ctrl+Shift+1 to 9"}. The chip of the connection you are in lists the server's other
   databases: pick one to switch to it, or :look[Cmd/Ctrl-click]{all}:look[Cmd-click]{mac}:look[Ctrl-click]{win linux omarchy} it to open it in
   a new window beside this one.
-- **The sidebar** lists the tables and views of one schema. :look[On macOS and Windows the ones you opened recently are on top.]{all}:look[The ones you opened recently are on top.]{mac win linux}
+- **The sidebar** lists the tables and views of one schema.
   :key[Mod+B]{omarchy="Ctrl+B"} shows or hides it.
 - **Quick open** (:key[Mod+P]{omarchy="Ctrl+P"}) finds any table or view by name, from
   anywhere in the window.

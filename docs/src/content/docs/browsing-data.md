@@ -16,7 +16,7 @@ group the prefix is dropped (`book_covers` shows as `covers`), the group's
 tables stand in from its name, and a line runs along them; the pointer
 over one shows its full name. Groups have
 one level: `book_cover_sizes` sits under `book_` as `cover_sizes`. You can
-also list them flat, with full names. :look[On macOS and Windows, the objects you opened recently are listed above them.]{all}:look[The objects you opened recently are listed above them.]{mac win linux}
+also list them flat, with full names.
 
 Quick open (:key[Mod+P]{omarchy="Ctrl+P"}) finds any
 table or view by name without the sidebar, in this connection or in every
