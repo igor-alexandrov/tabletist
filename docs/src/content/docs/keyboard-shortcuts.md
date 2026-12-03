@@ -214,8 +214,8 @@ These are the keys of the macOS and Windows looks. The Omarchy look has
 | Shift+Space | Select the rows of the selected cells |
 | Mod+A | Select every row loaded |
 | Mod+C, Mod+Shift+C | Copy the selection as tab-separated values, or its rows whole. One cell is copied as it is |
-| Mod+Alt+C | [Copy as](/tabletist/browsing-data/#copying): the selection in CSV (C), TSV (T), JSON (J), Markdown (M), SQL INSERT (S), or its column names (N). :key[Up] and :key[Down] move, :key[Return] picks, :key[Esc] closes |
-| Mod+Shift+E | [Export](/tabletist/browsing-data/#exporting) the table in front, the one selected in the sidebar, or [a SQL editor's result](/tabletist/browsing-data/#exporting-a-sql-result); on the row panel, its row alone. In the sheet :key[Return] exports, :key[Esc] closes, and :key[Alt+Up] and :key[Alt+Down] move a chosen column |
+| Mod+Alt+C | [Copy as](/tabletist/browsing-data/#copying): the selection in CSV (C), TSV (T), JSON (J), Markdown (M), SQL INSERT (S), or its column names (N). :key[Up] and :key[Down] move, :key[Enter] picks, :key[Esc] closes |
+| Mod+Shift+E | [Export](/tabletist/browsing-data/#exporting) the table in front, the one selected in the sidebar, or [a SQL editor's result](/tabletist/browsing-data/#exporting-a-sql-result); on the row panel, its row alone. In the sheet :key[Enter] exports, :key[Esc] closes, and :key[Alt+Up] and :key[Alt+Down] move a chosen column |
 | Enter, Tab, Shift+Tab | Keep the edit and move down, right or left |
 | Alt+Enter | Open the large editor. In it, :key[Mod+Enter] applies and :key[Esc] cancels |
 | Esc | Cancel the edit |
