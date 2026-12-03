@@ -419,3 +419,12 @@ Five runs, a pull request each, each from `main`:
   four names crowd the header; Linux still guessed as the Omarchy look;
   and its own run, 3b, before Connections and the rest. A `:key` takes no
   `linux` value, as the app binds the same keys as the Windows look's.
+- While building run 3c: of the pages left, Connections, Getting started,
+  Speed and security and Download have keys or sentences for one look,
+  and are marked. Files and command line, Administrator policy and Build
+  from source speak of the systems, Translating's keys are examples, and
+  the connections file has nothing per look, so they stay as they are.
+  What is Tabletist and the home page point to the Looks group in their
+  paragraph on the looks, and are left to run 4, which replaces it.
+  Download's `U` for Download and install now names its look, as on
+  Settings window.
