@@ -25,8 +25,10 @@ function outermost(node, rows = []) {
 			return [{ node: child, rows }];
 		}
 		const block = looksOfBlock(child);
+		// A table's head is no row for some looks: the copy would lose it and keep its rule.
+		if (block && node.type === 'table' && child === node.children[0]) throw new Error('a table head made of passages');
 		// A row or a list item for looks chosen alone is left out, line and all.
-		if (block && !block.includes('all')) return [{ node: child, rows, drop: true }];
+		if (block && !block.includes('all')) return [{ node: child, rows: [...rows, block], drop: true }];
 		return outermost(child, block ? [...rows, block] : rows);
 	});
 }
@@ -46,6 +48,10 @@ function rewrite(source, from, to, nodes, outer) {
 		const end = node.position.end.offset;
 		result += source.slice(at, start);
 		if (drop) {
+			// Its keys are checked as the look it is for sees them.
+			rewrite(source, start, end, outermost(node, rows), outer);
+			// A nested item takes its indent with it, so the next one keeps its level.
+			result = result.replace(/(^|\n)[ \t]+$/, '$1');
 			at = end;
 			if (source.startsWith('\r\n', at)) at += 2;
 			else if (source[at] === '\n') at += 1;

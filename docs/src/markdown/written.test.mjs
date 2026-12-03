@@ -32,6 +32,8 @@ test('the .md copy writes every marker out', () => {
 		writtenOut('| A | B |\n| --- | --- |\n| :look[**Scale** (macOS and Windows)]{all}:look[**Scale**]{mac win} | :key[Mod+=] steps it |\n'),
 		'| A | B |\n| --- | --- |\n| **Scale** (macOS and Windows) | Cmd/Ctrl+= steps it |\n',
 	);
+	// A nested item left out takes its indent: the next item keeps its level.
+	assert.equal(writtenOut('- Parent\n  - :look[Hidden]{omarchy}\n- Sibling\n'), '- Parent\n- Sibling\n');
 	// Line ends written as on Windows.
 	assert.equal(writtenOut('A.\r\n\r\n:::look{omarchy}\r\nB.\r\n:::\r\n\r\nC.\r\n'), 'A.\r\n\r\nC.\r\n');
 });
@@ -41,4 +43,7 @@ test('the .md copy fails where the page would', () => {
 	assert.throws(() => writtenOut('Press :key[Mod+F].\n'), /Mod and no omarchy value/);
 	assert.throws(() => writtenOut(':look[Hold :key[Mod+C].]{all}\n'), /Mod and no omarchy value/);
 	assert.throws(() => writtenOut('## Press :key[Esc]\n'), /:key in a heading/);
+	// A row left out of the copy is still checked as its look sees it.
+	assert.throws(() => writtenOut('| A | B |\n| --- | --- |\n| :look[**Find**]{omarchy} | :key[Mod+F] |\n'), /Mod and no omarchy value/);
+	assert.throws(() => writtenOut('| :look[Label]{mac} | Value |\n| --- | --- |\n| A | B |\n'), /table head made of passages/);
 });
