@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-03 13:40-0500\n"
+"POT-Creation-Date: 2026-12-03 15:47-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -8176,8 +8176,32 @@ msgid "No expiry"
 msgstr ""
 
 #: src/ui/redis.rs
-msgid "Expires in"
-msgstr ""
+#, rust-format
+msgid "Expires in {n} second"
+msgid_plural "Expires in {n} seconds"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/redis.rs
+#, rust-format
+msgid "Expires in {n} minute"
+msgid_plural "Expires in {n} minutes"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/redis.rs
+#, rust-format
+msgid "Expires in {n} hour"
+msgid_plural "Expires in {n} hours"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/redis.rs
+#, rust-format
+msgid "Expires in {n} day"
+msgid_plural "Expires in {n} days"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/ui/redis.rs
 msgid "Reading…"

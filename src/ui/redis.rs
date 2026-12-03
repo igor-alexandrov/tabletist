@@ -804,7 +804,6 @@ fn main(ui: &mut Ui, paint: Paint, tab: ConnTabId, browser: &Browser, actions: &
 /// "6 fields · 412 B · listpack" and the expiry: what the header says
 /// under the key's name.
 fn facts(info: &KeyInfo, locale: crate::i18n::Locale) -> (String, String) {
-    let say = |text: Msgid| text.say(locale).into_owned();
     let mut parts = Vec::new();
     if let Some(length) = info.length {
         match info.kind {
@@ -824,20 +823,53 @@ fn facts(info: &KeyInfo, locale: crate::i18n::Locale) -> (String, String) {
     if let Some(encoding) = &info.encoding {
         parts.push(encoding.clone());
     }
-    let expiry = match info.ttl_ms {
-        None => say(msgid("No expiry")),
-        Some(ms) => {
-            let seconds = (ms / 1000).max(0);
-            let span = match seconds {
-                0..=59 => format!("{seconds} s"),
-                60..=3599 => format!("{} min", seconds / 60),
-                3600..=86_399 => format!("{} h", seconds / 3600),
-                _ => format!("{} d", seconds / 86_400),
-            };
-            format!("{} {span}", say(msgid("Expires in")))
+    (parts.join(" · "), expiry_words(locale, info.ttl_ms))
+}
+
+/// When a key expires, from its TTL in milliseconds, in the largest whole
+/// unit it reaches: "Expires in 3 hours", or "No expiry". Each unit is a
+/// phrase of its own, so a language orders and inflects it as it needs.
+pub(super) fn expiry_words(locale: crate::i18n::Locale, ttl_ms: Option<i64>) -> String {
+    let Some(ms) = ttl_ms else {
+        return msgid("No expiry").say(locale).into_owned();
+    };
+    let seconds = u64::try_from(ms / 1000).unwrap_or(0);
+    let (count, words) = match seconds {
+        0..=59 => (
+            seconds,
+            ngettext(
+                locale,
+                "Expires in {n} second",
+                "Expires in {n} seconds",
+                seconds,
+            ),
+        ),
+        60..=3599 => {
+            let minutes = seconds / 60;
+            let words = ngettext(
+                locale,
+                "Expires in {n} minute",
+                "Expires in {n} minutes",
+                minutes,
+            );
+            (minutes, words)
+        }
+        3600..=86_399 => {
+            let hours = seconds / 3600;
+            (
+                hours,
+                ngettext(locale, "Expires in {n} hour", "Expires in {n} hours", hours),
+            )
+        }
+        _ => {
+            let days = seconds / 86_400;
+            (
+                days,
+                ngettext(locale, "Expires in {n} day", "Expires in {n} days", days),
+            )
         }
     };
-    (parts.join(" · "), expiry)
+    words.replace("{n}", &crate::i18n::number(locale, count))
 }
 
 /// The key's name, its type, size, encoding and expiry, and Copy value

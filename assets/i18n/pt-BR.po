@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-03 13:40-0500\n"
+"POT-Creation-Date: 2026-12-03 15:47-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -8314,8 +8314,32 @@ msgid "Copy key"
 msgstr "Copiar chave"
 
 #: src/ui/redis.rs
-msgid "Expires in"
-msgstr "Expira em"
+#, rust-format
+msgid "Expires in {n} day"
+msgid_plural "Expires in {n} days"
+msgstr[0] "Expira em {n} dia"
+msgstr[1] "Expira em {n} dias"
+
+#: src/ui/redis.rs
+#, rust-format
+msgid "Expires in {n} hour"
+msgid_plural "Expires in {n} hours"
+msgstr[0] "Expira em {n} hora"
+msgstr[1] "Expira em {n} horas"
+
+#: src/ui/redis.rs
+#, rust-format
+msgid "Expires in {n} minute"
+msgid_plural "Expires in {n} minutes"
+msgstr[0] "Expira em {n} minuto"
+msgstr[1] "Expira em {n} minutos"
+
+#: src/ui/redis.rs
+#, rust-format
+msgid "Expires in {n} second"
+msgid_plural "Expires in {n} seconds"
+msgstr[0] "Expira em {n} segundo"
+msgstr[1] "Expira em {n} segundos"
 
 #: src/ui/redis.rs
 msgid "Filter keys"

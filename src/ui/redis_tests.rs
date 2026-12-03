@@ -564,7 +564,7 @@ fn a_long_string_says_it_is_cut_and_a_binary_one_shows_as_hex() {
         harness
             .painted
             .iter()
-            .any(|(text, _)| text.ends_with("Expires in 12 min"))
+            .any(|(text, _)| text.ends_with("Expires in 12 minutes"))
     );
     harness.app.apply(Action::Redis(
         tab,
@@ -1332,5 +1332,35 @@ fn a_switch_that_fails_lets_a_running_scan_go_on() {
             .any(|ask| matches!(ask, RedisAsk::Scan { cursor: 0, .. })),
         "{:?}",
         &asks(&harness)[before..]
+    );
+}
+
+#[test]
+fn a_keys_expiry_is_one_phrase_in_the_windows_language() {
+    use super::redis::expiry_words;
+    use crate::i18n::Locale;
+    let hours = Some(3 * 3_600_000);
+    assert_eq!(expiry_words(Locale::English, None), "No expiry");
+    assert_eq!(
+        expiry_words(Locale::English, Some(1_000)),
+        "Expires in 1 second"
+    );
+    assert_eq!(expiry_words(Locale::English, hours), "Expires in 3 hours");
+    assert_eq!(
+        expiry_words(Locale::English, Some(2 * 86_400_000)),
+        "Expires in 2 days"
+    );
+    // The unit is the language's, and agrees with its number.
+    assert_eq!(
+        expiry_words(Locale::Russian, hours),
+        "Истекает через 3 часа"
+    );
+    assert_eq!(
+        expiry_words(Locale::Russian, Some(5 * 60_000)),
+        "Истекает через 5 минут"
+    );
+    assert_eq!(
+        expiry_words(Locale::BrazilianPortuguese, hours),
+        "Expira em 3 horas"
     );
 }

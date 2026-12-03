@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-03 13:40-0500\n"
+"POT-Creation-Date: 2026-12-03 15:47-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -8409,8 +8409,36 @@ msgid "Copy key"
 msgstr "Скопировать ключ"
 
 #: src/ui/redis.rs
-msgid "Expires in"
-msgstr "Истекает через"
+#, rust-format
+msgid "Expires in {n} day"
+msgid_plural "Expires in {n} days"
+msgstr[0] "Истекает через {n} день"
+msgstr[1] "Истекает через {n} дня"
+msgstr[2] "Истекает через {n} дней"
+
+#: src/ui/redis.rs
+#, rust-format
+msgid "Expires in {n} hour"
+msgid_plural "Expires in {n} hours"
+msgstr[0] "Истекает через {n} час"
+msgstr[1] "Истекает через {n} часа"
+msgstr[2] "Истекает через {n} часов"
+
+#: src/ui/redis.rs
+#, rust-format
+msgid "Expires in {n} minute"
+msgid_plural "Expires in {n} minutes"
+msgstr[0] "Истекает через {n} минуту"
+msgstr[1] "Истекает через {n} минуты"
+msgstr[2] "Истекает через {n} минут"
+
+#: src/ui/redis.rs
+#, rust-format
+msgid "Expires in {n} second"
+msgid_plural "Expires in {n} seconds"
+msgstr[0] "Истекает через {n} секунду"
+msgstr[1] "Истекает через {n} секунды"
+msgstr[2] "Истекает через {n} секунд"
 
 #: src/ui/redis.rs
 msgid "Filter keys"
