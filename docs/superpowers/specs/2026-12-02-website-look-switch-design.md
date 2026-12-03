@@ -428,3 +428,16 @@ Five runs, a pull request each, each from `main`:
   paragraph on the looks, and are left to run 4, which replaces it.
   Download's `U` for Download and install now names its look, as on
   Settings window.
+- While building run 4: the Windows and Linux classic parts were checked
+  against the code. Windows never installs its own updates (the installer
+  and the `.zip` both point to the release), its checkbox says Keyring
+  while the keyring is Credential Manager, and its grid is drawn in
+  Inter. On Linux the classic look does not follow the desktop's light or
+  dark: the app reads no system theme there, and System draws dark, so
+  the page says only that Settings › Appearance chooses. The three old
+  pages stay as short pages that say where their text went, as Settings
+  and files does, and `moved.json` sends each of their anchors on. In
+  Keyboard shortcuts the Omarchy look's Editing group is "Editing in the
+  Omarchy look", as the classic looks have an Editing section; its other
+  groups keep their names and anchors. The macOS part keeps the keys
+  macOS keeps for itself, which its key tables said.
