@@ -14,7 +14,7 @@ This is run 3c of 5, from `main` after #428. Run 4 makes one page of the Looks g
 
 ## Files
 
-- Modify `docs/src/content/docs/connections.md`, `getting-started.md`, `speed-and-security.md`, `download.md`, and the spec.
+- Modify `docs/src/content/docs/connections.md`, `getting-started.md`, `speed-and-security.md`, `download.md`, `browsing-data.md`, and the spec.
 
 These stay as they are:
 
@@ -30,6 +30,7 @@ Run `npm`, `node` and `npx` from `docs/` and `git` from the repository root. Eve
 
 - The Omarchy picker's line for a Files connection writes what it joins by its SQL name, with "+1", "+2" for the others, as the classic looks do (`src/ui/picker.rs`, `Joins::terminal`).
 - A database opens in a new window with Ctrl-click or Ctrl+Enter in both Linux looks and on Windows, Cmd-click or Cmd+Enter on macOS (the Omarchy keys' table: Ctrl+Enter in Switch database's menu).
+- No look's sidebar lists the objects opened recently (`src/ui/mod.rs`, `opening_an_object_puts_it_first_in_the_recents`: "the sidebar lists none"); the start screen and quick open do. Getting started and Browsing data said otherwise, and lose that sentence.
 - Linux's classic look reads Windows' keys (`Layout::Windows`), so a `:key` needs no `linux` value; what macOS, Windows or Linux does as a system (the keyring, the Dock, the OpenSSH agent, privacy settings) stays for every look.
 
 ## The rules, in the order they come up
@@ -287,14 +288,27 @@ git add docs/src/content/docs/connections.md
 git commit -m "Mark the Connections page for each look"
 ```
 
-### Task 2: Getting started, Speed and security, Download
+### Task 2: Getting started, Speed and security, Download, and Browsing data's recents
 
 **Files:**
-- Modify: `docs/src/content/docs/getting-started.md`, `speed-and-security.md`, `download.md`
+- Modify: `docs/src/content/docs/getting-started.md`, `speed-and-security.md`, `download.md`, `browsing-data.md`
 
 - [ ] **Step 1: Mark the pages**
 
 ````diff
+diff --git a/docs/src/content/docs/browsing-data.md b/docs/src/content/docs/browsing-data.md
+index f6fee4d3..c256eab0 100644
+--- a/docs/src/content/docs/browsing-data.md
++++ b/docs/src/content/docs/browsing-data.md
+@@ -16,7 +16,7 @@ group the prefix is dropped (`book_covers` shows as `covers`), the group's
+ tables stand in from its name, and a line runs along them; the pointer
+ over one shows its full name. Groups have
+ one level: `book_cover_sizes` sits under `book_` as `cover_sizes`. You can
+-also list them flat, with full names. :look[On macOS and Windows, the objects you opened recently are listed above them.]{all}:look[The objects you opened recently are listed above them.]{mac win linux}
++also list them flat, with full names.
+ 
+ Quick open (:key[Mod+P]{omarchy="Ctrl+P"}) finds any
+ table or view by name without the sidebar, in this connection or in every
 diff --git a/docs/src/content/docs/download.md b/docs/src/content/docs/download.md
 index 2d415650..babd7970 100644
 --- a/docs/src/content/docs/download.md
@@ -316,7 +330,7 @@ index 2d415650..babd7970 100644
  remove Tabletist, delete the three files.
  
 diff --git a/docs/src/content/docs/getting-started.md b/docs/src/content/docs/getting-started.md
-index dfea346e..69342c8c 100644
+index dfea346e..264cb92e 100644
 --- a/docs/src/content/docs/getting-started.md
 +++ b/docs/src/content/docs/getting-started.md
 @@ -27,8 +27,8 @@ first start does.
@@ -353,7 +367,7 @@ index dfea346e..69342c8c 100644
 -  Windows the ones you opened recently are on top. Cmd/Ctrl+B shows or
 -  hides it.
 -- **Quick open** (Cmd/Ctrl+P) finds any table or view by name, from
-+- **The sidebar** lists the tables and views of one schema. :look[On macOS and Windows the ones you opened recently are on top.]{all}:look[The ones you opened recently are on top.]{mac win linux}
++- **The sidebar** lists the tables and views of one schema.
 +  :key[Mod+B]{omarchy="Ctrl+B"} shows or hides it.
 +- **Quick open** (:key[Mod+P]{omarchy="Ctrl+P"}) finds any table or view by name, from
    anywhere in the window.
@@ -382,12 +396,12 @@ index 05eea28d..2e764f3e 100644
 - [ ] **Step 2: Check**
 
 Run: `npm run check`
-Expected: PASS. Against the pages before: `dist/getting-started.md` reads "Press Cmd/Ctrl+N (`n` in the Omarchy look) for a new connection." in place of "Press Cmd/Ctrl+N for a new connection (`n` in the Omarchy look)."; `dist/download.md` reads "**Download and install** (Omarchy: `U`)", as Settings window does, where it said `(`U`)` with no look; `dist/speed-and-security.md` has no difference.
+Expected: PASS. Against the pages before: `dist/getting-started.md` reads "Press Cmd/Ctrl+N (`n` in the Omarchy look) for a new connection." in place of "Press Cmd/Ctrl+N for a new connection (`n` in the Omarchy look)."; `dist/download.md` reads "**Download and install** (Omarchy: `U`)", as Settings window does, where it said `(`U`)` with no look; `dist/speed-and-security.md` has no difference. The sentence on the objects opened recently is gone from `dist/getting-started.md` and `dist/browsing-data.md`.
 
 - [ ] **Step 3: Commit**
 
 ```bash
-git add docs/src/content/docs/getting-started.md docs/src/content/docs/speed-and-security.md docs/src/content/docs/download.md
+git add docs/src/content/docs/getting-started.md docs/src/content/docs/speed-and-security.md docs/src/content/docs/download.md docs/src/content/docs/browsing-data.md
 git commit -m "Mark Getting started, Speed and security and Download for each look"
 ```
 
