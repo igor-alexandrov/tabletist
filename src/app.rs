@@ -4743,6 +4743,7 @@ impl App {
                     return;
                 }
                 *mode(saved, store.ssh) = PasswordMode::Keyring;
+                let spec = saved.spec.clone();
                 self.save_connections();
                 for tab in &mut self.tabs {
                     if let ConnTabContent::Workspace(workspace) = &mut tab.content
@@ -4750,10 +4751,13 @@ impl App {
                     {
                         if store.ssh {
                             workspace.ssh_mode = PasswordMode::Keyring;
-                        } else if workspace.password_mode != PasswordMode::Command {
-                            // A window that runs a command keeps it, for the
-                            // server it opened on: the keyring's password is
-                            // for the connection as it is saved now.
+                        } else if workspace.password_mode != PasswordMode::Command
+                            && same_server(&workspace.spec, &spec)
+                        {
+                            // The keyring's password is for the server the
+                            // connection is saved with now: a window still on
+                            // an older server keeps how it got its own, and a
+                            // window that runs a command keeps its command.
                             workspace.password_mode = PasswordMode::Keyring;
                         }
                     }
@@ -18436,6 +18440,40 @@ masked = ["orders.email"]
         let workspace = app.workspace(tab).unwrap();
         assert_eq!(workspace.password_mode, PasswordMode::Command);
         assert_eq!(workspace.password_command, ["token"]);
+    }
+
+    /// A password saved for the connection's new server is not one a
+    /// window still on its old server reads: that window keeps asking.
+    #[test]
+    fn a_keyring_write_for_a_new_server_leaves_a_window_on_the_old_one_asking() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Ask);
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect {
+            tab,
+            conn: conn.clone(),
+        });
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .spec
+            .host = "elsewhere.example".into();
+        app.store_secret(&conn, false, Some(SecretString("pw".into())), true);
+        let Some(Command::StoreSecret { request, .. }) = app.backend.sent.last() else {
+            panic!("expected the keyring write")
+        };
+        let request = *request;
+        app.apply(Action::Backend(Event::SecretStored {
+            request,
+            result: Ok(()),
+        }));
+        assert_eq!(
+            app.connections.get(&conn).unwrap().password,
+            PasswordMode::Keyring
+        );
+        assert_eq!(app.workspace(tab).unwrap().password_mode, PasswordMode::Ask);
     }
 
     /// Another database opened beside a window is on that window's server,
