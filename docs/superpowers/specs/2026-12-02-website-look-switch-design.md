@@ -280,7 +280,9 @@ Four runs, a pull request each, each from `main`:
 1. The switch, the markers, the caps, the all-looks text, the checks,
    and Keyboard shortcuts converted.
 2. Settings window and Settings file.
-3. Every other page but the three of the Looks group.
+3. Every other page but the three of the Looks group, in two pull
+   requests: 3a the Use pages (Browsing data, Editing data, Editing
+   files, SQL editor, Agents), 3b Connections and the rest.
 4. One page for the looks (section 10).
 
 ## Decisions
@@ -338,3 +340,13 @@ Four runs, a pull request each, each from `main`:
   shortcuts; the Windows look gets a part of its own, gathered from the
   site and checked against the code; and it ships as run 4, after run 3.
   (Igor chose each of these as offered.)
+- While building run 3a: run 3 is two pull requests, as each run of the
+  two Settings pages was already long. A key table for the classic looks
+  alone (Editing data's keys while a cell is edited, which the Omarchy
+  look does with vim keys) is written twice: as today, for the reading
+  with every look written out, and with Mod, for macOS and Windows, so
+  that reading never says Mod on a page that does not explain it. Where
+  a passage leaves a sentence for one look, it keeps the facts the page
+  gave for every look and drops only the other looks' (Add row stays in
+  the Omarchy look's header, as the page said). Editing files speaks of
+  Windows the system alone, and is left as it is.
