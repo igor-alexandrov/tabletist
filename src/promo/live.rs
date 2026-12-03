@@ -156,10 +156,14 @@ impl Live {
                     spec,
                     &attaching_of(attach, &self.logins)?,
                 ),
-                Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery => {
+                Driver::Sqlite
+                | Driver::Postgres
+                | Driver::MySql
+                | Driver::BigQuery
+                | Driver::Redis => {
                     vec![Event::Tested {
                         request: *request,
-                        result: Ok(()),
+                        result: Ok(None),
                     }]
                 }
             },
@@ -446,7 +450,7 @@ async fn open(
             )
             .await
         }
-        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery => {
+        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => {
             Connection::connect(spec, secrets).await
         }
     }
