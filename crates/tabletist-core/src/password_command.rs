@@ -189,32 +189,74 @@ pub async fn run_within(words: &[String], timeout: Duration) -> Result<String, F
     };
     // Both streams are read as it runs, each into a bounded buffer: a
     // command that never stops printing cannot fill the app's memory.
-    // Stderr is read beside stdout, so that neither waits on the other.
-    let mut read_stderr = tokio::spawn(tail(stderr, STDERR_KEPT));
+    // Each is read on its own, into a buffer that can be looked at before
+    // the stream ends.
+    let printed = Kept::default();
+    let errors = Kept::default();
+    let mut read_stdout = tokio::spawn(head(stdout, STDOUT_MAX, printed.clone()));
+    let mut read_stderr = tokio::spawn(tail(stderr, STDERR_KEPT, errors.clone()));
     let ran = tokio::time::timeout(timeout, async {
-        let Some(printed) = head(stdout, STDOUT_MAX).await else {
-            // Too much: stopped and waited for at once, whatever still
-            // holds its stderr open.
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-            return Err(Failure::TooMuch);
+        let status = tokio::select! {
+            fits = &mut read_stdout => {
+                if matches!(fits, Ok(false)) {
+                    // Too much: stopped and waited for at once, whatever
+                    // still holds its stderr open.
+                    let _ = child.start_kill();
+                    let _ = child.wait().await;
+                    return Err(Failure::TooMuch);
+                }
+                child.wait().await
+            }
+            status = child.wait() => {
+                // It ended: what it printed is in the pipe by now. A
+                // process it left running in the background, holding the
+                // pipe open, does not keep the answer waiting.
+                let read = tokio::time::timeout(GRACE, &mut read_stdout).await;
+                if matches!(read, Ok(Ok(false))) {
+                    return Err(Failure::TooMuch);
+                }
+                status
+            }
         };
-        let status = child
-            .wait()
-            .await
-            .map_err(|error| Failure::Start(error.to_string()))?;
+        let status = status.map_err(|error| Failure::Start(error.to_string()))?;
         if !status.success() {
-            let stderr = (&mut read_stderr).await.unwrap_or_default();
+            // Likewise for its last words on stderr.
+            let _ = tokio::time::timeout(GRACE, &mut read_stderr).await;
             return Err(Failure::Status {
                 code: status.code(),
-                stderr: last_line(&stderr),
+                stderr: last_line(&errors.taken()),
             });
         }
-        password_of(printed)
+        password_of(printed.taken())
     })
     .await;
+    // Neither reads on for a process left in the background.
+    read_stdout.abort();
     read_stderr.abort();
     ran.unwrap_or(Err(Failure::TimedOut))
+}
+
+/// How long what the command wrote may take to arrive once it ended.
+const GRACE: Duration = Duration::from_millis(500);
+
+/// What a stream gave so far, shared with the task that reads it.
+#[derive(Clone, Default)]
+struct Kept(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Kept {
+    fn with<T>(&self, change: impl FnOnce(&mut Vec<u8>) -> T) -> T {
+        change(
+            &mut self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    /// What it holds, taken out.
+    fn taken(&self) -> Vec<u8> {
+        self.with(std::mem::take)
+    }
 }
 
 /// The password in what the command printed: one line, less one line
@@ -234,34 +276,44 @@ fn password_of(printed: Vec<u8>) -> Result<String, Failure> {
     Ok(line.to_owned())
 }
 
-/// All of `stream`, or `None` once it is longer than `most` bytes; it is
-/// read no further then.
-async fn head(mut stream: impl tokio::io::AsyncRead + Unpin, most: usize) -> Option<Vec<u8>> {
+/// Reads `stream` into `kept` to its end: `false`, and no more is read,
+/// once it is longer than `most` bytes.
+async fn head(mut stream: impl tokio::io::AsyncRead + Unpin, most: usize, kept: Kept) -> bool {
     use tokio::io::AsyncReadExt as _;
-    let mut kept = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
         match stream.read(&mut chunk).await {
-            Ok(0) | Err(_) => return Some(kept),
-            Ok(read) if kept.len() + read > most => return None,
-            Ok(read) => kept.extend_from_slice(&chunk[..read]),
+            Ok(0) | Err(_) => return true,
+            Ok(read) => {
+                let fits = kept.with(|kept| {
+                    let fits = kept.len() + read <= most;
+                    if fits {
+                        kept.extend_from_slice(&chunk[..read]);
+                    } else {
+                        kept.clear();
+                    }
+                    fits
+                });
+                if !fits {
+                    return false;
+                }
+            }
         }
     }
 }
 
-/// The last `most` bytes of `stream`, read to its end.
-async fn tail(mut stream: impl tokio::io::AsyncRead + Unpin, most: usize) -> Vec<u8> {
+/// Reads `stream` to its end, keeping its last `most` bytes in `kept`.
+async fn tail(mut stream: impl tokio::io::AsyncRead + Unpin, most: usize, kept: Kept) {
     use tokio::io::AsyncReadExt as _;
-    let mut kept = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
         match stream.read(&mut chunk).await {
-            Ok(0) | Err(_) => return kept,
-            Ok(read) => {
+            Ok(0) | Err(_) => return,
+            Ok(read) => kept.with(|kept| {
                 kept.extend_from_slice(&chunk[..read]);
                 let over = kept.len().saturating_sub(most);
                 kept.drain(..over);
-            }
+            }),
         }
     }
 }
@@ -459,6 +511,30 @@ mod tests {
             // A long token is not too much.
             let token = "t".repeat(STDOUT_MAX - 1);
             assert_eq!(run(&sh(&format!("echo {token}"))).await.unwrap(), token);
+        }
+
+        /// A process the command leaves running in the background, with
+        /// its output still open, does not hold up the answer: the
+        /// command's own end does.
+        #[tokio::test]
+        async fn a_process_left_in_the_background_does_not_hold_the_answer() {
+            let started = std::time::Instant::now();
+            assert_eq!(
+                run(&sh("echo t0ken; sleep 10 & exit 0")).await.unwrap(),
+                "t0ken"
+            );
+            assert_eq!(
+                run(&sh("echo 'ERROR: log in' >&2; sleep 10 & exit 1")).await,
+                Err(Failure::Status {
+                    code: Some(1),
+                    stderr: Some("ERROR: log in".into())
+                })
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                started.elapsed()
+            );
         }
 
         #[tokio::test]
