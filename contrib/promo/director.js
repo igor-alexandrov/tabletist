@@ -171,8 +171,19 @@
     // A calm bed has no beat to land on: its scenes end when they are done.
     const calm = record.music === "calm";
     const timed = [], scenes = [], voices = [];
-    // When the last line read leaves the screen.
+    // When the last line read leaves the screen. Over a calm bed a line
+    // read, of a card or a shot, shows once it has: the line is pushed at
+    // `at` or then, whichever is later, and where it was pushed is given
+    // back. What it is in keeps its length.
     let readUntil = 0;
+    const say = (voice, at) => {
+      if (calm && voice.read) {
+        at = Math.max(at, readUntil);
+        readUntil = at + voice.seconds;
+      }
+      voices.push({ at, ...voice });
+      return at;
+    };
     let pointer = { x: WIDTH * 0.7, y: HEIGHT * 0.75 };
     // The intro is a bar, or as long as its line and the beat its card
     // takes to leave; with beats, exactly that many, its line running on
@@ -180,10 +191,10 @@
     const opening = spoken(record.intro, record);
     let t;
     if (fixed(record.intro)) {
-      if (opening) voices.push({ at: HOOK_VOICE, ...opening });
+      if (opening) say(opening, HOOK_VOICE);
       t = record.intro.beats * beat;
     } else {
-      if (opening) voices.push({ at: CARD_VOICE, ...opening });
+      if (opening) say(opening, CARD_VOICE);
       t = Math.max(bar, onGrid(heard(opening, CARD_VOICE) + beat, bar / 2));
     }
     const named = record.intro || {};
@@ -198,7 +209,7 @@
       const voice = spoken(scene, record);
       // A flash card: exactly its beats, whatever it says.
       if (scene.slide && fixed(scene)) {
-        if (voice) voices.push({ at: from + VOICE_IN, ...voice });
+        if (voice) say(voice, from + VOICE_IN);
         const to = from + scene.beats * beat;
         scenes.push({ from, to, caption: null, slide: { title: scene.slide, text: scene.text || null }, beats: scene.beats });
         t = to;
@@ -206,19 +217,16 @@
       }
       // A slide: the app is away, and only the words take time.
       if (scene.slide) {
-        const at = from + HEADLINE.start + HEADLINE.word * (words(scene.slide) - 1) + HEADLINE.rise;
-        if (voice) voices.push({ at, ...voice });
+        const up = from + HEADLINE.start + HEADLINE.word * (words(scene.slide) - 1) + HEADLINE.rise;
+        const at = voice ? say(voice, up) : up;
         const reading = from + Math.max(SLIDE_LEAST, SLIDE_WORD * words(`${scene.slide} ${scene.text || ""}`) + SLIDE_BUILD);
         const to = onGrid(Math.max(reading, heard(voice, at)), bar / 2);
         scenes.push({ from, to, caption: null, slide: { title: scene.slide, text: scene.text || null }, beats: null });
         t = to;
         return;
       }
-      // A line read shows once the one before it has been read.
       const read = calm && voice && voice.read;
-      const at = read ? Math.max(from + VOICE_IN, readUntil) : from + VOICE_IN;
-      if (voice) voices.push({ at, ...voice });
-      if (read) readUntil = at + voice.seconds;
+      const at = voice ? say(voice, from + VOICE_IN) : from + VOICE_IN;
       // A cut's steps are placed from its start, then squeezed into it.
       const cut = fixed(scene);
       const own = [];
@@ -298,10 +306,10 @@
       t = to;
     });
     const closing = spoken(record.outro, record);
-    if (closing) voices.push({ at: t + CARD_VOICE, ...closing });
+    const said = closing ? say(closing, t + CARD_VOICE) - t : 0;
     // The outro is a bar and a half, or as long as its line and a breath;
     // with beats, exactly that many.
-    const ending = closing ? onGrid(CARD_VOICE + closing.seconds + OUTRO_TAIL, bar / 2) : 0;
+    const ending = closing ? onGrid(said + closing.seconds + OUTRO_TAIL, bar / 2) : 0;
     const duration = t + (fixed(record.outro) ? record.outro.beats * beat : Math.max(1.5 * bar, ending));
     // The hard cuts: wherever something of fixed length ends and another
     // of fixed length, or the outro, starts. No curtain moves there, and

@@ -315,6 +315,21 @@ test("over a calm bed the next scene sets off as a line ends, and its own line w
   for (let i = 1; i < shown.length; i++) assert.ok(shown[i].from >= shown[i - 1].to - 1e-9, "two subtitles at once");
 });
 
+test("over a calm bed a line read waits for a flash card's line, and the card keeps its beats", () => {
+  const read = {
+    ...record(
+      [{ scene: 1, frame: 1, kind: "click", rect }],
+      [{ slide: "Files", beats: 1, say: "First line." }, { say: "Next line." }],
+    ),
+    speak: false,
+    music: "calm",
+  };
+  const { scenes, voices, beat } = place(read);
+  assert.ok(Math.abs(scenes[0].to - scenes[0].from - beat) < 1e-9, "the card keeps its one beat");
+  const ends = voices[0].at + voices[0].seconds;
+  assert.ok(voices[1].at >= ends - 1e-9, `the next line at ${voices[1].at} s, the card's ends at ${ends} s`);
+});
+
 test("a short line changes nothing", () => {
   const events = [
     { scene: 0, frame: 1, kind: "command", keys: "⌘F", rect },

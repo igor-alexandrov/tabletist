@@ -50,7 +50,10 @@ pub fn candidates(tree: &TreeUpdate, label: &str) -> Vec<Candidate> {
 /// A label that names a field (a row's "name" beside its text field,
 /// which egui ties to the field, not the field to its text) stands for
 /// the field: a click on what the label says means the field. A field
-/// named both ways, its text what its label says, is one candidate.
+/// named both ways, its text what its label says, is one candidate. A
+/// text field's text is a run inside it, named as the field is: the field
+/// is meant, so a run under a field that is a candidate is not one, even
+/// where its bounds run past the field's (egui keeps the whole row's).
 fn named(tree: &TreeUpdate, wanted: impl Fn(&str) -> bool) -> Vec<Candidate> {
     let parents: HashMap<NodeId, NodeId> = tree
         .nodes
@@ -71,7 +74,8 @@ fn named(tree: &TreeUpdate, wanted: impl Fn(&str) -> bool) -> Vec<Candidate> {
     let nodes: HashMap<NodeId, &egui::accesskit::Node> =
         tree.nodes.iter().map(|(id, node)| (*id, node)).collect();
     let mut seen = HashSet::new();
-    tree.nodes
+    let found: Vec<Candidate> = tree
+        .nodes
         .iter()
         .filter(|(_, node)| node.label().or_else(|| node.value()).is_some_and(&wanted))
         .flat_map(|(id, node)| match labelled.get(id) {
@@ -94,6 +98,19 @@ fn named(tree: &TreeUpdate, wanted: impl Fn(&str) -> bool) -> Vec<Candidate> {
                 over: over(&parents, &roles, *id),
             })
         })
+        .collect();
+    let fields: HashSet<NodeId> = found
+        .iter()
+        .filter(|one| one.role == Role::TextInput)
+        .map(|one| one.id)
+        .collect();
+    let in_field = |id: NodeId| {
+        std::iter::successors(parents.get(&id), |above| parents.get(above))
+            .any(|above| fields.contains(above))
+    };
+    found
+        .into_iter()
+        .filter(|one| one.role != Role::TextRun || !in_field(one.id))
         .collect()
 }
 
@@ -131,19 +148,8 @@ pub fn tree_items(tree: &TreeUpdate, object: &str) -> Vec<Candidate> {
 }
 
 /// The one of `candidates` a click means: the only one, or else the only
-/// one over the window. A text field's text is a run inside it, named as
-/// the field is: the field is meant, so the run is not counted.
+/// one over the window.
 pub fn choose(candidates: Vec<Candidate>) -> Pick {
-    let candidates: Vec<Candidate> = candidates
-        .iter()
-        .filter(|one| {
-            one.role != Role::TextRun
-                || !candidates.iter().any(|field| {
-                    field.role == Role::TextInput && field.rect.contains_rect(one.rect)
-                })
-        })
-        .copied()
-        .collect();
     match candidates.as_slice() {
         [] => return Pick::Nothing,
         [one] => return Pick::One(one.rect),
@@ -349,6 +355,46 @@ mod tests {
         assert_eq!(
             choose(candidates(&window, "bookshop_2")),
             Pick::One(rect(714.0, 623.0, 904.0, 651.0))
+        );
+    }
+
+    #[test]
+    fn a_field_is_taken_by_its_text_even_when_the_text_runs_past_it() {
+        use Role::{GenericContainer, TextInput, TextRun, Window};
+        let long: &'static str = "W".repeat(200).leak();
+        let window = tree(vec![
+            Laid(0, Window, None, None, vec![1]),
+            Laid(1, GenericContainer, None, None, vec![2, 4]),
+            Laid(
+                2,
+                TextInput,
+                Some(long),
+                Some([714.0, 623.0, 904.0, 651.0]),
+                vec![3],
+            ),
+            // egui keeps the whole row's bounds: far past the field.
+            Laid(
+                3,
+                TextRun,
+                Some(long),
+                Some([719.5, 628.0, 2719.5, 645.0]),
+                vec![],
+            ),
+            // Another run of the same text, in no field, is still a candidate.
+            Laid(
+                4,
+                TextRun,
+                Some(long),
+                Some([20.0, 20.0, 220.0, 37.0]),
+                vec![],
+            ),
+        ]);
+        let Pick::Ambiguous(found) = choose(candidates(&window, long)) else {
+            panic!("the field and the run outside it are two");
+        };
+        assert_eq!(
+            found.iter().map(|one| one.id).collect::<Vec<_>>(),
+            [NodeId(2), NodeId(4)]
         );
     }
 
