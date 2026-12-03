@@ -153,8 +153,8 @@ and DuckDB files (`.duckdb`). DuckDB reads them, inside Tabletist.
   three on one line, and how many overrides there are. A change for one
   file, such as a column read as text, shows under them with **Reset**
   (`R` in the Omarchy look, on the override's row); for now an override
-  is written in `connections.toml` (see [Settings and
-  files](/tabletist/connections-file/)).
+  is written in `connections.toml` (see [The connections
+  file](/tabletist/connections-file/)).
   A connection that is open keeps reading its files as it did when it
   opened, Reconnect included: close it and open it again from the
   connections list to read them with the new settings.
