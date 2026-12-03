@@ -117,12 +117,12 @@ the binary in `/usr/local/bin` instead, which needs root:
 sudo install -Dm755 tabletist /usr/local/bin/tabletist
 ```
 
-To update, install the new binary the same way: **Settings › Updates**
-(`:update` in the Omarchy look) checks GitHub for a newer version, every
+To update, install the new binary the same way: **Settings ›
+Updates**:look[ (`:update` in the Omarchy look)]{omarchy all} checks GitHub for a newer version, every
 day unless you choose every week or only when you ask, and says when
 there is one. An AppImage, or `tabletist` run from the unpacked archive's
 folder (beside the archive's `tabletist-portable.txt`), installs it
-itself with **Download and install** (`U`) once you choose to restart; a
+itself with **Download and install** :look[(Omarchy: `U`)]{all}:look[(`U`)]{omarchy} once you choose to restart; a
 binary copied elsewhere, as above, is installed again the same way. To
 remove Tabletist, delete the three files.
 
