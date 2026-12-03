@@ -64,6 +64,33 @@ for (const page of pages.filter((file) => file.endsWith('/index.html'))) {
 	if (!existsSync(join(dist, markdown))) fail(`${markdown} is not in the site`);
 }
 
+// A link to a heading of a page that was split goes on to the heading's new
+// page (src/moved.json, src/components/MovedAnchors.astro). Each id there has
+// left its old page, which carries the script, and is where the map says.
+const idsOf = (page) => {
+	const file = join(dist, page, 'index.html');
+	if (!existsSync(file)) return null;
+	return new Set([...readFileSync(file, 'utf8').matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id));
+};
+const moved = JSON.parse(readFileSync(join(dist, '..', 'src', 'moved.json'), 'utf8'));
+for (const [old, map] of Object.entries(moved)) {
+	const still = idsOf(old);
+	if (!still) {
+		fail(`moved.json: ${old}/ is not in the site`);
+		continue;
+	}
+	if (!readFileSync(join(dist, old, 'index.html'), 'utf8').includes('location.replace(')) {
+		fail(`${old}/index.html: no script sends its moved headings on`);
+	}
+	for (const [id, to] of Object.entries(map)) {
+		const [page, heading] = to.split('/#');
+		const there = idsOf(page.replace(/\/$/, ''));
+		if (still.has(id)) fail(`moved.json: ${old}/#${id} is still on ${old}/`);
+		if (!there) fail(`moved.json: ${old}/#${id} goes to ${to}, which is not in the site`);
+		else if (heading && !there.has(heading)) fail(`moved.json: ${old}/#${id} goes to ${to}, which has no such id`);
+	}
+}
+
 // docs/ also holds the project's specs and plans. They are not the website.
 if (files.some((file) => file.startsWith('superpowers'))) fail('docs/superpowers was published');
 

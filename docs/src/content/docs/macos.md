@@ -324,4 +324,4 @@ is, and **Reveal in Finder** takes you there.
 
 <a class="shot" href="/tabletist/assets/images/macos-settings.webp"><img src="/tabletist/assets/images/macos-settings.webp" alt="The Settings window, with the path of the settings file at the bottom" width="2560" height="1600" loading="lazy"></a>
 
-[Every file is described in Settings and files](/tabletist/settings-and-files/#files).
+[Every file is described in Files and command line](/tabletist/files-and-command-line/).

@@ -32,7 +32,7 @@ its status line instead.
 
 The same keys are written out for one system in
 [Tabletist on macOS](/tabletist/macos/#the-keyboard) and
-[The Omarchy look](/tabletist/omarchy/#the-keyboard).
+[Omarchy keys](/tabletist/omarchy-keys/).
 
 ## Changing a key
 
@@ -64,7 +64,7 @@ still change them. The cheat sheet marks them too.
 
 Some keys cannot be changed: they are dimmed. The keys you change are kept
 in `settings.toml`, in
-[tables of their own](/tabletist/settings-and-files/#the-keys).
+[tables of their own](/tabletist/settings-file/#the-keys).
 
 ## Connections
 
@@ -182,7 +182,7 @@ In a table's [DDL view](/tabletist/browsing-data/#ddl):
 ## Editing
 
 These are the keys of the macOS and Windows looks. The Omarchy look has
-[its own](/tabletist/omarchy/#editing).
+[its own](/tabletist/omarchy-keys/#editing).
 
 | Keys | Do |
 | --- | --- |
@@ -250,4 +250,4 @@ In the [History tab](/tabletist/sql-editor/#history):
 The Omarchy look has keys of its own: vim letters, a `:` prompt, letters
 for its dialogs, and other chords where these would take one of vim's.
 All of them are listed in
-[The Omarchy look](/tabletist/omarchy/#the-keyboard).
+[Omarchy keys](/tabletist/omarchy-keys/).

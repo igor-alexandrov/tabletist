@@ -3,28 +3,31 @@
 // and llms-full.txt list the pages in the same order.
 export const sidebar = [
 	{
-		label: 'Guide',
-		items: [
-			'what-is-tabletist',
-			'speed-and-security',
-			'download',
-			'getting-started',
-			'browsing-data',
-			'editing-data',
-			'sql-editor',
-			'agents',
-			'omarchy',
-			'macos',
-		],
+		label: 'Start',
+		items: ['what-is-tabletist', 'download', 'getting-started'],
+	},
+	{
+		label: 'Use',
+		items: ['browsing-data', 'editing-data', 'editing-files', 'sql-editor', 'agents'],
+	},
+	{
+		label: 'Looks',
+		items: ['omarchy', 'omarchy-keys', 'macos'],
 	},
 	{
 		label: 'Reference',
 		items: [
 			'connections',
 			'keyboard-shortcuts',
-			'settings-and-files',
-			'build-from-source',
-			'translating',
+			'settings-window',
+			'settings-file',
+			'connections-file',
+			'files-and-command-line',
+			'administrator-policy',
 		],
+	},
+	{
+		label: 'Project',
+		items: ['speed-and-security', 'build-from-source', 'translating'],
 	},
 ];

@@ -185,7 +185,7 @@ those tables.
 
 A change in `connections.toml` that hides less, made outside Tabletist,
 waits for your answer: see [below](#changes-made-outside-tabletist).
-[Settings and files](/tabletist/settings-and-files/#the-connections-file)
+[The connections file](/tabletist/connections-file/)
 has the keys.
 
 ## Mask columns
@@ -327,7 +327,7 @@ values can hold data.
 Agents cannot change Tabletist's files through MCP. A program that edits
 `settings.toml` or `connections.toml` to let agents do more is held back
 until you answer: see
-[Settings and files](/tabletist/settings-and-files/#agent-access-changed-outside-tabletist).
+[The connections file](/tabletist/connections-file/#agent-access-changed-outside-tabletist).
 
 The Omarchy look's keys for the Agents tab and the Settings screen are in
-[The Omarchy look](/tabletist/omarchy/#the-agents-tab).
+[Omarchy keys](/tabletist/omarchy-keys/#the-agents-tab).
