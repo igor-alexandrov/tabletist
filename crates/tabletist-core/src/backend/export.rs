@@ -185,6 +185,9 @@ pub struct Stopper {
     /// The person asked: the export ends as cancelled, unless its file is
     /// in place already.
     asked: Arc<std::sync::atomic::AtomicBool>,
+    /// Told when the person asks, for an open that is still running (a
+    /// password command) to be let go at once.
+    told: Arc<tokio::sync::Notify>,
 }
 
 impl Stopper {
@@ -192,7 +195,16 @@ impl Stopper {
     /// statement running now.
     pub async fn stop(&self) {
         self.asked.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.told.notify_one();
         self.halt().await;
+    }
+
+    /// Ends once the person asked it to stop. One waiter: a stop that comes
+    /// before the wait leaves its permit for it.
+    async fn asking(&self) {
+        if !self.asked() {
+            self.told.notified().await;
+        }
     }
 
     /// Whether the person asked it to stop.
@@ -268,10 +280,14 @@ pub async fn run(
     let started = Instant::now();
     let reading = match &job.rows {
         ExportRows::Loaded { .. } if !creates(&job) => None,
-        _ => match open(&job.open, keyring).await {
+        // A Cancel while it opens, which a password command can make take
+        // up to its 30 seconds, lets the open go at once, the command
+        // with it, and is what ended it, whatever the open would say.
+        _ => match tokio::select! {
+            opened = open(&job.open, keyring) => opened,
+            () = stopper.asking() => return ended(&report, ExportState::Cancelled, None).await,
+        } {
             Ok(connection) => Some(connection),
-            // A Cancel while it opened, which a password command can make
-            // take a while, is what ended it, whatever the open then says.
             Err(_) if stopper.asked() => return ended(&report, ExportState::Cancelled, None).await,
             Err(error) => {
                 return failed(&report, ExportFailure::Other(first_line(&error)));
@@ -908,6 +924,30 @@ mod tests {
         let keyring = crate::secrets::Keyring::memory();
         let last = run(job, stopper, &keyring, |_| {}).await;
         assert_eq!(last, ExportState::Cancelled);
+    }
+
+    /// A Cancel while the password command still runs ends the export at
+    /// once, not when the command ends or its 30 seconds run out.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cancel_while_the_password_command_runs_ends_it_at_once() {
+        let (_dir, mut job) = bookshop(0);
+        job.open.password_command = Some(vec!["sleep".into(), "20".into()]);
+        let stopper = Stopper::default();
+        let stopping = stopper.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            stopping.stop().await;
+        });
+        let keyring = crate::secrets::Keyring::memory();
+        let started = Instant::now();
+        let last = run(job, stopper, &keyring, |_| {}).await;
+        assert_eq!(last, ExportState::Cancelled);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     /// A table of what a Files connection attaches: the export's own
