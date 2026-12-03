@@ -45,5 +45,8 @@ test('the .md copy fails where the page would', () => {
 	assert.throws(() => writtenOut('## Press :key[Esc]\n'), /:key in a heading/);
 	// A row left out of the copy is still checked as its look sees it.
 	assert.throws(() => writtenOut('| A | B |\n| --- | --- |\n| :look[**Find**]{omarchy} | :key[Mod+F] |\n'), /Mod and no omarchy value/);
+	// So is a key in a passage for a look chosen, wherever it sits.
+	assert.throws(() => writtenOut('| A | B |\n| --- | --- |\n| :look[Size]{omarchy} | :look[:key[Mod+F]]{omarchy} |\n'), /Mod and no omarchy value/);
+	assert.throws(() => writtenOut('Find with :look[:key[Mod+F]]{omarchy}.\n'), /Mod and no omarchy value/);
 	assert.throws(() => writtenOut('| :look[Label]{mac} | Value |\n| --- | --- |\n| A | B |\n'), /table head made of passages/);
 });

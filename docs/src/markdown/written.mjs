@@ -64,12 +64,14 @@ function rewrite(source, from, to, nodes, outer) {
 		} else {
 			const inner = node.children ?? [];
 			const names = looksOf(node.attributes);
-			// A passage that does not name all is for a look chosen, not for this reading.
-			if (inner.length > 0 && names.includes('all')) {
+			if (inner.length > 0) {
 				const looks = [...passages, names];
 				const innerFrom = inner[0].position.start.offset;
 				const innerTo = inner[inner.length - 1].position.end.offset;
-				result += rewrite(source, innerFrom, innerTo, outermost(node), looks);
+				const written = rewrite(source, innerFrom, innerTo, outermost(node), looks);
+				// A passage that does not name all is for a look chosen, not for this
+				// reading: its keys are checked, and its words left out.
+				if (names.includes('all')) result += written;
 			}
 		}
 		at = end;
