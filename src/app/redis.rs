@@ -256,7 +256,10 @@ impl App {
                 }
             }
             RedisAction::SwitchDatabase(database) => {
+                // Stopped before the SELECT, so no step of it reads the
+                // next database's keys into this one's tree.
                 if let Some(browser) = self.browser_mut(tab) {
+                    browser.resume_scan = browser.scan.running();
                     browser.stop();
                 }
                 self.redis_send(tab, RedisAsk::Select { database });
@@ -453,6 +456,14 @@ impl App {
                     self.said = Some(error.to_string());
                 }
                 let Some(to) = to else {
+                    // The window stays where it was: a scan the switch
+                    // stopped goes on, from the start.
+                    let resume = self
+                        .browser_mut(tab)
+                        .is_some_and(|browser| std::mem::take(&mut browser.resume_scan));
+                    if resume {
+                        self.redis_scan(tab);
+                    }
                     return;
                 };
                 let Some(browser) = self
@@ -462,6 +473,7 @@ impl App {
                     return;
                 };
                 browser.database = to;
+                browser.resume_scan = false;
                 // Its keys are another database's: they go, and so do the
                 // tabs of the old one's.
                 browser.tabs.clear();

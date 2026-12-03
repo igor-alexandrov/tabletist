@@ -1299,3 +1299,38 @@ fn a_redis_connections_read_only_box_stays_on_and_says_what_runs() {
         assert!(writes.is_empty(), "{writes:?}");
     }
 }
+
+#[test]
+fn a_switch_that_fails_lets_a_running_scan_go_on() {
+    let mut harness = Harness::new();
+    // Its first scan is still on its way.
+    let tab = harness.connect_redis_unscanned();
+    assert!(browser(&harness, tab).scan.running());
+    harness.app.apply(Action::SwitchDatabase {
+        tab,
+        database: "2 · 38 keys".into(),
+    });
+    // Stopped while the SELECT is on its way.
+    assert!(!browser(&harness, tab).scan.running());
+    let before = asks(&harness).len();
+    let (session, request) = harness.last_redis(|ask| matches!(ask, RedisAsk::Select { .. }));
+    harness.app.apply(Action::Backend(Event::Redis {
+        session,
+        request,
+        answer: RedisAnswer::Selected {
+            database: 2,
+            result: Err(tabletist_db::Error::query("ERR DB index is out of range")),
+        },
+    }));
+    // The window stays on its database, and its scan starts again there,
+    // not left stopped as if Stop had been pressed.
+    assert_eq!(browser(&harness, tab).database, 0);
+    assert!(browser(&harness, tab).scan.running());
+    assert!(
+        asks(&harness)[before..]
+            .iter()
+            .any(|ask| matches!(ask, RedisAsk::Scan { cursor: 0, .. })),
+        "{:?}",
+        &asks(&harness)[before..]
+    );
+}

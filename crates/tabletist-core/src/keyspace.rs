@@ -753,6 +753,10 @@ pub struct Browser {
     pub picking_database: bool,
     /// Scan all asked: the warning shows until it is answered.
     pub confirm_scan_all: bool,
+    /// A switch of database stopped a scan that was running: if the
+    /// switch fails, the scan starts again on the database the window
+    /// stays on.
+    pub resume_scan: bool,
 }
 
 /// What Tabletist holds for a name beside its own bytes: its box and its
@@ -919,6 +923,7 @@ impl Browser {
             active: None,
             picking_database: false,
             confirm_scan_all: false,
+            resume_scan: false,
         }
     }
 
