@@ -68,6 +68,9 @@ pub enum Command {
         request: RequestId,
         spec: ConnectSpec,
         secrets: Secrets,
+        /// The command that prints the password, run here before the
+        /// connect: the app never holds what it prints.
+        password_command: Option<Vec<String>>,
         /// The SSH host keys the user trusts.
         host_keys: HostKeys,
         /// Whether the session may write.
@@ -81,6 +84,8 @@ pub enum Command {
         request: RequestId,
         spec: ConnectSpec,
         secrets: Secrets,
+        /// As a Connect's.
+        password_command: Option<Vec<String>>,
         host_keys: HostKeys,
         /// As a Connect's.
         attach: Vec<attach::AttachTo>,
@@ -2348,7 +2353,8 @@ impl Worker {
                 session,
                 request,
                 spec,
-                secrets,
+                mut secrets,
+                password_command,
                 host_keys,
                 access,
                 attach,
@@ -2359,9 +2365,15 @@ impl Worker {
                 let keyring = self.keyring.clone();
                 tokio::spawn(async move {
                     let started = tokio::time::Instant::now();
-                    let connected = match attach.is_empty() {
-                        true => Connection::connect_with(&spec, &secrets, &host_keys, access).await,
-                        false => match attach::attaching(attach, &keyring).await {
+                    let filled =
+                        crate::password_command::fill(&mut secrets, password_command.as_deref())
+                            .await;
+                    let connected = match (filled, attach.is_empty()) {
+                        (Err(error), _) => Err(error),
+                        (Ok(()), true) => {
+                            Connection::connect_with(&spec, &secrets, &host_keys, access).await
+                        }
+                        (Ok(()), false) => match attach::attaching(attach, &keyring).await {
                             Ok(attaching) => {
                                 Connection::connect_files(
                                     &spec, &attaching, &host_keys, access, None,
@@ -2414,7 +2426,8 @@ impl Worker {
             Command::Test {
                 request,
                 spec,
-                secrets,
+                mut secrets,
+                password_command,
                 host_keys,
                 attach,
             } => {
@@ -2493,9 +2506,18 @@ impl Worker {
                     return;
                 }
                 tokio::spawn(async move {
-                    let connected =
-                        Connection::connect_with(&spec, &secrets, &host_keys, Access::ReadOnly)
-                            .await;
+                    let connected = match crate::password_command::fill(
+                        &mut secrets,
+                        password_command.as_deref(),
+                    )
+                    .await
+                    {
+                        Ok(()) => {
+                            Connection::connect_with(&spec, &secrets, &host_keys, Access::ReadOnly)
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    };
                     let result = match connected {
                         Ok(connection) => connection.close().await,
                         Err(error) => Err(error),
@@ -4101,6 +4123,7 @@ mod tests {
                 request: RequestId(10),
                 spec,
                 secrets: Secrets::default(),
+                password_command: None,
                 host_keys: HostKeys::default(),
                 access,
                 attach: Vec::new(),
@@ -4123,6 +4146,7 @@ mod tests {
             request: RequestId(10),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -4285,6 +4309,7 @@ mod tests {
             request: RequestId(1),
             spec: ConnectSpec::sqlite("/definitely/not/here.db"),
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -4376,6 +4401,7 @@ mod tests {
             request: RequestId(7),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             attach: Vec::new(),
         });
@@ -4429,6 +4455,7 @@ mod tests {
                 request: RequestId(8),
                 spec,
                 secrets: Secrets::default(),
+                password_command: None,
                 host_keys: HostKeys::default(),
                 attach: Vec::new(),
             });
@@ -4454,6 +4481,7 @@ mod tests {
             request: RequestId(5),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             attach: Vec::new(),
         });
@@ -4476,6 +4504,7 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -4534,6 +4563,7 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -5023,6 +5053,7 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -7443,6 +7474,7 @@ mod tests {
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec: ConnectSpec::sqlite("/tmp/a.db"),
             agents: Default::default(),
         });
@@ -7502,6 +7534,7 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -7530,6 +7563,7 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -7643,6 +7677,7 @@ mod tests {
                 password: Some("hunter2".into()),
                 ..Secrets::default()
             },
+            password_command: None,
             host_keys: HostKeys::default(),
             attach: Vec::new(),
         };
@@ -7724,6 +7759,7 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
             attach: Vec::new(),
@@ -7778,6 +7814,7 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access,
             attach: Vec::new(),

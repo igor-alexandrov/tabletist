@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-29 13:17-0500\n"
+"POT-Creation-Date: 2026-12-02 23:17-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -238,6 +238,55 @@ msgstr ""
 #: crates/tabletist-core/src/format.rs
 msgid "The SSH server could not reach the database."
 msgstr ""
+
+#: crates/tabletist-core/src/format.rs
+msgid ""
+"Run it in a terminal to see why, or change it in the connection's settings."
+msgstr ""
+
+#: crates/tabletist-core/src/format.rs
+msgid "The command is empty."
+msgstr ""
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It could not start: {error}."
+msgstr ""
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It ended with exit status {code}."
+msgstr ""
+
+#: crates/tabletist-core/src/format.rs
+msgid "It was stopped before it ended."
+msgstr ""
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It took longer than {n} second."
+msgid_plural "It took longer than {n} seconds."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed nothing."
+msgstr ""
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed more than one line."
+msgstr ""
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed something that is not text."
+msgstr ""
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It printed more than {n} KB."
+msgid_plural "It printed more than {n} KB."
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/tabletist-core/src/i18n.rs crates/tabletist-core/src/keymap.rs
 #: src/app/commands.rs src/app/quick_open.rs src/ui/help.rs
@@ -2262,6 +2311,14 @@ msgstr ""
 msgid "Agent"
 msgstr ""
 
+#: crates/tabletist-core/src/model.rs
+msgid "A quote in the password command is not closed."
+msgstr ""
+
+#: crates/tabletist-core/src/model.rs
+msgid "Give the command that prints the password."
+msgstr ""
+
 #: crates/tabletist-core/src/model.rs src/ui/settings/sheet.rs
 msgid "General"
 msgstr ""
@@ -4207,6 +4264,18 @@ msgid "Saved in the keyring"
 msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
+msgid "Password from a command"
+msgstr ""
+
+#: src/ui/connect_dialog/mod.rs
+msgid "For a token that expires, such as gcloud sql generate-login-token."
+msgstr ""
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Run before each connect. What it prints is the password."
+msgstr ""
+
+#: src/ui/connect_dialog/mod.rs
 msgid "Choose a database file"
 msgstr ""
 
@@ -4571,6 +4640,10 @@ msgstr ""
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 #: src/ui/workspace.rs
 msgid "User"
+msgstr ""
+
+#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+msgid "Password command"
 msgstr ""
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
@@ -10736,6 +10809,10 @@ msgstr ""
 
 #: src/ui/workspace.rs
 msgid "The connection's settings are not valid"
+msgstr ""
+
+#: src/ui/workspace.rs
+msgid "The password command failed"
 msgstr ""
 
 #: src/ui/workspace.rs

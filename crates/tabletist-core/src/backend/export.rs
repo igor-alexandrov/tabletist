@@ -30,6 +30,10 @@ pub const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 pub struct Opener {
     pub spec: ConnectSpec,
     pub secrets: Secrets,
+    /// The command that prints the password, where the tab's connection
+    /// gets it so: run again as the export's session opens, as for every
+    /// connect, since the tab never holds what it printed.
+    pub password_command: Option<Vec<String>>,
     pub host_keys: HostKeys,
     /// What a Files connection attaches, as the tab opened it: their
     /// secrets are read from the keyring as the export's session opens.
@@ -43,9 +47,11 @@ async fn open(
     keyring: &crate::secrets::Keyring,
 ) -> tabletist_db::Result<Connection> {
     if open.attach.is_empty() {
+        let mut secrets = open.secrets.clone();
+        crate::password_command::fill(&mut secrets, open.password_command.as_deref()).await?;
         return Connection::connect_with(
             &open.spec,
-            &open.secrets,
+            &secrets,
             &open.host_keys,
             tabletist_db::Access::ReadOnly,
         )
@@ -179,6 +185,9 @@ pub struct Stopper {
     /// The person asked: the export ends as cancelled, unless its file is
     /// in place already.
     asked: Arc<std::sync::atomic::AtomicBool>,
+    /// Told when the person asks, for an open that is still running (a
+    /// password command) to be let go at once.
+    told: Arc<tokio::sync::Notify>,
 }
 
 impl Stopper {
@@ -186,7 +195,16 @@ impl Stopper {
     /// statement running now.
     pub async fn stop(&self) {
         self.asked.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.told.notify_one();
         self.halt().await;
+    }
+
+    /// Ends once the person asked it to stop. One waiter: a stop that comes
+    /// before the wait leaves its permit for it.
+    async fn asking(&self) {
+        if !self.asked() {
+            self.told.notified().await;
+        }
     }
 
     /// Whether the person asked it to stop.
@@ -262,8 +280,15 @@ pub async fn run(
     let started = Instant::now();
     let reading = match &job.rows {
         ExportRows::Loaded { .. } if !creates(&job) => None,
-        _ => match open(&job.open, keyring).await {
+        // A Cancel while it opens, which a password command can make take
+        // up to its 30 seconds, lets the open go at once, the command
+        // with it, and is what ended it, whatever the open would say.
+        _ => match tokio::select! {
+            opened = open(&job.open, keyring) => opened,
+            () = stopper.asking() => return ended(&report, ExportState::Cancelled, None).await,
+        } {
             Ok(connection) => Some(connection),
+            Err(_) if stopper.asked() => return ended(&report, ExportState::Cancelled, None).await,
             Err(error) => {
                 return failed(&report, ExportFailure::Other(first_line(&error)));
             }
@@ -819,6 +844,7 @@ mod tests {
             open: Opener {
                 spec: ConnectSpec::sqlite(&path),
                 secrets: Secrets::default(),
+                password_command: None,
                 host_keys: HostKeys::default(),
                 attach: Vec::new(),
             },
@@ -859,6 +885,71 @@ mod tests {
         names
     }
 
+    /// The export's own session runs the tab's password command as it
+    /// opens, as every connect does: what it prints never came from the
+    /// tab, and a command that fails ends the export with why.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_export_runs_the_password_command_as_it_opens() {
+        let (dir, mut job) = bookshop(0);
+        let runs = dir.path().join("runs");
+        let sh = |script: String| Some(vec!["sh".to_owned(), "-c".to_owned(), script]);
+        job.open.password_command = sh(format!("echo run >> '{}'; echo t0ken", runs.display()));
+        let (last, _) = ran(job.clone()).await;
+        assert!(matches!(last, ExportState::Done { .. }), "{last:?}");
+        assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\n");
+        job.open.password_command = sh("echo 'ERROR: log in' >&2; exit 1".into());
+        job.destination = Destination::File {
+            path: dir.path().join("again.csv"),
+            replace: false,
+        };
+        let (last, _) = ran(job).await;
+        assert_eq!(
+            last,
+            ExportState::Failed(ExportFailure::Other(
+                "the password command ended with exit status 1: ERROR: log in".into()
+            ))
+        );
+    }
+
+    /// A Cancel while the export opened ends it as cancelled, though the
+    /// open then failed: here a password command that fails after it.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cancel_while_it_opens_ends_it_as_cancelled() {
+        let (_dir, mut job) = bookshop(0);
+        job.open.password_command = Some(vec!["sh".into(), "-c".into(), "exit 1".into()]);
+        let stopper = Stopper::default();
+        stopper.stop().await;
+        let keyring = crate::secrets::Keyring::memory();
+        let last = run(job, stopper, &keyring, |_| {}).await;
+        assert_eq!(last, ExportState::Cancelled);
+    }
+
+    /// A Cancel while the password command still runs ends the export at
+    /// once, not when the command ends or its 30 seconds run out.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cancel_while_the_password_command_runs_ends_it_at_once() {
+        let (_dir, mut job) = bookshop(0);
+        job.open.password_command = Some(vec!["sleep".into(), "20".into()]);
+        let stopper = Stopper::default();
+        let stopping = stopper.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            stopping.stop().await;
+        });
+        let keyring = crate::secrets::Keyring::memory();
+        let started = Instant::now();
+        let last = run(job, stopper, &keyring, |_| {}).await;
+        assert_eq!(last, ExportState::Cancelled);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
     /// A table of what a Files connection attaches: the export's own
     /// session attaches it too.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -871,6 +962,7 @@ mod tests {
         job.open = Opener {
             spec: ConnectSpec::files(tabletist_db::files::Source::Folder(exports)),
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             attach: vec![super::super::attach::AttachTo {
                 name: "shop".into(),
@@ -880,6 +972,7 @@ mod tests {
                     spec: ConnectSpec::sqlite(dir.path().join("bookshop.db")),
                     password: crate::connections::PasswordMode::None,
                     ssh_secret: crate::connections::PasswordMode::None,
+                    password_command: Vec::new(),
                 }),
             }],
         };

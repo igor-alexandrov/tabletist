@@ -58,6 +58,7 @@ fn bookshop(harness: &mut Harness) -> [ConnectionId; 4] {
             read_only: None,
             password,
             ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         };
@@ -382,6 +383,7 @@ fn a_test_sends_what_is_attached_and_says_the_download() {
                     spec: saved.spec.clone(),
                     password: PasswordMode::Keyring,
                     ssh_secret: PasswordMode::None,
+                    password_command: Vec::new(),
                 }),
             }]
         );
@@ -440,6 +442,7 @@ fn an_open_sends_what_is_attached() {
         read_only: Some(true),
         password: PasswordMode::None,
         ssh_secret: PasswordMode::None,
+        password_command: Vec::new(),
         spec,
         agents: Default::default(),
     };

@@ -153,12 +153,11 @@ impl Count for i32 {
 /// without a catalog (`one` for 1, `many` otherwise, 0 among them). The
 /// catalog is handed the count whole, as a `u64`.
 pub fn ngettext(
-    locale: Locale,
+    locale: impl fastframe_i18n::Locale,
     one: &'static str,
     many: &'static str,
     count: impl Count,
 ) -> Cow<'static, str> {
-    use fastframe_i18n::Locale as _;
     let count = count.as_u64();
     match locale.catalog() {
         Some(catalog) => catalog.ntranslate(count, one, many, None),

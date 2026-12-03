@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-11-29 13:17-0500\n"
+"POT-Creation-Date: 2026-12-02 23:17-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -214,6 +214,55 @@ msgstr ""
 "сервер запущен."
 
 #: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It could not start: {error}."
+msgstr "Не удалось её запустить: {error}."
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It ended with exit status {code}."
+msgstr "Она завершилась с кодом выхода {code}."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed more than one line."
+msgstr "Она вывела больше одной строки."
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It printed more than {n} KB."
+msgid_plural "It printed more than {n} KB."
+msgstr[0] "Она вывела больше {n} КБ."
+msgstr[1] "Она вывела больше {n} КБ."
+msgstr[2] "Она вывела больше {n} КБ."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed nothing."
+msgstr "Она ничего не вывела."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It printed something that is not text."
+msgstr "Она вывела не текст."
+
+#: crates/tabletist-core/src/format.rs
+#, rust-format
+msgid "It took longer than {n} second."
+msgid_plural "It took longer than {n} seconds."
+msgstr[0] "Она работала дольше {n} секунды."
+msgstr[1] "Она работала дольше {n} секунд."
+msgstr[2] "Она работала дольше {n} секунд."
+
+#: crates/tabletist-core/src/format.rs
+msgid "It was stopped before it ended."
+msgstr "Её остановили до того, как она завершилась."
+
+#: crates/tabletist-core/src/format.rs
+msgid ""
+"Run it in a terminal to see why, or change it in the connection's settings."
+msgstr ""
+"Запустите её в терминале, чтобы увидеть причину, или измените её в "
+"настройках подключения."
+
+#: crates/tabletist-core/src/format.rs
 msgid "The SSH login failed."
 msgstr "Не удалось войти по SSH."
 
@@ -224,6 +273,10 @@ msgstr "Не удалось связаться с SSH-сервером."
 #: crates/tabletist-core/src/format.rs
 msgid "The SSH server could not reach the database."
 msgstr "SSH-серверу не удалось связаться с базой данных."
+
+#: crates/tabletist-core/src/format.rs
+msgid "The command is empty."
+msgstr "Команда пуста."
 
 #: crates/tabletist-core/src/format.rs
 msgid "The connection was lost."
@@ -2260,6 +2313,10 @@ msgstr "«{name}» принимает другие клавиши"
 msgid "{name} takes typed keys"
 msgstr "«{name}» принимает вводимые клавиши"
 
+#: crates/tabletist-core/src/model.rs
+msgid "A quote in the password command is not closed."
+msgstr "В команде для пароля не закрыта кавычка."
+
 #: crates/tabletist-core/src/model.rs src/ui/agents.rs src/ui/history.rs
 msgid "Agent"
 msgstr "Агент"
@@ -2295,6 +2352,10 @@ msgstr "Форматирование · {format}"
 #: crates/tabletist-core/src/model.rs src/ui/settings/sheet.rs
 msgid "General"
 msgstr "Основные"
+
+#: crates/tabletist-core/src/model.rs
+msgid "Give the command that prints the password."
+msgstr "Укажите команду, которая выводит пароль."
 
 #: crates/tabletist-core/src/model.rs src/ui/settings/terminal.rs
 msgid "Grid"
@@ -4301,6 +4362,12 @@ msgstr ""
 "хранятся до сохранения, а сохранение перезаписывает файл целиком."
 
 #: src/ui/connect_dialog/mod.rs
+msgid "For a token that expires, such as gcloud sql generate-login-token."
+msgstr ""
+"Для токена с ограниченным сроком действия, например gcloud sql generate-"
+"login-token."
+
+#: src/ui/connect_dialog/mod.rs
 msgid "Hosts from ~/.ssh/config"
 msgstr "Хосты из ~/.ssh/config"
 
@@ -4341,6 +4408,10 @@ msgid "Passphrase"
 msgstr "Парольная фраза"
 
 #: src/ui/connect_dialog/mod.rs
+msgid "Password from a command"
+msgstr "Пароль из команды"
+
+#: src/ui/connect_dialog/mod.rs
 #, rust-format
 msgid "Read {n} file · {size}"
 msgid_plural "Read {n} files · {size}"
@@ -4359,6 +4430,11 @@ msgstr[2] "Прочитано {read} из {n} файлов"
 #: src/ui/connect_dialog/mod.rs
 msgid "Required"
 msgstr "Обязательно"
+
+#: src/ui/connect_dialog/mod.rs
+msgid "Run before each connect. What it prints is the password."
+msgstr ""
+"Запускается перед каждым подключением. То, что она выводит, и есть пароль."
 
 #: src/ui/connect_dialog/mod.rs src/ui/picker.rs
 msgid "SSH password"
@@ -4693,6 +4769,10 @@ msgstr "Открывать только для чтения"
 #: src/ui/connect_dialog/sheet.rs
 msgid "Parameters"
 msgstr "Параметры"
+
+#: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+msgid "Password command"
+msgstr "Команда для пароля"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 msgid "Port"
@@ -11240,6 +11320,10 @@ msgstr "TLS, не проверен"
 #: src/ui/workspace.rs
 msgid "The connection's settings are not valid"
 msgstr "Настройки подключения недействительны"
+
+#: src/ui/workspace.rs
+msgid "The password command failed"
+msgstr "Команда для пароля завершилась с ошибкой"
 
 #: src/ui/workspace.rs
 msgid ""

@@ -14,10 +14,10 @@ use crate::ui::widgets::{self, ButtonSpec};
 
 use super::choice::{Choice, Group, choose, driver_choice, driver_height, environment_choice};
 use super::{
-    Skin, StatusAt, TLS_MODES, ca_field, connection_line, field_with_button, file_field,
-    forget_saved_password, hint, input, intercept_warning, keeps, named, note, paint_status,
-    set_keeps, show_url, ssh_host_field, ssh_host_note, ssh_key_hint, ssh_port_hint,
-    ssh_secret_name, ssh_user_hint, subtitle, title, url_field,
+    Skin, StatusAt, TLS_MODES, ca_field, command_box_label, command_note, connection_line,
+    field_with_button, file_field, forget_saved_password, hint, input, intercept_warning, keeps,
+    named, note, paint_status, set_keeps, show_url, ssh_host_field, ssh_host_note, ssh_key_hint,
+    ssh_port_hint, ssh_secret_name, ssh_user_hint, subtitle, title, url_field,
 };
 
 /// The terminal look: one tinted line with the title, the connection, and
@@ -537,6 +537,42 @@ fn terminal_server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions:
         ui.add(input(ui, &mut form.user, role, height, skin))
             .labelled_by(label);
     });
+    if form.runs_command() {
+        terminal_row(
+            ui,
+            &skin.say(msgid("Password command")),
+            skin,
+            |ui, label| {
+                ui.add(input(ui, &mut form.password_command, role, height, skin))
+                    .labelled_by(label);
+            },
+        );
+        let line = widgets::secondary(skin.look).row_height(ui.ctx(), skin.look.faces);
+        terminal_row_of(ui, "", line, skin, |ui, _| {
+            note(ui, &skin.say(command_note()), skin.palette.dim, skin);
+        });
+    } else {
+        terminal_password(ui, form, skin, actions);
+    }
+    terminal_row(ui, "", skin, |ui, _| {
+        let mut runs = form.runs_command();
+        let text = skin.say(command_box_label());
+        let name = command_box_label().say(skin.locale);
+        if terminal_check(ui, &mut runs, &text, &name, skin.palette.success, skin).changed() {
+            form.set_runs_command(runs);
+        }
+    });
+}
+
+/// The terminal look's Password row: the field, and the keyring check.
+fn terminal_password(
+    ui: &mut Ui,
+    form: &mut ConnectionForm,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    let role = TextRole::OBody;
+    let height = skin.field_height();
     let forgettable = form.password.is_empty() && form.password_is_saved();
     let saved = if form.password_is_saved() {
         skin.say(skin.saved_hint())

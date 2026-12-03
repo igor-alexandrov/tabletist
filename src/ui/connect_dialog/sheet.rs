@@ -19,10 +19,11 @@ use crate::ui::widgets::{self, ButtonSpec};
 
 use super::choice::{Choice, Group, choose, driver_choice, environment_choice};
 use super::{
-    Column, Skin, StatusAt, TLS_MODES, ca_field, connection_line, field_with_button, file_field,
-    forget_saved_password, hint, input, intercept_warning, keeps, named, note, paint_check,
-    paint_status, row, set_keeps, show_url, ssh_host_field, ssh_host_note, ssh_key_hint,
-    ssh_port_hint, ssh_secret_name, ssh_user_hint, subtitle, title, url_field,
+    Column, Skin, StatusAt, TLS_MODES, ca_field, command_box_hover, command_box_label,
+    command_note, connection_line, field_with_button, file_field, forget_saved_password, hint,
+    input, intercept_warning, keeps, named, note, paint_check, paint_status, row, set_keeps,
+    show_url, ssh_host_field, ssh_host_note, ssh_key_hint, ssh_port_hint, ssh_secret_name,
+    ssh_user_hint, subtitle, title, url_field,
 };
 
 /// The stripe in the environment's colour along the macOS dialog's top.
@@ -423,6 +424,53 @@ fn server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec
         }
     });
     ui.add_space(10.0);
+    if form.runs_command() {
+        command_field(ui, form, skin);
+    } else {
+        password_row(ui, form, &columns, skin, actions);
+    }
+    ui.add_space(8.0);
+    command_box(ui, form, skin);
+}
+
+/// macOS: the field of the command that prints the password, in place of
+/// the Password row, and what it does under it.
+fn command_field(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
+    let role = skin.value_role();
+    let height = skin.field_height();
+    labelled(
+        ui,
+        &skin.say(msgid("Password command")),
+        TextRole::Secondary,
+        skin,
+        |ui| ui.add(input(ui, &mut form.password_command, role, height, skin)),
+    );
+    ui.add_space(4.0);
+    note(ui, &skin.say(command_note()), skin.palette.dim, skin);
+}
+
+/// macOS: the box that gets the password from a command.
+fn command_box(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
+    let Skin { look, palette, .. } = *skin;
+    let mut runs = form.runs_command();
+    let text = skin.say(command_box_label());
+    let hover = skin.say(command_box_hover());
+    let response = widgets::checkbox(ui, &mut runs, &text, look, palette).on_hover_text(hover);
+    if response.changed() {
+        form.set_runs_command(runs);
+    }
+}
+
+/// macOS: the Password field and the Keychain box beside it.
+fn password_row(
+    ui: &mut Ui,
+    form: &mut ConnectionForm,
+    columns: &[Column],
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    let small = TextRole::Secondary;
+    let height = skin.field_height();
     let forgettable = form.password.is_empty() && form.password_is_saved();
     let saved = if form.password_is_saved() {
         skin.say(skin.saved_hint())
@@ -430,7 +478,7 @@ fn server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec
         String::new()
     };
     let mut field = None;
-    row(ui, 12.0, &columns, |ui, column| {
+    row(ui, 12.0, columns, |ui, column| {
         if column == 0 {
             field = Some(labelled(
                 ui,

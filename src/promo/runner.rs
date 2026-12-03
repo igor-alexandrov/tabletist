@@ -180,6 +180,7 @@ impl Film {
                 read_only: Some(false),
                 password: PasswordMode::None,
                 ssh_secret: PasswordMode::None,
+                password_command: Vec::new(),
                 spec: tabletist_db::ConnectSpec::sqlite(database),
                 agents: Default::default(),
             });
@@ -192,6 +193,7 @@ impl Film {
             read_only: Some(false),
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
             spec: tabletist_db::ConnectSpec::sqlite(database),
             agents: Default::default(),
         };

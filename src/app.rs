@@ -3762,6 +3762,7 @@ impl App {
                 fix,
             } => self.fix_table_file(tab, object_tab, fix),
             Action::TestConnection => {
+                let locale = self.locale;
                 let request = RequestId(self.next_id());
                 let Some(Dialog::Connection(form)) = &mut self.dialog else {
                     return;
@@ -3793,9 +3794,20 @@ impl App {
                 let mut secrets = Secrets::default();
                 let mut loads = Vec::new();
                 let ssh_kind = SecretKind::for_ssh(&spec);
+                // A password from a command is the backend's to fetch.
+                let command = match form.runs_command() {
+                    true => match form.command_words() {
+                        Ok(words) => Some(words),
+                        Err(why) => {
+                            form.test = TestState::Failed(why.say(locale).into_owned());
+                            return;
+                        }
+                    },
+                    false => None,
+                };
                 for (kind, typed, saved, stale, account) in [
                     (
-                        Some(SecretKind::Database),
+                        command.is_none().then_some(SecretKind::Database),
                         &form.password,
                         form.password_is_saved(),
                         form.password_is_stale(),
@@ -3829,6 +3841,7 @@ impl App {
                 }
                 form.test_spec = Some(spec.clone());
                 form.test_secrets = secrets.clone();
+                form.test_command = command.clone();
                 form.test_waiting = loads.len() as u8;
                 if loads.is_empty() {
                     form.test_started = Some(std::time::Instant::now());
@@ -3838,6 +3851,7 @@ impl App {
                         request,
                         spec,
                         secrets,
+                        password_command: command,
                         host_keys: self.host_keys.clone(),
                         attach,
                     });
@@ -4230,6 +4244,10 @@ impl App {
         };
         saved.spec = spec;
         saved.spec.database = database;
+        // And how its password comes, which goes with that server: a
+        // command the saved connection was given since is for another.
+        saved.password = workspace.password_mode;
+        saved.password_command = workspace.password_command.clone();
         let window = self.picker_tab();
         let id = window.id;
         self.tabs.insert(index + 1, window);
@@ -4410,7 +4428,13 @@ impl App {
                 self.prompt_password(tab, step.kind, step.reason);
                 return;
             }
-            if step.held || step.mode == PasswordMode::None {
+            let fetched = match step.mode {
+                // None needed, or printed by its command as the backend
+                // connects: never held, so each connect runs it again.
+                PasswordMode::None | PasswordMode::Command => true,
+                PasswordMode::Keyring | PasswordMode::Ask => false,
+            };
+            if step.held || fetched {
                 continue;
             }
             // Not held, and kept in the keyring.
@@ -4472,8 +4496,15 @@ impl App {
         workspace.secrets = secrets.clone();
         workspace.connect_started = Some(std::time::Instant::now());
         let (session, spec, access) = (workspace.session, workspace.spec.clone(), workspace.access);
+        let password_command =
+            crate::connections::command_of(workspace.password_mode, &workspace.password_command)
+                .map(<[String]>::to_vec);
         // A blank answer means "no password" to the server.
         let mut secrets = secrets;
+        // The command's answer is the only password sent with it.
+        if password_command.is_some() {
+            secrets.password = None;
+        }
         for slot in [
             &mut secrets.password,
             &mut secrets.ssh_password,
@@ -4502,6 +4533,7 @@ impl App {
             request,
             spec,
             secrets,
+            password_command,
             host_keys: self.host_keys.clone(),
             access,
             attach,
@@ -4704,7 +4736,14 @@ impl App {
                 else {
                     return;
                 };
+                // Switched to a command while the write ran: the command
+                // stays, and the password it no longer uses goes.
+                if *mode(saved, store.ssh) == PasswordMode::Command {
+                    self.store_secret(&store.conn, store.ssh, None, false);
+                    return;
+                }
                 *mode(saved, store.ssh) = PasswordMode::Keyring;
+                let spec = saved.spec.clone();
                 self.save_connections();
                 for tab in &mut self.tabs {
                     if let ConnTabContent::Workspace(workspace) = &mut tab.content
@@ -4712,7 +4751,13 @@ impl App {
                     {
                         if store.ssh {
                             workspace.ssh_mode = PasswordMode::Keyring;
-                        } else {
+                        } else if workspace.password_mode != PasswordMode::Command
+                            && same_server(&workspace.spec, &spec)
+                        {
+                            // The keyring's password is for the server the
+                            // connection is saved with now: a window still on
+                            // an older server keeps how it got its own, and a
+                            // window that runs a command keeps its command.
                             workspace.password_mode = PasswordMode::Keyring;
                         }
                     }
@@ -4910,7 +4955,10 @@ impl App {
                 // its server may have started asking for one, and the
                 // prompt is where it is typed (and saved, which keeps it
                 // in the keyring from then on).
-                let rejected = matches!(error, Error::Auth(_));
+                // Not one a command printed: what was typed would serve one
+                // connect, and Reconnect runs the command again.
+                let rejected = matches!(error, Error::Auth(_))
+                    && workspace.password_mode != PasswordMode::Command;
                 if rejected {
                     // Never resend or save a password the server refused.
                     workspace.secrets.password = None;
@@ -5425,6 +5473,18 @@ impl App {
                         matches!(workspace.status, SessionStatus::Connecting { request } if request == attempt)
                     }) =>
                     {
+                        // The connection was saved to get its password
+                        // another way while the keyring was read (a
+                        // command): the answer is for a way the tab no
+                        // longer takes, and the connect goes on the new way.
+                        if !kind.is_ssh()
+                            && self.workspace(tab).is_some_and(|workspace| {
+                                workspace.password_mode != PasswordMode::Keyring
+                            })
+                        {
+                            self.authenticate(tab);
+                            return;
+                        }
                         // Only an empty keyring says the server may need no
                         // password: a read error leaves its contents unknown.
                         if !kind.is_ssh()
@@ -5485,6 +5545,7 @@ impl App {
                                         request: test,
                                         spec,
                                         secrets: form.test_secrets.clone(),
+                                        password_command: form.test_command.clone(),
                                         host_keys: self.host_keys.clone(),
                                         attach,
                                     });
@@ -6750,6 +6811,7 @@ impl App {
                 .unzip(),
             _ => (None, None),
         };
+        let locale = self.locale;
         let Some(Dialog::Connection(form)) = &mut self.dialog else {
             return;
         };
@@ -6828,6 +6890,14 @@ impl App {
             form.message = Some(retype_question(form.name.trim(), from, form.driver, rules));
             return;
         }
+        // Said in the person's language, where the form's older refusals
+        // are still English: the command is checked before the rest.
+        if form.runs_command()
+            && let Err(why) = form.command_words()
+        {
+            form.message = Some(why.say(locale).into_owned());
+            return;
+        }
         let mut saved = match form.to_saved() {
             Ok(saved) => saved,
             Err(message) => {
@@ -6839,7 +6909,9 @@ impl App {
                 return;
             }
         };
-        let typed = (!form.password.is_empty()).then(|| form.password.clone());
+        // Nothing typed is kept or sent for a password a command prints.
+        let typed = (!form.password.is_empty() && saved.password != PasswordMode::Command)
+            .then(|| form.password.clone());
         let typed_ssh = (!form.ssh_secret.is_empty()).then(|| form.ssh_secret.clone());
         // A secret saved for a server the connection no longer points at is
         // deleted, so connecting asks for the new one instead of sending it.
@@ -6905,6 +6977,19 @@ impl App {
         self.connections.upsert(saved.clone());
         self.save_connections();
         self.rename_launch(&saved);
+        // An open tab that still points at the same server gets its
+        // password the saved way from its next connect: a Reconnect after
+        // the command failed runs the command as it was fixed. A tab of an
+        // older server keeps what it opened with.
+        for tab in &mut self.tabs {
+            if let ConnTabContent::Workspace(workspace) = &mut tab.content
+                && workspace.conn_id == saved.id
+                && same_server(&workspace.spec, &saved.spec)
+            {
+                workspace.password_mode = saved.password;
+                workspace.password_command = saved.password_command.clone();
+            }
+        }
         if saved.password == PasswordMode::Keyring {
             if typed.is_some() || stale {
                 self.store_secret(&saved.id, false, typed.clone().map(SecretString), false);
@@ -7220,6 +7305,12 @@ fn answers_agent_columns(workspace: &Workspace) -> bool {
         | SessionStatus::Disconnected(_)
         | SessionStatus::Cancelled => workspace.takes_commands(),
     }
+}
+
+/// Whether two specs name the same database server and login: the
+/// driver, host, port and user.
+fn same_server(a: &tabletist_db::ConnectSpec, b: &tabletist_db::ConnectSpec) -> bool {
+    (a.driver, &a.host, a.port, &a.user) == (b.driver, &b.host, b.port, &b.user)
 }
 
 /// Whether the request failed only because the connection went away.
@@ -11593,6 +11684,7 @@ mod tests {
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec: ConnectSpec::sqlite("/tmp/local.db"),
             agents: Default::default(),
         };
@@ -17273,6 +17365,7 @@ masked = ["orders.email"]
             read_only: None,
             password: mode,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         };
@@ -18091,6 +18184,424 @@ masked = ["orders.email"]
         assert!(sent_secrets(&app).is_empty());
     }
 
+    /// A password a command prints is the backend's to fetch: the connect
+    /// goes out at once with the command and no password, and with it
+    /// again on Reconnect, which runs it again. Neither a command that
+    /// failed nor a token the server refused asks anybody.
+    #[test]
+    fn a_password_command_connects_unasked_and_runs_again_on_reconnect() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        let words: Vec<String> = vec!["gcloud".into(), "sql".into(), "generate-login-token".into()];
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .password_command = words.clone();
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect { tab, conn });
+        let connect = |app: &App| match app.backend.sent.last() {
+            Some(Command::Connect {
+                session,
+                request,
+                secrets,
+                password_command,
+                ..
+            }) => {
+                assert_eq!(secrets.password, None);
+                assert_eq!(password_command.as_deref(), Some(&words[..]));
+                (*session, *request)
+            }
+            other => panic!("{other:?}"),
+        };
+        let (mut session, mut request) = connect(&app);
+        for error in [
+            Error::PasswordCommand(tabletist_db::PasswordCommandFailure::Status {
+                code: Some(1),
+                stderr: None,
+            }),
+            Error::Auth("the token has expired".into()),
+        ] {
+            app.apply(Action::Backend(Event::ConnectFailed {
+                session,
+                request,
+                error,
+            }));
+            assert!(app.dialog.is_none(), "nobody is asked");
+            assert!(app.workspace(tab).unwrap().needs_prompt.is_none());
+            app.apply(Action::Reconnect(tab));
+            (session, request) = connect(&app);
+        }
+        assert!(sent_secrets(&app).is_empty(), "the keyring is never read");
+    }
+
+    /// The failure card says to change the command in the connection's
+    /// settings: once it is saved, Reconnect on the open tab runs the
+    /// command as it was fixed. A tab whose server the edit changed keeps
+    /// the command it opened with.
+    #[test]
+    fn reconnect_runs_the_password_command_as_it_was_edited() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .password_command = vec!["gcloud".into()];
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect {
+            tab,
+            conn: conn.clone(),
+        });
+        let sent = |app: &App| match app.backend.sent.last() {
+            Some(Command::Connect {
+                session,
+                request,
+                password_command,
+                ..
+            }) => (*session, *request, password_command.clone().unwrap()),
+            other => panic!("{other:?}"),
+        };
+        let (session, request, _) = sent(&app);
+        app.apply(Action::Backend(Event::ConnectFailed {
+            session,
+            request,
+            error: Error::PasswordCommand(tabletist_db::PasswordCommandFailure::Start(
+                "No such file or directory".into(),
+            )),
+        }));
+        app.apply(Action::EditConnection(conn.clone()));
+        form(&mut app).password_command =
+            "/opt/homebrew/bin/gcloud sql generate-login-token".into();
+        app.apply(Action::SaveConnection { connect: false });
+        app.apply(Action::Reconnect(tab));
+        let (session, request, words) = sent(&app);
+        assert_eq!(
+            words,
+            ["/opt/homebrew/bin/gcloud", "sql", "generate-login-token"]
+        );
+        app.apply(Action::Backend(Event::ConnectFailed {
+            session,
+            request,
+            error: Error::PasswordCommand(tabletist_db::PasswordCommandFailure::Nothing),
+        }));
+        app.apply(Action::EditConnection(conn));
+        form(&mut app).host = "elsewhere.example".into();
+        form(&mut app).password_command = "token-for-elsewhere".into();
+        app.apply(Action::SaveConnection { connect: false });
+        app.apply(Action::Reconnect(tab));
+        assert_eq!(
+            sent(&app).2,
+            ["/opt/homebrew/bin/gcloud", "sql", "generate-login-token"]
+        );
+    }
+
+    /// Why a password command cannot be tested or saved is said in the
+    /// person's language, by the Test and by Save alike.
+    #[test]
+    fn a_password_command_that_cannot_be_used_is_refused_in_the_persons_language() {
+        let (mut app, _dir) = app();
+        app.locale = crate::i18n::Locale::Russian;
+        let conn = postgres_saved(&mut app, PasswordMode::Keyring);
+        app.apply(Action::EditConnection(conn));
+        form(&mut app).set_runs_command(true);
+        form(&mut app).password_command = "token 'prod".into();
+        app.apply(Action::TestConnection);
+        assert!(
+            matches!(
+                &form(&mut app).test,
+                TestState::Failed(message) if message == "В команде для пароля не закрыта кавычка."
+            ),
+            "{:?}",
+            form(&mut app).test
+        );
+        form(&mut app).password_command = "  ".into();
+        app.apply(Action::SaveConnection { connect: false });
+        assert_eq!(
+            form(&mut app).message.as_deref(),
+            Some("Укажите команду, которая выводит пароль.")
+        );
+    }
+
+    /// A connection saved to run a command while its tab still read the
+    /// keyring for the password connects with the command once the read
+    /// answers, and asks for nothing, whatever the keyring held.
+    #[test]
+    fn a_keyring_read_that_ends_after_a_switch_to_a_command_runs_the_command() {
+        for result in [Ok(None), Err("locked".to_owned())] {
+            let (mut app, _dir) = app();
+            let conn = postgres_saved(&mut app, PasswordMode::Keyring);
+            let tab = app.active_tab_id();
+            app.apply(Action::Connect {
+                tab,
+                conn: conn.clone(),
+            });
+            let Some(Command::LoadSecret { request, .. }) = app.backend.sent.last() else {
+                panic!("expected the keyring read")
+            };
+            let request = *request;
+            app.apply(Action::EditConnection(conn));
+            form(&mut app).set_runs_command(true);
+            form(&mut app).password_command = "token".into();
+            app.apply(Action::SaveConnection { connect: false });
+            app.apply(Action::Backend(Event::SecretLoaded { request, result }));
+            assert!(app.dialog.is_none(), "{:?}", app.dialog);
+            assert!(app.workspace(tab).unwrap().needs_prompt.is_none());
+            match app.backend.sent.last() {
+                Some(Command::Connect {
+                    password_command, ..
+                }) => assert_eq!(password_command.as_deref(), Some(&["token".to_owned()][..])),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// A password typed at the prompt is written to the keyring once the
+    /// server takes it. If the person switched the connection to a command
+    /// before that write ended, the command stays, and the password the
+    /// write left in the keyring is deleted.
+    #[test]
+    fn a_keyring_write_that_ends_after_a_switch_to_a_command_keeps_the_command() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Ask);
+        app.store_secret(&conn, false, Some(SecretString("pw".into())), true);
+        let Some(Command::StoreSecret { request, .. }) = app.backend.sent.last() else {
+            panic!("expected the keyring write")
+        };
+        let request = *request;
+        {
+            let saved = app
+                .connections
+                .connections
+                .iter_mut()
+                .find(|saved| saved.id == conn)
+                .unwrap();
+            saved.password = PasswordMode::Command;
+            saved.password_command = vec!["token".into()];
+        }
+        app.apply(Action::Backend(Event::SecretStored {
+            request,
+            result: Ok(()),
+        }));
+        assert_eq!(
+            app.connections.get(&conn).unwrap().password,
+            PasswordMode::Command
+        );
+        assert!(matches!(
+            app.backend.sent.last(),
+            Some(Command::StoreSecret { secret: None, account, .. })
+                if *account == password_account(&conn)
+        ));
+    }
+
+    /// A keyring write that ends while a window still runs the password
+    /// command it opened with (the connection was switched to Ask and its
+    /// server changed since) leaves that window its command.
+    #[test]
+    fn a_keyring_write_leaves_a_window_that_runs_a_command_its_command() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .password_command = vec!["token".into()];
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect {
+            tab,
+            conn: conn.clone(),
+        });
+        {
+            let saved = app
+                .connections
+                .connections
+                .iter_mut()
+                .find(|saved| saved.id == conn)
+                .unwrap();
+            saved.password = PasswordMode::Ask;
+            saved.password_command = Vec::new();
+        }
+        app.store_secret(&conn, false, Some(SecretString("pw".into())), true);
+        let Some(Command::StoreSecret { request, .. }) = app.backend.sent.last() else {
+            panic!("expected the keyring write")
+        };
+        let request = *request;
+        app.apply(Action::Backend(Event::SecretStored {
+            request,
+            result: Ok(()),
+        }));
+        assert_eq!(
+            app.connections.get(&conn).unwrap().password,
+            PasswordMode::Keyring
+        );
+        let workspace = app.workspace(tab).unwrap();
+        assert_eq!(workspace.password_mode, PasswordMode::Command);
+        assert_eq!(workspace.password_command, ["token"]);
+    }
+
+    /// A password saved for the connection's new server is not one a
+    /// window still on its old server reads: that window keeps asking.
+    #[test]
+    fn a_keyring_write_for_a_new_server_leaves_a_window_on_the_old_one_asking() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Ask);
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect {
+            tab,
+            conn: conn.clone(),
+        });
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .spec
+            .host = "elsewhere.example".into();
+        app.store_secret(&conn, false, Some(SecretString("pw".into())), true);
+        let Some(Command::StoreSecret { request, .. }) = app.backend.sent.last() else {
+            panic!("expected the keyring write")
+        };
+        let request = *request;
+        app.apply(Action::Backend(Event::SecretStored {
+            request,
+            result: Ok(()),
+        }));
+        assert_eq!(
+            app.connections.get(&conn).unwrap().password,
+            PasswordMode::Keyring
+        );
+        assert_eq!(app.workspace(tab).unwrap().password_mode, PasswordMode::Ask);
+    }
+
+    /// Another database opened beside a window is on that window's server,
+    /// and gets its password as the window does: a command the saved
+    /// connection was given since, for its new server, is not run for it.
+    #[test]
+    fn another_database_beside_a_window_runs_the_windows_command() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        let set_command = |app: &mut App, words: &[&str]| {
+            let saved = app
+                .connections
+                .connections
+                .iter_mut()
+                .find(|saved| saved.id == conn)
+                .unwrap();
+            saved.password_command = words.iter().map(|word| (*word).to_owned()).collect();
+        };
+        set_command(&mut app, &["old-token"]);
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect {
+            tab,
+            conn: conn.clone(),
+        });
+        // Edited since, for another server.
+        set_command(&mut app, &["new-token"]);
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .spec
+            .host = "elsewhere.example.com".into();
+        app.apply(Action::OpenDatabaseInNewWindow {
+            tab,
+            database: "reports".into(),
+        });
+        match app.backend.sent.last() {
+            Some(Command::Connect {
+                spec,
+                password_command,
+                ..
+            }) => {
+                assert_eq!(spec.host, "db.example.com");
+                assert_eq!(spec.database, "reports");
+                assert_eq!(
+                    password_command.as_deref(),
+                    Some(&["old-token".to_owned()][..])
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// An export opens a session of its own: it gets the command, to run
+    /// as that session opens, and no password of the tab's.
+    #[test]
+    fn an_export_from_a_password_command_connection_takes_the_command() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .password_command = vec!["gcloud".into(), "sql".into()];
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect { tab, conn });
+        app.workspace_mut(tab).unwrap().secrets.password = Some("stale".into());
+        let opener = app.export_opener(app.workspace(tab).unwrap());
+        assert_eq!(
+            opener.password_command.as_deref(),
+            Some(&["gcloud".to_owned(), "sql".into()][..])
+        );
+        assert_eq!(opener.secrets.password, None);
+        // A connection that keeps its password sends the tab's, and no
+        // command.
+        app.workspace_mut(tab).unwrap().password_mode = PasswordMode::Keyring;
+        let opener = app.export_opener(app.workspace(tab).unwrap());
+        assert_eq!(opener.password_command, None);
+        assert_eq!(opener.secrets.password.as_deref(), Some("stale"));
+    }
+
+    /// Ticking the box deletes the password the keyring kept, keeps
+    /// nothing typed, and the Test fetches its password from the command.
+    #[test]
+    fn switching_to_a_password_command_deletes_the_saved_password() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Keyring);
+        app.apply(Action::EditConnection(conn.clone()));
+        form(&mut app).password = "typed".into();
+        form(&mut app).set_runs_command(true);
+        form(&mut app).password_command = "aws rds generate-db-auth-token".into();
+        app.apply(Action::TestConnection);
+        match app.backend.sent.last() {
+            Some(Command::Test {
+                secrets,
+                password_command,
+                ..
+            }) => {
+                assert_eq!(secrets.password, None);
+                assert_eq!(
+                    password_command.as_deref(),
+                    Some(
+                        &[
+                            "aws".to_owned(),
+                            "rds".into(),
+                            "generate-db-auth-token".into()
+                        ][..]
+                    )
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        app.apply(Action::SaveConnection { connect: false });
+        let saved = app.connections.get(&conn).unwrap();
+        assert_eq!(saved.password, PasswordMode::Command);
+        assert_eq!(
+            saved.password_command,
+            ["aws", "rds", "generate-db-auth-token"]
+        );
+        assert!(matches!(
+            sent_secrets(&app).as_slice(),
+            [Command::StoreSecret { secret: None, account, .. }]
+                if *account == password_account(&conn)
+        ));
+    }
+
     #[test]
     fn changing_to_ask_deletes_the_saved_password() {
         let (mut app, _dir) = app();
@@ -18589,6 +19100,7 @@ masked = ["orders.email"]
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         };
@@ -18838,6 +19350,7 @@ masked = ["orders.email"]
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         };
@@ -18949,6 +19462,7 @@ masked = ["orders.email"]
                 read_only: None,
                 password: PasswordMode::None,
                 ssh_secret: PasswordMode::None,
+                password_command: Vec::new(),
                 spec,
                 agents: Default::default(),
             };

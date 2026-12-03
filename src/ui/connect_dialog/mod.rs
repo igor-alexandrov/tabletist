@@ -985,6 +985,22 @@ fn forget_saved_password(
     }
 }
 
+/// The box that gets the password from a command, in place of the
+/// Password field.
+fn command_box_label() -> Msgid {
+    msgid("Password from a command")
+}
+
+/// What the box is for, where it says so on hover.
+fn command_box_hover() -> Msgid {
+    msgid("For a token that expires, such as gcloud sql generate-login-token.")
+}
+
+/// What the command's field does, under it.
+fn command_note() -> Msgid {
+    msgid("Run before each connect. What it prints is the password.")
+}
+
 /// The password's mode as a check box: saved in the keyring, or asked for
 /// on every connect.
 fn keeps(mode: PasswordMode) -> bool {

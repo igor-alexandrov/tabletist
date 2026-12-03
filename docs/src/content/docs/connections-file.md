@@ -68,7 +68,8 @@ Files connection has one. A file that holds a Files connection says
 | `group` | Text: the group the picker lists the connection under. A file that holds one says `version = 9` | The picker's own: a name the connection shares with another that has no group (or that name as its group), else Local or Remote |
 | `environment` | `local`, `dev`, `staging`, `production`, `none` | `none` |
 | `read_only` | `true`, `false` | As the environment has it: read-only on production. A Files connection: read-only |
-| `password` | `none`, `keyring`, `ask` | `none` |
+| `password` | `none`, `keyring`, `ask`, `command` | `none` |
+| `password_command` | With `password = "command"`, and only then: the program that prints the password and its arguments, a list of strings. A file that holds one says `version = 11` | None |
 | `ssh_secret` | `none`, `keyring`, `ask` | `none` |
 | `driver` | `postgres`, `mysql`, `sqlite`, `files` | Required |
 | `host`, `user`, `database` | Text | Empty |
@@ -128,6 +129,37 @@ No password is kept here: each comes from the keyring when the Files
 connection opens. A connection the file attaches that was deleted since
 is said when the Files connection opens, and let go the next time it is
 edited. A file that holds one says `version = 10`.
+
+A PostgreSQL or MySQL connection whose password is a token that expires
+gets it from a command, run before each new connection to the database
+(see [A password from a command](/tabletist/connections/#a-password-from-a-command)):
+
+```toml
+[[connections]]
+name             = "Bookshop production"
+environment      = "production"
+password         = "command"
+password_command = ["gcloud", "sql", "generate-login-token"]
+driver           = "postgres"
+host             = "bookshop.db.example.com"
+user             = "ada@example.com"
+tls              = "verify-full"
+ca_file          = "/home/ada/bookshop-server-ca.pem"
+```
+
+The token logs in as you, so check the server before it is sent:
+`verify-full` with the server's CA, as here. On PostgreSQL, where the
+server's certificate does not carry the host's name, `verify-ca` checks
+the certificate against the CA but not the name; MySQL has no
+`verify-ca` yet. `require` encrypts the connection but takes any
+server's word for who it is.
+
+For AWS RDS, `["aws", "rds", "generate-db-auth-token", "--hostname",
+"…", "--port", "5432", "--username", "…"]`, with the connection's own
+`host`, `port` and `user`; for Azure,
+`["az", "account", "get-access-token", "--resource-type", "oss-rdbms",
+"--query", "accessToken", "-o", "tsv"]`. The SSH secret is never a
+command's.
 
 A tunnel is the connection's `[connections.ssh]` table: `host`, and
 optionally `port` and `user`, `auth` (`password`, `key-file` or `agent`),

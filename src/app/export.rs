@@ -1107,7 +1107,7 @@ impl App {
 
     /// How the export's own connection opens: the tab's details, and the
     /// secrets it connected with.
-    fn export_opener(&self, workspace: &Workspace) -> Opener {
+    pub(super) fn export_opener(&self, workspace: &Workspace) -> Opener {
         // A blank answer means "no password" to the server, as at connect.
         let mut secrets = workspace.secrets.clone();
         for slot in [
@@ -1119,9 +1119,17 @@ impl App {
                 *slot = None;
             }
         }
+        let password_command =
+            crate::connections::command_of(workspace.password_mode, &workspace.password_command)
+                .map(<[String]>::to_vec);
+        // The command's answer is the only password sent with it.
+        if password_command.is_some() {
+            secrets.password = None;
+        }
         Opener {
             spec: workspace.spec.clone(),
             secrets,
+            password_command,
             host_keys: self.host_keys.clone(),
             // What the tab's session attached, as it connected.
             attach: workspace.attached.clone(),

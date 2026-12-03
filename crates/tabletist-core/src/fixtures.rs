@@ -101,6 +101,7 @@ pub fn fixture_connection() -> SavedConnection {
         read_only: Some(true),
         password: crate::connections::PasswordMode::None,
         ssh_secret: crate::connections::PasswordMode::None,
+        password_command: Vec::new(),
         spec: ConnectSpec::sqlite("/tmp/fixture.db"),
         agents: Default::default(),
     }
