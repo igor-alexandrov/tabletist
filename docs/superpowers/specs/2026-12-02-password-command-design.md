@@ -112,6 +112,18 @@ from a command"), and brought in line with the code the same day:
   Reconnect, which runs the command again. The card tells it from a
   server it cannot reach by an error of its own,
   `tabletist_db::Error::PasswordCommand`, which no other path makes.
+- The stderr line is the one exception to "Passwords and secrets never
+  appear in errors or logs" (the main design, section 4.8). It is the
+  command's own words, not anything Tabletist holds: what the command
+  prints on stdout, the password, is never shown. It appears on the
+  person's own screen only, in the failure card, the dialog's Test line,
+  the error of a Files connection that cannot attach the connection, and
+  an export's failure. It is never logged, written to History or the
+  agents' log, or given to an agent. A command that writes a secret to
+  stderr when it fails would show it there, as it would in a terminal;
+  the line stays because it is where `gcloud`, `aws` and `az` say what to
+  fix. Igor decided this on 2026-12-03, after a review asked for the line
+  to go.
 - A token the server refuses shows the server's words, as a refused
   password does today, with no prompt.
 - The dialog's Test says the raw error in its line, as it does for every
@@ -170,3 +182,6 @@ session opening one.
 3. Time: 30 seconds.
 4. Approval: "Yes, build it." Igor approved the design as drawn, with the
    check box, no prompt and 30 seconds.
+5. The stderr line: kept on screen and documented as the one exception to
+   section 4.8, over dropping it and losing what the cloud tools say to
+   fix ("Keep it, document it", 2026-12-03).
