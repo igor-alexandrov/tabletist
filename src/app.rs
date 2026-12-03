@@ -4750,7 +4750,10 @@ impl App {
                     {
                         if store.ssh {
                             workspace.ssh_mode = PasswordMode::Keyring;
-                        } else {
+                        } else if workspace.password_mode != PasswordMode::Command {
+                            // A window that runs a command keeps it, for the
+                            // server it opened on: the keyring's password is
+                            // for the connection as it is saved now.
                             workspace.password_mode = PasswordMode::Keyring;
                         }
                     }
@@ -18342,6 +18345,52 @@ masked = ["orders.email"]
             Some(Command::StoreSecret { secret: None, account, .. })
                 if *account == password_account(&conn)
         ));
+    }
+
+    /// A keyring write that ends while a window still runs the password
+    /// command it opened with (the connection was switched to Ask and its
+    /// server changed since) leaves that window its command.
+    #[test]
+    fn a_keyring_write_leaves_a_window_that_runs_a_command_its_command() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .password_command = vec!["token".into()];
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect {
+            tab,
+            conn: conn.clone(),
+        });
+        {
+            let saved = app
+                .connections
+                .connections
+                .iter_mut()
+                .find(|saved| saved.id == conn)
+                .unwrap();
+            saved.password = PasswordMode::Ask;
+            saved.password_command = Vec::new();
+        }
+        app.store_secret(&conn, false, Some(SecretString("pw".into())), true);
+        let Some(Command::StoreSecret { request, .. }) = app.backend.sent.last() else {
+            panic!("expected the keyring write")
+        };
+        let request = *request;
+        app.apply(Action::Backend(Event::SecretStored {
+            request,
+            result: Ok(()),
+        }));
+        assert_eq!(
+            app.connections.get(&conn).unwrap().password,
+            PasswordMode::Keyring
+        );
+        let workspace = app.workspace(tab).unwrap();
+        assert_eq!(workspace.password_mode, PasswordMode::Command);
+        assert_eq!(workspace.password_command, ["token"]);
     }
 
     /// Another database opened beside a window is on that window's server,
