@@ -1,6 +1,7 @@
 // The pages as Markdown, for the .md copies, llms.txt and llms-full.txt.
 
 import { getCollection, type CollectionEntry } from 'astro:content';
+import { writtenOut } from '../markdown/written.mjs';
 import { sidebar } from '../sidebar.mjs';
 
 export type Page = CollectionEntry<'docs'>;
@@ -30,12 +31,12 @@ export function url(page: Page): string {
 }
 
 /**
- * The page's own text. The home page's MDX parts (its imports, the feature
- * cards and the footer) are left out, as the Jekyll site's copy had none.
+ * The page's own text, with every look written out (src/markdown/written.mjs).
+ * The home page's MDX parts (its imports, the feature cards and the footer)
+ * are left out, as the Jekyll site's copy had none.
  */
 export function body(page: Page): string {
-	return (page.body ?? '')
-		.replace(/\r\n/g, '\n')
+	return writtenOut((page.body ?? '').replace(/\r\n/g, '\n'))
 		.replace(/^import .*\n/gm, '')
 		.replace(/^<CardGrid>\n[\s\S]*?^<\/CardGrid>\n/m, '')
 		.replace(/^<footer class="home-footer">\n[\s\S]*?^<\/footer>\n?/m, '')

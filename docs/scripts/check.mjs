@@ -91,6 +91,29 @@ for (const [old, map] of Object.entries(moved)) {
 	}
 }
 
+// A look marker (src/markdown/directives.mjs) is HTML in a page and words in
+// the Markdown copies (src/markdown/written.mjs). One left as it is was not
+// read as one: a typo in its name, a table that swallowed a ::: line, or
+// a label broken over two lines, which leaves its {omarchy=...} as text.
+const MARKER = /:key\[|:look\[|:::look\b|\{(?:mac|win|omarchy|all)\b/;
+// A ::: a table swallowed shows as a cell (or a paragraph) of colons. The
+// .md copies keep their asides' ::: lines, so only the pages are looked at.
+const SWALLOWED = /<(?:td|p)>:{3,}/;
+for (const file of files.filter((file) => /\.(html|md|txt)$/.test(file))) {
+	const text = readFileSync(join(dist, file), 'utf8');
+	if (MARKER.test(text)) fail(`${file}: a :key or :look marker is left as it is`);
+	if (file.endsWith('.html') && SWALLOWED.test(text)) fail(`${file}: a ::: line is a table's cell or a paragraph`);
+}
+
+// A Markdown plugin's error (src/markdown/) is logged, and the page built
+// with nothing in it: every page has its text (Starlight's 404 page draws
+// its own).
+for (const page of pages.filter((file) => file !== '404.html')) {
+	if (/<div class="sl-markdown-content">\s*<\/div>/.test(readFileSync(join(dist, page), 'utf8'))) {
+		fail(`${page}: the page has no text; the build logged why`);
+	}
+}
+
 // docs/ also holds the project's specs and plans. They are not the website.
 if (files.some((file) => file.startsWith('superpowers'))) fail('docs/superpowers was published');
 
