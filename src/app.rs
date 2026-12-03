@@ -6948,6 +6948,19 @@ impl App {
         self.connections.upsert(saved.clone());
         self.save_connections();
         self.rename_launch(&saved);
+        // An open tab that still points at the same server gets its
+        // password the saved way from its next connect: a Reconnect after
+        // the command failed runs the command as it was fixed. A tab of an
+        // older server keeps what it opened with.
+        for tab in &mut self.tabs {
+            if let ConnTabContent::Workspace(workspace) = &mut tab.content
+                && workspace.conn_id == saved.id
+                && same_server(&workspace.spec, &saved.spec)
+            {
+                workspace.password_mode = saved.password;
+                workspace.password_command = saved.password_command.clone();
+            }
+        }
         if saved.password == PasswordMode::Keyring {
             if typed.is_some() || stale {
                 self.store_secret(&saved.id, false, typed.clone().map(SecretString), false);
@@ -7263,6 +7276,12 @@ fn answers_agent_columns(workspace: &Workspace) -> bool {
         | SessionStatus::Disconnected(_)
         | SessionStatus::Cancelled => workspace.takes_commands(),
     }
+}
+
+/// Whether two specs name the same database server and login: the
+/// driver, host, port and user.
+fn same_server(a: &tabletist_db::ConnectSpec, b: &tabletist_db::ConnectSpec) -> bool {
+    (a.driver, &a.host, a.port, &a.user) == (b.driver, &b.host, b.port, &b.user)
 }
 
 /// Whether the request failed only because the connection went away.
@@ -18186,6 +18205,68 @@ masked = ["orders.email"]
             (session, request) = connect(&app);
         }
         assert!(sent_secrets(&app).is_empty(), "the keyring is never read");
+    }
+
+    /// The failure card says to change the command in the connection's
+    /// settings: once it is saved, Reconnect on the open tab runs the
+    /// command as it was fixed. A tab whose server the edit changed keeps
+    /// the command it opened with.
+    #[test]
+    fn reconnect_runs_the_password_command_as_it_was_edited() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .password_command = vec!["gcloud".into()];
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect {
+            tab,
+            conn: conn.clone(),
+        });
+        let sent = |app: &App| match app.backend.sent.last() {
+            Some(Command::Connect {
+                session,
+                request,
+                password_command,
+                ..
+            }) => (*session, *request, password_command.clone().unwrap()),
+            other => panic!("{other:?}"),
+        };
+        let (session, request, _) = sent(&app);
+        app.apply(Action::Backend(Event::ConnectFailed {
+            session,
+            request,
+            error: Error::PasswordCommand(tabletist_db::PasswordCommandFailure::Start(
+                "No such file or directory".into(),
+            )),
+        }));
+        app.apply(Action::EditConnection(conn.clone()));
+        form(&mut app).password_command =
+            "/opt/homebrew/bin/gcloud sql generate-login-token".into();
+        app.apply(Action::SaveConnection { connect: false });
+        app.apply(Action::Reconnect(tab));
+        let (session, request, words) = sent(&app);
+        assert_eq!(
+            words,
+            ["/opt/homebrew/bin/gcloud", "sql", "generate-login-token"]
+        );
+        app.apply(Action::Backend(Event::ConnectFailed {
+            session,
+            request,
+            error: Error::PasswordCommand(tabletist_db::PasswordCommandFailure::Nothing),
+        }));
+        app.apply(Action::EditConnection(conn));
+        form(&mut app).host = "elsewhere.example".into();
+        form(&mut app).password_command = "token-for-elsewhere".into();
+        app.apply(Action::SaveConnection { connect: false });
+        app.apply(Action::Reconnect(tab));
+        assert_eq!(
+            sent(&app).2,
+            ["/opt/homebrew/bin/gcloud", "sql", "generate-login-token"]
+        );
     }
 
     /// A password typed at the prompt is written to the keyring once the
