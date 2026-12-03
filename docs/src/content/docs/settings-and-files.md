@@ -1,6 +1,6 @@
 ---
 title: Settings and files
-description: The Settings window, every key of settings.toml and of connections.toml, where Tabletist keeps its files, the administrator's policy, and its command-line options.
+description: Where the Settings window, settings.toml, connections.toml, Tabletist's files and command line, and the administrator's policy are described now.
 pagefind: false
 ---
 
