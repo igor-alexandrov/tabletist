@@ -22,7 +22,7 @@ switch and keycaps", light and dark.
 
 ## Out of scope
 
-- Converting every page. This spec ships in four runs (below); the first
+- Converting every page. This spec ships in five runs (below); the first
   converts one page.
 - Keys in pictures or alt text.
 
@@ -247,13 +247,17 @@ group; the Looks group goes from `sidebar.mjs`, and `llms.txt` follows.
   gathered from what the site already says (Download, Connections, Files
   and command line, Agents) and checked against the app's code; nothing
   in it is new behaviour.
+- `::::look{linux all}`: Linux's classic look (section 11): how
+  Settings › Appearance › Interface picks it, its keys written with Ctrl,
+  no menu bar, the Secret Service, the XDG folders, the AppImage. Written
+  the same way as the Windows part and checked against the code.
 - `::::look{omarchy all}`: today's The Omarchy look: themes, pinning a
   theme, your own colors, the Settings screen, the font and its size.
 
 Each part's headings are unique across the page ("Files on macOS",
 "Files on Windows"), so no anchor gets a number; "On this page" hides the
 other looks' headings, as on Keyboard shortcuts. Without JavaScript and
-in the `.md` copies the three parts follow one another.
+in the `.md` copies the four parts follow one another.
 
 **Keyboard shortcuts takes the Omarchy keys.** The Omarchy keys page's
 opening and tables go into the "The Omarchy look" section, in
@@ -273,16 +277,72 @@ look's keys (the Omarchy column in its Omarchy section) and that
 `your-look.md` holds each look's own window, files and system, in place
 of what it says of `macos.md` and `omarchy-keys.md`.
 
+### 11. Linux's classic look
+
+On Linux, Settings › Appearance › Interface offers the classic look too:
+macOS's window, with the keys of the Windows look (the app's
+`Layout::Windows` binds and writes both), and no menu bar, which the app
+builds on macOS and Windows only. The switch gives it a look of its own.
+
+**Four looks.** `mac`, `win`, `omarchy` and `linux`, named in the switch
+macOS, Windows, Linux (Omarchy) and Linux (Classic). The stored values of
+the three earlier looks stay valid. A Linux visitor who has not chosen
+still gets `omarchy`, the app's own default there.
+
+**The switch is a menu.** Four segments with these names crowd the
+header, and narrow screens most. In place of section 1's radio group,
+`LookSwitch.astro` is a `<select>` named "Look", drawn as Starlight's
+theme menu beside it: the keyboard icon, the chosen look and a chevron,
+with the same tooltip. The system's own list opens on a click, and arrows
+move the choice. It stands where the radio group stood, in the header and
+in the menu's footer, and is hidden without JavaScript as before. The
+canvas's Website artboards show it, light and dark, with the readings of
+Windows and Linux (Classic) side by side.
+
+**Markers.** A passage can name `linux` beside `mac`, `win`, `omarchy`
+and `all` (`:look[...]{mac win linux}`, `:::look{linux all}`, rows made of
+passages). The CSS hides, in the `linux` look, what does not name it, as
+for the others.
+
+**Keys.** In the `linux` look a key reads as in the Windows look: Mod is
+Ctrl, caps joined by `+`, Windows' key names (Enter, Backspace), and a
+`:key`'s `win` value is its value too. A `:key` takes no `linux` value:
+the app binds the same keys in both. A Mod in a key table the `linux`
+look sees is Ctrl there, so it needs no Omarchy value on that account.
+
+**The reading with every look written out does not change.** "Cmd/Ctrl"
+already covers Linux's classic look, so the pages without JavaScript, the
+`.md` copies and llms.txt read as before.
+
+**The sweep.** Every passage the pages marked so far (Keyboard
+shortcuts, Settings window, Settings file, Browsing data, Editing data,
+SQL editor, Agents; about 97) is read again for the `linux` look:
+
+- Keys, and what the classic look draws ("the control is beside the
+  theme's tiles"), name `linux` too.
+- What macOS or Windows does as a system (the menu bar, the Keychain, the
+  Dock, Credential Manager, the taskbar, `%APPDATA%`) does not.
+- Where Linux does something else (the Secret Service, a desktop
+  notification, the XDG folders), the `linux` look gets a version of its
+  own beside the others, as a one-look version keeps the facts the page
+  gave for every look.
+- Key tables in `{mac win}` passages become `{mac win linux}`.
+
+`linux` is one of the looks the markers' code knows, so the build checks
+each key for it as for the others, and `npm run check` runs as before.
+
 ## How it ships
 
-Four runs, a pull request each, each from `main`:
+Five runs, a pull request each, each from `main`:
 
 1. The switch, the markers, the caps, the all-looks text, the checks,
    and Keyboard shortcuts converted.
 2. Settings window and Settings file.
-3. Every other page but the three of the Looks group, in two pull
+3. Every other page but the three of the Looks group, in three pull
    requests: 3a the Use pages (Browsing data, Editing data, Editing
-   files, SQL editor, Agents), 3b Connections and the rest.
+   files, SQL editor, Agents); 3b Linux's classic look (section 11): the
+   menu, the `linux` look and the sweep of the pages marked so far; 3c
+   Connections and the rest, marked for four looks.
 4. One page for the looks (section 10).
 
 ## Decisions
@@ -350,3 +410,12 @@ Four runs, a pull request each, each from `main`:
   gave for every look and drops only the other looks' (Add row stays in
   the Omarchy look's header, as the page said). Editing files speaks of
   Windows the system alone, and is left as it is.
+- After run 3a's pull request: the switch had no look for Linux's classic
+  look, whose window is macOS's and whose keys are Windows' (CodeRabbit
+  saw a Linux reader shown Cmd+, in the macOS look). Igor: "We should
+  have the 'Linux (Omarchy)' and 'Linux (Classic)'". He chose each of
+  these as offered: a fourth name, `linux`, swept into the passages
+  marked so far, case by case; a menu in place of the radio group, as
+  four names crowd the header; Linux still guessed as the Omarchy look;
+  and its own run, 3b, before Connections and the rest. A `:key` takes no
+  `linux` value, as the app binds the same keys as the Windows look's.
