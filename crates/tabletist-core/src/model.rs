@@ -1,8 +1,10 @@
 //! Application state types and the actions that change them.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tabletist_db::files::Source;
 use tabletist_db::ssh_config::{AgentSocket, ConfigHost, Proxy};
 use tabletist_db::{ConnectSpec, Driver, Filter, FilterOp, SshAuth, SshSpec, TlsMode};
 
@@ -37,6 +39,10 @@ pub struct PickerState {
     pub selected: Option<ConnectionId>,
     /// Groups the user folded, by title.
     pub folded: Vec<String>,
+    /// The environments folded while the list is by environment: apart
+    /// from the groups', so a group named Production and the Production
+    /// environment fold apart.
+    pub folded_environments: Vec<crate::env::Environment>,
     /// Focus the search on the next frame.
     pub focus_search: bool,
     /// Delete was asked for this connection: the footer asks whether to,
@@ -45,6 +51,28 @@ pub struct PickerState {
     /// The connection's form the question was asked from, as it was:
     /// keeping the connection opens it again, edits and all.
     pub form: Option<Box<ConnectionForm>>,
+    /// A group being named: a heading's title being renamed (macOS and
+    /// Windows draw the field in the heading), or, in the terminal look,
+    /// the status line asking for a new group or a new title.
+    pub naming: Option<GroupNaming>,
+}
+
+/// A group being named in the Connections list, and what is typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupNaming {
+    pub what: Naming,
+    pub typed: String,
+    /// Put the keyboard in the field on the next frame.
+    pub focus: bool,
+}
+
+/// What a name typed in the Connections list is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Naming {
+    /// A new group, for this connection.
+    New(ConnectionId),
+    /// The heading with this title, renamed.
+    Rename(String),
 }
 
 /// Everything that changes application state. Views push these; `App::apply`
@@ -63,6 +91,8 @@ pub enum Action {
     CycleConnTab(isize),
     /// A result from the backend.
     Backend(Event),
+    /// What a Redis window asks of its keys.
+    Redis(ConnTabId, crate::keyspace::RedisAction),
     /// Select a saved connection in the picker (`None` clears it).
     SelectConnection {
         tab: ConnTabId,
@@ -78,6 +108,40 @@ pub enum Action {
         tab: ConnTabId,
         group: String,
     },
+    /// Fold or unfold an environment's heading, while the list is by
+    /// environment.
+    FoldEnvironment {
+        tab: ConnTabId,
+        environment: crate::env::Environment,
+    },
+    /// Head the Connections list by groups or by environments, and keep
+    /// the choice in the settings.
+    SetConnectionsBy(crate::settings::ConnectionsBy),
+    /// Put a connection in a group, from its row's menus or the terminal
+    /// look's list: the rule's own group chosen clears the saved one.
+    SetConnectionGroup {
+        conn: ConnectionId,
+        group: String,
+    },
+    /// New group… in a row's menu: the connection's form, with Group's
+    /// field open and the keyboard in it.
+    NewGroupFor(ConnectionId),
+    /// Start naming a group in the picker: a heading's Rename group…,
+    /// `R`, and the terminal look's new group….
+    NameGroup {
+        tab: ConnTabId,
+        what: Naming,
+    },
+    /// The answer to the naming: Enter (`keep`) renames or moves, Esc
+    /// leaves everything as it was.
+    AnswerGroupName {
+        tab: ConnTabId,
+        keep: bool,
+    },
+    /// Open the terminal look's list of the groups a connection can go in.
+    OpenGroupList(ConnectionId),
+    /// Move the list's cursor.
+    MoveGroupList(isize),
     /// Open the connection dialog for a new connection.
     NewConnection,
     EditConnection(ConnectionId),
@@ -102,6 +166,51 @@ pub enum Action {
     PickKeyFile,
     /// Open the native file dialog for the CA certificate.
     PickCaFile,
+    /// The Redis URL field was typed in: what it says fills the fields.
+    RedisUrlTyped,
+    /// The Redis TLS client's certificate, or its key (`key`).
+    PickRedisFile {
+        key: bool,
+    },
+    /// Open the native folder dialog for a Files connection's folder.
+    PickFolder,
+    /// Open the native file dialog to add files to a Files connection's
+    /// list, several at once.
+    PickDataFiles,
+    /// Take the file at this place off a Files connection's list. The
+    /// file itself stays where it is.
+    RemoveFile(usize),
+    /// Read a Files connection's folder or files from a list instead.
+    SetFilesKind(FilesKind),
+    /// A change in a Files connection's Reading CSV section.
+    SetCsv(CsvChange),
+    /// Attach the saved connection to the Files connection in the dialog,
+    /// under its database's name, or let it go where it is attached.
+    ToggleAttach(crate::connections::ConnectionId),
+    /// A name SQL calls an attached connection by was typed over: a Test
+    /// of the names before says nothing of it.
+    AttachNameTyped,
+    /// One of the partial Test's fixes for the first file it could not
+    /// read: saved as an override in the form, and the Test run again.
+    FixFile(FileFix),
+    /// Open System Settings where macOS lets an app open a folder's files
+    /// (Privacy & Security, Files and Folders): from the "not allowed"
+    /// state of a Files connection, in its dialog or its window.
+    OpenPrivacySettings,
+    /// One of the partial banner's fixes for the file a Files table's rows
+    /// could not be read from: saved as an override in the connection, and
+    /// the session opened again with it. Skip closes the tab.
+    FixTableFile {
+        tab: ConnTabId,
+        object_tab: TabId,
+        fix: FileFix,
+    },
+    /// Read what a Files connection's Source holds again, for the found
+    /// line: after its folder is typed.
+    ReadSource,
+    /// The names listed under a Files connection's path line, in the
+    /// terminal look: the folder field's, or the file list's add line's.
+    SourceNames(SourceNames),
     /// Put this ~/.ssh/config Host alias in the SSH host field.
     PickSshHost(String),
     /// Ask an open window of the saved connection for the columns of these
@@ -129,8 +238,11 @@ pub enum Action {
         conn: ConnectionId,
     },
     Reconnect(ConnTabId),
-    /// Close the connection and turn the tab back into a picker.
+    /// Close the connection. With other connections open, its tab closes
+    /// and the next connection shows; the last one shows the picker.
     Disconnect(ConnTabId),
+    /// Give up a connect under way and show the picker it was chosen in.
+    CancelConnecting(ConnTabId),
     ToggleSchema {
         tab: ConnTabId,
         schema: String,
@@ -1314,6 +1426,11 @@ pub enum Action {
     OpenDdl(ConnTabId),
     /// The connection dialog's driver switch.
     SetDriver(Driver),
+    /// The connection dialog's environment choice.
+    SetEnvironment(crate::env::Environment),
+    /// The connection dialog's agents access switch: the person's own
+    /// choice, which a type's or an environment's default no longer moves.
+    SetFormAgentAccess(crate::connections::AgentAccess),
     /// Drop the connection dialog's saved database password: saved with
     /// nothing typed, the connection then needs no password.
     ForgetSavedPassword,
@@ -1321,6 +1438,12 @@ pub enum Action {
     CancelPassword,
     /// Reconnect this tab to another database on the same server.
     SwitchDatabase {
+        tab: ConnTabId,
+        database: String,
+    },
+    /// Open another database of this tab's connection in a new window
+    /// beside it, leaving this tab as it is.
+    OpenDatabaseInNewWindow {
         tab: ConnTabId,
         database: String,
     },
@@ -1355,7 +1478,7 @@ pub struct Workspace {
     pub tabs: Vec<Tab>,
     /// The number the next SQL editor gets ("Query 1", "Query 2", ...).
     pub next_query: u32,
-    /// "PostgreSQL 17.2", asked for when the first SQL editor opens.
+    /// "PostgreSQL 17.2", asked for once the session is up.
     pub server_version: Fetch<String>,
     /// The zone a MySQL session moves its `TIMESTAMP` values to and from,
     /// asked for once the session is up: `Some(None)` where the server
@@ -1377,8 +1500,16 @@ pub struct Workspace {
     /// An object to open as soon as the session connects (demo mode).
     pub pending_open: Option<(ObjectRef, ObjectKind)>,
     pub password_mode: PasswordMode,
+    /// The command that prints the password, for `PasswordMode::Command`:
+    /// the backend runs it for each connect, and the tab never holds what
+    /// it prints.
+    pub password_command: Vec<String>,
     /// The secrets this tab connected with (kept in memory for Reconnect).
     pub secrets: tabletist_db::Secrets,
+    /// What a Files tab's session attached, as it was when it connected:
+    /// what an export of the tab attaches too, whatever the saved
+    /// connections became since.
+    pub attached: Vec<crate::backend::attach::AttachTo>,
     /// Databases on the server (PostgreSQL), for the switcher.
     pub databases: Fetch<Vec<String>>,
     /// A listing of `databases` started by a connect and not sent yet: it
@@ -1477,6 +1608,9 @@ pub struct Workspace {
     /// reconnect that trusting a new host key makes. True only until the
     /// session is up.
     pub keep_access: bool,
+    /// A Redis connection's keys and values, once it has connected: what
+    /// its window shows in place of the tree and the tables.
+    pub redis: Option<Box<crate::keyspace::Browser>>,
 }
 
 #[derive(Debug)]
@@ -1527,6 +1661,22 @@ pub fn first_schema(schemas: &[String], database: &str) -> Option<String> {
             None
         })
         .cloned()
+}
+
+/// The schema [`first_schema`] will most likely pick, guessed before the
+/// schemas are listed, so that its tables can be asked for with them: the
+/// database on MySQL (its databases are its schemas), `public` on
+/// PostgreSQL, `main` on SQLite and Files. None where there is no good guess: a
+/// MySQL connection named no database, and BigQuery, whose datasets go by
+/// no default name, and Redis, which has keys and no schemas.
+pub fn guessed_schema(driver: Driver, database: &str) -> Option<String> {
+    match driver {
+        Driver::MySql if database.is_empty() => None,
+        Driver::MySql => Some(database.to_owned()),
+        Driver::Postgres => Some("public".to_owned()),
+        Driver::Sqlite | Driver::Files => Some("main".to_owned()),
+        Driver::BigQuery | Driver::Redis => None,
+    }
 }
 
 /// Which tables agents may read, as the editor's Tables control has it.
@@ -1706,7 +1856,8 @@ impl LoadedTables {
     /// a `pg_` name without a schema), which hiding never stops agents for.
     fn system_table(&self, name: &tabletist_db::agent::TableName) -> bool {
         self.driver
-            .is_some_and(|driver| name.is_system(driver.dialect()))
+            .and_then(Driver::dialect)
+            .is_some_and(|dialect| name.is_system(dialect))
     }
 
     /// The loaded tables whose names match `typed`, best first, at most
@@ -1990,11 +2141,31 @@ pub enum TableFocus {
     Add,
 }
 
+/// What the URL tab shows in place of a Redis password.
+pub const REDIS_URL_DOTS: &str = "••••";
+
 /// The connection dialog's fields while it is open.
 pub struct ConnectionForm {
     /// `Some` when editing a saved connection, `None` for a new one.
     pub editing: Option<ConnectionId>,
     pub name: String,
+    /// The group chosen in Group: `None` while the connection goes by the
+    /// Connections list's rule.
+    pub group: Option<String>,
+    /// The name being typed after New group…, while its field is open.
+    pub group_typed: Option<String>,
+    /// Put the keyboard in Group on the next frame: in its field once New
+    /// group… opens it, on the dropdown once Escape closes the field.
+    pub focus_group: bool,
+    /// What Group offers, read again on each frame the dialog draws.
+    pub group_choices: crate::connections::groups::Choices,
+    /// Files: the saved connections the Join section lists, read again
+    /// on each frame the dialog draws.
+    pub joinable: Vec<crate::connections::join::Joinable>,
+    /// Files: the saved connections it attaches that agents don't reach,
+    /// by the name SQL calls each, and why. Read again on each frame the
+    /// dialog draws, as the policy the app sends agents says.
+    pub agents_left_out: Vec<(String, crate::backend::LeftOut)>,
     /// The environment the user chose; `None` until they do, while it
     /// follows where the connection points (see
     /// [`ConnectionForm::environment`]).
@@ -2068,6 +2239,9 @@ pub struct ConnectionForm {
     pub tls: TlsMode,
     pub ca_file: String,
     pub password_mode: PasswordMode,
+    /// The command that prints the password, as one line
+    /// (`password_command::split` reads it), for `PasswordMode::Command`.
+    pub password_command: String,
     /// Editing a connection whose password is in the keyring, until the
     /// person deletes it from the Password field (`forget_password`).
     pub has_saved_password: bool,
@@ -2109,10 +2283,96 @@ pub struct ConnectionForm {
     pub ssh_hosts: Vec<ConfigHost>,
     /// The request whose answer fills `ssh_hosts`.
     pub ssh_hosts_request: Option<RequestId>,
+    /// Redis: the database the connection opens on.
+    pub redis_database: u32,
+    /// Redis: TLS on (`rediss://`). Its CA file is `ca_file`.
+    pub redis_tls: bool,
+    /// Redis: the client certificate and its key, as typed; both or
+    /// neither.
+    pub redis_cert: String,
+    pub redis_key: String,
+    /// Redis: check the server's name against its certificate.
+    pub redis_verify_host: bool,
+    /// Redis: the separator keys are grouped by.
+    pub redis_separator: String,
+    /// Redis: keys at a time, one of [`tabletist_db::KEY_PAGES`].
+    pub redis_page: u32,
+    /// Redis: the SCAN MATCH pattern of the keys listed.
+    pub redis_pattern: String,
+    /// Redis: the most keys held, as typed; checked on save.
+    pub redis_key_limit: String,
+    /// Redis: whether the Browsing group is open.
+    pub redis_browsing_open: bool,
+    /// What the last Test learned of a Redis server: the database
+    /// dropdown's key counts, and the footer's status.
+    pub redis_probe: Option<tabletist_db::redis::Probe>,
+    /// Files: whether the Source is a folder or a list of files.
+    pub files_kind: FilesKind,
+    /// Files: the folder, as chosen or typed (`~` for the home folder).
+    pub files_folder: String,
+    /// Files: the list's files, in order, as they are shown.
+    pub files_list: Vec<String>,
+    /// Files: the row of the list the keyboard is on, by its place.
+    pub files_cursor: Option<usize>,
+    /// Files, terminal look: the line under the list a file's path is
+    /// typed in, to add it.
+    pub files_add: String,
+    /// Files, terminal look: the names listed under the path line being
+    /// typed in (the folder field, or the add line), for the line they
+    /// were listed for.
+    pub files_names: Option<crate::export_sheet::PathList>,
+    /// Files: the listing on its way, by its ask. One at a time: a line
+    /// typed meanwhile is listed once it answers.
+    pub files_listing: Option<u64>,
+    /// Files: the names put away (Escape) for the line as it is, until it
+    /// changes.
+    pub files_names_closed: bool,
+    /// Asks the view, once for each new value, to give the folder field
+    /// the keyboard with its cursor at the end: after a name is taken
+    /// from its list. Each line has its own, so the other kind's line,
+    /// shown when the kind changes, takes no keyboard.
+    pub files_to_folder: u64,
+    /// The same, for the add line: after a name is taken from its list,
+    /// or a file added.
+    pub files_to_add: u64,
+    /// Files: what the Source holds, as the backend last read it, for the
+    /// found line and the list's rows.
+    pub files_found: FilesFound,
+    /// Files: what the last Test that passed read, the files it could not
+    /// read among it, those its check in full found since included.
+    pub files_tested: Option<tabletist_db::FilesRead>,
+    /// Files: the check in full that follows a Test, while it runs: the
+    /// Test it follows, and how many files are left to check.
+    pub files_check: Option<(RequestId, usize)>,
+    /// Files: how its CSV and TSV files are read, overrides included.
+    pub files_csv: tabletist_db::files::Reading,
+    /// Files: whether the Reading CSV section is open. Closed each time
+    /// the dialog opens.
+    pub csv_open: bool,
+    /// Files: the saved connections it attaches, in the order they were
+    /// ticked, each with the name SQL calls it by.
+    pub files_attach: Vec<tabletist_db::files::Attach>,
+    /// Files: whether the Join with saved connections section is open.
+    /// Closed each time the dialog opens.
+    pub join_open: bool,
+    /// Files: the reader DuckDB is downloading for the running Test.
+    pub files_downloading: Option<tabletist_db::files::Reader>,
+    /// Files: whether the Agents section is open, which a Files form
+    /// keeps closed until it is opened or `show_agents` asks.
+    pub agents_open: bool,
+    /// Saving a used connection under another type was asked once: the
+    /// next Save changes it.
+    pub retype_asked: bool,
+    /// The person chose what agents may do: a type's default no longer
+    /// moves it.
+    pub agents_chosen: bool,
     /// What a running Test connects to, fixed when it started.
     pub test_spec: Option<ConnectSpec>,
     /// The secrets a running Test uses, filled as saved ones load.
     pub test_secrets: tabletist_db::Secrets,
+    /// The command the running Test gets its password from, as the form
+    /// had it when the Test started.
+    pub test_command: Option<Vec<String>>,
     /// Saved secrets the running Test still waits for.
     pub test_waiting: u8,
 }
@@ -2124,6 +2384,131 @@ pub enum PickTarget {
     Sqlite,
     KeyFile,
     CaFile,
+    RedisCert,
+    RedisKey,
+    /// A Files connection's folder.
+    Folder,
+    /// Files added to a Files connection's list.
+    Files,
+}
+
+/// A change to the names listed under a Files connection's path line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceNames {
+    /// The line was typed in: the names it starts, asked for anew.
+    Typed,
+    /// The lit name moved by, round.
+    Move(isize),
+    /// The name at the place taken, else the lit one: a folder's lists
+    /// its own names next, a file's is added to the list.
+    Take(Option<usize>),
+    /// The names put away until the line changes.
+    Close,
+    /// The add line's Enter with no name listed: the path as typed added.
+    Add,
+}
+
+/// A fix the partial Test offers for a file it could not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileFix {
+    /// Read the value's column as text.
+    Text,
+    /// Read the value as empty in its column.
+    Empty,
+    /// Leave the file out of the connection.
+    Skip,
+}
+
+/// The override under Reading CSV that mends `failure` as `fix` says, for
+/// a connection that reads `source`. `None` where `fix` changes a column
+/// and the failure is not of a column's value. The override names the
+/// file by its name, or by its path where the list holds another file of
+/// that name (`./returns.csv` for one listed as `returns.csv`).
+pub fn file_override(
+    failure: &tabletist_db::files::Failure,
+    fix: FileFix,
+    source: Option<&tabletist_db::files::Source>,
+) -> Option<tabletist_db::files::Override> {
+    use tabletist_db::files::{Change, Override, Source, Why};
+    let change = match (fix, &failure.why) {
+        (FileFix::Skip, _) => Change::Skip,
+        (FileFix::Text, Why::Value { column, .. }) if failure.takes_column_fixes() => {
+            Change::Text {
+                column: column.clone(),
+            }
+        }
+        (FileFix::Empty, Why::Value { column, value, .. }) if failure.takes_column_fixes() => {
+            Change::Empty {
+                column: column.clone(),
+                values: vec![value.clone()],
+            }
+        }
+        (FileFix::Text | FileFix::Empty, _) => return None,
+    };
+    let name = tabletist_db::files::file_name(&failure.path);
+    let shared = match source {
+        Some(Source::Files(listed)) => listed
+            .iter()
+            .filter(|listed| **listed != failure.path)
+            .any(|listed| tabletist_db::files::file_name(listed) == name),
+        Some(Source::Folder(_)) | None => false,
+    };
+    let file = match shared {
+        // A path with no folder in it is written from the current one,
+        // so that it is a path still, which no other file matches.
+        true => match failure.path.parent() {
+            Some(folder) if folder.as_os_str().is_empty() => {
+                format!(".{}{name}", std::path::MAIN_SEPARATOR)
+            }
+            _ => tabletist_db::files::shown(&failure.path),
+        },
+        false => name,
+    };
+    Some(Override { file, change })
+}
+
+/// A change in a Files connection's Reading CSV section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CsvChange {
+    Header(tabletist_db::files::Header),
+    Delimiter(tabletist_db::files::Delimiter),
+    Types(tabletist_db::files::Types),
+    /// Take off the override at this place.
+    Reset(usize),
+}
+
+/// Where a Files connection's files come from, as the Source choice says
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FilesKind {
+    #[default]
+    Folder,
+    Files,
+}
+
+impl FilesKind {
+    pub const ALL: [Self; 2] = [Self::Folder, Self::Files];
+
+    pub fn label(self) -> crate::i18n::Msgid {
+        use crate::i18n::msgid;
+        match self {
+            Self::Folder => msgid("Folder"),
+            Self::Files => msgid("Files"),
+        }
+    }
+}
+
+/// What the backend last read of a Files connection's Source.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum FilesFound {
+    /// Nothing chosen yet, or not read since the Source changed.
+    #[default]
+    Unread,
+    /// Asked for, by this request.
+    Reading(RequestId),
+    Read(tabletist_db::files::Scan),
+    /// Why the Source cannot be read: the folder is gone, say.
+    Failed(String),
 }
 
 /// How the SSH tunnel logs in, as the dialog offers it.
@@ -2138,11 +2523,12 @@ pub enum SshAuthKind {
 impl SshAuthKind {
     pub const ALL: [Self; 3] = [Self::Password, Self::KeyFile, Self::Agent];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> crate::i18n::Msgid {
+        use crate::i18n::msgid;
         match self {
-            Self::Password => "Password",
-            Self::KeyFile => "Key file",
-            Self::Agent => "Agent",
+            Self::Password => msgid("Password"),
+            Self::KeyFile => msgid("Key file"),
+            Self::Agent => msgid("Agent"),
         }
     }
 }
@@ -2162,6 +2548,12 @@ impl Default for ConnectionForm {
         Self {
             editing: None,
             name: String::new(),
+            group: None,
+            group_typed: None,
+            focus_group: false,
+            group_choices: Default::default(),
+            joinable: Vec::new(),
+            agents_left_out: Vec::new(),
             environment: None,
             read_only: None,
             production_read_only: true,
@@ -2197,6 +2589,7 @@ impl Default for ConnectionForm {
             tls: TlsMode::Prefer,
             ca_file: String::new(),
             password_mode: PasswordMode::None,
+            password_command: String::new(),
             has_saved_password: false,
             saved_spec: None,
             url: String::new(),
@@ -2219,28 +2612,175 @@ impl Default for ConnectionForm {
             saved_ssh_auth: None,
             ssh_hosts: Vec::new(),
             ssh_hosts_request: None,
+            redis_database: 0,
+            redis_tls: false,
+            redis_cert: String::new(),
+            redis_key: String::new(),
+            redis_verify_host: true,
+            redis_separator: tabletist_db::Browsing::default().separator,
+            redis_page: tabletist_db::Browsing::default().page,
+            redis_pattern: tabletist_db::Browsing::default().pattern,
+            redis_key_limit: tabletist_db::Browsing::default().key_limit.to_string(),
+            redis_browsing_open: false,
+            redis_probe: None,
+            files_kind: FilesKind::Folder,
+            files_folder: String::new(),
+            files_list: Vec::new(),
+            files_cursor: None,
+            files_add: String::new(),
+            files_names: None,
+            files_listing: None,
+            files_names_closed: false,
+            files_to_folder: 0,
+            files_to_add: 0,
+            files_found: FilesFound::Unread,
+            files_tested: None,
+            files_check: None,
+            files_csv: tabletist_db::files::Reading::default(),
+            csv_open: false,
+            files_attach: Vec::new(),
+            join_open: false,
+            files_downloading: None,
+            agents_open: false,
+            retype_asked: false,
+            agents_chosen: false,
             test_spec: None,
             test_secrets: tabletist_db::Secrets::default(),
+            test_command: None,
             test_waiting: 0,
         }
     }
+}
+
+/// What a connection's files are on disk, for the connections list: a
+/// Files connection's files, or a SQLite file's size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceFacts {
+    Files(tabletist_db::files::Scan),
+    File { size: u64 },
 }
 
 impl ConnectionForm {
     /// Set aside while the Connections list asks whether to delete its
     /// connection: an answer to what it waits for would find no form to
     /// fill, so it waits for nothing. A running Test stops, as if never
-    /// pressed, and comes back idle.
+    /// pressed, and comes back idle; so does a Files Test whose check in
+    /// full still runs, which the App stops.
     pub fn set_aside(&mut self) {
+        if self.files_check.is_some() {
+            self.forget_test();
+        }
         if let TestState::Running(_) = self.test {
             self.test = TestState::Idle;
             self.test_started = None;
             self.test_spec = None;
             self.test_secrets = tabletist_db::Secrets::default();
+            self.test_command = None;
             self.test_waiting = 0;
         }
         self.pick_request = None;
         self.ssh_hosts_request = None;
+        // Nor is a folder's listing answered: the names start anew.
+        self.files_listing = None;
+        self.files_names = None;
+        self.files_names_closed = false;
+    }
+
+    /// Applies a change made in the Reading CSV section. A Test read with
+    /// the old reading says nothing of the new one.
+    pub fn change_csv(&mut self, change: CsvChange) {
+        let reading = &mut self.files_csv;
+        let before = reading.clone();
+        match change {
+            CsvChange::Header(header) => reading.header = header,
+            CsvChange::Delimiter(delimiter) => reading.delimiter = delimiter,
+            CsvChange::Types(types) => reading.types = types,
+            CsvChange::Reset(at) => {
+                if at < reading.overrides.len() {
+                    reading.overrides.remove(at);
+                }
+            }
+        }
+        if self.files_csv != before {
+            self.forget_test();
+        }
+    }
+
+    /// Drops the Test, whether done or running, and what it read: neither
+    /// speaks for a Source it never read.
+    pub fn forget_test(&mut self) {
+        self.test = TestState::Idle;
+        self.test_started = None;
+        self.test_took = None;
+        self.test_spec = None;
+        self.test_secrets = tabletist_db::Secrets::default();
+        self.test_command = None;
+        self.test_waiting = 0;
+        self.files_tested = None;
+        self.files_check = None;
+        self.files_downloading = None;
+    }
+
+    /// Files, terminal look: the path line names are typed into, as the
+    /// Source's kind has it (the folder field, or the list's add line),
+    /// and the names it offers.
+    pub fn source_line(&self) -> (&str, crate::source_names::Keep) {
+        match self.files_kind {
+            FilesKind::Folder => (&self.files_folder, crate::source_names::Keep::Folders),
+            FilesKind::Files => (&self.files_add, crate::source_names::Keep::Readable),
+        }
+    }
+
+    /// The name lit under the path line, if one is listed for the line as
+    /// it is.
+    pub fn lit_source_name(&self) -> Option<&crate::export_sheet::Listed> {
+        let (line, _) = self.source_line();
+        let list = self.files_names.as_ref().filter(|list| list.line == line)?;
+        list.names
+            .get(list.lit.min(list.names.len().saturating_sub(1)))
+    }
+
+    /// Whether the list holds the file `path` names, however it is
+    /// written (`~` or the home folder's path, `/` or `\`, `./`).
+    pub fn lists_file(&self, path: &str) -> bool {
+        self.listed_at(path).is_some()
+    }
+
+    /// Where the list holds the file `path` names, however it is written.
+    pub fn listed_at(&self, path: &str) -> Option<usize> {
+        let path = tabletist_db::files::expanded(Path::new(path.trim()));
+        self.files_list
+            .iter()
+            .position(|listed| tabletist_db::files::expanded(Path::new(listed.trim())) == path)
+    }
+
+    /// The first file the last Test could not read, which the partial
+    /// banner says and its fixes mend.
+    pub fn first_failure(&self) -> Option<&tabletist_db::files::Failure> {
+        match self.test {
+            TestState::Passed => self.files_tested.as_ref()?.failed.first(),
+            TestState::Idle
+            | TestState::Running(_)
+            | TestState::Failed(_)
+            | TestState::Untrusted { .. } => None,
+        }
+    }
+
+    /// Mends the first file the last Test could not read as `fix` says: an
+    /// override under Reading CSV (`file_override`), which forgets the
+    /// Test. False when there is no such file, or `fix` changes a column
+    /// and the failure is not of a column's value.
+    pub fn fix_file(&mut self, fix: FileFix) -> bool {
+        let Some(failure) = self.first_failure() else {
+            return false;
+        };
+        // The list as the Test read it.
+        let Some(added) = file_override(failure, fix, self.files_source().as_ref()) else {
+            return false;
+        };
+        self.files_csv.overrides.push(added);
+        self.forget_test();
+        true
     }
 
     /// The config's Host whose alias is the typed SSH host, compared as
@@ -2305,7 +2845,9 @@ impl ConnectionForm {
     pub fn password_can_be_intercepted(&self) -> bool {
         let unchecked = match self.driver {
             // No password crosses: the API is HTTPS to Google.
-            Driver::Sqlite | Driver::BigQuery => false,
+            Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
+            // Redis's TLS always checks the chain.
+            Driver::Redis => !self.redis_tls,
             Driver::Postgres => match self.tls {
                 TlsMode::Disable | TlsMode::Prefer => true,
                 TlsMode::Require => self.ca_file.trim().is_empty(),
@@ -2327,10 +2869,35 @@ impl ConnectionForm {
         })
     }
 
+    /// Makes the form one of `driver`. Files open read-only until their own
+    /// box is turned off: another type's choice is not theirs, nor theirs
+    /// another's, so the box goes back to its default between them.
+    pub fn retype(&mut self, driver: Driver) {
+        let files = |driver: Driver| match driver {
+            Driver::Files => true,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis => false,
+        };
+        if files(self.driver) != files(driver) {
+            self.read_only = None;
+        }
+        self.driver = driver;
+    }
+
     /// Whether the connection is saved read-only: as set, else the
     /// environment's default, which for production is
-    /// [`Self::production_read_only`].
+    /// [`Self::production_read_only`]. Files open read-only until the box
+    /// is turned off, whatever the environment.
     pub fn read_only(&self) -> bool {
+        // Editing keys is not built: a Redis connection opens read-only.
+        match self.driver {
+            Driver::Files => return self.read_only.unwrap_or(true),
+            Driver::Redis => return true,
+            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {}
+        }
         self.read_only.unwrap_or_else(|| {
             // Production is the one environment read-only by default.
             self.environment().read_only_by_default() && self.production_read_only
@@ -2342,6 +2909,13 @@ impl ConnectionForm {
     /// settings said when it was made; else not set, and the environment's
     /// rule applies.
     fn saved_read_only(&self) -> Option<bool> {
+        // A Files connection is saved as its box shows, and a Redis one
+        // read-only: this version sends Redis only reads.
+        match self.driver {
+            Driver::Files => return Some(self.read_only()),
+            Driver::Redis => return Some(true),
+            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery => {}
+        }
         let new_production = self.editing.is_none() && self.environment().read_only_by_default();
         self.read_only
             .or_else(|| new_production.then(|| self.read_only()))
@@ -2352,6 +2926,12 @@ impl ConnectionForm {
         Self {
             editing: Some(saved.id.clone()),
             name: saved.name.clone(),
+            group: saved.group.clone(),
+            group_typed: None,
+            focus_group: false,
+            group_choices: Default::default(),
+            joinable: Vec::new(),
+            agents_left_out: Vec::new(),
             environment: Some(saved.environment),
             read_only: saved.read_only,
             production_read_only: true,
@@ -2404,8 +2984,10 @@ impl ConnectionForm {
             // it still saves without one (see `to_saved`).
             password_mode: match saved.password {
                 PasswordMode::Ask => PasswordMode::Ask,
+                PasswordMode::Command => PasswordMode::Command,
                 PasswordMode::Keyring | PasswordMode::None => PasswordMode::Keyring,
             },
+            password_command: crate::password_command::join(&saved.password_command),
             has_saved_password: saved.password == PasswordMode::Keyring,
             saved_spec: Some(spec.clone()),
             ssh: spec.ssh.is_some(),
@@ -2435,7 +3017,8 @@ impl ConnectionForm {
                 _ => String::new(),
             },
             ssh_secret_mode: match saved.ssh_secret {
-                PasswordMode::Ask => PasswordMode::Ask,
+                // A file refuses a command for the SSH secret.
+                PasswordMode::Ask | PasswordMode::Command => PasswordMode::Ask,
                 PasswordMode::Keyring | PasswordMode::None => PasswordMode::Keyring,
             },
             has_saved_ssh_secret: saved.ssh_secret == PasswordMode::Keyring,
@@ -2444,8 +3027,265 @@ impl ConnectionForm {
                 SshAuth::KeyFile { .. } => SshAuthKind::KeyFile,
                 SshAuth::Agent => SshAuthKind::Agent,
             }),
+            files_kind: match &spec.files {
+                Some(Source::Files(_)) => FilesKind::Files,
+                Some(Source::Folder(_)) | None => FilesKind::Folder,
+            },
+            files_folder: match &spec.files {
+                Some(Source::Folder(folder)) => tabletist_db::files::shown(folder),
+                Some(Source::Files(_)) | None => String::new(),
+            },
+            files_list: match &spec.files {
+                Some(Source::Files(files)) => files
+                    .iter()
+                    .map(|file| tabletist_db::files::shown(file))
+                    .collect(),
+                Some(Source::Folder(_)) | None => Vec::new(),
+            },
+            files_csv: spec.csv.clone(),
+            files_attach: spec.attach.clone(),
+            // A saved connection's agents are what the file says.
+            agents_chosen: true,
             ..Self::default()
         }
+        .with_redis(spec)
+    }
+
+    /// The Redis fields of `spec`, where it is a Redis connection's; its
+    /// CA file is the form's `ca_file`.
+    fn with_redis(mut self, spec: &ConnectSpec) -> Self {
+        let Some(redis) = &spec.redis else {
+            return self;
+        };
+        let path = |path: &Option<std::path::PathBuf>| {
+            path.as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default()
+        };
+        self.redis_database = redis.database;
+        self.redis_tls = redis.tls.enabled;
+        self.ca_file = path(&redis.tls.ca);
+        self.redis_cert = path(&redis.tls.cert);
+        self.redis_key = path(&redis.tls.key);
+        self.redis_verify_host = redis.tls.verify_host;
+        self.redis_separator = redis.browsing.separator.clone();
+        self.redis_page = redis.browsing.page;
+        self.redis_pattern = redis.browsing.pattern.clone();
+        self.redis_key_limit = redis.browsing.key_limit.to_string();
+        self
+    }
+
+    /// The fields of a parsed Redis URL or redis-cli line, over the
+    /// form's: what it does not name stays.
+    pub fn take_redis(&mut self, spec: &ConnectSpec) {
+        let redis = spec.redis_spec();
+        self.driver = Driver::Redis;
+        self.host = spec.host.clone();
+        self.port = spec.port.to_string();
+        self.user = spec.user.clone();
+        self.redis_database = redis.database;
+        self.redis_tls = redis.tls.enabled;
+        let path = |path: &Option<std::path::PathBuf>| {
+            path.as_ref().map(|path| path.display().to_string())
+        };
+        if let Some(ca) = path(&redis.tls.ca) {
+            self.ca_file = ca;
+        }
+        if let Some(cert) = path(&redis.tls.cert) {
+            self.redis_cert = cert;
+        }
+        if let Some(key) = path(&redis.tls.key) {
+            self.redis_key = key;
+        }
+    }
+
+    /// The URL the URL tab shows for the Redis fields: never the
+    /// password, which is shown as dots where one is typed or saved.
+    pub fn redis_url(&self) -> String {
+        let mut spec = ConnectSpec::redis(self.host.trim(), self.port.trim().parse().unwrap_or(0));
+        let hidden = !self.password.is_empty() || self.password_is_saved();
+        spec.user = match self.user.trim() {
+            "" if hidden => "default".to_owned(),
+            user => user.to_owned(),
+        };
+        if let Some(redis) = spec.redis.as_mut() {
+            redis.database = self.redis_database;
+            redis.tls.enabled = self.redis_tls;
+        }
+        let url = spec.redis_url();
+        if !hidden {
+            return url;
+        }
+        url.replacen('@', &format!(":{REDIS_URL_DOTS}@"), 1)
+    }
+
+    /// The Redis part of the spec: the database, TLS and browsing as
+    /// typed, or why they do not read.
+    fn redis_spec(&self) -> Result<tabletist_db::RedisSpec, String> {
+        let typed = |text: &str| {
+            let text = text.trim();
+            (!text.is_empty()).then(|| std::path::PathBuf::from(text))
+        };
+        let mut cert = typed(&self.redis_cert);
+        let mut key = typed(&self.redis_key);
+        if cert.is_some() != key.is_some() {
+            if self.redis_tls {
+                return Err("Choose both the client certificate and its key, or neither.".into());
+            }
+            // With TLS off the half of a pair is hidden, and the file
+            // takes a pair whole or not at all: it is dropped.
+            (cert, key) = (None, None);
+        }
+        let key_limit: u64 = self
+            .redis_key_limit
+            .trim()
+            .replace([',', '_', ' '], "")
+            .parse()
+            .ok()
+            .filter(|limit| *limit > 0)
+            .ok_or_else(|| "Enter a key limit of at least 1.".to_owned())?;
+        let pattern = match self.redis_pattern.trim() {
+            "" => "*".to_owned(),
+            pattern => pattern.to_owned(),
+        };
+        Ok(tabletist_db::RedisSpec {
+            database: self.redis_database,
+            tls: tabletist_db::RedisTls {
+                enabled: self.redis_tls,
+                ca: typed(&self.ca_file),
+                cert,
+                key,
+                verify_host: self.redis_verify_host,
+            },
+            browsing: tabletist_db::Browsing {
+                separator: self.redis_separator.clone(),
+                page: self.redis_page,
+                pattern,
+                key_limit,
+            },
+        })
+    }
+
+    /// The SSH tunnel as typed, where it is on, or why it does not read.
+    fn ssh_spec(&self) -> Result<Option<SshSpec>, String> {
+        if !self.ssh {
+            return Ok(None);
+        }
+        let host = self.ssh_host.trim();
+        if host.is_empty() {
+            return Err("Enter the SSH host.".into());
+        }
+        // Empty port, user and key file are left to ~/.ssh/config.
+        let port = self
+            .typed_ssh_port()
+            .map_err(|_| "Enter the SSH port number.".to_owned())?;
+        let auth = match self.ssh_auth {
+            SshAuthKind::Password => SshAuth::Password,
+            SshAuthKind::Agent => SshAuth::Agent,
+            SshAuthKind::KeyFile => SshAuth::KeyFile {
+                path: self.ssh_key_file.trim().into(),
+            },
+        };
+        Ok(Some(SshSpec {
+            host: host.to_owned(),
+            port,
+            user: self.ssh_user.trim().to_owned(),
+            auth,
+        }))
+    }
+
+    /// The schemas a Files connection has of its own, which no attached
+    /// connection can be named as: `main`, and each `.duckdb` file's, as
+    /// the Source was last read.
+    pub fn own_schemas(&self) -> Vec<String> {
+        let mut schemas = vec!["main".to_owned()];
+        if let FilesFound::Read(scan) = &self.files_found {
+            schemas.extend(
+                scan.files
+                    .iter()
+                    .filter(|file| file.format.is_database())
+                    .map(|file| file.name.clone()),
+            );
+        }
+        schemas
+    }
+
+    /// What a Files connection's Source names, as the backend reads it:
+    /// `None` until a folder or a file is chosen.
+    pub fn files_source(&self) -> Option<Source> {
+        match self.files_kind {
+            FilesKind::Folder => {
+                let folder = self.files_folder.trim();
+                (!folder.is_empty())
+                    .then(|| Source::Folder(tabletist_db::files::expanded(Path::new(folder))))
+            }
+            FilesKind::Files => (!self.files_list.is_empty()).then(|| {
+                Source::Files(
+                    self.files_list
+                        .iter()
+                        .map(|file| tabletist_db::files::expanded(Path::new(file.trim())))
+                        .collect(),
+                )
+            }),
+        }
+    }
+
+    /// Agents' access as a new connection starts it, until the person
+    /// chooses one: Read on a Files connection that is not production's,
+    /// Off everywhere else.
+    pub fn follow_agents_default(&mut self) {
+        if self.agents_chosen || self.editing.is_some() {
+            return;
+        }
+        let read = match self.driver {
+            Driver::Files => self.environment() != crate::env::Environment::Production,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis => false,
+        };
+        self.agents.access = match read {
+            true => crate::connections::AgentAccess::Read,
+            false => crate::connections::AgentAccess::Off,
+        };
+    }
+
+    /// The type the connection was saved with, where the form now has
+    /// another that drops what it kept: a server's settings for a file's,
+    /// a file for a server or a folder. PostgreSQL and MySQL keep each
+    /// other's host, port and user.
+    pub fn retyped_from(&self) -> Option<Driver> {
+        let saved = self.saved_spec.as_ref()?.driver;
+        let drops = match (saved, self.driver) {
+            (Driver::Postgres | Driver::MySql, Driver::Postgres | Driver::MySql)
+            | (Driver::Sqlite, Driver::Sqlite)
+            | (Driver::BigQuery, Driver::BigQuery)
+            | (Driver::Files, Driver::Files)
+            | (Driver::Redis, Driver::Redis) => false,
+            (
+                Driver::Postgres | Driver::MySql,
+                Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis,
+            )
+            | (
+                Driver::Sqlite,
+                Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files | Driver::Redis,
+            )
+            | (
+                Driver::BigQuery,
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Files | Driver::Redis,
+            )
+            | (
+                Driver::Files,
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis,
+            )
+            // A Redis connection's database, TLS and browsing are its own.
+            | (
+                Driver::Redis,
+                Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files,
+            ) => true,
+        };
+        drops.then_some(saved)
     }
 
     /// What to connect to, or why the fields do not describe a connection.
@@ -2469,6 +3309,42 @@ impl ConnectionForm {
                 }
                 Ok(ConnectSpec::sqlite(path))
             }
+            Driver::Redis => {
+                let host = self.host.trim();
+                if host.is_empty() {
+                    return Err("Enter a host.".into());
+                }
+                let port: u16 = self
+                    .port
+                    .trim()
+                    .parse()
+                    .map_err(|_| "Enter a port number.".to_owned())?;
+                let mut spec = ConnectSpec::redis(host, port);
+                // Empty: the default user.
+                spec.user = self.user.trim().to_owned();
+                spec.redis = Some(self.redis_spec()?);
+                spec.ssh = self.ssh_spec()?;
+                Ok(spec)
+            }
+            Driver::Files => match self.files_source() {
+                Some(source) => {
+                    let taken = self.own_schemas();
+                    if let Some(problem) =
+                        crate::connections::join::name_problem(&self.files_attach, &taken)
+                    {
+                        return Err(problem);
+                    }
+                    Ok(ConnectSpec {
+                        csv: self.files_csv.clone(),
+                        attach: self.files_attach.clone(),
+                        ..ConnectSpec::files(source)
+                    })
+                }
+                None => Err(match self.files_kind {
+                    FilesKind::Folder => "Choose a folder.".into(),
+                    FilesKind::Files => "Add a file.".into(),
+                }),
+            },
             Driver::Postgres | Driver::MySql => {
                 let host = self.host.trim();
                 if host.is_empty() {
@@ -2493,31 +3369,7 @@ impl ConnectionForm {
                             .into(),
                     );
                 }
-                let ssh = if self.ssh {
-                    let host = self.ssh_host.trim();
-                    if host.is_empty() {
-                        return Err("Enter the SSH host.".into());
-                    }
-                    // Empty port, user and key file are left to ~/.ssh/config.
-                    let port = self
-                        .typed_ssh_port()
-                        .map_err(|_| "Enter the SSH port number.".to_owned())?;
-                    let auth = match self.ssh_auth {
-                        SshAuthKind::Password => SshAuth::Password,
-                        SshAuthKind::Agent => SshAuth::Agent,
-                        SshAuthKind::KeyFile => SshAuth::KeyFile {
-                            path: self.ssh_key_file.trim().into(),
-                        },
-                    };
-                    Some(SshSpec {
-                        host: host.to_owned(),
-                        port,
-                        user: self.ssh_user.trim().to_owned(),
-                        auth,
-                    })
-                } else {
-                    None
-                };
+                let ssh = self.ssh_spec()?;
                 Ok(ConnectSpec {
                     driver: self.driver,
                     host: host.to_owned(),
@@ -2529,6 +3381,10 @@ impl ConnectionForm {
                     tls: self.tls,
                     ca_file: (!ca_file.is_empty()).then(|| ca_file.into()),
                     ssh,
+                    redis: None,
+                    files: None,
+                    csv: tabletist_db::files::Reading::default(),
+                    attach: Vec::new(),
                 })
             }
         }
@@ -2569,13 +3425,47 @@ impl ConnectionForm {
     /// Whether the keyring's database password may be used: one is saved and
     /// the driver, host, port and user are still the ones it was saved for.
     pub fn password_is_saved(&self) -> bool {
-        self.has_saved_password && self.same_server()
+        self.has_saved_password && self.same_server() && !self.runs_command()
+    }
+
+    /// Whether the password comes from a command, as the form stands: the
+    /// box is ticked on a connection that takes a password.
+    pub fn runs_command(&self) -> bool {
+        let server = match self.driver {
+            Driver::Postgres | Driver::MySql => true,
+            Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => false,
+        };
+        server && self.password_mode == PasswordMode::Command
+    }
+
+    /// The box that turns the Password row into the command's: ticked, the
+    /// password comes from the command; unticked, it is kept in the
+    /// keyring, as a new connection's is.
+    pub fn set_runs_command(&mut self, runs: bool) {
+        self.password_mode = if runs {
+            PasswordMode::Command
+        } else {
+            PasswordMode::Keyring
+        };
+    }
+
+    /// The command's words, as the form has them, or why they cannot be
+    /// saved, for the dialog to say in the person's language.
+    pub fn command_words(&self) -> Result<Vec<String>, crate::i18n::Msgid> {
+        let words = crate::password_command::split(&self.password_command)
+            .map_err(|_| crate::i18n::msgid("A quote in the password command is not closed."))?;
+        match words.first() {
+            Some(program) if !program.trim().is_empty() => Ok(words),
+            _ => Err(crate::i18n::msgid(
+                "Give the command that prints the password.",
+            )),
+        }
     }
 
     /// Whether a saved database password no longer fits the fields (the
     /// server or user changed): it is dropped on save and asked for instead.
     pub fn password_is_stale(&self) -> bool {
-        self.has_saved_password && !self.same_server()
+        self.has_saved_password && !self.same_server() && !self.runs_command()
     }
 
     /// Drops the saved database password, as deleting it from the Password
@@ -2611,18 +3501,24 @@ impl ConnectionForm {
         }
         let spec = self.to_spec()?;
         let password = match spec.driver {
-            Driver::Sqlite | Driver::BigQuery => PasswordMode::None,
+            Driver::Sqlite | Driver::BigQuery | Driver::Files => PasswordMode::None,
             // Nothing typed and nothing saved (or the saved one forgotten):
             // a server that needs no password (trust or peer
             // authentication).
-            Driver::Postgres | Driver::MySql
+            Driver::Postgres | Driver::MySql | Driver::Redis
                 if self.password_mode == PasswordMode::Keyring
                     && self.password.is_empty()
                     && !self.has_saved_password =>
             {
                 PasswordMode::None
             }
-            Driver::Postgres | Driver::MySql => self.password_mode,
+            Driver::Postgres | Driver::MySql | Driver::Redis => self.password_mode,
+        };
+        let password_command = match password {
+            PasswordMode::Command => self
+                .command_words()
+                .map_err(|why| why.english().to_owned())?,
+            PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask => Vec::new(),
         };
         let ssh_secret = match (&spec.ssh, self.ssh_auth) {
             (None, _) | (Some(_), SshAuthKind::Agent) => PasswordMode::None,
@@ -2636,17 +3532,46 @@ impl ConnectionForm {
             }
             _ => self.ssh_secret_mode,
         };
-        let agents = self.agents_to_saved()?;
+        // A Redis connection keeps no agents' settings: agents get none of
+        // it, and its file entry has no table for them.
+        let agents = match spec.driver {
+            Driver::Redis => crate::connections::Agents::default(),
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files => self.agents_to_saved()?,
+        };
         Ok(crate::connections::SavedConnection {
             id: self.editing.clone().unwrap_or_else(ConnectionId::new),
             name: name.to_owned(),
+            group: self.chosen_group(),
             environment: self.environment(),
             read_only: self.saved_read_only(),
             password,
             ssh_secret,
+            password_command,
             spec,
             agents,
         })
+    }
+
+    /// The group to save: the one typed after New group…, while its field
+    /// is open, else the one chosen; none where it is blank.
+    pub fn chosen_group(&self) -> Option<String> {
+        self.group_typed
+            .as_deref()
+            .or(self.group.as_deref())
+            .map(str::trim)
+            .filter(|group| !group.is_empty())
+            .map(str::to_owned)
+    }
+
+    /// Whether the connection stays on this machine, as the fields say: a
+    /// file, or a local host without a tunnel. Without a group of its own
+    /// it is then listed under Local.
+    pub fn stays_local(&self) -> bool {
+        crate::connections::groups::stays_on_this_machine(self.driver, &self.host, self.ssh)
     }
 
     /// Takes into the Tables control a name typed and not yet added, as a
@@ -2763,8 +3688,25 @@ impl ConnectionForm {
             access: self.agents.access,
             rows,
             timeout_secs,
-            tables: self.agents_tables.tables(),
-            masked: self.agents_masked.clone(),
+            // A Files connection keeps no hidden tables and no masked
+            // columns: a connection made another type loses its own,
+            // which nothing there could take off again.
+            tables: match self.driver {
+                Driver::Files => tabletist_db::agent::Tables::All,
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Redis => self.agents_tables.tables(),
+            },
+            masked: match self.driver {
+                Driver::Files => Vec::new(),
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Redis => self.agents_masked.clone(),
+            },
         })
     }
 }
@@ -2831,7 +3773,8 @@ impl SecretStep {
             || (!self.held
                 && match self.mode {
                     PasswordMode::Ask => true,
-                    PasswordMode::None | PasswordMode::Keyring => false,
+                    // The backend runs it as it connects.
+                    PasswordMode::None | PasswordMode::Keyring | PasswordMode::Command => false,
                 })
     }
 }
@@ -2873,6 +3816,8 @@ pub enum Dialog {
     Conflict(Box<ConflictPrompt>),
     /// What agents may do on a connection, in the terminal look's box.
     AgentAccess(Box<AgentAccessBox>),
+    /// The groups a connection can be put in, in the terminal look's list.
+    GroupList(Box<GroupList>),
     /// The Copy as menu: ⌥⌘C, `gy`, or the row panel's Copy row ▾.
     CopyAs(Box<CopyAsMenu>),
     /// The Export sheet (the terminal look's float) over a table's tab.
@@ -2978,6 +3923,21 @@ pub struct AgentAccessBox {
     pub name: String,
     /// The level the box's cursor is on.
     pub chosen: crate::connections::AgentAccess,
+}
+
+/// The terminal look's list of the groups a connection can be put in:
+/// `m` on a row of the Connections list.
+#[derive(Debug)]
+pub struct GroupList {
+    pub conn: ConnectionId,
+    /// As the list's title names it: "Bookshop · staging".
+    pub name: String,
+    /// The groups, in the list's order: new group… comes after them.
+    pub titles: Vec<String>,
+    /// The connection's group, ticked.
+    pub current: String,
+    /// The row the cursor is on: one past the titles is new group….
+    pub lit: usize,
 }
 
 /// What waits for the user's answer about pending changes.
@@ -3163,6 +4123,21 @@ pub enum QuickGroup {
     Connection(ConnTabId),
     /// The commands and the settings' rows whose names match.
     Commands,
+    /// A Redis window's keys and groups whose names match.
+    Keys,
+}
+
+/// A Redis key, or a group of keys, whose name matches what is typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundKey {
+    /// The key's name, or the group's prefix (`book:`).
+    pub name: Vec<u8>,
+    /// For a group, the keys it holds.
+    pub group: Option<usize>,
+    /// A key's type, where it was read.
+    pub kind: Option<tabletist_db::redis::KeyType>,
+    /// The runs of the name that matched, as byte ranges of its text.
+    pub spans: Vec<std::ops::Range<usize>>,
 }
 
 /// A table or view that matches what is typed.
@@ -3230,7 +4205,8 @@ impl TabName {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Runnable {
     pub command: crate::keymap::Command,
-    pub name: &'static str,
+    /// Its name as quick open lists it, marked: said in `named`.
+    pub name: crate::i18n::Msgid,
     pub about: About,
 }
 
@@ -3238,7 +4214,7 @@ impl Runnable {
     /// Its name in `locale`, the table in front written into it where it
     /// names one ("Export {table}…").
     pub fn named(&self, locale: crate::i18n::Locale) -> String {
-        let name = crate::i18n::gettext(locale, self.name);
+        let name = self.name.say(locale);
         match &self.about {
             About::CurrentTable(table) => name.replace("{table}", table),
             About::CurrentResult(query) => name.replace("{n}", &query.to_string()),
@@ -3288,6 +4264,8 @@ impl QuickCommand {
 pub enum QuickItem {
     /// A table or view of the window `tab`'s connection.
     Object { tab: ConnTabId, found: Found },
+    /// A key or a group of the Redis window `tab`.
+    Key { tab: ConnTabId, found: FoundKey },
     /// The row of `tab`'s start screen list numbered `index` there.
     Start {
         tab: ConnTabId,
@@ -3352,6 +4330,17 @@ impl QuickItem {
                 }
             }
             (Self::More { group, .. }, Self::More { group: other, .. }) => group == other,
+            (
+                Self::Key { tab, found },
+                Self::Key {
+                    tab: at,
+                    found: other,
+                },
+            ) => {
+                tab == at
+                    && found.name == other.name
+                    && found.group.is_some() == other.group.is_some()
+            }
             _ => false,
         }
     }
@@ -3509,15 +4498,15 @@ impl SettingsPane {
         }
     }
 
-    /// The pane's name. English: the caller translates it.
-    pub fn name(self) -> &'static str {
+    /// The pane's name, marked: the caller says it.
+    pub fn name(self) -> crate::i18n::Msgid {
         match self {
-            Self::General => "General",
-            Self::Appearance => "Appearance",
-            Self::Editor => "Editor",
-            Self::Keyboard => "Keyboard",
-            Self::Agents => "Agents",
-            Self::Updates => "Updates",
+            Self::General => crate::i18n::msgid("General"),
+            Self::Appearance => crate::i18n::msgid("Appearance"),
+            Self::Editor => crate::i18n::msgid("Editor"),
+            Self::Keyboard => crate::i18n::msgid("Keyboard"),
+            Self::Agents => crate::i18n::msgid("Agents"),
+            Self::Updates => crate::i18n::msgid("Updates"),
         }
     }
 
@@ -3538,30 +4527,37 @@ impl SettingsPane {
     /// The sections the sheet (macOS, Windows) shows the pane's options
     /// in, each under its heading (English), in order. The Agents pane
     /// draws its own, and has none here.
-    pub fn sections(self) -> &'static [(&'static str, &'static [crate::settings::OptionId])] {
+    pub fn sections(self) -> &'static [(crate::i18n::Msgid, &'static [crate::settings::OptionId])] {
+        use crate::i18n::{Msgid, msgid};
         use crate::settings::OptionId;
+        type Sections = &'static [(Msgid, &'static [OptionId])];
+        // Consts, as a call in a slice is not promoted to a static.
+        const GENERAL: Sections = &[
+            (msgid("Language"), &OptionId::LANGUAGE),
+            (msgid("Startup"), &OptionId::STARTUP),
+            (msgid("Data"), &OptionId::DATA),
+            (msgid("Safety"), &OptionId::SAFETY),
+        ];
+        // The look's control is beside the theme's tiles, in their
+        // section: the sheet has no room for another.
+        const APPEARANCE: Sections = &[
+            (msgid("Theme"), &[OptionId::Look, OptionId::Theme]),
+            (msgid("Text"), &OptionId::TEXT),
+            (msgid("Grid"), &OptionId::GRID),
+            (msgid("Environment color"), &OptionId::ENVIRONMENT),
+        ];
+        // `{format}` is the editor's Format key, as the keymap writes it
+        // for the look.
+        const EDITOR: Sections = &[
+            (msgid("Running queries"), &OptionId::RUNNING),
+            (msgid("Typing"), &OptionId::TYPING),
+            (msgid("Format · {format}"), &OptionId::FORMAT),
+            (msgid("History"), &OptionId::HISTORY),
+        ];
         match self {
-            Self::General => &[
-                ("Startup", &OptionId::STARTUP),
-                ("Data", &OptionId::DATA),
-                ("Safety", &OptionId::SAFETY),
-            ],
-            // The look's control is beside the theme's tiles, in their
-            // section: the sheet has no room for another.
-            Self::Appearance => &[
-                ("Theme", &[OptionId::Look, OptionId::Theme]),
-                ("Text", &OptionId::TEXT),
-                ("Grid", &OptionId::GRID),
-                ("Environment color", &OptionId::ENVIRONMENT),
-            ],
-            // `{format}` is the editor's Format key, as the keymap writes
-            // it for the look.
-            Self::Editor => &[
-                ("Running queries", &OptionId::RUNNING),
-                ("Typing", &OptionId::TYPING),
-                ("Format · {format}", &OptionId::FORMAT),
-                ("History", &OptionId::HISTORY),
-            ],
+            Self::General => GENERAL,
+            Self::Appearance => APPEARANCE,
+            Self::Editor => EDITOR,
             Self::Keyboard | Self::Agents | Self::Updates => &[],
         }
     }
@@ -3596,13 +4592,18 @@ impl SettingsPane {
 
     /// What Reset to defaults puts back: the pane's options but the
     /// server's switch, which turned off would end every agent's session
-    /// for a question about defaults, and but the look (Appearance's first),
-    /// which would change the whole window under the person. The Editor pane's are all of its
+    /// for a question about defaults, and but the language (General's
+    /// first) and the look (Appearance's first), each of which would change
+    /// the whole window under the person. The Editor pane's are all of its
     /// keys, the ones it has no row for yet among them.
     pub fn reset_options(self) -> &'static [crate::settings::OptionId] {
         use crate::settings::OptionId;
         match self {
-            Self::General => &OptionId::GENERAL,
+            // But the language (General's first), which would change the
+            // whole window's words under the person, as the look would.
+            Self::General => OptionId::GENERAL
+                .split_first()
+                .map_or(&[], |(_, rest)| rest),
             // But the look: a question about defaults would change the
             // whole window under the person.
             Self::Appearance => OptionId::APPEARANCE
@@ -3621,6 +4622,7 @@ impl SettingsPane {
         use crate::settings::OptionId;
         match self {
             Self::General => &[
+                SettingsRow::Option(OptionId::Language),
                 SettingsRow::Option(OptionId::OnLaunch),
                 SettingsRow::Option(OptionId::RestoreTabs),
                 SettingsRow::Option(OptionId::PageSize),
@@ -3825,6 +4827,9 @@ impl<T> Fetch<T> {
 #[derive(Debug, Default)]
 pub struct Tree {
     pub schemas: Fetch<Vec<String>>,
+    /// The schema whose objects were asked for with the schemas the tree
+    /// waits for (see `App::load_tree`): none when they were asked alone.
+    pub listed_with: Option<String>,
     pub nodes: HashMap<String, SchemaNode>,
     /// Typed into the sidebar's filter field.
     pub filter: String,
@@ -4034,8 +5039,11 @@ pub fn is_system_schema(driver: Driver, name: &str) -> bool {
         ),
         Driver::Sqlite => false,
         // BigQuery lists dataset IDs here; a dataset's INFORMATION_SCHEMA
-        // is views inside it, never a dataset of its own.
-        Driver::BigQuery => false,
+        // is views inside it, never a dataset of its own. Redis has no
+        // schemas.
+        Driver::BigQuery | Driver::Redis => false,
+        // A `.duckdb` file's schema is the person's.
+        Driver::Files => false,
     }
 }
 
@@ -4444,6 +5452,15 @@ impl FilterBar {
 }
 
 impl ObjectTab {
+    /// The file a Files table's rows could not be read from, and why, while
+    /// that error is on screen: what the partial banner says and mends.
+    pub fn file_failure(&self) -> Option<&tabletist_db::files::Failure> {
+        match self.rows.shown_error()? {
+            tabletist_db::Error::Query { named, .. } => named.file.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Asks the row panel to give the keyboard to its field of the column
     /// `col`, and makes that field's cell the selected one at once: what
     /// acts on the selection in the frame before the panel is drawn (a
@@ -5214,7 +6231,10 @@ impl RunMode {
     pub fn of_new_tab(writes: Result<(), NoWrites>, environment: crate::env::Environment) -> Self {
         match writes {
             Ok(()) if !environment.read_only_by_default() => Self::ReadWrite,
-            Ok(()) | Err(NoWrites::ReadOnlyConnection | NoWrites::Unconfirmed) => Self::ReadOnly,
+            Ok(())
+            | Err(NoWrites::Files | NoWrites::ReadOnlyConnection | NoWrites::Unconfirmed) => {
+                Self::ReadOnly
+            }
         }
     }
 }
@@ -5222,6 +6242,9 @@ impl RunMode {
 /// Why no SQL editor of a workspace runs read-write, whatever its mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoWrites {
+    /// A Files connection: its scripts read, and its files are edited in
+    /// their tables and saved.
+    Files,
     /// The session was opened read-only.
     ReadOnlyConnection,
     /// The connection's environment asks before a write, and the question
@@ -6081,7 +7104,11 @@ impl Workspace {
     /// engine sends one (`edit::shows_in_zone`): elsewhere none, and values
     /// are shown as stored.
     pub fn zone_shown(&self) -> Option<&jiff::tz::TimeZone> {
-        if crate::edit::shows_in_zone(self.driver.dialect()) {
+        if self
+            .driver
+            .dialect()
+            .is_some_and(crate::edit::shows_in_zone)
+        {
             self.zone.as_ref()
         } else {
             None
@@ -6091,6 +7118,15 @@ impl Workspace {
     /// Whether a SQL editor of this workspace can run read-write, or why
     /// none can.
     pub fn sql_writes(&self) -> Result<(), NoWrites> {
+        match self.driver {
+            tabletist_db::Driver::Files => return Err(NoWrites::Files),
+            // No SQL editor opens on Redis.
+            tabletist_db::Driver::Redis => return Err(NoWrites::ReadOnlyConnection),
+            tabletist_db::Driver::Sqlite
+            | tabletist_db::Driver::Postgres
+            | tabletist_db::Driver::MySql
+            | tabletist_db::Driver::BigQuery => {}
+        }
         if self.access != tabletist_db::Access::Writable {
             return Err(NoWrites::ReadOnlyConnection);
         }
@@ -6116,7 +7152,25 @@ impl Workspace {
     /// of database starts the tree over, so a tab in use can go back to
     /// not opened.
     pub fn opened(&self) -> bool {
-        self.tree.schemas.value.is_some() || self.tree.schemas.error.is_some()
+        match self.driver {
+            // Its keys show as soon as it is up, while they are scanned.
+            Driver::Redis => self.redis.is_some(),
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files => {
+                self.tree.schemas.value.is_some() || self.tree.schemas.error.is_some()
+            }
+        }
+    }
+
+    /// The database a Redis window is on: the one switched to, else the
+    /// connection's.
+    pub fn redis_database(&self) -> u32 {
+        self.redis
+            .as_ref()
+            .map_or_else(|| self.spec.redis_spec().database, |redis| redis.database)
     }
 
     /// Whether giving up the connect loses nothing: the tab has not opened,
@@ -6170,7 +7224,9 @@ impl Workspace {
             row_panel: true,
             pending_open: None,
             password_mode: saved.password,
+            password_command: saved.password_command.clone(),
             secrets,
+            attached: Vec::new(),
             databases: Fetch::default(),
             databases_after_tree: None,
             save_password: false,
@@ -6202,13 +7258,15 @@ impl Workspace {
             used: std::time::Instant::now(),
             woken: false,
             keep_access: false,
+            redis: None,
         }
     }
 
     /// Whether the window shows the start screen: its schema listing has
     /// answered (listed, or failed), and no tab is open.
     pub fn on_start(&self) -> bool {
-        self.opened() && self.active_tab.is_none()
+        // A Redis window draws its keys in that place.
+        self.opened() && self.active_tab.is_none() && self.redis.is_none()
     }
 
     pub fn tab(&self, id: TabId) -> Option<&Tab> {
@@ -6235,7 +7293,11 @@ impl Workspace {
     pub fn label_lines(&self, table: &ObjectRef, keys: &[&str]) -> Vec<crate::labels::Line> {
         let known = self.columns.get(table);
         let columns = known.and_then(|kept| kept.value.as_deref());
-        crate::labels::lines(self.driver.dialect(), columns, keys)
+        match self.driver.dialect() {
+            Some(dialect) => crate::labels::lines(dialect, columns, keys),
+            // No tables to label (Redis).
+            None => Vec::new(),
+        }
     }
 
     pub fn object_tab(&self, id: TabId) -> Option<&ObjectTab> {
@@ -6462,9 +7524,10 @@ impl Workspace {
         let name = match self.driver {
             Driver::Postgres => "public",
             Driver::MySql => self.spec.database.as_str(),
-            Driver::Sqlite => "main",
-            // BigQuery names resolve dataset-less in no dataset.
-            Driver::BigQuery => return None,
+            Driver::Sqlite | Driver::Files => "main",
+            // BigQuery names resolve dataset-less in no dataset; Redis
+            // has no SQL.
+            Driver::BigQuery | Driver::Redis => return None,
         };
         let schemas = self.tree.schemas.value.as_ref()?;
         let found = schemas.iter().find(|schema| *schema == name);
@@ -6546,6 +7609,7 @@ impl std::fmt::Debug for ConnectionForm {
             .field("database", &self.database)
             .field("tls", &self.tls)
             .field("password_mode", &self.password_mode)
+            .field("password_command", &self.password_command)
             .field("password", &"..")
             .finish_non_exhaustive()
     }
@@ -6593,6 +7657,22 @@ impl std::fmt::Debug for PasswordPrompt {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_schema_guessed_before_the_listing_is_the_one_first_schema_most_often_picks() {
+        assert_eq!(
+            guessed_schema(Driver::MySql, "bookshop").as_deref(),
+            Some("bookshop")
+        );
+        assert_eq!(
+            guessed_schema(Driver::Postgres, "bookshop").as_deref(),
+            Some("public")
+        );
+        assert_eq!(guessed_schema(Driver::Sqlite, "").as_deref(), Some("main"));
+        // Nothing to go by: the schemas are listed alone, as before.
+        assert_eq!(guessed_schema(Driver::MySql, ""), None);
+        assert_eq!(guessed_schema(Driver::BigQuery, "project"), None);
+    }
+
     /// Where the tests' runs go.
     fn here() -> tabletist_db::ConnectSpec {
         tabletist_db::ConnectSpec::sqlite("/tmp/bookshop.db")
@@ -6608,8 +7688,7 @@ mod tests {
     ) -> SqlTab {
         let mut sql = SqlTab::new(TabId(1), 1, 1_000, Some(Duration::from_secs(30)));
         sql.text = text.into();
-        let statements =
-            tabletist_db::sql::statements(tabletist_db::Driver::Sqlite.dialect(), text);
+        let statements = tabletist_db::sql::statements(tabletist_db::Dialect::Sqlite, text);
         let request = crate::backend::RequestId(9);
         let on = Some(RanOn(here()));
         let chosen = match mode {
@@ -7226,7 +8305,7 @@ mod tests {
     }
 
     fn script(text: &str) -> Vec<tabletist_db::sql::Statement> {
-        tabletist_db::sql::statements(Driver::Sqlite.dialect(), text)
+        tabletist_db::sql::statements(tabletist_db::Dialect::Sqlite, text)
     }
 
     /// The transaction every run was sent in before an editor could write.
@@ -8000,6 +9079,40 @@ mod tests {
     }
 
     #[test]
+    fn the_group_chosen_or_typed_is_saved_and_read_back() {
+        let chosen = ConnectionForm {
+            group: Some("Experiments".into()),
+            ..ssh_form()
+        };
+        let saved = chosen.to_saved().unwrap();
+        assert_eq!(saved.group.as_deref(), Some("Experiments"));
+        assert_eq!(ConnectionForm::from_saved(&saved).group, saved.group);
+        // A name typed after New group… wins over the choice, without the
+        // spaces round it; a blank one leaves the connection to the rule.
+        let typed = |text: &str| {
+            ConnectionForm {
+                group: Some("Experiments".into()),
+                group_typed: Some(text.into()),
+                ..ssh_form()
+            }
+            .to_saved()
+            .unwrap()
+            .group
+        };
+        assert_eq!(typed(" Side projects "), Some("Side projects".into()));
+        assert_eq!(typed("  "), None);
+        assert_eq!(ssh_form().to_saved().unwrap().group, None);
+        // The fields decide where the rule would put it.
+        assert!(!ssh_form().stays_local());
+        let local = ConnectionForm {
+            ssh: false,
+            host: "localhost".into(),
+            ..ssh_form()
+        };
+        assert!(local.stays_local());
+    }
+
+    #[test]
     fn a_new_production_connection_keeps_the_switch_the_settings_gave_it() {
         for on in [true, false] {
             let form = production_form(on);
@@ -8021,6 +9134,76 @@ mod tests {
         };
         assert!(!form.read_only());
         assert_eq!(form.to_saved().unwrap().read_only, None);
+    }
+
+    #[test]
+    fn a_password_command_is_saved_as_its_words_and_read_back_as_a_line() {
+        let mut form = ConnectionForm {
+            password: "typed before the box".into(),
+            ..ssh_form()
+        };
+        form.set_runs_command(true);
+        assert!(form.runs_command());
+        form.password_command = r#"/opt/bin/token  --profile "prod one" C:\tools"#.into();
+        let saved = form.to_saved().unwrap();
+        assert_eq!(saved.password, PasswordMode::Command);
+        assert_eq!(
+            saved.password_command,
+            ["/opt/bin/token", "--profile", "prod one", r"C:\tools"]
+        );
+        let back = ConnectionForm::from_saved(&saved);
+        assert!(back.runs_command());
+        assert_eq!(
+            back.password_command,
+            r#"/opt/bin/token --profile "prod one" C:\tools"#
+        );
+        assert!(!back.password_is_saved(), "no keyring password is used");
+        // Unticked, the Keychain box is back, ticked: with nothing typed
+        // the connection saves as needing no password, as a new one does,
+        // and no command is saved.
+        let mut back = back;
+        back.set_runs_command(false);
+        assert_eq!(back.password_mode, PasswordMode::Keyring);
+        let saved = back.to_saved().unwrap();
+        assert_eq!(saved.password, PasswordMode::None);
+        assert!(saved.password_command.is_empty());
+    }
+
+    #[test]
+    fn a_password_command_must_name_a_program_and_close_its_quotes() {
+        let mut form = ssh_form();
+        form.set_runs_command(true);
+        for (line, message) in [
+            ("", "Give the command that prints the password."),
+            ("  ", "Give the command that prints the password."),
+            (
+                "token 'prod",
+                "A quote in the password command is not closed.",
+            ),
+        ] {
+            form.password_command = line.into();
+            assert_eq!(form.to_saved().unwrap_err(), message, "{line:?}");
+        }
+        // A file has no password: the box means nothing there.
+        let mut sqlite = ConnectionForm {
+            driver: Driver::Sqlite,
+            sqlite_path: "/a.db".into(),
+            ..form
+        };
+        sqlite.password_command.clear();
+        assert!(!sqlite.runs_command());
+        assert_eq!(sqlite.to_saved().unwrap().password, PasswordMode::None);
+    }
+
+    #[test]
+    fn a_password_from_a_command_asks_nobody() {
+        let step = SecretStep {
+            kind: SecretKind::Database,
+            mode: PasswordMode::Command,
+            held: false,
+            reason: None,
+        };
+        assert!(!step.asks_person());
     }
 
     #[test]
@@ -8856,5 +10039,193 @@ mod tests {
         assert!(before.is_on(&completion_site(""), print("users")));
         // But not with the cursor moved back before the letter.
         assert!(!before.is_on(&completion_site(""), print("susers")));
+    }
+
+    /// A form set aside (its Delete asked about) gets no answer to the
+    /// listing it waited for: once it is back, its path lines list anew.
+    #[test]
+    fn a_form_set_aside_waits_for_no_listing() {
+        let mut form = ConnectionForm {
+            driver: Driver::Files,
+            files_listing: Some(9),
+            files_names: Some(crate::export_sheet::PathList {
+                line: "/data/book".into(),
+                names: Vec::new(),
+                lit: 0,
+            }),
+            files_names_closed: true,
+            ..ConnectionForm::default()
+        };
+        form.set_aside();
+        assert_eq!(form.files_listing, None);
+        assert!(form.files_names.is_none());
+        assert!(!form.files_names_closed);
+    }
+
+    /// A fix adds the override for the first file the Test could not read
+    /// and forgets the Test, so it runs again.
+    #[test]
+    fn a_fix_mends_the_first_file_the_test_could_not_read() {
+        use tabletist_db::files::{Change, Failure, Format, Override, Why};
+        let failure = |path: &str, why: Why| Failure {
+            file: "returns.csv".into(),
+            path: path.into(),
+            format: Format::Csv,
+            why,
+        };
+        let value = Why::Value {
+            row: 48_112,
+            column: "returned_at".into(),
+            value: "N/A".into(),
+            kind: "DATE".into(),
+        };
+        let mut form = ConnectionForm {
+            driver: Driver::Files,
+            ..ConnectionForm::default()
+        };
+        // No Test, no failure: nothing to mend.
+        assert!(!form.fix_file(FileFix::Skip));
+        let tested = |failed: Vec<Failure>| {
+            Some(tabletist_db::FilesRead {
+                files: 4,
+                bytes: 10,
+                failed,
+                checks: Vec::new(),
+            })
+        };
+        for (fix, change) in [
+            (
+                FileFix::Text,
+                Change::Text {
+                    column: "returned_at".into(),
+                },
+            ),
+            (
+                FileFix::Empty,
+                Change::Empty {
+                    column: "returned_at".into(),
+                    values: vec!["N/A".into()],
+                },
+            ),
+            (FileFix::Skip, Change::Skip),
+        ] {
+            form.files_csv.overrides.clear();
+            form.test = TestState::Passed;
+            form.files_tested = tested(vec![failure("/srv/exports/returns.csv", value.clone())]);
+            assert_eq!(
+                form.first_failure().map(|failure| &failure.file),
+                Some(&"returns.csv".to_owned())
+            );
+            assert!(form.fix_file(fix));
+            assert_eq!(
+                form.files_csv.overrides,
+                [Override {
+                    file: "returns.csv".into(),
+                    change,
+                }]
+            );
+            // The Test is forgotten: it ran with the old reading.
+            assert_eq!(form.test, TestState::Idle);
+            assert!(form.files_tested.is_none());
+        }
+        // A failure that is not a value takes Skip alone.
+        form.files_csv.overrides.clear();
+        form.test = TestState::Passed;
+        let wide = Why::Columns {
+            row: 2,
+            expected: 3,
+            found: 4,
+        };
+        form.files_tested = tested(vec![failure("/srv/exports/returns.csv", wide)]);
+        assert!(!form.fix_file(FileFix::Text));
+        assert!(!form.fix_file(FileFix::Empty));
+        assert!(form.files_csv.overrides.is_empty());
+        assert!(form.fix_file(FileFix::Skip));
+        // Two files of one name in a list: the path names the one.
+        form.files_csv.overrides.clear();
+        form.files_kind = FilesKind::Files;
+        form.files_list = vec![
+            "/srv/current/returns.csv".into(),
+            "/srv/archive/returns.csv".into(),
+        ];
+        form.test = TestState::Passed;
+        form.files_tested = tested(vec![failure("/srv/archive/returns.csv", value)]);
+        assert!(form.fix_file(FileFix::Skip));
+        assert_eq!(form.files_csv.overrides[0].file, "/srv/archive/returns.csv");
+    }
+
+    /// How a Files connection reads CSV goes from the saved connection to
+    /// the form and back, and each change drops a Test that read the old
+    /// way.
+    #[test]
+    fn the_form_keeps_how_a_files_connection_reads_csv() {
+        use tabletist_db::files::{Change, Delimiter, Header, Override, Reading, Source, Types};
+        let mut spec = ConnectSpec::files(Source::Folder("/srv/exports".into()));
+        spec.csv = Reading {
+            header: Header::No,
+            overrides: vec![
+                Override {
+                    file: "returns.csv".into(),
+                    change: Change::Skip,
+                },
+                Override {
+                    file: "orders.csv".into(),
+                    change: Change::Text {
+                        column: "note".into(),
+                    },
+                },
+            ],
+            ..Reading::default()
+        };
+        let saved = SavedConnection {
+            id: ConnectionId("exports".into()),
+            name: "Bookshop exports".into(),
+            group: None,
+            environment: crate::env::Environment::Local,
+            read_only: Some(true),
+            password: crate::connections::PasswordMode::None,
+            ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
+            spec: spec.clone(),
+            agents: crate::connections::Agents::default(),
+        };
+        let mut form = ConnectionForm::from_saved(&saved);
+        assert_eq!(form.files_csv, spec.csv);
+        assert!(!form.csv_open && !form.agents_open);
+        assert_eq!(form.to_spec().unwrap().csv, spec.csv);
+
+        let tested = || {
+            Some(tabletist_db::FilesRead {
+                files: 4,
+                bytes: 10,
+                failed: Vec::new(),
+                checks: Vec::new(),
+            })
+        };
+        // Each change forgets the Test on its own.
+        for change in [
+            CsvChange::Delimiter(Delimiter::Semicolon),
+            CsvChange::Types(Types::Text),
+            CsvChange::Header(Header::Yes),
+            CsvChange::Reset(0),
+        ] {
+            form.files_tested = tested();
+            form.change_csv(change);
+            assert_eq!(form.files_tested, None, "{change:?}");
+        }
+        // What did not change keeps the Test.
+        form.files_tested = tested();
+        form.change_csv(CsvChange::Header(Header::Yes));
+        form.change_csv(CsvChange::Reset(7));
+        assert_eq!(form.files_tested, tested());
+        assert_eq!(
+            form.to_spec().unwrap().csv,
+            Reading {
+                header: Header::Yes,
+                delimiter: Delimiter::Semicolon,
+                types: Types::Text,
+                overrides: spec.csv.overrides[1..].to_vec(),
+            }
+        );
     }
 }

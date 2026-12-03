@@ -32,6 +32,13 @@ pub(super) fn book_covers(driver: Driver) -> Ddl {
             heading: None,
             parts: Vec::new(),
         },
+        // Never read either: Redis has no SQL.
+        Driver::Redis => Ddl {
+            driver,
+            server: "Redis".into(),
+            heading: None,
+            parts: Vec::new(),
+        },
         Driver::Postgres => Ddl {
             driver,
             server: "PostgreSQL 17.2".into(),
@@ -83,6 +90,16 @@ pub(super) fn book_covers(driver: Driver) -> Ddl {
                     &["CREATE INDEX book_covers_book_id ON book_covers (book_id)"],
                 ),
             ],
+        },
+        // The Bookshop's exports keep `book_covers` in a `.duckdb` file.
+        Driver::Files => Ddl {
+            driver,
+            server: "DuckDB 2.0.0".into(),
+            heading: None,
+            parts: vec![part(
+                PartKind::Object,
+                &["CREATE TABLE book_covers(id BIGINT, book_id BIGINT, kind VARCHAR)"],
+            )],
         },
     }
 }

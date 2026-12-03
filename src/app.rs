@@ -1,5 +1,6 @@
 //! Application state and the reducer.
 
+use crate::backend::attach::AttachTo;
 use crate::backend::{Backend, SessionId};
 use crate::connections::SavedConnections;
 use std::collections::HashMap;
@@ -14,7 +15,7 @@ use crate::backend::{
 use crate::completion::Need;
 use crate::connections::{PasswordMode, SavedConnection};
 use crate::edit::EditorPlace;
-use crate::i18n::{Locale, gettext};
+use crate::i18n::Locale;
 use crate::model::{Action, ConnTab, ConnTabContent, ConnTabId, PickerState};
 use crate::model::{
     Advance, CellPos, Completion, ConnectionForm, Dialog, Fetch, FilterBar, FilterRow, Found, Held,
@@ -40,6 +41,8 @@ mod keyboard_tests;
 mod labels;
 mod menu;
 mod quick_open;
+mod redis;
+mod source_names;
 #[cfg(test)]
 mod startup_tests;
 mod updates;
@@ -111,6 +114,18 @@ enum LookSwitch {
     Installed(crate::theme::Look),
 }
 
+/// What a window that opens on a connection puts back.
+enum Reopen {
+    /// Nothing: a new window beside another, on a database of its own.
+    Nothing,
+    /// What the connection's window kept, where it is of the database the
+    /// window opens on.
+    Connection,
+    /// What this window had at the last quit: the database it was on, its
+    /// tables and its row panel.
+    Window(crate::session::Kept),
+}
+
 pub struct App {
     pub dirs: AppDirs,
     pub settings: Settings,
@@ -135,6 +150,11 @@ pub struct App {
     /// The last named zone the settings had this session: the Omarchy
     /// screen's steps reach it after a step off it.
     pub named_zone: Option<String>,
+    /// The system's first language as the app found it at its start:
+    /// what the System language of the settings follows.
+    pub system_language: Option<crate::i18n::LanguageTag>,
+    /// The language the window is drawn in: the settings' language,
+    /// resolved against [`App::system_language`].
     pub locale: Locale,
     pub palette: Palette,
     pub look: crate::theme::Look,
@@ -160,6 +180,11 @@ pub struct App {
     pub actions: Vec<Action>,
     pub backend: Backend,
     pub connections: SavedConnections,
+    /// What the saved connections' files are on disk, for the list's rows,
+    /// as the backend last read them.
+    pub sources: HashMap<crate::connections::ConnectionId, crate::model::SourceFacts>,
+    /// The read of `sources` in flight: an older one's answer is dropped.
+    pub sources_request: Option<RequestId>,
     /// The label columns chosen for the tables foreign keys point at, from
     /// labels.json. Read through `App::label_of` only.
     pub labels: crate::labels::Labels,
@@ -189,6 +214,10 @@ pub struct App {
     /// What the toast, or the terminal look's status line, says next: the
     /// frame says it (`ui::show`).
     pub said: Option<String>,
+    /// The keys each Redis connection's database held when it was last
+    /// probed (a Test, or its window), for the Connections list. Never
+    /// saved: a count goes stale.
+    pub redis_keys: std::collections::HashMap<crate::connections::ConnectionId, (u32, u64)>,
     /// The sheet the toast's Export… opens, said with `said` when a copy is
     /// over the clipboard's limit (spec 3b, R6): the frame hands both to
     /// the toast.
@@ -332,6 +361,9 @@ pub struct App {
     /// What a restart to update kept, while the relaunched windows open:
     /// each window's own, by its tab.
     relaunch_windows: HashMap<ConnTabId, crate::update::relaunch::Window>,
+    /// The check in full of a Files Test that the dialog waits for: it is
+    /// stopped once the dialog no longer does.
+    files_check: Option<RequestId>,
     /// The SQL editors a restart to update kept, while the relaunched
     /// windows open: each takes its own.
     relaunch: Option<crate::update::relaunch::Relaunch>,
@@ -443,6 +475,8 @@ impl App {
         // An installed data font is read once the window exists (`attach`).
         let look = crate::theme::Look::chosen(settings.look, crate::update::release::Os::current())
             .with_text(&settings, false);
+        let system_language = system_language();
+        let locale = settings.language.resolve(system_language.as_ref());
         let mut app = Self {
             dirs,
             settings,
@@ -453,7 +487,8 @@ impl App {
             stopped_clock: None,
             named_zone,
             zones: None,
-            locale: Locale::default(),
+            system_language,
+            locale,
             palette: Palette::dark(),
             look,
             keymap: std::sync::Arc::default(),
@@ -466,6 +501,8 @@ impl App {
             actions: Vec::new(),
             backend,
             connections,
+            sources: HashMap::new(),
+            sources_request: None,
             labels,
             table_lists,
             table_lists_unread,
@@ -476,6 +513,7 @@ impl App {
             export_said: None,
             to_clipboard: None,
             said: None,
+            redis_keys: std::collections::HashMap::new(),
             offer: None,
             focused: true,
             session,
@@ -533,6 +571,7 @@ impl App {
             launch_arguments: Vec::new(),
             relaunch: None,
             relaunch_windows: HashMap::new(),
+            files_check: None,
             next_id: 1,
         };
         app.refresh_keymap();
@@ -557,6 +596,7 @@ impl App {
         // What the files let agents do against what was last shown: the
         // connections are read now alone, the settings at every edit too.
         app.check_agents();
+        app.read_sources();
         if adopted {
             app.save_labels();
         }
@@ -601,6 +641,13 @@ impl App {
 
     pub fn workspace(&self, tab: ConnTabId) -> Option<&Workspace> {
         workspace_in(&self.tabs, tab)
+    }
+
+    /// Whether `tab` is a connection that runs SQL: what an editor, the
+    /// history, agents and exports of tables are offered on. Not Redis.
+    pub fn has_sql(&self, tab: ConnTabId) -> bool {
+        self.workspace(tab)
+            .is_some_and(|workspace| workspace.driver.dialect().is_some())
     }
 
     pub fn picker_mut(&mut self, tab: ConnTabId) -> Option<&mut PickerState> {
@@ -1046,6 +1093,32 @@ impl App {
     }
 
     pub fn apply(&mut self, action: Action) {
+        self.apply_action(action);
+        self.stop_stale_check();
+    }
+
+    /// Stops the check in full a Files Test started, once the dialog no
+    /// longer waits for it or its Test: it closed, or the Test was
+    /// forgotten or run again, before it answered or after.
+    fn stop_stale_check(&mut self) {
+        let Some(request) = self.files_check else {
+            return;
+        };
+        // From the Test's start: a Files Test checks its files once it
+        // answers, whether or not the dialog still waits for that answer.
+        let waited = matches!(
+            &self.dialog,
+            Some(Dialog::Connection(form))
+                if form.test == TestState::Running(request)
+                    || form.files_check.is_some_and(|(check, _)| check == request)
+        );
+        if !waited {
+            self.files_check = None;
+            self.backend.send(Command::StopCheck { request });
+        }
+    }
+
+    fn apply_action(&mut self, action: Action) {
         // What a prompt asks about must not change under it. The keys still
         // run while a dialog is open, and a click can be a frame behind it.
         if matches!(
@@ -1100,26 +1173,26 @@ impl App {
             }
             Action::Reconnect(tab) => self.reconnect(tab),
             Action::Disconnect(tab) => {
-                if let Some(workspace) = self.workspace(tab) {
-                    let session = workspace.session;
-                    if self.picker_index().is_some() {
-                        // The saved connections have a tab already: this
-                        // one closes, and that one shows.
-                        self.close_tab(tab);
-                        self.apply(Action::ShowConnections);
-                    } else {
-                        let kept = self.keep_tabs(tab);
-                        self.close_editors(tab);
-                        if let Some(entry) = self.tabs.iter_mut().find(|t| t.id == tab) {
-                            entry.content = ConnTabContent::Picker(PickerState::default());
-                        }
-                        if kept {
-                            self.save_session();
-                        }
-                        self.backend.send(Command::Close { session });
+                if self.workspace(tab).is_none() {
+                    return;
+                }
+                let others = self.open_connections().any(|(other, _)| other != tab);
+                if others {
+                    // Other connections are open: the tab closes, as
+                    // closing it does, and the connection next to it
+                    // shows, not the picker.
+                    let shown = self.active_tab_id() == tab;
+                    self.close_tab(tab);
+                    if shown {
+                        self.show_next_connection();
                     }
+                } else {
+                    self.back_to_picker(tab);
                 }
             }
+            // The connect was chosen in the picker: giving it up goes back
+            // there, whatever else is open.
+            Action::CancelConnecting(tab) => self.back_to_picker(tab),
             Action::ToggleSchema { tab, schema } => {
                 let expanded = self
                     .workspace(tab)
@@ -1174,16 +1247,33 @@ impl App {
                     .picker_mut(tab)
                     .map(|picker| picker.search.clone())
                     .unwrap_or_default();
-                let shown = crate::ui::picker::visible(&self.connections, &search).contains(&conn);
+                let shown = crate::ui::picker::visible(
+                    &self.connections,
+                    &search,
+                    self.settings.connections_by,
+                )
+                .contains(&conn);
                 let search = if shown { search } else { String::new() };
+                // Its heading in either view: the group the list shows it
+                // under (as the whole list heads it), and its environment.
                 let found = self.connections.search(&search);
-                let group = crate::ui::picker::groups(&found)
+                let all: Vec<&crate::connections::SavedConnection> =
+                    self.connections.connections.iter().collect();
+                let group = crate::connections::groups::found(&all, &found)
                     .into_iter()
                     .find(|group| group.connections.iter().any(|saved| saved.id == conn))
                     .map(|group| group.title);
+                let environment = self.connections.get(&conn).map(|saved| saved.environment);
                 if let Some(picker) = self.picker_mut(tab) {
                     picker.search = search;
-                    picker.folded.retain(|title| Some(title) != group.as_ref());
+                    picker.folded.retain(|title| {
+                        !group
+                            .as_ref()
+                            .is_some_and(|name| crate::connections::groups::same(title, name))
+                    });
+                    picker
+                        .folded_environments
+                        .retain(|each| Some(*each) != environment);
                     picker.selected = Some(conn.clone());
                     picker.deleting = Some(conn);
                     picker.form = form;
@@ -1210,7 +1300,11 @@ impl App {
                 let Some(search) = search else {
                     return;
                 };
-                let order = crate::ui::picker::visible(&self.connections, &search);
+                let order = crate::ui::picker::visible(
+                    &self.connections,
+                    &search,
+                    self.settings.connections_by,
+                );
                 if let Some(picker) = self.picker_mut(tab)
                     && !order.is_empty()
                 {
@@ -1234,9 +1328,25 @@ impl App {
                     picker.selected = Some(order[next].clone());
                 }
             }
+            Action::FoldEnvironment { tab, environment } => {
+                if let Some(picker) = self.picker_mut(tab) {
+                    let folded = &mut picker.folded_environments;
+                    match folded.iter().position(|each| *each == environment) {
+                        Some(index) => {
+                            folded.remove(index);
+                        }
+                        None => folded.push(environment),
+                    }
+                }
+            }
+            Action::SetConnectionsBy(by) => {
+                self.change_settings(|settings| settings.connections_by = by);
+            }
             Action::FoldConnectionGroup { tab, group } => {
                 if let Some(picker) = self.picker_mut(tab) {
-                    if let Some(index) = picker.folded.iter().position(|title| *title == group) {
+                    // One key per group, whichever case its title shows in.
+                    let same = |title: &String| crate::connections::groups::same(title, &group);
+                    if let Some(index) = picker.folded.iter().position(same) {
                         picker.folded.remove(index);
                     } else {
                         picker.folded.push(group);
@@ -2662,17 +2772,20 @@ impl App {
                 limit,
             } => {
                 let limit = Settings::valid_sql_limit(limit);
-                if let Some(sql) = self.sql_tab_mut(tab, sql_tab) {
+                // A change refused leaves the tab as it was too.
+                if self.change_settings(|settings| settings.sql_limit = limit)
+                    && let Some(sql) = self.sql_tab_mut(tab, sql_tab)
+                {
                     sql.limit = limit;
                 }
-                self.change_settings(|settings| settings.sql_limit = limit);
             }
             Action::SetSqlTimeout { tab, sql_tab, secs } => {
                 let secs = Settings::valid_sql_timeout(secs);
-                if let Some(sql) = self.sql_tab_mut(tab, sql_tab) {
+                if self.change_settings(|settings| settings.sql_timeout_secs = secs)
+                    && let Some(sql) = self.sql_tab_mut(tab, sql_tab)
+                {
                     sql.timeout = Settings::timeout_of(secs);
                 }
-                self.change_settings(|settings| settings.sql_timeout_secs = secs);
             }
             Action::SetSqlMode { tab, sql_tab, mode } => {
                 self.set_sql_mode(tab, sql_tab, Some(mode))
@@ -2872,8 +2985,12 @@ impl App {
                 // person says to delete it.
                 let forgets = matches!(value, crate::settings::OptionValue::HistoryKeep(0))
                     && self.settings.history_keep > 0;
-                self.change_settings(|settings| value.set(settings));
-                if forgets && let Some(Dialog::Settings(dialog)) = &mut self.dialog {
+                // A change refused keeps what is kept: nothing to delete.
+                let taken = self.change_settings(|settings| value.set(settings));
+                if forgets
+                    && taken
+                    && let Some(Dialog::Settings(dialog)) = &mut self.dialog
+                {
                     dialog.history_question = Some(crate::model::HistoryQuestion::Forget);
                 }
             }
@@ -3134,15 +3251,49 @@ impl App {
             }
             Action::OpenDdlInEditor { tab, id } => self.open_ddl_in_editor(tab, id),
             Action::OpenDdl(tab) => self.open_ddl(tab),
+            Action::SetEnvironment(environment) => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    form.environment = Some(environment);
+                    // A new Files connection's agents follow it: Off on
+                    // production.
+                    form.follow_agents_default();
+                }
+            }
+            Action::SetFormAgentAccess(level) => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    form.agents.access = level;
+                    form.agents_chosen = true;
+                }
+            }
             Action::SetDriver(driver) => {
                 if let Some(Dialog::Connection(form)) = &mut self.dialog {
                     // A port left at the old driver's default follows the driver.
                     let old_default = form.driver.default_port().to_string();
-                    form.driver = driver;
+                    // A Test of the old type, done or still running, says
+                    // nothing of this one.
+                    if form.driver != driver {
+                        form.forget_test();
+                    }
+                    form.retype(driver);
+                    // A type changed again is asked about again.
+                    form.retype_asked = false;
+                    // A new Files connection lets agents read, until the
+                    // person chooses.
+                    form.follow_agents_default();
+                    // A Files connection has no URL to show.
+                    match driver {
+                        Driver::Files => form.url_mode = false,
+                        Driver::Postgres
+                        | Driver::MySql
+                        | Driver::Sqlite
+                        | Driver::BigQuery
+                        | Driver::Redis => {}
+                    }
                     match driver {
                         // No port or password of its own to default.
                         Driver::Sqlite | Driver::BigQuery => {}
-                        Driver::Postgres | Driver::MySql => {
+                        Driver::Files => self.read_form_source(),
+                        Driver::Postgres | Driver::MySql | Driver::Redis => {
                             if form.port.trim().is_empty() || form.port.trim() == old_default {
                                 form.port = driver.default_port().to_string();
                             }
@@ -3197,6 +3348,13 @@ impl App {
                     self.send_what_waited(prompt.tab);
                 }
             }
+            Action::SwitchDatabase { tab, database }
+                if self
+                    .workspace(tab)
+                    .is_some_and(|workspace| workspace.redis.is_some()) =>
+            {
+                self.redis_switch_label(tab, &database);
+            }
             Action::SwitchDatabase { tab, database } => {
                 // While the window is on its own connection's database
                 // this keeps its tables for the next time; switched once
@@ -3229,7 +3387,11 @@ impl App {
                 // session for.
                 self.reconnect(tab);
             }
+            Action::OpenDatabaseInNewWindow { tab, database } => {
+                self.open_database_beside(tab, database);
+            }
             Action::Backend(event) => self.apply_event(event),
+            Action::Redis(tab, action) => self.apply_redis(tab, action),
             // Not over a question about deleting a connection: a form opened
             // there would take the form the question holds.
             Action::NewConnection | Action::EditConnection(_)
@@ -3244,6 +3406,13 @@ impl App {
             Action::EditConnection(id) => {
                 if let Some(saved) = self.connections.get(&id) {
                     let mut form = ConnectionForm::from_saved(saved);
+                    // A connection deleted since it was attached, or no
+                    // longer one that can be (its type changed), is let
+                    // go: its row is no longer listed to untick.
+                    let joinable =
+                        crate::connections::join::joinable(&self.connections.connections);
+                    form.files_attach
+                        .retain(|each| joinable.iter().any(|row| row.id.0 == each.connection));
                     // What is in force, where a change made outside the
                     // app is held: what the person was shown.
                     form.agents.access = self.agents_access(saved);
@@ -3255,6 +3424,7 @@ impl App {
                     form.agents_masked_opened = form.agents_masked.clone();
                     self.dialog = Some(Dialog::Connection(Box::new(form)));
                     self.list_ssh_hosts();
+                    self.read_form_source();
                 }
             }
             Action::LoadAgentColumns { conn, objects } => self.load_agent_columns(&conn, &objects),
@@ -3265,6 +3435,78 @@ impl App {
                     if allow {
                         form.agents.access = crate::connections::AgentAccess::Read;
                     }
+                }
+            }
+            Action::NewGroupFor(conn) => {
+                self.apply(Action::EditConnection(conn));
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    // The keyboard goes to Group's field, not to Name.
+                    form.group_typed = Some(String::new());
+                    form.focus_group = true;
+                    form.focus_name = false;
+                }
+            }
+            Action::SetConnectionGroup { conn, group } => self.set_connection_group(&conn, &group),
+            Action::NameGroup { tab, what } => {
+                let typed = match &what {
+                    crate::model::Naming::New(_) => String::new(),
+                    crate::model::Naming::Rename(title) => title.clone(),
+                };
+                if let Some(picker) = self.picker_mut(tab) {
+                    picker.naming = Some(crate::model::GroupNaming {
+                        what,
+                        typed,
+                        focus: true,
+                    });
+                }
+            }
+            Action::AnswerGroupName { tab, keep } => {
+                let Some(naming) = self.picker_mut(tab).and_then(|picker| picker.naming.take())
+                else {
+                    return;
+                };
+                if keep {
+                    match naming.what {
+                        // A blank name is no group: the row keeps its own,
+                        // as a blank rename renames nothing.
+                        crate::model::Naming::New(_) if naming.typed.trim().is_empty() => {}
+                        crate::model::Naming::New(conn) => {
+                            self.set_connection_group(&conn, &naming.typed);
+                        }
+                        crate::model::Naming::Rename(from) => {
+                            self.rename_connection_group(&from, &naming.typed);
+                        }
+                    }
+                }
+            }
+            Action::OpenGroupList(conn) => {
+                let saved = &self.connections.connections;
+                let names = crate::backend::agent_names(saved);
+                let found = saved.iter().zip(&names).find(|(saved, _)| saved.id == conn);
+                if let Some((connection, name)) = found {
+                    let choices = crate::connections::groups::Choices::for_row(connection, saved);
+                    let current = choices
+                        .shown(crate::connections::groups::own(connection))
+                        .to_owned();
+                    let lit = choices
+                        .titles
+                        .iter()
+                        .position(|title| crate::connections::groups::same(title, &current))
+                        .unwrap_or_default();
+                    self.dialog = Some(Dialog::GroupList(Box::new(crate::model::GroupList {
+                        conn,
+                        name: name.clone(),
+                        titles: choices.titles,
+                        current,
+                        lit,
+                    })));
+                }
+            }
+            Action::MoveGroupList(step) => {
+                if let Some(Dialog::GroupList(list)) = &mut self.dialog {
+                    // The titles, then new group….
+                    let last = list.titles.len();
+                    list.lit = list.lit.saturating_add_signed(step).min(last);
                 }
             }
             Action::SetAgentAccess { conn, access } => self.set_agent_access(&conn, access),
@@ -3388,9 +3630,145 @@ impl App {
                     self.backend.pick_ca_file(request);
                 }
             }
+            Action::PickRedisFile { key } => {
+                let request = RequestId(self.next_id());
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    form.pick_request = Some(request);
+                    form.pick_target = if key {
+                        PickTarget::RedisKey
+                    } else {
+                        PickTarget::RedisCert
+                    };
+                    self.backend.pick_ca_file(request);
+                }
+            }
+            Action::PickFolder => {
+                let request = RequestId(self.next_id());
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    form.pick_request = Some(request);
+                    form.pick_target = PickTarget::Folder;
+                    self.backend.pick_folder(request);
+                }
+            }
+            Action::PickDataFiles => {
+                let request = RequestId(self.next_id());
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    form.pick_request = Some(request);
+                    form.pick_target = PickTarget::Files;
+                    self.backend.pick_data_files(request);
+                }
+            }
+            Action::RemoveFile(at) => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog
+                    && at < form.files_list.len()
+                {
+                    // Off the list only: the file stays on the disk.
+                    form.files_list.remove(at);
+                    form.files_cursor = match form.files_list.len() {
+                        0 => None,
+                        rows => Some(at.min(rows - 1)),
+                    };
+                    self.read_form_source();
+                }
+            }
+            Action::ToggleAttach(id) => {
+                let Some(Dialog::Connection(form)) = &mut self.dialog else {
+                    return;
+                };
+                if let Some(at) = form
+                    .files_attach
+                    .iter()
+                    .position(|each| each.connection == id.0)
+                {
+                    form.files_attach.remove(at);
+                } else if let Some(saved) = self.connections.get(&id) {
+                    let blocked = crate::connections::join::joinable(std::slice::from_ref(saved))
+                        .first()
+                        .is_none_or(|each| each.blocked.is_some());
+                    if !blocked {
+                        let taken = form.own_schemas();
+                        let name = crate::connections::join::default_name(
+                            saved,
+                            &form.files_attach,
+                            &taken,
+                        );
+                        form.files_attach.push(tabletist_db::files::Attach {
+                            connection: id.0.clone(),
+                            name,
+                        });
+                    }
+                }
+                // A Test of what it attached before says nothing of this.
+                form.forget_test();
+            }
+            Action::AttachNameTyped => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    form.forget_test();
+                }
+            }
+            Action::SetFilesKind(kind) => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    form.files_kind = kind;
+                    // The names, and the listing on its way, were the other
+                    // line's: its answer is dropped when it comes.
+                    form.files_names = None;
+                    form.files_listing = None;
+                    form.files_names_closed = false;
+                    self.read_form_source();
+                }
+            }
+            Action::SetCsv(change) => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    let skipped = |form: &ConnectionForm| -> Vec<String> {
+                        form.files_csv
+                            .overrides
+                            .iter()
+                            .filter(|each| matches!(each.change, tabletist_db::files::Change::Skip))
+                            .map(|each| each.file.clone())
+                            .collect()
+                    };
+                    let before = skipped(form);
+                    form.change_csv(change);
+                    // The found line is read past the files it skips, as
+                    // the connection is: a skip that changes reads it again.
+                    if skipped(form) != before {
+                        self.read_form_source();
+                    }
+                }
+            }
+            Action::ReadSource => self.read_form_source(),
+            Action::SourceNames(change) => self.source_names(change),
             Action::PickSshHost(alias) => {
                 if let Some(Dialog::Connection(form)) = &mut self.dialog {
                     form.pick_ssh_host(&alias);
+                }
+            }
+            Action::RedisUrlTyped => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog {
+                    form.message = None;
+                    // A URL half typed fills nothing; one that reads fills
+                    // the fields, and its password the password's.
+                    let parsed = tabletist_db::ParsedUrl::parse(&form.url).ok();
+                    let redis = parsed.filter(|parsed| match parsed.spec.driver {
+                        Driver::Redis => true,
+                        // Another engine's URL, typed over Redis's: it
+                        // fills nothing until Fill or Save reads it.
+                        Driver::Postgres
+                        | Driver::MySql
+                        | Driver::Sqlite
+                        | Driver::BigQuery
+                        | Driver::Files => false,
+                    });
+                    if let Some(parsed) = redis {
+                        form.take_redis(&parsed.spec);
+                        if let Some(password) = parsed
+                            .secrets
+                            .password
+                            .filter(|password| password != crate::model::REDIS_URL_DOTS)
+                        {
+                            form.password = password;
+                        }
+                    }
                 }
             }
             Action::ApplyUrl => {
@@ -3399,6 +3777,7 @@ impl App {
                 {
                     form.message = Some(message);
                 }
+                self.read_form_source();
             }
             Action::TrustHostKey => {
                 if let Some(Dialog::HostKey(prompt)) = self.dialog.take() {
@@ -3428,7 +3807,27 @@ impl App {
                     self.apply(Action::TestConnection);
                 }
             }
+            Action::OpenPrivacySettings => self.backend.send(Command::OpenPrivacySettings),
+            Action::FixFile(fix) => {
+                let Some(Dialog::Connection(form)) = &mut self.dialog else {
+                    return;
+                };
+                if form.fix_file(fix) {
+                    // A skipped file leaves the found line, as it leaves
+                    // the connection.
+                    if fix == crate::model::FileFix::Skip {
+                        self.read_form_source();
+                    }
+                    self.apply(Action::TestConnection);
+                }
+            }
+            Action::FixTableFile {
+                tab,
+                object_tab,
+                fix,
+            } => self.fix_table_file(tab, object_tab, fix),
             Action::TestConnection => {
+                let locale = self.locale;
                 let request = RequestId(self.next_id());
                 let Some(Dialog::Connection(form)) = &mut self.dialog else {
                     return;
@@ -3447,9 +3846,12 @@ impl App {
                 };
                 form.message = None;
                 form.test = TestState::Running(request);
+                // The last Test's check in full speaks for it alone.
+                form.files_check = None;
                 // The clock starts when the Test is sent, not while a saved
                 // secret is read from the keyring.
                 form.test_started = None;
+                form.files_downloading = None;
                 form.test_took = None;
                 // Typed secrets are used as they are; unchanged saved ones
                 // are read from the keyring first, and the test runs once
@@ -3457,9 +3859,20 @@ impl App {
                 let mut secrets = Secrets::default();
                 let mut loads = Vec::new();
                 let ssh_kind = SecretKind::for_ssh(&spec);
+                // A password from a command is the backend's to fetch.
+                let command = match form.runs_command() {
+                    true => match form.command_words() {
+                        Ok(words) => Some(words),
+                        Err(why) => {
+                            form.test = TestState::Failed(why.say(locale).into_owned());
+                            return;
+                        }
+                    },
+                    false => None,
+                };
                 for (kind, typed, saved, stale, account) in [
                     (
-                        Some(SecretKind::Database),
+                        command.is_none().then_some(SecretKind::Database),
                         &form.password,
                         form.password_is_saved(),
                         form.password_is_stale(),
@@ -3493,14 +3906,19 @@ impl App {
                 }
                 form.test_spec = Some(spec.clone());
                 form.test_secrets = secrets.clone();
+                form.test_command = command.clone();
                 form.test_waiting = loads.len() as u8;
                 if loads.is_empty() {
                     form.test_started = Some(std::time::Instant::now());
+                    hold_check(&mut self.files_check, &mut self.backend, &spec, request);
+                    let attach = AttachTo::of(&spec.attach, &self.connections);
                     self.backend.send(Command::Test {
                         request,
                         spec,
                         secrets,
+                        password_command: command,
                         host_keys: self.host_keys.clone(),
+                        attach,
                     });
                 } else {
                     for (kind, account) in loads {
@@ -3534,6 +3952,47 @@ impl App {
             .map(|sql| (tab, sql.id))
             .collect();
         self.closed_editors.extend(editors);
+    }
+
+    /// Closes the connection in `tab` and shows the picker: the picker's
+    /// own tab when one is open, and `tab` closes; otherwise `tab` becomes
+    /// the picker.
+    fn back_to_picker(&mut self, tab: ConnTabId) {
+        let Some(workspace) = self.workspace(tab) else {
+            return;
+        };
+        let session = workspace.session;
+        if self.picker_index().is_some() {
+            self.close_tab(tab);
+            self.apply(Action::ShowConnections);
+            return;
+        }
+        let kept = self.keep_tabs(tab);
+        self.close_editors(tab);
+        if let Some(entry) = self.tabs.iter_mut().find(|t| t.id == tab) {
+            entry.content = ConnTabContent::Picker(PickerState::default());
+        }
+        if kept {
+            self.save_session();
+        }
+        self.backend.send(Command::Close { session });
+    }
+
+    /// When the picker is what shows after a tab closed, shows the open
+    /// connection after it instead, or the nearest one before it when none
+    /// is after it. With no connection open, the picker stays.
+    fn show_next_connection(&mut self) {
+        if !matches!(self.active_tab().content, ConnTabContent::Picker(_)) {
+            return;
+        }
+        let connection =
+            |index: &usize| matches!(self.tabs[*index].content, ConnTabContent::Workspace(_));
+        let next = (self.active + 1..self.tabs.len())
+            .find(connection)
+            .or_else(|| (0..self.active).rev().find(connection));
+        if let Some(index) = next {
+            self.active = index;
+        }
     }
 
     fn close_tab(&mut self, id: ConnTabId) {
@@ -3615,8 +4074,9 @@ impl App {
         }
     }
 
-    /// The windows open at the last quit, each connecting as a connection
-    /// does, asking for what it needs: the one in front first, so that a
+    /// The windows open at the last quit, each on the database it was on
+    /// with the tables it had, connecting as a connection does, asking
+    /// for what it needs: the one in front first, so that a
     /// question it asks at once is asked over it, and the others in their
     /// order after it. A window behind that asks before the front window
     /// does (the front one is still reading its password from the
@@ -3652,7 +4112,18 @@ impl App {
             {
                 self.relaunch_windows.insert(tab.id, window);
             }
-            windows.push((tab.id, saved));
+            // What the window had at quit: its database and its tables,
+            // where its connection still names the server it was on. One
+            // edited since, here or in the file, reopens as the connection
+            // does: never the old server's database on the new one.
+            let kept = self.session.windows.get(index).cloned().flatten();
+            let kept = kept.filter(|window| {
+                saved
+                    .as_ref()
+                    .is_some_and(|saved| window.server == crate::session::server_of(&saved.spec))
+            });
+            let kept = kept.map(|window| window.kept);
+            windows.push((tab.id, saved, kept));
             self.tabs.push(tab);
             if index <= self.session.active {
                 active = Some(self.tabs.len() - 1 - base);
@@ -3664,9 +4135,13 @@ impl App {
             let front = windows.remove(active);
             windows.insert(0, front);
         }
-        for (tab, saved) in windows {
+        for (tab, saved, kept) in windows {
             if let Some(saved) = saved {
-                self.connect_tab(tab, saved, Secrets::default());
+                // A file with nothing of the window: what its connection
+                // kept, on the connection's own database.
+                let reopen = kept.map_or(Reopen::Connection, Reopen::Window);
+                self.open_workspace(tab, saved, Secrets::default(), reopen);
+                self.authenticate(tab);
             }
         }
     }
@@ -3689,6 +4164,12 @@ impl App {
             name: saved.name.clone(),
         };
         let text = renamed.write_into(&self.settings_file.text, &[crate::settings::Key::OnLaunch]);
+        // A name that would not fit is not taken: the settings stay as the
+        // file has them, and the next save of the connection tries again.
+        let Some(text) = text else {
+            self.settings_too_long();
+            return;
+        };
         self.settings.on_launch = renamed.on_launch;
         if text != self.settings_file.text {
             let loaded = Settings::from_toml_over(&text, &self.settings);
@@ -3745,36 +4226,54 @@ impl App {
     }
 
     /// Writes session.json on the backend: the connection tabs open now,
-    /// in order, the picker as none, and the tables of every window open,
-    /// with what is kept of the connections closed before. A connection
+    /// in order, the picker as none, each with its database and its
+    /// tables, and what is kept of every connection, its windows open now
+    /// and those closed before. A connection
     /// that is not saved (deleted while its window is open) is left out.
     /// The window calls it as the app quits.
     pub fn save_session(&mut self) {
         if !self.writes_session {
             return;
         }
+        // From the last window to the first: where two windows have one
+        // connection open on its own database, the first in the bar is the
+        // one kept, not a second opened on it (empty, or with less).
         let ids: Vec<ConnTabId> = self.tabs.iter().map(|tab| tab.id).collect();
-        for id in &ids {
+        for id in ids.iter().rev() {
             self.keep_tabs(*id);
         }
         let mut open = Vec::new();
+        let mut windows = Vec::new();
         let mut active = 0;
         for (index, tab) in self.tabs.iter().enumerate() {
-            let entry = match &tab.content {
-                ConnTabContent::Picker(_) => None,
+            let (entry, window) = match &tab.content {
+                ConnTabContent::Picker(_) => (None, None),
                 ConnTabContent::Workspace(workspace) => {
                     if self.connections.get(&workspace.conn_id).is_none() {
                         continue;
                     }
-                    Some(workspace.conn_id.clone())
+                    // With the server it is on, for the launch to tell a
+                    // connection edited since.
+                    let window = crate::session::Window {
+                        kept: crate::session::Kept::of(workspace),
+                        server: crate::session::server_of(&workspace.spec),
+                    };
+                    (Some(workspace.conn_id.clone()), Some(window))
                 }
             };
             if index == self.active {
                 active = open.len();
             }
             open.push(entry);
+            windows.push(window);
+        }
+        // Nothing of any window (the picker alone) is none, as the file
+        // reads back.
+        if windows.iter().all(Option::is_none) {
+            windows.clear();
         }
         self.session.open = open;
+        self.session.windows = windows;
         self.session.active = active;
         // The connections were read, or this would not write: one that is
         // not among them, deleted from connections.toml by hand, goes.
@@ -3789,15 +4288,55 @@ impl App {
         });
     }
 
+    /// Opens `database` of `tab`'s connection in a new window right after
+    /// it, in front. It connects with the secrets `tab` holds, so nothing
+    /// is asked again, and `tab` stays as it was: its tables, its editors,
+    /// its edits and its session. It opens on nothing: what the
+    /// connection's window kept is its own database's.
+    fn open_database_beside(&mut self, tab: ConnTabId, database: String) {
+        let Some(workspace) = self.workspace(tab) else {
+            return;
+        };
+        // The server this window connected to, which its secrets are
+        // for, even where the saved connection has been edited since.
+        let typed = workspace.secrets.clone();
+        let spec = workspace.spec.clone();
+        let Some(mut saved) = self.connections.get(&workspace.conn_id).cloned() else {
+            return;
+        };
+        let Some(index) = self.tab_index(tab) else {
+            return;
+        };
+        saved.spec = spec;
+        saved.spec.database = database;
+        // And how its password comes, which goes with that server: a
+        // command the saved connection was given since is for another.
+        saved.password = workspace.password_mode;
+        saved.password_command = workspace.password_command.clone();
+        let window = self.picker_tab();
+        let id = window.id;
+        self.tabs.insert(index + 1, window);
+        self.active = index + 1;
+        self.open_workspace(id, saved, typed, Reopen::Nothing);
+        self.authenticate(id);
+    }
+
     /// Opens `saved` in `tab`; `typed` holds secrets typed in the dialog.
     fn connect_tab(&mut self, tab: ConnTabId, saved: SavedConnection, typed: Secrets) {
-        self.open_workspace(tab, saved, typed);
+        self.open_workspace(tab, saved, typed, Reopen::Connection);
         self.authenticate(tab);
     }
 
     /// Puts a connecting workspace for `saved` in `tab`, without starting to
-    /// authenticate.
-    fn open_workspace(&mut self, tab: ConnTabId, saved: SavedConnection, typed: Secrets) {
+    /// authenticate, with what `reopen` puts back: the tables where the
+    /// settings reopen them, and the row panel as it was left.
+    fn open_workspace(
+        &mut self,
+        tab: ConnTabId,
+        mut saved: SavedConnection,
+        typed: Secrets,
+        reopen: Reopen,
+    ) {
         let session = SessionId(self.next_id());
         let request = RequestId(self.next_id());
         // Where the option puts it; the grid's link switches it from there.
@@ -3808,16 +4347,28 @@ impl App {
         // that what the window just had is what reopens, if this connection
         // was it.
         let replaced = self.keep_tabs(tab);
-        // What the connection's window last had: its row panel as it was
-        // left, and its tables, where the settings reopen them and they
-        // are of the database it opens on.
-        let kept = self.session.connections.get(&saved.id.0).cloned();
+        // What the window last had, or else the connection's window: its
+        // row panel as it was left, and its tables, where the settings
+        // reopen them and they are of the database it opens on. A window
+        // as it was at quit is on the database it was on, whatever the
+        // settings reopen.
+        let tables_back = !matches!(reopen, Reopen::Nothing);
+        let kept = match reopen {
+            Reopen::Nothing | Reopen::Connection => {
+                self.session.connections.get(&saved.id.0).cloned()
+            }
+            Reopen::Window(kept) => {
+                crate::session::put_on(&mut saved.spec, &kept.database);
+                Some(kept)
+            }
+        };
         let row_panel = kept.as_ref().is_none_or(|kept| kept.row_panel);
         // A relaunch after an update puts back what the restart took away,
         // whatever the settings reopen.
         let restore = self.settings.restore_tabs || self.relaunch.is_some();
-        let tables = kept
-            .filter(|kept| restore && kept.database == crate::session::database_of(&saved.spec));
+        let tables = kept.filter(|kept| {
+            tables_back && restore && kept.database == crate::session::database_of(&saved.spec)
+        });
         let Some(entry) = self.tabs.iter_mut().find(|t| t.id == tab) else {
             return;
         };
@@ -3942,7 +4493,13 @@ impl App {
                 self.prompt_password(tab, step.kind, step.reason);
                 return;
             }
-            if step.held || step.mode == PasswordMode::None {
+            let fetched = match step.mode {
+                // None needed, or printed by its command as the backend
+                // connects: never held, so each connect runs it again.
+                PasswordMode::None | PasswordMode::Command => true,
+                PasswordMode::Keyring | PasswordMode::Ask => false,
+            };
+            if step.held || fetched {
                 continue;
             }
             // Not held, and kept in the keyring.
@@ -3995,7 +4552,8 @@ impl App {
             return;
         };
         if let Some(read_only) = boxed {
-            workspace.access = crate::connections::access(read_only, workspace.environment);
+            workspace.access =
+                crate::connections::access(workspace.driver, read_only, workspace.environment);
         }
         if forced {
             workspace.access = tabletist_db::Access::ReadOnly;
@@ -4003,8 +4561,15 @@ impl App {
         workspace.secrets = secrets.clone();
         workspace.connect_started = Some(std::time::Instant::now());
         let (session, spec, access) = (workspace.session, workspace.spec.clone(), workspace.access);
+        let password_command =
+            crate::connections::command_of(workspace.password_mode, &workspace.password_command)
+                .map(<[String]>::to_vec);
         // A blank answer means "no password" to the server.
         let mut secrets = secrets;
+        // The command's answer is the only password sent with it.
+        if password_command.is_some() {
+            secrets.password = None;
+        }
         for slot in [
             &mut secrets.password,
             &mut secrets.ssh_password,
@@ -4014,13 +4579,29 @@ impl App {
                 *slot = None;
             }
         }
+        // What a Files tab attaches: on a wake what its session attached
+        // before, as it keeps its access; on an open or a Reconnect, the
+        // saved connections as they are now.
+        let kept = self
+            .workspace(tab)
+            .filter(|workspace| workspace.keep_access)
+            .map(|workspace| workspace.attached.clone());
+        let attach = match kept {
+            Some(kept) => kept,
+            None => AttachTo::of(&spec.attach, &self.connections),
+        };
+        if let Some(workspace) = self.workspace_mut(tab) {
+            workspace.attached = attach.clone();
+        }
         self.backend.send(Command::Connect {
             session,
             request,
             spec,
             secrets,
+            password_command,
             host_keys: self.host_keys.clone(),
             access,
+            attach,
         });
     }
 
@@ -4220,7 +4801,14 @@ impl App {
                 else {
                     return;
                 };
+                // Switched to a command while the write ran: the command
+                // stays, and the password it no longer uses goes.
+                if *mode(saved, store.ssh) == PasswordMode::Command {
+                    self.store_secret(&store.conn, store.ssh, None, false);
+                    return;
+                }
                 *mode(saved, store.ssh) = PasswordMode::Keyring;
+                let spec = saved.spec.clone();
                 self.save_connections();
                 for tab in &mut self.tabs {
                     if let ConnTabContent::Workspace(workspace) = &mut tab.content
@@ -4228,7 +4816,13 @@ impl App {
                     {
                         if store.ssh {
                             workspace.ssh_mode = PasswordMode::Keyring;
-                        } else {
+                        } else if workspace.password_mode != PasswordMode::Command
+                            && same_server(&workspace.spec, &spec)
+                        {
+                            // The keyring's password is for the server the
+                            // connection is saved with now: a window still on
+                            // an older server keeps how it got its own, and a
+                            // window that runs a command keeps its command.
                             workspace.password_mode = PasswordMode::Keyring;
                         }
                     }
@@ -4259,6 +4853,59 @@ impl App {
         }
     }
 
+    /// Mends the file `object_tab`'s rows could not be read from as `fix`
+    /// says: the override goes into the saved connection, which is saved,
+    /// where it still reads the tab's source, and into the tab's own copy
+    /// of it, and the session opens again with it. Its tabs stay, and the table reads again; a skipped file's tab
+    /// closes, as its table leaves the connection.
+    fn fix_table_file(&mut self, tab: ConnTabId, object_tab: TabId, fix: crate::model::FileFix) {
+        let Some(workspace) = self.workspace(tab) else {
+            return;
+        };
+        let Some(failure) = workspace
+            .object_tab(object_tab)
+            .and_then(ObjectTab::file_failure)
+        else {
+            return;
+        };
+        let Some(added) = crate::model::file_override(failure, fix, workspace.spec.files.as_ref())
+        else {
+            return;
+        };
+        let conn = workspace.conn_id.clone();
+        let source = workspace.spec.files.clone();
+        // Saved only where the connection still reads the source the tab
+        // read: in another, a file of that name may be another file.
+        if let Some(mut saved) = self.connections.get(&conn).cloned()
+            && source.is_some()
+            && saved.spec.files == source
+        {
+            saved.spec.csv.overrides.push(added.clone());
+            self.connections.upsert(saved);
+            self.save_connections();
+        }
+        let Some(workspace) = self.workspace_mut(tab) else {
+            return;
+        };
+        workspace.spec.csv.overrides.push(added);
+        match fix {
+            crate::model::FileFix::Skip => self.apply(Action::CloseTab {
+                tab,
+                id: object_tab,
+            }),
+            // The banner goes at once, so a second press while the
+            // session opens again mends nothing twice; the tab then waits
+            // for its rows, which are read again once the session is up.
+            crate::model::FileFix::Text | crate::model::FileFix::Empty => {
+                if let Some(object) = self.object_tab_mut(tab, object_tab) {
+                    object.drop_page();
+                    object.rows.error = None;
+                }
+            }
+        }
+        self.reconnect(tab);
+    }
+
     fn reconnect(&mut self, tab: ConnTabId) {
         let session = SessionId(self.next_id());
         let request = RequestId(self.next_id());
@@ -4282,11 +4929,16 @@ impl App {
                 self.export_path_answered(job, path, replace)
             }
             Event::Export { job, state } => self.export_state(job, state),
+            // The export float's line, or a Files connection's: one dialog
+            // is open at a time.
             Event::FolderListed {
                 asked,
                 typed,
                 names,
-            } => self.folder_listed(asked, &typed, names),
+            } => match &self.dialog {
+                Some(Dialog::Connection(_)) => self.source_listed(asked, &typed, names),
+                _ => self.folder_listed(asked, &typed, names),
+            },
             Event::Connected {
                 session,
                 request,
@@ -4368,7 +5020,10 @@ impl App {
                 // its server may have started asking for one, and the
                 // prompt is where it is typed (and saved, which keeps it
                 // in the keyring from then on).
-                let rejected = matches!(error, Error::Auth(_));
+                // Not one a command printed: what was typed would serve one
+                // connect, and Reconnect runs the command again.
+                let rejected = matches!(error, Error::Auth(_))
+                    && workspace.password_mode != PasswordMode::Command;
                 if rejected {
                     // Never resend or save a password the server refused.
                     workspace.secrets.password = None;
@@ -4436,17 +5091,27 @@ impl App {
                     workspace.status = SessionStatus::Disconnected(error);
                 }
             }
+            Event::Redis {
+                session,
+                request,
+                answer,
+            } => self.apply_redis_event(session, request, answer),
             Event::Tested { request, result } => {
                 if let Some(Dialog::Connection(form)) = &mut self.dialog
                     && form.test == TestState::Running(request)
                 {
                     let elapsed = form.test_started.take().map(|started| started.elapsed());
                     form.test_took = if result.is_ok() { elapsed } else { None };
+                    form.redis_probe = result.as_ref().ok().cloned().flatten();
+                    if let (Some(conn), Some(probe)) = (&form.editing, &form.redis_probe) {
+                        let keys = probe.keys.unwrap_or_else(|| probe.keys_in(probe.database));
+                        self.redis_keys.insert(conn.clone(), (probe.database, keys));
+                    }
                     // The key belongs to the SSH host the test reached, which
                     // the error names (a Host alias's HostName), not whatever
                     // the fields say now.
                     form.test = match result {
-                        Ok(()) => TestState::Passed,
+                        Ok(_) => TestState::Passed,
                         Err(Error::Ssh {
                             stage:
                                 SshStage::HostKeyUnknown {
@@ -4460,7 +5125,21 @@ impl App {
                             port,
                             fingerprint,
                         },
-                        Err(error) => TestState::Failed(error.to_string()),
+                        Err(error) => TestState::Failed(match &form.test_spec {
+                            Some(spec) => match spec.driver {
+                                // Redis says the cause in words, with the
+                                // server's code.
+                                Driver::Redis => {
+                                    crate::keyspace::test_failure(&error, spec, self.locale)
+                                }
+                                Driver::Postgres
+                                | Driver::MySql
+                                | Driver::Sqlite
+                                | Driver::BigQuery
+                                | Driver::Files => error.to_string(),
+                            },
+                            None => error.to_string(),
+                        }),
                     };
                 }
             }
@@ -4470,6 +5149,12 @@ impl App {
                 {
                     form.ssh_hosts_request = None;
                     form.ssh_hosts = hosts;
+                }
+            }
+            Event::SourcesRead { request, facts } => {
+                if self.sources_request == Some(request) {
+                    self.sources_request = None;
+                    self.sources = facts.into_iter().collect();
                 }
             }
             Event::FilePicked { request, path } => {
@@ -4484,13 +5169,132 @@ impl App {
                         (Some(path), PickTarget::CaFile) => {
                             form.ca_file = path.display().to_string();
                         }
+                        (Some(path), PickTarget::RedisCert) => {
+                            form.redis_cert = path.display().to_string();
+                        }
+                        (Some(path), PickTarget::RedisKey) => {
+                            form.redis_key = path.display().to_string();
+                        }
                         (Some(path), PickTarget::Sqlite) => {
                             form.sqlite_path = path.display().to_string();
                             if form.name.trim().is_empty() {
                                 form.name = crate::model::file_name(&form.sqlite_path);
                             }
                         }
-                        (None, _) => {}
+                        (Some(path), PickTarget::Folder) => {
+                            form.files_folder = tabletist_db::files::shown(&path);
+                            if form.name.trim().is_empty() {
+                                form.name = crate::model::file_name(&form.files_folder);
+                            }
+                            self.read_form_source();
+                        }
+                        // The dialog that adds files answers with
+                        // `FilesPicked`.
+                        (Some(_), PickTarget::Files) | (None, _) => {}
+                    }
+                }
+            }
+            Event::FilesPicked { request, paths } => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog
+                    && form.pick_request == Some(request)
+                {
+                    form.pick_request = None;
+                    if paths.is_empty() {
+                        return;
+                    }
+                    // Each once, after the files already listed.
+                    for path in &paths {
+                        let shown = tabletist_db::files::shown(path);
+                        if !form.files_list.contains(&shown) {
+                            form.files_list.push(shown);
+                        }
+                    }
+                    form.files_cursor = Some(form.files_list.len() - 1);
+                    self.read_form_source();
+                }
+            }
+            Event::SourceRead { request, result } => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog
+                    && form.files_found == crate::model::FilesFound::Reading(request)
+                {
+                    form.files_found = match result {
+                        Ok(scan) => crate::model::FilesFound::Read(scan),
+                        Err(why) => crate::model::FilesFound::Failed(why),
+                    };
+                }
+            }
+            Event::FileChecked {
+                request,
+                failure,
+                left,
+            } => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog
+                    && form.test == TestState::Passed
+                    && form.files_check.is_some_and(|(check, _)| check == request)
+                {
+                    form.files_check = (left > 0).then_some((request, left));
+                    if let (Some(failure), Some(read)) = (failure, &mut form.files_tested) {
+                        read.failed.push(failure);
+                    }
+                }
+                if left == 0 && self.files_check == Some(request) {
+                    self.files_check = None;
+                }
+            }
+            Event::FilesDownloading { request, reader } => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog
+                    && form.test == TestState::Running(request)
+                {
+                    form.files_downloading = Some(reader);
+                }
+            }
+            Event::FilesTested { request, result } => {
+                if let Some(Dialog::Connection(form)) = &mut self.dialog
+                    && form.test == TestState::Running(request)
+                {
+                    form.files_downloading = None;
+                    let elapsed = form.test_started.take().map(|started| started.elapsed());
+                    form.test_took = if result.is_ok() { elapsed } else { None };
+                    form.test = match result {
+                        Ok(read) => {
+                            // Its CSV, TSV and NDJSON files are read to their
+                            // end next, in the background.
+                            form.files_check =
+                                (!read.checks.is_empty()).then_some((request, read.checks.len()));
+                            form.files_tested = Some(read);
+                            TestState::Passed
+                        }
+                        // An attached connection's SSH host whose key is not
+                        // trusted yet: trusted from here, as any Test's.
+                        Err(Error::Ssh {
+                            stage:
+                                SshStage::HostKeyUnknown {
+                                    host,
+                                    port,
+                                    fingerprint,
+                                },
+                            ..
+                        }) if self.host_keys_error.is_none() => {
+                            form.files_tested = None;
+                            TestState::Untrusted {
+                                host,
+                                port,
+                                fingerprint,
+                            }
+                        }
+                        // A file's or a folder's own words, which name it.
+                        Err(Error::Connect(message)) => {
+                            form.files_tested = None;
+                            TestState::Failed(message)
+                        }
+                        Err(error) => {
+                            form.files_tested = None;
+                            TestState::Failed(error.to_string())
+                        }
+                    };
+                    // No check follows: nothing is left to stop.
+                    if form.files_check.is_none() && self.files_check == Some(request) {
+                        self.files_check = None;
                     }
                 }
             }
@@ -4510,6 +5314,23 @@ impl App {
                 }
                 workspace.catalog_changed();
                 let database = workspace.spec.database.clone();
+                // A guessed schema the listing does not have was asked for
+                // with it (see `load_tree`): its node goes, and the answer
+                // of its objects finds none, unless the person unfolded it.
+                // A listing that failed says nothing of what exists.
+                let guess = workspace.tree.listed_with.take();
+                if workspace.tree.schemas.error.is_none()
+                    && let Some(schemas) = &workspace.tree.schemas.value
+                    && let Some(guess) = guess
+                    && !schemas.contains(&guess)
+                    && workspace
+                        .tree
+                        .nodes
+                        .get(&guess)
+                        .is_some_and(|node| !node.expanded)
+                {
+                    workspace.tree.nodes.remove(&guess);
+                }
                 let default = workspace
                     .tree
                     .schemas
@@ -4585,7 +5406,10 @@ impl App {
                 let Some(workspace) = self.workspace_mut(tab) else {
                     return;
                 };
-                let dialect = workspace.driver.dialect();
+                // Nothing of it without SQL (Redis).
+                let Some(dialect) = workspace.driver.dialect() else {
+                    return;
+                };
                 let base =
                     history::entry_on(workspace, crate::history::Source::Filter, String::new());
                 let Some(object) = workspace
@@ -4747,6 +5571,18 @@ impl App {
                         matches!(workspace.status, SessionStatus::Connecting { request } if request == attempt)
                     }) =>
                     {
+                        // The connection was saved to get its password
+                        // another way while the keyring was read (a
+                        // command): the answer is for a way the tab no
+                        // longer takes, and the connect goes on the new way.
+                        if !kind.is_ssh()
+                            && self.workspace(tab).is_some_and(|workspace| {
+                                workspace.password_mode != PasswordMode::Keyring
+                            })
+                        {
+                            self.authenticate(tab);
+                            return;
+                        }
                         // Only an empty keyring says the server may need no
                         // password: a read error leaves its contents unknown.
                         if !kind.is_ssh()
@@ -4796,11 +5632,20 @@ impl App {
                                     && let Some(spec) = form.test_spec.clone()
                                 {
                                     form.test_started = Some(std::time::Instant::now());
+                                    hold_check(
+                                        &mut self.files_check,
+                                        &mut self.backend,
+                                        &spec,
+                                        test,
+                                    );
+                                    let attach = AttachTo::of(&spec.attach, &self.connections);
                                     self.backend.send(Command::Test {
                                         request: test,
                                         spec,
                                         secrets: form.test_secrets.clone(),
+                                        password_command: form.test_command.clone(),
                                         host_keys: self.host_keys.clone(),
+                                        attach,
                                     });
                                 }
                             }
@@ -5036,14 +5881,16 @@ impl App {
             } => {
                 // An answer for a closed tab or a replaced run finds no
                 // editor waiting for it.
-                let locale = self.locale;
                 let Some(workspace) = self
                     .tab_for_session(session)
                     .and_then(|tab| self.workspace_mut(tab))
                 else {
                     return;
                 };
-                let dialect = workspace.driver.dialect();
+                // Nothing of it without SQL (Redis).
+                let Some(dialect) = workspace.driver.dialect() else {
+                    return;
+                };
                 let base = history::entry_on(workspace, crate::history::Source::Sql, String::new());
                 let Some(sql) = workspace
                     .sql_tabs_mut()
@@ -5055,7 +5902,10 @@ impl App {
                 // takes the statements over.
                 let ran = sql.in_flight.as_ref().map(|run| {
                     let base = crate::history::Entry {
-                        detail: format!("{} {}", gettext(locale, "Query"), sql.number),
+                        // Recorded in English, whatever the window's
+                        // language: History says it in its own as it draws
+                        // (`history::detail_words`).
+                        detail: format!("Query {}", sql.number),
                         read_only: run.mode == tabletist_db::ScriptMode::ReadOnly,
                         at_ms: base.at_ms.saturating_sub(
                             i64::try_from(run.started.elapsed().as_millis()).unwrap_or_default(),
@@ -5142,6 +5992,56 @@ impl App {
             }
             ConnTabContent::Picker(_) | ConnTabContent::Workspace(_) => None,
         })
+    }
+
+    /// Has the backend read what the open dialog's Files Source holds, for
+    /// its found line. A Source not chosen yet is not read.
+    pub(super) fn read_form_source(&mut self) {
+        let request = RequestId(self.next_id());
+        let Some(Dialog::Connection(form)) = &mut self.dialog else {
+            return;
+        };
+        let source = match form.driver {
+            Driver::Files => form.files_source(),
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis => None,
+        };
+        // A Test of another Source, or of another type, done or still
+        // running, says nothing of this one.
+        match form.driver {
+            Driver::Files => {
+                let same = form
+                    .test_spec
+                    .as_ref()
+                    .is_some_and(|spec| match spec.driver {
+                        Driver::Files => spec.files.as_ref() == source.as_ref(),
+                        Driver::Postgres
+                        | Driver::MySql
+                        | Driver::Sqlite
+                        | Driver::BigQuery
+                        | Driver::Redis => false,
+                    });
+                if !same {
+                    form.forget_test();
+                }
+            }
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis => form.files_tested = None,
+        }
+        match source {
+            Some(source) => {
+                form.files_found = crate::model::FilesFound::Reading(request);
+                self.backend
+                    .read_source(request, source, form.files_csv.clone());
+            }
+            None => form.files_found = crate::model::FilesFound::Unread,
+        }
     }
 
     /// Asks the backend for ~/.ssh/config's Host aliases for the open
@@ -5372,7 +6272,10 @@ impl App {
         };
         let limit = self.settings.sql_limit;
         if let Some(workspace) = self.workspace_mut(tab) {
-            let dialect = workspace.driver.dialect();
+            // Nothing of it without SQL (Redis).
+            let Some(dialect) = workspace.driver.dialect() else {
+                return;
+            };
             let name = format!(
                 "{}.{}",
                 dialect.ident(&object.schema),
@@ -5400,10 +6303,33 @@ impl App {
             path: self.dirs.connections_file(),
             file: StateFile::Connections(self.connections.clone()),
         });
+        // The list's rows say what a connection's files are.
+        self.read_sources();
         // Every change to a connection is saved: what agents may use
         // changes with it. One deleted is held no more.
         self.check_agents();
         self.send_agents_policy();
+    }
+
+    /// Has the backend read what every saved connection's files are on
+    /// disk, for the connections list.
+    fn read_sources(&mut self) {
+        let specs: Vec<_> = self
+            .connections
+            .connections
+            .iter()
+            .filter(|saved| match saved.spec.driver {
+                Driver::Files | Driver::Sqlite => true,
+                Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => false,
+            })
+            .map(|saved| (saved.id.clone(), saved.spec.clone()))
+            .collect();
+        if specs.is_empty() {
+            return;
+        }
+        let request = RequestId(self.next_id());
+        self.sources_request = Some(request);
+        self.backend.read_sources(request, specs);
     }
 
     /// Takes the agent server on: tells the backend what agents may use,
@@ -5630,8 +6556,23 @@ impl App {
         if !self.serves_agents {
             return;
         }
-        // What a change made outside the app holds back is not sent, and
-        // nothing above the administrator's policy.
+        let (shown, mut connections) = self.agents_connections();
+        // A Files connection's agents' session attaches what each of its
+        // attachments' own settings let agents read.
+        crate::backend::reach_attachments(&mut connections, &shown);
+        self.backend.send(Command::Agents(AgentsCommand::Policy {
+            connections,
+            host_keys: self.host_keys.clone(),
+        }));
+    }
+
+    /// The saved connections as agents get them now, and those agents may
+    /// use, with the administrator's sources: what a change made outside
+    /// the app holds back is not given, and nothing above the
+    /// administrator's policy.
+    pub(crate) fn agents_connections(
+        &self,
+    ) -> (Vec<SavedConnection>, Vec<crate::backend::Agentable>) {
         let home = self.dirs.home.as_deref();
         let shown: Vec<SavedConnection> = self
             .connections
@@ -5652,10 +6593,7 @@ impl App {
         for agentable in &mut connections {
             agentable.sources.administrator = self.managed.sources(&agentable.spec, home);
         }
-        self.backend.send(Command::Agents(AgentsCommand::Policy {
-            connections,
-            host_keys: self.host_keys.clone(),
-        }));
+        (shown, connections)
     }
 
     fn start_agents(&mut self) {
@@ -5710,8 +6648,9 @@ impl App {
     /// written into the file's text, where it changes the keys that changed
     /// and nothing else (`Settings::write_into`). The lines the reader had
     /// ignored stay, and are still ignored. A change that changes nothing
-    /// writes nothing.
-    pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings)) {
+    /// writes nothing. False where the change is refused, the file being
+    /// too long with it to be read: nothing of it is taken.
+    pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings)) -> bool {
         let mut changed = self.settings.clone();
         change(&mut changed);
         // What the look has anyway, set here, is not set: it is not
@@ -5725,13 +6664,27 @@ impl App {
         // The keymap's lines, which the keys' tables hold.
         let shortcuts = self.settings.keys != changed.keys;
         if keys.is_empty() && !shortcuts {
-            return;
+            return true;
         }
-        let mut text = changed.write_into(&self.settings_file.text, &keys);
-        if shortcuts {
-            text = changed.write_keys_into(&text);
-        }
+        let Some(text) = changed.write_change(&self.settings_file.text, &keys, shortcuts) else {
+            self.settings_too_long();
+            return false;
+        };
         self.take_written(text, changed);
+        true
+    }
+
+    /// A change that would make the settings file longer than it is read
+    /// to: saved, the next start would ignore the file whole, every other
+    /// setting in it with it. The file stays as it is, the settings too,
+    /// and the notice says the change could not be saved.
+    fn settings_too_long(&mut self) {
+        let (lines, bytes) = Settings::LIMITS;
+        self.notice = Some(format!(
+            "Could not save {}: it would be over {lines} lines or {} KB, and would not be read.",
+            self.dirs.settings_file().display(),
+            bytes / 1024,
+        ));
     }
 
     /// Every table of the keys taken out of the file, and nothing else of
@@ -5826,6 +6779,12 @@ impl App {
     pub fn apply_settings(&mut self, new: Settings) {
         let was_on = self.agents_on();
         let old = std::mem::replace(&mut self.settings, new);
+        // A language of its own or the system's: the window is drawn in it
+        // from the next frame, and the menu bar is described again then.
+        self.locale = self
+            .settings
+            .language
+            .resolve(self.system_language.as_ref());
         // The keys: the text they were read from is the file's now.
         self.refresh_keymap();
         let terminal = self.look.terminal;
@@ -5964,6 +6923,7 @@ impl App {
                 .unzip(),
             _ => (None, None),
         };
+        let locale = self.locale;
         let Some(Dialog::Connection(form)) = &mut self.dialog else {
             return;
         };
@@ -6030,6 +6990,26 @@ impl App {
             form.message = Some("This connection was deleted.".into());
             return;
         }
+        // A connection that has been used, saved as another type, loses
+        // what its old type kept: asked once, and the next Save changes it.
+        if let (Some(id), Some(from)) = (&form.editing, form.retyped_from())
+            && self.connections.last_used(id).is_some()
+            && !form.retype_asked
+        {
+            form.retype_asked = true;
+            let rules =
+                form.agents_tables.tables().hides_anything() || !form.agents_masked.is_empty();
+            form.message = Some(retype_question(form.name.trim(), from, form.driver, rules));
+            return;
+        }
+        // Said in the person's language, where the form's older refusals
+        // are still English: the command is checked before the rest.
+        if form.runs_command()
+            && let Err(why) = form.command_words()
+        {
+            form.message = Some(why.say(locale).into_owned());
+            return;
+        }
         let mut saved = match form.to_saved() {
             Ok(saved) => saved,
             Err(message) => {
@@ -6041,7 +7021,9 @@ impl App {
                 return;
             }
         };
-        let typed = (!form.password.is_empty()).then(|| form.password.clone());
+        // Nothing typed is kept or sent for a password a command prints.
+        let typed = (!form.password.is_empty() && saved.password != PasswordMode::Command)
+            .then(|| form.password.clone());
         let typed_ssh = (!form.ssh_secret.is_empty()).then(|| form.ssh_secret.clone());
         // A secret saved for a server the connection no longer points at is
         // deleted, so connecting asks for the new one instead of sending it.
@@ -6101,9 +7083,25 @@ impl App {
                 }
             }
         }
+        // A group that is the one the rule gives it anyway is none: the
+        // connection then follows the rule, as its name or server change.
+        saved.group = crate::connections::groups::keep(&saved, &self.connections.connections);
         self.connections.upsert(saved.clone());
         self.save_connections();
         self.rename_launch(&saved);
+        // An open tab that still points at the same server gets its
+        // password the saved way from its next connect: a Reconnect after
+        // the command failed runs the command as it was fixed. A tab of an
+        // older server keeps what it opened with.
+        for tab in &mut self.tabs {
+            if let ConnTabContent::Workspace(workspace) = &mut tab.content
+                && workspace.conn_id == saved.id
+                && same_server(&workspace.spec, &saved.spec)
+            {
+                workspace.password_mode = saved.password;
+                workspace.password_command = saved.password_command.clone();
+            }
+        }
         if saved.password == PasswordMode::Keyring {
             if typed.is_some() || stale {
                 self.store_secret(&saved.id, false, typed.clone().map(SecretString), false);
@@ -6130,7 +7128,7 @@ impl App {
             if let (Some(kind), Some(secret)) = (SecretKind::for_ssh(&saved.spec), &typed_ssh) {
                 *kind.slot(&mut secrets) = Some(secret.clone());
             }
-            self.open_workspace(tab, saved, secrets);
+            self.open_workspace(tab, saved, secrets, Reopen::Connection);
             // Ask for a secret whose saved copy was for the old server,
             // rather than trusting the keyring to have dropped it.
             if let Some(workspace) = self.workspace_mut(tab) {
@@ -6147,10 +7145,11 @@ impl App {
         }
     }
 
-    /// The footer of a SQL editor names the server: asked for once a
-    /// session is up, where an editor is open and it is not known (a new
-    /// session, see `Workspace::forget_session_requests`, or an editor
-    /// opened while the session was closed for being idle).
+    /// The server's version (a SQL editor's footer names it, and the row
+    /// panel tells MariaDB from MySQL by it): asked for once a session is
+    /// up, whether an editor is open or not, where it is not known (a new
+    /// session, see `Workspace::forget_session_requests`, or one woken
+    /// after it was closed for being idle).
     fn ask_server_version(&mut self, tab: ConnTabId) {
         if let Some(workspace) = self.workspace(tab)
             && workspace.server_version.needs_load()
@@ -6174,7 +7173,11 @@ impl App {
         };
         let asks = match workspace.driver {
             Driver::MySql => workspace.session_zone.needs_load(),
-            Driver::Postgres | Driver::Sqlite | Driver::BigQuery => false,
+            Driver::Postgres
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis
+            | Driver::Files => false,
         };
         if asks {
             let session = workspace.session;
@@ -6189,6 +7192,21 @@ impl App {
     /// After a (re)connect: load the tree, restart everything that waited on
     /// the old session, and open anything queued for this connection.
     pub fn after_connect(&mut self, tab: ConnTabId) {
+        if let Some(workspace) = self.workspace(tab) {
+            match workspace.driver {
+                // Keys, not tables: the browser reads them, and there is no
+                // server version, zone or tree to ask for.
+                Driver::Redis => {
+                    self.redis_after_connect(tab);
+                    return;
+                }
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files => {}
+            }
+        }
         self.ask_server_version(tab);
         self.ask_session_zone(tab);
         self.refresh_tree(tab);
@@ -6209,7 +7227,12 @@ impl App {
                         self.send_databases_after_tree(tab);
                     }
                 }
-                Driver::MySql | Driver::Sqlite | Driver::BigQuery => {}
+                // Redis went to its browser above.
+                Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files
+                | Driver::Redis => {}
             }
         }
         let Some(workspace) = self.workspace_mut(tab) else {
@@ -6378,6 +7401,16 @@ fn week_start() -> jiff::civil::Weekday {
     crate::dates::first_weekday(region.as_deref())
 }
 
+/// The system's first language ([`crate::i18n::first_system_language`]).
+/// None in a test, whatever the machine's, so what tests show is English:
+/// a test of the System language sets `App::system_language`.
+fn system_language() -> Option<crate::i18n::LanguageTag> {
+    if cfg!(test) {
+        return None;
+    }
+    crate::i18n::first_system_language()
+}
+
 /// The computer's time zone, or UTC where it cannot be found. Tests have
 /// UTC whatever the computer they run on says, so what they show does not
 /// depend on it: a test of the System zone sets `App::system_zone`.
@@ -6410,24 +7443,30 @@ fn answers_agent_columns(workspace: &Workspace) -> bool {
     }
 }
 
+/// Whether two specs name the same database server and login: the
+/// driver, host, port and user.
+fn same_server(a: &tabletist_db::ConnectSpec, b: &tabletist_db::ConnectSpec) -> bool {
+    (a.driver, &a.host, a.port, &a.user) == (b.driver, &b.host, b.port, &b.user)
+}
+
 /// Whether the request failed only because the connection went away.
 fn lost<T>(fetch: &Fetch<T>) -> bool {
     fetch.error.as_ref().is_some_and(Error::is_connection_lost)
 }
 
 /// What `workspace` knows, as a completion list reads it. `schemas` are
-/// the ones its sidebar shows.
+/// the ones its sidebar shows. None without SQL (Redis).
 fn catalog_of<'a>(
     workspace: &'a Workspace,
     schemas: &'a [String],
-) -> crate::completion::Catalog<'a> {
-    crate::completion::Catalog {
-        dialect: workspace.driver.dialect(),
+) -> Option<crate::completion::Catalog<'a>> {
+    Some(crate::completion::Catalog {
+        dialect: workspace.driver.dialect()?,
         tree: &workspace.tree,
         bare: workspace.bare_schema(),
         schemas,
         columns: &workspace.columns,
-    }
+    })
 }
 
 impl App {
@@ -6469,6 +7508,47 @@ impl App {
         });
     }
 
+    /// Lists the schemas, and with them `guess`'s objects where there is a
+    /// guess (see `refresh_tree`): one command, which PostgreSQL and MySQL
+    /// answer in one round trip. The guessed schema's node is loading from
+    /// here, so the schemas' answer finds it so and asks nothing more when
+    /// the guess was the default.
+    fn load_tree(&mut self, tab: ConnTabId, guess: Option<String>) {
+        let Some(schema) = guess else {
+            if let Some(workspace) = self.workspace_mut(tab) {
+                workspace.tree.listed_with = None;
+            }
+            self.load_schemas(tab);
+            return;
+        };
+        if !self.wake_to_read(tab) {
+            return;
+        }
+        let schemas = RequestId(self.next_id());
+        let objects = RequestId(self.next_id());
+        let Some(workspace) = self.workspace_mut(tab) else {
+            return;
+        };
+        workspace.tree.schemas.start(schemas);
+        workspace.tree.listed_with = Some(schema.clone());
+        workspace
+            .tree
+            .nodes
+            .entry(schema.clone())
+            .or_default()
+            .objects
+            .start(objects);
+        // An open completion list says it waits for them.
+        workspace.catalog_changed();
+        let session = workspace.session;
+        self.backend.send(Command::ListTree {
+            session,
+            schemas,
+            objects,
+            schema,
+        });
+    }
+
     /// Sends the databases' listing a connect held back for the tree, if
     /// it is still the one the switcher waits for.
     fn send_databases_after_tree(&mut self, tab: ConnTabId) {
@@ -6497,12 +7577,23 @@ impl App {
     }
 
     fn refresh_tree(&mut self, tab: ConnTabId) {
-        self.load_schemas(tab);
+        // The schema the schemas' answer will unfold is listed with them:
+        // the default of the schemas listed already, or, before any are
+        // (at connect), a guess at it. A wrong guess costs the round trip
+        // it always did: the schemas' answer lists the default.
+        let guess = self
+            .workspace(tab)
+            .and_then(|workspace| match &workspace.tree.schemas.value {
+                Some(schemas) => crate::model::first_schema(schemas, &workspace.spec.database),
+                None => crate::model::guessed_schema(workspace.driver, &workspace.spec.database),
+            });
+        self.load_tree(tab, guess.clone());
         // The names of a schema the sidebar does not show unfolded (one
         // only a completion list loaded, or one that was folded) are not
         // loaded again here: they are forgotten, and load again when a
-        // list or the sidebar needs them. Its node stays: the prefix
-        // groups unfolded in it are the user's. The columns a list
+        // list or the sidebar needs them. The one listed with the schemas
+        // is the exception: its names come with them. Its node stays: the
+        // prefix groups unfolded in it are the user's. The columns a list
         // fetched go too.
         if let Some(workspace) = self.workspace_mut(tab) {
             for node in workspace.tree.nodes.values_mut() {
@@ -6522,6 +7613,7 @@ impl App {
                     .iter()
                     .filter(|(_, node)| node.expanded || node.objects.is_loading())
                     .map(|(name, _)| name.clone())
+                    .filter(|name| Some(name) != guess.as_ref())
                     .collect()
             })
             .unwrap_or_default();
@@ -6556,7 +7648,8 @@ impl App {
     /// strip where it is not open yet. Only what the person does calls
     /// it: nothing the server says opens the tab or brings it forward.
     fn show_agents(&mut self, tab: ConnTabId) {
-        if !crate::endpoint::AVAILABLE {
+        // Nor is a connection with no SQL (Redis) an agent's yet.
+        if !crate::endpoint::AVAILABLE || !self.has_sql(tab) {
             return;
         }
         let id = TabId(self.next_id());
@@ -6793,6 +7886,34 @@ impl App {
         self.save_connections();
     }
 
+    /// Puts `conn` in `group`, as its row chose it: the rule's own group,
+    /// or a blank one, clears what it saved. Saved where it changed.
+    fn set_connection_group(&mut self, conn: &crate::connections::ConnectionId, group: &str) {
+        let Some(mut saved) = self.connections.get(conn).cloned() else {
+            return;
+        };
+        let group = match group.trim() {
+            "" => None,
+            group => {
+                crate::connections::groups::moved(&saved, group, &self.connections.connections)
+            }
+        };
+        if saved.group == group {
+            return;
+        }
+        saved.group = group;
+        self.connections.upsert(saved);
+        self.save_connections();
+    }
+
+    /// Renames the Connections list's heading `from` to `to`, every
+    /// connection under it, and saves them.
+    fn rename_connection_group(&mut self, from: &str, to: &str) {
+        if crate::connections::groups::rename(&mut self.connections.connections, from, to) > 0 {
+            self.save_connections();
+        }
+    }
+
     /// Stops one agent's session. Its line goes when the backend says the
     /// sessions again.
     fn stop_agent_session(&mut self, id: String) {
@@ -6902,6 +8023,10 @@ impl App {
     /// is a workspace. It opens read-only, or as the connection has it
     /// where the settings say so (`editor.run.new_tab`).
     fn new_sql_tab(&mut self, tab: ConnTabId) -> Option<TabId> {
+        // Redis has no SQL to write in one.
+        if !self.has_sql(tab) {
+            return None;
+        }
         let id = TabId(self.next_id());
         let request = RequestId(self.next_id());
         let (limit, timeout) = (self.settings.sql_limit, self.settings.sql_timeout());
@@ -7086,7 +8211,10 @@ impl App {
         let Some(workspace) = self.workspace_mut(tab) else {
             return changed;
         };
-        let dialect = workspace.driver.dialect();
+        // Nothing of it without SQL (Redis).
+        let Some(dialect) = workspace.driver.dialect() else {
+            return changed;
+        };
         let generation = workspace.catalog_generation;
         let Some(sql) = workspace.sql_tab_mut(id) else {
             return changed;
@@ -7149,12 +8277,17 @@ impl App {
         let schemas = workspace
             .tree
             .visible_schemas(workspace.driver, show_system);
-        let needs = crate::completion::needs(&site, &catalog_of(workspace, &schemas));
+        let Some(catalog) = catalog_of(workspace, &schemas) else {
+            return changed;
+        };
+        let needs = crate::completion::needs(&site, &catalog);
         self.send_needs(tab, &needs);
         let Some(workspace) = self.workspace(tab) else {
             return changed;
         };
-        let catalog = catalog_of(workspace, &schemas);
+        let Some(catalog) = catalog_of(workspace, &schemas) else {
+            return changed;
+        };
         let case = self.settings.keywords_in(self.look.terminal);
         let listed = crate::completion::list(&site, &typed, manual, &catalog, case);
         let loading = needs.iter().any(|need| workspace.is_loading(need));
@@ -7219,7 +8352,10 @@ impl App {
         if !workspace.takes_commands() {
             return;
         }
-        let dialect = workspace.driver.dialect();
+        // Nothing of it without SQL (Redis).
+        let Some(dialect) = workspace.driver.dialect() else {
+            return;
+        };
         let Some(sql) = workspace.sql_tab(id) else {
             return;
         };
@@ -7339,7 +8475,10 @@ impl App {
         if statements.is_empty() {
             return;
         }
-        let dialect = workspace.driver.dialect();
+        // Nothing of it without SQL (Redis).
+        let Some(dialect) = workspace.driver.dialect() else {
+            return;
+        };
         let mode = script_mode(workspace.run_mode(sql), dialect, &statements);
         let caps = crate::model::RunCaps {
             timeout: None,
@@ -7401,12 +8540,17 @@ impl App {
         let Some(workspace) = self.workspace(tab) else {
             return Vec::new();
         };
-        let dialect = workspace.driver.dialect();
+        // Nothing of it without SQL (Redis).
+        let Some(dialect) = workspace.driver.dialect() else {
+            return Vec::new();
+        };
         let show_system = self.settings.show_system_schemas;
         let schemas = workspace
             .tree
             .visible_schemas(workspace.driver, show_system);
-        let catalog = catalog_of(workspace, &schemas);
+        let Some(catalog) = catalog_of(workspace, &schemas) else {
+            return Vec::new();
+        };
         let asks = |verb: Verb| match verb {
             Verb::Update | Verb::Delete => self.settings.confirm_unsafe_writes,
             Verb::Truncate => true,
@@ -7432,7 +8576,8 @@ impl App {
                         tabletist_db::Dialect::Postgres => (named.name.to_lowercase(), true),
                         tabletist_db::Dialect::MySql
                         | tabletist_db::Dialect::Sqlite
-                        | tabletist_db::Dialect::BigQuery => (named.name.clone(), false),
+                        | tabletist_db::Dialect::BigQuery
+                        | tabletist_db::Dialect::DuckDb => (named.name.clone(), false),
                     };
                     let object = crate::completion::resolve(schema, &name, &catalog)
                         .filter(|object| !exact || object.name == name)?;
@@ -7494,7 +8639,10 @@ impl App {
         let Some(sql) = workspace.sql_tab(id) else {
             return;
         };
-        let dialect = workspace.driver.dialect();
+        // Nothing of it without SQL (Redis).
+        let Some(dialect) = workspace.driver.dialect() else {
+            return;
+        };
         let mode = script_mode(workspace.run_mode(sql), dialect, &statements);
         self.send_run(tab, id, statements, mode, caps);
     }
@@ -7613,9 +8761,38 @@ impl App {
         if let Some(replaced) = replaced {
             self.cancel(session, replaced.pending());
         }
-        // The keys and foreign keys label the grid and the row panel.
-        self.describe(tab, new_id);
-        self.fetch_rows(tab, new_id);
+        // The keys and foreign keys label the grid and the row panel. Both
+        // go as one command: PostgreSQL and MySQL read them in one round
+        // trip. A new tab is at the settings' page size and not reopened,
+        // so this is all `fetch_rows` would do.
+        let structure = self.start_describe(tab, new_id);
+        let page = self.start_page(tab, new_id, page_size);
+        match (structure, page) {
+            (Some((session, structure, object)), Some((_, rows, query))) => {
+                self.backend.send(Command::Open {
+                    session,
+                    structure,
+                    rows,
+                    object,
+                    query,
+                });
+            }
+            (Some((session, request, object)), None) => {
+                self.backend.send(Command::Describe {
+                    session,
+                    request,
+                    object,
+                });
+            }
+            (None, Some((session, request, query))) => {
+                self.backend.send(Command::FetchRows {
+                    session,
+                    request,
+                    query,
+                });
+            }
+            (None, None) => {}
+        }
     }
 
     /// Opens `object` filtered to the rows that hold each value of `by` in
@@ -7725,15 +8902,29 @@ impl App {
     /// settings' size. Previous asks for the tab's size, or for the rows
     /// before a page that begins less than a page from the start.
     fn fetch_page(&mut self, tab: ConnTabId, id: TabId, limit: u32) {
+        if let Some((session, request, query)) = self.start_page(tab, id, limit) {
+            self.backend.send(Command::FetchRows {
+                session,
+                request,
+                query,
+            });
+        }
+    }
+
+    /// Starts the load of a page of `limit` rows, replacing one still
+    /// pending, and says what to send for it: its session, its request and
+    /// the query. `None` when nothing is to be sent now.
+    fn start_page(
+        &mut self,
+        tab: ConnTabId,
+        id: TabId,
+        limit: u32,
+    ) -> Option<(SessionId, RequestId, tabletist_db::RowQuery)> {
         let reads = self.wake_to_read(tab);
         let request = RequestId(self.next_id());
-        let Some(workspace) = self.workspace_mut(tab) else {
-            return;
-        };
+        let workspace = self.workspace_mut(tab)?;
         let session = workspace.session;
-        let Some(object) = workspace.object_tab_mut(id) else {
-            return;
-        };
+        let object = workspace.object_tab_mut(id)?;
         // Until here the limit was the size of the page on screen. Next
         // has just moved past that page by it. Previous has moved back by
         // the size it asks for here, so that the page fetched ends where
@@ -7747,17 +8938,13 @@ impl App {
         }
         if !reads {
             object.rows.asked = true;
-            return;
+            return None;
         }
         let superseded = object.rows.pending;
         object.rows.start(request);
         let query = object.query.clone();
         self.cancel(session, superseded);
-        self.backend.send(Command::FetchRows {
-            session,
-            request,
-            query,
-        });
+        Some((session, request, query))
     }
 
     fn tree_key(&mut self, tab: ConnTabId, key: TreeKey) {
@@ -7949,28 +9136,37 @@ impl App {
     }
 
     pub fn describe(&mut self, tab: ConnTabId, id: TabId) {
+        if let Some((session, request, object)) = self.start_describe(tab, id) {
+            self.backend.send(Command::Describe {
+                session,
+                request,
+                object,
+            });
+        }
+    }
+
+    /// Starts the read of the tab's structure, replacing one still on its
+    /// way, and says what to send for it: its session, its request and
+    /// the object. `None` when nothing is to be sent now.
+    fn start_describe(
+        &mut self,
+        tab: ConnTabId,
+        id: TabId,
+    ) -> Option<(SessionId, RequestId, ObjectRef)> {
         let reads = self.wake_to_read(tab);
         let request = RequestId(self.next_id());
-        let Some(workspace) = self.workspace_mut(tab) else {
-            return;
-        };
+        let workspace = self.workspace_mut(tab)?;
         let session = workspace.session;
-        let Some(object) = workspace.object_tab_mut(id) else {
-            return;
-        };
+        let object = workspace.object_tab_mut(id)?;
         if !reads {
             object.structure.asked = true;
-            return;
+            return None;
         }
         let superseded = object.structure.pending;
         object.structure.start(request);
         let target = object.object.clone();
         self.cancel(session, superseded);
-        self.backend.send(Command::Describe {
-            session,
-            request,
-            object: target,
-        });
+        Some((session, request, target))
     }
 
     /// Asks for the definition the DDL view of the tab `id` shows,
@@ -8111,7 +9307,8 @@ impl App {
     /// [`App::copy`], of the grid in front in `tab`.
     pub fn copy_in(&self, tab: ConnTabId, pick: Pick, how: How) -> Option<Copying> {
         let workspace = self.workspace(tab)?;
-        let dialect = workspace.driver.dialect();
+        // A grid of rows is SQL's: Redis copies its values itself.
+        let dialect = workspace.driver.dialect()?;
         if let Some(object) = workspace.active_object_tab() {
             let mut selected = object.selected()?;
             if pick == Pick::CursorRow {
@@ -8331,40 +9528,47 @@ impl App {
     /// point or back to 13. Saved at once, and told for 4 s in the toast
     /// or the status line. The Settings window changes them unsaid.
     fn resize(&mut self, larger: Option<bool>) {
-        use crate::i18n::gettext;
+        use crate::i18n::msgid;
         let reset = self
             .keymap
             .key(self.layout(), crate::keymap::Command::DefaultTextSize);
+        // A change refused is said in the notice: no size to tell.
         if self.look.terminal {
-            self.change_settings(|settings| {
+            if !self.change_settings(|settings| {
                 settings.font_size = larger.map(|larger| settings.stepped_font_size(true, larger));
-            });
+            }) {
+                return;
+            }
             let size = self.settings.font_size_in(true).text();
             // A key that resets it is named; a `[keys]` line can leave none.
             let words = if reset.as_str().is_empty() {
-                "font size {size}"
+                msgid("font size {size}")
             } else {
-                "font size {size} · {key} resets"
+                msgid("font size {size} · {key} resets")
             };
             self.said = Some(
-                gettext(self.locale, words)
+                words
+                    .say(self.locale)
                     .replace("{size}", &size)
                     .replace("{key}", reset.as_str()),
             );
         } else {
-            self.change_settings(|settings| {
+            if !self.change_settings(|settings| {
                 settings.ui_scale = larger.map_or(crate::settings::UiScale::DEFAULT, |larger| {
                     settings.ui_scale.stepped(larger)
                 });
-            });
+            }) {
+                return;
+            }
             let scale = self.settings.ui_scale;
             let words = if reset.as_str().is_empty() {
-                "Interface {percent}% · {px} px text"
+                msgid("Interface {percent}% · {px} px text")
             } else {
-                "Interface {percent}% · {px} px text · {key} resets"
+                msgid("Interface {percent}% · {px} px text · {key} resets")
             };
             self.said = Some(
-                gettext(self.locale, words)
+                words
+                    .say(self.locale)
                     .replace("{percent}", &scale.percent().to_string())
                     .replace("{px}", &scale.text_px().to_string())
                     .replace("{key}", reset.as_str()),
@@ -8746,7 +9950,7 @@ impl App {
         if self.pin_told.as_deref() == Some(pin) || !seen {
             return;
         }
-        let said = gettext(self.locale, crate::ui::settings::pin_missing(&self.themes));
+        let said = crate::ui::settings::pin_missing(&self.themes).say(self.locale);
         let said = self.look.label(&said).replace("{name}", pin);
         crate::ui::toast::say(ctx, &said);
         self.pin_told = Some(pin.to_owned());
@@ -8861,6 +10065,43 @@ fn use_typed_url(form: &mut ConnectionForm) -> bool {
 /// Fills the form from its URL field and leaves the URL mode, or says why
 /// the URL cannot be used: then the form is as it was, the URL too.
 fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
+    // A folder or a file's path: a Files connection over it.
+    if let Some(source) = files_path(&form.url) {
+        let name = match &source {
+            tabletist_db::files::Source::Folder(folder) => folder.clone(),
+            tabletist_db::files::Source::Files(files) => files
+                .first()
+                .and_then(|file| file.parent())
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_default(),
+        };
+        if form.name.trim().is_empty() {
+            form.name = crate::model::file_name(&name.display().to_string());
+        }
+        form.retype(Driver::Files);
+        match source {
+            tabletist_db::files::Source::Folder(folder) => {
+                form.files_kind = crate::model::FilesKind::Folder;
+                form.files_folder = tabletist_db::files::shown(&folder);
+            }
+            tabletist_db::files::Source::Files(files) => {
+                form.files_kind = crate::model::FilesKind::Files;
+                form.files_list = files
+                    .iter()
+                    .map(|file| tabletist_db::files::shown(file))
+                    .collect();
+            }
+        }
+        form.follow_agents_default();
+        form.url.clear();
+        form.message = None;
+        form.url_mode = false;
+        return Ok(());
+    }
+    // A SQLite database's path, as its URL would name it.
+    if let Some(path) = pasted_path(&form.url).filter(|path| sqlite_file(path)) {
+        form.url = format!("sqlite:{}", path.display());
+    }
     let tabletist_db::ParsedUrl {
         spec,
         secrets,
@@ -8878,25 +10119,43 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
             if form.name.trim().is_empty() {
                 form.name = crate::model::file_name(&path);
             }
-            form.driver = Driver::Sqlite;
+            form.retype(Driver::Sqlite);
             form.sqlite_path = path;
         }
         Driver::BigQuery => {
             if form.name.trim().is_empty() {
                 form.name = spec.database.clone();
             }
-            form.driver = Driver::BigQuery;
+            form.retype(Driver::BigQuery);
             form.database = spec.database;
             form.bigquery_key = spec
                 .bigquery_key
                 .map(|path| path.display().to_string())
                 .unwrap_or_default();
         }
+        Driver::Redis => {
+            if form.name.trim().is_empty() {
+                form.name = spec.summary();
+            }
+            form.take_redis(&spec);
+            // The dots the live URL shows stand for the password kept.
+            if let Some(password) = secrets
+                .password
+                .filter(|password| password != crate::model::REDIS_URL_DOTS)
+            {
+                form.password = password;
+            }
+            if form.password_mode == PasswordMode::None {
+                form.password_mode = PasswordMode::Keyring;
+            }
+        }
+        // No URL names a Files connection.
+        Driver::Files => {}
         Driver::Postgres | Driver::MySql => {
             if form.name.trim().is_empty() {
                 form.name = spec.summary();
             }
-            form.driver = spec.driver;
+            form.retype(spec.driver);
             form.host = spec.host;
             form.port = spec.port.to_string();
             form.user = spec.user;
@@ -8927,6 +10186,66 @@ fn apply_url(form: &mut ConnectionForm) -> Result<(), String> {
     form.message = None;
     form.url_mode = false;
     Ok(())
+}
+
+/// What Save asks before a used connection becomes another type: what it
+/// loses, and that Save again changes it.
+fn retype_question(name: &str, from: Driver, to: Driver, rules: bool) -> String {
+    let loses = match from {
+        Driver::Postgres | Driver::MySql => "Its server settings will be removed.",
+        Driver::Sqlite => "Its database file will be removed from it.",
+        Driver::BigQuery => "Its BigQuery settings will be removed.",
+        Driver::Redis => "Its Redis settings will be removed.",
+        Driver::Files => "Its folder or files will be removed from it.",
+    };
+    // A Files connection keeps no hidden tables and no masked columns.
+    let agents = match (to, rules) {
+        (Driver::Files, true) => " What agents may not read or get masked is taken off too.",
+        (Driver::Files, false)
+        | (
+            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Redis,
+            _,
+        ) => "",
+    };
+    format!(
+        "Change {name} from {} to {}? {loses}{agents} Save again to change it.",
+        from.label(),
+        to.label()
+    )
+}
+
+/// The path `text` is, where it is one (`/…`, `~…`, `C:\…`), with `~`
+/// read as the home folder: a URL or a word is none.
+fn pasted_path(text: &str) -> Option<std::path::PathBuf> {
+    let text = text.trim();
+    let windows_drive =
+        text.len() > 2 && text.as_bytes()[0].is_ascii_alphabetic() && text[1..].starts_with(":\\");
+    (text.starts_with('/') || text.starts_with('~') || windows_drive)
+        .then(|| tabletist_db::files::expanded(std::path::Path::new(text)))
+}
+
+/// Whether `path` names a SQLite database by its extension, as the SQLite
+/// picker's filter does.
+fn sqlite_file(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["db", "sqlite", "sqlite3", "db3"]
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+}
+
+/// What a pasted path opens as a Files connection: a data file's path is
+/// a list of that file, any other path a folder, but a SQLite database's,
+/// which opens as SQLite. `None` for text that is no path (a URL, a
+/// word). Read from the text alone: the disk is the backend's.
+fn files_path(text: &str) -> Option<tabletist_db::files::Source> {
+    let path = pasted_path(text).filter(|path| !sqlite_file(path))?;
+    Some(match tabletist_db::files::Format::of(&path) {
+        Some(_) => tabletist_db::files::Source::Files(vec![path]),
+        None => tabletist_db::files::Source::Folder(path),
+    })
 }
 
 /// `text` with every byte outside `range` blanked, but its line breaks: the
@@ -9065,23 +10384,21 @@ pub fn copy_said(locale: crate::i18n::Locale, copying: &Copying, how: How) -> St
     use crate::i18n::{counted, gettext};
     match &copying.copied {
         Copied::TooManyRows(rows) => gettext(locale, "That's {rows} rows. Export to a file?")
-            .replace("{rows}", &crate::format::group_digits(*rows as u64)),
+            .replace("{rows}", &crate::i18n::number(locale, *rows as u64)),
         Copied::TooLarge => gettext(locale, "That's over 20 MB. Export to a file?").into_owned(),
         Copied::Text { statements, .. } => {
             let size = (copying.rows, copying.cols);
             let what = crate::selection::size_words(locale, size, copying.whole_rows);
-            let copied = gettext(locale, "Copied");
             match how {
                 How::ColumnNames => {
                     let names = counted(locale, copying.cols, "column name", "column names");
-                    format!("{copied} {names}")
+                    gettext(locale, "Copied {what}").replace("{what}", &names)
                 }
-                How::Plain => format!("{copied} {what} {} TSV", gettext(locale, "as")),
+                How::Plain => gettext(locale, "Copied {what} as TSV").replace("{what}", &what),
                 How::As(format) => {
-                    let said = format!(
-                        "{copied} {what} {} {}",
-                        gettext(locale, "as"),
-                        format.name()
+                    let said = crate::i18n::fill(
+                        &gettext(locale, "Copied {what} as {format}"),
+                        &[("{what}", &what), ("{format}", format.name())],
                     );
                     if format == crate::export::Format::SqlInsert {
                         let made = counted(locale, *statements, "statement", "statements");
@@ -9300,8 +10617,9 @@ fn logged_statement(driver: Driver, sql: &str, params: Option<&str>) -> String {
                 let place = at + 1;
                 let named = match driver {
                     Driver::Postgres => format!("${place}"),
-                    Driver::Sqlite | Driver::BigQuery => format!("?{place}"),
-                    Driver::MySql => format!("? #{place}"),
+                    // Redis logs no statement; its place is a number too.
+                    Driver::Sqlite | Driver::BigQuery | Driver::Redis => format!("?{place}"),
+                    Driver::MySql | Driver::Files => format!("? #{place}"),
                 };
                 text.push_str(&format!("-- {named} = {value}\n"));
             }
@@ -9319,6 +10637,34 @@ fn logged_statement(driver: Driver, sql: &str, params: Option<&str>) -> String {
     }
     text.push_str(sql);
     text
+}
+
+/// Holds `request` as the Files Test whose check in full the dialog waits
+/// for, from the moment it is sent: the backend starts the check as soon as
+/// the Test answers, and only the App can stop it. Another one held is
+/// stopped. Nothing for another type's Test, which checks nothing.
+fn hold_check(
+    held: &mut Option<RequestId>,
+    backend: &mut Backend,
+    spec: &tabletist_db::ConnectSpec,
+    request: RequestId,
+) {
+    let files = match spec.driver {
+        tabletist_db::Driver::Files => true,
+        tabletist_db::Driver::Postgres
+        | tabletist_db::Driver::MySql
+        | tabletist_db::Driver::Sqlite
+        | tabletist_db::Driver::BigQuery
+        | tabletist_db::Driver::Redis => false,
+    };
+    if !files {
+        return;
+    }
+    if let Some(old) = held.replace(request)
+        && old != request
+    {
+        backend.send(Command::StopCheck { request: old });
+    }
 }
 
 #[cfg(test)]
@@ -10336,21 +11682,99 @@ mod tests {
         assert!(
             matches!(app.backend.sent.last(), Some(Command::Close { session: s }) if *s == session)
         );
-        // With the picker open in a tab of its own, the connection's tab
-        // closes and the picker shows.
+        // The last one, with the picker open in a tab of its own: the
+        // connection's tab closes and the picker shows.
         let (first, session, _) = connect(&mut app);
-        let second = connect_another(&mut app);
         app.apply(Action::ShowConnections);
         let picker = app.active_tab_id();
+        app.apply(Action::ActivateConnTab(first));
         app.apply(Action::Disconnect(first));
-        assert_eq!(ids(&app), [second.0, picker.0]);
+        assert_eq!(ids(&app), [picker.0]);
         assert_eq!(app.active_tab_id(), picker);
-        assert!(
-            app.backend
-                .sent
-                .iter()
-                .any(|command| matches!(command, Command::Close { session: s } if *s == session))
-        );
+        assert!(closed(&app, session));
+    }
+
+    fn closed(app: &App, session: SessionId) -> bool {
+        app.backend
+            .sent
+            .iter()
+            .any(|command| matches!(command, Command::Close { session: s } if *s == session))
+    }
+
+    #[test]
+    fn disconnecting_with_another_connection_open_closes_the_tab_and_shows_it() {
+        let (mut app, _dir) = app();
+        let (first, _, _) = connect(&mut app);
+        let second = connect_another(&mut app);
+        let session = app.workspace(second).unwrap().session;
+        app.apply(Action::Disconnect(second));
+        assert_eq!(ids(&app), [first.0], "no picker opened");
+        assert_eq!(app.active_tab_id(), first);
+        assert!(closed(&app, session));
+        // Disconnected, the last connection's tab becomes the picker.
+        app.apply(Action::Disconnect(first));
+        assert_eq!(ids(&app), [first.0]);
+        assert!(matches!(
+            app.active_tab().content,
+            ConnTabContent::Picker(_)
+        ));
+    }
+
+    #[test]
+    fn cancelling_a_connect_goes_back_to_the_picker_with_others_open() {
+        let (mut app, _dir) = app();
+        let (first, _, _) = connect(&mut app);
+        // No picker open: the tab connecting becomes the picker again.
+        let (second, session, _) = {
+            app.apply(Action::ShowConnections);
+            connect(&mut app)
+        };
+        app.apply(Action::CancelConnecting(second));
+        assert_eq!(ids(&app), [first.0, second.0]);
+        assert_eq!(app.active_tab_id(), second);
+        assert!(matches!(
+            app.active_tab().content,
+            ConnTabContent::Picker(_)
+        ));
+        assert!(closed(&app, session));
+        // With the picker in a tab of its own, the tab closes and the
+        // picker shows, not the other connection.
+        let third = connect_another(&mut app);
+        assert_eq!(third, second, "the picker's tab connects");
+        app.apply(Action::ShowConnections);
+        let picker = app.active_tab_id();
+        app.apply(Action::ActivateConnTab(third));
+        app.apply(Action::CancelConnecting(third));
+        assert_eq!(ids(&app), [first.0, picker.0]);
+        assert_eq!(app.active_tab_id(), picker);
+    }
+
+    #[test]
+    fn disconnecting_shows_the_next_connection_and_not_the_picker() {
+        let (mut app, _dir) = app();
+        let (first, _, _) = connect(&mut app);
+        let second = connect_another(&mut app);
+        let third = connect_another(&mut app);
+        // The one after it shows, as closing the tab shows it.
+        app.apply(Action::ActivateConnTab(second));
+        app.apply(Action::Disconnect(second));
+        assert_eq!(ids(&app), [first.0, third.0]);
+        assert_eq!(app.active_tab_id(), third);
+        // With the picker after it, the connection before it shows.
+        app.apply(Action::ShowConnections);
+        let picker = app.active_tab_id();
+        app.apply(Action::ActivateConnTab(third));
+        let session = app.workspace(third).unwrap().session;
+        app.apply(Action::Disconnect(third));
+        assert_eq!(ids(&app), [first.0, picker.0]);
+        assert_eq!(app.active_tab_id(), first);
+        assert!(closed(&app, session));
+        // A connection disconnected behind the one shown leaves it shown.
+        let fourth = connect_another(&mut app);
+        assert_eq!(fourth, picker, "the picker's tab connects");
+        app.apply(Action::Disconnect(first));
+        assert_eq!(ids(&app), [fourth.0]);
+        assert_eq!(app.active_tab_id(), fourth);
     }
 
     #[test]
@@ -10441,10 +11865,12 @@ mod tests {
         let saved = SavedConnection {
             id: ConnectionId::new(),
             name: "Local".into(),
+            group: None,
             environment: crate::env::Environment::Dev,
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec: ConnectSpec::sqlite("/tmp/local.db"),
             agents: Default::default(),
         };
@@ -13137,7 +14563,7 @@ masked = ["orders.email"]
         assert!(form(&mut app).test_started.is_some());
         app.apply(Action::Backend(Event::Tested {
             request,
-            result: Ok(()),
+            result: Ok(None),
         }));
         assert_eq!(form(&mut app).test, TestState::Passed);
         assert!(form(&mut app).test_took.is_some());
@@ -13195,7 +14621,7 @@ masked = ["orders.email"]
         };
         app.apply(Action::Backend(Event::Tested {
             request: RequestId(request.0 + 1000),
-            result: Ok(()),
+            result: Ok(None),
         }));
         assert!(matches!(form(&mut app).test, TestState::Running(_)));
         app.apply(Action::Backend(Event::Tested {
@@ -13208,7 +14634,7 @@ masked = ["orders.email"]
         app.apply(Action::CloseDialog);
         app.apply(Action::Backend(Event::Tested {
             request,
-            result: Ok(()),
+            result: Ok(None),
         }));
         assert!(app.dialog.is_none());
     }
@@ -13406,10 +14832,14 @@ masked = ["orders.email"]
         let before = harness.app.backend.sent.len();
         harness.app.apply(Action::RefreshTree(tab));
         let new: Vec<_> = harness.app.backend.sent[before..].iter().collect();
-        assert!(new.iter().any(|c| matches!(c, Command::ListSchemas { .. })));
+        // `main`, the default, with the schemas.
         assert!(
             new.iter()
-                .any(|c| matches!(c, Command::ListObjects { schema, .. } if schema == "main"))
+                .any(|c| matches!(c, Command::ListTree { schema, .. } if schema == "main"))
+        );
+        assert!(
+            !new.iter()
+                .any(|c| matches!(c, Command::ListSchemas { .. } | Command::ListObjects { .. }))
         );
     }
 
@@ -13426,7 +14856,9 @@ masked = ["orders.email"]
             tab,
             schema: "main".into(),
         };
-        // Folded: its tables are not the refresh's to load again.
+        // Folded: its tables are not the refresh's to load again on their
+        // own. As the default, they come with the schemas, which unfold it
+        // again when they answer.
         harness.app.apply(toggle());
         let before = harness.app.backend.sent.len();
         harness.app.apply(Action::RefreshTree(tab));
@@ -13434,12 +14866,40 @@ masked = ["orders.email"]
         assert!(!new.iter().any(|c| matches!(c, Command::ListObjects { .. })));
         let node = &harness.app.workspace(tab).unwrap().tree.nodes["main"];
         assert!(node.open_groups.contains("order"), "the user's stays");
+        assert!(!node.expanded && node.objects.is_loading());
+        crate::testing::answer_tree(
+            &mut harness.app,
+            vec!["main".into()],
+            crate::testing::fixture_objects(),
+        );
+        let node = &harness.app.workspace(tab).unwrap().tree.nodes["main"];
+        assert!(node.expanded && node.objects.value.is_some());
+        assert!(node.open_groups.contains("order"), "the user's stays");
+    }
+
+    #[test]
+    fn refreshing_the_tree_forgets_the_names_of_a_folded_schema_other_than_the_default() {
+        let mut harness = Harness::new();
+        let tab = harness.connect_fake();
+        let workspace = harness.app.workspace_mut(tab).unwrap();
+        let other = workspace.tree.nodes.entry("audit".into()).or_default();
+        other.objects.value = Some(Vec::new());
+        other.open_groups.insert("log_".into());
+        let before = harness.app.backend.sent.len();
+        harness.app.apply(Action::RefreshTree(tab));
+        let new = &harness.app.backend.sent[before..];
+        assert!(!new.iter().any(|c| matches!(c, Command::ListObjects { .. })));
+        let node = &harness.app.workspace(tab).unwrap().tree.nodes["audit"];
+        assert!(node.open_groups.contains("log_"), "the user's stays");
         // Its names are forgotten, and load again once it is unfolded.
         assert!(node.objects.needs_load());
-        harness.app.apply(toggle());
+        harness.app.apply(Action::ToggleSchema {
+            tab,
+            schema: "audit".into(),
+        });
         assert!(matches!(
             last_sent(&harness.app),
-            Command::ListObjects { schema, .. } if schema == "main"
+            Command::ListObjects { schema, .. } if schema == "audit"
         ));
     }
 
@@ -13494,14 +14954,9 @@ masked = ["orders.email"]
             access: crate::testing::asked_access(&harness.app),
         }));
         let new: Vec<_> = harness.app.backend.sent[before..].iter().collect();
-        assert!(
-            new.iter()
-                .any(|c| matches!(c, Command::ListSchemas { session: s, .. } if *s == session))
-        );
-        assert!(
-            new.iter()
-                .any(|c| matches!(c, Command::ListObjects { session: s, .. } if *s == session))
-        );
+        assert!(new.iter().any(
+            |c| matches!(c, Command::ListTree { session: s, schema, .. } if *s == session && schema == "main")
+        ));
         assert!(
             new.iter()
                 .any(|c| matches!(c, Command::FetchRows { session: s, .. } if *s == session))
@@ -13958,10 +15413,12 @@ masked = ["orders.email"]
         harness.app.workspace(tab).unwrap().object_tab(id).unwrap()
     }
 
+    /// The query of the last page asked for: alone, or with the
+    /// structure as a table opens.
     fn last_query(harness: &Harness) -> tabletist_db::RowQuery {
         match last_sent(&harness.app) {
-            Command::FetchRows { query, .. } => query.clone(),
-            other => panic!("expected FetchRows, got {other:?}"),
+            Command::FetchRows { query, .. } | Command::Open { query, .. } => query.clone(),
+            other => panic!("expected FetchRows or Open, got {other:?}"),
         }
     }
 
@@ -14056,7 +15513,8 @@ masked = ["orders.email"]
     fn start_run(harness: &mut Harness, tab: ConnTabId, id: TabId) -> RequestId {
         let request = RequestId(harness.app.next_id());
         let workspace = harness.app.workspace_mut(tab).unwrap();
-        let statements = tabletist_db::sql::statements(workspace.driver.dialect(), "SELECT 1");
+        let statements =
+            tabletist_db::sql::statements(workspace.driver.dialect().unwrap(), "SELECT 1");
         let superseded = workspace.sql_tab_mut(id).unwrap().start_run(
             request,
             statements,
@@ -15138,7 +16596,7 @@ masked = ["orders.email"]
             harness.answer_sql(Ok(outcome), None);
             let listed = harness.app.backend.sent[sent..]
                 .iter()
-                .any(|command| matches!(command, Command::ListSchemas { .. }));
+                .any(|command| matches!(command, Command::ListTree { .. }));
             assert_eq!(listed, refreshes, "{text}");
         }
     }
@@ -15289,6 +16747,47 @@ masked = ["orders.email"]
                 "{outcome:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_change_that_would_make_the_settings_file_too_long_is_not_saved() {
+        let mut harness = Harness::new();
+        // 998 lines, with no `[sidebar]` table: the table would make 1,001.
+        let text = format!("[data]\n{}", "# note\n".repeat(997));
+        harness.app.settings_file.text = text.clone();
+        let sent = harness.app.backend.sent.len();
+        harness
+            .app
+            .change_settings(|settings| settings.show_system_schemas = true);
+        assert_eq!(harness.app.backend.sent.len(), sent, "nothing saved");
+        assert_eq!(harness.app.settings_file.text, text);
+        assert!(!harness.app.settings.show_system_schemas);
+        let notice = harness.app.notice.take().unwrap_or_default();
+        assert!(notice.starts_with("Could not save "), "{notice}");
+        // One line more, in the table the file has, fits and is saved.
+        harness
+            .app
+            .change_settings(|settings| settings.page_size = 500);
+        assert!(matches!(
+            last_sent(&harness.app),
+            Command::Save { file: StateFile::Settings(text), .. }
+                if Settings::from_toml(text).settings.page_size == 500
+        ));
+        assert_eq!(harness.app.notice, None);
+        // The toolbar's limit, refused, leaves its tab as it was too.
+        let (tab, id) = new_sql(&mut harness);
+        let limit = harness.app.sql_tab_mut(tab, id).unwrap().limit;
+        let text = harness.app.settings_file.text.clone();
+        let sent = harness.app.backend.sent.len();
+        harness.app.apply(Action::SetSqlLimit {
+            tab,
+            sql_tab: id,
+            limit: limit + 100,
+        });
+        assert_eq!(harness.app.backend.sent.len(), sent, "nothing saved");
+        assert_eq!(harness.app.settings_file.text, text);
+        assert_eq!(harness.app.sql_tab_mut(tab, id).unwrap().limit, limit);
+        assert!(harness.app.notice.is_some());
     }
 
     #[test]
@@ -15718,9 +17217,7 @@ masked = ["orders.email"]
         let tab = connect_tab(&mut harness);
         let id = open(&mut harness, tab, "users", true);
         let (session, first) = match last_sent(&harness.app) {
-            Command::FetchRows {
-                session, request, ..
-            } => (*session, *request),
+            Command::Open { session, rows, .. } => (*session, *rows),
             other => panic!("{other:?}"),
         };
         harness.app.apply(Action::SortBy {
@@ -15835,6 +17332,42 @@ masked = ["orders.email"]
     }
 
     #[test]
+    fn opening_a_table_asks_for_its_structure_and_first_page_in_one_command() {
+        let mut harness = Harness::new();
+        let tab = connect_tab(&mut harness);
+        let sent = harness.app.backend.sent.len();
+        let id = open(&mut harness, tab, "users", true);
+        let opened = object(&harness, tab, id);
+        let (structure, rows) = (
+            opened.structure.pending.unwrap(),
+            opened.rows.pending.unwrap(),
+        );
+        let session = harness.app.workspace(tab).unwrap().session;
+        // Beside the recents, saved as the table opens.
+        let asked: Vec<&Command> = harness.app.backend.sent[sent..]
+            .iter()
+            .filter(|command| !matches!(command, Command::Save { .. }))
+            .collect();
+        match asked.as_slice() {
+            [
+                Command::Open {
+                    session: s,
+                    structure: asked_structure,
+                    rows: asked_rows,
+                    object,
+                    query,
+                },
+            ] => {
+                assert_eq!(*s, session);
+                assert_eq!((*asked_structure, *asked_rows), (structure, rows));
+                assert_eq!(*object, users());
+                assert_eq!(*query, opened.query);
+            }
+            other => panic!("expected one Open, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn opening_describes_once_for_the_keys() {
         let mut harness = Harness::new();
         let tab = connect_tab(&mut harness);
@@ -15846,7 +17379,7 @@ masked = ["orders.email"]
                 .backend
                 .sent
                 .iter()
-                .filter(|command| matches!(command, Command::Describe { object, .. } if *object == users()))
+                .filter(|command| matches!(command, Command::Describe { object, .. } | Command::Open { object, .. } if *object == users()))
                 .count()
         };
         assert_eq!(describes(&harness), 1);
@@ -16014,10 +17547,12 @@ masked = ["orders.email"]
         let saved = SavedConnection {
             id: ConnectionId::new(),
             name: "Prod".into(),
+            group: None,
             environment: crate::env::Environment::Production,
             read_only: None,
             password: mode,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         };
@@ -16588,7 +18123,8 @@ masked = ["orders.email"]
         let id = TabId(app.next_id());
         let run = RequestId(app.next_id());
         let workspace = app.workspace_mut(tab).unwrap();
-        let statements = tabletist_db::sql::statements(workspace.driver.dialect(), "SELECT 1");
+        let statements =
+            tabletist_db::sql::statements(workspace.driver.dialect().unwrap(), "SELECT 1");
         let _ = workspace.push_sql_tab(id, 1_000, None).start_run(
             run,
             statements,
@@ -16834,6 +18370,424 @@ masked = ["orders.email"]
             PasswordMode::Ask
         );
         assert!(sent_secrets(&app).is_empty());
+    }
+
+    /// A password a command prints is the backend's to fetch: the connect
+    /// goes out at once with the command and no password, and with it
+    /// again on Reconnect, which runs it again. Neither a command that
+    /// failed nor a token the server refused asks anybody.
+    #[test]
+    fn a_password_command_connects_unasked_and_runs_again_on_reconnect() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        let words: Vec<String> = vec!["gcloud".into(), "sql".into(), "generate-login-token".into()];
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .password_command = words.clone();
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect { tab, conn });
+        let connect = |app: &App| match app.backend.sent.last() {
+            Some(Command::Connect {
+                session,
+                request,
+                secrets,
+                password_command,
+                ..
+            }) => {
+                assert_eq!(secrets.password, None);
+                assert_eq!(password_command.as_deref(), Some(&words[..]));
+                (*session, *request)
+            }
+            other => panic!("{other:?}"),
+        };
+        let (mut session, mut request) = connect(&app);
+        for error in [
+            Error::PasswordCommand(tabletist_db::PasswordCommandFailure::Status {
+                code: Some(1),
+                stderr: None,
+            }),
+            Error::Auth("the token has expired".into()),
+        ] {
+            app.apply(Action::Backend(Event::ConnectFailed {
+                session,
+                request,
+                error,
+            }));
+            assert!(app.dialog.is_none(), "nobody is asked");
+            assert!(app.workspace(tab).unwrap().needs_prompt.is_none());
+            app.apply(Action::Reconnect(tab));
+            (session, request) = connect(&app);
+        }
+        assert!(sent_secrets(&app).is_empty(), "the keyring is never read");
+    }
+
+    /// The failure card says to change the command in the connection's
+    /// settings: once it is saved, Reconnect on the open tab runs the
+    /// command as it was fixed. A tab whose server the edit changed keeps
+    /// the command it opened with.
+    #[test]
+    fn reconnect_runs_the_password_command_as_it_was_edited() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .password_command = vec!["gcloud".into()];
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect {
+            tab,
+            conn: conn.clone(),
+        });
+        let sent = |app: &App| match app.backend.sent.last() {
+            Some(Command::Connect {
+                session,
+                request,
+                password_command,
+                ..
+            }) => (*session, *request, password_command.clone().unwrap()),
+            other => panic!("{other:?}"),
+        };
+        let (session, request, _) = sent(&app);
+        app.apply(Action::Backend(Event::ConnectFailed {
+            session,
+            request,
+            error: Error::PasswordCommand(tabletist_db::PasswordCommandFailure::Start(
+                "No such file or directory".into(),
+            )),
+        }));
+        app.apply(Action::EditConnection(conn.clone()));
+        form(&mut app).password_command =
+            "/opt/homebrew/bin/gcloud sql generate-login-token".into();
+        app.apply(Action::SaveConnection { connect: false });
+        app.apply(Action::Reconnect(tab));
+        let (session, request, words) = sent(&app);
+        assert_eq!(
+            words,
+            ["/opt/homebrew/bin/gcloud", "sql", "generate-login-token"]
+        );
+        app.apply(Action::Backend(Event::ConnectFailed {
+            session,
+            request,
+            error: Error::PasswordCommand(tabletist_db::PasswordCommandFailure::Nothing),
+        }));
+        app.apply(Action::EditConnection(conn));
+        form(&mut app).host = "elsewhere.example".into();
+        form(&mut app).password_command = "token-for-elsewhere".into();
+        app.apply(Action::SaveConnection { connect: false });
+        app.apply(Action::Reconnect(tab));
+        assert_eq!(
+            sent(&app).2,
+            ["/opt/homebrew/bin/gcloud", "sql", "generate-login-token"]
+        );
+    }
+
+    /// Why a password command cannot be tested or saved is said in the
+    /// person's language, by the Test and by Save alike.
+    #[test]
+    fn a_password_command_that_cannot_be_used_is_refused_in_the_persons_language() {
+        let (mut app, _dir) = app();
+        app.locale = crate::i18n::Locale::Russian;
+        let conn = postgres_saved(&mut app, PasswordMode::Keyring);
+        app.apply(Action::EditConnection(conn));
+        form(&mut app).set_runs_command(true);
+        form(&mut app).password_command = "token 'prod".into();
+        app.apply(Action::TestConnection);
+        assert!(
+            matches!(
+                &form(&mut app).test,
+                TestState::Failed(message) if message == "В команде для пароля не закрыта кавычка."
+            ),
+            "{:?}",
+            form(&mut app).test
+        );
+        form(&mut app).password_command = "  ".into();
+        app.apply(Action::SaveConnection { connect: false });
+        assert_eq!(
+            form(&mut app).message.as_deref(),
+            Some("Укажите команду, которая выводит пароль.")
+        );
+    }
+
+    /// A connection saved to run a command while its tab still read the
+    /// keyring for the password connects with the command once the read
+    /// answers, and asks for nothing, whatever the keyring held.
+    #[test]
+    fn a_keyring_read_that_ends_after_a_switch_to_a_command_runs_the_command() {
+        for result in [Ok(None), Err("locked".to_owned())] {
+            let (mut app, _dir) = app();
+            let conn = postgres_saved(&mut app, PasswordMode::Keyring);
+            let tab = app.active_tab_id();
+            app.apply(Action::Connect {
+                tab,
+                conn: conn.clone(),
+            });
+            let Some(Command::LoadSecret { request, .. }) = app.backend.sent.last() else {
+                panic!("expected the keyring read")
+            };
+            let request = *request;
+            app.apply(Action::EditConnection(conn));
+            form(&mut app).set_runs_command(true);
+            form(&mut app).password_command = "token".into();
+            app.apply(Action::SaveConnection { connect: false });
+            app.apply(Action::Backend(Event::SecretLoaded { request, result }));
+            assert!(app.dialog.is_none(), "{:?}", app.dialog);
+            assert!(app.workspace(tab).unwrap().needs_prompt.is_none());
+            match app.backend.sent.last() {
+                Some(Command::Connect {
+                    password_command, ..
+                }) => assert_eq!(password_command.as_deref(), Some(&["token".to_owned()][..])),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// A password typed at the prompt is written to the keyring once the
+    /// server takes it. If the person switched the connection to a command
+    /// before that write ended, the command stays, and the password the
+    /// write left in the keyring is deleted.
+    #[test]
+    fn a_keyring_write_that_ends_after_a_switch_to_a_command_keeps_the_command() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Ask);
+        app.store_secret(&conn, false, Some(SecretString("pw".into())), true);
+        let Some(Command::StoreSecret { request, .. }) = app.backend.sent.last() else {
+            panic!("expected the keyring write")
+        };
+        let request = *request;
+        {
+            let saved = app
+                .connections
+                .connections
+                .iter_mut()
+                .find(|saved| saved.id == conn)
+                .unwrap();
+            saved.password = PasswordMode::Command;
+            saved.password_command = vec!["token".into()];
+        }
+        app.apply(Action::Backend(Event::SecretStored {
+            request,
+            result: Ok(()),
+        }));
+        assert_eq!(
+            app.connections.get(&conn).unwrap().password,
+            PasswordMode::Command
+        );
+        assert!(matches!(
+            app.backend.sent.last(),
+            Some(Command::StoreSecret { secret: None, account, .. })
+                if *account == password_account(&conn)
+        ));
+    }
+
+    /// A keyring write that ends while a window still runs the password
+    /// command it opened with (the connection was switched to Ask and its
+    /// server changed since) leaves that window its command.
+    #[test]
+    fn a_keyring_write_leaves_a_window_that_runs_a_command_its_command() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .password_command = vec!["token".into()];
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect {
+            tab,
+            conn: conn.clone(),
+        });
+        {
+            let saved = app
+                .connections
+                .connections
+                .iter_mut()
+                .find(|saved| saved.id == conn)
+                .unwrap();
+            saved.password = PasswordMode::Ask;
+            saved.password_command = Vec::new();
+        }
+        app.store_secret(&conn, false, Some(SecretString("pw".into())), true);
+        let Some(Command::StoreSecret { request, .. }) = app.backend.sent.last() else {
+            panic!("expected the keyring write")
+        };
+        let request = *request;
+        app.apply(Action::Backend(Event::SecretStored {
+            request,
+            result: Ok(()),
+        }));
+        assert_eq!(
+            app.connections.get(&conn).unwrap().password,
+            PasswordMode::Keyring
+        );
+        let workspace = app.workspace(tab).unwrap();
+        assert_eq!(workspace.password_mode, PasswordMode::Command);
+        assert_eq!(workspace.password_command, ["token"]);
+    }
+
+    /// A password saved for the connection's new server is not one a
+    /// window still on its old server reads: that window keeps asking.
+    #[test]
+    fn a_keyring_write_for_a_new_server_leaves_a_window_on_the_old_one_asking() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Ask);
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect {
+            tab,
+            conn: conn.clone(),
+        });
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .spec
+            .host = "elsewhere.example".into();
+        app.store_secret(&conn, false, Some(SecretString("pw".into())), true);
+        let Some(Command::StoreSecret { request, .. }) = app.backend.sent.last() else {
+            panic!("expected the keyring write")
+        };
+        let request = *request;
+        app.apply(Action::Backend(Event::SecretStored {
+            request,
+            result: Ok(()),
+        }));
+        assert_eq!(
+            app.connections.get(&conn).unwrap().password,
+            PasswordMode::Keyring
+        );
+        assert_eq!(app.workspace(tab).unwrap().password_mode, PasswordMode::Ask);
+    }
+
+    /// Another database opened beside a window is on that window's server,
+    /// and gets its password as the window does: a command the saved
+    /// connection was given since, for its new server, is not run for it.
+    #[test]
+    fn another_database_beside_a_window_runs_the_windows_command() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        let set_command = |app: &mut App, words: &[&str]| {
+            let saved = app
+                .connections
+                .connections
+                .iter_mut()
+                .find(|saved| saved.id == conn)
+                .unwrap();
+            saved.password_command = words.iter().map(|word| (*word).to_owned()).collect();
+        };
+        set_command(&mut app, &["old-token"]);
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect {
+            tab,
+            conn: conn.clone(),
+        });
+        // Edited since, for another server.
+        set_command(&mut app, &["new-token"]);
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .spec
+            .host = "elsewhere.example.com".into();
+        app.apply(Action::OpenDatabaseInNewWindow {
+            tab,
+            database: "reports".into(),
+        });
+        match app.backend.sent.last() {
+            Some(Command::Connect {
+                spec,
+                password_command,
+                ..
+            }) => {
+                assert_eq!(spec.host, "db.example.com");
+                assert_eq!(spec.database, "reports");
+                assert_eq!(
+                    password_command.as_deref(),
+                    Some(&["old-token".to_owned()][..])
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// An export opens a session of its own: it gets the command, to run
+    /// as that session opens, and no password of the tab's.
+    #[test]
+    fn an_export_from_a_password_command_connection_takes_the_command() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Command);
+        app.connections
+            .connections
+            .iter_mut()
+            .find(|saved| saved.id == conn)
+            .unwrap()
+            .password_command = vec!["gcloud".into(), "sql".into()];
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect { tab, conn });
+        app.workspace_mut(tab).unwrap().secrets.password = Some("stale".into());
+        let opener = app.export_opener(app.workspace(tab).unwrap());
+        assert_eq!(
+            opener.password_command.as_deref(),
+            Some(&["gcloud".to_owned(), "sql".into()][..])
+        );
+        assert_eq!(opener.secrets.password, None);
+        // A connection that keeps its password sends the tab's, and no
+        // command.
+        app.workspace_mut(tab).unwrap().password_mode = PasswordMode::Keyring;
+        let opener = app.export_opener(app.workspace(tab).unwrap());
+        assert_eq!(opener.password_command, None);
+        assert_eq!(opener.secrets.password.as_deref(), Some("stale"));
+    }
+
+    /// Ticking the box deletes the password the keyring kept, keeps
+    /// nothing typed, and the Test fetches its password from the command.
+    #[test]
+    fn switching_to_a_password_command_deletes_the_saved_password() {
+        let (mut app, _dir) = app();
+        let conn = postgres_saved(&mut app, PasswordMode::Keyring);
+        app.apply(Action::EditConnection(conn.clone()));
+        form(&mut app).password = "typed".into();
+        form(&mut app).set_runs_command(true);
+        form(&mut app).password_command = "aws rds generate-db-auth-token".into();
+        app.apply(Action::TestConnection);
+        match app.backend.sent.last() {
+            Some(Command::Test {
+                secrets,
+                password_command,
+                ..
+            }) => {
+                assert_eq!(secrets.password, None);
+                assert_eq!(
+                    password_command.as_deref(),
+                    Some(
+                        &[
+                            "aws".to_owned(),
+                            "rds".into(),
+                            "generate-db-auth-token".into()
+                        ][..]
+                    )
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        app.apply(Action::SaveConnection { connect: false });
+        let saved = app.connections.get(&conn).unwrap();
+        assert_eq!(saved.password, PasswordMode::Command);
+        assert_eq!(
+            saved.password_command,
+            ["aws", "rds", "generate-db-auth-token"]
+        );
+        assert!(matches!(
+            sent_secrets(&app).as_slice(),
+            [Command::StoreSecret { secret: None, account, .. }]
+                if *account == password_account(&conn)
+        ));
     }
 
     #[test]
@@ -17128,13 +19082,19 @@ masked = ["orders.email"]
         tab
     }
 
-    /// Answers the schemas' listing the last connect sent.
+    /// Answers the schemas' listing the last connect sent, alone or with
+    /// the guessed schema's objects.
     fn answer_schemas(app: &mut App, result: Result<Vec<String>, tabletist_db::Error>) {
         let Some((session, request)) = app.backend.sent.iter().rev().find_map(|c| match c {
-            Command::ListSchemas { session, request } => Some((*session, *request)),
+            Command::ListSchemas { session, request }
+            | Command::ListTree {
+                session,
+                schemas: request,
+                ..
+            } => Some((*session, *request)),
             _ => None,
         }) else {
-            panic!("expected ListSchemas");
+            panic!("expected ListSchemas or ListTree");
         };
         app.apply(Action::Backend(Event::Schemas {
             session,
@@ -17161,9 +19121,199 @@ masked = ["orders.email"]
         assert!(app.workspace(tab).unwrap().databases.is_loading());
         answer_schemas(&mut app, Ok(vec!["public".into()]));
         let at = |wanted: fn(&Command) -> bool| app.backend.sent.iter().position(wanted);
-        let objects = at(|c| matches!(c, Command::ListObjects { .. })).expect("ListObjects");
+        // Asked with the schemas, `public` guessed.
+        let objects = at(|c| matches!(c, Command::ListTree { schema, .. } if schema == "public"))
+            .expect("ListTree");
         let databases = at(|c| matches!(c, Command::ListDatabases { .. })).expect("ListDatabases");
         assert!(objects < databases);
+        assert_eq!(at(|c| matches!(c, Command::ListObjects { .. })), None);
+    }
+
+    /// The commands sent to list the tree: the schemas, alone or with a
+    /// schema's objects, and a schema's objects alone.
+    fn tree_commands(sent: &[Command]) -> Vec<String> {
+        sent.iter()
+            .filter_map(|command| match command {
+                Command::ListSchemas { .. } => Some("schemas".to_owned()),
+                Command::ListTree { schema, .. } => Some(format!("schemas and {schema}")),
+                Command::ListObjects { schema, .. } => Some(schema.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Answers the objects of the newest `ListTree` with one table,
+    /// `listed`.
+    fn answer_guessed_objects(app: &mut App, listed: &str) {
+        let (session, _, request, schema) = crate::testing::tree_asked(app);
+        app.apply(Action::Backend(Event::Objects {
+            session,
+            request,
+            schema,
+            result: Ok(vec![tabletist_db::ObjectInfo {
+                name: listed.into(),
+                kind: ObjectKind::Table,
+                estimated_rows: None,
+            }]),
+        }));
+    }
+
+    #[test]
+    fn a_connect_asks_for_the_schemas_and_the_default_schemas_tables_at_once() {
+        let (mut app, _dir) = app();
+        let tab = connected_postgres_unanswered(&mut app);
+        assert_eq!(tree_commands(&app.backend.sent), ["schemas and public"]);
+        let node = &app.workspace(tab).unwrap().tree.nodes["public"];
+        assert!(node.objects.is_loading() && !node.expanded);
+        answer_schemas(&mut app, Ok(vec!["public".into()]));
+        // The guess was right: it unfolds, and nothing more is asked.
+        assert_eq!(tree_commands(&app.backend.sent), ["schemas and public"]);
+        assert!(app.workspace(tab).unwrap().tree.nodes["public"].expanded);
+        answer_guessed_objects(&mut app, "books");
+        let node = &app.workspace(tab).unwrap().tree.nodes["public"];
+        assert_eq!(node.objects.value.as_ref().unwrap()[0].name, "books");
+    }
+
+    #[test]
+    fn a_wrong_guess_lists_the_default_schema_once_the_schemas_answer() {
+        let (mut app, _dir) = app();
+        let tab = connected_postgres_unanswered(&mut app);
+        // No `public`: the guessed schema is not there.
+        answer_schemas(&mut app, Ok(vec!["sales".into()]));
+        assert_eq!(
+            tree_commands(&app.backend.sent),
+            ["schemas and public", "sales"]
+        );
+        let nodes = &app.workspace(tab).unwrap().tree.nodes;
+        assert!(nodes["sales"].expanded && nodes["sales"].objects.is_loading());
+        assert!(
+            !nodes.contains_key("public"),
+            "no node for what is not there"
+        );
+        // Its answer finds none, and makes none.
+        answer_guessed_objects(&mut app, "ghost");
+        assert!(
+            !app.workspace(tab)
+                .unwrap()
+                .tree
+                .nodes
+                .contains_key("public")
+        );
+    }
+
+    #[test]
+    fn a_wrong_guess_keeps_the_guessed_schemas_tables_for_when_it_unfolds() {
+        let (mut app, _dir) = app();
+        let tab = connected_postgres_unanswered(&mut app);
+        // A schema named like the database comes first.
+        answer_schemas(&mut app, Ok(vec!["app".into(), "public".into()]));
+        assert_eq!(
+            tree_commands(&app.backend.sent),
+            ["schemas and public", "app"]
+        );
+        answer_guessed_objects(&mut app, "books");
+        let node = &app.workspace(tab).unwrap().tree.nodes["public"];
+        assert!(!node.expanded);
+        assert_eq!(node.objects.value.as_ref().unwrap()[0].name, "books");
+        app.apply(Action::ToggleSchema {
+            tab,
+            schema: "public".into(),
+        });
+        assert!(app.workspace(tab).unwrap().tree.nodes["public"].expanded);
+        assert_eq!(
+            tree_commands(&app.backend.sent),
+            ["schemas and public", "app"],
+            "already listed"
+        );
+    }
+
+    #[test]
+    fn a_refresh_lists_the_guessed_schema_with_the_schemas_and_the_other_unfolded_one_alone() {
+        let (mut app, _dir) = app();
+        let tab = connected_postgres_unanswered(&mut app);
+        answer_schemas(&mut app, Ok(vec!["public".into(), "sales".into()]));
+        answer_guessed_objects(&mut app, "books");
+        app.apply(Action::ToggleSchema {
+            tab,
+            schema: "sales".into(),
+        });
+        let before = app.backend.sent.len();
+        app.apply(Action::RefreshTree(tab));
+        assert_eq!(
+            tree_commands(&app.backend.sent[before..]),
+            ["schemas and public", "sales"]
+        );
+    }
+
+    #[test]
+    fn a_reload_lists_the_default_of_the_schemas_listed_with_them() {
+        for (listed, default) in [
+            (vec!["sales".to_owned()], "sales"),
+            // A schema named like the database comes first.
+            (vec!["app".to_owned(), "public".to_owned()], "app"),
+        ] {
+            let (mut app, _dir) = app();
+            let tab = connected_postgres_unanswered(&mut app);
+            answer_schemas(&mut app, Ok(listed));
+            answer_guessed_objects(&mut app, "books");
+            let before = app.backend.sent.len();
+            app.apply(Action::RefreshTree(tab));
+            // No guess: the default, and no node for a `public` that is
+            // not there.
+            assert_eq!(
+                tree_commands(&app.backend.sent[before..]),
+                [format!("schemas and {default}")]
+            );
+            answer_schemas(&mut app, Ok(vec![default.to_owned()]));
+            assert_eq!(
+                tree_commands(&app.backend.sent[before..]),
+                [format!("schemas and {default}")],
+                "one round trip"
+            );
+            let nodes = &app.workspace(tab).unwrap().tree.nodes;
+            assert!(nodes[default].expanded && nodes[default].objects.is_loading());
+        }
+    }
+
+    #[test]
+    fn a_mysql_connection_with_no_database_lists_the_schemas_alone() {
+        let (mut app, _dir) = app();
+        let (spec, _) = ConnectSpec::from_url("mysql://root@db").unwrap();
+        assert_eq!(spec.database, "");
+        let saved = SavedConnection {
+            id: ConnectionId::new(),
+            name: "Shop".into(),
+            group: None,
+            environment: crate::env::Environment::None,
+            read_only: None,
+            password: PasswordMode::None,
+            ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
+            spec,
+            agents: Default::default(),
+        };
+        let conn = saved.id.clone();
+        app.connections.upsert(saved);
+        let tab = app.active_tab_id();
+        app.apply(Action::Connect { tab, conn });
+        let Some(Command::Connect {
+            session, request, ..
+        }) = app.backend.sent.last()
+        else {
+            panic!()
+        };
+        let (session, request) = (*session, *request);
+        app.apply(Action::Backend(Event::Connected {
+            session,
+            request,
+            driver: Driver::MySql,
+            encrypted: false,
+            access: crate::testing::asked_access(&app),
+        }));
+        assert_eq!(tree_commands(&app.backend.sent), ["schemas"]);
+        answer_schemas(&mut app, Ok(vec!["shop".into()]));
+        // The only one, listed once the schemas answer, as before.
+        assert_eq!(tree_commands(&app.backend.sent), ["schemas", "shop"]);
     }
 
     #[test]
@@ -17383,10 +19533,12 @@ masked = ["orders.email"]
         let saved = SavedConnection {
             id: ConnectionId::new(),
             name: "Shop".into(),
+            group: None,
             environment: crate::env::Environment::None,
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         };
@@ -17408,16 +19560,10 @@ masked = ["orders.email"]
             encrypted: false,
             access: crate::testing::asked_access(&app),
         }));
-        let Some(Command::ListSchemas { request, .. }) = app
-            .backend
-            .sent
-            .iter()
-            .rev()
-            .find(|c| matches!(c, Command::ListSchemas { .. }))
-        else {
-            panic!("ListSchemas")
-        };
-        let request = *request;
+        // Its tables are asked for with the schemas.
+        let (_, request, _, guessed) = crate::testing::tree_asked(&app);
+        assert_eq!(guessed, "shop");
+        let before = app.backend.sent.len();
         app.apply(Action::Backend(Event::Schemas {
             session,
             request,
@@ -17429,7 +19575,14 @@ masked = ["orders.email"]
         }));
         let nodes = &app.workspace(tab).unwrap().tree.nodes;
         assert!(nodes["shop"].expanded);
+        assert!(nodes["shop"].objects.is_loading());
         assert!(!nodes.get("analytics").is_some_and(|node| node.expanded));
+        // And not again.
+        assert!(
+            !app.backend.sent[before..]
+                .iter()
+                .any(|c| matches!(c, Command::ListObjects { .. }))
+        );
     }
 
     #[test]
@@ -17492,10 +19645,12 @@ masked = ["orders.email"]
             let saved = SavedConnection {
                 id: ConnectionId::new(),
                 name: "Prod".into(),
+                group: None,
                 environment: crate::env::Environment::Production,
                 read_only: None,
                 password: PasswordMode::None,
                 ssh_secret: PasswordMode::None,
+                password_command: Vec::new(),
                 spec,
                 agents: Default::default(),
             };
@@ -19122,6 +21277,7 @@ masked = ["orders.email"]
                 matches!(
                     command,
                     Command::ListSchemas { .. }
+                        | Command::ListTree { .. }
                         | Command::FetchRows { .. }
                         | Command::Describe { .. }
                 )
@@ -19230,7 +21386,7 @@ masked = ["orders.email"]
                 access: crate::testing::asked_access(&harness.app),
             }));
             let new = &harness.app.backend.sent[before..];
-            assert!(new.iter().any(|c| matches!(c, Command::ListSchemas { .. })));
+            assert!(new.iter().any(|c| matches!(c, Command::ListTree { .. })));
             assert!(new.iter().any(|c| matches!(c, Command::FetchRows { .. })));
         }
 
@@ -19279,23 +21435,8 @@ masked = ["orders.email"]
                 access: crate::testing::asked_access(&harness.app),
             }));
             // Its tree, answered: nothing waits for the session.
-            let Command::ListSchemas { request, .. } = *last_sent(&harness.app) else {
-                panic!("expected ListSchemas");
-            };
-            harness.app.apply(Action::Backend(Event::Schemas {
-                session,
-                request,
-                result: Ok(vec!["main".into()]),
-            }));
-            let Command::ListObjects { request, .. } = *last_sent(&harness.app) else {
-                panic!("expected ListObjects");
-            };
-            harness.app.apply(Action::Backend(Event::Objects {
-                session,
-                request,
-                schema: "main".into(),
-                result: Ok(Vec::new()),
-            }));
+            assert!(matches!(last_sent(&harness.app), Command::ListTree { .. }));
+            crate::testing::answer_tree(&mut harness.app, vec!["main".into()], Vec::new());
             let used = harness.app.workspace(tab).unwrap().used;
             harness.app.close_idle(used + 30 * MINUTE);
             assert!(matches!(status(&harness, tab), SessionStatus::Idle));
@@ -19321,7 +21462,7 @@ masked = ["orders.email"]
             // starts again, as after any reconnect.
             let new = &harness.app.backend.sent[before..];
             assert!(
-                new.iter().any(|c| matches!(c, Command::ListSchemas { .. })),
+                new.iter().any(|c| matches!(c, Command::ListTree { .. })),
                 "{new:?}"
             );
         }
@@ -19723,23 +21864,8 @@ masked = ["orders.email"]
                 encrypted: false,
                 access: crate::testing::asked_access(&harness.app),
             }));
-            let Command::ListSchemas { request, .. } = *last_sent(&harness.app) else {
-                panic!("expected ListSchemas");
-            };
-            harness.app.apply(Action::Backend(Event::Schemas {
-                session,
-                request,
-                result: Ok(vec!["main".into()]),
-            }));
-            let Command::ListObjects { request, .. } = *last_sent(&harness.app) else {
-                panic!("expected ListObjects");
-            };
-            harness.app.apply(Action::Backend(Event::Objects {
-                session,
-                request,
-                schema: "main".into(),
-                result: Ok(Vec::new()),
-            }));
+            assert!(matches!(last_sent(&harness.app), Command::ListTree { .. }));
+            crate::testing::answer_tree(&mut harness.app, vec!["main".into()], Vec::new());
             assert_ne!(first, second);
             assert_eq!(harness.app.workspace(second).unwrap().conn_id, conn);
             for tab in [first, second] {

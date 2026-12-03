@@ -6,7 +6,7 @@ use tabletist_db::{Access, TlsMode};
 
 use crate::app::App;
 use crate::format::display_safe;
-use crate::i18n::gettext;
+use crate::i18n::{Msgid, fill, gettext, msgid, ngettext, pgettext, pmsgid};
 use crate::keymap::Command;
 use crate::model::{Action, ConnTabId, ObjectView, SessionStatus, TabId};
 use crate::style::Icon;
@@ -71,6 +71,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
         // Nothing of the database to show yet: how connecting goes, or
         // why it failed.
         let asked = opening(ui, super::Paint::of(app), tab, workspace);
+        app.actions.extend(asked);
+        return;
+    }
+    // A Redis connection's keys and values, in place of tables, under the
+    // strip that says its connection was lost, with Reconnect.
+    let stale = !workspace.takes_commands();
+    let paint = super::Paint::of(app);
+    if workspace.redis.is_some() {
+        let asked = banner(ui, paint, tab, workspace);
+        app.actions.extend(asked);
+    }
+    if let Some(browser) = crate::app::workspace_in_mut(&mut app.tabs, tab)
+        .and_then(|workspace| workspace.redis.as_deref_mut())
+    {
+        let asked = super::redis::show(ui, paint, tab, browser, &app.keymap, stale);
         app.actions.extend(asked);
         return;
     }
@@ -418,7 +433,8 @@ fn ddl_footer(app: &App, ui: &mut egui::Ui, tab: ConnTabId, object_tab: TabId) {
         return;
     };
     if let Some(object) = workspace.object_tab(object_tab) {
-        super::ddl::footer(ui, paint, tab, object, workspace.driver);
+        let named = super::pane_hints::Named::of(ui.ctx(), tab, workspace);
+        super::ddl::footer(ui, paint, tab, (object, workspace.driver), named);
     }
 }
 
@@ -534,23 +550,26 @@ fn connecting(
         palette,
         look,
     } = paint;
-    let say = |text: &'static str| look.label(&gettext(locale, text));
+    let say = |text: Msgid| look.label(&text.say(locale));
     let spec = &workspace.spec;
     let (reach, target) = match spec.driver {
-        Driver::Sqlite => ("Open", spec.summary()),
+        Driver::Sqlite | Driver::Files => (msgid("Open"), spec.summary()),
         // The project is the whole target.
-        Driver::BigQuery => ("Connect to", spec.summary()),
-        Driver::Postgres | Driver::MySql => {
+        Driver::BigQuery => (msgid("Connect to"), spec.summary()),
+        Driver::Postgres | Driver::MySql | Driver::Redis => {
             let target = format!("{}:{}", spec.host, spec.port);
             let target = match &spec.ssh {
-                Some(ssh) => format!("{target} {} {}", say("via"), ssh.host),
+                Some(ssh) => fill(
+                    &say(msgid("{place} via {host}")),
+                    &[("{place}", &target), ("{host}", &ssh.host)],
+                ),
                 None => target,
             };
-            ("Connect to", target)
+            (msgid("Connect to"), target)
         }
     };
     let connected = matches!(workspace.status, SessionStatus::Connected);
-    let (reach, load) = (say(reach), say("Load schema"));
+    let (reach, load) = (say(reach), say(msgid("Load schema")));
     let list = [
         states::Step {
             state: if connected {
@@ -574,7 +593,7 @@ fn connecting(
     let body = ui.max_rect();
     let height = states::steps_height(list.len(), &look);
     let button_height = states::button_height(&look);
-    let name = say("Cancel");
+    let name = say(msgid("Cancel"));
     // A tab with SQL editors open keeps them through a switch of database:
     // it has no button that would close them, and the bar's Disconnect is
     // the way out. Named apart from a password prompt's Cancel, which can
@@ -617,7 +636,7 @@ fn connecting(
     if let Some(cancel) = cancel
         && cancel.show_at(ui, button, &look, &palette).clicked()
     {
-        actions.push(Action::Disconnect(tab));
+        actions.push(Action::CancelConnecting(tab));
     }
     actions
 }
@@ -627,49 +646,68 @@ fn connecting(
 fn failure_title(
     error: Option<&tabletist_db::Error>,
     spec: &tabletist_db::ConnectSpec,
-    say: impl Fn(&'static str) -> String,
+    say: impl Fn(Msgid) -> String,
 ) -> (Icon, String) {
     use tabletist_db::{Driver, Error, SshStage};
     let Some(error) = error else {
-        return (Icon::CircleAlert, say("Connection cancelled"));
+        return (Icon::CircleAlert, say(msgid("Connection cancelled")));
     };
     match error {
-        Error::Auth(_) if spec.user.is_empty() => (Icon::Lock, say("Login refused")),
+        Error::Auth(_) if spec.user.is_empty() => (Icon::Lock, say(msgid("Login refused"))),
         Error::Auth(_) => (
             Icon::Lock,
-            format!("{} {}", say("Password rejected for"), spec.user),
+            fill(
+                &say(msgid("Password rejected for {user}")),
+                &[("{user}", &spec.user)],
+            ),
         ),
         Error::Connect(_) | Error::Timeout => match spec.driver {
-            Driver::Sqlite => (
+            Driver::Sqlite | Driver::Files => (
                 Icon::CircleAlert,
-                format!("{} {}", say("Can't open"), spec.summary()),
+                fill(
+                    &say(msgid("Can't open {file}")),
+                    &[("{file}", &spec.summary())],
+                ),
             ),
-            Driver::Postgres | Driver::MySql => (
+            Driver::Postgres | Driver::MySql | Driver::Redis => (
                 Icon::WifiOff,
-                format!("{} {}:{}", say("Can't reach"), spec.host, spec.port),
+                fill(
+                    &say(msgid("Can't reach {place}")),
+                    &[("{place}", &format!("{}:{}", spec.host, spec.port))],
+                ),
             ),
             Driver::BigQuery => (
                 Icon::WifiOff,
-                format!("{} {}", say("Can't reach"), spec.summary()),
+                fill(
+                    &say(msgid("Can't reach {place}")),
+                    &[("{place}", &spec.summary())],
+                ),
             ),
         },
-        Error::Tls(_) => (Icon::ShieldAlert, say("TLS or certificate problem")),
+        Error::Tls(_) => (Icon::ShieldAlert, say(msgid("TLS or certificate problem"))),
         Error::Ssh {
             stage: SshStage::HostKeyUnknown { .. } | SshStage::HostKeyMismatch { .. },
             ..
-        } => (Icon::ShieldAlert, say("SSH host key not trusted")),
+        } => (Icon::ShieldAlert, say(msgid("SSH host key not trusted"))),
         Error::Ssh { .. } => {
             let host = spec.ssh.as_ref().map_or("", |ssh| ssh.host.as_str());
             (
                 Icon::WifiOff,
-                format!("{} {host} {}", say("SSH tunnel to"), say("failed")),
+                fill(
+                    &say(msgid("SSH tunnel to {host} failed")),
+                    &[("{host}", host)],
+                ),
             )
         }
         Error::InvalidSpec(_) => (
             Icon::CircleAlert,
-            say("The connection's settings are not valid"),
+            say(msgid("The connection's settings are not valid")),
         ),
-        _ => (Icon::CircleAlert, say("Could not connect")),
+        Error::PasswordCommand(_) => (
+            Icon::SquareTerminal,
+            say(msgid("The password command failed")),
+        ),
+        _ => (Icon::CircleAlert, say(msgid("Could not connect"))),
     }
 }
 
@@ -688,20 +726,34 @@ fn failure(
         palette,
         look,
     } = paint;
-    let say = |text: &'static str| look.label(&gettext(locale, text));
+    let say = |text: Msgid| look.label(&text.say(locale));
     let error = match &workspace.status {
         SessionStatus::Disconnected(error) => Some(error),
         _ => None,
     };
-    let (icon, title) = failure_title(error, &workspace.spec, say);
-    let sentence = error
-        .map(|error| crate::format::describe_error(locale, error))
-        .unwrap_or_default();
+    // A Files connection's folder macOS's privacy settings refused: the
+    // dialog's words, and the way to where it may be allowed first.
+    let refused = match error {
+        Some(Error::Connect(message)) => {
+            crate::ui::not_allowed::NotAllowed::of(message, &look, locale)
+        }
+        _ => None,
+    };
+    let (icon, title) = match &refused {
+        Some(refused) => (Icon::Lock, refused.lead.clone()),
+        None => failure_title(error, &workspace.spec, say),
+    };
+    let sentence = match &refused {
+        Some(refused) => refused.text.clone(),
+        None => error
+            .map(|error| crate::format::describe_error(locale, error))
+            .unwrap_or_default(),
+    };
     let raw = error.map(ToString::to_string).unwrap_or_default();
     // The settings are what is wrong: changing them comes first.
     let edit_first = matches!(
         error,
-        Some(Error::Auth(_) | Error::Tls(_) | Error::InvalidSpec(_))
+        Some(Error::Auth(_) | Error::Tls(_) | Error::InvalidSpec(_) | Error::PasswordCommand(_))
     );
     let tls = matches!(error, Some(Error::Tls(_)));
     let conn = workspace.conn_id.clone();
@@ -738,7 +790,7 @@ fn failure(
         Text::one(
             &look,
             widgets::secondary(&look),
-            &say("Details"),
+            &say(msgid("Details")),
             palette.dim,
         )
         .layout(ui.ctx())
@@ -748,55 +800,111 @@ fn failure(
             .layout(ui.ctx())
             .label(&mut ui);
     }
-    let (mut retry, mut edit) = (false, false);
     let details = format!("{title}\n{raw}");
-    ui.horizontal(|ui| {
-        let height = states::button_height(&look);
-        let (again, change, copy) = (say("Retry"), say("Edit connection"), say("Copy details"));
-        // The button that fixes the cause is the primary one.
-        fn lead(button: ButtonSpec<'_>, first: bool) -> ButtonSpec<'_> {
-            if first { button.primary() } else { button }
-        }
-        let retry_button = lead(states::button(&again, &look).label("Retry"), !edit_first);
-        let edit_button = lead(
-            states::button(&change, &look).label("Edit connection"),
-            edit_first,
-        );
-        if edit_first {
-            edit = edit_button.show(ui, height, &look, &palette).clicked();
-            retry = retry_button.show(ui, height, &look, &palette).clicked();
-        } else {
-            retry = retry_button.show(ui, height, &look, &palette).clicked();
-            edit = edit_button.show(ui, height, &look, &palette).clicked();
-        }
-        // A prompt the user closed has no error, so nothing to copy.
-        if error.is_none() {
-            return;
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let copy = states::button(&copy, &look).label("Copy details").quiet();
-            if copy.show(ui, height, &look, &palette).clicked() {
-                ui.ctx().copy_text(details.clone());
+    let height = states::button_height(&look);
+    let (again, change, copy) = (
+        say(msgid("Retry")),
+        say(msgid("Edit connection")),
+        say(msgid("Copy details")),
+    );
+    // The button that fixes the cause is the primary one.
+    fn lead(button: ButtonSpec<'_>, first: bool) -> ButtonSpec<'_> {
+        if first { button.primary() } else { button }
+    }
+    let retry_button = lead(
+        states::button(&again, &look).label("Retry"),
+        !edit_first && refused.is_none(),
+    );
+    let edit_button = lead(
+        states::button(&change, &look).label("Edit connection"),
+        edit_first,
+    );
+    let mut buttons = Vec::new();
+    if let Some(refused) = &refused {
+        let open = states::button(&refused.button, &look)
+            .label("Open Privacy & Security")
+            .primary();
+        buttons.push((Pressed::Privacy, open));
+    }
+    if edit_first {
+        buttons.push((Pressed::Edit, edit_button));
+        buttons.push((Pressed::Retry, retry_button));
+    } else {
+        buttons.push((Pressed::Retry, retry_button));
+        buttons.push((Pressed::Edit, edit_button));
+    }
+    // A prompt the user closed has no error, so nothing to copy.
+    let copy_button = error
+        .is_some()
+        .then(|| states::button(&copy, &look).label("Copy details").quiet());
+    // One row while it fits the card; past that the buttons wrap, and
+    // Copy details takes a line of its own, still at the right.
+    let gap = ui.spacing().item_spacing.x;
+    let needed = buttons
+        .iter()
+        .map(|(_, button)| button.width(&ui, &look))
+        .chain(copy_button.iter().map(|button| button.width(&ui, &look)))
+        .map(|each| each + gap)
+        .sum::<f32>()
+        - gap;
+    let fits = needed <= ui.available_width();
+    let mut pressed = Vec::new();
+    let mut copied = false;
+    let (inline, below) = match fits {
+        true => (copy_button, None),
+        false => (None, copy_button),
+    };
+    let row = |ui: &mut egui::Ui| {
+        for (which, button) in buttons {
+            if button.show(ui, height, &look, &palette).clicked() {
+                pressed.push(which);
             }
-        });
-    });
-    if tls {
-        let note = say(
-            "There is no \"connect anyway\". Change the TLS mode or the host in the connection.",
+        }
+        if let Some(copy) = inline {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                copied |= copy.show(ui, height, &look, &palette).clicked();
+            });
+        }
+    };
+    match fits {
+        true => ui.horizontal(row),
+        false => ui.horizontal_wrapped(row),
+    };
+    if let Some(copy) = below {
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), height),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| copied |= copy.show(ui, height, &look, &palette).clicked(),
         );
+    }
+    if copied {
+        ui.ctx().copy_text(details);
+    }
+    if tls {
+        let note = say(msgid(
+            "There is no \"connect anyway\". Change the TLS mode or the host in the connection.",
+        ));
         Text::one(&look, widgets::secondary(&look), &note, palette.secondary)
             .wrap(width)
             .layout(ui.ctx())
             .label(&mut ui);
     }
-    let mut actions = Vec::new();
-    if retry {
-        actions.push(Action::Reconnect(tab));
-    }
-    if edit {
-        actions.push(Action::EditConnection(conn));
-    }
-    actions
+    pressed
+        .into_iter()
+        .map(|which| match which {
+            Pressed::Privacy => Action::OpenPrivacySettings,
+            Pressed::Retry => Action::Reconnect(tab),
+            Pressed::Edit => Action::EditConnection(conn.clone()),
+        })
+        .collect()
+}
+
+/// A connect-failure card's button that was pressed.
+#[derive(Clone, Copy)]
+enum Pressed {
+    Privacy,
+    Retry,
+    Edit,
 }
 
 /// What the connection bar says: the open connections, and more about the
@@ -807,13 +915,17 @@ pub(super) struct BarInfo {
     pub(super) read_only: bool,
     pub(super) database: String,
     pub(super) databases: Vec<String>,
-    tls: Option<(&'static str, Tone)>,
+    tls: Option<(Msgid, Tone)>,
     ssh_host: Option<String>,
     chips: Vec<Chip>,
     /// The key that shows the connections, and the one that closes this
     /// one, as the look writes them.
     connections_key: crate::keymap::Written,
     close_key: crate::keymap::Written,
+    /// Whether the connection is down (lost, cancelled, closed while
+    /// idle): the button at the bar's end says Close then, as it closes
+    /// the tab, and Disconnect while there is a session to end.
+    closes: bool,
 }
 
 /// How a status reads: fine, or a warning.
@@ -856,8 +968,10 @@ struct Chip {
 fn is_remote(workspace: &crate::model::Workspace) -> bool {
     use tabletist_db::Driver;
     match workspace.driver {
-        Driver::Sqlite => false,
-        Driver::Postgres | Driver::MySql => !crate::model::is_local_host(&workspace.spec.host),
+        Driver::Sqlite | Driver::Files => false,
+        Driver::Postgres | Driver::MySql | Driver::Redis => {
+            !crate::model::is_local_host(&workspace.spec.host)
+        }
         Driver::BigQuery => true,
     }
 }
@@ -873,8 +987,8 @@ pub(super) fn bar_info(app: &App, tab: ConnTabId) -> Option<BarInfo> {
             matches!(workspace.status, SessionStatus::Connected).then_some(workspace.encrypted);
         let (text, warn) = match workspace.driver {
             // HTTPS to Google's API, verified against the system roots.
-            Driver::BigQuery => ("HTTPS", false),
-            Driver::Postgres | Driver::MySql | Driver::Sqlite => {
+            Driver::BigQuery => (Msgid::as_is("HTTPS"), false),
+            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Redis | Driver::Files => {
                 tls_status(spec.effective_tls(), encrypted)
             }
         };
@@ -884,9 +998,24 @@ pub(super) fn bar_info(app: &App, tab: ConnTabId) -> Option<BarInfo> {
         env: workspace.environment,
         read_only: workspace.access == tabletist_db::Access::ReadOnly,
         database: match workspace.driver {
-            Driver::Sqlite => String::new(),
+            Driver::Sqlite | Driver::Files => String::new(),
             // The project.
             Driver::Postgres | Driver::MySql | Driver::BigQuery => spec.database.clone(),
+            // The database the window is on, which a switch moves.
+            // As its menu names it ("0 · 1,204 keys"), so the menu marks
+            // it and never switches to it; "db 0" before the server says.
+            Driver::Redis => {
+                let number = workspace.redis_database();
+                let own = format!("{number} ");
+                workspace
+                    .databases
+                    .value
+                    .iter()
+                    .flatten()
+                    .find(|label| label.starts_with(&own) || **label == number.to_string())
+                    .cloned()
+                    .unwrap_or_else(|| format!("db {number}"))
+            }
         },
         databases: workspace.databases.value.clone().unwrap_or_default(),
         tls,
@@ -894,6 +1023,10 @@ pub(super) fn bar_info(app: &App, tab: ConnTabId) -> Option<BarInfo> {
         chips: chips(app, tab),
         connections_key: app.keymap.key(app.layout(), Command::Connections),
         close_key: app.keymap.key(app.layout(), Command::CloseConnection),
+        closes: !matches!(
+            workspace.status,
+            SessionStatus::Connected | SessionStatus::Connecting { .. }
+        ),
     })
 }
 
@@ -941,7 +1074,7 @@ fn card_rows(
     now: u64,
 ) -> Vec<(String, String)> {
     use tabletist_db::Driver;
-    let say = |text: &'static str| look.label(&gettext(locale, text));
+    let say = |text: Msgid| look.label(&text.say(locale));
     let spec = &workspace.spec;
     let mut rows = Vec::new();
     match workspace.driver {
@@ -951,21 +1084,48 @@ fn card_rows(
                 .as_ref()
                 .map(|path| path.display().to_string())
                 .unwrap_or_default();
-            rows.push((say("File"), path));
+            rows.push((say(msgid("File")), path));
         }
         Driver::BigQuery => {
-            rows.push((say("Project"), display_safe(&spec.database).into_owned()));
+            rows.push((
+                say(msgid("Project")),
+                display_safe(&spec.database).into_owned(),
+            ));
             if let Some(key) = &spec.bigquery_key {
-                rows.push((say("Key file"), key.display().to_string()));
+                rows.push((say(msgid("Key file")), key.display().to_string()));
             }
         }
+        Driver::Files => match &spec.files {
+            Some(tabletist_db::files::Source::Folder(folder)) => {
+                rows.push((say(msgid("Folder")), tabletist_db::files::shown(folder)));
+            }
+            Some(source @ tabletist_db::files::Source::Files(_)) => {
+                rows.push((say(msgid("Files")), source.summary()));
+            }
+            None => {}
+        },
+        Driver::Redis => {
+            rows.push((say(msgid("Host")), format!("{}:{}", spec.host, spec.port)));
+            rows.push((
+                say(msgid("Database")),
+                format!("db {}", workspace.redis_database()),
+            ));
+            let user = match spec.user.as_str() {
+                "" => say(msgid("default user")),
+                user => user.to_owned(),
+            };
+            rows.push((say(msgid("User")), user));
+        }
         Driver::Postgres | Driver::MySql => {
-            rows.push((say("Host"), format!("{}:{}", spec.host, spec.port)));
+            rows.push((say(msgid("Host")), format!("{}:{}", spec.host, spec.port)));
             if !spec.database.is_empty() {
-                rows.push((say("Database"), display_safe(&spec.database).into_owned()));
+                rows.push((
+                    say(msgid("Database")),
+                    display_safe(&spec.database).into_owned(),
+                ));
             }
             if !spec.user.is_empty() {
-                rows.push((say("User"), spec.user.clone()));
+                rows.push((say(msgid("User")), spec.user.clone()));
             }
         }
     }
@@ -974,38 +1134,39 @@ fn card_rows(
         .value
         .clone()
         .unwrap_or_else(|| workspace.driver.label().to_owned());
-    rows.push((say("Server"), server));
+    rows.push((say(msgid("Server")), server));
     let connected = matches!(workspace.status, SessionStatus::Connected);
     let tls = if is_remote(workspace) {
         let encrypted = connected.then_some(workspace.encrypted);
         say(match workspace.driver {
-            Driver::BigQuery => "HTTPS",
-            Driver::Postgres | Driver::MySql | Driver::Sqlite => {
+            Driver::BigQuery => Msgid::as_is("HTTPS"),
+            Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::Redis | Driver::Files => {
                 tls_status(spec.effective_tls(), encrypted).0
             }
         })
     } else {
-        say("Local")
+        say(msgid("Local"))
     };
     let ssh = match &spec.ssh {
-        Some(ssh) => format!("{} {}", say("SSH via"), ssh.host),
-        None => say("no SSH"),
+        Some(ssh) => say(msgid("SSH via {host}")).replace("{host}", &ssh.host),
+        None => say(msgid("no SSH")),
     };
-    rows.push((say("Security"), format!("{tls} · {ssh}")));
+    rows.push((say(msgid("Security")), format!("{tls} · {ssh}")));
     let state = match &workspace.status {
         SessionStatus::Connected => {
             let tabs = match workspace.tabs.len() {
-                0 => say("no tabs open"),
-                1 => say("1 tab open"),
-                count => format!("{count} {}", say("tabs open")),
+                0 => say(msgid("no tabs open")),
+                count => look
+                    .label(&ngettext(locale, "{n} tab open", "{n} tabs open", count))
+                    .replace("{n}", &crate::i18n::number(locale, count)),
             };
-            let since = crate::connections::when(workspace.connected_at, now);
-            (say("Connected"), format!("{since} · {tabs}"))
+            let since = crate::connections::when(locale, workspace.connected_at, now);
+            (say(msgid("Connected")), format!("{since} · {tabs}"))
         }
-        SessionStatus::Connecting { .. } => (say("Status"), say("Connecting…")),
-        SessionStatus::Disconnected(_) => (say("Status"), say("Disconnected")),
-        SessionStatus::Cancelled => (say("Status"), say("Cancelled")),
-        SessionStatus::Idle => (say("Status"), say("Disconnected while idle")),
+        SessionStatus::Connecting { .. } => (say(msgid("Status")), say(msgid("Connecting…"))),
+        SessionStatus::Disconnected(_) => (say(msgid("Status")), say(msgid("Disconnected"))),
+        SessionStatus::Cancelled => (say(msgid("Status")), say(msgid("Cancelled"))),
+        SessionStatus::Idle => (say(msgid("Status")), say(msgid("Disconnected while idle"))),
     };
     rows.push(state);
     rows
@@ -1020,13 +1181,13 @@ fn card_hint(
     locale: crate::i18n::Locale,
 ) -> Option<String> {
     let text = if !chip.own {
-        "Click to switch to this connection"
+        msgid("Click to switch to this connection")
     } else if switchable {
-        "Click to switch database"
+        msgid("Click to switch database")
     } else {
         return None;
     };
-    Some(look.label(&gettext(locale, text)))
+    Some(look.label(&text.say(locale)))
 }
 
 /// A chip's card, shown while the pointer rests on it: the connection and
@@ -1083,12 +1244,26 @@ fn chip_card(ui: &mut egui::Ui, chip: &Chip, hint: Option<&str>, look: &Look, pa
     }
 }
 
-/// Where a connection points, in a word: its database, or the file's name
-/// for SQLite.
+/// Where a connection points, in a word: its database, the file's name
+/// for SQLite, or the folder's or the files' for Files.
 pub fn target(workspace: &crate::model::Workspace) -> String {
-    match &workspace.spec.sqlite_path {
-        Some(path) => crate::model::file_name(&path.display().to_string()),
-        None => workspace.spec.database.clone(),
+    use tabletist_db::Driver;
+    let spec = &workspace.spec;
+    match workspace.driver {
+        // Where the server is, and the database the window is on.
+        Driver::Redis => format!(
+            "{}:{} · db {}",
+            spec.host,
+            spec.port,
+            workspace.redis_database()
+        ),
+        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files => {
+            match (&spec.sqlite_path, &spec.files) {
+                (Some(path), _) => crate::model::file_name(&path.display().to_string()),
+                (None, Some(source)) => source.title(),
+                (None, None) => spec.database.clone(),
+            }
+        }
     }
 }
 
@@ -1188,12 +1363,12 @@ fn link_color(link: Link, env: &crate::env::EnvColors, palette: &Palette) -> egu
 
 /// What a click on another connection's chip is announced as.
 fn switch_label(chip: &Chip, look: &Look, locale: crate::i18n::Locale) -> String {
-    format!(
-        "{} {} · {}",
-        gettext(locale, "Switch to"),
-        chip.name,
-        chip.env.label(crate::env::Platform::of(look))
-    )
+    gettext(locale, "Switch to {connection} · {environment}")
+        .replace(
+            "{environment}",
+            chip.env.label(crate::env::Platform::of(look)),
+        )
+        .replace("{connection}", &chip.name)
 }
 
 /// Announces the bar's own chip: the database switcher.
@@ -1221,28 +1396,152 @@ pub fn database_menu_id(tab: ConnTabId, start: bool) -> egui::Id {
     egui::Id::new(("database-menu", tab.0, start))
 }
 
+/// Where the keyboard was when a key opened the database menu, and
+/// whether the menu has given its chip the keyboard yet.
+#[derive(Clone, Copy)]
+struct OpenedByKey {
+    from: Option<egui::Id>,
+    given: bool,
+}
+
+/// The database menu (`by_key` under its id) has closed, or closes on a
+/// pick of `row`: opened by a key, it gives the keyboard back where it
+/// was, and where it was nowhere, its `chip` and the row let it go. A pick
+/// gives it back at once: the window it switches reconnects, and its chip
+/// may not be drawn again for a while.
+fn give_keyboard_back(
+    ctx: &egui::Context,
+    by_key: egui::Id,
+    chip: egui::Id,
+    row: Option<egui::Id>,
+) {
+    let Some(opened) = ctx.data(|data| data.get_temp::<OpenedByKey>(by_key)) else {
+        return;
+    };
+    ctx.data_mut(|data| data.remove::<OpenedByKey>(by_key));
+    ctx.memory_mut(|memory| match opened.from {
+        Some(from) => memory.request_focus(from),
+        None => {
+            for id in std::iter::once(chip).chain(row) {
+                memory.surrender_focus(id);
+            }
+        }
+    });
+}
+
+/// Opens the database menu `id` as a key does (Switch database's, quick
+/// open's): its chip takes the keyboard, so that the arrows go down the
+/// rows as they do after Enter on it, and the keyboard goes back where it
+/// was when the menu closes.
+pub fn open_database_menu_by_key(ctx: &egui::Context, id: egui::Id) {
+    egui::Popup::open_id(ctx, id);
+    let from = ctx.memory(|memory| memory.focused());
+    ctx.data_mut(|data| data.insert_temp(id.with("by key"), OpenedByKey { from, given: false }));
+}
+
+/// The key of Open database in a new window went down while the menu `id`
+/// was open: the menu takes it on the row it lights. Read before anything
+/// else reads the keys, so that no other chord of it (a SQL editor's Run)
+/// takes it.
+pub fn ask_new_window(ctx: &egui::Context, id: egui::Id) {
+    ctx.data_mut(|data| data.insert_temp(id.with("new window"), true));
+}
+
 /// The pop-up of the server's other databases, under the bar's own chip
-/// or the start screen's button (`response`), with `id` its own.
+/// or the start screen's button (`response`), with `id` its own. A click
+/// or Enter switches `tab` to the row's database; with Cmd (Ctrl off
+/// macOS), or the key of Open database in a new window, it opens in a new
+/// window beside `tab`, which the lit row's hint says.
 pub(super) fn database_menu(
     response: &egui::Response,
     id: egui::Id,
     tab: ConnTabId,
     info: &BarInfo,
-    (look, palette): (&Look, &Palette),
+    (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
     actions: &mut Vec<Action>,
 ) {
     let role = TextRole::pick(look, TextRole::MonoSecondary, TextRole::OSecondary);
+    let key = crate::ui::keys::written(&response.ctx, look, Command::OpenDatabaseInNewWindow);
+    let words = look.label(&gettext(locale, "New window"));
+    let ctx = &response.ctx;
+    // Opened by a key, the menu gives its chip the keyboard once, and the
+    // keyboard goes back where it was as the menu closes.
+    let by_key = id.with("by key");
+    if let Some(opened) = ctx.data(|data| data.get_temp::<OpenedByKey>(by_key)) {
+        if !egui::Popup::is_id_open(ctx, id) {
+            give_keyboard_back(ctx, by_key, response.id, None);
+        } else if !opened.given {
+            response.request_focus();
+            let given = OpenedByKey {
+                given: true,
+                ..opened
+            };
+            ctx.data_mut(|data| data.insert_temp(by_key, given));
+        }
+    }
+    // The row the key goes to, as the last frame lit it: the hint is
+    // drawn on it alone, and every row keeps its room.
+    let lit_id = id.with("lit");
+    let was_lit = ctx.data(|data| data.get_temp::<String>(lit_id));
     menu::under_id(response, id, response.rect.width(), look, palette, |ui| {
+        let asked = ui
+            .ctx()
+            .data_mut(|data| data.remove_temp::<bool>(id.with("new window")))
+            .unwrap_or(false);
+        let mut lit = None;
+        let mut lit_row = None;
+        let mut picked = None;
         for database in &info.databases {
             // Database names come from the server: nothing hidden.
             let name = display_safe(database);
-            let item = menu::Item::choice(&name, *database == info.database).role(role);
-            if item.show(ui, look, palette).clicked() && *database != info.database {
+            let mut item = menu::Item::choice(&name, *database == info.database).role(role);
+            if !key.is_empty() {
+                let shown = was_lit.as_ref() == Some(database);
+                item = item.hint(&words, &key).hint_shown(shown);
+            }
+            let row = item.show(ui, look, palette);
+            if row.clicked() {
+                picked = Some(row.id);
+            }
+            let new_window = row.clicked() && ui.input(|input| input.modifiers.command);
+            if new_window {
+                actions.push(Action::OpenDatabaseInNewWindow {
+                    tab,
+                    database: database.clone(),
+                });
+                ui.close();
+            } else if row.clicked() && *database != info.database {
                 actions.push(Action::SwitchDatabase {
                     tab,
                     database: database.clone(),
                 });
             }
+            // The keyboard's row, or else the pointer's.
+            if row.has_focus() || (lit.is_none() && row.hovered()) {
+                lit = Some(database);
+                lit_row = Some(row.id);
+            }
+        }
+        if lit != was_lit.as_ref() {
+            let lit = lit.cloned();
+            ui.ctx().data_mut(|data| match lit {
+                Some(lit) => {
+                    data.insert_temp(lit_id, lit);
+                }
+                None => data.remove::<String>(lit_id),
+            });
+            ui.ctx().request_repaint();
+        }
+        if let Some(database) = lit.filter(|_| asked) {
+            actions.push(Action::OpenDatabaseInNewWindow {
+                tab,
+                database: database.clone(),
+            });
+            ui.close();
+            picked = lit_row;
+        }
+        if picked.is_some() {
+            give_keyboard_back(ui.ctx(), by_key, response.id, picked);
         }
     });
 }
@@ -1264,7 +1563,7 @@ fn top_bar(
     // Quick open's Switch database asks for the chip's menu, as its key
     // does: the menu opens as the chip is drawn.
     if std::mem::take(&mut workspace.database_menu_asked) {
-        egui::Popup::open_id(ui.ctx(), database_menu_id(tab, false));
+        open_database_menu_by_key(ui.ctx(), database_menu_id(tab, false));
     }
     let super::Paint {
         locale,
@@ -1289,18 +1588,9 @@ fn top_bar(
         .frame(Frame::new().fill(tint))
         .show(ui, |ui| {
             let rect = ui.max_rect();
-            // The empty bar moves the window, as a title bar does. Only
-            // the pointer can: it is no stop for the Tab key.
-            let drag = ui.interact(rect, ui.id().with("drag"), Sense::CLICK | Sense::DRAG);
+            // The empty bar moves the window, as a title bar does.
+            widgets::title_bar_drag(ui, rect);
             focus::region(ui, Region::Header, rect);
-            if drag.drag_started() {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-            if drag.double_clicked() {
-                let maximized = ui.input(|input| input.viewport().maximized.unwrap_or(false));
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-            }
             widgets::hline(ui, rect.x_range(), rect.bottom() - 0.5, border);
             if look.terminal {
                 // Its row starts after the window buttons, as the picker's
@@ -1387,15 +1677,22 @@ fn mac_bar(
             ui,
             Rect::from_center_size(connections.center(), vec2(16.0, 16.0)),
         );
-        if response
-            .on_hover_text(connections_hint(look, locale, &info.connections_key))
+        let name = connections_name(look, locale);
+        if widgets::Tip::keyed(&name, &info.connections_key)
+            .on(response, look)
             .clicked()
         {
             actions.push(Action::ShowConnections);
         }
     }
     // Disconnect, 12 in from the right: an icon and its label, 6 apart.
-    let label = gettext(locale, "Disconnect");
+    // A connection that is down has no session to end: its button closes
+    // the tab, and says so.
+    let (label, icon) = if info.closes {
+        (gettext(locale, "Close"), Icon::X)
+    } else {
+        (gettext(locale, "Disconnect"), Icon::LogIn)
+    };
     let text = Text::one(look, TextRole::UiBody, &label, palette.secondary).layout(ui.ctx());
     let width = 10.0 + 14.0 + 6.0 + text.width() + 10.0;
     let button = Rect::from_min_size(
@@ -1408,7 +1705,7 @@ fn mac_bar(
         ui.painter()
             .rect_filled(button, CornerRadius::same(6), face(0.7));
     }
-    Icon::LogIn.image(palette.secondary, 14.0).paint_at(
+    icon.image(palette.secondary, 14.0).paint_at(
         ui,
         Rect::from_center_size(pos2(button.left() + 17.0, center), vec2(14.0, 14.0)),
     );
@@ -1475,12 +1772,12 @@ fn mac_bar(
             Tone::Good => palette.success,
             Tone::Warn => palette.warning,
         };
-        pills.push((Some(Icon::Lock), gettext(locale, text).into_owned(), color));
+        pills.push((Some(Icon::Lock), text.say(locale).into_owned(), color));
     }
     if let Some(host) = &info.ssh_host {
         pills.push((
             None,
-            format!("{} {host}", gettext(locale, "via SSH")),
+            gettext(locale, "via SSH {host}").replace("{host}", host),
             palette.secondary,
         ));
     }
@@ -1575,7 +1872,7 @@ fn mac_bar(
                     Rect::from_center_size(pos2(rect.right() - 16.0, center), vec2(12.0, 12.0)),
                 );
                 let id = database_menu_id(tab, false);
-                database_menu(&response, id, tab, info, (look, palette), actions);
+                database_menu(&response, id, tab, info, (look, palette, locale), actions);
             }
         } else if response.clicked() {
             actions.push(Action::ActivateConnTab(chip.tab));
@@ -1656,16 +1953,23 @@ fn terminal_bar(
             StrokeKind::Inside,
         );
         text.paint_left(ui.painter(), button.left() + 9.0, center);
-        if response
-            .on_hover_text(connections_hint(look, locale, &info.connections_key))
+        let name = connections_name(look, locale);
+        if widgets::Tip::keyed(&name, &info.connections_key)
+            .on(response, look)
             .clicked()
         {
             actions.push(Action::ShowConnections);
         }
         x = button.right() + 12.0;
     }
-    // The way out, a muted note that also answers a click.
-    let note = format!("{} {}", info.close_key, gettext(locale, "disconnect"));
+    // The way out, a muted note that also answers a click: it closes the
+    // tab of a connection that is down, and says so.
+    let (word, label) = if info.closes {
+        (msgid("close"), msgid("Close"))
+    } else {
+        (msgid("disconnect"), msgid("Disconnect"))
+    };
+    let note = format!("{} {}", info.close_key, word.say(locale));
     let note = note.as_str();
     let width = widgets::measure(ui, label_copy(look, TextRole::OSecondary, note));
     let left = rect.right() - 12.0 - width;
@@ -1674,7 +1978,7 @@ fn terminal_bar(
         vec2(width + 8.0, rect.height()),
     );
     let response = ui.interact(hit, ui.id().with("disconnect"), Sense::click());
-    let label = gettext(locale, "Disconnect");
+    let label = label.say(locale);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
     let color = if response.hovered() {
         palette.text
@@ -1746,11 +2050,11 @@ fn terminal_bar(
             Tone::Good => palette.success,
             Tone::Warn => palette.warning,
         };
-        tags.push((gettext(locale, text).into_owned(), color));
+        tags.push((text.say(locale).into_owned(), color));
     }
     if let Some(host) = &info.ssh_host {
         tags.push((
-            format!("{} {host}", gettext(locale, "via SSH")),
+            gettext(locale, "via SSH {host}").replace("{host}", host),
             palette.dim,
         ));
     }
@@ -1844,7 +2148,7 @@ fn terminal_bar(
                     Text::one(look, TextRole::OBody, "▾", palette.dim),
                 );
                 let id = database_menu_id(tab, false);
-                database_menu(&response, id, tab, info, (look, palette), actions);
+                database_menu(&response, id, tab, info, (look, palette, locale), actions);
             }
         } else if response.clicked() {
             actions.push(Action::ActivateConnTab(chip.tab));
@@ -1875,15 +2179,11 @@ fn label_copy(look: &Look, role: TextRole, text: &str) -> Text {
 
 /// The Connections button's tooltip: its name and the key that does the
 /// same, as the look spells both.
-fn connections_hint(
-    look: &Look,
-    locale: crate::i18n::Locale,
-    key: &crate::keymap::Written,
-) -> String {
-    // The key is written by the keymap, in the look's own case: only the
-    // name is the look's to lower.
-    let name = look.label(&gettext(locale, "Connections"));
-    format!("{name} · {key}")
+/// The name the Connections button's tooltip reads before its key. The
+/// key is written by the keymap, in the look's own case: only the name is
+/// the look's to lower.
+fn connections_name(look: &Look, locale: crate::i18n::Locale) -> String {
+    look.label(&gettext(locale, "Connections"))
 }
 
 /// How an environment badge draws.
@@ -1977,8 +2277,13 @@ pub fn lock_line(
     locale: crate::i18n::Locale,
 ) -> String {
     let text = super::cell_editor::lock_text(lock, table, locale);
-    match text.strip_prefix(table) {
-        Some(rest) if !table.is_empty() => format!("{table}{}", look.label(rest)),
+    // The table's name keeps its case wherever the language puts it.
+    match text.find(table) {
+        Some(at) if !table.is_empty() => format!(
+            "{}{table}{}",
+            look.label(&text[..at]),
+            look.label(&text[at + table.len()..])
+        ),
         _ => look.label(&text),
     }
 }
@@ -1996,7 +2301,7 @@ struct Editing {
     /// Where Tab moves on to: the next cell from an editor on a cell, the
     /// next field from one in the row panel. Nowhere from the large
     /// editor, in either place: Tab is its text's own.
-    walks: Option<&'static str>,
+    walks: Option<Msgid>,
     /// Insert mode is in a foreign key cell's picker: the line names the
     /// list's keys in place of the editor's.
     picking: bool,
@@ -2117,7 +2422,7 @@ fn editing_status(
             ..Editing::default()
         };
     };
-    let say = |text: &'static str| gettext(locale, text);
+    let say = |text: Msgid| text.say(locale);
     let edits = &object.edits;
     // The keys that edit are the grid's: the Structure view has none.
     let data = object.view == ObjectView::Data;
@@ -2137,15 +2442,21 @@ fn editing_status(
     });
     let counts = edits.counts();
     let pending = (counts.changes > 0).then(|| {
+        let changes = ngettext(locale, "{n} pending", "{n} pending", counts.changes)
+            .replace("{n}", &crate::i18n::number(locale, counts.changes));
         format!(
-            "{} {} · {}",
-            counts.changes,
-            say("pending"),
+            "{changes} · {}",
             counted(locale, counts.rows, "row", "rows")
         )
     });
-    let added = (counts.added > 0).then(|| format!("+{} {}", counts.added, say("new")));
-    let deleted = (counts.deleted > 0).then(|| format!("-{} {}", counts.deleted, say("to delete")));
+    let added = (counts.added > 0).then(|| {
+        ngettext(locale, "+{n} new", "+{n} new", counts.added)
+            .replace("{n}", &crate::i18n::number(locale, counts.added))
+    });
+    let deleted = (counts.deleted > 0).then(|| {
+        ngettext(locale, "-{n} to delete", "-{n} to delete", counts.deleted)
+            .replace("{n}", &crate::i18n::number(locale, counts.deleted))
+    });
     let can_delete = data
         && object.selection.is_some_and(|cell| {
             crate::edit::Table::of(workspace, object)
@@ -2166,8 +2477,19 @@ fn editing_status(
     let needs = {
         match asked.lacking.as_slice() {
             [] => None,
-            [one] => Some(format!("{one} {}", look.label(&say("required")))),
-            more => Some(look.label(&format!("{} {}", more.len(), say("values required")))),
+            [one] => Some(
+                look.label(&say(msgid("{column} required")))
+                    .replace("{column}", one),
+            ),
+            more => Some(
+                look.label(&ngettext(
+                    locale,
+                    "{n} value required",
+                    "{n} values required",
+                    more.len(),
+                ))
+                .replace("{n}", &crate::i18n::number(locale, more.len())),
+            ),
         }
     };
     // What a save came to stands a step back from the keys and the counts.
@@ -2198,7 +2520,10 @@ fn editing_status(
         let line = crate::format::capped(line);
         Some(Said {
             mark: None,
-            text: format!("{} {}", say("not a command:"), display_safe(&line)),
+            text: crate::i18n::fill(
+                &say(msgid("not a command: {command}")),
+                &[("{command}", &display_safe(&line))],
+            ),
             tail: None,
             color: states::Tone::Danger.color(palette),
         })
@@ -2222,7 +2547,7 @@ fn editing_status(
         // that has something pending: another tab's, shown by a click.
         Some(Said {
             mark: None,
-            text: look.label(&say("nothing pending")),
+            text: look.label(&say(msgid("nothing pending"))),
             tail: None,
             color: palette.text,
         })
@@ -2248,17 +2573,17 @@ fn editing_status(
         Some(match note {
             Note::Conflict { .. } => Said {
                 mark: Some((&["≠"], states::Tone::Warning)),
-                text: format!("{} {text}", say("conflict")),
+                text: format!("{} {text}", say(msgid("conflict"))),
                 tail: None,
                 color: back,
             },
             Note::Failed { .. } => Said {
                 mark: Some((FAILED, states::Tone::Danger)),
-                text: format!("{} {text}", say("failed")),
+                text: format!("{} {text}", say(msgid("failed"))),
                 tail: Some(format!(
                     "{} · {}",
-                    say("rolled back"),
-                    say("cells stay pending in red")
+                    say(msgid("rolled back")),
+                    say(msgid("cells stay pending in red"))
                 )),
                 color: back,
             },
@@ -2267,7 +2592,7 @@ fn editing_status(
             Note::FailedDelete { .. } => Said {
                 mark: Some((FAILED, states::Tone::Danger)),
                 text,
-                tail: Some(say("the row stays marked").into_owned()),
+                tail: Some(say(msgid("the row stays marked")).into_owned()),
                 color: back,
             },
             // Of a save that wrote.
@@ -2298,7 +2623,11 @@ fn editing_status(
     };
     let walks = edits.editor.as_ref().and_then(|editor| {
         let panel = editor.place == crate::edit::EditorPlace::Panel;
-        (!editor.large).then_some(if panel { "next field" } else { "next cell" })
+        (!editor.large).then_some(if panel {
+            msgid("next field")
+        } else {
+            msgid("next cell")
+        })
     });
     let picking = edits.editor.as_ref().is_some_and(|editor| {
         // A search that failed leaves the plain text editor, keys and all.
@@ -2541,16 +2870,20 @@ pub fn export_line(app: &App) -> Option<(String, egui::Color32)> {
                 .iter()
                 .map(|exporting| export_brief(exporting, locale))
                 .collect();
-            let count = u32::try_from(several.len()).unwrap_or(u32::MAX);
-            let text = crate::i18n::ngettext(
+            let words = crate::i18n::ngettext(
                 locale,
                 "{n} export · {each} · {cancel}",
                 "{n} exports · {each} · {cancel}",
-                count,
-            )
-            .replace("{n}", &several.len().to_string())
-            .replace("{each}", &each.join(" · "))
-            .replace("{cancel}", cancel.as_str());
+                several.len(),
+            );
+            let text = crate::i18n::fill(
+                &words,
+                &[
+                    ("{n}", &crate::i18n::number(locale, several.len())),
+                    ("{each}", &each.join(" · ")),
+                    ("{cancel}", cancel.as_str()),
+                ],
+            );
             Some((text, app.palette.text))
         }
     }
@@ -2569,14 +2902,13 @@ pub fn export_brief(
     };
     match exporting.share() {
         Some(share) => format!("{} {}%", exporting.name(), (share * 100.0).round() as u32),
-        None => crate::i18n::ngettext(
-            locale,
-            "{name} {n} row",
-            "{name} {n} rows",
-            u32::try_from(rows).unwrap_or(u32::MAX),
-        )
-        .replace("{name}", exporting.name())
-        .replace("{n}", &crate::format::group_digits(rows)),
+        None => crate::i18n::fill(
+            &crate::i18n::ngettext(locale, "{name} {n} row", "{name} {n} rows", rows),
+            &[
+                ("{name}", exporting.name()),
+                ("{n}", &crate::i18n::number(locale, rows)),
+            ],
+        ),
     }
 }
 
@@ -2597,26 +2929,34 @@ fn one_export_line(
                 _ => 0,
             };
             let cancel = key(crate::keymap::Command::CancelExport);
-            let done = crate::format::group_digits(rows);
+            let done = crate::i18n::number(locale, rows);
             let text = match (exporting.share(), exporting.total) {
                 (Some(share), Some(total)) => {
                     let filled = ((share * 12.0).round() as usize).min(12);
                     let bar = format!("{}{}", "█".repeat(filled), "░".repeat(12 - filled));
-                    gettext(
-                        locale,
-                        "export {name} [{bar}] {share}% · {done}/{total} · {cancel}",
+                    crate::i18n::fill(
+                        &gettext(
+                            locale,
+                            "export {name} [{bar}] {share}% · {done}/{total} · {cancel}",
+                        ),
+                        &[
+                            ("{name}", &name),
+                            ("{bar}", &bar),
+                            ("{share}", &((share * 100.0).round() as u32).to_string()),
+                            ("{done}", &done),
+                            ("{total}", &count_words(total, locale)),
+                            ("{cancel}", cancel.as_str()),
+                        ],
                     )
-                    .replace("{name}", &name)
-                    .replace("{bar}", &bar)
-                    .replace("{share}", &((share * 100.0).round() as u32).to_string())
-                    .replace("{done}", &done)
-                    .replace("{total}", &count_words(total))
-                    .replace("{cancel}", cancel.as_str())
                 }
-                _ => gettext(locale, "export {name} · {done} rows · {cancel}")
-                    .replace("{name}", &name)
-                    .replace("{done}", &done)
-                    .replace("{cancel}", cancel.as_str()),
+                _ => crate::i18n::fill(
+                    &gettext(locale, "export {name} · {done} rows · {cancel}"),
+                    &[
+                        ("{name}", &name),
+                        ("{done}", &done),
+                        ("{cancel}", cancel.as_str()),
+                    ],
+                ),
             };
             (text, palette.text)
         }
@@ -2624,16 +2964,20 @@ fn one_export_line(
             rows, bytes, took, ..
         } => {
             let open = key(crate::keymap::Command::OpenExportFolder);
-            let rows = crate::format::group_digits(*rows);
-            let text = gettext(
-                locale,
-                "✓ exported {rows} rows → {path} · {size} · {time} · {key} open folder",
-            )
-            .replace("{rows}", &rows)
-            .replace("{path}", &exporting.shown_path)
-            .replace("{size}", &size_words(*bytes, locale).to_lowercase())
-            .replace("{time}", &took_words(*took))
-            .replace("{key}", open.as_str());
+            let rows = crate::i18n::number(locale, *rows);
+            let text = crate::i18n::fill(
+                &gettext(
+                    locale,
+                    "✓ exported {rows} rows → {path} · {size} · {time} · {key} open folder",
+                ),
+                &[
+                    ("{rows}", &rows),
+                    ("{path}", &exporting.shown_path),
+                    ("{size}", &size_words(*bytes, locale).to_lowercase()),
+                    ("{time}", &took_words(*took, locale)),
+                    ("{key}", open.as_str()),
+                ],
+            );
             (text, palette.success)
         }
         ExportStatus::Cancelled { .. } => (
@@ -2742,9 +3086,8 @@ fn tree_summary(
         .object_info(object)
         .and_then(|info| info.estimated_rows)
         .map(|rows| {
-            let plural = u32::try_from(rows).unwrap_or(u32::MAX);
-            crate::i18n::ngettext(locale, "{n} row", "{n} rows", plural)
-                .replace("{n}", &rows.to_string())
+            crate::i18n::ngettext(locale, "{n} row", "{n} rows", rows)
+                .replace("{n}", &crate::i18n::number(locale, rows))
         });
     Some(match rows {
         Some(rows) => format!("{name} · {kind} · {rows}"),
@@ -2848,6 +3191,7 @@ fn status_line(
     let held = Held::of(ui.ctx(), tab, workspace);
     let own = |editable: bool, pending: pane_hints::Pending| match held {
         Held::Filter => Some(pane_hints::filter(keymap, layout, locale)),
+        Held::Json => Some(pane_hints::json_tree(keymap, layout, locale)),
         Held::Panel => Some(pane_hints::panel(
             ui.ctx(),
             keymap,
@@ -2918,10 +3262,13 @@ fn status_line(
         let at = format!("{}/{}", object.ddl_cursor + 1, object.ddl_lines());
         Some(match object.ddl_selected() {
             Some(selected) => {
-                let count = u32::try_from(selected.len()).unwrap_or(u32::MAX);
-                let said =
-                    crate::i18n::ngettext(locale, "{n} line selected", "{n} lines selected", count)
-                        .replace("{n}", &selected.len().to_string());
+                let said = crate::i18n::ngettext(
+                    locale,
+                    "{n} line selected",
+                    "{n} lines selected",
+                    selected.len(),
+                )
+                .replace("{n}", &crate::i18n::number(locale, selected.len()));
                 format!("{said} · {at}")
             }
             None => at,
@@ -2938,12 +3285,14 @@ fn status_line(
             let total = object
                 .count
                 .value
-                .map(|count| count.to_string())
-                .or_else(|| (!page.has_more).then(|| last.to_string()))
+                .map(|count| crate::i18n::number(locale, count))
+                .or_else(|| (!page.has_more).then(|| crate::i18n::number(locale, last)))
                 .unwrap_or_else(|| "?".into());
             let rows = format!(
-                "{first}–{last}/{total} · {}",
-                crate::format::elapsed(page.elapsed)
+                "{}–{}/{total} · {}",
+                crate::i18n::number(locale, first),
+                crate::i18n::number(locale, last),
+                crate::format::elapsed(locale, page.elapsed)
             );
             // The columns in view first, while some are out of it.
             let columns = (object.view == ObjectView::Data)
@@ -2988,17 +3337,17 @@ fn status_line(
     ]
     .map(|command| keymap.key(layout, command));
     let history_words = [
-        "move",
-        "run again",
-        "open in sql",
-        "agents log",
-        "reapply filter",
-        "copy sql",
-        "filter",
-        "clear",
-        "back",
+        msgid("move"),
+        msgid("run again"),
+        msgid("open in sql"),
+        msgid("agents log"),
+        msgid("reapply filter"),
+        msgid("copy sql"),
+        pmsgid("key hint", "filter"),
+        msgid("clear"),
+        msgid("back"),
     ]
-    .map(|word| gettext(locale, word));
+    .map(|word| word.say(locale));
     let mut editing = editing_status(paint, workspace, asked.editing);
     // What was just done (a copy of the review's SQL), where the line has
     // nothing of a lock or of a save to say: this look floats no toast.
@@ -3030,7 +3379,8 @@ fn status_line(
     };
     let own = own(editing.can_edit, pending);
     // Ctrl+h/l, where it moves from the rows (a table's, or a result's).
-    let grid_panes = pane_hints::panes(ui.ctx(), keymap, layout, super::focus::Region::Grid);
+    let grid_panes =
+        pane_hints::panes(ui.ctx(), keymap, layout, locale, super::focus::Region::Grid);
     let panes_hint = grid_panes
         .as_ref()
         .map(|(key, word)| -> widgets::Hint<'_> { (key, word.as_str(), true) });
@@ -3054,17 +3404,38 @@ fn status_line(
             let y = rect.top() + 1.0 + 15.0;
             // The row is shown in the inspector; the cell is edited, where
             // it can be.
+            // The keys' words the table's, the editor's and the log's lines share.
+            let [
+                row_word,
+                col_word,
+                inspect_word,
+                filter_word,
+                tables_word,
+                copy_word,
+                copy_as_word,
+            ] = [
+                pmsgid("key hint", "row"),
+                msgid("col"),
+                msgid("inspect"),
+                pmsgid("key hint", "filter"),
+                msgid("tables"),
+                msgid("copy"),
+                msgid("copy as"),
+            ]
+            .map(|word| word.say(locale));
+            let (export_word, export_result_word) =
+                (gettext(locale, "export"), gettext(locale, "export result"));
             let edit = gettext(locale, "edit");
             let mut table_hints: Vec<widgets::Hint<'_>> = vec![
-                (&rows_key, "row", true),
-                (&cols_key, "col", true),
-                (&inspect_key, "inspect", true),
+                (&rows_key, &*row_word, true),
+                (&cols_key, &*col_word, true),
+                (&inspect_key, &*inspect_word, true),
             ];
             if editing.can_edit {
                 table_hints.push((&edit_key, &*edit, true));
             }
             // A new row is opened, where the table takes one.
-            let new_row = gettext(locale, "new row");
+            let new_row = pgettext(locale, "label", "new row");
             if editing.can_add {
                 table_hints.push((&add_key, &*new_row, true));
             }
@@ -3074,11 +3445,14 @@ fn status_line(
                 table_hints.push((&delete_key, &*delete, true));
             }
             table_hints.extend([
-                (&filter_key, "filter", true),
-                (&sidebar_key, "tables", true),
+                (&filter_key, &*filter_word, true),
+                (&sidebar_key, &*tables_word, true),
             ]);
             table_hints.extend(panes_hint);
-            table_hints.extend([(&copy_key, "copy", true), (&copy_as_key, "copy as", true)]);
+            table_hints.extend([
+                (&copy_key, &*copy_word, true),
+                (&copy_as_key, &*copy_as_word, true),
+            ]);
             // The prompt's line that saves, where a save can be made.
             let write = gettext(locale, "write");
             if !read_only {
@@ -3093,30 +3467,34 @@ fn status_line(
                 table_hints.push((&review_key, &*review, true));
             }
             // Export last: the first to give way where room runs out.
-            table_hints.push((&export_key, "export", true));
+            table_hints.push((&export_key, &*export_word, true));
             // An editor's keys: a table's do nothing on it.
             let words = [
-                "run",
-                "run all",
-                "cancel",
-                if to_normal { "normal" } else { "leave editor" },
-                "tables",
-                "complete",
-                "results",
-                "editor",
+                msgid("run"),
+                msgid("run all"),
+                msgid("cancel"),
+                if to_normal {
+                    msgid("normal")
+                } else {
+                    msgid("leave editor")
+                },
+                msgid("tables"),
+                msgid("complete"),
+                msgid("results"),
+                msgid("editor"),
             ]
-            .map(|word| gettext(locale, word));
+            .map(|word| word.say(locale));
             // The result's rows have the keys: their own, the way back up
             // to the script, its copy in a format, and its export (spec
             // 4), the first to give way.
             let result_keys = !ui.ctx().text_edit_focused() && results_shown;
             let mut editor_hints: Vec<widgets::Hint<'_>> = if result_keys {
                 vec![
-                    (&rows_key, "row", true),
-                    (&cols_key, "col", true),
-                    (&inspect_key, "inspect", true),
-                    (&copy_key, "copy", true),
-                    (&copy_as_key, "copy as", true),
+                    (&rows_key, &*row_word, true),
+                    (&cols_key, &*col_word, true),
+                    (&inspect_key, &*inspect_word, true),
+                    (&copy_key, &*copy_word, true),
+                    (&copy_as_key, &*copy_as_word, true),
                     (&editor_key, &*words[7], true),
                 ]
             } else {
@@ -3129,7 +3507,7 @@ fn status_line(
             };
             if result_keys {
                 editor_hints.extend(panes_hint);
-                editor_hints.push((&export_key, "export result", true));
+                editor_hints.push((&export_key, &*export_result_word, true));
             } else {
                 // The script's: down to the results, where they show rows.
                 if results_shown {
@@ -3142,8 +3520,13 @@ fn status_line(
                 editor_hints.insert(0, (&complete_key, &*words[5], true));
             }
             // The Structure view's keys: a row's do nothing on it.
-            let structure_words =
-                ["column", "use as label", "choose", "tables"].map(|word| gettext(locale, word));
+            let structure_words = [
+                pmsgid("key hint", "column"),
+                msgid("use as label"),
+                msgid("choose"),
+                msgid("tables"),
+            ]
+            .map(|word| word.say(locale));
             let mut structure_hints: Vec<widgets::Hint<'_>> =
                 vec![(&column_key, &*structure_words[0], true)];
             if labels {
@@ -3170,16 +3553,16 @@ fn status_line(
             // is pending in the table's rows is saved and reviewed from
             // here too.
             let ddl_words = [
-                "line",
-                "select lines",
-                "copy",
-                "open in sql",
-                "section",
-                "rows",
-                "structure",
-                "normal",
+                msgid("line"),
+                msgid("select lines"),
+                msgid("copy"),
+                msgid("open in sql"),
+                msgid("section"),
+                msgid("rows"),
+                msgid("structure"),
+                msgid("normal"),
             ]
-            .map(|word| gettext(locale, word));
+            .map(|word| word.say(locale));
             let mut ddl_hints: Vec<widgets::Hint<'_>> = ddl_keys
                 .iter()
                 .zip(&ddl_words)
@@ -3246,9 +3629,9 @@ fn status_line(
                 gettext(locale, "calls"),
                 gettext(locale, "all connections"),
                 gettext(locale, "this connection"),
-                gettext(locale, "filter"),
+                pgettext(locale, "label", "filter"),
                 gettext(locale, "details"),
-                gettext(locale, "open"),
+                pgettext(locale, "key hint", "open"),
                 gettext(locale, "export"),
             ];
             match agents_log {
@@ -3273,7 +3656,7 @@ fn status_line(
                 }
                 None => agents_hints.push((&agents_log_key, &*log_words[0], true)),
             }
-            agents_hints.push((&sidebar_key, "tables", true));
+            agents_hints.push((&sidebar_key, &*tables_word, true));
             if let Some((chosen, said, shown)) = &history_line {
                 // j/k move, r run again, enter open in sql, a agents log,
                 // f reapply filter, y copy sql, / filter, :history clear,
@@ -3300,9 +3683,9 @@ fn status_line(
                 // Why a key did nothing, or what was just done, at the
                 // line's end: this look floats no toast.
                 // Else how many it shows: ":history · 184 statements".
-                let count = u32::try_from(*shown).unwrap_or(u32::MAX);
-                let count = crate::i18n::ngettext(locale, "{n} statement", "{n} statements", count)
-                    .replace("{n}", &shown.to_string());
+                let count =
+                    crate::i18n::ngettext(locale, "{n} statement", "{n} statements", *shown)
+                        .replace("{n}", &crate::i18n::number(locale, shown));
                 let said = said
                     .as_ref()
                     .map(|said| (look.label(said), palette.warning))
@@ -3365,7 +3748,7 @@ fn status_line(
             // the pane keys, then the rest from the end.
             let gap = 18.0;
             let fit = |limit: f32| {
-                pane_hints::giving_way(hints, |shown| {
+                pane_hints::giving_way(hints, locale, |shown| {
                     rect.left() + 12.0 + widgets::key_hints_width(ui, shown, gap, &look, &palette)
                         <= limit
                 })
@@ -3390,14 +3773,14 @@ fn status_line(
                     } else {
                         palette.magenta
                     };
-                    let label = gettext(locale, label);
+                    let label = label.say(locale);
                     let text = Text::one(&look, TextRole::OModeLine, &label, color);
                     left += widgets::paint_label(ui, left, y, text) + gap;
                 }
                 // A visual selection of the result: its mode, its size and
                 // its keys, in place of the editor's.
                 if let Some((visual, held)) = &editing.visual {
-                    let mode = gettext(locale, visual.mode());
+                    let mode = visual.mode().say(locale);
                     let mode = Text::one(&look, TextRole::OModeLine, &mode, palette.magenta);
                     left += widgets::paint_label(ui, left, y, mode) + gap;
                     let text = Text::one(&look, role, held, palette.secondary);
@@ -3473,7 +3856,7 @@ fn status_line(
                 // A visual selection: the mode, what it holds and the
                 // counts. Its keys, at the right, give way: `V`'s rows
                 // are deleted, the others' cells copied.
-                let mode = gettext(locale, visual.mode());
+                let mode = visual.mode().say(locale);
                 let mode = || Text::one(&look, TextRole::OModeLine, &mode, palette.magenta);
                 let rows = *visual == crate::selection::Visual::Rows;
                 let (act_key, acts) = if rows {
@@ -3529,7 +3912,7 @@ fn status_line(
                 let mode = gettext(locale, "-- INSERT --");
                 let mode = || Text::one(&look, TextRole::OModeLine, &mode, palette.success);
                 let normal = gettext(locale, "normal");
-                let next = editing.walks.map(|next| gettext(locale, next));
+                let next = editing.walks.map(|next| next.say(locale));
                 let moves = gettext(locale, "move");
                 let sets = gettext(locale, "set");
                 let closes = gettext(locale, "close");
@@ -3814,18 +4197,19 @@ fn status_line(
 /// `encrypted` is what the session negotiated, once it has connected.
 /// `prefer` and `require` do not check the certificate (as in libpq), so
 /// anyone on the network path could be the server.
-fn tls_status(mode: TlsMode, encrypted: Option<bool>) -> (&'static str, bool) {
+fn tls_status(mode: TlsMode, encrypted: Option<bool>) -> (Msgid, bool) {
     match (mode, encrypted) {
-        (TlsMode::Disable, _) | (_, Some(false)) => ("Not encrypted", true),
-        (TlsMode::Prefer | TlsMode::Require, _) => ("TLS, not verified", true),
-        (TlsMode::VerifyCa, _) => ("TLS, host name not checked", false),
-        (TlsMode::VerifyFull, _) => ("TLS verified", false),
+        (TlsMode::Disable, _) | (_, Some(false)) => (msgid("Not encrypted"), true),
+        (TlsMode::Prefer | TlsMode::Require, _) => (msgid("TLS, not verified"), true),
+        (TlsMode::VerifyCa, _) => (msgid("TLS, host name not checked"), false),
+        (TlsMode::VerifyFull, _) => (msgid("TLS verified"), false),
     }
 }
 
 /// The strip over a tab whose connection was lost: what happened, the way
-/// back (Reconnect) and the way out (Disconnect). What was on screen stays
-/// under it. While a reconnect is on its way the strip says so.
+/// back (Reconnect) and the way out (Close, or Disconnect while it
+/// reconnects). What was on screen stays under it. While a reconnect is
+/// on its way the strip says so.
 fn banner(
     ui: &mut egui::Ui,
     paint: super::Paint,
@@ -3837,7 +4221,7 @@ fn banner(
         palette,
         look,
     } = paint;
-    let say = |text: &'static str| look.label(&gettext(locale, text));
+    let say = |text: Msgid| look.label(&text.say(locale));
     let name = display_safe(&workspace.name).into_owned();
     // What happened, the plain sentence when it says more, the exact error.
     let (lead, sentence, raw, reconnecting) = match &workspace.status {
@@ -3846,7 +4230,7 @@ fn banner(
         SessionStatus::Connected | SessionStatus::Idle => return Vec::new(),
         SessionStatus::Connecting { .. } if workspace.woken => return Vec::new(),
         SessionStatus::Connecting { .. } => (
-            format!("{} {name}…", say("Reconnecting to")),
+            say(msgid("Reconnecting to {name}…")).replace("{name}", &name),
             String::new(),
             String::new(),
             true,
@@ -3869,14 +4253,15 @@ fn banner(
                 crate::format::describe_error(locale, error)
             };
             (
-                format!("{} {name}{env} {}", say("Connection to"), say("lost.")),
+                say(msgid("Connection to {connection} lost."))
+                    .replace("{connection}", &format!("{name}{env}")),
                 sentence,
                 error.to_string(),
                 false,
             )
         }
         SessionStatus::Cancelled => (
-            say("Connection cancelled."),
+            say(msgid("Connection cancelled.")),
             String::new(),
             String::new(),
             false,
@@ -3892,11 +4277,15 @@ fn banner(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 let height = if look.terminal { 24.0 } else { 28.0 };
-                let (out, back) = (say("Disconnect"), say("Reconnect"));
-                let leave = states::button(&out, &look)
-                    .label("Disconnect")
-                    .salt("lost")
-                    .quiet();
+                // Reconnecting, there is a session to end; lost or
+                // cancelled, the way out closes the tab, as the bar's does.
+                let (out, name) = if reconnecting {
+                    (msgid("Disconnect"), "Disconnect")
+                } else {
+                    (msgid("Close"), "Close")
+                };
+                let (out, back) = (say(out), say(msgid("Reconnect")));
+                let leave = states::button(&out, &look).label(name).salt("lost").quiet();
                 let again =
                     (!reconnecting).then(|| states::button(&back, &look).label("Reconnect"));
                 // The buttons keep their room at the right, 8 apart and 12
@@ -4098,24 +4487,19 @@ mod tests {
     }
 
     #[test]
-    fn the_connections_hint_names_the_key_as_the_look_spells_it() {
+    fn the_connections_tooltip_lowers_its_name_and_not_its_key() {
+        // The key after the name is the keymap's, as the look writes it
+        // (`ctrl+shift+c`): only the name is the look's to lower.
         let locale = crate::i18n::Locale::default();
-        let keymap = crate::keymap::Keymap::default();
-        let hint = |look: Look| {
-            let layout = crate::keymap::Layout::of(&look);
-            let key = keymap.key(layout, Command::Connections);
-            connections_hint(&look, locale, &key)
-        };
-        assert_eq!(hint(Look::macos()), "Connections · ⌘O");
-        assert_eq!(hint(Look::standard()), "Connections · Ctrl+O");
-        assert_eq!(hint(Look::omarchy()), "connections · ctrl+shift+c");
+        assert_eq!(connections_name(&Look::macos(), locale), "Connections");
+        assert_eq!(connections_name(&Look::omarchy(), locale), "connections");
     }
 
     #[test]
     fn a_failed_connects_title_names_what_was_tried() {
         use tabletist_db::{ConnectSpec, Error, SshStage};
         let (mut spec, _) = ConnectSpec::from_url("postgres://reader@db.example.com/app").unwrap();
-        let say = |text: &str| text.to_owned();
+        let say = |text: Msgid| text.english().to_owned();
         let title = |error: Option<&Error>, spec: &ConnectSpec| failure_title(error, spec, say).1;
         assert_eq!(title(None, &spec), "Connection cancelled");
         assert_eq!(

@@ -3,7 +3,8 @@
 //! column's is its header and a choice in a filter's menu. egui hands its
 //! nodes over in no set order, so the first of them is any of them.
 //!
-//! - `open` takes the sidebar tree's items alone ([`tree_items`]).
+//! - `open` takes the sidebar tree's items alone, named with what each is
+//!   after its name: "books, table" ([`tree_items`]).
 //! - `click` takes the node with the label, whatever its role
 //!   ([`candidates`]).
 //! - Of several, [`choose`] takes the one in an area over the window (a
@@ -40,6 +41,11 @@ pub enum Pick {
 /// The nodes called `label` that have bounds, whatever their role. Plain
 /// labels carry their text as the value, so that counts as the name too.
 pub fn candidates(tree: &TreeUpdate, label: &str) -> Vec<Candidate> {
+    named(tree, |name| name == label)
+}
+
+/// The nodes with bounds whose name passes `wanted`, whatever their role.
+fn named(tree: &TreeUpdate, wanted: impl Fn(&str) -> bool) -> Vec<Candidate> {
     let parents: HashMap<NodeId, NodeId> = tree
         .nodes
         .iter()
@@ -52,7 +58,7 @@ pub fn candidates(tree: &TreeUpdate, label: &str) -> Vec<Candidate> {
         .collect();
     tree.nodes
         .iter()
-        .filter(|(_, node)| node.label().or_else(|| node.value()) == Some(label))
+        .filter(|(_, node)| node.label().or_else(|| node.value()).is_some_and(&wanted))
         .filter_map(|(id, node)| {
             let bounds = node.bounds()?;
             Some(Candidate {
@@ -82,18 +88,21 @@ fn over(parents: &HashMap<NodeId, NodeId>, roles: &HashMap<NodeId, Role>, id: No
     roles.get(&top) != Some(&Role::GenericContainer)
 }
 
-/// The sidebar tree's items called `object`: the buttons inside the group
-/// called "Objects", the tree's one Tab stop (`ui::sidebar`).
+/// The sidebar tree's items called `object`: the tree items inside the
+/// tree called "Objects", the tree's one Tab stop (`ui::sidebar`). An item
+/// is named with what it is after its name ("books, table", "book_, 2
+/// tables"), so `object` is the name before the kind.
 pub fn tree_items(tree: &TreeUpdate, object: &str) -> Vec<Candidate> {
     let Some(area) = candidates(tree, "Objects")
         .into_iter()
-        .find(|candidate| candidate.role == Role::Group)
+        .find(|candidate| candidate.role == Role::Tree)
     else {
         return Vec::new();
     };
-    candidates(tree, object)
+    let named_so = format!("{object}, ");
+    named(tree, |name| name.starts_with(&named_so))
         .into_iter()
-        .filter(|item| item.role == Role::Button && area.rect.contains(item.rect.center()))
+        .filter(|item| item.role == Role::TreeItem && area.rect.contains(item.rect.center()))
         .collect()
 }
 
@@ -146,24 +155,31 @@ mod tests {
     }
 
     /// The window with `books` open and a filter's column menu showing,
-    /// as the runner saw it: the tree's item, the tab's title, the
-    /// heading, the column header and the menu's choice.
+    /// as the runner saw it: the tree's item ("books, table"), the tab's
+    /// title, the heading, the column header and the menu's choice. The
+    /// tree also holds a group, `book_`, open on its `book_covers`.
     fn window() -> TreeUpdate {
-        use Role::{Button, GenericContainer, Group, Label, Unknown, Window};
+        use Role::{Button, GenericContainer, Label, Tree, TreeItem, Unknown, Window};
         tree(vec![
             Laid(0, Window, None, None, vec![1, 9]),
-            Laid(1, GenericContainer, None, None, vec![2, 3, 4, 5, 6, 7, 8]),
+            Laid(
+                1,
+                GenericContainer,
+                None,
+                None,
+                vec![2, 3, 4, 5, 6, 7, 8, 12, 13],
+            ),
             Laid(
                 2,
-                Group,
+                Tree,
                 Some("Objects"),
                 Some([0.0, 156.0, 248.0, 651.0]),
                 vec![],
             ),
             Laid(
                 3,
-                Button,
-                Some("books"),
+                TreeItem,
+                Some("books, table"),
                 Some([0.0, 204.0, 248.0, 228.0]),
                 vec![],
             ),
@@ -211,6 +227,20 @@ mod tests {
                 Some([266.0, 282.0, 416.0, 310.0]),
                 vec![],
             ),
+            Laid(
+                12,
+                TreeItem,
+                Some("book_, 2 tables"),
+                Some([0.0, 228.0, 248.0, 252.0]),
+                vec![],
+            ),
+            Laid(
+                13,
+                TreeItem,
+                Some("book_covers, table"),
+                Some([0.0, 252.0, 248.0, 276.0]),
+                vec![],
+            ),
         ])
     }
 
@@ -221,12 +251,27 @@ mod tests {
     #[test]
     fn open_takes_the_tree_s_item_of_the_names_on_screen() {
         let window = window();
-        assert_eq!(candidates(&window, "books").len(), 3);
+        assert_eq!(candidates(&window, "books").len(), 2);
         assert_eq!(
             choose(tree_items(&window, "books")),
             Pick::One(rect(0.0, 204.0, 248.0, 228.0))
         );
         assert_eq!(choose(tree_items(&window, "title")), Pick::Nothing);
+    }
+
+    #[test]
+    fn open_names_an_item_by_the_name_before_its_kind() {
+        let window = window();
+        assert_eq!(
+            choose(tree_items(&window, "book_covers")),
+            Pick::One(rect(0.0, 252.0, 248.0, 276.0))
+        );
+        assert_eq!(
+            choose(tree_items(&window, "book_")),
+            Pick::One(rect(0.0, 228.0, 248.0, 252.0))
+        );
+        assert_eq!(choose(tree_items(&window, "book")), Pick::Nothing);
+        assert_eq!(choose(tree_items(&window, "books, table")), Pick::Nothing);
     }
 
     #[test]
@@ -248,9 +293,9 @@ mod tests {
     #[test]
     fn of_several_in_the_window_a_click_takes_none() {
         let Pick::Ambiguous(found) = choose(candidates(&window(), "books")) else {
-            panic!("three nodes are called books");
+            panic!("two nodes are called books");
         };
-        assert_eq!(found.len(), 3);
+        assert_eq!(found.len(), 2);
         assert!(found.iter().all(|one| !one.over));
     }
 }

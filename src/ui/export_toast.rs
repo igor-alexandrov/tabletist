@@ -11,7 +11,7 @@ use std::time::Instant;
 use egui::{Align2, Area, Frame, Id, Margin, Order, Rect, Sense, vec2};
 
 use crate::export_sheet::{ExportStatus, Exporting, of_total, size_words, took_words};
-use crate::i18n::gettext;
+use crate::i18n::{Msgid, gettext, msgid};
 use crate::model::Action;
 use crate::typography::{Text, TextRole};
 use crate::ui::widgets::{self, ButtonSpec};
@@ -29,11 +29,11 @@ fn lift(ctx: &egui::Context) -> f32 {
 /// Show in Finder on macOS, Show in folder elsewhere (spec, D9).
 pub fn reveal_words(locale: crate::i18n::Locale) -> String {
     let words = if cfg!(target_os = "macos") {
-        "Show in Finder"
+        msgid("Show in Finder")
     } else {
-        "Show in folder"
+        msgid("Show in folder")
     };
-    gettext(locale, words).into_owned()
+    words.say(locale).into_owned()
 }
 
 /// "Exporting reviews.csv", or "Copying to the clipboard".
@@ -52,21 +52,25 @@ pub fn done_words(exporting: &Exporting, locale: crate::i18n::Locale) -> Option<
     else {
         return None;
     };
-    Some(
-        crate::i18n::ngettext(
-            locale,
-            "Exported {n} row to {file} · {size} · {time}",
-            "Exported {n} rows to {file} · {size} · {time}",
-            u32::try_from(rows).unwrap_or(u32::MAX),
-        )
-        .replace("{n}", &crate::format::group_digits(rows))
-        .replace("{file}", &exporting.file)
-        .replace("{size}", &size_words(bytes, locale))
-        .replace("{time}", &took_words(took)),
-    )
+    let words = crate::i18n::ngettext(
+        locale,
+        "Exported {n} row to {file} · {size} · {time}",
+        "Exported {n} rows to {file} · {size} · {time}",
+        rows,
+    );
+    Some(crate::i18n::fill(
+        &words,
+        &[
+            ("{n}", &crate::i18n::number(locale, rows)),
+            ("{file}", &exporting.file),
+            ("{size}", &size_words(bytes, locale)),
+            ("{time}", &took_words(took, locale)),
+        ],
+    ))
 }
 
-pub const CANCELLED: &str = "Export cancelled. Nothing was saved: the partial file was removed.";
+pub const CANCELLED: Msgid =
+    msgid("Export cancelled. Nothing was saved: the partial file was removed.");
 
 /// What a screen reader is told of a running export, at most every 2 s:
 /// "Exporting reviews, 58 percent".
@@ -80,9 +84,13 @@ fn spoken(ctx: &egui::Context, exporting: &Exporting, locale: crate::i18n::Local
         return text.clone();
     }
     let text = match exporting.share() {
-        Some(share) => gettext(locale, "Exporting {table}, {n} percent")
-            .replace("{table}", exporting.name())
-            .replace("{n}", &((share * 100.0).round() as u32).to_string()),
+        Some(share) => crate::i18n::fill(
+            &gettext(locale, "Exporting {table}, {n} percent"),
+            &[
+                ("{table}", exporting.name()),
+                ("{n}", &((share * 100.0).round() as u32).to_string()),
+            ],
+        ),
         None => gettext(locale, "Exporting {table}").replace("{table}", exporting.name()),
     };
     ctx.data_mut(|data| data.insert_temp(id, (now, text.clone())));
@@ -282,7 +290,7 @@ fn one_toast(
                     let hidden = widgets::icon_button_tipped(
                         ui,
                         crate::style::Icon::X,
-                        (&hide, &hide),
+                        (&hide, widgets::Tip::plain(&hide)),
                         &look,
                         &palette,
                     );
@@ -349,7 +357,7 @@ fn one_toast(
             });
         }
         ExportStatus::Cancelled { .. } => {
-            let said = widgets::label(ui, body, &gettext(locale, CANCELLED), ink, &look);
+            let said = widgets::label(ui, body, &CANCELLED.say(locale), ink, &look);
             ui.ctx().accesskit_node_builder(said.id, |node| {
                 node.set_live(egui::accesskit::Live::Polite);
             });
@@ -388,7 +396,7 @@ fn one_toast(
                 let dismissed = widgets::icon_button_tipped(
                     ui,
                     crate::style::Icon::X,
-                    (&dismiss, &dismiss),
+                    (&dismiss, widgets::Tip::plain(&dismiss)),
                     &look,
                     &palette,
                 );

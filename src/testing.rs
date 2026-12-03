@@ -21,6 +21,8 @@ pub struct Harness {
     pub viewport_commands: Vec<egui::ViewportCommand>,
     /// Whether the window reports itself fullscreen.
     pub fullscreen: bool,
+    /// Whether the window reports itself maximized.
+    pub maximized: bool,
     /// The system's light or dark, as every frame is told it: unknown
     /// until a test says.
     pub system_theme: Option<egui::Theme>,
@@ -95,6 +97,11 @@ impl Harness {
             .entry(egui::ViewportId::ROOT)
             .or_default()
             .fullscreen = Some(self.fullscreen);
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .maximized = Some(self.maximized);
         if std::mem::take(&mut self.close_requested) {
             // What `ViewportInfo::close_requested` reads.
             input
@@ -616,13 +623,49 @@ pub fn release(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
     }
 }
 
-use crate::backend::{Command, Event, RequestId, SessionId};
+use crate::backend::{Command, Event, RedisAnswer, RedisAsk, RequestId, SessionId};
 use crate::connections::SavedConnection;
 use crate::model::{Action, ConnTabId, TabId};
 use tabletist_db::{Driver, ObjectInfo, ObjectKind};
 
 pub fn last_sent(app: &App) -> &Command {
     app.backend.sent.last().expect("a command was sent")
+}
+
+/// The newest `ListTree` `app` sent: its session, the schemas' request,
+/// the objects' request, and the schema it guessed.
+pub fn tree_asked(app: &App) -> (SessionId, RequestId, RequestId, String) {
+    app.backend
+        .sent
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            Command::ListTree {
+                session,
+                schemas,
+                objects,
+                schema,
+            } => Some((*session, *schemas, *objects, schema.clone())),
+            _ => None,
+        })
+        .expect("a ListTree was sent")
+}
+
+/// Answers the newest `ListTree` `app` sent: `schemas`, and then the
+/// guessed schema's `objects`.
+pub fn answer_tree(app: &mut App, schemas: Vec<String>, objects: Vec<ObjectInfo>) {
+    let (session, listed, tables, schema) = tree_asked(app);
+    app.apply(Action::Backend(Event::Schemas {
+        session,
+        request: listed,
+        result: Ok(schemas),
+    }));
+    app.apply(Action::Backend(Event::Objects {
+        session,
+        request: tables,
+        schema,
+        result: Ok(objects),
+    }));
 }
 
 impl Harness {
@@ -689,28 +732,117 @@ impl Harness {
             encrypted: false,
             access: crate::testing::asked_access(&self.app),
         }));
-        let Command::ListSchemas { request, .. } = *last_sent(&self.app) else {
-            panic!("expected ListSchemas");
+        // The schemas and the guessed default schema's objects, asked
+        // together.
+        let Command::ListTree { schema, .. } = last_sent(&self.app) else {
+            panic!("expected ListTree");
         };
-        self.app.apply(Action::Backend(Event::Schemas {
-            session,
-            request,
-            result: Ok(vec!["main".into()]),
-        }));
-        let Command::ListObjects { request, .. } = *last_sent(&self.app) else {
-            panic!("expected ListObjects for the default schema");
-        };
-        self.app.apply(Action::Backend(Event::Objects {
-            session,
-            request,
-            schema: "main".into(),
-            result: Ok(objects),
-        }));
+        assert_eq!(schema, "main");
+        answer_tree(&mut self.app, vec!["main".into()], objects);
         tab
     }
 }
 
 impl Harness {
+    /// Connects the Bookshop's cache (Redis) in the active tab through the
+    /// recording backend, and answers its probe and its scan with the
+    /// Bookshop's 65 keys in one step.
+    pub fn connect_redis(&mut self) -> ConnTabId {
+        let tab = self.connect_redis_unscanned();
+        let (session, request) = self.last_redis(|ask| matches!(ask, RedisAsk::Scan { .. }));
+        let step = crate::keyspace::ScanStep {
+            total: Some(65),
+            names: bookshop_keys(),
+            cursor: 0,
+            end: crate::keyspace::ScanEnd::Done,
+            took: std::time::Duration::from_millis(38),
+        };
+        self.app.apply(Action::Backend(Event::Redis {
+            session,
+            request,
+            answer: RedisAnswer::Scanned(Ok(step)),
+        }));
+        tab
+    }
+
+    /// Connects the Bookshop's cache and answers its probe; its scan is
+    /// left running.
+    pub fn connect_redis_unscanned(&mut self) -> ConnTabId {
+        let saved = bookshop_cache();
+        let conn = saved.id.clone();
+        self.app.connections.upsert(saved);
+        let tab = self.app.active_tab_id();
+        self.app.apply(Action::Connect { tab, conn });
+        let Command::Connect {
+            session, request, ..
+        } = *last_sent(&self.app)
+        else {
+            panic!("expected Connect");
+        };
+        self.app.apply(Action::Backend(Event::Connected {
+            session,
+            request,
+            driver: Driver::Redis,
+            encrypted: false,
+            access: asked_access(&self.app),
+        }));
+        let (session, request) = self.last_redis(|ask| matches!(ask, RedisAsk::Probe { .. }));
+        self.app.apply(Action::Backend(Event::Redis {
+            session,
+            request,
+            answer: RedisAnswer::Probed(Ok(bookshop_probe(0))),
+        }));
+        tab
+    }
+
+    /// The session and request of the last Redis ask `which` takes.
+    pub fn last_redis(&self, which: impl Fn(&RedisAsk) -> bool) -> (SessionId, RequestId) {
+        self.app
+            .backend
+            .sent
+            .iter()
+            .rev()
+            .find_map(|command| match command {
+                Command::Redis {
+                    session,
+                    request,
+                    ask,
+                } if which(ask) => Some((*session, *request)),
+                _ => None,
+            })
+            .expect("a Redis ask was sent")
+    }
+
+    /// Answers every Types ask sent so far that is not answered, with the
+    /// Bookshop's types.
+    pub fn answer_redis_types(&mut self) {
+        let asks: Vec<(SessionId, RequestId, Vec<Vec<u8>>)> = self
+            .app
+            .backend
+            .sent
+            .iter()
+            .filter_map(|command| match command {
+                Command::Redis {
+                    session,
+                    request,
+                    ask: RedisAsk::Types { keys },
+                } => Some((*session, *request, keys.clone())),
+                _ => None,
+            })
+            .collect();
+        for (session, request, keys) in asks {
+            let types = keys.iter().map(|key| bookshop_type(key)).collect();
+            self.app.apply(Action::Backend(Event::Redis {
+                session,
+                request,
+                answer: RedisAnswer::Types {
+                    keys,
+                    result: Ok(types),
+                },
+            }));
+        }
+    }
+
     /// Sets the "Open read-only" box of `tab`'s saved connection and
     /// reconnects, as a user who changed the box and pressed Reconnect: the
     /// session comes back as the box says. The tree's requests are left
@@ -839,7 +971,8 @@ impl Harness {
         (tab, id)
     }
 
-    /// Answers the newest FetchRows command with `page`.
+    /// Answers the newest FetchRows command, or the page of the newest
+    /// Open, with `page`.
     pub fn answer_rows(&mut self, page: RowPage) {
         let (session, request) = self
             .app
@@ -850,10 +983,15 @@ impl Harness {
             .find_map(|command| match command {
                 Command::FetchRows {
                     session, request, ..
+                }
+                | Command::Open {
+                    session,
+                    rows: request,
+                    ..
                 } => Some((*session, *request)),
                 _ => None,
             })
-            .expect("a FetchRows was sent");
+            .expect("a FetchRows or an Open was sent");
         self.app.apply(Action::Backend(Event::Rows {
             session,
             request,
@@ -861,7 +999,8 @@ impl Harness {
         }));
     }
 
-    /// Answers the latest `Describe` with `structure`.
+    /// Answers the latest `Describe`, or the structure of the latest
+    /// `Open`, with `structure`.
     pub fn answer_structure(&mut self, structure: tabletist_db::Structure) {
         let (session, request) = self
             .app
@@ -872,10 +1011,15 @@ impl Harness {
             .find_map(|command| match command {
                 Command::Describe {
                     session, request, ..
+                }
+                | Command::Open {
+                    session,
+                    structure: request,
+                    ..
                 } => Some((*session, *request)),
                 _ => None,
             })
-            .expect("a Describe was sent");
+            .expect("a Describe or an Open was sent");
         self.app.apply(Action::Backend(Event::Structure {
             session,
             request,
@@ -1113,6 +1257,7 @@ impl Harness {
             scale: 1.0,
             viewport_commands: Vec::new(),
             fullscreen: false,
+            maximized: false,
             system_theme: None,
             close_requested: false,
             painted: Vec::new(),

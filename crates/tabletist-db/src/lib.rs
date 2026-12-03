@@ -1,4 +1,5 @@
-//! Access to PostgreSQL, MySQL, SQLite and BigQuery for Tabletist.
+//! Access to PostgreSQL, MySQL, SQLite, BigQuery, data files (through
+//! DuckDB) and Redis for Tabletist.
 //!
 //! The crate writes to a connected database in two places:
 //! [`Connection::write`], which saves edited rows, and
@@ -8,6 +9,7 @@
 //! transactions (on SQLite under `query_only`), and a script run in
 //! [`ScriptMode::ReadOnly`] cannot write. Neither can
 //! [`Connection::run_agent_read`], which is such a run of one statement.
+//! A Redis connection sends only the commands of [`redis::READS`].
 
 mod adapter;
 pub mod agent;
@@ -21,12 +23,15 @@ pub mod clickhouse;
 pub mod complete;
 pub mod ddl;
 mod dialect;
+mod duck;
 mod error;
+pub mod files;
 pub mod fixtures;
 mod lookup;
 mod mysql;
 mod pg;
 mod query;
+pub mod redis;
 mod reserved;
 mod script;
 mod spec;
@@ -59,13 +64,17 @@ pub use dialect::{
     DeleteParts, Dialect, InsertParts, InsertStatement, RowDeletion, RowUpdate, Sql, UpdateParts,
     escape_like, quote_literal,
 };
-pub use error::{Error, Named, Result, SshStage};
+pub use duck::{FILE_COPY, FILE_POSITION, FileFacts, FilesRead, Unedited, set_extension_directory};
+pub use error::{Error, Named, PasswordCommandFailure, Result, SshStage, Unsaved};
 pub use lookup::{Lookup, LookupPage, LookupPart, LookupRow, Matched};
-pub use query::{Filter, FilterOp, RowPage, RowQuery, Sort, SortDir};
+pub use query::{Filter, FilterOp, Positions, RowPage, RowQuery, Sort, SortDir};
 pub use script::{
     ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StatementResult, StopFlag,
 };
-pub use spec::{ConnectSpec, Driver, ParsedUrl, Secrets, SshAuth, SshSpec, TlsMode};
+pub use spec::{
+    Browsing, ConnectSpec, Driver, KEY_PAGES, ParsedUrl, RedisSpec, RedisTls, Secrets, SshAuth,
+    SshSpec, TlsMode,
+};
 pub use ssh::HostKeys;
 pub use stream::Streamed;
 pub use value::{ColumnMeta, Value, ValueKind, is_plain_number, value_from_pg_text};
@@ -93,6 +102,9 @@ pub struct Connection {
     access: Access,
     /// Declared after `inner`, so the driver closes before its tunnel.
     tunnel: Option<ssh::Tunnel>,
+    /// The tunnels of the saved connections a Files connection attached,
+    /// closed after it too: held, never read.
+    _tunnels: Vec<ssh::Tunnel>,
 }
 
 enum Inner {
@@ -101,6 +113,8 @@ enum Inner {
     Postgres(Box<pg::Conn>),
     MySql(Box<mysql::Conn>),
     BigQuery(Box<bigquery::Conn>),
+    Redis(Box<redis::Conn>),
+    Files(Box<duck::Conn>),
 }
 
 impl Inner {
@@ -127,6 +141,18 @@ impl Inner {
             Driver::BigQuery => Ok(Self::BigQuery(Box::new(
                 bigquery::Conn::connect(spec, access).await?,
             ))),
+            Driver::Files => {
+                let source = spec
+                    .files
+                    .as_ref()
+                    .ok_or_else(|| Error::InvalidSpec("choose a folder or files".into()))?;
+                Ok(Self::Files(Box::new(
+                    duck::Conn::open(source, &spec.csv, false, Vec::new(), None, access).await?,
+                )))
+            }
+            Driver::Redis => Ok(Self::Redis(Box::new(redis::Conn {
+                handle: redis::connect(spec, secrets, via).await?,
+            }))),
         }
     }
 }
@@ -149,21 +175,23 @@ impl Connection {
         // A file is opened here, whatever tunnel its spec still names.
         // BigQuery's API is HTTPS to Google: no tunnel runs to it.
         let ssh = match spec.driver {
-            Driver::Sqlite | Driver::BigQuery => None,
-            Driver::Postgres | Driver::MySql => spec.ssh.as_ref(),
+            Driver::Sqlite | Driver::BigQuery | Driver::Files => None,
+            Driver::Postgres | Driver::MySql | Driver::Redis => spec.ssh.as_ref(),
         };
         // BigQuery has no transactions or row locks to save rows with,
         // and no read-only one to fence a script's writes: a session is
         // read-only whatever was asked, and its adapter runs only reads.
+        // A Redis session sends only the reads on `redis::READS`, and says so.
         let access = match spec.driver {
-            Driver::BigQuery => Access::ReadOnly,
-            Driver::Sqlite | Driver::Postgres | Driver::MySql => access,
+            Driver::BigQuery | Driver::Redis => Access::ReadOnly,
+            Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::Files => access,
         };
         let Some(ssh) = ssh else {
             return Ok(Self {
                 inner: Inner::connect(spec, secrets, None, access).await?,
                 access,
                 tunnel: None,
+                _tunnels: Vec::new(),
             });
         };
         let tunnel = ssh::Tunnel::open(ssh, &spec.host, spec.port, secrets, host_keys).await?;
@@ -172,6 +200,7 @@ impl Connection {
                 inner,
                 access,
                 tunnel: Some(tunnel),
+                _tunnels: Vec::new(),
             }),
             Err(error) => Err(tunnel.forward_error().unwrap_or(error)),
         }
@@ -193,6 +222,21 @@ impl Connection {
             Inner::Postgres(_) => Driver::Postgres,
             Inner::MySql(_) => Driver::MySql,
             Inner::BigQuery(_) => Driver::BigQuery,
+            Inner::Files(_) => Driver::Files,
+            Inner::Redis(_) => Driver::Redis,
+        }
+    }
+
+    /// The Redis connections of a Redis session, which every Redis read
+    /// goes through; `None` for every other driver.
+    pub fn redis(&self) -> Option<&redis::Handle> {
+        match &self.inner {
+            Inner::Redis(conn) => Some(&conn.handle),
+            Inner::Sqlite(_)
+            | Inner::Postgres(_)
+            | Inner::MySql(_)
+            | Inner::BigQuery(_)
+            | Inner::Files(_) => None,
         }
     }
 
@@ -205,11 +249,21 @@ impl Connection {
             Inner::Postgres(conn) => conn.is_encrypted(),
             Inner::MySql(conn) => conn.is_encrypted(),
             Inner::BigQuery(conn) => conn.is_encrypted(),
+            Inner::Redis(conn) => conn.is_encrypted(),
+            Inner::Files(conn) => conn.is_encrypted(),
         }
     }
 
-    pub fn dialect(&self) -> Dialect {
+    /// The session's SQL dialect: none on Redis.
+    pub fn dialect(&self) -> Option<Dialect> {
         self.driver().dialect()
+    }
+
+    /// The dialect of a session that runs SQL, or the refusal of one
+    /// that runs none (Redis).
+    fn sql_dialect(&self) -> Result<Dialect> {
+        self.dialect()
+            .ok_or(Error::Unsupported("this connection has no SQL"))
     }
 
     /// Runs `statements` in order in one transaction, keeping at most
@@ -234,7 +288,7 @@ impl Connection {
         if mode == ScriptMode::Write && self.access == Access::ReadOnly {
             return Err(Error::ReadOnly);
         }
-        let dialect = self.dialect();
+        let dialect = self.sql_dialect()?;
         for statement in statements {
             if let Some(what) = sql::refusal(dialect, &statement.text) {
                 return Err(Error::Refused {
@@ -253,6 +307,8 @@ impl Connection {
             Inner::Postgres(conn) => conn.run_script(texts, limit, mode, stop).await,
             Inner::MySql(conn) => conn.run_script(texts, limit, mode, stop).await,
             Inner::BigQuery(conn) => conn.run_script(texts, limit, mode, stop).await,
+            Inner::Redis(conn) => conn.run_script(texts, limit, mode, stop).await,
+            Inner::Files(conn) => conn.run_script(texts, limit, mode, stop).await,
         }
     }
 
@@ -299,7 +355,7 @@ impl Connection {
         sources: &agent::Sources,
         stop: &StopFlag,
     ) -> Result<agent::Answer> {
-        if read.dialect() != self.dialect() {
+        if Some(read.dialect()) != self.dialect() {
             return Err(Error::query(
                 "the statement was checked for another kind of database",
             ));
@@ -309,6 +365,8 @@ impl Connection {
             Inner::Postgres(conn) => conn.run_read(read, limits, sources, stop).await,
             Inner::MySql(conn) => conn.run_read(read, limits, sources, stop).await,
             Inner::BigQuery(conn) => conn.run_read(read, limits, sources, stop).await,
+            Inner::Redis(conn) => conn.run_read(read, limits, sources, stop).await,
+            Inner::Files(conn) => conn.run_read(read, limits, sources, stop).await,
         }?;
         agent::answer(outcome, stop).map(|answer| agent::masked(answer, masked))
     }
@@ -326,11 +384,13 @@ impl Connection {
                     Inner::Postgres(conn) => conn.agents_catalog(&masked).await?,
                     Inner::MySql(conn) => conn.agents_catalog(&masked).await?,
                     Inner::BigQuery(conn) => conn.agents_catalog(&masked).await?,
+                    Inner::Redis(conn) => conn.agents_catalog(&masked).await?,
+                    Inner::Files(conn) => conn.agents_catalog(&masked).await?,
                 }
             }
             false => agent::Catalog::default(),
         };
-        Ok(agent::Hidden::of(self.dialect(), &catalog, sources))
+        Ok(agent::Hidden::of(self.sql_dialect()?, &catalog, sources))
     }
 
     /// The server's name and version for the footer: `PostgreSQL 17.2`,
@@ -341,6 +401,8 @@ impl Connection {
             Inner::Postgres(conn) => conn.server_version().await,
             Inner::MySql(conn) => conn.server_version().await,
             Inner::BigQuery(conn) => conn.server_version().await,
+            Inner::Redis(conn) => conn.server_version().await,
+            Inner::Files(conn) => conn.server_version().await,
         }
     }
 
@@ -354,6 +416,8 @@ impl Connection {
             Inner::Postgres(conn) => conn.session_zone().await,
             Inner::MySql(conn) => conn.session_zone().await,
             Inner::BigQuery(conn) => conn.session_zone().await,
+            Inner::Redis(conn) => conn.session_zone().await,
+            Inner::Files(conn) => conn.session_zone().await,
         }
     }
 
@@ -365,6 +429,8 @@ impl Connection {
             Inner::Postgres(conn) => conn.list_databases().await,
             Inner::MySql(conn) => conn.list_databases().await,
             Inner::BigQuery(conn) => conn.list_databases().await,
+            Inner::Redis(conn) => conn.list_databases().await,
+            Inner::Files(conn) => conn.list_databases().await,
         }
     }
 
@@ -375,7 +441,11 @@ impl Connection {
     pub fn database_probe(&self) -> Option<DatabaseProbe> {
         match &self.inner {
             Inner::Postgres(conn) => Some(Box::pin(conn.database_probe())),
-            Inner::Sqlite(_) | Inner::MySql(_) | Inner::BigQuery(_) => None,
+            Inner::Sqlite(_)
+            | Inner::MySql(_)
+            | Inner::BigQuery(_)
+            | Inner::Redis(_)
+            | Inner::Files(_) => None,
         }
     }
 
@@ -384,7 +454,11 @@ impl Connection {
     pub async fn catalog_databases(&self) -> Result<Vec<String>> {
         match &self.inner {
             Inner::Postgres(conn) => conn.catalog_databases().await,
-            Inner::Sqlite(_) | Inner::MySql(_) | Inner::BigQuery(_) => self.list_databases().await,
+            Inner::Sqlite(_)
+            | Inner::MySql(_)
+            | Inner::BigQuery(_)
+            | Inner::Redis(_)
+            | Inner::Files(_) => self.list_databases().await,
         }
     }
 
@@ -395,6 +469,8 @@ impl Connection {
             Inner::Postgres(conn) => conn.list_schemas().await,
             Inner::MySql(conn) => conn.list_schemas().await,
             Inner::BigQuery(conn) => conn.list_schemas().await,
+            Inner::Redis(conn) => conn.list_schemas().await,
+            Inner::Files(conn) => conn.list_schemas().await,
         }
     }
 
@@ -405,6 +481,28 @@ impl Connection {
             Inner::Postgres(conn) => conn.list_objects(schema).await,
             Inner::MySql(conn) => conn.list_objects(schema).await,
             Inner::BigQuery(conn) => conn.list_objects(schema).await,
+            Inner::Redis(conn) => conn.list_objects(schema).await,
+            Inner::Files(conn) => conn.list_objects(schema).await,
+        }
+    }
+
+    /// The schemas and `schema`'s tables and views, in one round trip where
+    /// the adapter can: the same results as [`Connection::list_schemas`]
+    /// and then [`Connection::list_objects`], each its own. Where the
+    /// database answers them apart, one failing still leaves the other to
+    /// show; on MySQL, whose one message stops at a refused statement,
+    /// schemas refused leave the tables unasked, and both carry that
+    /// error. It is what the sidebar needs once connected: the schemas,
+    /// and the tables of the one it unfolds, without waiting on the first
+    /// to ask for the second.
+    pub async fn list_tree(&self, schema: &str) -> (Result<Vec<String>>, Result<Vec<ObjectInfo>>) {
+        match &self.inner {
+            Inner::Sqlite(conn) => conn.list_tree(schema).await,
+            Inner::Postgres(conn) => conn.list_tree(schema).await,
+            Inner::MySql(conn) => conn.list_tree(schema).await,
+            Inner::BigQuery(conn) => conn.list_tree(schema).await,
+            Inner::Redis(conn) => conn.list_tree(schema).await,
+            Inner::Files(conn) => conn.list_tree(schema).await,
         }
     }
 
@@ -414,6 +512,35 @@ impl Connection {
             Inner::Postgres(conn) => conn.describe(object).await,
             Inner::MySql(conn) => conn.describe(object).await,
             Inner::BigQuery(conn) => conn.describe(object).await,
+            Inner::Redis(conn) => conn.describe(object).await,
+            Inner::Files(conn) => conn.describe(object).await,
+        }
+    }
+
+    /// The structure of `object` and the first page of `query`, in one round
+    /// trip where the adapter can: the same results as [`Connection::describe`]
+    /// and then [`Connection::fetch_rows`], each its own, so that a failed
+    /// structure still leaves the page to show.
+    ///
+    /// `page_stop` is the page's own cancel. Where the page is read on its
+    /// own after the structure (SQLite, BigQuery, Files, and PostgreSQL's and
+    /// MySQL's other ways), a page stopped by then is never sent and
+    /// answers [`Error::Cancelled`]. The cancel that goes with it may have
+    /// stopped the structure's read as well. Where both go in one round
+    /// trip, there is nothing left to skip, and only the cancel stops it.
+    pub async fn open(
+        &self,
+        object: &ObjectRef,
+        query: &RowQuery,
+        page_stop: &StopFlag,
+    ) -> (Result<Structure>, Result<RowPage>) {
+        match &self.inner {
+            Inner::Sqlite(conn) => conn.open(object, query, page_stop).await,
+            Inner::Postgres(conn) => conn.open(object, query, page_stop).await,
+            Inner::MySql(conn) => conn.open(object, query, page_stop).await,
+            Inner::BigQuery(conn) => conn.open(object, query, page_stop).await,
+            Inner::Redis(conn) => conn.open(object, query, page_stop).await,
+            Inner::Files(conn) => conn.open(object, query, page_stop).await,
         }
     }
 
@@ -429,6 +556,8 @@ impl Connection {
             Inner::Postgres(conn) => conn.ddl(object).await,
             Inner::MySql(conn) => conn.ddl(object).await,
             Inner::BigQuery(conn) => conn.ddl(object).await,
+            Inner::Redis(conn) => conn.ddl(object).await,
+            Inner::Files(conn) => conn.ddl(object).await,
         }
     }
 
@@ -442,6 +571,8 @@ impl Connection {
             Inner::Postgres(conn) => conn.fetch_rows(query).await,
             Inner::MySql(conn) => conn.fetch_rows(query).await,
             Inner::BigQuery(conn) => conn.fetch_rows(query).await,
+            Inner::Redis(conn) => conn.fetch_rows(query).await,
+            Inner::Files(conn) => conn.fetch_rows(query).await,
         }
     }
 
@@ -454,22 +585,32 @@ impl Connection {
             Inner::Postgres(conn) => conn.export_statement(query, columns).await,
             Inner::MySql(conn) => conn.export_statement(query, columns).await,
             Inner::BigQuery(conn) => conn.export_statement(query, columns).await,
+            Inner::Redis(conn) => conn.export_statement(query, columns).await,
+            Inner::Files(conn) => conn.export_statement(query, columns).await,
         }
     }
 
     /// Every row of `query`'s table that its filters keep, in its order
     /// (no `LIMIT`, no `OFFSET`): the `columns` named, in their order, or
     /// all of them when there are none. Sent to `to` as the columns, then
-    /// batches of up to `batch` rows, read-only: through a cursor on
-    /// PostgreSQL, unbuffered on MySQL, stepped on SQLite, so no more than
-    /// a batch is read ahead of what `to` has taken. Returns the rows sent.
+    /// batches of up to `batch` rows, read-only: one run streamed in two
+    /// round trips on PostgreSQL once the table's shape is read, unbuffered
+    /// on MySQL and MariaDB in one round trip once the shape is read
+    /// (through the binary protocol, in four, for a table with a FLOAT
+    /// or a view),
+    /// stepped on SQLite, so no more than a batch is read ahead
+    /// of what `to` has taken (on PostgreSQL, a batch and what the socket
+    /// holds); on a Files connection
+    /// a chunk of DuckDB's at a time, so no more than a batch and a chunk.
+    /// Returns the rows sent.
     /// `stop`, or `to` closing, ends it as [`Error::Cancelled`]; a
     /// statement the server's own timeout ended is [`Error::Timeout`].
     /// A connection whose stream failed once its statement ran (a closed
     /// `to` included, before any row was sent) is to be closed: on MySQL
-    /// the rows not yet read are still on their way, and the read-only
-    /// transaction they come in is left open, which a rollback could end
-    /// only by reading them all.
+    /// and PostgreSQL the rows not yet read are still on their way (the
+    /// PostgreSQL driver reads a hung-up response to its end before it
+    /// closes), and the read-only transaction they come in is left open,
+    /// which a rollback could end only by reading them all.
     pub async fn stream_rows(
         &self,
         query: &RowQuery,
@@ -484,6 +625,8 @@ impl Connection {
             Inner::Postgres(conn) => conn.stream_rows(query, columns, batch, to, stop).await,
             Inner::MySql(conn) => conn.stream_rows(query, columns, batch, to, stop).await,
             Inner::BigQuery(conn) => conn.stream_rows(query, columns, batch, to, stop).await,
+            Inner::Redis(conn) => conn.stream_rows(query, columns, batch, to, stop).await,
+            Inner::Files(conn) => conn.stream_rows(query, columns, batch, to, stop).await,
         }
     }
 
@@ -495,10 +638,9 @@ impl Connection {
     /// [`sql::refusal`] lets it run: an export never runs a write. Returns
     /// the rows sent; `stop`, or `to` closing, ends it as
     /// [`Error::Cancelled`], and the server's own timeout as
-    /// [`Error::Timeout`]. On PostgreSQL it runs as a cursor, so a
-    /// statement no cursor holds (`SHOW`, `EXPLAIN`) fails with the
-    /// server's words. A connection whose stream failed once its statement
-    /// ran is to be closed, as for [`Self::stream_rows`].
+    /// [`Error::Timeout`]. On PostgreSQL a `SHOW` or an `EXPLAIN` streams
+    /// as a `SELECT` does. A connection whose stream failed once its
+    /// statement ran is to be closed, as for [`Self::stream_rows`].
     pub async fn stream_statement(
         &self,
         statement: &sql::Statement,
@@ -506,7 +648,7 @@ impl Connection {
         to: &tokio::sync::mpsc::Sender<Streamed>,
         stop: &StopFlag,
     ) -> Result<u64> {
-        let dialect = self.dialect();
+        let dialect = self.sql_dialect()?;
         let refused = |what: String| Error::Refused {
             line: statement.first_line,
             what,
@@ -527,6 +669,8 @@ impl Connection {
             Inner::Postgres(conn) => conn.stream_statement(text, batch, to, stop).await,
             Inner::MySql(conn) => conn.stream_statement(text, batch, to, stop).await,
             Inner::BigQuery(conn) => conn.stream_statement(text, batch, to, stop).await,
+            Inner::Redis(conn) => conn.stream_statement(text, batch, to, stop).await,
+            Inner::Files(conn) => conn.stream_statement(text, batch, to, stop).await,
         }
     }
 
@@ -536,6 +680,161 @@ impl Connection {
             Inner::Postgres(conn) => conn.count_rows(query).await,
             Inner::MySql(conn) => conn.count_rows(query).await,
             Inner::BigQuery(conn) => conn.count_rows(query).await,
+            Inner::Redis(conn) => conn.count_rows(query).await,
+            Inner::Files(conn) => conn.count_rows(query).await,
+        }
+    }
+
+    /// A Files connection's session for its Test: every file it can open,
+    /// those it cannot left out and said by [`Connection::read_files`],
+    /// where a session to browse does not open with one. Nothing is
+    /// attached: see [`Connection::open_files_to_test_with`].
+    pub async fn open_files_to_test(spec: &ConnectSpec) -> Result<Self> {
+        Self::open_files(
+            spec,
+            &[],
+            &HostKeys::default(),
+            true,
+            None,
+            Access::ReadOnly,
+        )
+        .await
+    }
+
+    /// [`Connection::open_files_to_test`], with the saved connections in
+    /// `attaching` attached as [`Connection::connect_files`] attaches them.
+    pub async fn open_files_to_test_with(
+        spec: &ConnectSpec,
+        attaching: &[files::Attaching],
+        host_keys: &HostKeys,
+        downloading: Option<files::Downloading>,
+    ) -> Result<Self> {
+        Self::open_files(
+            spec,
+            attaching,
+            host_keys,
+            true,
+            downloading,
+            Access::ReadOnly,
+        )
+        .await
+    }
+
+    /// A Files connection's session, with the saved connections in
+    /// `attaching` attached read-only under their names, each through its
+    /// own SSH tunnel where it has one (`host_keys` are those the user
+    /// trusts). One that cannot be attached fails it. `access` says whether
+    /// a save may write the files; an attached connection is read-only
+    /// either way. `downloading` is told of each reader DuckDB downloads
+    /// first.
+    pub async fn connect_files(
+        spec: &ConnectSpec,
+        attaching: &[files::Attaching],
+        host_keys: &HostKeys,
+        access: Access,
+        downloading: Option<files::Downloading>,
+    ) -> Result<Self> {
+        Self::open_files(spec, attaching, host_keys, false, downloading, access).await
+    }
+
+    async fn open_files(
+        spec: &ConnectSpec,
+        attaching: &[files::Attaching],
+        host_keys: &HostKeys,
+        past: bool,
+        downloading: Option<files::Downloading>,
+        access: Access,
+    ) -> Result<Self> {
+        let source = spec
+            .files
+            .as_ref()
+            .ok_or_else(|| Error::InvalidSpec("choose a folder or files".into()))?;
+        let mut each = Vec::with_capacity(attaching.len());
+        let mut tunnels = Vec::new();
+        for attaching in attaching {
+            let ssh = match attaching.spec.driver {
+                Driver::Postgres | Driver::MySql => attaching.spec.ssh.as_ref(),
+                Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => None,
+            };
+            let via = match ssh {
+                Some(ssh) => {
+                    let spec = &attaching.spec;
+                    let tunnel = ssh::Tunnel::open(
+                        ssh,
+                        &spec.host,
+                        spec.port,
+                        &attaching.secrets,
+                        host_keys,
+                    )
+                    .await
+                    .map_err(|error| match error {
+                        // The stage stays, so an unknown host key can still
+                        // be trusted from where it was met.
+                        Error::Ssh { stage, message } => Error::Ssh {
+                            stage,
+                            message: format!("Can't attach {}: {message}", attaching.name),
+                        },
+                        error => {
+                            Error::Connect(format!("Can't attach {}: {error}", attaching.name))
+                        }
+                    })?;
+                    let port = tunnel.port;
+                    tunnels.push((attaching.name.clone(), tunnel));
+                    Some(port)
+                }
+                None => None,
+            };
+            each.push((attaching.clone(), via));
+        }
+        let opened = duck::Conn::open(source, &spec.csv, past, each, downloading, access).await;
+        let conn = match opened {
+            Ok(conn) => conn,
+            // Where an attach failed, a tunnel's own words say more than
+            // the server's refusal.
+            Err(Error::Connect(message)) if message.starts_with("Can't attach ") => {
+                let forwarded = tunnels.iter().find_map(|(name, tunnel)| {
+                    let error = tunnel.forward_error()?;
+                    Some(Error::Connect(format!("Can't attach {name}: {error}")))
+                });
+                return Err(forwarded.unwrap_or(Error::Connect(message)));
+            }
+            Err(error) => return Err(error),
+        };
+        let tunnels = tunnels.into_iter().map(|(_, tunnel)| tunnel).collect();
+        Ok(Self {
+            inner: Inner::Files(Box::new(conn)),
+            access,
+            tunnel: None,
+            _tunnels: tunnels,
+        })
+    }
+
+    /// The whole of a Files connection's file whose table is `name`, read
+    /// to the end, as a Test's check in the background does: `None` when
+    /// every row reads, or why one does not. `None` too for any other
+    /// driver.
+    pub async fn check_file(&self, name: &str) -> Result<Option<files::Failure>> {
+        match &self.inner {
+            Inner::Files(conn) => conn.check(name).await,
+            Inner::Sqlite(_)
+            | Inner::Postgres(_)
+            | Inner::MySql(_)
+            | Inner::BigQuery(_)
+            | Inner::Redis(_) => Ok(None),
+        }
+    }
+
+    /// A Files connection's Test: the first rows of every file, with the
+    /// readers browsing uses, never a whole file. `None` for any other
+    /// driver, whose Test is the connection itself.
+    pub async fn read_files(&self) -> Option<Result<FilesRead>> {
+        match &self.inner {
+            Inner::Files(conn) => Some(conn.read_files().await),
+            Inner::Sqlite(_)
+            | Inner::Postgres(_)
+            | Inner::MySql(_)
+            | Inner::BigQuery(_)
+            | Inner::Redis(_) => None,
         }
     }
 
@@ -550,6 +849,8 @@ impl Connection {
             Inner::Postgres(conn) => conn.lookup(lookup).await,
             Inner::MySql(conn) => conn.lookup(lookup).await,
             Inner::BigQuery(conn) => conn.lookup(lookup).await,
+            Inner::Redis(conn) => conn.lookup(lookup).await,
+            Inner::Files(conn) => conn.lookup(lookup).await,
         }
     }
 
@@ -597,6 +898,8 @@ impl Connection {
             Inner::Postgres(conn) => conn.write(changes, stop).await,
             Inner::MySql(conn) => conn.write(changes, stop).await,
             Inner::BigQuery(conn) => conn.write(changes, stop).await,
+            Inner::Redis(conn) => conn.write(changes, stop).await,
+            Inner::Files(conn) => conn.write(changes, stop).await,
         }
     }
 
@@ -607,6 +910,8 @@ impl Connection {
             Inner::Postgres(conn) => conn.cancel_handle(),
             Inner::MySql(conn) => conn.cancel_handle(),
             Inner::BigQuery(conn) => conn.cancel_handle(),
+            Inner::Redis(conn) => conn.cancel_handle(),
+            Inner::Files(conn) => conn.cancel_handle(),
         }
     }
 
@@ -626,6 +931,14 @@ impl Connection {
                 Ok(())
             }
             Inner::BigQuery(conn) => {
+                drop(conn);
+                Ok(())
+            }
+            Inner::Redis(conn) => {
+                drop(conn);
+                Ok(())
+            }
+            Inner::Files(conn) => {
                 drop(conn);
                 Ok(())
             }
@@ -650,6 +963,7 @@ pub struct CancelHandle(CancelInner);
 #[derive(Clone)]
 enum CancelInner {
     Sqlite(Arc<rusqlite::InterruptHandle>),
+    Files(Arc<duckdb::InterruptHandle>),
     Postgres(pg::Cancel),
     MySql {
         opts: mysql_async::Opts,
@@ -664,12 +978,24 @@ enum CancelInner {
     },
     /// Boxed: a BigQuery client is much larger than the other handles.
     BigQuery(Box<bigquery::Cancel>),
+    /// Redis's commands are short reads, each with its own timeout:
+    /// nothing to cancel.
+    Nothing,
 }
 
 impl CancelHandle {
+    /// A handle that cancels nothing.
+    pub(crate) fn nothing() -> Self {
+        Self(CancelInner::Nothing)
+    }
+
     pub async fn cancel(&self) -> Result<()> {
         match &self.0 {
             CancelInner::Sqlite(handle) => {
+                handle.interrupt();
+                Ok(())
+            }
+            CancelInner::Files(handle) => {
                 handle.interrupt();
                 Ok(())
             }
@@ -682,6 +1008,7 @@ impl CancelHandle {
             } => mysql::cancel_session(opts, *id, server, spare, resetting).await,
             CancelInner::Postgres(cancel) => cancel.cancel().await,
             CancelInner::BigQuery(cancel) => cancel.cancel().await,
+            CancelInner::Nothing => Ok(()),
         }
     }
 }

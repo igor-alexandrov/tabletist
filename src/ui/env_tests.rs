@@ -131,10 +131,12 @@ fn the_connections_list_shows_each_environment_in_its_colours() {
                 .upsert(crate::connections::SavedConnection {
                     id: crate::connections::ConnectionId::new(),
                     name: format!("Bookshop {env:?}"),
+                    group: None,
                     environment: env,
                     read_only: None,
                     password: crate::connections::PasswordMode::None,
                     ssh_secret: crate::connections::PasswordMode::None,
+                    password_command: Vec::new(),
                     spec: tabletist_db::ConnectSpec::sqlite(format!("/tmp/bookshop-{env:?}.db")),
                     agents: Default::default(),
                 });
@@ -181,6 +183,9 @@ fn the_connection_dialog_takes_the_chosen_environments_colours() {
                 // Named, so the header's line about the connection is not
                 // the environment's name alone.
                 form.name = "Bookshop".into();
+                // In a group of its own, so Group does not read Local,
+                // the name of an environment too.
+                form.group = Some("Bookshop".into());
                 form.environment = Some(env);
                 // The box follows the environment: set, it is filled in
                 // each one's colour.

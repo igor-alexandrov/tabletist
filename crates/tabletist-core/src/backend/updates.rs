@@ -129,7 +129,16 @@ impl Updates {
                 asked,
                 version,
                 url,
-            } => self.download(asked, Release { version, url }, outbox),
+            } => {
+                // The staged download keeps the release date only for
+                // `Updater::kept`, which the app does not use.
+                let release = Release {
+                    version,
+                    url,
+                    published_at: None,
+                };
+                self.download(asked, release, outbox);
+            }
             // A download that verified as the cancel came is held by
             // now: it goes too.
             UpdatesCommand::CancelDownload => {

@@ -104,6 +104,20 @@ the three variables `TABLETIST_TEST_CLICKHOUSE_URL=http://tabletist:tabletist@lo
 (cargo's filter matches test names, so one run does not cover both).
 The native keyring test is `#[ignore]`d; run it by hand on a desktop session.
 
+A change that adds, changes or takes out a user-facing string runs
+`assets/i18n/update.sh` (GNU gettext 1.0 or later), which writes the
+template and merges it into every catalog; CI's `translations` job runs it
+with `--check`. Each message is a whole phrase with named placeholders
+(`{n}`, `{table}`), and a count goes through `ngettext`: never a sentence
+glued from translated pieces. A message drawn later than it is written (a
+table of names, a command's name, a word handed to `say`) is marked where
+it is written with `i18n::msgid("…")`, or `pmsgid("context", "…")` for a
+word with two meanings, and is a `Msgid` until it is drawn with
+`.say(locale)`. A function that translates text it is handed takes a
+`Msgid`, never a `&str`. A count goes to `ngettext` as it is
+(`rows.len()`), never through `u32`. A new message shows in English until
+its catalog has it.
+
 Views draw text only through `TextRole`s (`src/typography.rs`); a view never
 names a font, a family or a size.
 
@@ -161,7 +175,8 @@ requires an approval, take the review step out of the workflow.
   nobody reviewed. A fork's push starts no run, so its approval stays until
   the next `@claude review`. The review reads `AGENTS.md` from the base
   branch, so a rule the review should hold a change to belongs here.
-  `Cargo.lock` and `docs/superpowers/` are not reviewed.
+  `Cargo.lock`, `docs/package-lock.json` and `docs/superpowers/` are not
+  reviewed.
 - Claude has no shell there and reads nothing outside the workspace. The
   pull request's code is never run. Keep it so: do not give the job another
   secret, a tool that runs commands, or a permission beyond
@@ -172,31 +187,91 @@ requires an approval, take the review step out of the workflow.
 
 ## Website
 
-The website is a Jekyll site in `docs/`, on jekyll-vitepress-theme. `docs.yml`
-builds and checks it on a pull request that touches it, and publishes it to
-GitHub Pages from `main`. `docs/superpowers/` is not part of the site:
-`docs/_config.yml` excludes it.
+The website is an Astro site in `docs/`, on Starlight. `docs.yml` builds and
+checks it on a pull request that touches it, and publishes it to GitHub Pages
+from `main`. `docs/superpowers/` is not part of the site: only
+`docs/src/` and `docs/public/` are. It needs Node 22.23.4 or later (CI
+uses 24).
 
-    cd docs && bundle install
-    bin/check                                 # build and check, as docs.yml does
-    bundle exec jekyll serve --livereload     # http://localhost:4000/tabletist/
+    cd docs && npm ci
+    npm run check        # test, build and check, as docs.yml does
+    npm run dev          # http://localhost:4321/tabletist/
 
 - Update the pages when user-visible behaviour, settings, files or keys
-  change. The keys are `BINDINGS` in `crates/tabletist-core/src/keymap.rs`:
-  `_reference/keyboard-shortcuts.md` follows its macOS column, written for
-  macOS and Windows together, `_guide/macos.md` writes that column with
-  Cmd, and `_guide/omarchy.md` writes the Omarchy column, the keys of its
-  dialogs too. `_reference/settings-and-files.md` follows
+  change. The pages are `docs/src/content/docs/<name>.md`, served at
+  `/tabletist/<name>/`; the home page is `index.mdx`, where every HTML
+  tag must be closed (`<img ... />`). Each page's front matter needs a
+  `title` and a `description`: `llms.txt` lists them, and the build fails
+  without one. The keys are `BINDINGS` in
+  `crates/tabletist-core/src/keymap.rs`: `keyboard-shortcuts.md` follows its
+  macOS column, written for macOS and Windows together, `macos.md` writes
+  that column with Cmd, and `omarchy-keys.md` writes the Omarchy column, the
+  keys of its dialogs too. The settings pages (`settings-window.md`,
+  `settings-file.md`, `connections-file.md`, `files-and-command-line.md`
+  and `administrator-policy.md`) follow
   `crates/tabletist-core/src/settings.rs` and
-  `crates/tabletist-core/src/paths.rs`.
+  `crates/tabletist-core/src/paths.rs`, and a test reads
+  `connections-file.md`'s example.
 - The site is served under `/tabletist`. Link to a page with
-  `{% link _guide/name.md %}` and to a file with the `relative_url` filter,
-  never with a bare `/path/`.
-- The icon and the screenshots stay in `assets/`: `docs/_plugins/repo_assets.rb`
-  publishes the icon and every picture in `assets/screenshots/`. Do not copy
-  them into `docs/`. A page shows one with `{% include shot.html %}`. The
-  site's are lossless WebP, rendered from the scenes of `src/shots.rs` (the
-  Bookshop data, never a real project's).
+  `/tabletist/name/`, never with a bare `/name/`; the build fails on a link
+  to a page or heading that does not exist. A heading's text is its anchor,
+  and the README and the app link to some (`/download/#install-it-the-release-archive`),
+  so renaming one breaks those links. A new page goes into the sidebar in
+  `docs/src/sidebar.mjs`; `llms.txt` and `llms-full.txt` list only the
+  pages there. When a page is split, links to its old headings keep
+  working: `docs/src/moved.json` names, for each id the old page lost, the
+  page and heading where it is now, `MovedAnchors.astro` sends a link
+  there, and `npm run check` fails on an entry that does not land. Read
+  the old page's ids from its built HTML before the split.
+- The icon and the screenshots stay in `assets/`: `docs/scripts/repo-assets.mjs`
+  copies the icon and every picture in `assets/screenshots/` into the site
+  at build time. Do not copy them into `docs/`. A page shows one as
+  `<a class="shot" href="/tabletist/assets/images/name.webp"><img src="/tabletist/assets/images/name.webp" alt="..." width="2560" height="1600" loading="lazy"></a>`,
+  with the picture's size if it is not 2560 by 1600.
+  The site's are lossless WebP, rendered from the scenes of `src/shots.rs`
+  (the Bookshop data, never a real project's). Where `name-dark.webp` sits
+  beside `name.webp`, the site shows it in dark mode by itself
+  (`docs/src/markdown/shots.mjs`): a page names the light one only. A
+  link whose class is more than `shot` is left alone, as on `macos.md`,
+  which shows the other appearance than the reader's on purpose.
+- Page titles and headings are in sentence case ("Browsing data"); a menu
+  item quoted from the app keeps its own capitals.
+- Two kinds of table are drawn by their header row
+  (`docs/src/markdown/tables.mjs`), so the pages stay plain Markdown: a
+  table whose headers are Option, Key or Menu, then Choices or Values,
+  then Default or Without it, is drawn as a list, with an anchor on each row named after
+  its first cell (`#rows-per-page`), and a Keys or Press column has its keys
+  drawn as keycaps. Write keys there as `Ctrl+Shift+C`, joined by `+`;
+  `npm test` covers how a cell is split into keys and words.
+- The header's look switch (macOS, Windows, Linux (Omarchy), Linux
+  (Classic)) shows one look's keys and text. A key in a sentence is ``:key[Mod+Alt+C]{omarchy="`gy`"}``: the
+  label is the key in every look, with Mod as Cmd or Ctrl, and `mac`,
+  `win` or `omarchy` give a look its own (in backticks, a vim sequence or
+  a `:` command). Linux's classic look, `linux`, binds Windows' keys: it
+  reads `win`'s value and takes none of its own. Text for some looks is
+  `:look[...]{omarchy all}` or a `:::look{mac win linux all}` block, shown
+  in the looks it names; name `linux` with `mac` and `win` for the classic
+  looks, but not for macOS or Windows the system (the menu bar, Finder,
+  the taskbar, `%APPDATA%`); `all` keeps it
+  in the reading with every look written out, which pages show without
+  JavaScript and the `.md` copies and `llms-full.txt` are built from
+  (`docs/src/markdown/written.mjs`). Leave out `all` for a look's own
+  wording of what an `all` passage beside it says for every look. A key
+  with Mod that the Omarchy look sees needs an `omarchy` value, or the
+  build fails; a key table's Mod follows the same rule. A key table follows
+  the switch only inside a `:look` passage; outside one it is drawn as
+  written, in every look. Keep a marker on one line, leave a blank line
+  between a table and a closing `:::`, and write a `[` or `]` key as `\[`
+  or `\]` in a label; put no marker in a heading (the build fails). A
+  table row whose first cell, or a list item whose one paragraph, is made
+  of `:look` passages alone is shown in their looks: name an option for
+  one look `:look[**Theme** (Omarchy)]{all}:look[**Theme**]{omarchy}`,
+  which keeps its anchor (`#theme-omarchy`). `npm run check` fails on a marker left as
+  text, an empty page, and a `:::` a table swallowed.
+- A `:::caution` aside is for what can lose work or write where it should
+  not (production, read-only, edits discarded without asking); a `:::note`
+  for what a reader needs before a task (a writable connection, a server
+  feature). Plain paragraphs carry the rest.
 - The pages name no version, so a release does not touch them.
 - The paths that start `docs.yml` are listed twice, as in `packaging.yml`.
   Change them together.
@@ -285,19 +360,19 @@ Optional secrets (each step skips with a notice without its own):
   host key is pinned in `release.yml`; update it there if the AUR rotates it.
 - `HOMEBREW_TAP_SSH_KEY`: the private half of a deploy key with write
   access on `igor-alexandrov/homebrew-tabletist`, and on nothing else.
-  The job renders `packaging/homebrew/tabletist.rb.in` and
-  `packaging/homebrew/tabletist-formula.rb.in` with
-  `packaging/homebrew/render.sh` and pushes them as `Casks/tabletist.rb`
-  (the app) and `Formula/tabletist.rb` (built from the release's source
-  archive), so change them here, never in the tap. GitHub's host key is pinned in
-  `release.yml` beside the AUR's. A re-run of an older tag leaves the tap as
-  it is where its cask or its formula is newer.
+  The job renders `packaging/homebrew/tabletist-formula.rb.in` with
+  `packaging/homebrew/render.sh` and pushes it as `Formula/tabletist.rb`
+  (built from the release's source archive), so change it here, never in
+  the tap. GitHub's host key is pinned in `release.yml` beside the AUR's. A
+  re-run of an older tag leaves the tap as it is where its formula is newer.
+  The app's cask is Homebrew's own, `Casks/t/tabletist.rb` in
+  Homebrew/homebrew-cask: Homebrew's autobump updates it, and a change to it
+  is a pull request there.
 
 Dry run without publishing: `gh workflow run release.yml -f tag=v0.0.0-dry`.
 `packaging.yml` builds and installs the DMG, the Windows installer and the
-source AUR package, builds and runs the AppImage, installs the Homebrew
-cask and builds the Homebrew formula on macOS and Linux (both rendered for
-the latest release), whenever `packaging/` changes. `packaging/linux/appimage.sh` pins appimagetool and the AppImage
+source AUR package, builds and runs the AppImage, and builds the Homebrew
+formula on macOS and Linux (rendered for the latest release), whenever `packaging/` changes. `packaging/linux/appimage.sh` pins appimagetool and the AppImage
 runtime by version and SHA-256; move them together. Locally,
 `packaging/arch/render.sh` fills a PKGBUILD from a release's checksums.
 

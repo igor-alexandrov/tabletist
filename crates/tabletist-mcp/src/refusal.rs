@@ -183,6 +183,7 @@ impl Refused {
             | Error::Ssh { .. }
             | Error::ConnectionLost(_)
             | Error::InvalidSpec(_)
+            | Error::PasswordCommand(_)
             | Error::Unsupported(_)
             | Error::Io(_)
             | Error::Refused { .. }

@@ -12,7 +12,7 @@ use egui::{
 };
 
 use crate::completion::{Candidate, Kind};
-use crate::i18n::{Locale, gettext};
+use crate::i18n::{Locale, gettext, pgettext};
 use crate::model::Completion;
 use crate::theme::{Look, Palette};
 use crate::typography::{Text, TextRole};
@@ -178,7 +178,7 @@ fn kind_name(kind: Kind, locale: Locale) -> Cow<'static, str> {
         Kind::Table => gettext(locale, "table"),
         Kind::View => gettext(locale, "view"),
         Kind::MaterializedView => gettext(locale, "materialized view"),
-        Kind::Column => gettext(locale, "column"),
+        Kind::Column => pgettext(locale, "label", "column"),
     }
 }
 
@@ -505,7 +505,10 @@ fn footer(ui: &Ui, rect: Rect, rows: usize, list: &Completion, style: &Style<'_>
         Some(gettext(locale, "Loading").into_owned())
     } else if hidden > 0 {
         // A placeholder: a translation puts the number where it reads.
-        Some(gettext(locale, "{count} more").replace("{count}", &hidden.to_string()))
+        Some(
+            gettext(locale, "{count} more")
+                .replace("{count}", &crate::i18n::number(locale, hidden)),
+        )
     } else {
         None
     };

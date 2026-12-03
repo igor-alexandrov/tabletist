@@ -95,6 +95,7 @@ impl Session {
             has_more,
             ordered_by_key: false,
             elapsed: started.elapsed(),
+            positions: None,
         })
     }
 

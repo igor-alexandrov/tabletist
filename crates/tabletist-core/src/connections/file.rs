@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use tabletist_db::agent::{ColumnName, TableName, Tables};
-use tabletist_db::{ConnectSpec, Driver, SshAuth, SshSpec, TlsMode};
+use tabletist_db::files::{Attach, Change, Delimiter, Header, Override, Reading, Source, Types};
+use tabletist_db::{Browsing, ConnectSpec, Driver, RedisSpec, RedisTls, SshAuth, SshSpec, TlsMode};
 
 use super::{
     AgentAccess, Agents, ConnectionId, MAX_AGENT_ROWS, MAX_AGENT_TIMEOUT_SECS, PasswordMode,
@@ -23,12 +24,36 @@ use crate::util::toml_string;
 
 /// The file's format. 3 is the first that is TOML: 1 and 2 were
 /// `connections.json`. 4 has a connection's settings for agents, 5 the
-/// tables they may not read, and 6 the columns they get masked. A file is
-/// written as the oldest that holds what it has: a Tabletist that does not
-/// know a key refuses only a file it would lose it from, and one that
-/// would read agents' tables as all of them, or a masked column's values
-/// as they are, never reads the file.
-pub(super) const VERSION: u32 = 6;
+/// tables they may not read, 6 the columns they get masked, 7 Files
+/// connections, with their `source`, 8 how a Files connection reads its
+/// CSV files (`[connections.csv]`, `[[connections.override]]`), 9 the
+/// group the person put a connection in (`group`), 10 the saved
+/// connections a Files connection attaches (`[[connections.attach]]`), 11
+/// a password a command prints (`password = "command"`,
+/// `password_command`), and 12 Redis connections (`[connections.redis]`).
+/// A file is written as the oldest that holds what it has: a Tabletist
+/// that does not know a key refuses only a file it would lose it from, and
+/// one that would read agents' tables as all of them, or a masked column's
+/// values as they are, never reads the file.
+pub(super) const VERSION: u32 = 12;
+
+/// The version that has a password command and no Redis connection.
+const COMMAND_VERSION: u32 = 11;
+
+/// The version that has attached connections and no password command.
+const ATTACH_VERSION: u32 = 10;
+
+/// The version that has groups and no connection a Files one attaches.
+const GROUPS_VERSION: u32 = 9;
+
+/// The version that has how Files connections read CSV and no group.
+const CSV_VERSION: u32 = 8;
+
+/// The version that has Files connections and not how they read CSV.
+const FILES_VERSION: u32 = 7;
+
+/// The version that has masked columns and no Files connection.
+const MASKED_VERSION: u32 = 6;
 
 /// The version that has agents' tables and not their masked columns.
 const TABLES_VERSION: u32 = 5;
@@ -44,7 +69,7 @@ pub(super) const NAME: &str = "connections.toml";
 
 const HEADER: &str = "\
 # Tabletist's saved connections. No password is kept here: those are in the
-# system's keyring.
+# system's keyring, or printed by a connection's password_command.
 #
 # Edit it while Tabletist is closed. A connection without an `id` line gets
 # one at the next start. Tabletist writes the whole file again when a
@@ -92,6 +117,7 @@ struct File {
 struct Entry {
     id: Option<String>,
     name: String,
+    group: Option<String>,
     #[serde(default)]
     environment: Environment,
     read_only: Option<bool>,
@@ -99,6 +125,7 @@ struct Entry {
     password: PasswordMode,
     #[serde(default)]
     ssh_secret: PasswordMode,
+    password_command: Option<Vec<String>>,
     driver: Driver,
     #[serde(default)]
     host: String,
@@ -113,7 +140,265 @@ struct Entry {
     tls: TlsMode,
     ca_file: Option<PathBuf>,
     ssh: Option<Tunnel>,
+    /// A Redis connection's database, TLS and browsing.
+    redis: Option<RedisTable>,
     agents: Option<AgentsTable>,
+    source: Option<SourceTable>,
+    csv: Option<CsvTable>,
+    #[serde(default, rename = "override")]
+    overrides: Vec<OverrideTable>,
+    #[serde(default)]
+    attach: Vec<AttachTable>,
+}
+
+/// A saved connection a Files connection attaches, as the file has it: by
+/// its id, which a rename leaves alone, and the name SQL calls it by.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttachTable {
+    connection: String,
+    #[serde(rename = "as")]
+    name: String,
+}
+
+impl AttachTable {
+    fn attach(self, connection: &str) -> Result<Attach, String> {
+        if self.connection.trim().is_empty() {
+            return Err(format!(
+                "connection {connection:?}: an attach names no connection"
+            ));
+        }
+        let name = self.name;
+        if tabletist_db::files::table_name(&name) != name
+            || tabletist_db::files::reserved_name(&name)
+        {
+            return Err(format!(
+                "connection {connection:?}: {name:?} cannot name an attached connection; \
+                 a name is lowercase letters, digits and _, and not one of DuckDB's own"
+            ));
+        }
+        Ok(Attach {
+            connection: self.connection,
+            name,
+        })
+    }
+}
+
+/// How a Files connection reads its CSV files, as the file has it: each
+/// key left out reads as a new connection does.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CsvTable {
+    header: Option<String>,
+    delimiter: Option<String>,
+    types: Option<String>,
+}
+
+impl CsvTable {
+    /// The reading it says, with no override yet.
+    fn reading(self, connection: &str) -> Result<Reading, String> {
+        // The value itself is left out: the problem is shown and logged,
+        // and a value pasted into the wrong key could be anything.
+        let wrong = |key: &str, takes: &str| {
+            format!("connection {connection:?}: its csv `{key}` takes {takes}, and no other value")
+        };
+        let header = match self.header.as_deref() {
+            None | Some("detect") => Header::Detect,
+            Some("yes") => Header::Yes,
+            Some("no") => Header::No,
+            Some(_) => return Err(wrong("header", "detect, yes or no")),
+        };
+        let delimiter = match self.delimiter.as_deref() {
+            None | Some("detect") => Delimiter::Detect,
+            Some(other) => {
+                let mut chars = other.chars();
+                match (chars.next().and_then(Delimiter::of), chars.next()) {
+                    (Some(delimiter), None) => delimiter,
+                    _ => {
+                        return Err(wrong("delimiter", "detect, \",\", \";\", \"\\t\" or \"|\""));
+                    }
+                }
+            }
+        };
+        let types = match self.types.as_deref() {
+            None | Some("sample") => Types::Sample,
+            Some("all") => Types::All,
+            Some("text") => Types::Text,
+            Some(_) => return Err(wrong("types", "sample, all or text")),
+        };
+        Ok(Reading {
+            header,
+            delimiter,
+            types,
+            overrides: Vec::new(),
+        })
+    }
+}
+
+/// A change to how one file of a Files connection is read, as the file
+/// has it: a column read as text, a column's values read as empty, or the
+/// file skipped.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OverrideTable {
+    file: String,
+    column: Option<String>,
+    read_as: Option<String>,
+    null_values: Option<Vec<String>>,
+    skip: Option<bool>,
+}
+
+impl OverrideTable {
+    fn change(self, connection: &str) -> Result<Override, String> {
+        let file = self.file;
+        let says =
+            |what: &str| format!("connection {connection:?}: the override of {file:?} {what}");
+        if file.trim().is_empty() {
+            return Err(format!(
+                "connection {connection:?}: an override names no file"
+            ));
+        }
+        let change = match (self.column, self.read_as, self.null_values, self.skip) {
+            (Some(column), Some(read_as), None, None | Some(false)) => match read_as.as_str() {
+                "text" => Change::Text { column },
+                _ => {
+                    return Err(says(
+                        "has a `read_as` it cannot take; `read_as` takes \"text\"",
+                    ));
+                }
+            },
+            (Some(_), None, Some(values), None | Some(false)) if values.is_empty() => {
+                return Err(says("has no `null_values`"));
+            }
+            (Some(column), None, Some(values), None | Some(false)) => {
+                Change::Empty { column, values }
+            }
+            (None, None, None, Some(true)) => Change::Skip,
+            (Some(_), None, None, Some(true)) => {
+                return Err(says("skips the file, so it names no column"));
+            }
+            (_, None, None, None | Some(false)) => {
+                return Err(says(
+                    "needs a `read_as = \"text\"`, `null_values` or `skip = true`",
+                ));
+            }
+            (None, Some(_) | None, Some(_) | None, None | Some(false)) => {
+                return Err(says("needs the `column` it changes"));
+            }
+            _ => {
+                return Err(says(
+                    "has a `read_as`, `null_values` or `skip = true`, one of them",
+                ));
+            }
+        };
+        Ok(Override { file, change })
+    }
+}
+
+/// What a Files connection opens, as the file has it: a folder or a list
+/// of files, either written with `~` for the home folder.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceTable {
+    folder: Option<PathBuf>,
+    files: Option<Vec<PathBuf>>,
+}
+
+impl SourceTable {
+    fn source(self, connection: &str) -> Result<Source, String> {
+        match (self.folder, self.files) {
+            (Some(folder), None) => Ok(Source::Folder(tabletist_db::files::expanded(&folder))),
+            (None, Some(files)) if !files.is_empty() => Ok(Source::Files(
+                files
+                    .iter()
+                    .map(|file| tabletist_db::files::expanded(file))
+                    .collect(),
+            )),
+            (None, Some(_)) => Err(format!(
+                "connection {connection:?}: its source's `files` names no file"
+            )),
+            (Some(_), Some(_)) | (None, None) => Err(format!(
+                "connection {connection:?}: its source has a `folder` or `files`, one of them"
+            )),
+        }
+    }
+}
+
+/// What a Redis connection has beside its server, as the file has it. A
+/// key left out takes what a new connection starts with.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RedisTable {
+    #[serde(default)]
+    database: u32,
+    tls: Option<RedisTlsTable>,
+    browsing: Option<BrowsingTable>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RedisTlsTable {
+    #[serde(default)]
+    enabled: bool,
+    ca: Option<PathBuf>,
+    cert: Option<PathBuf>,
+    key: Option<PathBuf>,
+    verify_host: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BrowsingTable {
+    separator: Option<String>,
+    page: Option<u32>,
+    #[serde(rename = "match")]
+    pattern: Option<String>,
+    key_limit: Option<u64>,
+}
+
+impl RedisTable {
+    fn spec(self, connection: &str) -> Result<RedisSpec, String> {
+        let starts = RedisSpec::default();
+        let tls = match self.tls {
+            Some(tls) => RedisTls {
+                enabled: tls.enabled,
+                ca: tls.ca,
+                cert: tls.cert,
+                key: tls.key,
+                verify_host: tls.verify_host.unwrap_or(starts.tls.verify_host),
+            },
+            None => starts.tls,
+        };
+        if tls.cert.is_some() != tls.key.is_some() {
+            return Err(format!(
+                "connection {connection:?}: a Redis TLS `cert` goes with its `key`"
+            ));
+        }
+        let browsing = match self.browsing {
+            Some(browsing) => Browsing {
+                separator: browsing.separator.unwrap_or(starts.browsing.separator),
+                page: browsing.page.unwrap_or(starts.browsing.page),
+                pattern: browsing.pattern.unwrap_or(starts.browsing.pattern),
+                key_limit: browsing.key_limit.unwrap_or(starts.browsing.key_limit),
+            },
+            None => starts.browsing,
+        };
+        if !tabletist_db::KEY_PAGES.contains(&browsing.page) {
+            return Err(format!(
+                "connection {connection:?}: Redis's `page` is 500, 1000 or 5000"
+            ));
+        }
+        if browsing.key_limit == 0 {
+            return Err(format!(
+                "connection {connection:?}: Redis's `key_limit` is at least 1"
+            ));
+        }
+        Ok(RedisSpec {
+            database: self.database,
+            tls,
+            browsing,
+        })
+    }
 }
 
 /// What agents may do on a connection, as the file has it. A key left out
@@ -221,6 +506,14 @@ impl Entry {
     /// The connection the entry describes. `named` is set when it had no
     /// id and was given one.
     fn connection(self, named: &mut bool) -> Result<SavedConnection, String> {
+        let password_command = self.password_command(&self.name)?;
+        if self.ssh_secret == PasswordMode::Command {
+            return Err(format!(
+                "connection {:?}: `ssh_secret` cannot be \"command\"; a command prints the \
+                 database password only",
+                self.name
+            ));
+        }
         let id = match self.id {
             Some(id) if !id.trim().is_empty() => ConnectionId(id),
             Some(_) => return Err(format!("connection {:?} has an empty id", self.name)),
@@ -237,13 +530,184 @@ impl Entry {
             Some(table) => table.agents(&self.name)?,
             None => Agents::default(),
         };
+        let redis = match (self.driver, self.redis) {
+            (Driver::Redis, table) => {
+                // Agents get no Redis connection: a table for them would
+                // promise what is never given.
+                if !agents.is_default() {
+                    return Err(format!(
+                        "connection {:?}: a Redis connection has no [connections.agents] table",
+                        self.name
+                    ));
+                }
+                // Its TLS and its database are in its own table: a key of
+                // the others' would be read as nothing.
+                if self.tls != TlsMode::default() || self.ca_file.is_some() {
+                    return Err(format!(
+                        "connection {:?}: a Redis connection's TLS is in \
+                         [connections.redis.tls]",
+                        self.name
+                    ));
+                }
+                if !self.database.is_empty() {
+                    return Err(format!(
+                        "connection {:?}: a Redis connection's `database` is a number in \
+                         [connections.redis]",
+                        self.name
+                    ));
+                }
+                Some(match table {
+                    Some(table) => table.spec(&self.name)?,
+                    None => RedisSpec::default(),
+                })
+            }
+            (
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files,
+                None,
+            ) => None,
+            (
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Files,
+                Some(_),
+            ) => {
+                return Err(format!(
+                    "connection {:?}: only a Redis connection has a [connections.redis] table",
+                    self.name
+                ));
+            }
+        };
+        // A Files connection keeps neither: nothing could hold a statement
+        // to them, and the dialog has no control to take them off.
+        let guards = agents.tables.hides_anything() || !agents.masked.is_empty();
+        let files = match (self.driver, self.source) {
+            (Driver::Files, Some(_)) if guards => {
+                return Err(format!(
+                    "connection {:?}: a Files connection cannot hide tables from agents or \
+                     mask columns",
+                    self.name
+                ));
+            }
+            (Driver::Files, Some(source)) => Some(source.source(&self.name)?),
+            (Driver::Files, None) => {
+                return Err(format!(
+                    "connection {:?}: a Files connection needs a [connections.source] table",
+                    self.name
+                ));
+            }
+            (
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Redis,
+                Some(_),
+            ) => {
+                return Err(format!(
+                    "connection {:?}: only a Files connection has a source",
+                    self.name
+                ));
+            }
+            (
+                Driver::Postgres
+                | Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Redis,
+                None,
+            ) => None,
+        };
+        let tls = match self.driver {
+            Driver::Redis => TlsMode::Disable,
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files => self.tls,
+        };
+        let reads_csv = self.csv.is_some() || !self.overrides.is_empty();
+        let csv = match self.driver {
+            Driver::Files => {
+                let mut reading = match self.csv {
+                    Some(table) => table.reading(&self.name)?,
+                    None => Reading::default(),
+                };
+                for table in self.overrides {
+                    reading.overrides.push(table.change(&self.name)?);
+                }
+                reading
+            }
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis
+                if reads_csv =>
+            {
+                return Err(format!(
+                    "connection {:?}: only a Files connection reads CSV files",
+                    self.name
+                ));
+            }
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis => Reading::default(),
+        };
+        let attach = match self.driver {
+            Driver::Files => {
+                let mut attach: Vec<Attach> = Vec::with_capacity(self.attach.len());
+                for table in self.attach {
+                    let each = table.attach(&self.name)?;
+                    if attach.iter().any(|other| other.name == each.name) {
+                        return Err(format!(
+                            "connection {:?} attaches two connections as {:?}",
+                            self.name, each.name
+                        ));
+                    }
+                    attach.push(each);
+                }
+                attach
+            }
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis
+                if !self.attach.is_empty() =>
+            {
+                return Err(format!(
+                    "connection {:?}: only a Files connection attaches others",
+                    self.name
+                ));
+            }
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Redis => Vec::new(),
+        };
+        // A blank group is none: the connection goes by the rule.
+        let group = self
+            .group
+            .map(|group| group.trim().to_owned())
+            .filter(|group| !group.is_empty());
         Ok(SavedConnection {
             id,
             name: self.name,
+            group,
             environment: self.environment,
             read_only: self.read_only,
             password: self.password,
             ssh_secret: self.ssh_secret,
+            password_command,
             spec: ConnectSpec {
                 driver: self.driver,
                 host: self.host,
@@ -252,12 +716,57 @@ impl Entry {
                 database: self.database,
                 sqlite_path: self.sqlite_path,
                 bigquery_key: self.bigquery_key,
-                tls: self.tls,
+                tls,
                 ca_file: self.ca_file,
                 ssh,
+                redis,
+                files,
+                csv,
+                attach,
             },
             agents,
         })
+    }
+}
+
+impl Entry {
+    /// The command that prints the password, as `password` and
+    /// `password_command` say together. Its words are not repeated in a
+    /// problem, as no value in this file is.
+    fn password_command(&self, connection: &str) -> Result<Vec<String>, String> {
+        // Redis's password stays in the keyring or is asked for.
+        let server = match self.driver {
+            Driver::Postgres | Driver::MySql => true,
+            Driver::Sqlite | Driver::BigQuery | Driver::Files | Driver::Redis => false,
+        };
+        match (self.password, &self.password_command) {
+            (PasswordMode::Command, _) if !server => Err(format!(
+                "connection {connection:?}: only a PostgreSQL or MySQL connection gets its \
+                 password from a command"
+            )),
+            (PasswordMode::Command, None) => Err(format!(
+                "connection {connection:?}: `password = \"command\"` needs a `password_command`"
+            )),
+            (PasswordMode::Command, Some(words))
+                if words
+                    .first()
+                    .is_none_or(|program| program.trim().is_empty()) =>
+            {
+                Err(format!(
+                    "connection {connection:?}: its `password_command` names no program"
+                ))
+            }
+            (PasswordMode::Command, Some(words)) => Ok(words.clone()),
+            (PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask, Some(_)) => {
+                Err(format!(
+                    "connection {connection:?}: a `password_command` is run only with \
+                     `password = \"command\"`"
+                ))
+            }
+            (PasswordMode::None | PasswordMode::Keyring | PasswordMode::Ask, None) => {
+                Ok(Vec::new())
+            }
+        }
     }
 }
 
@@ -377,11 +886,93 @@ impl Lines {
     }
 }
 
+/// A Files connection's `[connections.csv]`, where it reads CSV other than
+/// as a new one does, and an `[[connections.override]]` for each override.
+fn csv_tables(reading: &Reading, out: &mut String) {
+    if !options_are_default(reading) {
+        let mut lines = Lines::default();
+        lines.text(
+            "header",
+            match reading.header {
+                Header::Detect => "detect",
+                Header::Yes => "yes",
+                Header::No => "no",
+            },
+        );
+        match reading.delimiter.char() {
+            None => lines.text("delimiter", "detect"),
+            Some(char) => lines.text("delimiter", &char.to_string()),
+        }
+        lines.text(
+            "types",
+            match reading.types {
+                Types::Sample => "sample",
+                Types::All => "all",
+                Types::Text => "text",
+            },
+        );
+        out.push_str("\n[connections.csv]\n");
+        lines.write(out);
+    }
+    for each in written(reading) {
+        let mut lines = Lines::default();
+        lines.text("file", &each.file);
+        match &each.change {
+            Change::Text { column } => {
+                lines.text("column", column);
+                lines.text("read_as", "text");
+            }
+            Change::Empty { column, values } => {
+                lines.text("column", column);
+                let values: Vec<String> = values.iter().map(|value| toml_string(value)).collect();
+                lines.bare("null_values", format!("[{}]", values.join(", ")));
+            }
+            Change::Skip => lines.bare("skip", true),
+        }
+        out.push_str("\n[[connections.override]]\n");
+        lines.write(out);
+    }
+}
+
+/// Whether `reading`'s header, delimiter and types are a new connection's.
+fn options_are_default(reading: &Reading) -> bool {
+    Reading {
+        overrides: Vec::new(),
+        ..reading.clone()
+    }
+    .is_default()
+}
+
+/// The overrides the file holds: values read as empty that are none change
+/// nothing, and the file could not read them back.
+fn written(reading: &Reading) -> impl Iterator<Item = &Override> {
+    reading
+        .overrides
+        .iter()
+        .filter(|each| !matches!(&each.change, Change::Empty { values, .. } if values.is_empty()))
+}
+
+/// Whether `reading` is written: its `[connections.csv]` or an override.
+fn reads_csv_its_own_way(reading: &Reading) -> bool {
+    !options_are_default(reading) || written(reading).next().is_some()
+}
+
+/// The group the file holds for `connection`: none for a blank one, which
+/// the file could not read back as one.
+fn written_group(connection: &SavedConnection) -> Option<&str> {
+    connection
+        .group
+        .as_deref()
+        .map(str::trim)
+        .filter(|group| !group.is_empty())
+}
+
 fn password(mode: PasswordMode) -> &'static str {
     match mode {
         PasswordMode::None => "none",
         PasswordMode::Keyring => "keyring",
         PasswordMode::Ask => "ask",
+        PasswordMode::Command => "command",
     }
 }
 
@@ -391,6 +982,8 @@ fn driver(driver: Driver) -> &'static str {
         Driver::MySql => "mysql",
         Driver::Sqlite => "sqlite",
         Driver::BigQuery => "bigquery",
+        Driver::Redis => "redis",
+        Driver::Files => "files",
     }
 }
 
@@ -416,28 +1009,70 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
         .iter()
         .any(|saved| saved.agents.tables.hides_anything());
     let agents = connections.iter().any(|saved| !saved.agents.is_default());
-    let version = match (masks, hides, agents) {
-        (true, _, _) => VERSION,
-        (false, true, _) => TABLES_VERSION,
-        (false, false, true) => AGENTS_VERSION,
-        (false, false, false) => FIRST_VERSION,
-    };
+    let files = connections.iter().any(|saved| saved.spec.files.is_some());
+    let csv = connections
+        .iter()
+        .any(|saved| saved.spec.files.is_some() && reads_csv_its_own_way(&saved.spec.csv));
+    let groups = connections
+        .iter()
+        .any(|saved| written_group(saved).is_some());
+    let attaches = connections
+        .iter()
+        .any(|saved| saved.spec.files.is_some() && !saved.spec.attach.is_empty());
+    let commands = connections.iter().any(|saved| saved.command().is_some());
+    // The newest of what the file holds needs.
+    let redis = connections.iter().any(|saved| match saved.spec.driver {
+        Driver::Redis => true,
+        Driver::Postgres | Driver::MySql | Driver::Sqlite | Driver::BigQuery | Driver::Files => {
+            false
+        }
+    });
+    let version = [
+        (redis, VERSION),
+        (commands, COMMAND_VERSION),
+        (attaches, ATTACH_VERSION),
+        (groups, GROUPS_VERSION),
+        (csv, CSV_VERSION),
+        (files, FILES_VERSION),
+        (masks, MASKED_VERSION),
+        (hides, TABLES_VERSION),
+        (agents, AGENTS_VERSION),
+    ]
+    .into_iter()
+    .find_map(|(holds, version)| holds.then_some(version))
+    .unwrap_or(FIRST_VERSION);
     let mut out = format!("{HEADER}version = {version}\n");
     for connection in connections {
         let spec = &connection.spec;
         let server = match spec.driver {
-            Driver::Postgres | Driver::MySql => true,
-            Driver::Sqlite | Driver::BigQuery => false,
+            Driver::Postgres | Driver::MySql | Driver::Redis => true,
+            Driver::Sqlite | Driver::BigQuery | Driver::Files => false,
+        };
+        // Redis keeps its database and TLS in a table of its own.
+        let sql = match spec.driver {
+            Driver::Postgres
+            | Driver::MySql
+            | Driver::Sqlite
+            | Driver::BigQuery
+            | Driver::Files => true,
+            Driver::Redis => false,
         };
         let mut lines = Lines::default();
         lines.text("id", &connection.id.0);
         lines.text("name", &connection.name);
+        if let Some(group) = written_group(connection) {
+            lines.text("group", group);
+        }
         lines.text("environment", connection.environment.key());
         if let Some(read_only) = connection.read_only {
             lines.bare("read_only", read_only);
         }
         if server || connection.password != PasswordMode::None {
             lines.text("password", password(connection.password));
+        }
+        if let Some(command) = connection.command() {
+            let words: Vec<String> = command.iter().map(|word| toml_string(word)).collect();
+            lines.bare("password_command", format!("[{}]", words.join(", ")));
         }
         if spec.ssh.is_some() || connection.ssh_secret != PasswordMode::None {
             lines.text("ssh_secret", password(connection.ssh_secret));
@@ -458,13 +1093,13 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
         if server || !spec.user.is_empty() {
             lines.text("user", &spec.user);
         }
-        if server || !spec.database.is_empty() {
+        if sql && (server || !spec.database.is_empty()) {
             lines.text("database", &spec.database);
         }
-        if server || spec.tls != TlsMode::default() {
+        if sql && (server || spec.tls != TlsMode::default()) {
             lines.text("tls", tls(spec.tls));
         }
-        if let Some(path) = &spec.ca_file {
+        if let Some(path) = spec.ca_file.as_ref().filter(|_| sql) {
             lines.path("ca_file", path)?;
         }
         out.push_str("\n[[connections]]\n");
@@ -472,7 +1107,41 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
         if let Some(ssh) = &spec.ssh {
             tunnel(ssh, &mut out)?;
         }
-        if !connection.agents.is_default() {
+        if !sql {
+            redis_tables(&spec.redis_spec(), &mut out)?;
+        }
+        if let Some(source) = &spec.files {
+            let mut lines = Lines::default();
+            match source {
+                Source::Folder(folder) => lines.path("folder", &home_tilde(folder))?,
+                Source::Files(files) => {
+                    let mut written = Vec::with_capacity(files.len());
+                    for file in files {
+                        let tilde = home_tilde(file);
+                        let Some(text) = tilde.to_str() else {
+                            return Err(std::io::Error::other(format!(
+                                "{} is not valid UTF-8, so it cannot be saved",
+                                file.display()
+                            )));
+                        };
+                        written.push(toml_string(text));
+                    }
+                    lines.bare("files", format!("[{}]", written.join(", ")));
+                }
+            }
+            out.push_str("\n[connections.source]\n");
+            lines.write(&mut out);
+            csv_tables(&spec.csv, &mut out);
+            for each in &spec.attach {
+                let mut lines = Lines::default();
+                lines.text("connection", &each.connection);
+                lines.text("as", &each.name);
+                out.push_str("\n[[connections.attach]]\n");
+                lines.write(&mut out);
+            }
+        }
+        // A Redis connection has no agents' table (the reader refuses one).
+        if sql && !connection.agents.is_default() {
             let mut lines = Lines::default();
             lines.text("access", connection.agents.access.key());
             lines.bare("rows", connection.agents.rows);
@@ -493,6 +1162,20 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
     Ok(out)
 }
 
+/// `path` with the home folder written `~`, as the file keeps a source.
+/// A path that is not UTF-8 stays as it is, for the writer to refuse:
+/// written as shown, it would name another file.
+fn home_tilde(path: &Path) -> PathBuf {
+    if path.to_str().is_none() {
+        return path.to_owned();
+    }
+    let shown = tabletist_db::files::shown(path);
+    match shown.starts_with('~') {
+        true => PathBuf::from(shown),
+        false => path.to_owned(),
+    }
+}
+
 /// Tables or columns as a list of TOML strings, each written as the person
 /// writes it.
 fn entries<T: std::fmt::Display>(names: &[T]) -> String {
@@ -501,6 +1184,37 @@ fn entries<T: std::fmt::Display>(names: &[T]) -> String {
         .map(|name| toml_string(&name.to_string()))
         .collect();
     format!("[{}]", written.join(", "))
+}
+
+/// A Redis connection's database, TLS and browsing, each key written: a
+/// person looks for them.
+fn redis_tables(redis: &RedisSpec, out: &mut String) -> std::io::Result<()> {
+    let mut lines = Lines::default();
+    lines.bare("database", redis.database);
+    out.push_str("\n[connections.redis]\n");
+    lines.write(out);
+    let mut lines = Lines::default();
+    lines.bare("enabled", redis.tls.enabled);
+    lines.bare("verify_host", redis.tls.verify_host);
+    for (key, path) in [
+        ("ca", &redis.tls.ca),
+        ("cert", &redis.tls.cert),
+        ("key", &redis.tls.key),
+    ] {
+        if let Some(path) = path {
+            lines.path(key, path)?;
+        }
+    }
+    out.push_str("\n[connections.redis.tls]\n");
+    lines.write(out);
+    let mut lines = Lines::default();
+    lines.text("separator", &redis.browsing.separator);
+    lines.bare("page", redis.browsing.page);
+    lines.text("match", &redis.browsing.pattern);
+    lines.bare("key_limit", redis.browsing.key_limit);
+    out.push_str("\n[connections.redis.browsing]\n");
+    lines.write(out);
+    Ok(())
 }
 
 /// A connection's SSH tunnel, as a table of its own.
@@ -536,10 +1250,12 @@ mod tests {
         SavedConnection {
             id: ConnectionId(id.into()),
             name: name.into(),
+            group: None,
             environment: Environment::None,
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: Default::default(),
         }
@@ -933,8 +1649,8 @@ auth = "key-file"
         let said = |text: &str| read(text).unwrap_err().to_string();
         assert!(said("").contains("missing field `version`"), "{}", said(""));
         assert_eq!(
-            said("version = 7\n"),
-            "it is version 7 of the file, written by a newer Tabletist; this one reads version 6"
+            said("version = 13\n"),
+            "it is version 13 of the file, written by a newer Tabletist; this one reads version 12"
         );
         assert_eq!(
             said("version = 2\n"),
@@ -1133,6 +1849,113 @@ masked       = ["orders.email", "\"odd.schema\".orders.phone"]
         assert!(!secret.contains("hunter2"), "{secret}");
     }
 
+    /// The Bookshop's cache: a Redis connection with everything the file
+    /// can say of one.
+    fn cache() -> SavedConnection {
+        let mut spec = ConnectSpec::redis("cache.example.com", 6380);
+        spec.user = "app_reader".into();
+        spec.redis = Some(RedisSpec {
+            database: 2,
+            tls: RedisTls {
+                enabled: true,
+                ca: Some("/etc/ssl/cache-ca.pem".into()),
+                cert: Some("/etc/ssl/app.pem".into()),
+                key: Some("/etc/ssl/app.key".into()),
+                verify_host: false,
+            },
+            browsing: Browsing {
+                separator: "/".into(),
+                page: 5000,
+                pattern: "book:*".into(),
+                key_limit: 250_000,
+            },
+        });
+        SavedConnection {
+            environment: Environment::Production,
+            password: PasswordMode::Keyring,
+            ..saved("cache", "Bookshop cache", spec)
+        }
+    }
+
+    #[test]
+    fn a_redis_connection_is_read_back_as_it_was_in_version_twelve() {
+        let text = write(&[cache()]).unwrap();
+        assert!(text.contains("version = 12\n"), "{text}");
+        assert!(text.contains("driver      = \"redis\""), "{text}");
+        assert!(
+            text.contains("\n[connections.redis]\ndatabase = 2\n"),
+            "{text}"
+        );
+        assert!(text.contains("\n[connections.redis.tls]\n"), "{text}");
+        assert!(text.contains("match     = \"book:*\""), "{text}");
+        // Its TLS is in its own table, and no password is anywhere.
+        assert!(!text.contains("\ntls "), "{text}");
+        assert!(!text.contains("ca_file"), "{text}");
+        let read = read(&text).unwrap();
+        assert_eq!(read.connections, vec![cache()]);
+        assert_eq!(write(&read.connections).unwrap(), text);
+        // Without one, the file stays at the version that holds the rest.
+        assert!(write(&bookshop()).unwrap().contains("version = 3\n"));
+    }
+
+    #[test]
+    fn a_redis_connection_has_no_agents_table() {
+        let text = "version = 12\n[[connections]]\nid = \"c\"\nname = \"Cache\"\n\
+                    driver = \"redis\"\nhost = \"localhost\"\n\
+                    [connections.agents]\naccess = \"read\"\n";
+        let said = read(text).unwrap_err().to_string();
+        assert!(said.contains("no [connections.agents] table"), "{said}");
+    }
+
+    #[test]
+    fn a_redis_tables_left_out_keys_take_a_new_connections() {
+        let text = "version = 12\n[[connections]]\nid = \"c\"\nname = \"Cache\"\n\
+                    driver = \"redis\"\nhost = \"localhost\"\n";
+        let read = read(text).unwrap();
+        let spec = &read.connections[0].spec;
+        assert_eq!(spec.port, 6379);
+        assert_eq!(spec.redis, Some(RedisSpec::default()));
+        let text = format!("{text}[connections.redis]\n[connections.redis.browsing]\npage = 500\n");
+        let browsing = read_redis(&text).browsing;
+        assert_eq!(browsing.page, 500);
+        assert_eq!(browsing.separator, ":");
+        assert_eq!(browsing.key_limit, 100_000);
+    }
+
+    fn read_redis(text: &str) -> RedisSpec {
+        read(text).unwrap().connections[0].spec.redis_spec()
+    }
+
+    #[test]
+    fn what_a_redis_connection_cannot_say_is_refused() {
+        let entry = "version = 12\n[[connections]]\nid = \"c\"\nname = \"Cache\"\n\
+                     driver = \"redis\"\nhost = \"localhost\"\n";
+        for (extra, why) in [
+            ("tls = \"require\"\n", "[connections.redis.tls]"),
+            ("database = \"0\"\n", "a number in"),
+            (
+                "[connections.redis.browsing]\npage = 2000\n",
+                "500, 1000 or 5000",
+            ),
+            (
+                "[connections.redis.browsing]\nkey_limit = 0\n",
+                "at least 1",
+            ),
+            (
+                "[connections.redis.tls]\ncert = \"/a.pem\"\n",
+                "goes with its `key`",
+            ),
+            ("[connections.redis]\ndb = 1\n", "unknown field"),
+        ] {
+            let said = read(&format!("{entry}{extra}")).unwrap_err().to_string();
+            assert!(said.contains(why), "{extra}: {said}");
+        }
+        let postgres = "version = 12\n[[connections]]\nid = \"p\"\nname = \"Shop\"\n\
+                        driver = \"postgres\"\nhost = \"h\"\n[connections.redis]\n";
+        let said = read(postgres).unwrap_err().to_string();
+        assert!(said.contains("only a Redis connection"), "{said}");
+    }
+
     #[test]
     fn every_connection_has_an_id_of_its_own() {
         let entry = |id: &str, name: &str| {
@@ -1182,15 +2005,14 @@ masked       = ["orders.email", "\"odd.schema\".orders.phone"]
         assert_eq!(ssh.auth, SshAuth::KeyFile { path: "/id".into() });
     }
 
-    /// The example on the website's page of files is a file the app reads,
-    /// and its first connection is one the app writes just so.
+    /// The example on the website's page of the connections file is a file
+    /// the app reads, and its first connection is one the app writes just so.
     #[test]
     fn the_websites_example_is_read_and_written_as_it_shows() {
         // Windows checks the page out with CRLF line ends.
-        let page =
-            include_str!("../../../../docs/_reference/settings-and-files.md").replace("\r\n", "\n");
-        let (_, section) = page.split_once("## The connections file").unwrap();
-        let (_, block) = section.split_once("```toml\n").unwrap();
+        let page = include_str!("../../../../docs/src/content/docs/connections-file.md")
+            .replace("\r\n", "\n");
+        let (_, block) = page.split_once("```toml\n").unwrap();
         let (example, _) = block.split_once("```").unwrap();
         let read = read(example).unwrap();
         // The second connection is shown without an id.
@@ -1217,6 +2039,546 @@ masked       = ["orders.email", "\"odd.schema\".orders.phone"]
                 .to_string()
                 .ends_with("is not valid UTF-8, so it cannot be saved"),
             "{error}"
+        );
+    }
+
+    /// Under the home folder too: written with `~`, as shown, the path
+    /// would name another file.
+    #[cfg(unix)]
+    #[test]
+    fn a_files_path_that_is_no_text_is_not_written() {
+        use std::os::unix::ffi::OsStringExt;
+        let Some(home) = std::env::home_dir() else {
+            return;
+        };
+        let mut bytes = home.into_os_string().into_vec();
+        bytes.extend_from_slice(b"/caf\xC3\x28.csv");
+        let file = PathBuf::from(std::ffi::OsString::from_vec(bytes));
+        for source in [
+            tabletist_db::files::Source::Files(vec![file.clone()]),
+            tabletist_db::files::Source::Folder(file.clone()),
+        ] {
+            let error = write(&[saved("a", "A", ConnectSpec::files(source))]).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .ends_with("is not valid UTF-8, so it cannot be saved"),
+                "{error}"
+            );
+        }
+    }
+
+    /// A Files connection by its folder, and one by its files, as the file
+    /// writes them: version 7, the home folder as `~`.
+    #[test]
+    fn a_files_connection_is_written_with_its_source_in_version_seven() {
+        let Some(home) = std::env::home_dir() else {
+            return;
+        };
+        let exports = home.join("Data").join("bookshop-exports");
+        let folder = SavedConnection {
+            environment: Environment::Local,
+            read_only: Some(true),
+            ..saved(
+                "exports",
+                "Bookshop exports",
+                ConnectSpec::files(Source::Folder(exports.clone())),
+            )
+        };
+        let list = saved(
+            "orders",
+            "Bookshop orders",
+            ConnectSpec::files(Source::Files(vec![
+                exports.join("orders.csv"),
+                PathBuf::from("/srv/exports/customers.parquet"),
+            ])),
+        );
+        let text = write(&[folder.clone(), list.clone()]).unwrap();
+        let sep = std::path::MAIN_SEPARATOR;
+        assert!(text.contains("\nversion = 7\n"), "{text}");
+        let expected = format!(
+            "\n[[connections]]\n\
+             id          = \"exports\"\n\
+             name        = \"Bookshop exports\"\n\
+             environment = \"local\"\n\
+             read_only   = true\n\
+             driver      = \"files\"\n\
+             \n[connections.source]\n\
+             folder = \"~{sep}Data{sep}bookshop-exports\"\n"
+        );
+        assert!(text.contains(&expected.replace('\\', "\\\\")), "{text}");
+        assert!(
+            text.contains(
+                &format!(
+                    "files = [\"~{sep}Data{sep}bookshop-exports{sep}orders.csv\", \
+                 \"/srv/exports/customers.parquet\"]"
+                )
+                .replace('\\', "\\\\")
+            ),
+            "{text}"
+        );
+        let read = read(&text).unwrap();
+        assert_eq!(read.connections, [folder, list]);
+        // Without one, the file is as it was.
+        let others = write(&bookshop()).unwrap();
+        assert!(!others.contains("version = 7"), "{others}");
+    }
+
+    /// The group the person put a connection in, after its name, makes the
+    /// file version 9, whatever else it holds.
+    #[test]
+    fn a_group_is_written_after_the_name_in_version_nine() {
+        let mut connections = bookshop();
+        connections[2].group = Some("Experiments".into());
+        let text = write(&connections).unwrap();
+        assert!(text.contains("\nversion = 9\n"), "{text}");
+        assert!(
+            text.ends_with(
+                r#"id          = "file"
+name        = "Bookshop on disk"
+group       = "Experiments"
+environment = "local"
+driver      = "sqlite"
+sqlite_path = "/home/ada/bookshop.db"
+"#
+            ),
+            "{text}"
+        );
+        assert_eq!(read(&text).unwrap().connections, connections);
+        // Without one, the file stays as old as the rest lets it; a blank
+        // one is none.
+        connections[2].group = None;
+        assert!(write(&connections).unwrap().contains("\nversion = 3\n"));
+        connections[2].group = Some("  ".into());
+        let blank = write(&connections).unwrap();
+        assert!(
+            blank.contains("\nversion = 3\n") && !blank.contains("group"),
+            "{blank}"
+        );
+        connections[2].group = None;
+        // A blank group, as a person may leave one, is none; the spaces
+        // round one are not kept.
+        let with = |line: &str| {
+            text.replace(
+                "group       = \"Experiments\"",
+                &format!("group       = {line}"),
+            )
+        };
+        assert_eq!(read(&with("\"  \"")).unwrap().connections, connections);
+        connections[2].group = Some("Side projects".into());
+        assert_eq!(
+            read(&with("\" Side projects \"")).unwrap().connections,
+            connections
+        );
+    }
+
+    /// How a Files connection reads CSV, as the file writes it: version 8,
+    /// the defaults' table only where they are not the defaults, and an
+    /// override table each.
+    #[test]
+    fn how_a_files_connection_reads_csv_is_written_in_version_eight() {
+        use tabletist_db::files::{Change, Delimiter, Header, Override, Reading, Types};
+        let mut spec = ConnectSpec::files(Source::Folder(PathBuf::from("/srv/exports")));
+        spec.csv = Reading {
+            header: Header::Yes,
+            delimiter: Delimiter::Tab,
+            types: Types::All,
+            overrides: vec![
+                Override {
+                    file: "returns.csv".into(),
+                    change: Change::Text {
+                        column: "returned_at".into(),
+                    },
+                },
+                Override {
+                    file: "returns.csv".into(),
+                    change: Change::Empty {
+                        column: "reason".into(),
+                        values: vec!["N/A".into(), "-".into()],
+                    },
+                },
+                Override {
+                    file: "archive.csv".into(),
+                    change: Change::Skip,
+                },
+            ],
+        };
+        let exports = saved("exports", "Bookshop exports", spec.clone());
+        let text = write(std::slice::from_ref(&exports)).unwrap();
+        assert!(text.contains("\nversion = 8\n"), "{text}");
+        assert!(
+            text.ends_with(
+                "\n[connections.source]\n\
+                 folder = \"/srv/exports\"\n\
+                 \n[connections.csv]\n\
+                 header    = \"yes\"\n\
+                 delimiter = \"\\t\"\n\
+                 types     = \"all\"\n\
+                 \n[[connections.override]]\n\
+                 file    = \"returns.csv\"\n\
+                 column  = \"returned_at\"\n\
+                 read_as = \"text\"\n\
+                 \n[[connections.override]]\n\
+                 file        = \"returns.csv\"\n\
+                 column      = \"reason\"\n\
+                 null_values = [\"N/A\", \"-\"]\n\
+                 \n[[connections.override]]\n\
+                 file = \"archive.csv\"\n\
+                 skip = true\n"
+            ),
+            "{text}"
+        );
+        assert_eq!(read(&text).unwrap().connections, [exports]);
+        // Overrides alone: no [connections.csv], still version 8.
+        let mut overridden = spec.clone();
+        overridden.csv = Reading {
+            overrides: spec.csv.overrides[2..].to_vec(),
+            ..Reading::default()
+        };
+        let overridden = saved("exports", "Bookshop exports", overridden);
+        let text = write(std::slice::from_ref(&overridden)).unwrap();
+        assert!(text.contains("\nversion = 8\n"), "{text}");
+        assert!(!text.contains("[connections.csv]"), "{text}");
+        assert_eq!(read(&text).unwrap().connections, [overridden]);
+        // Values read as empty that are none are not written: they change
+        // nothing, and the file could not read them back.
+        let mut nothing = spec.clone();
+        nothing.csv = Reading {
+            overrides: vec![Override {
+                file: "returns.csv".into(),
+                change: Change::Empty {
+                    column: "reason".into(),
+                    values: Vec::new(),
+                },
+            }],
+            ..Reading::default()
+        };
+        let text = write(&[saved("exports", "Bookshop exports", nothing)]).unwrap();
+        assert!(!text.contains("[[connections.override]]"), "{text}");
+        assert!(text.contains("\nversion = 7\n"), "{text}");
+        assert!(read(&text).is_ok(), "{text}");
+        // Every delimiter reads back as itself.
+        for delimiter in Delimiter::ALL {
+            let mut each = spec.clone();
+            each.csv.delimiter = delimiter;
+            let each = saved("exports", "Bookshop exports", each);
+            let text = write(std::slice::from_ref(&each)).unwrap();
+            assert_eq!(read(&text).unwrap().connections, [each], "{text}");
+        }
+        // The defaults: version 7, as before.
+        let plain = saved(
+            "exports",
+            "Bookshop exports",
+            ConnectSpec::files(Source::Folder(PathBuf::from("/srv/exports"))),
+        );
+        let text = write(&[plain]).unwrap();
+        assert!(text.contains("\nversion = 7\n"), "{text}");
+        assert!(!text.contains("csv"), "{text}");
+    }
+
+    #[test]
+    fn a_csv_table_and_its_overrides_say_what_they_take() {
+        let entry = |driver: &str, rest: &str| {
+            format!(
+                "version = 8\n[[connections]]\nid = \"a\"\nname = \"A\"\n\
+                 driver = \"{driver}\"\n[connections.source]\nfolder = \"/a\"\n{rest}"
+            )
+        };
+        let files = |rest: &str| entry("files", rest);
+        for (text, says) in [
+            (
+                files("[connections.csv]\nheader = \"maybe\"\n"),
+                "csv `header` takes detect, yes or no, and no other value",
+            ),
+            (
+                files("[connections.csv]\ndelimiter = \",;\"\n"),
+                "csv `delimiter` takes detect,",
+            ),
+            (
+                files("[connections.csv]\ntypes = \"some\"\n"),
+                "csv `types` takes sample, all or text, and no other value",
+            ),
+            (
+                files("[connections.csv]\nquote = \"'\"\n"),
+                "unknown field `quote`",
+            ),
+            (
+                files("[[connections.override]]\nfile = \"returns.csv\"\nread_as = \"text\"\n"),
+                "the override of \"returns.csv\" needs the `column` it changes",
+            ),
+            (
+                files(
+                    "[[connections.override]]\nfile = \"returns.csv\"\ncolumn = \"reason\"\n\
+                     read_as = \"date\"\n",
+                ),
+                "has a `read_as` it cannot take; `read_as` takes \"text\"",
+            ),
+            (
+                files(
+                    "[[connections.override]]\nfile = \"returns.csv\"\ncolumn = \"reason\"\n\
+                     null_values = []\n",
+                ),
+                "has no `null_values`",
+            ),
+            (
+                files(
+                    "[[connections.override]]\nfile = \"returns.csv\"\ncolumn = \"reason\"\n\
+                     skip = true\n",
+                ),
+                "skips the file, so it names no column",
+            ),
+            (
+                files(
+                    "[[connections.override]]\nfile = \"returns.csv\"\ncolumn = \"reason\"\n\
+                     read_as = \"text\"\nnull_values = [\"N/A\"]\n",
+                ),
+                "has a `read_as`, `null_values` or `skip = true`, one of them",
+            ),
+            (
+                files("[[connections.override]]\nfile = \"returns.csv\"\n"),
+                "needs a `read_as = \"text\"`, `null_values` or `skip = true`",
+            ),
+            (
+                files("[[connections.override]]\nfile = \"returns.csv\"\ncolumn = \"reason\"\n"),
+                "needs a `read_as = \"text\"`, `null_values` or `skip = true`",
+            ),
+            (
+                files("[[connections.override]]\nfile = \" \"\nskip = true\n"),
+                "an override names no file",
+            ),
+            (
+                "version = 8\n[[connections]]\nid = \"a\"\nname = \"A\"\n\
+                     driver = \"sqlite\"\n[connections.csv]\nheader = \"yes\"\n"
+                    .to_owned(),
+                "only a Files connection reads CSV files",
+            ),
+        ] {
+            let problem = read(&text).unwrap_err();
+            assert!(problem.what.contains(says), "{text}\n{problem}");
+            // The rejected value is not repeated: the problem is shown
+            // and logged.
+            for value in ["maybe", ",;", "some", "date"] {
+                assert!(!problem.what.contains(value), "{text}\n{problem}");
+            }
+        }
+    }
+
+    /// The saved connections a Files connection attaches, by id, after its
+    /// source and CSV tables, make the file version 10.
+    #[test]
+    fn what_a_files_connection_attaches_is_written_in_version_ten() {
+        let mut spec = ConnectSpec::files(Source::Folder("/srv/bookshop-exports".into()));
+        spec.attach = vec![
+            Attach {
+                connection: "dev".into(),
+                name: "bookshop_dev".into(),
+            },
+            Attach {
+                connection: "file".into(),
+                name: "development".into(),
+            },
+        ];
+        let exports = saved("exports", "Bookshop exports", spec);
+        let mut connections = bookshop();
+        connections.push(exports);
+        let text = write(&connections).unwrap();
+        assert!(text.contains("\nversion = 10\n"), "{text}");
+        assert!(
+            text.ends_with(
+                r#"[connections.source]
+folder = "/srv/bookshop-exports"
+
+[[connections.attach]]
+connection = "dev"
+as         = "bookshop_dev"
+
+[[connections.attach]]
+connection = "file"
+as         = "development"
+"#
+            ),
+            "{text}"
+        );
+        assert_eq!(read(&text).unwrap().connections, connections);
+        // Without one, the file is as it was.
+        connections.last_mut().unwrap().spec.attach.clear();
+        assert!(write(&connections).unwrap().contains("\nversion = 7\n"));
+    }
+
+    #[test]
+    fn an_attach_is_a_files_connection_s_with_a_plain_name_once() {
+        let entry = |driver: &str, more: &str| {
+            format!(
+                "version = 10\n[[connections]]\nid = \"a\"\nname = \"A\"\n\
+                 driver = \"{driver}\"\n{more}"
+            )
+        };
+        let source = "[connections.source]\nfolder = \"/a\"\n";
+        let attach = |connection: &str, name: &str| {
+            format!("[[connections.attach]]\nconnection = \"{connection}\"\nas = \"{name}\"\n")
+        };
+        for (text, says) in [
+            (
+                entry("sqlite", &attach("b", "shop")),
+                "only a Files connection attaches others",
+            ),
+            (
+                entry("files", &format!("{source}{}", attach(" ", "shop"))),
+                "an attach names no connection",
+            ),
+            (
+                entry("files", &format!("{source}{}", attach("b", "Shop-Dev"))),
+                "cannot name an attached connection",
+            ),
+            (
+                entry("files", &format!("{source}{}", attach("b", "memory"))),
+                "cannot name an attached connection",
+            ),
+            (
+                entry(
+                    "files",
+                    &format!("{source}{}{}", attach("b", "shop"), attach("c", "shop")),
+                ),
+                "attaches two connections as \"shop\"",
+            ),
+        ] {
+            let problem = read(&text).unwrap_err();
+            assert!(problem.what.contains(says), "{text}\n{problem}");
+        }
+    }
+
+    #[test]
+    fn a_source_is_a_folder_or_files_and_only_a_files_connections() {
+        let entry = |driver: &str, source: &str| {
+            format!(
+                "version = 7\n[[connections]]\nid = \"a\"\nname = \"A\"\n\
+                 driver = \"{driver}\"\n{source}"
+            )
+        };
+        for (text, says) in [
+            (entry("files", ""), "needs a [connections.source] table"),
+            (
+                entry("files", "[connections.source]\n"),
+                "has a `folder` or `files`, one of them",
+            ),
+            (
+                entry(
+                    "files",
+                    "[connections.source]\nfolder = \"/a\"\nfiles = [\"/b.csv\"]\n",
+                ),
+                "has a `folder` or `files`, one of them",
+            ),
+            (
+                entry("files", "[connections.source]\nfiles = []\n"),
+                "names no file",
+            ),
+            (
+                entry("sqlite", "[connections.source]\nfolder = \"/a\"\n"),
+                "only a Files connection has a source",
+            ),
+            (
+                entry(
+                    "files",
+                    "[connections.source]\nfolder = \"/a\"\n[connections.agents]\n\
+                     access = \"read\"\nhidden = [\"customers\"]\n",
+                ),
+                "cannot hide tables from agents or mask columns",
+            ),
+        ] {
+            let problem = read(&text).unwrap_err();
+            assert!(problem.what.contains(says), "{text}\n{problem}");
+        }
+        let read = read(&entry(
+            "files",
+            "[connections.source]\nfolder = \"/data/exports\"\n",
+        ))
+        .unwrap();
+        assert_eq!(
+            read.connections[0].spec.files,
+            Some(Source::Folder("/data/exports".into()))
+        );
+    }
+
+    /// A password a command prints: `password = "command"` and the
+    /// command's words, in version 11, written only where a connection
+    /// gets its password so.
+    #[test]
+    fn a_password_command_is_written_in_version_eleven() {
+        let mut connections = bookshop();
+        connections[0].password = PasswordMode::Command;
+        connections[0].password_command = vec![
+            "gcloud".into(),
+            "sql".into(),
+            "generate-login-token".into(),
+            "it's \"quoted\"".into(),
+        ];
+        let text = write(&connections).unwrap();
+        assert!(text.contains("\nversion = 11\n"), "{text}");
+        assert!(
+            text.contains(
+                "password         = \"command\"\npassword_command = [\"gcloud\", \"sql\", \
+                 \"generate-login-token\", \"it's \\\"quoted\\\"\"]\n"
+            ),
+            "{text}"
+        );
+        assert_eq!(read(&text).unwrap().connections, connections);
+        // Kept in the keyring again: no command is written, and the file
+        // is as old as the rest lets it be.
+        connections[0].password = PasswordMode::Keyring;
+        let text = write(&connections).unwrap();
+        assert!(!text.contains("password_command ="), "{text}");
+        assert!(!text.contains("version = 11"), "{text}");
+    }
+
+    /// `password = "command"` and `password_command` go together, on a
+    /// connection that takes a password, for the database's password
+    /// alone; a problem never repeats the command's words.
+    #[test]
+    fn a_password_command_goes_with_its_mode_on_a_server() {
+        let problem = |lines: &str, driver: &str| {
+            let text = format!(
+                "version = 11\n\n[[connections]]\nid = \"a\"\nname = \"Prod\"\n\
+                 driver = \"{driver}\"\n{lines}"
+            );
+            read(&text).unwrap_err().what
+        };
+        let postgres = |lines: &str| problem(lines, "postgres");
+        assert!(postgres("password = \"command\"\n").contains("needs a `password_command`"));
+        assert!(
+            postgres("password = \"command\"\npassword_command = []\n")
+                .contains("names no program")
+        );
+        assert!(
+            postgres("password = \"command\"\npassword_command = [\" \"]\n")
+                .contains("names no program")
+        );
+        let stray = postgres("password = \"ask\"\npassword_command = [\"s3cret-word\"]\n");
+        assert!(
+            stray.contains("only with `password = \"command\"`"),
+            "{stray}"
+        );
+        assert!(!stray.contains("s3cret"), "{stray}");
+        assert!(
+            postgres(
+                "password = \"command\"\npassword_command = [\"t\"]\nssh_secret = \"command\"\n"
+            )
+            .contains("`ssh_secret` cannot be")
+        );
+        assert!(
+            problem(
+                "sqlite_path = \"/a.db\"\npassword = \"command\"\npassword_command = [\"t\"]\n",
+                "sqlite"
+            )
+            .contains("only a PostgreSQL or MySQL connection")
+        );
+        let read = read(
+            "version = 11\n\n[[connections]]\nid = \"a\"\nname = \"Prod\"\ndriver = \"mysql\"\n\
+             password = \"command\"\npassword_command = [\"aws\", \"rds\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read.connections[0].command(),
+            Some(&["aws".to_owned(), "rds".to_owned()][..])
         );
     }
 }

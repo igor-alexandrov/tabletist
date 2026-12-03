@@ -2,7 +2,7 @@
 pkgname=tabletist
 pkgver=@VERSION@
 pkgrel=@PKGREL@
-pkgdesc="Native database client for PostgreSQL, MySQL and SQLite"
+pkgdesc="Native database client for PostgreSQL, MySQL, SQLite, BigQuery and data files"
 arch=('x86_64' 'aarch64')
 url="https://github.com/igor-alexandrov/tabletist"
 license=('MIT')
@@ -40,6 +40,7 @@ package() {
   cd "${srcdir}/tabletist-${pkgver}"
   install -Dm755 target/release/tabletist "${pkgdir}/usr/bin/tabletist"
   install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 THIRD_PARTY_NOTICES.md "${pkgdir}/usr/share/licenses/${pkgname}/THIRD_PARTY_NOTICES.md"
   install -Dm644 README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
   install -Dm644 packaging/linux/dev.tabletist.Tabletist.desktop \
     "${pkgdir}/usr/share/applications/dev.tabletist.Tabletist.desktop"

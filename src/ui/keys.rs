@@ -286,6 +286,47 @@ pub(crate) fn digit_asked(
     found
 }
 
+/// `R` on the Connections list's row `conn`: the status line asks for
+/// a new title of its group, one the person named. A row with no group
+/// of its own says so instead, for the toast's while.
+fn rename_group(
+    ctx: &egui::Context,
+    app: &App,
+    tab: crate::model::ConnTabId,
+    conn: &crate::connections::ConnectionId,
+) -> Option<Action> {
+    use crate::connections::groups;
+    let connection = app.connections.get(conn)?;
+    let all: Vec<&crate::connections::SavedConnection> =
+        app.connections.connections.iter().collect();
+    let shown = groups::groups(&all);
+    let heading = shown
+        .iter()
+        .find(|group| group.connections.iter().any(|each| each.id == *conn))?;
+    if groups::own(connection).is_some() && groups::renamable(heading) {
+        return Some(Action::NameGroup {
+            tab,
+            what: crate::model::Naming::Rename(heading.title.clone()),
+        });
+    }
+    // A row of its own group, under a heading the rule fills too.
+    let words = match groups::own(connection) {
+        Some(_) => crate::i18n::msgid("{group} holds connections the list put there itself"),
+        None => crate::i18n::msgid("{connection} has no group of its own to rename"),
+    };
+    // The look's case for the words, and the names as they are, filled in
+    // one pass: a name that writes `{group}` stays as it is.
+    let said = crate::i18n::fill(
+        &app.look.label(&words.say(app.locale)),
+        &[
+            ("{connection}", &connection.name),
+            ("{group}", &heading.title),
+        ],
+    );
+    crate::ui::toast::say(ctx, &said);
+    None
+}
+
 /// The characters this frame typed with nothing held but Shift: the text
 /// events where there are any, else the keys that went down, as the
 /// characters they type on a US keyboard (a test's bare key press sends
@@ -508,9 +549,15 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             .is_some_and(|object| object.view == crate::model::ObjectView::Ddl)
     });
     let ddl = ddl_tab.is_some();
+    // A Redis connection's window: its keys are its own, and no table's
+    // or tree's.
+    let redis_window = app
+        .workspace(active)
+        .is_some_and(|workspace| workspace.redis.is_some());
     // The History tab's list is somewhere else: its arrows are its own,
     // unless the person went to the tree.
     let tree_arrows = !editing
+        && !redis_window
         && app.workspace(active).is_some_and(|workspace| {
             let nowhere_else =
                 !any_grid && structure.is_none() && !ddl && !workspace.history_in_front();
@@ -573,6 +620,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             .is_some_and(crate::model::Workspace::history_in_front);
     let front = if on_picker {
         Scope::Connections
+    } else if redis_window {
+        Scope::Redis
     } else if sql.is_some() {
         Scope::SqlEditor
     } else if agents {
@@ -585,9 +634,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // What has the keyboard, for the letters: the nearest scope first.
     // `pane` says where the user last worked, not `tree_arrows`, which
     // also sends the arrows to the tree where there is no grid to move in.
-    let on_tree = app
-        .workspace(active)
-        .is_some_and(|workspace| workspace.pane == crate::model::Pane::Tree);
+    let on_tree = !redis_window
+        && app
+            .workspace(active)
+            .is_some_and(|workspace| workspace.pane == crate::model::Pane::Tree);
     // The start screen has the keys where the rows would: no tab is open,
     // and the keyboard is not in the tree.
     let start = !on_picker
@@ -610,6 +660,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         && ctx.memory(|memory| memory.has_focus(crate::ui::start::search_field_id(active)));
     let scopes: &[Scope] = if on_picker {
         &[Scope::Connections]
+    } else if redis_window {
+        &[Scope::Redis]
     } else if open {
         &[Scope::CellEditor]
     } else if field.is_some() {
@@ -655,6 +707,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // Normal mode: no text field has the keyboard. A chord the keymap
     // gives to normal mode is the field's own while one has it.
     let normal = !editing;
+    // The row panel's JSON tree has the keys, or its field does and goes
+    // into it: their keys are read before the field's and the grid's,
+    // which share some of them (the arrows, the copy, Esc).
+    let in_json = !editing && app.dialog.is_none() && json_keys(app, ctx, field, normal);
     // Something of the tab in front is loading or running: its cancel has
     // something to cancel.
     let busy = app.is_busy(active);
@@ -718,6 +774,13 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     let mut menu_asked = false;
     // The DDL view's text was asked to be copied, by its chord.
     let mut copy_ddl = None;
+    // The open database menu's key, for the menu: read first, it is no SQL
+    // editor's Run, nor any other chord it shares.
+    let database_menu = [false, true]
+        .map(|start| crate::ui::workspace::database_menu_id(active, start))
+        .into_iter()
+        .find(|id| egui::Popup::is_id_open(ctx, *id));
+    let mut new_window = false;
     ctx.input_mut(|input| {
         // The keymap says which key: each line asks whether its command's
         // chord went down, in the scope it is read in. The guards say when
@@ -726,6 +789,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         let on = |input: &mut egui::InputState, command: Command, scope: Scope| {
             asked(input, keymap, layout, command, scope, normal)
         };
+        new_window = database_menu.is_some()
+            && on(input, Command::OpenDatabaseInNewWindow, Scope::Prompt).fresh;
         // The completion list's keys come first: the editor never sees
         // them, nor do the chords below.
         if let Some(editor) = in_editor {
@@ -778,10 +843,16 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         {
             actions.push(Action::FormatEditor { tab, id });
         }
+        // A Redis window's chords: its filter, its scan, its databases, and
+        // the tree's arrows while no field or button has the keyboard.
+        if redis_window && app.dialog.is_none() {
+            let keys = (&**keymap, layout, normal);
+            menu_asked |= redis_chords(input, keys, active, !focused, &mut actions);
+        }
         // A fresh press only: an Esc held to close a dialog over the tab
         // repeats after the dialog is gone.
         if give_up && on(input, Command::CancelConnecting, Scope::Global).fresh {
-            actions.push(Action::Disconnect(active));
+            actions.push(Action::CancelConnecting(active));
         }
         // A fresh press only: held down, it would add a row a frame.
         if let Some((tab, id)) = adds
@@ -1258,7 +1329,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // database has none, and the key does nothing.
     if menu_asked {
         let id = crate::ui::workspace::database_menu_id(active, false);
-        egui::Popup::open_id(ctx, id);
+        crate::ui::workspace::open_database_menu_by_key(ctx, id);
+    }
+    if let Some(id) = database_menu.filter(|_| new_window) {
+        crate::ui::workspace::ask_new_window(ctx, id);
     }
     // The tab at the place its digit named.
     if let Some(index) = tab_asked
@@ -1306,7 +1380,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 // cell of that column.
                 (0, Some(col), Some((tab, id)), _) => {
                     let stop = crate::ui::row_panel::field_stop(tab, id, col);
-                    ctx.memory_mut(|memory| memory.surrender_focus(stop));
+                    let tree = crate::ui::json_view::tree_stop(stop);
+                    ctx.memory_mut(|memory| {
+                        memory.surrender_focus(stop);
+                        memory.surrender_focus(tree);
+                    });
                     actions.push(Action::FieldFocused { tab, id, col });
                     actions.push(Action::GridKeys(tab));
                 }
@@ -1353,7 +1431,14 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     if terminal {
         held_copy(ctx, open);
     }
-    if !editing && any_grid {
+    // Text selected in a label (a line of the row panel's JSON tree) is
+    // what the copy copies: egui's, not the grid's cell.
+    let label_text = ctx
+        .with_plugin(|labels: &mut egui::text_selection::LabelSelectionState| {
+            labels.has_selection()
+        })
+        .unwrap_or(false);
+    if !editing && any_grid && !label_text {
         // The row's chord first: with Shift exact neither is the other's.
         // They come as the window's copy, which `presses` reads. A look
         // with no chord for them copies nothing here. A table's grid or a
@@ -1396,7 +1481,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // that opens a field is taken before anything reads what it typed.
     if app.dialog.is_none() {
         let keyboard = !editing && grid && !tree_arrows && !focused;
-        let on_field = field.filter(|_| !editing);
+        // In a field's tree the field's keys are the tree's own.
+        let on_field = field.filter(|_| !editing && !in_json);
         editing_keys(app, ctx, (keyboard, normal), on_field, &mut actions);
     }
     // The History tab's keys that are no letters, in every look: its
@@ -1784,6 +1870,100 @@ fn completion_keys(
 fn inserts_text(event: &egui::Event) -> bool {
     crate::ui::sql_text::is_typed(event)
         || matches!(event, egui::Event::Paste(text) if !text.is_empty())
+}
+
+/// The keys of the row panel's JSON tree, where the field `field` of the
+/// table on screen has it: they are left for the tree to answer as it is
+/// drawn (`json_view::ask`). On the field itself, the key that goes into
+/// its tree, where its value is drawn as one. Returns whether the tree
+/// has the keys. While a menu is open, its keys are its own.
+fn json_keys(app: &App, ctx: &egui::Context, field: Option<usize>, normal: bool) -> bool {
+    use crate::ui::json_view::{self, Ask};
+    let (Some(col), Some((tab, id))) = (field, app.active_object()) else {
+        return false;
+    };
+    let stop = crate::ui::row_panel::field_stop(tab, id, col);
+    let (keymap, layout, scope) = (&app.keymap, app.layout(), Scope::Inspector);
+    let on = |command: Command| {
+        ctx.input_mut(|input| asked(input, keymap, layout, command, scope, normal))
+    };
+    if !json_view::has_keys(ctx, stop) {
+        if json_view::drawn(ctx, stop) && on(Command::EnterJson).fresh {
+            json_view::enter(ctx, stop);
+        }
+        return false;
+    }
+    if egui::Popup::is_any_open(ctx) {
+        return true;
+    }
+    // Each chord its ask, and whether a held key repeats it: the moves
+    // do, the copies, the menu and Esc do not. Letters are read with the
+    // letters.
+    let ways = [
+        (Command::MoveInJson, [("up", Ask::Up), ("down", Ask::Down)]),
+        (
+            Command::StepInJson,
+            [("left", Ask::Left), ("right", Ask::Right)],
+        ),
+    ];
+    let mut chords: Vec<(&'static str, Ask, bool)> = Vec::new();
+    for (command, named) in ways {
+        for keys in keymap.chords_now(layout, command, scope, normal) {
+            let way = match keys {
+                "home" => Ask::First,
+                "end" => Ask::Last,
+                _ => match named.iter().find(|(chord, _)| *chord == keys) {
+                    Some((_, way)) => *way,
+                    None => continue,
+                },
+            };
+            chords.push((keys, way, true));
+        }
+    }
+    let once = [
+        (Command::CopyJsonPath, Ask::CopyPath),
+        (Command::CopyJsonValue, Ask::CopyValue),
+        (Command::OpenJsonMenu, Ask::Menu),
+        (Command::BackToGrid, Ask::Leave),
+    ];
+    // Text a drag selected in a line copies as that text: the tree keeps
+    // the keys through the drag, and its copies leave the chord to egui.
+    let selected = ctx
+        .with_plugin(|labels: &mut egui::text_selection::LabelSelectionState| {
+            labels.has_selection()
+        })
+        .unwrap_or(false);
+    for (command, ask) in once {
+        let copy = matches!(command, Command::CopyJsonPath | Command::CopyJsonValue);
+        if copy && selected {
+            continue;
+        }
+        for keys in keymap.chords_now(layout, command, scope, normal) {
+            chords.push((keys, ask, false));
+        }
+    }
+    // The asks in the order the keys came, however many came this frame.
+    let mut asks = Vec::new();
+    ctx.input_mut(|input| {
+        let held = input.modifiers;
+        input.events.retain(|event| {
+            let pressed = chords.iter().find_map(|&(keys, ask, repeats)| {
+                press_of(layout, held, event, keys).map(|fresh| (ask, repeats || fresh))
+            });
+            match pressed {
+                Some((ask, true)) => {
+                    asks.push(ask);
+                    false
+                }
+                Some((_, false)) => false,
+                None => true,
+            }
+        });
+    });
+    for ask in asks {
+        json_view::ask(ctx, stop, ask);
+    }
+    true
 }
 
 /// The chords that edit the cells of the table on screen: they open an
@@ -2365,7 +2545,7 @@ fn history_command(
         Command::CopyHistorySql => {
             if let Some(sql) = &entry.sql {
                 ctx.copy_text(sql.clone());
-                let said = crate::i18n::gettext(locale, crate::ui::review::COPIED_SQL);
+                let said = crate::ui::review::COPIED_SQL.say(locale);
                 crate::ui::toast::say(ctx, &said);
             }
         }
@@ -2429,6 +2609,105 @@ pub(crate) fn forget_pending(ctx: &egui::Context) {
 /// keymap reads them, kept between frames.
 fn typed_id() -> egui::Id {
     egui::Id::new("typed-keys")
+}
+
+/// A Redis window's chords, as the keymap has them: the filter, Reload,
+/// Switch database (whether its menu was asked for, which is the answer),
+/// and, where the keys are the tree's (`tree`), its arrows and Enter.
+fn redis_chords(
+    input: &mut egui::InputState,
+    (keymap, layout, normal): (&Keymap, Layout, bool),
+    tab: ConnTabId,
+    tree: bool,
+    actions: &mut Vec<Action>,
+) -> bool {
+    use crate::keyspace::RedisAction;
+    let scope = Scope::Redis;
+    let mut redis = |action| actions.push(Action::Redis(tab, action));
+    if asked(input, keymap, layout, Command::FilterKeys, scope, normal).count > 0 {
+        redis(RedisAction::FocusFilter);
+    }
+    if asked(input, keymap, layout, Command::ReloadKeys, scope, normal).fresh {
+        redis(RedisAction::Reload);
+    }
+    let menu = asked(
+        input,
+        keymap,
+        layout,
+        Command::SwitchDatabase,
+        scope,
+        normal,
+    )
+    .count
+        > 0;
+    if !tree || !normal {
+        return menu;
+    }
+    for keys in keymap.chords_now(layout, Command::MoveInKeys, scope, normal) {
+        let action = match keys {
+            "up" => RedisAction::Move(-1),
+            "down" => RedisAction::Move(1),
+            "left" => RedisAction::Step(false),
+            "right" => RedisAction::Step(true),
+            "home" => RedisAction::Move(isize::MIN),
+            "end" => RedisAction::Move(isize::MAX),
+            // A letter: read with the letters.
+            _ => continue,
+        };
+        for _ in 0..presses(input, layout, keys).count {
+            redis(action.clone());
+        }
+    }
+    if asked(input, keymap, layout, Command::OpenKey, scope, normal).count > 0 {
+        redis(RedisAction::Enter);
+    }
+    menu
+}
+
+/// A Redis window's letters, with the wait a key of two needs (`za`).
+fn redis_letters(app: &App, ctx: &egui::Context, tab: ConnTabId, actions: &mut Vec<Action>) {
+    use crate::keyspace::RedisAction;
+    let layout = app.layout();
+    let typed = typed_chars(ctx);
+    let mut waiting: String = ctx
+        .data(|data| data.get_temp(typed_id()))
+        .unwrap_or_default();
+    // A key that types nothing (an arrow, Esc) ends a wait.
+    if typed.is_empty() {
+        waiting.clear();
+    }
+    let nothing = |_: crate::keymap::When| false;
+    for char in typed {
+        waiting.push(char);
+        let read = app.keymap.typed(layout, Scope::Redis, &nothing, &waiting);
+        let command = match read {
+            Typed::Waiting => {
+                take_char(ctx, char);
+                continue;
+            }
+            Typed::Command(command) => command,
+            Typed::Claimed | Typed::Nothing | Typed::Counted(..) => {
+                waiting.clear();
+                continue;
+            }
+        };
+        take_char(ctx, char);
+        let action = match command {
+            Command::MoveInKeys if char == 'k' => Some(RedisAction::Move(-1)),
+            Command::MoveInKeys => Some(RedisAction::Move(1)),
+            Command::FoldKeyGroup => Some(RedisAction::FoldGroup),
+            Command::FilterKeys => Some(RedisAction::FocusFilter),
+            Command::ReloadKeys => Some(RedisAction::Reload),
+            Command::CopyKeyValue => Some(RedisAction::CopyValue),
+            Command::CopyKeyName => Some(RedisAction::CopyKey),
+            _ => None,
+        };
+        if let Some(action) = action {
+            actions.push(Action::Redis(tab, action));
+        }
+        waiting.clear();
+    }
+    ctx.data_mut(|data| data.insert_temp(typed_id(), waiting));
 }
 
 /// Whether a text field had the keyboard when the last frame ended.
@@ -2588,6 +2867,12 @@ fn letters(
         let on = |command: Command| {
             ctx.input_mut(|input| asked(input, &app.keymap, layout, command, scope, true))
         };
+        // A group being named has the keys, its field or not yet: the
+        // field is drawn after this, and letters typed right after `R`
+        // are the name's, not the list's (`dd`), as with the `:` prompt.
+        if picker.naming.is_some() {
+            return;
+        }
         // While the list asks whether to delete a connection, its answers
         // are the only keys: nothing connects, moves or deletes meanwhile.
         // A connection gone some other way (connections.toml read again)
@@ -2713,11 +2998,30 @@ fn letters(
                 (Some(Command::ChangeAgentAccess), Some(conn)) if crate::endpoint::AVAILABLE => {
                     actions.push(Action::OpenAgentAccess(conn.clone()));
                 }
+                (Some(Command::ToggleConnectionsBy), _) => {
+                    let by = app.settings.connections_by.other();
+                    actions.push(Action::SetConnectionsBy(by));
+                }
+                (Some(Command::MoveToGroup), Some(conn)) => {
+                    actions.push(Action::OpenGroupList(conn.clone()));
+                }
+                (Some(Command::RenameGroup), Some(conn)) => {
+                    actions.extend(rename_group(ctx, app, tab, conn));
+                }
                 _ => {}
             }
             waiting.clear();
         }
         ctx.data_mut(|data| data.insert_temp(typed_id(), waiting));
+        return;
+    }
+    // A Redis window's letters: the keys move, open, fold, filter,
+    // scan again and copy.
+    if app
+        .workspace(tab)
+        .is_some_and(|workspace| workspace.redis.is_some())
+    {
+        redis_letters(app, ctx, tab, actions);
         return;
     }
     if !terminal {
@@ -2740,6 +3044,14 @@ fn letters(
     let structure_shows =
         object.is_some_and(|object| object.view == crate::model::ObjectView::Structure);
     let ddl_shows = object.is_some_and(|object| object.view == crate::model::ObjectView::Ddl);
+    // The partial banner stands where a Files table's rows go: the table
+    // whose fixes its letters run, before the grid's.
+    let failing = active.filter(|_| {
+        rows_show
+            && object
+                .and_then(crate::model::ObjectTab::file_failure)
+                .is_some()
+    });
     // The cursor's row is a new one: the row panel is its form, and the
     // key that drops the row is read from the form's fields too.
     let on_new = selection.is_some_and(|cell| crate::edit::new_id(cell.row).is_some());
@@ -2918,7 +3230,13 @@ fn letters(
         offers(Command::ShowAllRows),
         offers(Command::RunWithoutTimeout),
     );
+    // The row panel's field whose JSON tree has the keys.
+    let json = field
+        .zip(active)
+        .map(|(col, id)| crate::ui::row_panel::field_stop(tab, id, col));
+    let in_json = json.is_some_and(|stop| crate::ui::json_view::has_keys(ctx, stop));
     let holds = |when: crate::keymap::When| match when {
+        crate::keymap::When::JsonTree => in_json,
         // The DDL view shows no row panel: its brackets are its own
         // (`]]`, `[[`), not the panel's step.
         crate::keymap::When::InspectorOpen => panel && !ddl_shows,
@@ -2927,6 +3245,7 @@ fn letters(
         crate::keymap::When::RefusedWrite => has_card,
         crate::keymap::When::RowsCut => cut,
         crate::keymap::When::TimedOut => timed_out,
+        crate::keymap::When::FileFailed => failing.is_some(),
         crate::keymap::When::NewRow => on_new,
         crate::keymap::When::Visual => visual,
         crate::keymap::When::VisualRows => visual_rows,
@@ -3307,7 +3626,7 @@ fn letters(
             }
             (Some(Command::SwitchDatabase), _) if start && switchable(workspace) => {
                 let id = crate::ui::workspace::database_menu_id(tab, true);
-                egui::Popup::open_id(ctx, id);
+                crate::ui::workspace::open_database_menu_by_key(ctx, id);
             }
             (Some(Command::StartSearchFocus), _) if start => {
                 actions.push(Action::StartSearchFocus(tab));
@@ -3535,7 +3854,7 @@ fn letters(
             (Some(Command::CopyReviewSql), Some(id)) => {
                 if let Some(review) = app.review_whole(tab, id) {
                     ctx.copy_text(crate::ui::review::text(&review, app.locale));
-                    let said = crate::i18n::gettext(app.locale, crate::ui::review::COPIED_SQL);
+                    let said = crate::ui::review::COPIED_SQL.say(app.locale);
                     crate::ui::toast::say(ctx, &said);
                 }
             }
@@ -3563,6 +3882,39 @@ fn letters(
                         rows,
                         cols,
                     });
+                }
+            }
+            // The row panel's JSON tree: `l` goes into it from its field,
+            // and there its letters are its own.
+            (Some(Command::EnterJson), _) => {
+                if let Some(stop) = json {
+                    crate::ui::json_view::enter(ctx, stop);
+                }
+            }
+            (
+                Some(
+                    command @ (Command::MoveInJson
+                    | Command::StepInJson
+                    | Command::FoldJsonNode
+                    | Command::CopyJsonValue
+                    | Command::CopyJsonPath),
+                ),
+                _,
+            ) => {
+                use crate::ui::json_view::Ask;
+                let ask = match (command, char) {
+                    (Command::MoveInJson, 'k') => Ask::Up,
+                    (Command::MoveInJson, 'g') => Ask::First,
+                    (Command::MoveInJson, 'G') => Ask::Last,
+                    (Command::MoveInJson, _) => Ask::Down,
+                    (Command::StepInJson, 'h') => Ask::Left,
+                    (Command::StepInJson, _) => Ask::Right,
+                    (Command::FoldJsonNode, _) => Ask::Fold,
+                    (Command::CopyJsonValue, _) => Ask::CopyValue,
+                    _ => Ask::CopyPath,
+                };
+                if let Some(stop) = json {
+                    crate::ui::json_view::ask(ctx, stop, ask);
                 }
             }
             // On a field of the row panel `j` and `k` step the fields.
@@ -3637,6 +3989,27 @@ fn letters(
                     && let Some(at) = links.iter().position(|(offered, _)| *offered == command)
                 {
                     actions.push(links.swap_remove(at).1);
+                }
+            }
+            // A fix of the partial banner on a Files table. A press of its
+            // own, as the card's: the table reads again once it is mended.
+            (
+                Some(
+                    command @ (Command::GridFixText | Command::GridFixEmpty | Command::GridFixSkip),
+                ),
+                _,
+            ) => {
+                if fresh_key && let Some(object_tab) = failing {
+                    let fix = match command {
+                        Command::GridFixText => crate::model::FileFix::Text,
+                        Command::GridFixEmpty => crate::model::FileFix::Empty,
+                        _ => crate::model::FileFix::Skip,
+                    };
+                    actions.push(Action::FixTableFile {
+                        tab,
+                        object_tab,
+                        fix,
+                    });
                 }
             }
             // Only the documents of a panel that shows.

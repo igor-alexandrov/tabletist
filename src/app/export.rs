@@ -696,6 +696,7 @@ impl App {
             typed: sheet.path.clone(),
             folder,
             start,
+            keep: crate::source_names::Keep::All,
         };
         self.backend.send(command);
         if let Some(Dialog::Export(sheet)) = &mut self.dialog {
@@ -817,7 +818,8 @@ impl App {
             return Self::result_facts(workspace, sheet, result);
         }
         let object = workspace.object_tab(sheet.id)?;
-        let dialect = workspace.driver.dialect();
+        // Nothing of it without SQL (Redis).
+        let dialect = workspace.driver.dialect()?;
         let query = &object.query;
         let filtered = !query.filters.is_empty() || query.raw_where.is_some();
         let counted = object.count.value.map(|rows| Count { rows, exact: true });
@@ -902,6 +904,7 @@ impl App {
         sheet: &ExportSheet,
         result: ResultOf,
     ) -> Option<ExportFacts> {
+        let dialect = workspace.driver.dialect()?;
         let sql = workspace.sql_tab(sheet.id)?;
         let (index, _) = sql.shown()?;
         // Another statement's rows, or another run's (one in flight will
@@ -945,7 +948,7 @@ impl App {
             rows,
             clipboard_refused: rows
                 .is_some_and(|rows| rows.rows > crate::export::CLIPBOARD_ROWS as u64),
-            dialect: workspace.driver.dialect(),
+            dialect,
             result: Some(ResultFacts {
                 query: result.query,
                 statement: result.statement + 1,
@@ -1028,7 +1031,8 @@ impl App {
             return self.result_job(workspace, sheet, result, destination);
         }
         let object = workspace.object_tab(sheet.id)?;
-        let dialect = workspace.driver.dialect();
+        // Nothing of it without SQL (Redis).
+        let dialect = workspace.driver.dialect()?;
         let chosen = sheet.chosen();
         if chosen.is_empty() {
             return None;
@@ -1106,7 +1110,7 @@ impl App {
 
     /// How the export's own connection opens: the tab's details, and the
     /// secrets it connected with.
-    fn export_opener(&self, workspace: &Workspace) -> Opener {
+    pub(super) fn export_opener(&self, workspace: &Workspace) -> Opener {
         // A blank answer means "no password" to the server, as at connect.
         let mut secrets = workspace.secrets.clone();
         for slot in [
@@ -1118,10 +1122,20 @@ impl App {
                 *slot = None;
             }
         }
+        let password_command =
+            crate::connections::command_of(workspace.password_mode, &workspace.password_command)
+                .map(<[String]>::to_vec);
+        // The command's answer is the only password sent with it.
+        if password_command.is_some() {
+            secrets.password = None;
+        }
         Opener {
             spec: workspace.spec.clone(),
             secrets,
+            password_command,
             host_keys: self.host_keys.clone(),
+            // What the tab's session attached, as it connected.
+            attach: workspace.attached.clone(),
         }
     }
 
@@ -1199,11 +1213,13 @@ impl App {
             options: sheet.options.clone(),
             // A result's columns name no table (spec 4, F9 and S4).
             object: None,
-            dialect: workspace.driver.dialect(),
+            dialect: workspace.driver.dialect()?,
             destination: destination.clone(),
         };
         let (file, shown_path) = self.export_file(&destination);
-        let query = gettext(self.locale, "Query {n}").replace("{n}", &result.query.to_string());
+        // Recorded in English, as a run's label is: History says it in the
+        // window's language as it draws (`history::detail_words`).
+        let query = format!("Query {}", result.query);
         Some(Exporting {
             job,
             tab: sheet.tab,
@@ -1278,7 +1294,7 @@ impl App {
                 let suggested = self.dirs.downloads.join(file_name(&stem, sheet.format));
                 let rows = facts
                     .rows
-                    .map(crate::export_sheet::count_words)
+                    .map(|rows| crate::export_sheet::count_words(rows, self.locale))
                     .map_or_else(String::new, |rows| format!(" {rows}"));
                 let title = gettext(self.locale, "Export{rows} rows").replace("{rows}", &rows);
                 self.backend
@@ -1735,9 +1751,9 @@ impl App {
             self.locale,
             "Exported {n} row to {file}",
             "Exported {n} rows to {file}",
-            u32::try_from(rows).unwrap_or(u32::MAX),
+            rows,
         )
-        .replace("{n}", &crate::format::group_digits(rows))
+        .replace("{n}", &crate::i18n::number(self.locale, rows))
         .replace("{file}", &exporting.file);
         if cfg!(any(target_os = "macos", windows)) {
             self.window_asks
@@ -1801,9 +1817,9 @@ impl App {
                 self.locale,
                 "Copied {n} row as {format}",
                 "Copied {n} rows as {format}",
-                u32::try_from(rows).unwrap_or(u32::MAX),
+                rows,
             )
-            .replace("{n}", &crate::format::group_digits(rows))
+            .replace("{n}", &crate::i18n::number(self.locale, rows))
             .replace("{format}", format.name());
             self.said = Some(self.look.label(&said));
             self.to_clipboard = Some(text);

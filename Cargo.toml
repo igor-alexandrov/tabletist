@@ -6,7 +6,7 @@ resolver = "3"
 # The app's version, which every release bumps (AGENTS.md, Releasing).
 # Each package whose `CARGO_PKG_VERSION` is the app's takes it from here,
 # so they cannot disagree.
-version = "0.6.1"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.98"
 
@@ -19,7 +19,7 @@ unwrap_used = "warn"
 [package]
 name = "tabletist"
 version.workspace = true
-description = "A native database client for PostgreSQL, MySQL, SQLite and BigQuery"
+description = "A native database client for PostgreSQL, MySQL, SQLite, BigQuery and data files"
 license = "MIT"
 repository = "https://github.com/igor-alexandrov/tabletist"
 readme = "README.md"
@@ -63,18 +63,18 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 egui_kittest = { version = "0.36", optional = true, default-features = false, features = ["wgpu"] }
 # Shared foundation with spotifast (crmne/fastframe). Every crate comes from
 # the same tag; move them together.
-fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
-fastframe-fonts = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
-fastframe-icons = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+fastframe-fonts = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+fastframe-icons = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # Palettes, presets, and following the Omarchy theme live.
-fastframe-theme = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-theme = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # The gettext calls the views make (`crate::i18n`, tabletist-core's).
-fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # Log file for bug reports and a panic log without payloads.
-fastframe-log = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-log = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # Self-update from GitHub releases (tabletist-core's `update`): the
 # entrypoint runs the helper that installs an update.
-fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.16.1" }
+fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # The app beneath its interface: its state and edits, the backend, the
 # settings, the keymap and the theme's data (src/lib.rs re-exports each of
 # its modules). The crate boundary keeps it off the interface.
@@ -101,6 +101,10 @@ tempfile = "3"
 jiff = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# A press on the bar that leads the window: the drag starts on the press,
+# as AppKit needs, and a double-click does what System Settings says. The
+# same tag as the other fastframe crates; move them together.
+fastframe-titlebar = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
 # The unified title bar the tabs share with the window buttons.
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry"] }
@@ -150,33 +154,57 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+# A release build as CI's relay step on Windows needs it: no debug
+# assertions, so the program is the GUI program a person installs
+# (`src/main.rs`). Its tests need nothing of the release's optimization,
+# which took eight of the job's minutes.
+[profile.release-check]
+inherits = "release"
+opt-level = 1
+lto = "off"
+codegen-units = 256
+
 # Immediate-mode layout is too slow at opt-level 0 to try the app in
 # development. Dependencies are optimized; the app crate stays incremental.
 [profile.dev.package."*"]
 opt-level = 2
 
+# DuckDB's PostgreSQL, MySQL, SQLite and Excel readers are release builds it
+# downloads. A DuckDB built with its own debug checks, which debug info turns
+# on (`DEBUG`), counts their allocations as its own and aborts: it is built
+# as a release is, in every profile.
+[profile.dev.package.libduckdb-sys]
+debug = false
+
 [patch.crates-io]
-# crmne/egui apps-0.36.2, the revision fastframe's getting-started guide
-# names, shared with spotifast: bidi shaping, Wayland frame-callback pacing,
-# and the clipboard through winit's data device on Wayland, on egui 0.36.2
-# (which carries the busy-loop fix itself). Every egui crate from one
-# revision.
-ecolor = { git = "https://github.com/crmne/egui", rev = "6ce633ba5f7f64d19ef6d204f9377da560bb546b" }
-eframe = { git = "https://github.com/crmne/egui", rev = "6ce633ba5f7f64d19ef6d204f9377da560bb546b" }
-egui = { git = "https://github.com/crmne/egui", rev = "6ce633ba5f7f64d19ef6d204f9377da560bb546b" }
-egui-winit = { git = "https://github.com/crmne/egui", rev = "6ce633ba5f7f64d19ef6d204f9377da560bb546b" }
-egui_extras = { git = "https://github.com/crmne/egui", rev = "6ce633ba5f7f64d19ef6d204f9377da560bb546b" }
-egui_glow = { git = "https://github.com/crmne/egui", rev = "6ce633ba5f7f64d19ef6d204f9377da560bb546b" }
-egui-wgpu = { git = "https://github.com/crmne/egui", rev = "6ce633ba5f7f64d19ef6d204f9377da560bb546b" }
-egui_kittest = { git = "https://github.com/crmne/egui", rev = "6ce633ba5f7f64d19ef6d204f9377da560bb546b" }
-emath = { git = "https://github.com/crmne/egui", rev = "6ce633ba5f7f64d19ef6d204f9377da560bb546b" }
-epaint = { git = "https://github.com/crmne/egui", rev = "6ce633ba5f7f64d19ef6d204f9377da560bb546b" }
-epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "6ce633ba5f7f64d19ef6d204f9377da560bb546b" }
+# crmne/egui apps-0.36.2, the branch's tip, shared with spotifast: bidi
+# shaping with right-to-left runs wrapped in reading order, Wayland
+# frame-callback pacing, the clipboard through winit's data device on
+# Wayland, IME surrounding-text deletes, Windows frames paced by DwmFlush,
+# and a closed Wayland connection reported rather than a panic, on egui
+# 0.36.2 (which carries the busy-loop fix itself). fastframe 0.18 moved to
+# egui 0.37, which this fork does not carry yet, so fastframe stays on 0.17.
+# Every egui crate from one revision.
+ecolor = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+eframe = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui-winit = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui_extras = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui_glow = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui-wgpu = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+egui_kittest = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+emath = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+epaint = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
 # crmne/winit apps-0.30, used by the eframe fork above. It moves with egui:
 # winit makes one wl_data_device per seat (for file drops), and egui-winit
 # reads and writes the clipboard through it rather than through
 # smithay-clipboard's own. Hyprland sends the selection only to a client's
 # first data device, so with two of them paste never worked there (#115).
-# The branch's tip: two macOS fixes past ed7caa90, the revision the egui
-# fork and fastframe's guide name, which this one builds on.
-winit = { git = "https://github.com/crmne/winit", rev = "0bed9dc0a7db02590a279fb8bac795fa39ee6948" }
+# The branch's tip, the revision the egui fork above builds against. Past
+# ed7caa90, the one fastframe's guide names, it carries two macOS event-loop
+# fixes, the accent picker fixes, the clipboard's MIME bytes read on the same
+# data device, Wayland outputs and seats announced at runtime, macOS redraws
+# held for a pending scale change, and the minimum size kept when Windows
+# moves a window.
+winit = { git = "https://github.com/crmne/winit", rev = "e85070917e34c420b6273785820a9e29ca10dae1" }

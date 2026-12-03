@@ -7,7 +7,7 @@
 use egui::{Frame, Id, Margin, Rect, pos2, vec2};
 
 use crate::connections::{SavedConnection, SavedConnections};
-use crate::i18n::{gettext, ngettext};
+use crate::i18n::{Msgid, gettext, msgid, ngettext, pgettext};
 use crate::keymap::Keymap;
 use crate::model::{Action, AgentsHere, AgentsView, ConnTabId, Workspace};
 use crate::style::Icon;
@@ -16,7 +16,7 @@ use crate::typography::{Text, TextRole};
 use crate::ui::{Paint, states, widgets};
 
 /// What the app says once the command is on the clipboard.
-pub const COPIED_COMMAND: &str = "Copied the command";
+pub const COPIED_COMMAND: Msgid = msgid("Copied the command");
 
 /// Puts the command that connects an agent on the clipboard, and says so.
 /// Nothing while it is still being worked out, which takes a moment once,
@@ -24,7 +24,7 @@ pub const COPIED_COMMAND: &str = "Copied the command";
 pub fn copy_command(ctx: &egui::Context, locale: crate::i18n::Locale) {
     if let Some(command) = crate::endpoint::agent_command_ready() {
         ctx.copy_text(command.to_owned());
-        crate::ui::toast::say(ctx, &gettext(locale, COPIED_COMMAND));
+        crate::ui::toast::say(ctx, &COPIED_COMMAND.say(locale));
     }
 }
 
@@ -138,7 +138,7 @@ pub fn show(
                 .and_then(|id| saved.get(&crate::connections::ConnectionId(id.clone())));
             LogCall {
                 open: logged.entry.sql.as_ref().map(|_| saved.is_some()),
-                dialect: saved.map(|saved| saved.spec.driver.dialect()),
+                dialect: saved.and_then(|saved| saved.spec.driver.dialect()),
             }
         })
         .unwrap_or_default();
@@ -226,29 +226,38 @@ pub fn show(
                 }
                 left = child.min_rect().right().max(place.right()) + 12.0;
             }
-            let on = look.label(&gettext(locale, "Agents on"));
+            // The words either side of the connection's name, which is
+            // drawn in its own weight.
+            let on = look.label(&gettext(locale, "Agents on {connection}"));
+            let (before, after) = crate::i18n::around(&on, "{connection}");
             // A connection's name gives way at its end to a narrow tab.
             let strong = TextRole::pick(&look, TextRole::UiBodyStrong, TextRole::OBody);
             let body = widgets::body(&look);
-            let around = body.width(ui.ctx(), look.faces, &format!("{on}  · {access}"));
+            let around = body.width(ui.ctx(), look.faces, &format!("{before}{after} · {access}"));
             let room = (right - left - around).max(0.0);
             let name = crate::ui::grid::ellipsize(&connection, room, false, |text| {
                 strong.width(ui.ctx(), look.faces, text)
             });
             let line = Text::new(&look)
-                .add(widgets::body(&look), &on, palette.secondary)
-                .space(widgets::body(&look), " ")
+                .add(widgets::body(&look), before, palette.secondary)
                 .add(strong, &name, palette.text)
                 .add(
                     widgets::body(&look),
-                    &format!(" · {access}"),
+                    &format!("{after} · {access}"),
                     palette.secondary,
                 );
             widgets::paint_text(ui, left, full.center().y, line);
-            widgets::announce(ui, full, &format!("{on} {connection} · {access}"));
+            let said = on.replace("{connection}", &connection);
+            widgets::announce(ui, full, &format!("{said} · {access}"));
         });
     if !look.terminal {
-        status_bar(ui, tab, (&here, &show_key), (&look, &palette, locale));
+        let named = super::pane_hints::Named::of(ui.ctx(), tab, workspace);
+        status_bar(
+            ui,
+            (tab, named),
+            (&here, &show_key),
+            (&look, &palette, locale),
+        );
     }
     egui::CentralPanel::default()
         .frame(Frame::new().fill(palette.window))
@@ -318,7 +327,8 @@ pub fn show(
                     }
                 }
                 AgentsHere::OffHere => {
-                    let title = format!("{} {connection}", gettext(locale, "Agents can't use"));
+                    let title = gettext(locale, "Agents can't use {connection}")
+                        .replace("{connection}", &connection);
                     let notice = states::Notice {
                         icon: Icon::SquareTerminal,
                         title: &title,
@@ -403,11 +413,11 @@ pub fn show(
     actions
 }
 
-/// The macOS look's status bar: who is here, the server, and the key that
-/// shows the tab.
+/// The desktop looks' status bar: the pane the shortcuts reach (`named`),
+/// who is here, the server, and the key that shows the tab.
 fn status_bar(
     ui: &mut egui::Ui,
-    tab: ConnTabId,
+    (tab, named): (ConnTabId, Option<super::pane_hints::Named>),
     (here, key): (&AgentsHere, &crate::keymap::Written),
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) {
@@ -419,19 +429,14 @@ fn status_bar(
     };
     let people = match count {
         0 => gettext(locale, "No agents here").into_owned(),
-        count => ngettext(
-            locale,
-            "{n} agent here",
-            "{n} agents here",
-            u32::try_from(count).unwrap_or(u32::MAX),
-        )
-        .replace("{n}", &count.to_string()),
+        count => ngettext(locale, "{n} agent here", "{n} agents here", count)
+            .replace("{n}", &crate::i18n::number(locale, count)),
     };
     let server = match here {
         AgentsHere::ServerOff => gettext(locale, "Server: off"),
         _ => gettext(locale, "Server: stdio"),
     };
-    let shows = format!("{} {}", key.as_str(), gettext(locale, "shows this tab"));
+    let shows = gettext(locale, "{key} shows this tab").replace("{key}", key.as_str());
     egui::Panel::bottom(Id::new(("agents-status", tab.0)))
         .exact_size(STATUS)
         .resizable(false)
@@ -443,19 +448,19 @@ fn status_bar(
             let status = palette.secondary.lerp_to_gamma(palette.dim, 0.5);
             let role = widgets::secondary(look);
             let left = format!("{people} · {server}");
-            widgets::paint_text(
-                ui,
-                full.left() + 16.0,
-                full.center().y,
-                Text::one(look, role, &left, status),
-            );
+            let mut x = full.left() + 16.0;
+            if let Some(named) = named {
+                let word = named.word().say(locale);
+                x += widgets::paint_pane_pill(ui, x, full.center().y, &word, look, palette) + 16.0;
+            }
+            x += widgets::paint_text(ui, x, full.center().y, Text::one(look, role, &left, status));
             widgets::announce(ui, full, &left);
+            // The key that shows the tab, where it has the room.
             let laid = Text::one(look, role, &shows, status).layout(ui.ctx());
-            laid.paint_left(
-                ui.painter(),
-                full.right() - 16.0 - laid.width(),
-                full.center().y,
-            );
+            let at = full.right() - 16.0 - laid.width();
+            if x + 16.0 <= at {
+                laid.paint_left(ui.painter(), at, full.center().y);
+            }
         });
 }
 
@@ -488,7 +493,8 @@ fn none_connected(
         text.job_mut().halign = align;
         text.layout(&ctx)
     };
-    let title = format!("{} {connection}", gettext(locale, "No agents connected to"));
+    let title =
+        gettext(locale, "No agents connected to {connection}").replace("{connection}", connection);
     let text = gettext(
         locale,
         "Agents like Claude Code can read this database. Connect one with this command, then ask it about {name}.",
@@ -641,7 +647,10 @@ impl Elsewhere {
     /// "Cursor on Bookshop · staging", or "Cursor · no connection yet".
     fn said(&self, locale: crate::i18n::Locale) -> String {
         match &self.on {
-            Some((_, name)) => format!("{} {} {name}", self.agent, gettext(locale, "on")),
+            Some((_, name)) => crate::i18n::fill(
+                &gettext(locale, "{agent} on {connection}"),
+                &[("{agent}", &self.agent), ("{connection}", name)],
+            ),
             None => format!("{} · {}", self.agent, gettext(locale, "no connection yet")),
         }
     }
@@ -662,9 +671,9 @@ pub fn stop_here(
         locale,
         "Stopped {n} agent. Access is now Off for {name}.",
         "Stopped {n} agents. Access is now Off for {name}.",
-        u32::try_from(count).unwrap_or(u32::MAX),
+        count,
     )
-    .replace("{n}", &count.to_string())
+    .replace("{n}", &crate::i18n::number(locale, count))
     .replace("{name}", connection);
     crate::ui::toast::say(ctx, &said);
 }
@@ -698,13 +707,8 @@ fn also(
     let mut said = format!("{} {}", gettext(locale, "Also:"), first.said(locale));
     if more > 0 {
         said.push_str(
-            &ngettext(
-                locale,
-                " and {n} more",
-                " and {n} more",
-                u32::try_from(more).unwrap_or(u32::MAX),
-            )
-            .replace("{n}", &more.to_string()),
+            &ngettext(locale, " and {n} more", " and {n} more", more)
+                .replace("{n}", &crate::i18n::number(locale, more)),
         );
     }
     let laid = Text::one(look, widgets::secondary(look), &said, palette.secondary).layout(ui.ctx());
@@ -782,7 +786,7 @@ fn session_rows(
         let small = widgets::secondary(look);
         let mut said = format!("{agent} · {facts}");
         if let Some(runs_as) = runs_as {
-            let runs = format!("{} {runs_as}", gettext(locale, "Runs as"));
+            let runs = gettext(locale, "Runs as {environment}").replace("{environment}", runs_as);
             let laid = Text::one(look, small, &runs, palette.secondary).layout(ui.ctx());
             laid.paint_left(ui.painter(), right - laid.width(), line.center().y);
             right -= laid.width() + 16.0;
@@ -820,19 +824,13 @@ fn session_facts(session: &tabletist_mcp::SessionInfo, locale: crate::i18n::Loca
     if let Some(project) = &session.project {
         facts.push(project.clone());
     }
-    facts.push(format!(
-        "{} {}",
-        gettext(locale, "connected"),
-        crate::clock::hour(session.connected_at)
-    ));
     facts.push(
-        ngettext(
-            locale,
-            "{n} call",
-            "{n} calls",
-            u32::try_from(session.calls).unwrap_or(u32::MAX),
-        )
-        .replace("{n}", &session.calls.to_string()),
+        gettext(locale, "connected {time}")
+            .replace("{time}", &crate::clock::hour(session.connected_at)),
+    );
+    facts.push(
+        ngettext(locale, "{n} call", "{n} calls", session.calls)
+            .replace("{n}", &crate::i18n::number(locale, session.calls)),
     );
     facts.join(" · ")
 }
@@ -870,7 +868,8 @@ fn terminal_activity(
                 widgets::hline(ui, line.x_range(), line.bottom() - 0.5, palette.outline);
                 let mut facts = session_facts(session, locale);
                 if let Some(runs_as) = runs_as {
-                    facts = format!("{facts} · {} {runs_as}", gettext(locale, "runs as"));
+                    let runs = gettext(locale, "runs as {environment}");
+                    facts = format!("{facts} · {}", runs.replace("{environment}", runs_as));
                 }
                 let agent = look.label(&crate::model::agent_name(session));
                 let strong = TextRole::pick(look, TextRole::UiBodyStrong, TextRole::OBody);
@@ -933,7 +932,7 @@ fn terminal_nav(
     show_key: &crate::keymap::Written,
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) {
-    let shows = format!("{} {}", show_key.as_str(), gettext(locale, "shows"));
+    let shows = gettext(locale, "{key} shows").replace("{key}", show_key.as_str());
     // A narrow window gives the calls the room the list would take.
     let nav = NAV.min(ui.available_width() * 0.35);
     egui::Panel::left(Id::new(("agents-sessions", tab.0)))
@@ -1100,15 +1099,14 @@ fn log_view(
         false => gettext(locale, "This connection"),
         true => gettext(locale, "All connections"),
     };
-    let calls = u32::try_from(log.total).unwrap_or(u32::MAX);
     // Of the calls a filter lets through, they match it.
     let count = match log.filtered() {
-        false => ngettext(locale, "{n} call", "{n} calls", calls),
-        true => ngettext(locale, "{n} call matches", "{n} calls match", calls),
+        false => ngettext(locale, "{n} call", "{n} calls", log.total),
+        true => ngettext(locale, "{n} call matches", "{n} calls match", log.total),
     }
-    .replace("{n}", &log.total.to_string());
-    let kept =
-        ngettext(locale, "last {n} day", "last {n} days", days).replace("{n}", &days.to_string());
+    .replace("{n}", &crate::i18n::number(locale, log.total));
+    let kept = ngettext(locale, "last {n} day", "last {n} days", days)
+        .replace("{n}", &crate::i18n::number(locale, days));
     let count = format!("{count} · {kept} · {}", gettext(locale, "on this computer"));
     if look.terminal {
         // "log  this connection · 186 calls · … · L all connections".
@@ -1137,7 +1135,7 @@ fn log_view(
             .add(body, keys.filter.as_str(), palette.accent)
             .add(
                 body,
-                &format!(" {}", look.label(&gettext(locale, "filter"))),
+                &format!(" {}", look.label(&pgettext(locale, "label", "filter"))),
                 palette.secondary,
             );
         if log.total > 0 {
@@ -1424,10 +1422,18 @@ fn log_view(
                         start.split_whitespace().collect::<Vec<_>>().join(" ")
                     })
                     .unwrap_or_default();
-                let number = |value: Option<i64>| value.map(|n| n.to_string()).unwrap_or_default();
+                let number = |value: Option<i64>| {
+                    value
+                        .map(|n| crate::i18n::number(locale, n))
+                        .unwrap_or_default()
+                };
                 let (word, color) = log_result(&entry.result, palette, locale);
                 let mut texts = vec![
-                    (look.label(&crate::clock::day(at)), small, palette.secondary),
+                    (
+                        look.label(&crate::clock::day(locale, at)),
+                        small,
+                        palette.secondary,
+                    ),
                     (look.label(&entry.agent), body, palette.text),
                 ];
                 if log.all {
@@ -1549,7 +1555,7 @@ fn log_pane(
                 .label(ui);
             // Who, and when to the second, and where under All connections.
             let at = crate::clock::of_millis(entry.at_ms);
-            let mut who = vec![entry.agent.clone(), crate::clock::moment(at)];
+            let mut who = vec![entry.agent.clone(), crate::clock::moment(locale, at)];
             if all && let Some(on) = &entry.connection {
                 who.push(on.clone());
             }
@@ -1629,49 +1635,65 @@ fn log_pane(
 /// tables asked for, what it returned, the columns masked, how it ran and
 /// for how long; or why it ended as it did; and the agent's project.
 fn log_facts(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> Vec<(String, String)> {
-    let count = |one: &'static str, many: &'static str, n: i64| {
-        ngettext(locale, one, many, u32::try_from(n).unwrap_or(u32::MAX))
-            .replace("{n}", &n.to_string())
+    // A phrase from `ngettext` with its count put in.
+    let count = |phrase: std::borrow::Cow<'static, str>, n: i64| {
+        phrase.replace("{n}", &crate::i18n::number(locale, n))
     };
-    let say = |text: &'static str| gettext(locale, text).into_owned();
+    let say = |text: Msgid| text.say(locale).into_owned();
     let mut facts = Vec::new();
     if let Some(params) = &entry.params {
         use crate::model::LoggedValues;
         let value = match LoggedValues::of(params) {
             LoggedValues::Each(values) => values.join(", "),
-            LoggedValues::Cut(Some(bytes)) => count(
-                "cut in the log, of {n} byte",
-                "cut in the log, of {n} bytes",
-                i64::try_from(bytes).unwrap_or(i64::MAX),
-            ),
-            LoggedValues::Cut(None) => say("cut in the log"),
-            LoggedValues::Unread => say("not readable in the log"),
+            LoggedValues::Cut(Some(bytes)) => {
+                let n = i64::try_from(bytes).unwrap_or(i64::MAX);
+                count(
+                    ngettext(
+                        locale,
+                        "cut in the log, of {n} byte",
+                        "cut in the log, of {n} bytes",
+                        n,
+                    ),
+                    n,
+                )
+            }
+            LoggedValues::Cut(None) => say(msgid("cut in the log")),
+            LoggedValues::Unread => say(msgid("not readable in the log")),
         };
-        facts.push((say("Params"), value));
+        facts.push((say(msgid("Params")), value));
     }
     if let Some(tables) = &entry.request {
-        facts.push((say("Tables"), tables.clone()));
+        facts.push((say(msgid("Tables")), tables.clone()));
     }
     if entry.result == "ok" {
         match (entry.tool.as_str(), entry.rows) {
             ("describe_schema", Some(tables)) => {
-                facts.push((say("Described"), count("{n} table", "{n} tables", tables)));
+                facts.push((
+                    say(msgid("Described")),
+                    count(ngettext(locale, "{n} table", "{n} tables", tables), tables),
+                ));
             }
             ("list_connections", Some(listed)) => {
                 facts.push((
-                    say("Listed"),
-                    count("{n} connection", "{n} connections", listed),
+                    say(msgid("Listed")),
+                    count(
+                        ngettext(locale, "{n} connection", "{n} connections", listed),
+                        listed,
+                    ),
                 ));
             }
             (_, Some(rows)) => {
-                let mut returned = count("{n} row", "{n} rows", rows);
+                let mut returned = count(ngettext(locale, "{n} row", "{n} rows", rows), rows);
                 if let Some(columns) = entry.columns {
                     returned = format!(
                         "{returned}, {}",
-                        count("{n} column", "{n} columns", columns)
+                        count(
+                            ngettext(locale, "{n} column", "{n} columns", columns),
+                            columns
+                        )
                     );
                 }
-                facts.push((say("Returned"), returned));
+                facts.push((say(msgid("Returned")), returned));
             }
             (_, None) => {}
         }
@@ -1681,25 +1703,28 @@ fn log_facts(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> Vec<(
             .and_then(|masked| serde_json::from_str::<Vec<String>>(masked).ok())
             .filter(|masked| !masked.is_empty());
         if let Some(masked) = masked {
-            facts.push((say("Masked"), masked.join(", ")));
+            facts.push((say(msgid("Masked")), masked.join(", ")));
         }
     } else {
         if let Some(message) = &entry.message {
             let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
-            facts.push((say("Why"), message));
+            facts.push((say(msgid("Why")), message));
         }
         if let Some(code) = &entry.code {
-            facts.push((say("Code"), code.clone()));
+            facts.push((say(msgid("Code")), code.clone()));
         }
     }
     if let Some(ran) = &entry.ran_as {
-        facts.push((say("Ran as"), ran.clone()));
+        facts.push((say(msgid("Ran as")), ran.clone()));
     }
     if let Some(took) = entry.took_ms {
-        facts.push((say("Took"), format!("{took} ms")));
+        facts.push((
+            say(msgid("Took")),
+            crate::i18n::numbers::millis(locale, took),
+        ));
     }
     if let Some(project) = &entry.project {
-        facts.push((say("Project"), project.clone()));
+        facts.push((say(msgid("Project")), project.clone()));
     }
     facts
 }
@@ -1875,17 +1900,16 @@ fn terminal_filters(
         // "filters  agent cursor · result refused · search “select”".
         let mut said = Vec::new();
         if let Some(agent) = &log.agent {
-            said.push(format!("{} {}", gettext(locale, "agent"), agent));
+            said.push(gettext(locale, "agent {name}").replace("{name}", agent));
         }
         if let Some(result) = &log.result {
-            said.push(format!(
-                "{} {}",
-                gettext(locale, "result"),
-                result_word(result, locale)
-            ));
+            said.push(
+                gettext(locale, "result {result}")
+                    .replace("{result}", &result_word(result, locale)),
+            );
         }
         if !log.search.is_empty() {
-            said.push(format!("{} “{}”", gettext(locale, "search"), log.search));
+            said.push(gettext(locale, "search “{text}”").replace("{text}", &log.search));
         }
         let line = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), FILTER_ROW));
         let words = look.label(&said.join(" · "));
@@ -1913,7 +1937,8 @@ fn terminal_filters(
             vec2(panel.width() - 28.0, FILTER_ROW),
         )
     };
-    let labels = ["search", "agent", "result"].map(|word| look.label(&gettext(locale, word)));
+    let labels = [msgid("search"), msgid("agent"), msgid("result")]
+        .map(|word| look.label(&word.say(locale)));
     for (index, label) in labels.iter().enumerate() {
         let at = label_at(index);
         widgets::paint_text(
@@ -2105,30 +2130,41 @@ fn result_word(result: &str, locale: crate::i18n::Locale) -> String {
 /// to. A read says its rows are not logged.
 fn log_detail(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> String {
     let at = crate::clock::of_millis(entry.at_ms);
-    let count = |one: &'static str, many: &'static str, n: i64| {
-        ngettext(locale, one, many, u32::try_from(n).unwrap_or(u32::MAX))
-            .replace("{n}", &n.to_string())
+    // A phrase from `ngettext` with its count put in.
+    let count = |phrase: std::borrow::Cow<'static, str>, n: i64| {
+        phrase.replace("{n}", &crate::i18n::number(locale, n))
     };
-    let mut said = vec![entry.agent.clone(), crate::clock::moment(at)];
+    let mut said = vec![entry.agent.clone(), crate::clock::moment(locale, at)];
     if entry.result == "ok" {
         match (entry.tool.as_str(), entry.rows) {
             ("describe_schema", Some(tables)) => {
-                said.push(count("{n} table described", "{n} tables described", tables));
+                said.push(count(
+                    ngettext(
+                        locale,
+                        "{n} table described",
+                        "{n} tables described",
+                        tables,
+                    ),
+                    tables,
+                ));
             }
             (_, Some(rows)) => {
-                let mut returned = count("{n} row", "{n} rows", rows);
+                let mut returned = count(ngettext(locale, "{n} row", "{n} rows", rows), rows);
                 if let Some(columns) = entry.columns {
                     returned = format!(
                         "{returned}, {}",
-                        count("{n} column", "{n} columns", columns)
+                        count(
+                            ngettext(locale, "{n} column", "{n} columns", columns),
+                            columns
+                        )
                     );
                 }
-                said.push(format!("{returned} {}", gettext(locale, "returned")));
+                said.push(gettext(locale, "{what} returned").replace("{what}", &returned));
             }
             (_, None) => {}
         }
         if let Some(took) = entry.took_ms {
-            said.push(format!("{took} ms"));
+            said.push(crate::i18n::numbers::millis(locale, took));
         }
         if entry.tool == "run_query" {
             said.push(gettext(locale, "rows themselves are not logged").into_owned());
@@ -2194,8 +2230,13 @@ fn feed(
     let head = Rect::from_min_size(rect.min, vec2(rect.width(), row));
     ui.painter().rect_filled(head, 0.0, palette.panel);
     widgets::hline(ui, head.x_range(), head.bottom() - 0.5, palette.border);
-    let names =
-        ["Time", "Tool", "Request", "Result"].map(|name| look.label(&gettext(locale, name)));
+    let names = [
+        msgid("Time"),
+        msgid("Tool"),
+        msgid("Request"),
+        msgid("Result"),
+    ]
+    .map(|name| look.label(&name.say(locale)));
     for (column, name) in columns.iter().zip(&names) {
         cell(ui, *column, head.center().y, small, name, palette.secondary);
     }
@@ -2254,23 +2295,32 @@ fn ended(
     palette: &Palette,
     locale: crate::i18n::Locale,
 ) -> (String, egui::Color32) {
-    let count = |one: &'static str, many: &'static str, n: u64| {
-        ngettext(locale, one, many, u32::try_from(n).unwrap_or(u32::MAX))
-            .replace("{n}", &n.to_string())
+    // A phrase from `ngettext` with its count put in.
+    let count = |phrase: std::borrow::Cow<'static, str>, n: u64| {
+        phrase.replace("{n}", &crate::i18n::number(locale, n))
     };
     if call.result == "ok" {
         let said = match (call.tool.as_str(), call.rows) {
             ("describe_schema", Some(tables)) => {
-                let mut said = count("{n} table", "{n} tables", tables);
+                let mut said = count(ngettext(locale, "{n} table", "{n} tables", tables), tables);
                 if let Some(columns) = call.columns {
-                    said = format!("{said} · {}", count("{n} column", "{n} columns", columns));
+                    said = format!(
+                        "{said} · {}",
+                        count(
+                            ngettext(locale, "{n} column", "{n} columns", columns),
+                            columns
+                        )
+                    );
                 }
                 said
             }
             (_, Some(rows)) => format!(
-                "{} · {} ms",
-                count("{n} row", "{n} rows", rows),
-                call.took.as_millis()
+                "{} · {}",
+                count(ngettext(locale, "{n} row", "{n} rows", rows), rows),
+                crate::i18n::numbers::millis(
+                    locale,
+                    u64::try_from(call.took.as_millis()).unwrap_or(u64::MAX)
+                )
             ),
             (_, None) => gettext(locale, "ok").into_owned(),
         };

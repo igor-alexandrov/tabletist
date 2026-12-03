@@ -9,6 +9,10 @@
 //! Rows are read inside a read-only transaction. A SQL editor script runs
 //! its statements the same way, in one read-only transaction, and the
 //! session is reset afterwards: MySQL session state is not transactional.
+//! An Amazon Aurora MySQL reader that does not forward writes keeps the
+//! session's read-only setting read-write; a run there reads InnoDB's
+//! (`script`'s `Fence`). Nothing here has met a real one: the tests swap
+//! the server's answers for one's.
 //!
 //! MariaDB too: the tests run against MariaDB 11.4 as well as MySQL. What
 //! is written for an older MariaDB alone (in `script`) has not met one
@@ -127,11 +131,98 @@ const MYSQL_CHECKS: &str = "SELECT cc.check_clause \
                               AND tc.constraint_type = 'CHECK' AND tc.enforced = 'YES' \
                             ORDER BY cc.constraint_name";
 
+/// The types of the byte string columns, as `information_schema.columns`
+/// names them in `data_type`: a list to compare with in SQL.
+macro_rules! binary_types {
+    () => {
+        "('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob')"
+    };
+}
+
 /// A table's byte string columns.
-const BINARY_COLUMNS: &str = "SELECT column_name FROM information_schema.columns \
-                              WHERE table_schema = ? AND table_name = ? AND data_type IN \
-                                    ('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', \
-                                     'longblob')";
+const BINARY_COLUMNS: &str = concat!(
+    "SELECT column_name FROM information_schema.columns \
+     WHERE table_schema = ? AND table_name = ? AND data_type IN ",
+    binary_types!(),
+    " ORDER BY ordinal_position"
+);
+
+/// The schemas [`Adapter::list_schemas`] lists: by name, byte by byte.
+/// Fixed, with no `?`.
+fn schemas_sql() -> String {
+    format!(
+        "SELECT schema_name FROM information_schema.schemata \
+         ORDER BY CAST(schema_name AS BINARY) LIMIT {MAX_LISTED}"
+    )
+}
+
+// The questions of the listing, as one message (see `Adapter::list_objects`).
+// Each has a `?` for the schema, and no other `?`.
+
+/// The tables and views of a schema: their names, types and estimates.
+fn listing_sql() -> String {
+    format!(
+        "SELECT table_name, table_type, table_rows FROM information_schema.tables \
+         WHERE table_schema = ? ORDER BY CAST(table_name AS BINARY) LIMIT {MAX_LISTED}"
+    )
+}
+
+/// The primary key of each table of a schema, a row for each column, with
+/// its table's name: each table's in the key's order, which is all
+/// [`listed_shapes`] needs.
+const LISTED_KEYS: &str = "SELECT table_name, column_name FROM information_schema.statistics \
+                           WHERE table_schema = ? AND index_name = 'PRIMARY' \
+                           ORDER BY seq_in_index";
+
+/// The byte string columns and the FLOATs of each table and view of a
+/// schema, with their table's name, and whether each is the one or the
+/// other: a FLOAT is any column whose type starts with it, as
+/// [`Conn::described`] tells one. Each table's in their order in it.
+const LISTED_COLUMNS: &str = concat!(
+    "SELECT table_name, column_name, data_type IN ",
+    binary_types!(),
+    ", LOWER(column_type) LIKE 'float%' \
+     FROM information_schema.columns \
+     WHERE table_schema = ? AND (data_type IN ",
+    binary_types!(),
+    " OR LOWER(column_type) LIKE 'float%') \
+     ORDER BY ordinal_position"
+);
+
+/// The listing's questions of `schema`, in the order they go: the listing
+/// first, then what the shapes are read from, `keys` as [`LISTED_KEYS`]
+/// asks and [`LISTED_COLUMNS`] (see [`listed_shapes`]).
+fn listing_questions(schema: &str, keys: &str) -> [String; 3] {
+    [listing_sql().as_str(), keys, LISTED_COLUMNS].map(|sql| inlined(sql, &[schema]))
+}
+
+/// The [`Shape`] of each table and view the `listed` names, from the
+/// answers to [`LISTED_KEYS`] and [`LISTED_COLUMNS`]: an empty one for one
+/// they do not name.
+fn listed_shapes(
+    listed: &[(String, String, Option<u64>)],
+    keys: Vec<mysql_async::Row>,
+    columns: Vec<mysql_async::Row>,
+) -> Result<std::collections::HashMap<String, Shape>> {
+    let mut shapes: std::collections::HashMap<String, Shape> = listed
+        .iter()
+        .map(|(name, ..)| (name.clone(), Shape::default()))
+        .collect();
+    for (table, column) in typed::<(String, String)>(keys)? {
+        if let Some(shape) = shapes.get_mut(&table) {
+            shape.key.push(column);
+        }
+    }
+    for (table, column, binary, float) in typed::<(String, String, bool, bool)>(columns)? {
+        if let Some(shape) = shapes.get_mut(&table) {
+            if binary {
+                shape.binary.push(column);
+            }
+            shape.floats |= float;
+        }
+    }
+    Ok(shapes)
+}
 
 /// An index entry as [`INDEXES`] reads it: the index, whether it allows
 /// duplicates, the column, the method, whether the entry is a whole column.
@@ -153,7 +244,10 @@ type ReferencingRow = (String, String, String, String, String, String);
 /// so the pages of such a table are read through the binary protocol. A
 /// session keeps the shape it last read of each table, and asks for it
 /// again in the message that reads a page from it (see
-/// [`Adapter::fetch_rows`]).
+/// [`Adapter::fetch_rows`]). An export reads a shape of its own (see
+/// [`export::read_shape`]), which says so of a view too, whose expression
+/// columns may be DOUBLEs the text protocol cuts: browsing, which tells a
+/// FLOAT by its type alone, never gives an export its shape.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Shape {
     key: Vec<String>,
@@ -186,6 +280,31 @@ fn floats(columns: &[ColumnMeta]) -> bool {
         .iter()
         .any(|column| column.type_name.split(' ').next() == Some("float"))
 }
+
+/// What `decimals` says in a column's definition when its values are not
+/// written to a fixed number of decimals. Below it, a DOUBLE's text is
+/// cut to that many (`PI()` is `3.141593`).
+const NOT_FIXED_DECIMALS: u8 = 31;
+
+/// Whether the text protocol writes a value of `column` with fewer digits
+/// than the binary protocol sends: a FLOAT, to six significant digits,
+/// and a DOUBLE whose column has a fixed number of decimals, to that
+/// many. A DOUBLE without is written in full.
+fn lossy(column: &mysql_async::Column) -> bool {
+    match column.column_type() {
+        ColumnType::MYSQL_TYPE_FLOAT => true,
+        ColumnType::MYSQL_TYPE_DOUBLE => column.decimals() < NOT_FIXED_DECIMALS,
+        _ => false,
+    }
+}
+
+/// The longest statement a message of the text protocol carries, in
+/// bytes: a SQL editor run's (see `script::one`) or an export's (see
+/// [`Conn::stream_in_one`]). Its text goes as hex, twice as long, and a
+/// message longer than the server's `max_allowed_packet` would cost the
+/// connection; a longer statement runs the other way, which sends it as
+/// it is.
+const LONGEST: usize = 256 * 1024;
 
 /// `sql`, one of the catalog questions, with each `?` in turn given as a
 /// literal of `values`: so that several go in one message, which cannot
@@ -221,11 +340,13 @@ fn hex_literal(introducer: &str, bytes: &[u8]) -> String {
     text
 }
 
-/// The questions [`Adapter::describe`] sends as one message, with the
-/// CHECK constraints asked last the way of the server `version` names;
-/// and the other way's question, asked alone where that one is refused.
-/// The byte string columns are asked for the table's [`Shape`].
-fn structure_questions(version: &str, object: &ObjectRef) -> (Vec<String>, &'static str) {
+/// The questions of a table's structure, as [`Adapter::describe`] and
+/// [`Adapter::open`] send them in one message: all but the CHECK
+/// constraints' ([`STRUCTURE_QUESTIONS`] of them); the CHECK constraints' question
+/// the way of the server `version` names, which goes last in the message;
+/// and the other way's, asked alone where that one is refused. The byte
+/// string columns are asked for the table's [`Shape`].
+fn structure_questions(version: &str, object: &ObjectRef) -> (Vec<String>, String, &'static str) {
     let (checks_first, checks_then) = if version.contains("MariaDB") {
         (MARIADB_CHECKS, MYSQL_CHECKS)
     } else {
@@ -240,13 +361,21 @@ fn structure_questions(version: &str, object: &ObjectRef) -> (Vec<String>, &'sta
         COMMENT,
         PRIMARY_KEY,
         BINARY_COLUMNS,
-        checks_first,
     ]
     .iter()
     .map(|sql| inlined(sql, &at))
     .collect();
-    (steps, checks_then)
+    (steps, inlined(checks_first, &at), checks_then)
 }
+
+/// How many questions [`structure_questions`] asks before the CHECK
+/// constraints'.
+const STRUCTURE_QUESTIONS: usize = 7;
+
+/// The place of the primary key's question among [`structure_questions`]'
+/// questions, with the byte string columns' just after it: what a page's
+/// [`Shape`] is read from (see [`answered`]).
+const STRUCTURE_SHAPE: usize = 5;
 
 /// A column's default as MySQL writes it, from MariaDB's (10.2.7 and
 /// later), which is the default's SQL: a string is a quoted literal
@@ -307,6 +436,12 @@ fn mariadb_default(written: String, binary: bool, padded: bool) -> Option<String
         return Some(hex);
     }
     Some(value)
+}
+
+/// What a message's answer that is not there failed with: `error`, which
+/// stopped the answers, or else data the server should not have sent.
+fn missing_answer(error: Option<Error>) -> Error {
+    error.unwrap_or_else(|| Error::query("unexpected data from the server: an answer is missing"))
 }
 
 /// Each row as `T` (see [`from_row`]).
@@ -444,6 +579,7 @@ impl Described {
             }
         }
         Structure {
+            unedited: None,
             columns,
             primary_key: self.primary_key,
             indexes,
@@ -454,6 +590,7 @@ impl Described {
                 .into_iter()
                 .next()
                 .filter(|comment| !comment.is_empty()),
+            file: None,
         }
     }
 }
@@ -467,11 +604,16 @@ const UNKNOWN_SYSTEM_VARIABLE: u16 = 1193;
 /// The server's limit on connections, all of them or one user's.
 const TOO_MANY_CONNECTIONS: u16 = 1040;
 const TOO_MANY_USER_CONNECTIONS: u16 = 1203;
+/// A statement longer than the server's `max_allowed_packet`: the server
+/// says so and closes the connection.
+const PACKET_TOO_LARGE: u16 = 1153;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+mod export;
 mod hidden;
 mod script;
+mod views;
 mod write;
 
 pub(crate) struct Conn {
@@ -494,6 +636,8 @@ pub(crate) struct Conn {
     /// `SELECT VERSION()` at connect, like `8.4.3` or
     /// `10.11.6-MariaDB-1:10.11.6+maria~ubu2204`.
     pub(crate) version: String,
+    /// The session's time zone at connect (see [`SESSION_ZONE`]).
+    zone: Option<String>,
     /// What the session was opened as: a script puts it back.
     pub(crate) access: Access,
     /// A second connection kept for KILL QUERY (see [`cancel`]).
@@ -502,6 +646,13 @@ pub(crate) struct Conn {
     _opening: Opening,
     /// The shape of each table this session read last (see [`Shape`]).
     shapes: std::sync::Mutex<std::collections::HashMap<ObjectRef, Shape>>,
+    /// The shape [`Adapter::export_statement`] read of each table for the
+    /// export that follows it, which [`Adapter::stream_rows`] takes (see
+    /// [`Conn::export_shape`]). Only exports read it, and only they fill it.
+    export_shapes: std::sync::Mutex<std::collections::HashMap<ObjectRef, Shape>>,
+    /// The SQL editor's statements whose answer lost digits in text (see
+    /// `script::Lossy`).
+    lossy: script::Lossy,
 }
 
 /// A session's connection, and whether it may still be used: the reset
@@ -761,11 +912,26 @@ fn full(error: &mysql_async::Error) -> Option<Full> {
     }
 }
 
+/// What an export reads through the binary protocol (see
+/// [`Conn::stream_sql`] and [`Conn::stream_table_sql`]).
+enum Prepared<'a> {
+    /// A statement as it is: a SQL editor's.
+    Sql(&'a crate::dialect::Sql),
+    /// A table's rows, built once the transaction has started from the
+    /// key and byte string columns asked in its message (see
+    /// [`begin_with_shape`]).
+    Table {
+        query: &'a RowQuery,
+        columns: &'a [String],
+    },
+}
+
 impl Conn {
     /// An export's rows through a prepared statement inside a read-only
     /// transaction, read from the server a row at a time (the driver does
-    /// not buffer a result), sent on a batch at a time: a table's
-    /// statement, or a SQL editor's.
+    /// not buffer a result), sent on a batch at a time: a SQL editor's
+    /// statement as it is. A table's goes through
+    /// [`Conn::stream_table_sql`].
     async fn stream_sql(
         &self,
         sql: &crate::dialect::Sql,
@@ -773,10 +939,64 @@ impl Conn {
         to: &tokio::sync::mpsc::Sender<crate::Streamed>,
         stop: &StopFlag,
     ) -> Result<u64> {
+        self.stream_prepared(Prepared::Sql(sql), batch, to, stop)
+            .await
+    }
+
+    /// A table's export rows as [`Conn::stream_sql`] streams a statement,
+    /// built from the table's key and byte string columns as they are
+    /// asked in the message that starts the transaction (see
+    /// [`begin_with_shape`]), at no round trip of their own: not from a
+    /// shape read before, which a key or a byte string column changed in
+    /// between would leave building another statement (a filter's
+    /// `0x6162` compared as text finds no bytes). The prepare, the run and
+    /// the rollback follow as for a statement.
+    async fn stream_table_sql(
+        &self,
+        query: &RowQuery,
+        columns: &[String],
+        batch: usize,
+        to: &tokio::sync::mpsc::Sender<crate::Streamed>,
+        stop: &StopFlag,
+    ) -> Result<u64> {
+        self.stream_prepared(Prepared::Table { query, columns }, batch, to, stop)
+            .await
+    }
+
+    /// What [`Conn::stream_sql`] and [`Conn::stream_table_sql`] share: a
+    /// stop that comes before the start keeps anything from running; a
+    /// failure before the run ends the transaction, and one part way
+    /// leaves it to the export's connection.
+    async fn stream_prepared(
+        &self,
+        prepared: Prepared<'_>,
+        batch: usize,
+        to: &tokio::sync::mpsc::Sender<crate::Streamed>,
+        stop: &StopFlag,
+    ) -> Result<u64> {
         let mut session = self.conn.lock().await;
         let conn = session.conn()?;
+        if stop.is_stopped() {
+            stop.finish();
+            return Err(Error::Cancelled);
+        }
         let streamed = async {
-            begin_read(conn).await.map_err(StreamFailed::Before)?;
+            let built;
+            let sql = match prepared {
+                Prepared::Sql(sql) => {
+                    begin_read(conn).await.map_err(StreamFailed::Before)?;
+                    sql
+                }
+                Prepared::Table { query, columns } => {
+                    let shape = begin_with_shape(conn, &query.object)
+                        .await
+                        .map_err(StreamFailed::Before)?;
+                    built = Dialect::MySql
+                        .export_rows(query, &shape.key, &shape.classes(query), columns)
+                        .map_err(StreamFailed::Before)?;
+                    &built
+                }
+            };
             stream_into(conn, sql, batch, to, stop).await
         }
         .await;
@@ -791,6 +1011,55 @@ impl Conn {
             // rollback now would read every one of them first. The
             // export's connection is closed after a failure, which ends
             // the transaction with it (see `Connection::stream_rows`).
+            Err(StreamFailed::PartWay(error)) => Err(crate::agent::over_its_time(error)),
+        }
+    }
+
+    /// An export's rows in one round trip (see [`export::stream_message`]),
+    /// where the statement's values all have a literal and it is no longer
+    /// than [`LONGEST`] with them; otherwise through the binary protocol:
+    /// a table's rows (see [`export::Run::Table`]) through
+    /// [`Conn::stream_table_sql`], which builds the statement again from
+    /// the key and byte string columns its start asks for, and a SQL
+    /// result through `stream_sql`. The caller has made sure no column
+    /// loses digits in text, and the message checks it again, as `run`
+    /// says, with a table's shape. A stop that comes before the message
+    /// keeps it from going.
+    async fn stream_in_one(
+        &self,
+        sql: &crate::dialect::Sql,
+        run: &export::Run<'_>,
+        batch: usize,
+        to: &tokio::sync::mpsc::Sender<crate::Streamed>,
+        stop: &StopFlag,
+    ) -> Result<u64> {
+        let values = sql.params.iter().map(literal).collect::<Option<Vec<_>>>();
+        let Some(values) = values.filter(|values| {
+            sql.text.len() + values.iter().map(String::len).sum::<usize>() <= LONGEST
+        }) else {
+            return match run {
+                export::Run::Table { query, columns, .. } => {
+                    self.stream_table_sql(query, columns, batch, to, stop).await
+                }
+                export::Run::Statement => self.stream_sql(sql, batch, to, stop).await,
+            };
+        };
+        driver_parameter(&sql.text)?;
+        let mut session = self.conn.lock().await;
+        let conn = session.conn()?;
+        if stop.is_stopped() {
+            stop.finish();
+            return Err(Error::Cancelled);
+        }
+        let streamed = export::stream_message(conn, &sql.text, &values, run, batch, to, stop).await;
+        stop.finish();
+        match streamed {
+            // The message's own rollback ended the transaction.
+            Ok(sent) => Ok(sent),
+            Err(StreamFailed::Before(error)) => end_read(conn, Err(error))
+                .await
+                .map_err(crate::agent::over_its_time),
+            // As in `stream_sql`: the connection is closed after this.
             Err(StreamFailed::PartWay(error)) => Err(crate::agent::over_its_time(error)),
         }
     }
@@ -827,7 +1096,7 @@ impl Conn {
             ));
         }
         let builder = builder(spec, secrets, via);
-        let with_tls: Opts = with_tls(builder.clone(), spec, via).into();
+        let with_tls: Opts = with_tls(builder.clone(), spec, via)?.into();
         let target = Target::of(spec);
         let (mut conn, opts) =
             match tokio::time::timeout(CONNECT_TIMEOUT, sign_in(with_tls.clone(), &target)).await {
@@ -850,7 +1119,7 @@ impl Conn {
         // The settings and the question who the server is go as one
         // message: the settings run first, and the server stops at the
         // first statement that fails.
-        let (server, version) = server_identity(&mut conn, &session_settings(access)).await?;
+        let (server, version, zone) = server_identity(&mut conn, &session_settings(access)).await?;
         let id = conn.id();
         // mysql_async fails rather than go on in plain text when it was
         // given TLS options, so the options that connected say it.
@@ -884,11 +1153,14 @@ impl Conn {
             encrypted,
             server,
             version,
+            zone,
             access,
             spare,
             resetting: std::sync::Arc::new(tokio::sync::watch::Sender::new(false)),
             _opening: Opening(opening.abort_handle()),
             shapes: Default::default(),
+            export_shapes: Default::default(),
+            lossy: Default::default(),
         })
     }
 
@@ -903,7 +1175,8 @@ impl Conn {
         rows.into_iter().map(from_row).collect()
     }
 
-    pub async fn primary_key(&self, object: &ObjectRef) -> Result<Vec<String>> {
+    #[cfg(test)]
+    async fn primary_key(&self, object: &ObjectRef) -> Result<Vec<String>> {
         self.catalog(PRIMARY_KEY, (&object.schema, &object.name))
             .await
     }
@@ -916,6 +1189,72 @@ impl Conn {
             Ok(checks) => Ok(checks),
             Err(Error::Query { .. }) => Ok(Vec::new()),
             Err(other) => Err(other),
+        }
+    }
+
+    /// The structure's answers but the CHECK constraints' (see
+    /// [`structure_questions`]), read; or that there is no such table. The
+    /// table's [`Shape`] they read is remembered, and given with them: what
+    /// its next page builds its statement from, which that page then need
+    /// not ask first (see [`Adapter::fetch_rows`]).
+    fn described(
+        &self,
+        object: &ObjectRef,
+        sets: [Vec<mysql_async::Row>; STRUCTURE_QUESTIONS],
+    ) -> Result<(Described, Shape)> {
+        let [
+            columns,
+            indexes,
+            keys_out,
+            keys_in,
+            comment,
+            primary_key,
+            binary,
+        ] = sets;
+        let described = Described {
+            columns: typed(columns)?,
+            indexes: typed(indexes)?,
+            keys_out: typed(keys_out)?,
+            keys_in: typed(keys_in)?,
+            comment: typed(comment)?,
+            primary_key: typed(primary_key)?,
+        };
+        if described.columns.is_empty() {
+            return Err(no_such_object(object));
+        }
+        let shape = Shape {
+            key: described.primary_key.clone(),
+            binary: typed(binary)?,
+            floats: described
+                .columns
+                .iter()
+                .any(|column| column.1.to_ascii_lowercase().starts_with("float")),
+        };
+        self.remember(object, shape.clone());
+        Ok((described, shape))
+    }
+
+    /// The conditions of `object`'s CHECK constraints, from the answer to
+    /// the server's own question for them, or from the `error` that
+    /// refused it: then the other kind's question, `checks_then`, is asked
+    /// alone, and where that is refused too there are none (see
+    /// [`MARIADB_CHECKS`]).
+    async fn checks_answered(
+        &self,
+        object: &ObjectRef,
+        checks: Option<Vec<mysql_async::Row>>,
+        error: Option<mysql_async::Error>,
+        checks_then: &str,
+    ) -> Result<Vec<String>> {
+        match (checks, error) {
+            (Some(checks), None) => typed(checks),
+            (_, Some(error)) => match query_error(error) {
+                Error::Query { .. } => self.checks(checks_then, object).await,
+                other => Err(other),
+            },
+            (None, None) => Err(Error::query(
+                "unexpected data from the server: an answer is missing",
+            )),
         }
     }
 
@@ -945,20 +1284,43 @@ impl Conn {
         Ok(described.structure(&checks, self.version.contains("MariaDB")))
     }
 
-    /// The byte string columns a filter of `query` compares as bytes when
-    /// its value reads as bytes; empty, without asking, when no filter has
-    /// such a value.
-    async fn binary_columns(&self, query: &RowQuery) -> Result<Vec<(String, ColumnClass)>> {
-        if !crate::dialect::reads_bytes(query) {
-            return Ok(Vec::new());
+    /// The CHECK constraints' `question` (see [`structure_questions`])
+    /// asked alone, where the message it went last in stopped before it:
+    /// see [`Conn::checks_answered`].
+    async fn checks_alone(
+        &self,
+        object: &ObjectRef,
+        question: String,
+        checks_then: &str,
+    ) -> Result<Vec<String>> {
+        let (mut answers, error) = {
+            let mut session = self.conn.lock().await;
+            let conn = session.conn()?;
+            script::answers(conn, &[question]).await
+        };
+        let checks = answers.pop().map(|answer| answer.rows);
+        self.checks_answered(object, checks, error, checks_then)
+            .await
+    }
+
+    /// `query`'s page as it was `read`, `started` when its read did: at
+    /// most `limit` rows, and whether there are more. The shape it was
+    /// built from is remembered, for the next page to build from.
+    fn paged(&self, query: &RowQuery, read: (Page, Shape), started: Instant) -> RowPage {
+        let ((columns, mut rows), shape) = read;
+        let limit = query.limit as usize;
+        let ordered_by_key = !shape.key.is_empty();
+        self.remember(&query.object, shape);
+        let has_more = rows.len() > limit;
+        rows.truncate(limit);
+        RowPage {
+            positions: None,
+            columns,
+            rows,
+            has_more,
+            ordered_by_key,
+            elapsed: started.elapsed(),
         }
-        let names: Vec<String> = self
-            .catalog(BINARY_COLUMNS, (&query.object.schema, &query.object.name))
-            .await?;
-        Ok(names
-            .into_iter()
-            .map(|name| (name, ColumnClass::Binary))
-            .collect())
     }
 
     /// The shape this session last read of `object`, if it read one.
@@ -970,12 +1332,146 @@ impl Conn {
         shapes.get(object).cloned()
     }
 
+    /// `object`'s shape for an export, read now in one round trip (see
+    /// [`export::read_shape`]). Never one browsing read: that tells a
+    /// FLOAT by its type alone, and so takes a view's cut DOUBLE for one
+    /// the text protocol writes in full.
+    async fn read_export_shape(&self, object: &ObjectRef) -> Result<Shape> {
+        let mut session = self.conn.lock().await;
+        let conn = session.conn()?;
+        export::read_shape(conn, object).await
+    }
+
+    /// The shape a table's export rows are built from: the one
+    /// [`Adapter::export_statement`] read of `object` just before, taken,
+    /// so that the two read it once between them; or, where there is none,
+    /// read now. Either way the next export reads it afresh.
+    async fn export_shape(&self, object: &ObjectRef) -> Result<Shape> {
+        let taken = self
+            .export_shapes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(object);
+        match taken {
+            Some(shape) => Ok(shape),
+            None => self.read_export_shape(object).await,
+        }
+    }
+
     fn remember(&self, object: &ObjectRef, shape: Shape) {
         let mut shapes = self
             .shapes
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         shapes.insert(object.clone(), shape);
+    }
+
+    /// `schema`'s tables and views, as [`listing_sql`] lists them, and in
+    /// the same message (see [`inlined`]) the shapes read of them, the
+    /// keys as `keys` asks for them, as [`LISTED_KEYS`] does; the session
+    /// remembers them (see [`Conn::listed_from`]).
+    async fn listed_with(&self, schema: &str, keys: &str) -> Result<Vec<ObjectInfo>> {
+        let steps = listing_questions(schema, keys);
+        let (answers, error) = {
+            let mut session = self.conn.lock().await;
+            let conn = session.conn()?;
+            script::answers(conn, &steps).await
+        };
+        let sets = answers.into_iter().map(|answer| answer.rows);
+        self.listed_from(schema, sets, error.map(query_error))
+    }
+
+    /// The schemas, as [`schemas_sql`] lists them, and `schema`'s tables
+    /// and views with their shapes, as [`Conn::listed_with`] reads them,
+    /// in one message: the schemas' question goes first. The server
+    /// answers in order and stops at the first question it refuses, so
+    /// that a refusal of the listing's, or a cancel that lands on one,
+    /// leaves the schemas answered. The schemas refused leave the listing
+    /// unasked, and it fails as they do.
+    async fn tree_with(
+        &self,
+        schema: &str,
+        keys: &str,
+    ) -> (Result<Vec<String>>, Result<Vec<ObjectInfo>>) {
+        let steps: Vec<String> = std::iter::once(schemas_sql())
+            .chain(listing_questions(schema, keys))
+            .collect();
+        let (answers, error) = {
+            let mut session = self.conn.lock().await;
+            match session.conn() {
+                Ok(conn) => script::answers(conn, &steps).await,
+                Err(error) => return (Err(error.clone()), Err(error)),
+            }
+        };
+        let error = error.map(query_error);
+        let mut sets = answers.into_iter().map(|answer| answer.rows);
+        let schemas = match sets.next() {
+            Some(rows) => typed(rows),
+            None => Err(missing_answer(error.clone())),
+        };
+        (schemas, self.listed_from(schema, sets, error))
+    }
+
+    /// `schema`'s tables and views from the answers to the listing's
+    /// questions (see [`listing_questions`]), in their order, and the
+    /// shapes read with them, which the session remembers. `error` is what
+    /// stopped the answers, if anything did. A shape that has changed
+    /// since is read again with the page, as ever (see `open`).
+    ///
+    /// The shapes' questions go after the listing's, so that one the
+    /// server refuses, or a cancel that lands on one, leaves the listing
+    /// answered, and nothing is remembered. A session that is lost fails
+    /// the listing, which says so.
+    fn listed_from(
+        &self,
+        schema: &str,
+        mut sets: impl Iterator<Item = Vec<mysql_async::Row>>,
+        error: Option<Error>,
+    ) -> Result<Vec<ObjectInfo>> {
+        let Some(listing) = sets.next() else {
+            return Err(missing_answer(error));
+        };
+        let rows: Vec<(String, String, Option<u64>)> = typed(listing)?;
+        let shapes = match (sets.next(), sets.next()) {
+            (Some(keys), Some(columns)) => listed_shapes(&rows, keys, columns),
+            _ => Err(missing_answer(error)),
+        };
+        match shapes {
+            Ok(shapes) => self.remember_all(schema, shapes),
+            // The session is gone: the listing that came before says
+            // nothing of it.
+            Err(error) if error.is_connection_lost() => return Err(error),
+            // Neither the schema, which an agent may have sent, nor the
+            // server's words, which can quote what it holds, go in the log.
+            Err(_) => log::info!("the listing read no shapes"),
+        }
+        Ok(rows
+            .into_iter()
+            .map(|(name, kind, estimate)| {
+                let view = kind.contains("VIEW");
+                ObjectInfo {
+                    name,
+                    kind: if view {
+                        ObjectKind::View
+                    } else {
+                        ObjectKind::Table
+                    },
+                    estimated_rows: if view { None } else { estimate },
+                }
+            })
+            .collect())
+    }
+
+    /// The shapes of `schema`'s tables, by name, as the session's last read
+    /// of each.
+    fn remember_all(&self, schema: &str, read: std::collections::HashMap<String, Shape>) {
+        let mut shapes = self
+            .shapes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for (name, shape) in read {
+            shapes.insert(ObjectRef::new(schema, name), shape);
+        }
     }
 }
 
@@ -999,17 +1495,14 @@ impl Adapter for Conn {
         Ok(version_name(&self.version))
     }
 
-    /// See [`crate::Connection::session_zone`]: the session's zone, or the
-    /// server's own where the session follows it (`SYSTEM`).
+    /// See [`crate::Connection::session_zone`]: read at connect, with the
+    /// server's identity ([`SESSION_ZONE`]). The connect's settings leave the
+    /// zone as the server has it, and the reset that ends every SQL editor
+    /// run puts the server's global zone back, so the zone read then holds
+    /// unless that global zone is changed while the session is open. The
+    /// app asks the zone once per session either way, at connect.
     async fn session_zone(&self) -> Result<Option<String>> {
-        let zones: Vec<String> = self
-            .catalog(
-                "SELECT IF(@@session.time_zone = 'SYSTEM', @@global.system_time_zone, \
-                 @@session.time_zone)",
-                (),
-            )
-            .await?;
-        Ok(zones.into_iter().next())
+        Ok(self.zone.clone())
     }
 
     /// None: MySQL's databases are listed as its schemas.
@@ -1017,47 +1510,31 @@ impl Adapter for Conn {
         Ok(Vec::new())
     }
 
-    /// By name, byte by byte (see `list_objects`).
+    /// By name, byte by byte (see `list_objects`). The SQL is fixed and has
+    /// no parameters, so it goes as text: one round trip, where a prepared
+    /// statement takes two on a fresh session.
     async fn list_schemas(&self) -> Result<Vec<String>> {
-        self.catalog(
-            &format!(
-                "SELECT schema_name FROM information_schema.schemata \
-                 ORDER BY CAST(schema_name AS BINARY) LIMIT {MAX_LISTED}"
-            ),
-            Params::Empty,
-        )
-        .await
+        let mut session = self.conn.lock().await;
+        let conn = session.conn()?;
+        let rows: Vec<mysql_async::Row> = conn.query(schemas_sql()).await.map_err(query_error)?;
+        rows.into_iter().map(from_row).collect()
     }
 
     /// By name, byte by byte, as PostgreSQL lists them, and with them the
     /// first [`MAX_LISTED`]: MariaDB's catalog compares names without case,
     /// and puts `_` after the letters.
+    ///
+    /// With the listing, in its message, the [`Shape`] of each table and
+    /// view it lists, which the session remembers: the first open of one
+    /// is then one round trip too (see `open`). See [`Conn::listed_with`].
     async fn list_objects(&self, schema: &str) -> Result<Vec<ObjectInfo>> {
-        let rows: Vec<(String, String, Option<u64>)> = self
-            .catalog(
-                &format!(
-                    "SELECT table_name, table_type, table_rows FROM information_schema.tables \
-                     WHERE table_schema = ? ORDER BY CAST(table_name AS BINARY) \
-                     LIMIT {MAX_LISTED}"
-                ),
-                (schema,),
-            )
-            .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(name, kind, estimate)| {
-                let view = kind.contains("VIEW");
-                ObjectInfo {
-                    name,
-                    kind: if view {
-                        ObjectKind::View
-                    } else {
-                        ObjectKind::Table
-                    },
-                    estimated_rows: if view { None } else { estimate },
-                }
-            })
-            .collect())
+        self.listed_with(schema, LISTED_KEYS).await
+    }
+
+    /// The schemas and `schema`'s tables in one message: the schemas'
+    /// question goes first in the listing's. See [`Conn::tree_with`].
+    async fn list_tree(&self, schema: &str) -> (Result<Vec<String>>, Result<Vec<ObjectInfo>>) {
+        self.tree_with(schema, LISTED_KEYS).await
     }
 
     /// The structure's questions as one message (see [`inlined`]): one
@@ -1066,7 +1543,8 @@ impl Adapter for Conn {
     /// no list of them refuses that question, and everything before it has
     /// answered by then.
     async fn describe(&self, object: &ObjectRef) -> Result<Structure> {
-        let (steps, checks_then) = structure_questions(&self.version, object);
+        let (mut steps, checks, checks_then) = structure_questions(&self.version, object);
+        steps.push(checks);
         let (answers, error) = {
             let mut session = self.conn.lock().await;
             let conn = session.conn()?;
@@ -1075,63 +1553,17 @@ impl Adapter for Conn {
         let mut sets: Vec<Vec<mysql_async::Row>> =
             answers.into_iter().map(|answer| answer.rows).collect();
         let checks = (sets.len() == steps.len()).then(|| sets.pop()).flatten();
-        let Ok(
-            [
-                columns,
-                indexes,
-                keys_out,
-                keys_in,
-                comment,
-                primary_key,
-                binary,
-            ],
-        ) = <[_; 7]>::try_from(sets)
-        else {
+        let Ok(sets) = <[_; STRUCTURE_QUESTIONS]>::try_from(sets) else {
             // A question before the checks failed: that is the error.
             return Err(error.map_or_else(
                 || Error::query("unexpected data from the server: an answer is missing"),
                 query_error,
             ));
         };
-        let described = Described {
-            columns: typed(columns)?,
-            indexes: typed(indexes)?,
-            keys_out: typed(keys_out)?,
-            keys_in: typed(keys_in)?,
-            comment: typed(comment)?,
-            primary_key: typed(primary_key)?,
-        };
-        if described.columns.is_empty() {
-            return Err(no_such_object(object));
-        }
-        // What the table's first page builds its statement from, which it
-        // then need not ask first (see `fetch_rows`).
-        self.remember(
-            object,
-            Shape {
-                key: described.primary_key.clone(),
-                binary: typed(binary)?,
-                floats: described
-                    .columns
-                    .iter()
-                    .any(|column| column.1.to_ascii_lowercase().starts_with("float")),
-            },
-        );
-        // The server's own question for its checks answered, or it was
-        // refused: the other kind's, alone, then none (see
-        // `MARIADB_CHECKS`).
-        let checks = match (checks, error) {
-            (Some(checks), None) => typed(checks)?,
-            (_, Some(error)) => match query_error(error) {
-                Error::Query { .. } => self.checks(checks_then, object).await?,
-                other => return Err(other),
-            },
-            (None, None) => {
-                return Err(Error::query(
-                    "unexpected data from the server: an answer is missing",
-                ));
-            }
-        };
+        let (described, _) = self.described(object, sets)?;
+        let checks = self
+            .checks_answered(object, checks, error, checks_then)
+            .await?;
         Ok(described.structure(&checks, self.version.contains("MariaDB")))
     }
 
@@ -1175,30 +1607,185 @@ impl Adapter for Conn {
             Some(known) => page_in_one(conn, query, &known).await?,
             None => None,
         };
-        let ((columns, mut rows), shape) = match read {
+        let read = match read {
             Some(read) => read,
             None => page_in_three(conn, query, limit).await?,
         };
-        let key = shape.key.clone();
-        self.remember(&query.object, shape);
-        let has_more = rows.len() > limit;
-        rows.truncate(limit);
-        Ok(RowPage {
-            columns,
-            rows,
-            has_more,
-            ordered_by_key: !key.is_empty(),
-            elapsed: started.elapsed(),
-        })
+        Ok(self.paged(query, read, started))
     }
 
+    /// The structure and the first page in one round trip, where this
+    /// session knows the table's [`Shape`] and it has no FLOAT: the
+    /// message [`page_in_one`] sends, with the structure's questions in
+    /// place of the shape's (they ask for the shape too), and the CHECK
+    /// constraints' question last, after the rollback, so that a server
+    /// with no list of them has answered everything else when it refuses
+    /// it. The structure is read from its answers as
+    /// [`Adapter::describe`] reads it, and the page as `fetch_rows` reads
+    /// it: a page whose statement the shape just read would not have
+    /// built, or that the message could not read, is read the other way
+    /// (see [`page_in_three`]). Any other open is the structure and then
+    /// the page, each read on its own: two round trips, or more.
+    ///
+    /// A cancel says so for the part it stopped. One that lands on the
+    /// structure's questions stops the message before the page, which is
+    /// cancelled too. One that lands on the page keeps the structure read
+    /// before it, whose CHECK constraints are then asked alone, as they
+    /// are wherever the message stopped at the page. One that lands on the
+    /// CHECK constraints' question, after the rollback, cancels the
+    /// structure and keeps the page, which has run by then: the pair that
+    /// `describe` and then `fetch_rows` would give. A structure question
+    /// that fails otherwise stops the message as well: its transaction is
+    /// ended, and the page is read on its own.
+    ///
+    /// A page read on its own after the structure, the other way or after
+    /// a structure that failed, is never sent once `page_stop` says it was
+    /// cancelled, and answers [`Error::Cancelled`]. The cancel that goes
+    /// with it may stop the structure's read too.
+    async fn open(
+        &self,
+        object: &ObjectRef,
+        query: &RowQuery,
+        page_stop: &StopFlag,
+    ) -> (Result<Structure>, Result<RowPage>) {
+        // The structure's shape is `object`'s, and says nothing of another
+        // table's page. A statement `page_in_one` would refuse, or leave to
+        // the other way, is read as `fetch_rows` reads it.
+        let planned = (*object == query.object)
+            .then(|| self.known_shape(object))
+            .flatten()
+            .filter(|shape| !shape.floats)
+            .and_then(|known| {
+                let (sql, values) = page_statement(query, &known).ok().flatten()?;
+                Some((known, sql, values))
+            });
+        let Some((known, sql, values)) = planned else {
+            let structure = self.describe(object).await;
+            let page = crate::adapter::page_unless_stopped(self, query, page_stop).await;
+            return (structure, page);
+        };
+        let mut session = self.conn.lock().await;
+        let conn = match session.conn() {
+            Ok(conn) => conn,
+            Err(error) => return (Err(error.clone()), Err(error)),
+        };
+        let started = Instant::now();
+        let message = open_message(conn, &self.version, object, &sql.text, &values);
+        let OpenMessage {
+            asked,
+            ran,
+            rolled_back,
+            ..
+        } = message;
+        let (mut answers, error) = script::answers(conn, &message.steps).await;
+        if answers.len() < asked + STRUCTURE_QUESTIONS {
+            // The message stopped before the page: at the start of its
+            // transaction, or at a structure question.
+            let error = error.map_or_else(
+                || Error::query("unexpected data from the server: an answer is missing"),
+                query_error,
+            );
+            let Err(error) = end_read(conn, Err::<std::convert::Infallible, _>(error)).await;
+            if error == Error::Cancelled || error.is_connection_lost() {
+                return (Err(error.clone()), Err(error));
+            }
+            drop(session);
+            let page = crate::adapter::page_unless_stopped(self, query, page_stop).await;
+            return (Err(error), page);
+        }
+        // `answered` takes the two answers the page's shape is read from,
+        // which the structure reads too.
+        let shape_at = STRUCTURE_SHAPE..STRUCTURE_SHAPE + 2;
+        let sets = std::array::from_fn(|at| {
+            let answer = &mut answers[asked + at];
+            if shape_at.contains(&at) {
+                answer.rows.clone()
+            } else {
+                std::mem::take(&mut answer.rows)
+            }
+        });
+        let described = self.described(object, sets);
+        // `answered` reads the byte string columns only where a filter
+        // compares bytes, and keeps `known`'s otherwise: here they are the
+        // structure's, just read, so that the shape the page remembers is.
+        let known = match &described {
+            Ok((_, shape)) => Shape {
+                binary: shape.binary.clone(),
+                ..known
+            },
+            Err(_) => known,
+        };
+        // The message's own rollback answered: the transaction is over,
+        // and what stopped the message after it was the checks' question.
+        let ended = answers.len() > rolled_back;
+        let (error, checks_error) = if ended { (None, error) } else { (error, None) };
+        let outcome = answered(
+            &mut answers,
+            error,
+            &sql,
+            query,
+            &known,
+            (asked + STRUCTURE_SHAPE, ran),
+        );
+        let checks_answer = answers
+            .get_mut(rolled_back + 1)
+            .map(|answer| std::mem::take(&mut answer.rows));
+        let outcome = if ended {
+            outcome
+        } else {
+            end_read(conn, outcome).await
+        };
+        let page = match outcome {
+            Ok(Some(read)) => Ok(read),
+            // The page is read again on its own here, so a Stop that came
+            // during the message keeps it from being sent at all.
+            Ok(None) if page_stop.is_stopped() => Err(Error::Cancelled),
+            Ok(None) => page_in_three(conn, query, query.limit as usize).await,
+            Err(error) => Err(error),
+        }
+        .map(|read| self.paged(query, read, started));
+        drop(session);
+        let structure = match described {
+            Ok((described, _)) => {
+                let checks = if ended {
+                    self.checks_answered(object, checks_answer, checks_error, message.checks_then)
+                        .await
+                } else {
+                    let question = message.steps[rolled_back + 1].clone();
+                    self.checks_alone(object, question, message.checks_then)
+                        .await
+                };
+                checks.map(|checks| described.structure(&checks, self.version.contains("MariaDB")))
+            }
+            Err(error) => Err(error),
+        };
+        (structure, page)
+    }
+
+    /// The statement, built from a shape read for it (see
+    /// [`Conn::read_export_shape`]), which is kept for the
+    /// [`Adapter::stream_rows`] that follows.
     async fn export_statement(&self, query: &RowQuery, columns: &[String]) -> Result<String> {
-        let key = self.primary_key(&query.object).await?;
-        let binary = self.binary_columns(query).await?;
-        Dialect::MySql.shown_export(query, &key, &binary, columns)
+        let shape = self.read_export_shape(&query.object).await?;
+        let shown = Dialect::MySql.shown_export(query, &shape.key, &shape.classes(query), columns);
+        self.export_shapes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(query.object.clone(), shape);
+        shown
     }
 
-    /// A table's export rows, through `stream_sql`.
+    /// A table's export rows, built from the shape read for
+    /// `export_statement` (see [`Conn::export_shape`]): in one message
+    /// (see [`Conn::stream_in_one`]), or through the binary protocol (see
+    /// [`Conn::stream_table_sql`]) for a table with a FLOAT, or a view.
+    /// Either way the table's key and byte string columns are asked again
+    /// as the transaction starts, at no round trip of their own. In the
+    /// message, a statement they would not have built, or a FLOAT the
+    /// shape did not know of, fails the export (see [`export::CHANGED`])
+    /// before any row is sent: its run is in the message already. On the
+    /// binary protocol nothing has run yet, so the statement is built from
+    /// them.
     async fn stream_rows(
         &self,
         query: &RowQuery,
@@ -1207,13 +1794,31 @@ impl Adapter for Conn {
         to: &tokio::sync::mpsc::Sender<crate::Streamed>,
         stop: &StopFlag,
     ) -> Result<u64> {
-        let key = self.primary_key(&query.object).await?;
-        let binary = self.binary_columns(query).await?;
-        let sql = Dialect::MySql.export_rows(query, &key, &binary, columns)?;
-        self.stream_sql(&sql, batch, to, stop).await
+        let shape = self.export_shape(&query.object).await?;
+        if shape.floats {
+            return self.stream_table_sql(query, columns, batch, to, stop).await;
+        }
+        let built = |shape: &Shape| {
+            Dialect::MySql.export_rows(query, &shape.key, &shape.classes(query), columns)
+        };
+        let sql = built(&shape)?;
+        let builds = |fresh: &Shape| built(fresh).as_ref().ok() == Some(&sql);
+        let run = export::Run::Table {
+            query,
+            columns,
+            builds: &builds,
+        };
+        self.stream_in_one(&sql, &run, batch, to, stop).await
     }
 
-    /// A statement of the person's, as `stream_rows` streams a table's.
+    /// A statement of the person's, as `stream_rows` streams a table's:
+    /// prepared through the driver first, which gives its columns' types
+    /// (and keeps it prepared for `stream_sql`), then in one message, or
+    /// through the binary protocol where a column loses digits in text (see
+    /// [`lossy`]: a FLOAT, or a DOUBLE written to a fixed number of
+    /// decimals, like `PI()`) or the prepare gave no columns. The message
+    /// prepares it again, and refuses a column that loses digits there
+    /// (see [`export::Run::Statement`]): a view replaced in between.
     async fn stream_statement(
         &self,
         text: &str,
@@ -1225,12 +1830,33 @@ impl Adapter for Conn {
             text: text.to_owned(),
             params: Vec::new(),
         };
-        self.stream_sql(&sql, batch, to, stop).await
+        let (none, cut) = {
+            let mut session = self.conn.lock().await;
+            let conn = session.conn()?;
+            let statement = prepare(conn, &sql)
+                .await
+                .map_err(crate::agent::over_its_time)?;
+            let columns = statement.columns();
+            (columns.is_empty(), columns.iter().any(lossy))
+        };
+        if none || cut {
+            return self.stream_sql(&sql, batch, to, stop).await;
+        }
+        self.stream_in_one(&sql, &export::Run::Statement, batch, to, stop)
+            .await
     }
 
+    /// The number of rows, inside a read-only transaction, in one message
+    /// (see [`count_in_one`]). A count that one message did not read is
+    /// read in three round trips: the start with the byte string columns
+    /// asked in its message, the prepared statement's run, the rollback.
     async fn count_rows(&self, query: &RowQuery) -> Result<u64> {
         let mut session = self.conn.lock().await;
         let conn = session.conn()?;
+        let known = self.known_shape(&query.object);
+        if let Some(counted) = count_in_one(conn, query, known.as_ref()).await? {
+            return Ok(counted);
+        }
         let outcome = async {
             let binary = begin_shaped(conn, query).await?;
             let sql = Dialect::MySql.count_rows(query, &binary)?;
@@ -1628,6 +2254,21 @@ async fn begin_shaped(
         .collect())
 }
 
+/// Starts a read of `object`'s rows (see [`begin_read_asking`]), asking in
+/// the same message for its key and byte string columns: the [`Shape`] the
+/// read's statement is built from, as the transaction sees the table. Its
+/// `floats` is left for the read to tell.
+async fn begin_with_shape(conn: &mut mysql_async::Conn, object: &ObjectRef) -> Result<Shape> {
+    let at = [object.schema.as_str(), object.name.as_str()];
+    let questions = [inlined(PRIMARY_KEY, &at), inlined(BINARY_COLUMNS, &at)];
+    let mut sets = begin_read_asking(conn, &questions).await?.into_iter();
+    Ok(Shape {
+        key: typed(sets.next().unwrap_or_default())?,
+        binary: typed(sets.next().unwrap_or_default())?,
+        floats: false,
+    })
+}
+
 /// A page's columns and rows.
 type Page = (Vec<ColumnMeta>, Vec<Vec<Value>>);
 
@@ -1642,14 +2283,7 @@ async fn page_in_three(
     limit: usize,
 ) -> Result<(Page, Shape)> {
     let outcome = async {
-        let at = [query.object.schema.as_str(), query.object.name.as_str()];
-        let questions = [inlined(PRIMARY_KEY, &at), inlined(BINARY_COLUMNS, &at)];
-        let mut sets = begin_read_asking(conn, &questions).await?.into_iter();
-        let mut shape = Shape {
-            key: typed(sets.next().unwrap_or_default())?,
-            binary: typed(sets.next().unwrap_or_default())?,
-            floats: false,
-        };
+        let mut shape = begin_with_shape(conn, &query.object).await?;
         let page = read_page(conn, &shape.page(query)?, limit).await?;
         shape.floats = floats(&page.0);
         Ok((page, shape))
@@ -1658,12 +2292,14 @@ async fn page_in_three(
     end_read(conn, outcome).await
 }
 
-/// The name of the statement [`page_in_one`] prepares on the server, and
-/// of the user variables it sets: the text as `@tabletist_page`, the
-/// values as `@tabletist_page_1` and on. They are set back to NULL, and the
-/// statement deallocated, in the same message, after the run; a message
-/// that stopped before then leaves them for the next page to replace, or
-/// the session reset after a SQL editor run to drop.
+/// The name of the statement [`page_in_one`], [`count_in_one`] and an
+/// export's one message ([`export::stream_message`]) prepare on the
+/// server, and of the user variables they set: the text as
+/// `@tabletist_page`, the values as `@tabletist_page_1` and on. They are
+/// set back to NULL, and the statement deallocated, in the same message,
+/// after the run; a message that stopped before then leaves them for the
+/// next page, count or export to replace, or the session reset after a SQL
+/// editor run to drop.
 const PAGE: &str = "tabletist_page";
 
 /// What `EXECUTE` answers when it is given another number of values than
@@ -1695,50 +2331,19 @@ async fn page_in_one(
     query: &RowQuery,
     shape: &Shape,
 ) -> Result<Option<(Page, Shape)>> {
-    let sql = shape.page(query)?;
-    driver_parameter(&sql.text)?;
-    let Some(values) = sql.params.iter().map(literal).collect::<Option<Vec<_>>>() else {
+    let Some((sql, values)) = page_statement(query, shape)? else {
         return Ok(None);
     };
     let at = [query.object.schema.as_str(), query.object.name.as_str()];
     let reads_bytes = crate::dialect::reads_bytes(query);
-    let mut steps = Vec::new();
-    // As `begin_read_asking`: `START TRANSACTION` would commit it.
-    if status(conn).contains(StatusFlags::SERVER_STATUS_IN_TRANS) {
-        steps.push(write::ROLLBACK.to_owned());
-    }
-    steps.push("START TRANSACTION READ ONLY".to_owned());
+    let mut steps = read_start(conn);
     let asked = steps.len();
     steps.push(inlined(PRIMARY_KEY, &at));
     if reads_bytes {
         steps.push(inlined(BINARY_COLUMNS, &at));
     }
-    let names: Vec<String> = (1..=values.len())
-        .map(|number| format!("@{PAGE}_{number}"))
-        .collect();
-    let text = hex_literal("_utf8mb4", sql.text.as_bytes());
-    let set: Vec<String> = std::iter::once(format!("@{PAGE} = {text}"))
-        .chain(
-            names
-                .iter()
-                .zip(&values)
-                .map(|(name, value)| format!("{name} = {value}")),
-        )
-        .collect();
-    steps.push(format!("SET {}", set.join(", ")));
-    steps.push(format!("PREPARE {PAGE} FROM @{PAGE}"));
-    let ran = steps.len();
-    steps.push(if names.is_empty() {
-        format!("EXECUTE {PAGE}")
-    } else {
-        format!("EXECUTE {PAGE} USING {}", names.join(", "))
-    });
-    steps.push(format!("DEALLOCATE PREPARE {PAGE}"));
-    let cleared: Vec<String> = std::iter::once(format!("@{PAGE}"))
-        .chain(names)
-        .map(|name| format!("{name} = NULL"))
-        .collect();
-    steps.push(format!("SET {}", cleared.join(", ")));
+    let ran = steps.len() + RUN;
+    steps.extend(prepared_run(&sql.text, &values));
     steps.push(write::ROLLBACK.to_owned());
     let (mut answers, error) = script::answers(conn, &steps).await;
     // The message's own rollback answered: the transaction is over.
@@ -1749,6 +2354,216 @@ async fn page_in_one(
     } else {
         end_read(conn, outcome).await
     }
+}
+
+/// `query`'s statement as `shape` builds it, for [`page_in_one`] to run,
+/// with its values as [`literal`]s; `None` where a value has none, and
+/// the page is to be read the other way. A text the driver would rewrite
+/// is refused here, as the other way refuses it (see
+/// [`driver_parameter`]).
+fn page_statement(
+    query: &RowQuery,
+    shape: &Shape,
+) -> Result<Option<(crate::dialect::Sql, Vec<String>)>> {
+    let sql = shape.page(query)?;
+    driver_parameter(&sql.text)?;
+    let values = sql.params.iter().map(literal).collect::<Option<Vec<_>>>();
+    Ok(values.map(|values| (sql, values)))
+}
+
+/// The message [`Adapter::open`] sends, and the places in it.
+struct OpenMessage {
+    /// The start of the read-only transaction ([`read_start`]), the
+    /// structure's questions but the CHECK constraints', the page's run
+    /// ([`prepared_run`]), the rollback, and the CHECK constraints'
+    /// question (see [`structure_questions`]).
+    steps: Vec<String>,
+    /// The place of the structure's first question.
+    asked: usize,
+    /// The place of the page's run.
+    ran: usize,
+    /// The place of the rollback, which the CHECK constraints' question
+    /// follows.
+    rolled_back: usize,
+    /// The other way's question for the CHECK constraints, asked alone
+    /// where the server refuses the message's.
+    checks_then: &'static str,
+}
+
+/// The message [`Adapter::open`] sends from `conn` as it stands, to the
+/// server `version` names, for `object`'s structure and the page of `text`
+/// with `values` (see [`page_statement`]).
+fn open_message(
+    conn: &mysql_async::Conn,
+    version: &str,
+    object: &ObjectRef,
+    text: &str,
+    values: &[String],
+) -> OpenMessage {
+    let (questions, checks, checks_then) = structure_questions(version, object);
+    let mut steps = read_start(conn);
+    let asked = steps.len();
+    steps.extend(questions);
+    let ran = steps.len() + RUN;
+    steps.extend(prepared_run(text, values));
+    let rolled_back = steps.len();
+    steps.push(write::ROLLBACK.to_owned());
+    steps.push(checks);
+    OpenMessage {
+        steps,
+        asked,
+        ran,
+        rolled_back,
+        checks_then,
+    }
+}
+
+/// The start of a read's transaction in a message of its own, as
+/// [`begin_read_asking`] starts it: `START TRANSACTION` would commit a
+/// transaction left open, so that one is rolled back first.
+fn read_start(conn: &mysql_async::Conn) -> Vec<String> {
+    let mut steps = Vec::new();
+    if status(conn).contains(StatusFlags::SERVER_STATUS_IN_TRANS) {
+        steps.push(write::ROLLBACK.to_owned());
+    }
+    steps.push("START TRANSACTION READ ONLY".to_owned());
+    steps
+}
+
+/// The place of the run among [`prepared_run`]'s steps.
+const RUN: usize = 2;
+
+/// The steps that run `text` as the server prepares it from a user
+/// variable set to it in hex (see [`inlined`]), with `values` (as
+/// [`literal`]s) in user variables of their own: the variables set, the
+/// prepare, the run, the deallocation, the variables set back to NULL.
+/// The run is the step at [`RUN`].
+fn prepared_run(text: &str, values: &[String]) -> [String; 5] {
+    let names: Vec<String> = (1..=values.len())
+        .map(|number| format!("@{PAGE}_{number}"))
+        .collect();
+    let text = hex_literal("_utf8mb4", text.as_bytes());
+    let set: Vec<String> = std::iter::once(format!("@{PAGE} = {text}"))
+        .chain(
+            names
+                .iter()
+                .zip(values)
+                .map(|(name, value)| format!("{name} = {value}")),
+        )
+        .collect();
+    let run = if names.is_empty() {
+        format!("EXECUTE {PAGE}")
+    } else {
+        format!("EXECUTE {PAGE} USING {}", names.join(", "))
+    };
+    let cleared: Vec<String> = std::iter::once(format!("@{PAGE}"))
+        .chain(names)
+        .map(|name| format!("{name} = NULL"))
+        .collect();
+    [
+        format!("SET {}", set.join(", ")),
+        format!("PREPARE {PAGE} FROM @{PAGE}"),
+        run,
+        format!("DEALLOCATE PREPARE {PAGE}"),
+        format!("SET {}", cleared.join(", ")),
+    ]
+}
+
+/// `query`'s count in one round trip, or `None` where it is to be read
+/// the other way ([`Adapter::count_rows`]).
+///
+/// One message, through the text protocol, as [`page_in_one`]'s: the
+/// start of the read-only transaction, the statement as the server
+/// prepares it from a user variable, its run with the values in user
+/// variables, and the rollback. The server stops a message at the first
+/// statement that fails, so the count runs inside the transaction, alone,
+/// and the same texts are refused as the other way refuses.
+///
+/// A count with a filter whose value reads as bytes is built from the
+/// byte string columns of the table's `known` shape, and asks for them
+/// again in the message: one whose statement those would not have built
+/// is read the other way, as is one with no shape known, unless a cancel
+/// stopped it.
+async fn count_in_one(
+    conn: &mut mysql_async::Conn,
+    query: &RowQuery,
+    known: Option<&Shape>,
+) -> Result<Option<u64>> {
+    let reads_bytes = crate::dialect::reads_bytes(query);
+    let classes = match known {
+        Some(shape) => shape.classes(query),
+        None if reads_bytes => return Ok(None),
+        None => Vec::new(),
+    };
+    let sql = Dialect::MySql.count_rows(query, &classes)?;
+    driver_parameter(&sql.text)?;
+    let Some(values) = sql.params.iter().map(literal).collect::<Option<Vec<_>>>() else {
+        return Ok(None);
+    };
+    let mut steps = read_start(conn);
+    let asked = steps.len();
+    if reads_bytes {
+        let at = [query.object.schema.as_str(), query.object.name.as_str()];
+        steps.push(inlined(BINARY_COLUMNS, &at));
+    }
+    let ran = steps.len() + RUN;
+    steps.extend(prepared_run(&sql.text, &values));
+    steps.push(write::ROLLBACK.to_owned());
+    let (mut answers, error) = script::answers(conn, &steps).await;
+    // The message's own rollback answered: the transaction is over.
+    let ended = answers.len() == steps.len();
+    let outcome = counted(&mut answers, error, &sql, query, (asked, ran));
+    if ended {
+        outcome
+    } else {
+        end_read(conn, outcome).await
+    }
+}
+
+/// What [`count_in_one`]'s message came to, from its `answers` and the
+/// `error` that stopped it: `asked` is the place of its question for the
+/// byte string columns, if it asked, `ran` that of the statement's run.
+fn counted(
+    answers: &mut [script::Answer],
+    error: Option<mysql_async::Error>,
+    sql: &crate::dialect::Sql,
+    query: &RowQuery,
+    (asked, ran): (usize, usize),
+) -> Result<Option<u64>> {
+    if crate::dialect::reads_bytes(query) && answers.len() > asked {
+        let binary: Vec<String> = typed(std::mem::take(&mut answers[asked].rows))?;
+        let fresh = Shape {
+            binary,
+            ..Shape::default()
+        };
+        let built = Dialect::MySql.count_rows(query, &fresh.classes(query));
+        if built.as_ref().ok() != Some(sql) {
+            // As in `answered`: read again, unless a cancel or a lost
+            // connection stopped it.
+            return match error.map(query_error) {
+                Some(error @ (Error::Cancelled | Error::ConnectionLost(_))) => Err(error),
+                _ => Ok(None),
+            };
+        }
+    }
+    let Some(answer) = answers.get_mut(ran) else {
+        return Err(match error {
+            Some(mysql_async::Error::Server(refused))
+                if answers.len() == ran && refused.code == WRONG_ARGUMENTS =>
+            {
+                parameter("?", None)
+            }
+            Some(error) => query_error(error),
+            None => Error::query("unexpected data from the server: an answer is missing"),
+        });
+    };
+    std::mem::take(&mut answer.rows)
+        .into_iter()
+        .next()
+        .map(from_row::<u64>)
+        .transpose()?
+        .map(Some)
+        .ok_or_else(|| Error::query("the count returned no number"))
 }
 
 /// What [`page_in_one`]'s message came to, from its `answers` and the
@@ -2036,6 +2851,10 @@ fn session_settings(access: Access) -> String {
         .concat()
 }
 
+/// The session's zone, or the server's own where the session follows it.
+const SESSION_ZONE: &str =
+    "IF(@@session.time_zone = 'SYSTEM', @@global.system_time_zone, @@session.time_zone)";
+
 /// Sets [`session_settings`]. After a reset a cancel meant for a
 /// statement can land here, so a message it interrupts runs once more: the
 /// session is not left in the wrong mode because a `SET` was interrupted.
@@ -2254,34 +3073,72 @@ pub(crate) fn builder(spec: &ConnectSpec, secrets: &Secrets, via: Option<u16>) -
         .db_name((!spec.database.is_empty()).then(|| spec.database.clone()))
         // Never switch a "localhost" connection to the Unix socket.
         .prefer_socket(false)
+        // Given, so the driver does not ask the server for them once it
+        // signed in, a round trip of its own before the session's
+        // settings. It reads and writes no packet longer than this, and
+        // the most a server allows is never above it: the server's own
+        // limit is the one that holds, as when the driver asked for it.
+        // A statement over that limit costs the connection either way,
+        // refused by the driver before it is sent or by the server once
+        // it is (see `query_error`).
+        .max_allowed_packet(Some(LARGEST_PACKET))
+        // The driver uses it only in a pool, which this app has none of.
+        .wait_timeout(Some(28800))
 }
+
+/// The most `max_allowed_packet` can be on a MySQL or MariaDB server.
+const LARGEST_PACKET: usize = 1 << 30;
 
 /// The options with TLS for the spec's mode; through a tunnel the
 /// certificate is still checked against `spec.host`.
-pub(crate) fn with_tls(builder: OptsBuilder, spec: &ConnectSpec, via: Option<u16>) -> OptsBuilder {
-    let ssl = ssl_opts(spec.tls, spec.ca_file.as_deref()).map(|ssl| match via {
+///
+/// With TLS, a server that asks for `mysql_clear_password` gets the
+/// password: AWS RDS IAM signs in that way, with a token for the password.
+/// It travels only inside TLS, as `caching_sha2_password` already sends it
+/// there in full authentication. Without TLS (`disable`, or `prefer`
+/// falling back to a plain connection from `builder`) the driver refuses
+/// the plugin, so a password never crosses the network in plain text.
+pub(crate) fn with_tls(
+    builder: OptsBuilder,
+    spec: &ConnectSpec,
+    via: Option<u16>,
+) -> Result<OptsBuilder> {
+    let ssl = ssl_opts(spec.tls, spec.ca_file.as_deref())?.map(|ssl| match via {
         Some(_) => ssl.with_danger_tls_hostname_override(Some(spec.host.clone())),
         None => ssl,
     });
-    builder.ssl_opts(ssl)
+    let encrypted = ssl.is_some();
+    Ok(builder.ssl_opts(ssl).enable_cleartext_plugin(encrypted))
 }
 
 /// `mysql_async` TLS options for our mode (`None` means no TLS).
-pub(crate) fn ssl_opts(mode: TlsMode, ca_file: Option<&Path>) -> Option<SslOpts> {
-    // A CA file is the only root trusted, as for PostgreSQL; without one,
-    // mysql_async's bundled roots are used.
-    let base = match ca_file {
-        Some(path) => SslOpts::default()
+///
+/// As for PostgreSQL, a CA file is the only root trusted, and `verify-full`
+/// without one checks against the operating system's certificates (read
+/// once per connect: the options are kept and cloned from there), not
+/// mysql_async's bundled list. `prefer` and `require` check nothing, so
+/// they keep the bundled list, which costs no read of the system store.
+pub(crate) fn ssl_opts(mode: TlsMode, ca_file: Option<&Path>) -> Result<Option<SslOpts>> {
+    let base = match (ca_file, mode) {
+        (Some(path), _) => SslOpts::default()
             .with_root_certs(vec![path.to_path_buf().into()])
             .with_disable_built_in_roots(true),
-        None => SslOpts::default(),
+        (None, TlsMode::VerifyFull) => SslOpts::default()
+            .with_root_certs(
+                crate::tls::system_roots()?
+                    .into_iter()
+                    .map(|certificate| certificate.to_vec().into())
+                    .collect(),
+            )
+            .with_disable_built_in_roots(true),
+        (None, _) => SslOpts::default(),
     };
-    match mode {
+    Ok(match mode {
         TlsMode::Disable => None,
         TlsMode::Prefer | TlsMode::Require => Some(base.with_danger_accept_invalid_certs(true)),
         TlsMode::VerifyCa => Some(base.with_danger_skip_domain_validation(true)),
         TlsMode::VerifyFull => Some(base),
-    }
+    })
 }
 
 pub(crate) fn connect_error(error: mysql_async::Error) -> Error {
@@ -2410,15 +3267,21 @@ pub(crate) fn named(number: u32, message: &str) -> Named {
         _ => (None, Vec::new()),
     };
     Named {
+        unsaved: None,
         number: Some(number),
         constraint,
         columns,
+        file: None,
     }
 }
 
 pub(crate) fn query_error(error: mysql_async::Error) -> Error {
     match error {
         mysql_async::Error::Server(server) if server.code == QUERY_INTERRUPTED => Error::Cancelled,
+        // The server closed the connection after it said so.
+        mysql_async::Error::Server(server) if server.code == PACKET_TOO_LARGE => {
+            Error::ConnectionLost(server.message)
+        }
         mysql_async::Error::Server(server) => Error::Query {
             named: Box::new(named(u32::from(server.code), &server.message)),
             code: Some(server.state),
@@ -2517,7 +3380,7 @@ async fn open_checked(opts: &Opts, server: &str, settings: &str) -> Result<mysql
     let checked = match identity {
         // Dropped, not disconnected: the goodbye would wait as long.
         Err(_) => return Err(Error::Timeout),
-        Ok(Ok((reached, _))) => same_server(server, &reached),
+        Ok(Ok((reached, _, _))) => same_server(server, &reached),
         Ok(Err(error)) => Err(Error::Connect(format!("could not cancel: {error}"))),
     };
     match checked {
@@ -2543,16 +3406,22 @@ fn cancel_failed(error: mysql_async::Error) -> Error {
     Error::Connect(format!("could not cancel: {error}"))
 }
 
-/// Names the server a connection reached, with its `VERSION()`: by
-/// `@@server_uuid`, or by host name and port on MariaDB, which has no
-/// server UUID. `before` is statements that answer no rows, sent in the
-/// same message to run first ([`session_settings`]). The UUID is asked
-/// last, so one message serves both servers: MariaDB fails only that
-/// question, with error 1193, after the host's row came. A statement of
-/// `before` that fails stops the message before that row, so it is never
-/// taken for the missing UUID.
-async fn server_identity(conn: &mut mysql_async::Conn, before: &str) -> Result<(String, String)> {
-    let text = format!("{before}SELECT @@hostname, @@port, VERSION(); SELECT @@server_uuid");
+/// Names the server a connection reached, with its `VERSION()` and the
+/// session's zone ([`SESSION_ZONE`]): by `@@server_uuid`, or by host name
+/// and port on MariaDB, which has no server UUID. `before` is statements
+/// that answer no rows, sent in the same message to run first
+/// ([`session_settings`]). The UUID is asked last, so one message serves
+/// both servers: MariaDB fails only that question, with error 1193, after
+/// the host's row came. A statement of `before` that fails stops the
+/// message before that row, so it is never taken for the missing UUID. A
+/// zone that is not UTF-8 is taken as unknown, not as a failed connect.
+async fn server_identity(
+    conn: &mut mysql_async::Conn,
+    before: &str,
+) -> Result<(String, String, Option<String>)> {
+    let text = format!(
+        "{before}SELECT @@hostname, @@port, VERSION(), {SESSION_ZONE}; SELECT @@server_uuid"
+    );
     let (mut rows, stopped) = answered_rows(conn, &text).await;
     let uuid = match stopped {
         Ok(()) => rows.pop(),
@@ -2563,17 +3432,18 @@ async fn server_identity(conn: &mut mysql_async::Conn, before: &str) -> Result<(
         }
         Err(error) => return Err(query_error(error)),
     };
-    let Some((host, port, version)) = rows
+    let Some((host, port, version, zone)) = rows
         .pop()
-        .map(from_row::<(String, u16, String)>)
+        .map(from_row::<(String, u16, String, Option<Vec<u8>>)>)
         .transpose()?
     else {
         return Ok(Default::default());
     };
+    let zone = zone.and_then(|zone| String::from_utf8(zone).ok());
     let uuid = uuid.map(from_row::<Option<String>>).transpose()?.flatten();
     Ok(match uuid {
-        Some(uuid) => (format!("uuid {uuid}"), version),
-        None => (format!("host {host}:{port}"), version),
+        Some(uuid) => (format!("uuid {uuid}"), version, zone),
+        None => (format!("host {host}:{port}"), version, zone),
     })
 }
 
@@ -2907,24 +3777,56 @@ mod tests {
 
     #[test]
     fn tls_modes_become_ssl_options() {
-        assert!(ssl_opts(TlsMode::Disable, None).is_none());
-        let require = ssl_opts(TlsMode::Require, None).unwrap();
+        assert!(ssl_opts(TlsMode::Disable, None).unwrap().is_none());
+        let require = ssl_opts(TlsMode::Require, None).unwrap().unwrap();
         assert!(require.accept_invalid_certs());
-        let prefer = ssl_opts(TlsMode::Prefer, None).unwrap();
+        let prefer = ssl_opts(TlsMode::Prefer, None).unwrap().unwrap();
         assert!(prefer.accept_invalid_certs());
-        let ca = ssl_opts(TlsMode::VerifyCa, Some(std::path::Path::new("/ca.pem"))).unwrap();
+        let ca = ssl_opts(TlsMode::VerifyCa, Some(std::path::Path::new("/ca.pem")))
+            .unwrap()
+            .unwrap();
         assert!(!ca.accept_invalid_certs() && ca.skip_domain_validation());
         assert_eq!(ca.root_certs().len(), 1);
-        let full = ssl_opts(TlsMode::VerifyFull, None).unwrap();
+        // With a CA file, so this runs on a machine with no system
+        // certificates; the test below covers verify-full without one.
+        let full = ssl_opts(TlsMode::VerifyFull, Some(std::path::Path::new("/ca.pem")))
+            .unwrap()
+            .unwrap();
         assert!(!full.accept_invalid_certs() && !full.skip_domain_validation());
-        assert!(!full.disable_built_in_roots());
     }
 
     #[test]
     fn a_ca_file_is_the_only_trusted_root() {
-        let full = ssl_opts(TlsMode::VerifyFull, Some(std::path::Path::new("/ca.pem"))).unwrap();
+        let full = ssl_opts(TlsMode::VerifyFull, Some(std::path::Path::new("/ca.pem")))
+            .unwrap()
+            .unwrap();
         assert_eq!(full.root_certs().len(), 1);
         assert!(full.disable_built_in_roots());
+    }
+
+    /// Like PostgreSQL, `verify-full` without a CA file trusts the system's
+    /// certificates (the Keychain on macOS), not mysql_async's own list.
+    #[test]
+    fn verify_full_without_a_ca_file_trusts_the_system_roots() {
+        let Ok(system) = crate::tls::system_roots() else {
+            eprintln!("skipped: this system has no trusted certificates");
+            return;
+        };
+        let full = ssl_opts(TlsMode::VerifyFull, None).unwrap().unwrap();
+        assert!(full.disable_built_in_roots());
+        // mysql_async does not export its certificate type, so the system's
+        // go through the same constructor to compare. As sets: on macOS
+        // each read of the store can list them in another order.
+        let expected = SslOpts::default().with_root_certs(
+            system
+                .iter()
+                .map(|certificate| certificate.to_vec().into())
+                .collect(),
+        );
+        assert_eq!(full.root_certs().len(), system.len());
+        let given: std::collections::HashSet<_> = full.root_certs().iter().collect();
+        let expected: std::collections::HashSet<_> = expected.root_certs().iter().collect();
+        assert!(given == expected);
     }
 
     #[tokio::test]
@@ -3029,6 +3931,38 @@ mod tests {
         }
     }
 
+    /// Waits until the `SLEEP` that `marker` names is sleeping on the
+    /// server. Its text alone is not enough: MariaDB shows a whole message
+    /// of several statements while an earlier one of them runs, and a
+    /// cancel sent then lands on that one. Each test's marker is its own,
+    /// and each pass of a test its own after the dot: `SLEEP(36.…)`,
+    /// `SLEEP(37.…)`, `SLEEP(40)`, `SLEEP(50.…)`, `SLEEP(51.…)`,
+    /// `SLEEP(52)` and `SLEEP(53.…)` here, `SLEEP(41)` to `SLEEP(49)` in
+    /// `script`, and `SLEEP(38)` and `SLEEP(39)` in `script::one`. Tests
+    /// that run side by side then never find each other's statements.
+    pub(super) async fn runs_on_the_server(admin: &mut mysql_async::Conn, marker: &str) {
+        let running = async {
+            loop {
+                let found: Option<i64> = admin
+                    .exec_first(
+                        "SELECT count(*) FROM information_schema.processlist \
+                         WHERE id <> CONNECTION_ID() AND info LIKE ? \
+                         AND state = 'User sleep'",
+                        (format!("%{marker}%"),),
+                    )
+                    .await
+                    .unwrap();
+                if found.unwrap_or(0) > 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), running)
+            .await
+            .expect("the statement never ran");
+    }
+
     /// What a `SELECT SLEEP(…)` that a KILL QUERY interrupted answers: 1 on
     /// MySQL. MariaDB fails it with error 1317 instead.
     fn interrupted(session: &Conn, slept: mysql_async::Result<Option<i64>>) {
@@ -3049,7 +3983,7 @@ mod tests {
     }
 
     /// A fresh session opened as `access`.
-    async fn session_as(url: &str, access: Access) -> Conn {
+    pub(super) async fn session_as(url: &str, access: Access) -> Conn {
         let (mut spec, secrets) = ConnectSpec::from_url(url).unwrap();
         spec.tls = TlsMode::Disable;
         Conn::connect(&spec, &secrets, None, access).await.unwrap()
@@ -3200,7 +4134,6 @@ mod tests {
             mysql_async::Opts::from_url(&format!("{url}?prefer_socket=false")).unwrap();
         let mut admin = mysql_async::Conn::new(admin_opts).await.unwrap();
         admin.query_drop(format!("KILL {first}")).await.unwrap();
-        admin.disconnect().await.unwrap();
 
         let running = {
             let session = std::sync::Arc::clone(&session);
@@ -3208,10 +4141,11 @@ mod tests {
                 let mut conn = session.conn.lock().await;
                 // SLEEP answers 1 when a KILL QUERY interrupts it
                 // (see `interrupted`).
-                conn.query_first::<i64, _>("SELECT SLEEP(5)").await
+                conn.query_first::<i64, _>("SELECT SLEEP(52)").await
             })
         };
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        runs_on_the_server(&mut admin, "SLEEP(52)").await;
+        admin.disconnect().await.unwrap();
         cancel(opts, id, server, &session.spare).await.unwrap();
         interrupted(&session, running.await.unwrap());
         let second = spare_id(&session).await;
@@ -3840,14 +4774,21 @@ mod tests {
     fn a_tunnelled_mysql_opts_keep_the_host_name_for_tls() {
         let (mut spec, secrets) = ConnectSpec::from_url("mysql://me@db.example.com/shop").unwrap();
         spec.tls = TlsMode::VerifyFull;
-        let opts: Opts = with_tls(builder(&spec, &secrets, Some(40002)), &spec, Some(40002)).into();
+        // A CA file, so the options are built without the system's
+        // certificates, which a machine may not have.
+        spec.ca_file = Some("/ca.pem".into());
+        let opts: Opts = with_tls(builder(&spec, &secrets, Some(40002)), &spec, Some(40002))
+            .unwrap()
+            .into();
         assert_eq!(opts.ip_or_hostname(), "127.0.0.1");
         assert_eq!(opts.tcp_port(), 40002);
         assert_eq!(
             opts.ssl_opts().and_then(|ssl| ssl.tls_hostname_override()),
             Some("db.example.com")
         );
-        let direct: Opts = with_tls(builder(&spec, &secrets, None), &spec, None).into();
+        let direct: Opts = with_tls(builder(&spec, &secrets, None), &spec, None)
+            .unwrap()
+            .into();
         assert_eq!(direct.ip_or_hostname(), "db.example.com");
         assert_eq!(
             direct
@@ -3855,6 +4796,38 @@ mod tests {
                 .and_then(|ssl| ssl.tls_hostname_override()),
             None
         );
+    }
+
+    #[test]
+    fn mysql_sends_a_cleartext_password_only_inside_tls() {
+        let (mut spec, secrets) = ConnectSpec::from_url("mysql://me@db.example.com/shop").unwrap();
+        // A CA file, so verify-full's options are built without the
+        // system's certificates, which a machine may not have.
+        spec.ca_file = Some("/ca.pem".into());
+        for mode in [
+            TlsMode::Disable,
+            TlsMode::Prefer,
+            TlsMode::Require,
+            TlsMode::VerifyCa,
+            TlsMode::VerifyFull,
+        ] {
+            spec.tls = mode;
+            for via in [None, Some(40002)] {
+                let opts: Opts = with_tls(builder(&spec, &secrets, via), &spec, via)
+                    .unwrap()
+                    .into();
+                assert_eq!(
+                    opts.enable_cleartext_plugin(),
+                    opts.ssl_opts().is_some(),
+                    "{mode:?} via {via:?}"
+                );
+            }
+        }
+        // `prefer`'s fallback to a plain connection is made from `builder`.
+        let plain: Opts = builder(&spec, &secrets, None)
+            .ssl_opts(None::<mysql_async::SslOpts>)
+            .into();
+        assert!(!plain.enable_cleartext_plugin());
     }
 
     /// A session through a proxy in front of the test server, with a count
@@ -3867,7 +4840,7 @@ mod tests {
         url: &str,
         access: Access,
     ) -> (Conn, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
-        proxy(url, access, None, None).await
+        proxy(url, access, None, Vec::new()).await
     }
 
     /// [`counted_session`], whose proxy cuts the connection at the first
@@ -3877,7 +4850,7 @@ mod tests {
         access: Access,
         cut: Option<&'static str>,
     ) -> (Conn, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
-        proxy(url, access, cut, None).await
+        proxy(url, access, cut, Vec::new()).await
     }
 
     /// [`counted_session`], whose proxy sends the server `instead` for the
@@ -3890,15 +4863,27 @@ mod tests {
         access: Access,
         swap: (&'static str, &'static str),
     ) -> (Conn, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
-        proxy(url, access, None, Some(swap)).await
+        proxy(url, access, None, vec![swap]).await
     }
 
-    /// The proxy of [`proxied_session`] and [`swapping_session`].
+    /// [`swapping_session`] for each of `swaps`: the first query whose
+    /// text is exactly a swap's `sql` goes to the server as its `instead`,
+    /// once for each swap.
+    pub(super) async fn swapping_each(
+        url: &str,
+        access: Access,
+        swaps: &[(&'static str, &'static str)],
+    ) -> (Conn, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        proxy(url, access, None, swaps.to_vec()).await
+    }
+
+    /// The proxy of [`proxied_session`], [`swapping_session`] and
+    /// [`swapping_each`].
     async fn proxy(
         url: &str,
         access: Access,
         cut: Option<&'static str>,
-        swap: Option<(&'static str, &'static str)>,
+        swaps: Vec<(&'static str, &'static str)>,
     ) -> (Conn, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -3917,13 +4902,13 @@ mod tests {
         spec.port = listener.local_addr().unwrap().port();
         let asked = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&asked);
-        let mut swap = swap;
+        let mut swaps = swaps;
         tokio::spawn(async move {
             let (client, _) = listener.accept().await.unwrap();
             let upstream = tokio::net::TcpStream::connect(server.clone())
                 .await
                 .unwrap();
-            if swap.is_some() {
+            if !swaps.is_empty() {
                 tokio::spawn(async move {
                     while let Ok((mut other, _)) = listener.accept().await {
                         let Ok(mut upstream) = tokio::net::TcpStream::connect(server.clone()).await
@@ -3973,12 +4958,15 @@ mod tests {
                     answers.abort();
                     return;
                 }
-                if let Some((sql, instead)) = swap
-                    && header[3] == 0
-                    && body.first() == Some(&QUERY)
-                    && &body[1..] == sql.as_bytes()
-                {
-                    swap = None;
+                let swapped = (header[3] == 0 && body.first() == Some(&QUERY))
+                    .then(|| {
+                        swaps
+                            .iter()
+                            .position(|(sql, _)| &body[1..] == sql.as_bytes())
+                    })
+                    .flatten();
+                if let Some(at) = swapped {
+                    let (_, instead) = swaps.remove(at);
                     body = [&[QUERY][..], instead.as_bytes()].concat();
                     let length = (body.len() as u32).to_le_bytes();
                     header[..3].copy_from_slice(&length[..3]);
@@ -4023,16 +5011,17 @@ mod tests {
 
     /// Whether the session is inside a transaction, by the server's status
     /// after a query of its own.
-    async fn in_transaction(conn: &Conn) -> bool {
+    pub(super) async fn in_transaction(conn: &Conn) -> bool {
         let mut conn = conn.conn.lock().await;
         conn.query_drop("DO 1").await.unwrap();
         status(&conn).contains(StatusFlags::SERVER_STATUS_IN_TRANS)
     }
 
     /// Each read starts its read-only transaction in one statement and ends
-    /// it with one: a count is the start, the statement and the end, once
-    /// the driver has its statements prepared. A page of a table whose shape
-    /// the session has read is one message, start to end.
+    /// it with one: a lookup is the start, the statement and the end, once
+    /// the driver has its statements prepared. A count, and a page of a
+    /// table whose shape the session has read, is one message, start to
+    /// end.
     #[tokio::test]
     async fn a_read_starts_its_transaction_in_one_statement() {
         use std::sync::atomic::Ordering;
@@ -4069,13 +5058,213 @@ mod tests {
                     // The DDL: its kind, `SHOW CREATE TABLE`, its triggers.
                     assert_eq!(
                         (fetched, counted_rows, looked_up, shown),
-                        (1, 3, 3, 5),
+                        (1, 1, 3, 5),
                         "{access:?}"
                     );
                 }
             }
             assert!(!in_transaction(&conn).await, "{access:?}");
         }
+    }
+
+    /// A count in one message runs inside its read-only transaction, which
+    /// the message ends: a function that writes is refused by the server
+    /// (in a writable session too, whose own transactions may write), and
+    /// writes nothing. A raw WHERE that chains statements, or has a
+    /// parameter, is refused as the other way refuses it. A refused count
+    /// is the message and the rollback, one that runs one message: after
+    /// either, the session is in no transaction and the user variables the
+    /// message set are NULL again.
+    #[tokio::test]
+    async fn a_count_in_one_message_reads_in_a_read_only_transaction() {
+        use std::sync::atomic::Ordering;
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        {
+            let _turn = TRIPS.lock().await;
+            let opts = Opts::from_url(&format!("{url}?prefer_socket=false")).unwrap();
+            let mut admin = mysql_async::Conn::new(opts).await.unwrap();
+            admin
+                .query_drop(
+                    "CREATE TABLE IF NOT EXISTS counted_writes (id int); \
+                     TRUNCATE counted_writes; \
+                     DROP FUNCTION IF EXISTS tabletist_count_writes; \
+                     CREATE FUNCTION tabletist_count_writes() RETURNS int \
+                     DETERMINISTIC MODIFIES SQL DATA \
+                     BEGIN INSERT INTO counted_writes VALUES (1); RETURN 1; END",
+                )
+                .await
+                .unwrap();
+        }
+        for access in [Access::ReadOnly, Access::Writable] {
+            let (conn, asked) = counted_session(&url, access).await;
+            let refused = |raw: &str| {
+                let mut query = RowQuery::new(object.clone(), 10);
+                query.raw_where = Some(raw.into());
+                query
+            };
+            let before = asked.load(Ordering::SeqCst);
+            match conn
+                .count_rows(&refused("tabletist_count_writes() = 1"))
+                .await
+            {
+                Err(Error::Query { code, .. }) => {
+                    assert_eq!(code.as_deref(), Some("25006"), "{access:?}");
+                }
+                other => panic!("{access:?}: {other:?}"),
+            }
+            for raw in [
+                "1 = 1; DELETE FROM trips",
+                "1=1) ; COMMIT; DELETE FROM trips; SELECT (1",
+            ] {
+                assert!(
+                    matches!(
+                        conn.count_rows(&refused(raw)).await,
+                        Err(Error::Query { .. })
+                    ),
+                    "{access:?} {raw}"
+                );
+            }
+            // Refused by the server, without a value for its parameter.
+            match conn.count_rows(&refused("id = ?")).await {
+                Err(Error::Query { code: None, .. }) => {}
+                other => panic!("{access:?}: {other:?}"),
+            }
+            // The message the server stopped, then the rollback.
+            assert_eq!(asked.load(Ordering::SeqCst) - before, 4 * 2, "{access:?}");
+            assert!(!in_transaction(&conn).await, "{access:?}");
+            let before = asked.load(Ordering::SeqCst);
+            assert_eq!(
+                conn.count_rows(&RowQuery::new(object.clone(), 10)).await,
+                Ok(3)
+            );
+            assert_eq!(asked.load(Ordering::SeqCst) - before, 1, "{access:?}");
+            let mut session = conn.conn.lock().await;
+            let left: mysql_async::Row = session
+                .query_first("SELECT @tabletist_page, @tabletist_page_1")
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(left.unwrap(), [My::NULL, My::NULL], "{access:?}");
+            assert!(!status(&session).contains(StatusFlags::SERVER_STATUS_IN_TRANS));
+        }
+        let opts = Opts::from_url(&format!("{url}?prefer_socket=false")).unwrap();
+        let mut admin = mysql_async::Conn::new(opts).await.unwrap();
+        let written: Option<i64> = admin
+            .query_first("SELECT count(*) FROM counted_writes")
+            .await
+            .unwrap();
+        assert_eq!(written, Some(0));
+    }
+
+    /// A count in one message is the count the binary protocol reads, with
+    /// filters of each kind, bytes among them, and a raw WHERE. One with a
+    /// filter whose value reads as bytes is one message once the table's
+    /// shape is known, and is read again, right, where the byte string
+    /// columns have changed since; with no shape known it is read in three
+    /// round trips, as before.
+    #[tokio::test]
+    async fn a_count_in_one_message_is_the_count_the_binary_protocol_reads() {
+        use crate::FilterOp;
+        use std::sync::atomic::Ordering;
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = table_of(
+            &url,
+            "counted_types",
+            "id int PRIMARY KEY, vc varchar(40), vb varbinary(8), d double, dt datetime(3)",
+            "(1, 'O''Brien', x'00ff', 0.25, '2024-01-02 03:04:05.120'), \
+             (2, NULL, x'61', NULL, NULL), (3, 'é', x'', -1e300, '1999-12-31 23:59:59')",
+        )
+        .await;
+        let mut raw = RowQuery::new(object.clone(), 10);
+        raw.raw_where = Some("dt > '2000-01-01' -- ? :x".into());
+        let mut queries = vec![RowQuery::new(object.clone(), 10), raw];
+        for (column, op, value) in [
+            ("vc", FilterOp::Eq, "O'Brien"),
+            ("vc", FilterOp::Contains, "%"),
+            ("vc", FilterOp::Eq, "É"),
+            ("d", FilterOp::Lt, "0.3"),
+            ("dt", FilterOp::Ge, "2024-01-02 03:04:05.12"),
+            ("vb", FilterOp::In, "0x00ff, 0x61"),
+            ("vb", FilterOp::Eq, "0x"),
+            ("vc", FilterOp::IsNull, ""),
+        ] {
+            queries.push(filtered(&object, column, op, value));
+        }
+        let shape = Shape {
+            key: vec!["id".into()],
+            binary: vec!["vb".into()],
+            floats: false,
+        };
+        for access in [Access::ReadOnly, Access::Writable] {
+            let conn = session_as(&url, access).await;
+            let mut session = conn.conn.lock().await;
+            for query in &queries {
+                let sql = Dialect::MySql
+                    .count_rows(query, &shape.classes(query))
+                    .unwrap();
+                let three = {
+                    begin_read(&mut session).await.unwrap();
+                    let row = count(&mut session, &sql).await;
+                    end_read(&mut session, row).await.unwrap()
+                };
+                let three = from_row::<u64>(three.unwrap()).unwrap();
+                let one = count_in_one(&mut session, query, Some(&shape)).await;
+                assert_eq!(one, Ok(Some(three)), "{access:?} {query:?}");
+                assert!(!status(&session).contains(StatusFlags::SERVER_STATUS_IN_TRANS));
+            }
+        }
+        let bytes = filtered(&object, "vb", FilterOp::In, "0x00ff, 0x61");
+        let (conn, asked) = counted_session(&url, Access::ReadOnly).await;
+        let mut trips = Vec::new();
+        for known in [None, Some(shape.clone()), Some(Shape::default())] {
+            if let Some(known) = known {
+                conn.remember(&object, known);
+            }
+            let before = asked.load(Ordering::SeqCst);
+            assert_eq!(conn.count_rows(&bytes).await, Ok(2));
+            trips.push(asked.load(Ordering::SeqCst) - before);
+        }
+        // With the statement's prepare the first time; a shape that had no
+        // byte string column is read again the other way.
+        assert_eq!(trips, [4, 1, 4]);
+        assert!(!in_transaction(&conn).await);
+    }
+
+    /// The driver reads a row as long as the server's limit allows, and a
+    /// statement over that limit loses the session, which the server
+    /// closes: the server's own limit is the one that holds.
+    #[tokio::test]
+    async fn the_servers_packet_limit_is_the_one_that_holds() {
+        let Some(url) = test_url() else {
+            return;
+        };
+        let session = session(&url).await;
+        let mut conn = session.conn.lock().await;
+        let limit: usize = conn
+            .query_first("SELECT @@max_allowed_packet")
+            .await
+            .unwrap()
+            .unwrap();
+        // Longer than the driver's own default, 4 MiB, where the server
+        // allows that (MySQL 8 64 MiB, MariaDB 16 MiB by default).
+        let long = limit - 1024;
+        if long > 4 << 20 {
+            let row: Option<Vec<u8>> = conn
+                .query_first(format!("SELECT REPEAT('x', {long})"))
+                .await
+                .unwrap();
+            assert_eq!(row.map(|row| row.len()), Some(long));
+        } else {
+            eprintln!("skipped the long row: the server's limit is {limit}");
+        }
+        let over = format!("SELECT '{}'", "y".repeat(limit));
+        let error = query_error(conn.query_drop(&over).await.unwrap_err());
+        assert!(error.is_connection_lost(), "{error:?}");
     }
 
     /// Opening a table asks the server twice: its structure, with what its
@@ -4113,9 +5302,900 @@ mod tests {
         }
     }
 
+    /// Opening a table the session knows the shape of is one message: its
+    /// structure and its first page together, and no transaction left open.
+    #[tokio::test]
+    async fn opening_a_table_asks_the_server_once() {
+        use std::sync::atomic::Ordering;
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        for access in [Access::ReadOnly, Access::Writable] {
+            let (conn, asked) = counted_session(&url, access).await;
+            // An earlier open has read the table's shape.
+            conn.describe(&object).await.unwrap();
+            let before = asked.load(Ordering::SeqCst);
+            let (structure, page) = conn
+                .open(&object, &RowQuery::new(object.clone(), 1), &StopFlag::new())
+                .await;
+            let messages = asked.load(Ordering::SeqCst) - before;
+            assert_eq!(structure.unwrap().primary_key, ["id"], "{access:?}");
+            let page = page.unwrap();
+            assert_eq!(page.rows.len(), 1, "{access:?}");
+            assert!(page.has_more && page.ordered_by_key, "{access:?}");
+            assert_eq!(messages, 1, "{access:?}");
+            assert!(!in_transaction(&conn).await, "{access:?}");
+        }
+    }
+
+    /// The first open of a table the listing named is one message: the
+    /// listing read the shape of each table it names, and is still one
+    /// message itself. The page is in the key's order.
+    #[tokio::test]
+    async fn the_first_open_asks_the_server_once() {
+        use std::sync::atomic::Ordering;
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        for access in [Access::ReadOnly, Access::Writable] {
+            let (conn, asked) = counted_session(&url, access).await;
+            let before = asked.load(Ordering::SeqCst);
+            let listed = conn.list_objects(&object.schema).await.unwrap();
+            let messages = asked.load(Ordering::SeqCst) - before;
+            assert!(listed.iter().any(|listed| listed.name == object.name));
+            assert_eq!(messages, 1, "{access:?}");
+            let before = asked.load(Ordering::SeqCst);
+            let (structure, page) = conn
+                .open(
+                    &object,
+                    &RowQuery::new(object.clone(), 10),
+                    &StopFlag::new(),
+                )
+                .await;
+            let messages = asked.load(Ordering::SeqCst) - before;
+            assert_eq!(structure.unwrap().primary_key, ["id"], "{access:?}");
+            let page = page.unwrap();
+            let ids: Vec<_> = page.rows.iter().map(|row| row[0].clone()).collect();
+            assert_eq!(ids, [Value::Int(1), Value::Int(2), Value::Int(3)]);
+            assert!(page.ordered_by_key, "{access:?}");
+            assert_eq!(messages, 1, "{access:?}");
+            assert!(!in_transaction(&conn).await, "{access:?}");
+        }
+    }
+
+    /// The schemas and a schema's tables are one message on a fresh
+    /// session, and the listing in it reads the shape of each table it
+    /// names: the first open of one is one message too.
+    #[tokio::test]
+    async fn listing_the_tree_asks_the_server_once() {
+        use std::sync::atomic::Ordering;
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        for access in [Access::ReadOnly, Access::Writable] {
+            let (conn, asked) = counted_session(&url, access).await;
+            let before = asked.load(Ordering::SeqCst);
+            let (schemas, objects) = conn.list_tree(&object.schema).await;
+            let messages = asked.load(Ordering::SeqCst) - before;
+            assert_eq!(messages, 1, "{access:?}");
+            let schemas = schemas.unwrap();
+            assert!(schemas.contains(&object.schema), "{access:?} {schemas:?}");
+            let objects = objects.unwrap();
+            assert!(objects.iter().any(|listed| listed.name == object.name));
+            for listed in &objects {
+                let listed = ObjectRef::new(&object.schema, &listed.name);
+                assert!(conn.known_shape(&listed).is_some(), "{access:?} {listed:?}");
+            }
+            assert!(!in_transaction(&conn).await, "{access:?}");
+            let before = asked.load(Ordering::SeqCst);
+            let (structure, page) = conn
+                .open(
+                    &object,
+                    &RowQuery::new(object.clone(), 10),
+                    &StopFlag::new(),
+                )
+                .await;
+            let messages = asked.load(Ordering::SeqCst) - before;
+            assert_eq!(structure.unwrap().primary_key, ["id"], "{access:?}");
+            assert!(page.unwrap().ordered_by_key, "{access:?}");
+            assert_eq!(messages, 1, "{access:?}");
+        }
+    }
+
+    /// A question of the listing's the server refuses, in the tree's one
+    /// message, leaves the schemas answered before it, and the listing:
+    /// only the shapes are not read, and none is remembered.
+    #[tokio::test]
+    async fn a_refusal_in_the_tree_leaves_the_schemas() {
+        use std::sync::atomic::Ordering;
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        let refused = "SELECT * FROM information_schema.no_such_view";
+        for access in [Access::ReadOnly, Access::Writable] {
+            let (conn, asked) = counted_session(&url, access).await;
+            let before = asked.load(Ordering::SeqCst);
+            let (schemas, objects) = conn.tree_with(&object.schema, refused).await;
+            assert_eq!(asked.load(Ordering::SeqCst) - before, 1, "{access:?}");
+            let schemas = schemas.unwrap();
+            assert!(schemas.contains(&object.schema), "{access:?} {schemas:?}");
+            let objects = objects.unwrap();
+            assert!(objects.iter().any(|listed| listed.name == object.name));
+            for listed in &objects {
+                let listed = ObjectRef::new(&object.schema, &listed.name);
+                assert_eq!(conn.known_shape(&listed), None, "{access:?} {listed:?}");
+            }
+            assert!(!in_transaction(&conn).await, "{access:?}");
+        }
+    }
+
+    /// The tree is what listing the schemas and then the schema's tables
+    /// answers, on a schema that is not there too. Other tests make and
+    /// drop tables meanwhile: the two are asked again, a few times, until
+    /// they read the same moment.
+    #[tokio::test]
+    async fn the_tree_is_the_schemas_then_the_schemas_tables() {
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        for access in [Access::ReadOnly, Access::Writable] {
+            let conn = session_as(&url, access).await;
+            let apart = session_as(&url, access).await;
+            for schema in [object.schema.as_str(), "no_such_schema"] {
+                let mut tries = 0;
+                let (read, alone) = loop {
+                    let (schemas, objects) = conn.list_tree(schema).await;
+                    let read = (schemas.unwrap(), objects.unwrap());
+                    let alone = (
+                        apart.list_schemas().await.unwrap(),
+                        apart.list_objects(schema).await.unwrap(),
+                    );
+                    tries += 1;
+                    if read == alone || tries == 10 {
+                        break (read, alone);
+                    }
+                };
+                assert_eq!(read, alone, "{access:?} {schema}");
+                assert!(read.0.contains(&object.schema), "{access:?} {schema}");
+                assert_eq!(
+                    read.1.is_empty(),
+                    schema == "no_such_schema",
+                    "{access:?} {schema}"
+                );
+            }
+        }
+    }
+
+    /// The start of the name of each table of
+    /// [`the_listing_remembers_the_shape_each_object_has`].
+    const LISTED_SHAPES: &str = "ls_";
+
+    /// A connection of the test user's own, outside any session, to set up
+    /// and change tables with.
+    async fn admin(url: &str) -> mysql_async::Conn {
+        let opts = Opts::from_url(&format!("{url}?prefer_socket=false")).unwrap();
+        mysql_async::Conn::new(opts).await.unwrap()
+    }
+
+    /// The listing as it was asked before it read shapes too, prepared and
+    /// bound: the name, whether a view, the estimate of a table.
+    async fn listed_bound(conn: &Conn, schema: &str) -> Vec<(String, bool, Option<u64>)> {
+        let rows: Vec<(String, String, Option<u64>)> = conn
+            .catalog(
+                &format!(
+                    "SELECT table_name, table_type, table_rows FROM information_schema.tables \
+                     WHERE table_schema = ? ORDER BY CAST(table_name AS BINARY) \
+                     LIMIT {MAX_LISTED}"
+                ),
+                (schema,),
+            )
+            .await
+            .unwrap();
+        rows.into_iter()
+            .map(|(name, kind, estimate)| {
+                let view = kind.contains("VIEW");
+                (name, view, if view { None } else { estimate })
+            })
+            .collect()
+    }
+
+    /// The shape the listing remembers of each table and view is the one
+    /// its structure reads: keys of two columns out of the table's order;
+    /// no key; byte string columns of each kind, one in a key; FLOATs of
+    /// each way to write one, and a FLOAT(30), which is a DOUBLE; names to
+    /// quote, and names whose order changes with case; views. Every listed
+    /// object has a shape. The listing is what it was, in its order, with
+    /// the schema named in another case too (MariaDB's catalog compares
+    /// names without case). The tables are the test's own, in a schema
+    /// other tests change at the same time: they are made where they are
+    /// missing, and left for the next run.
+    #[tokio::test]
+    async fn the_listing_remembers_the_shape_each_object_has() {
+        let Some(url) = test_url() else {
+            return;
+        };
+        let mut admin = admin(&url).await;
+        let schema: String = admin
+            .query_first("SELECT DATABASE()")
+            .await
+            .unwrap()
+            .unwrap();
+        // Made only where they are not all there as below, by their count
+        // and their columns': DDL each run would hold up the tests beside
+        // this one, on the same schema.
+        let made: Option<(i64, i64)> = admin
+            .query_first(
+                "SELECT COUNT(DISTINCT table_name), COUNT(*) FROM information_schema.columns \
+                 WHERE table_schema = DATABASE() AND table_name LIKE 'ls\\_%'",
+            )
+            .await
+            .unwrap();
+        if made != Some((12, 29)) {
+            admin
+                .query_drop(
+                    "DROP VIEW IF EXISTS ls_a_view, ls_float_view; \
+                 DROP TABLE IF EXISTS ls_composite, ls_no_key, ls_plain, `ls_Odd \"Name\"`, \
+                     `ls_it's`, ls_byte_key, `ls_Upper`, ls__under, ls_floats, ls_doubles; \
+                 CREATE TABLE ls_composite (a int, b int, c varbinary(8), d text, \
+                     PRIMARY KEY (b, a)); \
+                 CREATE TABLE ls_no_key (x int, y blob, z binary(4)); \
+                 CREATE TABLE ls_plain (x int); \
+                 CREATE TABLE `ls_Odd \"Name\"` (`col x` int PRIMARY KEY, `B` tinyblob); \
+                 CREATE TABLE `ls_it's` (id int PRIMARY KEY, m mediumblob, l longblob); \
+                 CREATE TABLE ls_byte_key (v int, k varbinary(16) PRIMARY KEY); \
+                 CREATE TABLE `ls_Upper` (`Id` int PRIMARY KEY); \
+                 CREATE TABLE ls__under (z int, y int, x int, PRIMARY KEY (x, z)); \
+                 CREATE TABLE ls_floats (id int PRIMARY KEY, f float, u float unsigned, \
+                     p float(7,4)); \
+                 CREATE TABLE ls_doubles (id int PRIMARY KEY, d double, w float(30)); \
+                 CREATE VIEW ls_a_view AS SELECT a, c FROM ls_composite; \
+                 CREATE VIEW ls_float_view AS SELECT f FROM ls_floats",
+                )
+                .await
+                .unwrap();
+        }
+        let ours = |name: &str| name.starts_with(LISTED_SHAPES);
+        let conn = session(&url).await;
+        let listed = conn.list_objects(&schema).await.unwrap();
+        let listed: Vec<_> = listed
+            .into_iter()
+            .filter(|listed| ours(&listed.name))
+            .collect();
+        let names: Vec<_> = listed.iter().map(|listed| listed.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "ls_Odd \"Name\"",
+                "ls_Upper",
+                "ls__under",
+                "ls_a_view",
+                "ls_byte_key",
+                "ls_composite",
+                "ls_doubles",
+                "ls_float_view",
+                "ls_floats",
+                "ls_it's",
+                "ls_no_key",
+                "ls_plain",
+            ]
+        );
+        for schema in [schema.clone(), schema.to_uppercase()] {
+            let now: Vec<_> = conn
+                .list_objects(&schema)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|listed| ours(&listed.name))
+                .map(|listed| {
+                    let view = listed.kind == ObjectKind::View;
+                    (listed.name, view, listed.estimated_rows)
+                })
+                .collect();
+            let mut before = listed_bound(&conn, &schema).await;
+            before.retain(|(name, ..)| ours(name));
+            assert_eq!(now, before, "{schema}");
+        }
+        let apart = session(&url).await;
+        for listed in &listed {
+            let object = ObjectRef::new(&schema, &listed.name);
+            apart.describe(&object).await.unwrap();
+            assert_eq!(
+                conn.known_shape(&object),
+                apart.known_shape(&object),
+                "{object:?}"
+            );
+        }
+        let shape = |name: &str| conn.known_shape(&ObjectRef::new(&schema, format!("ls_{name}")));
+        let shape_of = |key: &[&str], binary: &[&str], floats: bool| {
+            Some(Shape {
+                key: key.iter().map(|name| name.to_string()).collect(),
+                binary: binary.iter().map(|name| name.to_string()).collect(),
+                floats,
+            })
+        };
+        assert_eq!(shape("composite"), shape_of(&["b", "a"], &["c"], false));
+        assert_eq!(shape("no_key"), shape_of(&[], &["y", "z"], false));
+        assert_eq!(shape("plain"), shape_of(&[], &[], false));
+        assert_eq!(shape("Odd \"Name\""), shape_of(&["col x"], &["B"], false));
+        assert_eq!(shape("it's"), shape_of(&["id"], &["m", "l"], false));
+        assert_eq!(shape("byte_key"), shape_of(&["k"], &["k"], false));
+        assert_eq!(shape("_under"), shape_of(&["x", "z"], &[], false));
+        assert_eq!(shape("floats"), shape_of(&["id"], &[], true));
+        assert_eq!(shape("doubles"), shape_of(&["id"], &[], false));
+        assert_eq!(shape("a_view"), shape_of(&[], &["c"], false));
+        assert_eq!(shape("float_view"), shape_of(&[], &[], true));
+    }
+
+    /// The shapes failing on the server leaves the listing as it is, and
+    /// the session remembers no shape: the open reads it first, as it did
+    /// before the listing read shapes.
+    #[tokio::test]
+    async fn a_failed_shape_read_leaves_the_listing() {
+        use std::sync::atomic::Ordering;
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        let refused = "SELECT * FROM information_schema.no_such_view";
+        let (conn, asked) = counted_session(&url, Access::ReadOnly).await;
+        let before = asked.load(Ordering::SeqCst);
+        let listed = conn.listed_with(&object.schema, refused).await.unwrap();
+        assert_eq!(asked.load(Ordering::SeqCst) - before, 1);
+        assert!(listed.iter().any(|listed| listed.name == object.name));
+        for listed in &listed {
+            let listed = ObjectRef::new(&object.schema, &listed.name);
+            assert_eq!(conn.known_shape(&listed), None, "{listed:?}");
+        }
+        assert!(!in_transaction(&conn).await);
+        let (structure, page) = conn
+            .open(
+                &object,
+                &RowQuery::new(object.clone(), 10),
+                &StopFlag::new(),
+            )
+            .await;
+        assert_eq!(structure.unwrap().primary_key, ["id"]);
+        assert!(page.unwrap().ordered_by_key);
+    }
+
+    /// A cancel that lands on the shapes' questions keeps the listing,
+    /// answered before them, and the session remembers no shape. It reads
+    /// on after, in no transaction. The cancel goes once the server shows
+    /// the test's own `SLEEP`, one for each pass (see
+    /// [`runs_on_the_server`]).
+    #[tokio::test]
+    async fn a_cancel_on_the_listings_shapes_keeps_the_listing() {
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        for (pass, access) in [Access::ReadOnly, Access::Writable].into_iter().enumerate() {
+            let marker = format!("SLEEP(53.{})", pass + 1);
+            let sleeping = format!("SELECT name, name FROM trips WHERE {marker} = 0");
+            let conn = session_as(&url, access).await;
+            let cancel = conn.cancel_handle();
+            let mut admin = admin(&url).await;
+            let cancelling = async {
+                runs_on_the_server(&mut admin, &marker).await;
+                cancel.cancel().await
+            };
+            let started = Instant::now();
+            let (listed, cancelled) =
+                tokio::join!(conn.listed_with(&object.schema, &sleeping), cancelling);
+            cancelled.unwrap();
+            let took = started.elapsed();
+            assert!(took < Duration::from_secs(5), "{access:?} {took:?}");
+            let listed = listed.unwrap();
+            assert!(listed.iter().any(|listed| listed.name == object.name));
+            for listed in &listed {
+                let listed = ObjectRef::new(&object.schema, &listed.name);
+                assert_eq!(conn.known_shape(&listed), None, "{access:?} {listed:?}");
+            }
+            assert!(!in_transaction(&conn).await, "{access:?}");
+            conn.list_objects(&object.schema).await.unwrap();
+            assert_eq!(
+                conn.known_shape(&object).map(|shape| shape.key),
+                Some(vec!["id".to_owned()]),
+                "{access:?}"
+            );
+        }
+    }
+
+    /// A session lost while the shapes are read fails the listing, though
+    /// it was answered: the caller hears that the session is gone. The
+    /// keys' question is two here, one that answers at once and one that
+    /// sleeps, so that the loss comes once the listing's answer is read
+    /// to its end (which reads the next answer's start). The sleep is on
+    /// no table, and the test's own (see [`runs_on_the_server`]): once the
+    /// server shows it, the test's own connection kills the session's.
+    #[tokio::test]
+    async fn a_session_lost_on_the_listings_shapes_fails_the_listing() {
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        let sleeping = "SELECT 'a', 'b' FROM DUAL WHERE false; \
+                        SELECT 'a', 'b' FROM DUAL WHERE SLEEP(53.9) = 0";
+        let conn = session(&url).await;
+        let mut admin = admin(&url).await;
+        let killing = async {
+            runs_on_the_server(&mut admin, "SLEEP(53.9)").await;
+            admin.query_drop(format!("KILL {}", conn.id)).await.unwrap();
+        };
+        let (listed, ()) = tokio::join!(conn.listed_with(&object.schema, sleeping), killing);
+        let error = listed.unwrap_err();
+        assert!(error.is_connection_lost(), "{error:?}");
+        assert_eq!(conn.known_shape(&object), None);
+    }
+
+    /// The primary key `object` has now, by the test's own connection.
+    async fn key_of(admin: &mut mysql_async::Conn, object: &ObjectRef) -> Vec<String> {
+        admin
+            .exec(PRIMARY_KEY, (&object.schema, &object.name))
+            .await
+            .unwrap()
+    }
+
+    /// A key that changed after the listing read the table's shape is the
+    /// key the open shows, and the order of its page, which is read again
+    /// from the shape read with it. The table is made once and kept: each
+    /// pass moves its key, from `a` to `b` and back, and nothing else
+    /// changes it, so that the tests beside this one wait on no DDL but
+    /// those two.
+    #[tokio::test]
+    async fn an_open_after_the_listing_shows_a_key_changed_since() {
+        use std::sync::atomic::Ordering;
+        let Some(url) = test_url() else {
+            return;
+        };
+        let mut admin = admin(&url).await;
+        let schema: String = admin
+            .query_first("SELECT DATABASE()")
+            .await
+            .unwrap()
+            .unwrap();
+        let object = ObjectRef::new(&schema, "key_changes_after_listing");
+        if key_of(&mut admin, &object).await != ["a"] {
+            admin
+                .query_drop(
+                    "DROP TABLE IF EXISTS key_changes_after_listing; \
+                     CREATE TABLE key_changes_after_listing (a int PRIMARY KEY, b int NOT NULL); \
+                     INSERT INTO key_changes_after_listing VALUES (1, 3), (2, 2), (3, 1)",
+                )
+                .await
+                .unwrap();
+        }
+        let passes = [
+            (Access::ReadOnly, ["a"], ["b"], [3, 2, 1]),
+            (Access::Writable, ["b"], ["a"], [1, 2, 3]),
+        ];
+        for (access, from, to, firsts) in passes {
+            let (conn, asked) = counted_session(&url, access).await;
+            conn.list_objects(&object.schema).await.unwrap();
+            assert_eq!(conn.known_shape(&object).unwrap().key, from, "{access:?}");
+            admin
+                .query_drop(format!(
+                    "ALTER TABLE key_changes_after_listing DROP PRIMARY KEY, ADD PRIMARY KEY ({})",
+                    to[0]
+                ))
+                .await
+                .unwrap();
+            let before = asked.load(Ordering::SeqCst);
+            let (structure, page) = conn
+                .open(
+                    &object,
+                    &RowQuery::new(object.clone(), 10),
+                    &StopFlag::new(),
+                )
+                .await;
+            let messages = asked.load(Ordering::SeqCst) - before;
+            assert_eq!(structure.unwrap().primary_key, to, "{access:?}");
+            let page = page.unwrap();
+            let shown: Vec<_> = page.rows.iter().map(|row| row[0].clone()).collect();
+            assert_eq!(shown, firsts.map(Value::Int), "{access:?}");
+            assert!(page.ordered_by_key, "{access:?}");
+            // The open's message, then the page read the other way: its
+            // start with the shape, its statement's prepare, its run and
+            // its rollback.
+            assert_eq!(messages, 5, "{access:?}");
+            assert!(!in_transaction(&conn).await, "{access:?}");
+        }
+    }
+
+    /// The backend runs an open on a task it spawns: its future must be
+    /// `Send`. This fails to compile, not to run.
+    #[test]
+    fn an_open_can_run_on_a_spawned_task() {
+        fn send<T: Send>(_: &T) {}
+        let _check = |conn: &Conn, object: &ObjectRef, query: &RowQuery| {
+            send(&conn.open(object, query, &StopFlag::new()))
+        };
+    }
+
+    /// What a fresh session answers for `object`'s structure and then for
+    /// `query`'s page, each read on its own.
+    async fn read_apart(
+        url: &str,
+        object: &ObjectRef,
+        query: &RowQuery,
+    ) -> (Result<Structure>, Result<RowPage>) {
+        let apart = session(url).await;
+        let structure = apart.describe(object).await;
+        (structure, apart.fetch_rows(query).await)
+    }
+
+    /// Whether two pages hold the same: their columns, rows and how they
+    /// end (not how long they took).
+    fn same_page(one: &RowPage, other: &RowPage) -> bool {
+        one.columns == other.columns
+            && one.rows == other.rows
+            && one.has_more == other.has_more
+            && one.ordered_by_key == other.ordered_by_key
+    }
+
+    /// Opening a table the session has not read the shape of reads its
+    /// structure, which reads the shape, and then its first page: twice.
+    /// What it answers is what the two read one after the other answer.
+    #[tokio::test]
+    async fn opening_a_table_first_reads_its_structure() {
+        use std::sync::atomic::Ordering;
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        let query = RowQuery::new(object.clone(), 1);
+        let (conn, asked) = counted_session(&url, Access::ReadOnly).await;
+        let before = asked.load(Ordering::SeqCst);
+        let (structure, page) = conn.open(&object, &query, &StopFlag::new()).await;
+        assert_eq!(asked.load(Ordering::SeqCst) - before, 2);
+        assert!(!in_transaction(&conn).await);
+        let (described, fetched) = read_apart(&url, &object, &query).await;
+        assert_eq!(structure.unwrap(), described.unwrap());
+        let (page, fetched) = (page.unwrap(), fetched.unwrap());
+        assert!(same_page(&page, &fetched), "{page:?} {fetched:?}");
+        assert_eq!(page.rows[0][0], Value::Int(1));
+        assert!(page.has_more && page.ordered_by_key);
+    }
+
+    /// A table with a FLOAT is opened as its structure and then its page,
+    /// which is read through the binary protocol (see
+    /// `a_table_with_a_float_has_its_pages_read_through_the_binary_protocol`),
+    /// and answers what the two read one after the other answer.
+    #[tokio::test]
+    async fn opening_a_table_with_a_float_reads_it_apart() {
+        use std::sync::atomic::Ordering;
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = table_of(
+            &url,
+            "opened_floats",
+            "id int PRIMARY KEY, f float",
+            "(1, 1.2345679), (2, 16777217)",
+        )
+        .await;
+        let query = RowQuery::new(object.clone(), 10);
+        let (conn, asked) = counted_session(&url, Access::ReadOnly).await;
+        conn.describe(&object).await.unwrap();
+        let before = asked.load(Ordering::SeqCst);
+        let (structure, page) = conn.open(&object, &query, &StopFlag::new()).await;
+        // The structure, then the page's three round trips and its
+        // statement's prepare.
+        assert_eq!(asked.load(Ordering::SeqCst) - before, 5);
+        assert!(!in_transaction(&conn).await);
+        let (described, fetched) = read_apart(&url, &object, &query).await;
+        assert_eq!(structure.unwrap(), described.unwrap());
+        let (page, fetched) = (page.unwrap(), fetched.unwrap());
+        assert!(same_page(&page, &fetched), "{page:?} {fetched:?}");
+        let floats: Vec<&Value> = page.rows.iter().map(|row| &row[1]).collect();
+        assert_eq!(
+            floats,
+            [&Value::Float(1.2345679), &Value::Float(16777216.0)]
+        );
+    }
+
+    /// An open of a table that is not there says so for each part: the
+    /// structure that the table is missing, the page what the server said
+    /// of its statement. So it does where the session read the table's
+    /// shape before it was dropped, in one message. No transaction is left
+    /// open, and the session reads on.
+    #[tokio::test]
+    async fn opening_a_missing_table_fails_each_part_on_its_own() {
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        let gone = table_of(&url, "opened_gone", "id int PRIMARY KEY", "(1)").await;
+        let never = ObjectRef {
+            schema: object.schema.clone(),
+            name: "opened_never".into(),
+        };
+        let conn = session(&url).await;
+        conn.describe(&gone).await.unwrap();
+        {
+            let _turn = TRIPS.lock().await;
+            let opts = Opts::from_url(&format!("{url}?prefer_socket=false")).unwrap();
+            let mut admin = mysql_async::Conn::new(opts).await.unwrap();
+            admin.query_drop("DROP TABLE opened_gone").await.unwrap();
+        }
+        for missing in [never, gone] {
+            let (structure, page) = conn
+                .open(
+                    &missing,
+                    &RowQuery::new(missing.clone(), 10),
+                    &StopFlag::new(),
+                )
+                .await;
+            let error = structure.unwrap_err().to_string();
+            assert!(error.contains("no such table or view"), "{error}");
+            let error = page.unwrap_err().to_string();
+            assert!(error.contains("doesn't exist"), "{error}");
+            assert!(!in_transaction(&conn).await, "{}", missing.name);
+        }
+        let (structure, page) = conn
+            .open(
+                &object,
+                &RowQuery::new(object.clone(), 10),
+                &StopFlag::new(),
+            )
+            .await;
+        assert_eq!(structure.unwrap().primary_key, ["id"]);
+        assert_eq!(page.unwrap().rows.len(), 3);
+    }
+
+    /// The message an open of `query`'s table sends from `conn` as it
+    /// stands, which knows the table's shape.
+    async fn sent_by_open(conn: &Conn, query: &RowQuery) -> OpenMessage {
+        let shape = conn.known_shape(&query.object).unwrap();
+        let (sql, values) = page_statement(query, &shape).unwrap().unwrap();
+        let session = conn.conn.lock().await;
+        open_message(&session, &conn.version, &query.object, &sql.text, &values)
+    }
+
+    /// `steps` as one message's text, as the proxy of [`swapping_session`]
+    /// is to find it.
+    fn as_sent(steps: &[String]) -> &'static str {
+        Box::leak(steps.join("; ").into_boxed_str())
+    }
+
+    /// A session opened as `access` whose proxy swaps the message an open
+    /// of `query`'s table sends (see [`sent_by_open`]) for `instead`, made
+    /// from its steps; or, `alone`, the CHECK constraints' question sent on
+    /// its own. The session knows the table's shape.
+    async fn swapping_an_open(
+        url: &str,
+        access: Access,
+        query: &RowQuery,
+        alone: bool,
+        instead: impl FnOnce(&mut OpenMessage),
+    ) -> (Conn, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        // What the session sends: the text to find, the whole message or
+        // its last step.
+        let sent = |message: &OpenMessage| match alone {
+            true => as_sent(&message.steps[message.rolled_back + 1..]),
+            false => as_sent(&message.steps),
+        };
+        let plain = session_as(url, access).await;
+        plain.describe(&query.object).await.unwrap();
+        let mut message = sent_by_open(&plain, query).await;
+        let (whole, found) = (as_sent(&message.steps), sent(&message));
+        instead(&mut message);
+        let swap = sent(&message);
+        assert_ne!(swap, found);
+        let (conn, asked) = swapping_session(url, access, (found, swap)).await;
+        conn.describe(&query.object).await.unwrap();
+        // The swapped session sends what the plain one would.
+        assert_eq!(as_sent(&sent_by_open(&conn, query).await.steps), whole);
+        (conn, asked)
+    }
+
+    /// A server that refuses an open's checks question, which goes last,
+    /// still gives the structure, after asking the other way, and the
+    /// page. One that refuses a question of the structure before the page
+    /// fails the structure, ends the message's transaction, and reads the
+    /// page on its own. The proxy swaps the message for one whose question
+    /// names a view that does not exist.
+    #[tokio::test]
+    async fn a_refused_question_in_an_opens_message() {
+        use std::sync::atomic::Ordering;
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        let query = RowQuery::new(object.clone(), 10);
+        let expected = session(&url)
+            .await
+            .describe_one_by_one(&object)
+            .await
+            .unwrap();
+        // The message, then the other way's question for the checks, which
+        // both servers refuse as they prepare it; the message, its
+        // rollback, then the page alone. Where nothing was swapped, the
+        // message alone.
+        for (view, fails, messages) in [
+            ("information_schema.check_constraints", false, 2),
+            ("information_schema.columns", true, 3),
+        ] {
+            let (conn, asked) =
+                swapping_an_open(&url, Access::ReadOnly, &query, false, |message| {
+                    for step in &mut message.steps {
+                        *step = step.replace(view, "information_schema.no_such_view");
+                    }
+                })
+                .await;
+            let before = asked.load(Ordering::SeqCst);
+            let (structure, page) = conn.open(&object, &query, &StopFlag::new()).await;
+            let sent = asked.load(Ordering::SeqCst) - before;
+            if fails {
+                assert!(
+                    matches!(structure, Err(Error::Query { .. })),
+                    "{structure:?}"
+                );
+            } else {
+                // `trips` has no CHECK, so no list of values either way.
+                assert_eq!(structure.as_ref(), Ok(&expected));
+            }
+            assert_eq!(sent, messages, "{view}");
+            assert_eq!(page.unwrap().rows.len(), 3, "{view}");
+            assert!(!in_transaction(&conn).await, "{view}");
+        }
+    }
+
+    /// A statement over `trips` that sleeps for each of its rows, which a
+    /// cancel stops: in place of a question an open's message asks.
+    /// `marker` is a `SLEEP(…)` of the test's own (see
+    /// [`runs_on_the_server`]).
+    fn slow(marker: &str) -> String {
+        format!("SELECT name FROM trips WHERE {marker} = 0")
+    }
+
+    /// `conn`'s open of `query`, cancelled once the `SLEEP` that `marker`
+    /// names sleeps on the server, and how long it took.
+    async fn open_cancelled(
+        url: &str,
+        conn: &Conn,
+        query: &RowQuery,
+        marker: &str,
+    ) -> ((Result<Structure>, Result<RowPage>), Duration) {
+        let cancel = conn.cancel_handle();
+        let opts = Opts::from_url(&format!("{url}?prefer_socket=false")).unwrap();
+        let mut admin = mysql_async::Conn::new(opts).await.unwrap();
+        let cancelling = async {
+            runs_on_the_server(&mut admin, marker).await;
+            cancel.cancel().await
+        };
+        let started = Instant::now();
+        let page_stop = StopFlag::new();
+        let (opened, cancelled) =
+            tokio::join!(conn.open(&query.object, query, &page_stop), cancelling);
+        cancelled.unwrap();
+        (opened, started.elapsed())
+    }
+
+    /// A cancel that lands on a question of an open's structure stops the
+    /// message before the page: both are cancelled, no transaction is left
+    /// open, and the next open reads both. The proxy swaps the comment's
+    /// question for a slow one.
+    #[tokio::test]
+    async fn a_cancel_on_an_opens_structure_cancels_both() {
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        let query = RowQuery::new(object.clone(), 10);
+        for (pass, access) in [Access::ReadOnly, Access::Writable].into_iter().enumerate() {
+            // A pass of its own: the server can still show the last pass's
+            // statement, killed, as sleeping.
+            let marker = format!("SLEEP(36.{})", pass + 1);
+            let (conn, _) = swapping_an_open(&url, access, &query, false, |message| {
+                // The comment's question: the fifth of the structure's.
+                message.steps[message.asked + 4] = slow(&marker);
+            })
+            .await;
+            let ((structure, page), took) = open_cancelled(&url, &conn, &query, &marker).await;
+            assert_eq!(structure, Err(Error::Cancelled), "{access:?}");
+            assert_eq!(page.unwrap_err(), Error::Cancelled, "{access:?}");
+            assert!(took < Duration::from_secs(5), "{took:?}");
+            assert!(!in_transaction(&conn).await, "{access:?}");
+            let (structure, page) = conn.open(&object, &query, &StopFlag::new()).await;
+            assert_eq!(structure.unwrap().primary_key, ["id"], "{access:?}");
+            assert_eq!(page.unwrap().rows.len(), 3, "{access:?}");
+        }
+    }
+
+    /// A cancel that lands on an open's checks question, after its
+    /// rollback, cancels the structure and keeps the page, which ran
+    /// before it. No transaction is left open.
+    #[tokio::test]
+    async fn a_cancel_on_an_opens_checks_keeps_its_page() {
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        let query = RowQuery::new(object.clone(), 10);
+        for (pass, access) in [Access::ReadOnly, Access::Writable].into_iter().enumerate() {
+            // A pass of its own: the server can still show the last pass's
+            // statement, killed, as sleeping.
+            let marker = format!("SLEEP(37.{})", pass + 1);
+            let (conn, _) = swapping_an_open(&url, access, &query, false, |message| {
+                message.steps[message.rolled_back + 1] = slow(&marker);
+            })
+            .await;
+            let ((structure, page), took) = open_cancelled(&url, &conn, &query, &marker).await;
+            assert_eq!(structure, Err(Error::Cancelled), "{access:?}");
+            assert_eq!(page.unwrap().rows.len(), 3, "{access:?}");
+            assert!(took < Duration::from_secs(5), "{took:?}");
+            assert!(!in_transaction(&conn).await, "{access:?}");
+        }
+    }
+
+    /// An open whose page fails stops its message there, so its checks
+    /// question is asked alone afterwards: a cancel that lands on it
+    /// cancels the structure, and the page keeps its own error. No
+    /// transaction is left open.
+    #[tokio::test]
+    async fn a_cancel_on_the_checks_asked_after_an_opens_page_failed() {
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        let mut query = RowQuery::new(object.clone(), 10);
+        query.raw_where = Some("no_such_column = 1".into());
+        let (conn, _) = swapping_an_open(&url, Access::ReadOnly, &query, true, |message| {
+            message.steps[message.rolled_back + 1] = slow("SLEEP(40)");
+        })
+        .await;
+        let ((structure, page), took) = open_cancelled(&url, &conn, &query, "SLEEP(40)").await;
+        assert_eq!(structure, Err(Error::Cancelled));
+        assert!(matches!(page, Err(Error::Query { .. })), "{page:?}");
+        assert!(took < Duration::from_secs(5), "{took:?}");
+        assert!(!in_transaction(&conn).await);
+    }
+
+    /// A cancel that lands on an open's page stops the page and keeps the
+    /// structure read before it in the same message. No transaction is left
+    /// open.
+    #[tokio::test]
+    async fn a_cancel_on_an_opens_page_keeps_its_structure() {
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = trips(&url).await;
+        for (pass, access) in [Access::ReadOnly, Access::Writable].into_iter().enumerate() {
+            // A pass of its own: the server can still show the last pass's
+            // statement, killed, as sleeping.
+            let marker = format!("SLEEP(50.{})", pass + 1);
+            let conn = session_as(&url, access).await;
+            let expected = conn.describe(&object).await.unwrap();
+            let mut slow = RowQuery::new(object.clone(), 10);
+            slow.raw_where = Some(format!("{marker} = 0"));
+            let cancel = conn.cancel_handle();
+            let opts = Opts::from_url(&format!("{url}?prefer_socket=false")).unwrap();
+            let mut admin = mysql_async::Conn::new(opts).await.unwrap();
+            let cancelling = async {
+                runs_on_the_server(&mut admin, &marker).await;
+                cancel.cancel().await
+            };
+            let started = Instant::now();
+            let page_stop = StopFlag::new();
+            let ((structure, page), cancelled) =
+                tokio::join!(conn.open(&object, &slow, &page_stop), cancelling);
+            cancelled.unwrap();
+            assert_eq!(structure, Ok(expected), "{access:?}");
+            assert_eq!(page.unwrap_err(), Error::Cancelled, "{access:?}");
+            assert!(started.elapsed() < Duration::from_secs(5));
+            assert!(!in_transaction(&conn).await, "{access:?}");
+        }
+    }
+
     /// A table made afresh by `admin`, from `columns` and `rows`, with
     /// strict modes off so that zero dates go in.
-    async fn table_of(url: &str, name: &str, columns: &str, rows: &str) -> ObjectRef {
+    pub(super) async fn table_of(url: &str, name: &str, columns: &str, rows: &str) -> ObjectRef {
         let _turn = TRIPS.lock().await;
         let opts = Opts::from_url(&format!("{url}?prefer_socket=false")).unwrap();
         let mut admin = mysql_async::Conn::new(opts).await.unwrap();
@@ -4330,6 +6410,46 @@ mod tests {
         assert!(!in_transaction(&conn).await);
     }
 
+    /// An open whose page was built from a key that has changed since,
+    /// and whose page was stopped meanwhile, does not read the page again
+    /// from the new key: the page answers as cancelled, the structure
+    /// shows the new key, and the message is the only one sent.
+    #[tokio::test]
+    async fn a_stopped_open_whose_key_changed_does_not_read_its_page_again() {
+        use std::sync::atomic::Ordering;
+        let Some(url) = test_url() else {
+            return;
+        };
+        let object = table_of(
+            &url,
+            "opened_rekeyed_stopped",
+            "id int PRIMARY KEY, other int NOT NULL",
+            "(1, 3), (2, 2), (3, 1)",
+        )
+        .await;
+        let (conn, asked) = counted_session(&url, Access::ReadOnly).await;
+        conn.describe(&object).await.unwrap();
+        {
+            let opts = Opts::from_url(&format!("{url}?prefer_socket=false")).unwrap();
+            let mut admin = mysql_async::Conn::new(opts).await.unwrap();
+            admin
+                .query_drop(
+                    "ALTER TABLE opened_rekeyed_stopped DROP PRIMARY KEY, ADD PRIMARY KEY (other)",
+                )
+                .await
+                .unwrap();
+        }
+        let query = RowQuery::new(object.clone(), 10);
+        let page_stop = StopFlag::new();
+        page_stop.stop();
+        let before = asked.load(Ordering::SeqCst);
+        let (structure, page) = conn.open(&object, &query, &page_stop).await;
+        assert_eq!(asked.load(Ordering::SeqCst) - before, 1);
+        assert_eq!(structure.unwrap().primary_key, ["other"]);
+        assert_eq!(page.unwrap_err(), Error::Cancelled);
+        assert!(!in_transaction(&conn).await);
+    }
+
     /// A cancel that lands on a page built from a shape that has changed
     /// stops the page: it is not read again from the new shape.
     #[tokio::test]
@@ -4380,14 +6500,19 @@ mod tests {
             return;
         };
         let object = trips(&url).await;
-        for access in [Access::ReadOnly, Access::Writable] {
+        for (pass, access) in [Access::ReadOnly, Access::Writable].into_iter().enumerate() {
+            // A pass of its own: the server can still show the last pass's
+            // statement, killed, as sleeping.
+            let marker = format!("SLEEP(51.{})", pass + 1);
             let conn = session_as(&url, access).await;
             conn.describe(&object).await.unwrap();
             let mut slow = RowQuery::new(object.clone(), 10);
-            slow.raw_where = Some("SLEEP(5) = 0".into());
+            slow.raw_where = Some(format!("{marker} = 0"));
             let cancel = conn.cancel_handle();
+            let opts = Opts::from_url(&format!("{url}?prefer_socket=false")).unwrap();
+            let mut admin = mysql_async::Conn::new(opts).await.unwrap();
             let cancelling = async {
-                tokio::time::sleep(Duration::from_millis(300)).await;
+                runs_on_the_server(&mut admin, &marker).await;
                 cancel.cancel().await
             };
             let started = Instant::now();
@@ -4537,7 +6662,8 @@ mod tests {
         let object = trips(&url).await;
         let (checked, _) = counted_session(&url, Access::ReadOnly).await;
         let expected = checked.describe_one_by_one(&object).await.unwrap();
-        let (steps, _) = structure_questions(&checked.version, &object);
+        let (mut steps, checks, _) = structure_questions(&checked.version, &object);
+        steps.push(checks);
         let sent: &'static str = Box::leak(steps.join("; ").into_boxed_str());
         for (view, fails) in [
             ("information_schema.check_constraints", false),
@@ -4815,21 +6941,24 @@ mod tests {
     }
 
     /// A session is prepared, and says which server it reached and its
-    /// version, in one message: two with the driver's own question at
-    /// connect. A SQL editor run's close prepares it again in one.
+    /// version, in one message, the only one at connect: the driver asks
+    /// nothing of its own. A SQL editor run's close prepares it again in
+    /// one.
     #[tokio::test]
     async fn a_session_is_prepared_and_named_in_one_message() {
         use std::sync::atomic::Ordering;
         let Some(url) = test_url() else {
             return;
         };
-        for (access, read_only, run) in [(Access::ReadOnly, 1, 6), (Access::Writable, 0, 6)] {
+        // A SQL editor run of one statement is one round trip, its reset
+        // and settings two more.
+        for (access, read_only, run) in [(Access::ReadOnly, 1, 3), (Access::Writable, 0, 3)] {
             let (conn, asked) = counted_session(&url, access).await;
             let product = match on_mariadb(&conn) {
                 true => "MariaDB ",
                 false => "MySQL 8.",
             };
-            assert_eq!(asked.load(Ordering::SeqCst), 2, "{access:?}");
+            assert_eq!(asked.load(Ordering::SeqCst), 1, "{access:?}");
             assert!(conn.server.starts_with(named_as(&conn)), "{}", conn.server);
             assert!(
                 version_name(&conn.version).starts_with(product),
@@ -4918,6 +7047,51 @@ mod tests {
         assert!(rows.is_empty());
     }
 
+    /// The session's zone is read with the server's identity at connect:
+    /// asking it later sends nothing, and it is what the server says.
+    #[tokio::test]
+    async fn the_session_zone_is_known_from_the_connect() {
+        use std::sync::atomic::Ordering;
+        let Some(url) = test_url() else {
+            return;
+        };
+        for access in [Access::ReadOnly, Access::Writable] {
+            let (conn, asked) = counted_session(&url, access).await;
+            let before = asked.load(Ordering::SeqCst);
+            let zone = conn.session_zone().await.unwrap();
+            assert_eq!(asked.load(Ordering::SeqCst) - before, 0, "{access:?}");
+            let opts = mysql_async::Opts::from_url(&format!("{url}?prefer_socket=false")).unwrap();
+            let mut admin = mysql_async::Conn::new(opts).await.unwrap();
+            let asked_alone: Option<String> = admin
+                .query_first(
+                    "SELECT IF(@@session.time_zone = 'SYSTEM', @@global.system_time_zone, \
+                     @@session.time_zone)",
+                )
+                .await
+                .unwrap();
+            assert_eq!(zone, asked_alone, "{access:?}");
+            admin.disconnect().await.unwrap();
+        }
+    }
+
+    /// The schemas are listed in one message on a fresh session: fixed
+    /// SQL, sent as text, with nothing to prepare first.
+    #[tokio::test]
+    async fn listing_the_schemas_asks_the_server_once() {
+        use std::sync::atomic::Ordering;
+        let Some(url) = test_url() else {
+            return;
+        };
+        let (conn, asked) = counted_session(&url, Access::ReadOnly).await;
+        let before = asked.load(Ordering::SeqCst);
+        let schemas = conn.list_schemas().await.unwrap();
+        assert_eq!(asked.load(Ordering::SeqCst) - before, 1);
+        assert!(
+            schemas.iter().any(|schema| schema == "tabletist"),
+            "{schemas:?}"
+        );
+    }
+
     /// A setting sent before the question who the server is that fails
     /// with error 1193, MariaDB's answer to the UUID, fails the question:
     /// it is never taken for the missing UUID. The connection is usable
@@ -4931,7 +7105,7 @@ mod tests {
         let mut conn = conn.conn.lock().await;
         let failed = server_identity(&mut conn, "SET SESSION no_such_var = 1; ").await;
         assert!(matches!(failed, Err(Error::Query { .. })), "{failed:?}");
-        let (server, version) = server_identity(&mut conn, "SET @a = 1; ").await.unwrap();
+        let (server, version, _) = server_identity(&mut conn, "SET @a = 1; ").await.unwrap();
         let named = if version.contains("MariaDB") {
             "host "
         } else {

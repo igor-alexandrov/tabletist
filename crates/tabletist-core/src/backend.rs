@@ -19,14 +19,18 @@ use crate::connections::SavedConnections;
 use crate::secrets::{Keyring, SecretString};
 
 mod agents;
+pub mod attach;
 pub mod export;
 mod history;
+mod redis;
 mod updates;
 
 pub use agents::{
-    Agentable, AgentsCommand, AgentsEvent, AppGateway, LOG_PAGE, agent_names, agentable,
+    Agentable, AgentsCommand, AgentsEvent, AppGateway, LOG_PAGE, LeftOut, agent_names, agentable,
+    reach_attachments, reaching,
 };
 pub use history::{HistoryCommand, HistoryEvent};
+pub use redis::{RedisAnswer, RedisAsk};
 pub use updates::{UpdatesCommand, UpdatesEvent};
 
 /// Wakes the UI from any thread. The default does nothing (tests).
@@ -66,17 +70,33 @@ pub enum Command {
         request: RequestId,
         spec: ConnectSpec,
         secrets: Secrets,
+        /// The command that prints the password, run here before the
+        /// connect: the app never holds what it prints.
+        password_command: Option<Vec<String>>,
         /// The SSH host keys the user trusts.
         host_keys: HostKeys,
         /// Whether the session may write.
         access: Access,
+        /// The saved connections a Files connection attaches: their
+        /// secrets are read from the keyring as it opens.
+        attach: Vec<attach::AttachTo>,
     },
     /// Connect and close again, for the dialog's Test button.
     Test {
         request: RequestId,
         spec: ConnectSpec,
         secrets: Secrets,
+        /// As a Connect's.
+        password_command: Option<Vec<String>>,
         host_keys: HostKeys,
+        /// As a Connect's.
+        attach: Vec<attach::AttachTo>,
+    },
+    /// Stops the check in full that a Files connection's Test `request`
+    /// started, where it still runs: the dialog closed, or what it tested
+    /// changed.
+    StopCheck {
+        request: RequestId,
     },
     Close {
         session: SessionId,
@@ -97,6 +117,23 @@ pub enum Command {
         request: RequestId,
         schema: String,
     },
+    /// List the schemas and `schema`'s tables (see
+    /// `Connection::list_tree`), answered as a `ListSchemas` of `schemas`
+    /// and then a `ListObjects` of `objects` would be. One command, so
+    /// that PostgreSQL and MySQL list both in one round trip. Cancels and
+    /// skips work as an `Open`'s: a Cancel of either request stops the
+    /// run, and the part it did not name still answers with its own
+    /// result, listed again alone where the cancel stopped it too (on
+    /// MySQL a cancel of the schemas stops the objects as well). A part
+    /// listed again answers after the other, whichever it is.
+    ListTree {
+        session: SessionId,
+        /// The request the schemas answer.
+        schemas: RequestId,
+        /// The request `schema`'s objects answer.
+        objects: RequestId,
+        schema: String,
+    },
     Describe {
         session: SessionId,
         request: RequestId,
@@ -113,6 +150,26 @@ pub enum Command {
     FetchRows {
         session: SessionId,
         request: RequestId,
+        query: RowQuery,
+    },
+    /// Open a table: its structure and its first page (see
+    /// `Connection::open`), answered as a `FetchRows` of `rows` and then a
+    /// `Describe` of `structure` would be. One command, so that PostgreSQL
+    /// and MySQL read both in one round trip. A Cancel of either request
+    /// stops the run; the part it did not name still answers with its own
+    /// result, read again alone where the cancel stopped it too. A part
+    /// read again answers after the other, whichever it is. A Cancel of
+    /// the page keeps it from being sent where it is read after the
+    /// structure; the cancel that goes to the server may stop the
+    /// structure's read instead, which is then read again alone: one
+    /// round trip more.
+    Open {
+        session: SessionId,
+        /// The request the structure answers.
+        structure: RequestId,
+        /// The request the page answers.
+        rows: RequestId,
+        object: ObjectRef,
         query: RowQuery,
     },
     CountRows {
@@ -181,6 +238,12 @@ pub enum Command {
         session: SessionId,
         request: RequestId,
     },
+    /// What a Redis window asks of its session.
+    Redis {
+        session: SessionId,
+        request: RequestId,
+        ask: RedisAsk,
+    },
     /// Writes a state file atomically. Saves to one file are written in
     /// order, and a burst of them writes only the newest.
     Save {
@@ -248,6 +311,10 @@ pub enum Command {
     Reveal {
         path: PathBuf,
     },
+    /// Opens System Settings at Privacy & Security, Files and Folders, on
+    /// macOS, where a Files connection's folder may be allowed; nothing
+    /// elsewhere. Nothing is answered: a failure is logged.
+    OpenPrivacySettings,
     /// A desktop notification of `summary` over `body`, with no action:
     /// on Linux over D-Bus (what mako shows on Omarchy); nothing elsewhere,
     /// where the window asks for attention instead. Nothing is answered.
@@ -255,16 +322,20 @@ pub enum Command {
         summary: String,
         body: String,
     },
-    /// The names of `folder` that start with `start`, for the export
-    /// float's path line `typed` (spec 4, S15): read off the UI thread, a
-    /// slow or network disk taking what it takes. Answered with
-    /// [`Event::FolderListed`], no names where the folder cannot be read.
+    /// The names of `folder` that start with `start`, for a path line
+    /// `typed`: the export float's (spec 4, S15) or a Files connection's in
+    /// the terminal look. Read off the UI thread, a slow or network disk
+    /// taking what it takes. Answered with [`Event::FolderListed`], no
+    /// names where the folder cannot be read.
     ListFolder {
-        /// The sheet's (`ExportSheet::asked`).
+        /// The sheet's (`ExportSheet::asked`), or the connection form's
+        /// listing (`ConnectionForm::files_listing`).
         asked: u64,
         typed: String,
         folder: PathBuf,
         start: String,
+        /// The names the line offers.
+        keep: crate::source_names::Keep,
     },
     /// Signals `done` once every save sent before it is on disk.
     Flush {
@@ -354,9 +425,16 @@ pub enum Event {
         request: RequestId,
         error: Error,
     },
+    /// A Test ended: for a Redis server, with what it learned of it.
     Tested {
         request: RequestId,
-        result: Result<(), Error>,
+        result: Result<Option<tabletist_db::redis::Probe>, Error>,
+    },
+    /// What a Redis window asked came back: a scan answers once a step.
+    Redis {
+        session: SessionId,
+        request: RequestId,
+        answer: RedisAnswer,
     },
     /// The session died; later commands to it fail until a reconnect.
     Disconnected { session: SessionId, error: Error },
@@ -432,10 +510,47 @@ pub enum Event {
         job: export::ExportId,
         state: export::ExportState,
     },
+    /// Files chosen in a dialog that takes several; none when it was
+    /// closed without a choice.
+    FilesPicked {
+        request: RequestId,
+        paths: Vec<PathBuf>,
+    },
+    /// What a Files connection's Source holds, for the dialog's found
+    /// line, or why it cannot be read.
+    SourceRead {
+        request: RequestId,
+        result: Result<tabletist_db::files::Scan, String>,
+    },
+    /// DuckDB is downloading `reader` for Test `request`: the Test's
+    /// status says so until it answers.
+    FilesDownloading {
+        request: RequestId,
+        reader: tabletist_db::files::Reader,
+    },
+    /// A Files connection's Test: what it read of every file.
+    FilesTested {
+        request: RequestId,
+        result: Result<tabletist_db::FilesRead, Error>,
+    },
+    /// One file of Test `request`'s check in full is read: to its end
+    /// (`failure` none), or not; `left` files are still to check.
+    FileChecked {
+        request: RequestId,
+        failure: Option<tabletist_db::files::Failure>,
+        left: usize,
+    },
     /// The Host aliases in ~/.ssh/config, for the connection dialog.
     SshHosts {
         request: RequestId,
         hosts: Vec<tabletist_db::ssh_config::ConfigHost>,
+    },
+    /// What the saved connections' files are on disk, for the list's rows:
+    /// those of a Files connection, a SQLite file's size. A connection
+    /// whose files cannot be read is left out.
+    SourcesRead {
+        request: RequestId,
+        facts: Vec<(crate::connections::ConnectionId, crate::model::SourceFacts)>,
     },
     SecretLoaded {
         request: RequestId,
@@ -569,6 +684,9 @@ pub struct Backend {
     /// the path suggested.
     #[cfg(any(test, feature = "testing"))]
     pub export_asks: Vec<(export::ExportId, PathBuf)>,
+    /// The Files connections' Sources a test asked to read.
+    #[cfg(any(test, feature = "testing"))]
+    pub sources_read: Vec<tabletist_db::files::Source>,
     #[cfg(test)]
     watched: Watched,
 }
@@ -643,6 +761,8 @@ impl Backend {
             exports: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             export_asks: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            sources_read: Vec::new(),
             #[cfg(test)]
             watched,
         }
@@ -668,6 +788,8 @@ impl Backend {
             exports: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             export_asks: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            sources_read: Vec::new(),
             #[cfg(test)]
             watched: Watched::default(),
         }
@@ -757,6 +879,71 @@ impl Backend {
                 None => false,
             };
             outbox.emit(Event::ExportPath { job, path, replace });
+        });
+    }
+
+    /// Asks for a Files connection's folder.
+    pub fn pick_folder(&mut self, request: RequestId) {
+        let Some(runtime) = &self.runtime else {
+            return;
+        };
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("Choose a folder of data files")
+            .pick_folder();
+        let outbox = self.outbox.clone();
+        runtime.spawn(async move {
+            let path = dialog.await.map(|folder| folder.path().to_path_buf());
+            outbox.emit(Event::FilePicked { request, path });
+        });
+    }
+
+    /// Asks for files to add to a Files connection, several at once.
+    pub fn pick_data_files(&mut self, request: RequestId) {
+        let Some(runtime) = &self.runtime else {
+            return;
+        };
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("Add data files")
+            .add_filter(
+                "Data files",
+                &[
+                    "csv", "tsv", "parquet", "json", "ndjson", "jsonl", "xlsx", "duckdb",
+                ],
+            )
+            .pick_files();
+        let outbox = self.outbox.clone();
+        runtime.spawn(async move {
+            let paths = dialog
+                .await
+                .unwrap_or_default()
+                .iter()
+                .map(|file| file.path().to_path_buf())
+                .collect();
+            outbox.emit(Event::FilesPicked { request, paths });
+        });
+    }
+
+    /// Reads what a Files connection's Source holds, off the UI thread,
+    /// past the files `reading` skips, as the connection reads it.
+    pub fn read_source(
+        &mut self,
+        request: RequestId,
+        source: tabletist_db::files::Source,
+        reading: tabletist_db::files::Reading,
+    ) {
+        #[cfg(any(test, feature = "testing"))]
+        self.sources_read.push(source.clone());
+        let Some(runtime) = &self.runtime else {
+            return;
+        };
+        let outbox = self.outbox.clone();
+        runtime.spawn_blocking(move || {
+            let result = tabletist_db::files::scan_past(&source, |file| reading.skips(file), false);
+            let result = result.map_err(|error| match error {
+                Error::Connect(message) | Error::InvalidSpec(message) => message,
+                other => other.to_string(),
+            });
+            outbox.emit(Event::SourceRead { request, result });
         });
     }
 
@@ -879,6 +1066,45 @@ impl Backend {
         });
     }
 
+    /// Reads what the saved connections' files are on disk, off the UI
+    /// thread: each Files connection's Source, each SQLite file's size.
+    pub fn read_sources(
+        &mut self,
+        request: RequestId,
+        specs: Vec<(crate::connections::ConnectionId, ConnectSpec)>,
+    ) {
+        let Some(runtime) = &self.runtime else {
+            return;
+        };
+        let outbox = self.outbox.clone();
+        runtime.spawn_blocking(move || {
+            let facts = specs
+                .into_iter()
+                .filter_map(|(id, spec)| {
+                    let facts = match spec.driver {
+                        tabletist_db::Driver::Files => {
+                            let source = spec.files.as_ref()?;
+                            crate::model::SourceFacts::Files(
+                                tabletist_db::files::scan(source).ok()?,
+                            )
+                        }
+                        tabletist_db::Driver::Sqlite => crate::model::SourceFacts::File {
+                            size: std::fs::metadata(spec.sqlite_path.as_ref()?).ok()?.len(),
+                        },
+                        tabletist_db::Driver::Postgres
+                        | tabletist_db::Driver::MySql
+                        | tabletist_db::Driver::BigQuery
+                        | tabletist_db::Driver::Redis => {
+                            return None;
+                        }
+                    };
+                    Some((id, facts))
+                })
+                .collect();
+            outbox.emit(Event::SourcesRead { request, facts });
+        });
+    }
+
     /// Waits up to `timeout` for the saves sent so far to reach the disk,
     /// so quitting right after a change keeps it.
     pub fn flush(&mut self, timeout: std::time::Duration) {
@@ -919,6 +1145,39 @@ impl Backend {
         Some((running.request?, running.save.clone()?))
     }
 
+    /// Has the next `Open` of `session` whose page is `fake.rows` come
+    /// back with `fake`'s results.
+    #[cfg(test)]
+    fn fake_open(&self, session: SessionId, fake: FakeOpen) {
+        let watched = lock(&self.watched);
+        lock(watched.get(&session).expect("the session is up")).opens = Some(fake);
+    }
+
+    /// Has the next `ListTree` of `session` whose schemas are
+    /// `fake.schemas` run as `fake` says.
+    #[cfg(test)]
+    fn fake_tree(&self, session: SessionId, fake: FakeTree) {
+        let watched = lock(&self.watched);
+        lock(watched.get(&session).expect("the session is up")).trees = Some(fake);
+    }
+
+    /// Runs `change` on the state of `session`.
+    #[cfg(test)]
+    fn with_running(&self, session: SessionId, change: impl FnOnce(&mut Running)) {
+        let watched = lock(&self.watched);
+        change(&mut lock(watched.get(&session).expect("the session is up")));
+    }
+
+    /// The running requests of `session` a Cancel named.
+    #[cfg(test)]
+    fn cancelled(&self, session: SessionId) -> Vec<RequestId> {
+        let watched = lock(&self.watched);
+        watched
+            .get(&session)
+            .map(|running| lock(running).cancelled.clone())
+            .unwrap_or_default()
+    }
+
     /// Whether cancels are being sent for the script `session` runs.
     #[cfg(test)]
     fn cancelling(&self, session: SessionId) -> bool {
@@ -943,8 +1202,17 @@ struct SessionHandle {
 /// session task (which runs one command at a time).
 #[derive(Default)]
 struct Running {
-    /// The request running now.
+    /// The request running now: for an `Open`, its page's; for a
+    /// `ListTree`, its schemas'.
     request: Option<RequestId>,
+    /// The other request of a running `Open` (its structure's) or
+    /// `ListTree` (its objects').
+    also: Option<RequestId>,
+    /// The running requests a Cancel named. An `Open` and a `ListTree`
+    /// answer two: the part whose request no Cancel named is read again
+    /// alone when the cancel of the other stopped it too (see `run_open`
+    /// and `run_tree`).
+    cancelled: Vec<RequestId>,
     /// Queued requests to skip when their turn comes.
     skip: HashSet<RequestId>,
     /// Cancels sent for the running request. The session waits for them
@@ -953,6 +1221,10 @@ struct Running {
     /// The running SQL editor script's stop flag: a Cancel and a Close set
     /// it too, so the script also stops between statements.
     stop: Option<StopFlag>,
+    /// The running `Open`'s page's stop flag: a Cancel of its page and a
+    /// Close set it, so that a page read after the structure is never sent
+    /// once it is cancelled (see `Connection::open`).
+    page_stop: Option<StopFlag>,
     /// The running save's stop flag: a Cancel and a Close set it too, so
     /// the save also stops between two of its statements, where a cancel
     /// finds nothing to stop. Apart from a script's: a save takes one
@@ -982,9 +1254,71 @@ struct Running {
     /// ended: a lost connection, on a connection that is still there.
     #[cfg(test)]
     loses: Option<RequestId>,
+    /// What a test has an `Open` come back with in place of its read.
+    #[cfg(test)]
+    opens: Option<FakeOpen>,
+    /// What a test has a `ListTree` come back with in place of its read.
+    #[cfg(test)]
+    trees: Option<FakeTree>,
 }
 
+/// How a test has an `Open` whose page is `rows` run: held until `gate`
+/// opens, and a Cancel finds it running meanwhile. Then it comes back with
+/// `answer`, or, with none, reads as it would have.
+#[cfg(test)]
+struct FakeOpen {
+    rows: RequestId,
+    gate: tokio::sync::oneshot::Receiver<()>,
+    answer: Option<(Result<Structure, Error>, Result<RowPage, Error>)>,
+}
+
+/// How a test has a `ListTree` whose schemas are `schemas` run: held until
+/// `gate` opens, and a Cancel finds it running meanwhile. Then it comes
+/// back with `answer`, or, with none, lists as it would have.
+#[cfg(test)]
+struct FakeTree {
+    schemas: RequestId,
+    gate: tokio::sync::oneshot::Receiver<()>,
+    answer: Option<Listed>,
+}
+
+/// What a `ListTree` comes back with: the schemas, and the schema's
+/// objects.
+type Listed = (Result<Vec<String>, Error>, Result<Vec<ObjectInfo>, Error>);
+
 impl Running {
+    /// Whether `request` is running now: for an `Open` or a `ListTree`,
+    /// either of its two.
+    fn runs(&self, request: RequestId) -> bool {
+        self.request == Some(request) || self.also == Some(request)
+    }
+
+    /// Whether a cancel sent for the running `ListTree` is still on its
+    /// way. A cancel of the tab names both its requests at once, and the
+    /// one cancel the first sends stops the run they share: the second
+    /// sends none while it has not landed. One that landed and did not
+    /// stop the run leaves the next Cancel to send another. Never so for an
+    /// `Open` (the one with a page stop), whose cancels wait out the
+    /// grace instead (see `read`).
+    fn tree_cancel_in_flight(&self) -> bool {
+        self.also.is_some()
+            && self.page_stop.is_none()
+            && self.cancels.iter().any(|task| !task.is_finished())
+    }
+
+    /// Readies the session for its next command: nothing runs.
+    fn end_command(&mut self) {
+        self.request = None;
+        self.also = None;
+        self.cancelled.clear();
+        self.stop = None;
+        self.save = None;
+        self.page_stop = None;
+        self.cancelling = false;
+        self.read = false;
+        self.deferred = false;
+    }
+
     /// Tells the running script or save, if there is one, to stop: it
     /// runs no further statement, whether or not a cancel reaches the one
     /// running.
@@ -999,6 +1333,9 @@ impl Running {
     fn close(&mut self) {
         self.closed = true;
         self.stop_run();
+        if let Some(page) = &self.page_stop {
+            page.stop();
+        }
     }
 
     /// Whether a script is running and a cancel can still reach one of its
@@ -1059,10 +1396,7 @@ impl Drop for SessionEnd {
     fn drop(&mut self) {
         {
             let mut running = lock(&self.running);
-            running.request = None;
-            running.stop = None;
-            running.save = None;
-            running.cancelling = false;
+            running.end_command();
             running.closed = true;
         }
         // The worker let go of the session (a Close, or the backend is
@@ -1375,13 +1709,14 @@ impl Drop for SettingsReader {
 }
 
 /// Watches the settings file `path` and starts the task that reads it
-/// whenever it changes, and once at the start. Says too whether every
-/// place an edit can be made is watched (see [`SettingsWatcher::follow`]).
+/// whenever it changes, and once at the start. The task says first whether
+/// every place an edit can be made is watched (see
+/// [`SettingsWatcher::follow`]).
 fn watch_settings(
     path: PathBuf,
     outbox: Outbox,
     written: Written,
-) -> notify::Result<(SettingsReader, bool)> {
+) -> notify::Result<SettingsReader> {
     use notify::Watcher as _;
     let (changed, changes) = tokio_mpsc::unbounded_channel();
     // The file as it is now: it was loaded before there was a watch, and a
@@ -1432,7 +1767,7 @@ fn watch_settings(
     let follow = move || tokio::task::block_in_place(|| watch.follow());
     let read = move |path| read_file(path, Arc::clone(&written));
     let reader = tokio::spawn(read_settings(path, live, changes, outbox, follow, read));
-    Ok((SettingsReader(reader.abort_handle()), live))
+    Ok(SettingsReader(reader.abort_handle()))
 }
 
 /// The settings file as the reader found it.
@@ -1535,9 +1870,10 @@ const READ_AGAIN_MAX: Duration = Duration::from_secs(1);
 /// leads to: nothing that is watched says when that place appears.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 
-/// Sends the settings file's text each time it changes, once the changes
-/// have settled, and says so when it can no longer see every change, or
-/// can again ([`Event::SettingsWatch`]). A read that fails is tried again,
+/// Says whether it sees every change of the settings file, `live`, and
+/// then sends the file's text each time it changes, once the changes have
+/// settled, and says so when it can no longer see every change, or can
+/// again ([`Event::SettingsWatch`]). A read that fails is tried again,
 /// `READ_TRIES` times in all, and one the file changed under is not sent.
 /// Runs until it is stopped ([`SettingsReader`]) or nothing is left that
 /// could wake it. `follow` looks where the file is now
@@ -1555,6 +1891,11 @@ async fn read_settings<W, R, F>(
     R: Fn(PathBuf) -> F,
     F: Future<Output = std::io::Result<Found>>,
 {
+    // Before any text, here and not by the worker that started the task:
+    // on a busy machine the worker can be held up for longer than a change
+    // takes to settle, and the file's first text would then reach the app
+    // before it knew whether it sees every change.
+    outbox.emit(Event::SettingsWatch { live });
     // What was sent last: the same text is not news, whatever woke us.
     let mut sent: Option<String> = None;
     let mut look_again = tokio::time::Instant::now() + LOOK_AGAIN;
@@ -1761,6 +2102,28 @@ fn can_run(file: &std::path::Path) -> bool {
     }
 }
 
+/// Where System Settings shows which apps may open the files in which
+/// folders.
+#[cfg(target_os = "macos")]
+const PRIVACY_FILES_AND_FOLDERS: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
+
+/// Opens System Settings at Privacy & Security, Files and Folders, with
+/// `open`, which hands the link to System Settings, not to the browser.
+/// Nothing to open elsewhere.
+fn open_privacy_settings() -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("open")
+            .arg(PRIVACY_FILES_AND_FOLDERS)
+            .status()?;
+        if !status.success() {
+            return Err(std::io::Error::other(format!("open exited with {status}")));
+        }
+    }
+    Ok(())
+}
+
 /// The program that shows where `path` is kept on this system, and what
 /// it is given. On Windows the one argument is explorer's command line as
 /// it must read, and is given to it as it is ([`start_reveal`]).
@@ -1900,6 +2263,9 @@ struct Worker {
     updates: updates::Updates,
     /// What stops each export that runs.
     exports: Arc<Mutex<HashMap<export::ExportId, export::Stopper>>>,
+    /// The checks in full that Files Tests run, by their Test: aborting
+    /// one drops its session, which stops DuckDB's statement.
+    checks: HashMap<RequestId, tokio::task::AbortHandle>,
     #[cfg(test)]
     watched: Watched,
 }
@@ -1921,6 +2287,7 @@ impl Worker {
             history: history::History::default(),
             updates: updates::Updates::default(),
             exports: Arc::default(),
+            checks: HashMap::new(),
             #[cfg(test)]
             watched: Watched::default(),
         };
@@ -2002,50 +2369,69 @@ impl Worker {
                 session,
                 request,
                 spec,
-                secrets,
+                mut secrets,
+                password_command,
                 host_keys,
                 access,
+                attach,
             } => {
                 self.connecting.insert(session);
                 let outbox = self.outbox.clone();
                 let ready = self.ready.clone();
+                let keyring = self.keyring.clone();
                 tokio::spawn(async move {
                     let started = tokio::time::Instant::now();
-                    let outcome = Connection::connect_with(&spec, &secrets, &host_keys, access)
-                        .await
-                        .map(|connection| {
-                            let driver = connection.driver();
-                            let encrypted = connection.is_encrypted();
-                            // What the session says it is, not what was
-                            // asked for: the UI shows and trusts this.
-                            let opened = connection.access();
-                            let cancel = connection.cancel_handle();
-                            let (queue, commands) = tokio_mpsc::unbounded_channel();
-                            let (stop, stopped) = tokio::sync::oneshot::channel();
-                            let running = Arc::new(Mutex::new(Running {
-                                grace: grace_after(started.elapsed()),
-                                ..Running::default()
-                            }));
-                            tokio::spawn(run_session(
-                                session,
-                                connection,
-                                commands,
-                                stopped,
-                                Arc::clone(&running),
-                                outbox,
-                            ));
-                            (
-                                driver,
-                                encrypted,
-                                opened,
-                                SessionHandle {
-                                    queue,
-                                    cancel,
-                                    running,
-                                    _stop: stop,
-                                },
-                            )
-                        });
+                    let filled =
+                        crate::password_command::fill(&mut secrets, password_command.as_deref())
+                            .await;
+                    let connected = match (filled, attach.is_empty()) {
+                        (Err(error), _) => Err(error),
+                        (Ok(()), true) => {
+                            Connection::connect_with(&spec, &secrets, &host_keys, access).await
+                        }
+                        (Ok(()), false) => match attach::attaching(attach, &keyring).await {
+                            Ok(attaching) => {
+                                Connection::connect_files(
+                                    &spec, &attaching, &host_keys, access, None,
+                                )
+                                .await
+                            }
+                            Err(error) => Err(error),
+                        },
+                    };
+                    let outcome = connected.map(|connection| {
+                        let driver = connection.driver();
+                        let encrypted = connection.is_encrypted();
+                        // What the session says it is, not what was
+                        // asked for: the UI shows and trusts this.
+                        let opened = connection.access();
+                        let cancel = connection.cancel_handle();
+                        let (queue, commands) = tokio_mpsc::unbounded_channel();
+                        let (stop, stopped) = tokio::sync::oneshot::channel();
+                        let running = Arc::new(Mutex::new(Running {
+                            grace: grace_after(started.elapsed()),
+                            ..Running::default()
+                        }));
+                        tokio::spawn(run_session(
+                            session,
+                            connection,
+                            commands,
+                            stopped,
+                            Arc::clone(&running),
+                            outbox,
+                        ));
+                        (
+                            driver,
+                            encrypted,
+                            opened,
+                            SessionHandle {
+                                queue,
+                                cancel,
+                                running,
+                                _stop: stop,
+                            },
+                        )
+                    });
                     let _ = ready.send(Ready {
                         session,
                         request,
@@ -2056,24 +2442,141 @@ impl Worker {
             Command::Test {
                 request,
                 spec,
-                secrets,
+                mut secrets,
+                password_command,
                 host_keys,
+                attach,
             } => {
                 let outbox = self.outbox.clone();
+                // A Files connection's Test reads the start of every file
+                // it can open, and says how much it read and which it
+                // could not; then it reads its CSV, TSV and NDJSON files to
+                // their end, one at a time, saying each.
+                let files = match spec.driver {
+                    tabletist_db::Driver::Files => true,
+                    tabletist_db::Driver::Postgres
+                    | tabletist_db::Driver::MySql
+                    | tabletist_db::Driver::Sqlite
+                    | tabletist_db::Driver::BigQuery
+                    | tabletist_db::Driver::Redis => false,
+                };
+                if files {
+                    let keyring = self.keyring.clone();
+                    let told = outbox.clone();
+                    let downloading: tabletist_db::files::Downloading = Arc::new(move |reader| {
+                        told.emit(Event::FilesDownloading { request, reader });
+                    });
+                    let task = tokio::spawn(async move {
+                        let opened = match attach::attaching(attach, &keyring).await {
+                            Ok(attaching) => {
+                                Connection::open_files_to_test_with(
+                                    &spec,
+                                    &attaching,
+                                    &host_keys,
+                                    Some(downloading),
+                                )
+                                .await
+                            }
+                            Err(error) => Err(error),
+                        };
+                        let connection = match opened {
+                            Ok(connection) => connection,
+                            Err(error) => {
+                                outbox.emit(Event::FilesTested {
+                                    request,
+                                    result: Err(error),
+                                });
+                                return;
+                            }
+                        };
+                        let read =
+                            connection
+                                .read_files()
+                                .await
+                                .unwrap_or(Err(Error::Unsupported(
+                                    "only a Files connection reads files",
+                                )));
+                        let checks = match &read {
+                            Ok(read) => read.checks.clone(),
+                            Err(_) => Vec::new(),
+                        };
+                        outbox.emit(Event::FilesTested {
+                            request,
+                            result: read,
+                        });
+                        let mut left = checks.len();
+                        for name in checks {
+                            left -= 1;
+                            // A check that cannot finish says nothing of
+                            // the file: it is not a row the file has.
+                            let failure = connection.check_file(&name).await.ok().flatten();
+                            outbox.emit(Event::FileChecked {
+                                request,
+                                failure,
+                                left,
+                            });
+                        }
+                        let _ = connection.close().await;
+                    });
+                    self.checks.retain(|_, check| !check.is_finished());
+                    self.checks.insert(request, task.abort_handle());
+                    return;
+                }
                 tokio::spawn(async move {
-                    let result = match Connection::connect_with(
-                        &spec,
-                        &secrets,
-                        &host_keys,
-                        Access::ReadOnly,
+                    let connected = match crate::password_command::fill(
+                        &mut secrets,
+                        password_command.as_deref(),
                     )
                     .await
                     {
-                        Ok(connection) => connection.close().await,
+                        Ok(()) => {
+                            Connection::connect_with(&spec, &secrets, &host_keys, Access::ReadOnly)
+                                .await
+                        }
                         Err(error) => Err(error),
                     };
-                    outbox.emit(Event::Tested { request, result });
+                    match spec.driver {
+                        // A Redis server says what it is, and what its
+                        // databases hold.
+                        tabletist_db::Driver::Redis => {
+                            let result = match connected {
+                                Ok(connection) => {
+                                    let probe = match connection.redis() {
+                                        Some(handle) => {
+                                            let database = spec.redis_spec().database;
+                                            handle.probe(database).await.map(Some)
+                                        }
+                                        None => Ok(None),
+                                    };
+                                    match (probe, connection.close().await) {
+                                        (Ok(probe), Ok(())) => Ok(probe),
+                                        (Err(error), _) | (Ok(_), Err(error)) => Err(error),
+                                    }
+                                }
+                                Err(error) => Err(error),
+                            };
+                            outbox.emit(Event::Tested { request, result });
+                        }
+                        // A Files connection's Test ran above, on a task of
+                        // its own.
+                        tabletist_db::Driver::Postgres
+                        | tabletist_db::Driver::MySql
+                        | tabletist_db::Driver::Sqlite
+                        | tabletist_db::Driver::BigQuery
+                        | tabletist_db::Driver::Files => {
+                            let result = match connected {
+                                Ok(connection) => connection.close().await.map(|()| None),
+                                Err(error) => Err(error),
+                            };
+                            outbox.emit(Event::Tested { request, result });
+                        }
+                    }
                 });
+            }
+            Command::StopCheck { request } => {
+                if let Some(check) = self.checks.remove(&request) {
+                    check.abort();
+                }
             }
             Command::Close { session } => {
                 if let Some(handle) = self.sessions.remove(&session) {
@@ -2120,11 +2623,16 @@ impl Worker {
                 } else if let Some(waiting) = self.waiting.get_mut(&session)
                     && let Some(at) = waiting
                         .iter()
-                        .position(|command| request_of(command) == Some(request))
+                        .position(|command| requests_of(command).contains(&request))
                 {
                     // Never sent: it is answered as a command the session
-                    // skipped.
-                    skip(&self.outbox, waiting.remove(at));
+                    // skipped. Of an `Open` only that part: the other
+                    // waits on in its place.
+                    let (part, rest) = take_part(waiting.remove(at), request);
+                    skip(&self.outbox, part);
+                    if let Some(rest) = rest {
+                        waiting.insert(at, rest);
+                    }
                 }
             }
             Command::LoadSecret { request, account } => {
@@ -2162,17 +2670,15 @@ impl Worker {
             Command::Save { path, file } => self.saves.save(path, file, &self.outbox),
             Command::WatchSettings { path } => {
                 let written = Arc::clone(&self.saves.settings_written);
-                let live = match watch_settings(path, self.outbox.clone(), written) {
-                    Ok((reader, live)) => {
-                        self.settings_watch = Some(reader);
-                        live
-                    }
+                // The reader says whether the watch is live, before the
+                // first text it sends.
+                match watch_settings(path, self.outbox.clone(), written) {
+                    Ok(reader) => self.settings_watch = Some(reader),
                     Err(error) => {
                         log::warn!("could not watch the settings file: {error}");
-                        false
+                        self.outbox.emit(Event::SettingsWatch { live: false });
                     }
-                };
-                self.outbox.emit(Event::SettingsWatch { live });
+                }
             }
             Command::LoadZones => {
                 let outbox = self.outbox.clone();
@@ -2255,9 +2761,10 @@ impl Worker {
                 lock(&self.exports).insert(id, stopper.clone());
                 let exports = Arc::clone(&self.exports);
                 let outbox = self.outbox.clone();
+                let keyring = self.keyring.clone();
                 tokio::spawn(async move {
                     let told = outbox.clone();
-                    export::run(*job, stopper, move |state| {
+                    export::run(*job, stopper, &keyring, move |state| {
                         told.emit(Event::Export { job: id, state });
                     })
                     .await;
@@ -2271,15 +2778,23 @@ impl Worker {
                     }
                 });
             }
+            Command::OpenPrivacySettings => {
+                tokio::task::spawn_blocking(|| {
+                    if let Err(error) = open_privacy_settings() {
+                        log::warn!("could not open Privacy & Security: {error}");
+                    }
+                });
+            }
             Command::ListFolder {
                 asked,
                 typed,
                 folder,
                 start,
+                keep,
             } => {
                 let outbox = self.outbox.clone();
                 tokio::task::spawn_blocking(move || {
-                    let names = list_folder(&folder, &start);
+                    let names = list_folder(&folder, &start, keep);
                     outbox.emit(Event::FolderListed {
                         asked,
                         typed,
@@ -2339,17 +2854,21 @@ fn session_of(command: &Command) -> SessionId {
         | Command::Cancel { session, .. }
         | Command::ListSchemas { session, .. }
         | Command::ListObjects { session, .. }
+        | Command::ListTree { session, .. }
         | Command::Describe { session, .. }
         | Command::ReadDdl { session, .. }
         | Command::FetchRows { session, .. }
+        | Command::Open { session, .. }
         | Command::CountRows { session, .. }
         | Command::Lookup { session, .. }
         | Command::Write { session, .. }
         | Command::ListDatabases { session, .. }
         | Command::RunSql { session, .. }
         | Command::ServerVersion { session, .. }
-        | Command::SessionZone { session, .. } => *session,
+        | Command::SessionZone { session, .. }
+        | Command::Redis { session, .. } => *session,
         Command::Test { .. }
+        | Command::StopCheck { .. }
         | Command::LoadSecret { .. }
         | Command::StoreSecret { .. }
         | Command::Save { .. }
@@ -2365,6 +2884,7 @@ fn session_of(command: &Command) -> SessionId {
         | Command::Export(_)
         | Command::CancelExport(_)
         | Command::Reveal { .. }
+        | Command::OpenPrivacySettings
         | Command::Notify { .. }
         | Command::ListFolder { .. }
         | Command::Agents(_)
@@ -2374,9 +2894,14 @@ fn session_of(command: &Command) -> SessionId {
 }
 
 /// The names of `folder` the path line offers for `start` (see
-/// [`crate::export_sheet::completions`]); none where it cannot be read. A
-/// name that is not UTF-8 is left out: the line could not write it.
-fn list_folder(folder: &Path, start: &str) -> Vec<crate::export_sheet::Listed> {
+/// [`crate::export_sheet::completions`]), of those `keep` keeps; none
+/// where it cannot be read. A name that is not UTF-8 is left out: the
+/// line could not write it.
+fn list_folder(
+    folder: &Path,
+    start: &str,
+    keep: crate::source_names::Keep,
+) -> Vec<crate::export_sheet::Listed> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -2389,12 +2914,20 @@ fn list_folder(folder: &Path, start: &str) -> Vec<crate::export_sheet::Listed> {
             .is_ok_and(|kind| kind.is_dir() || (kind.is_symlink() && entry.path().is_dir()));
         Some((name, folder))
     });
-    crate::export_sheet::completions(names, start)
+    let kept = names.filter(|(name, folder)| keep.keeps(name, *folder));
+    crate::export_sheet::completions(kept, start)
 }
 
-/// The request a queued command answers.
-fn request_of(command: &Command) -> Option<RequestId> {
+/// The requests a queued command answers: one, or none, or the two of an
+/// `Open` (its page's first) or a `ListTree` (its schemas' first).
+fn requests_of(command: &Command) -> Vec<RequestId> {
     match command {
+        Command::Open {
+            structure, rows, ..
+        } => vec![*rows, *structure],
+        Command::ListTree {
+            schemas, objects, ..
+        } => vec![*schemas, *objects],
         Command::ListSchemas { request, .. }
         | Command::ListObjects { request, .. }
         | Command::Describe { request, .. }
@@ -2406,9 +2939,11 @@ fn request_of(command: &Command) -> Option<RequestId> {
         | Command::ListDatabases { request, .. }
         | Command::RunSql { request, .. }
         | Command::ServerVersion { request, .. }
-        | Command::SessionZone { request, .. } => Some(*request),
+        | Command::SessionZone { request, .. }
+        | Command::Redis { request, .. } => vec![*request],
         Command::Connect { .. }
         | Command::Test { .. }
+        | Command::StopCheck { .. }
         | Command::Close { .. }
         | Command::Cancel { .. }
         | Command::LoadSecret { .. }
@@ -2426,11 +2961,12 @@ fn request_of(command: &Command) -> Option<RequestId> {
         | Command::Export(_)
         | Command::CancelExport(_)
         | Command::Reveal { .. }
+        | Command::OpenPrivacySettings
         | Command::Notify { .. }
         | Command::ListFolder { .. }
         | Command::Agents(_)
         | Command::History(_)
-        | Command::Updates(_) => None,
+        | Command::Updates(_) => Vec::new(),
     }
 }
 
@@ -2452,6 +2988,24 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
             schema,
             result: Err(error),
         },
+        Command::ListTree {
+            session,
+            schemas,
+            objects,
+            schema,
+        } => {
+            outbox.emit(Event::Schemas {
+                session,
+                request: schemas,
+                result: Err(error.clone()),
+            });
+            Event::Objects {
+                session,
+                request: objects,
+                schema,
+                result: Err(error),
+            }
+        }
         Command::Describe {
             session, request, ..
         } => Event::Structure {
@@ -2473,6 +3027,23 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
             request,
             result: Err(error),
         },
+        Command::Open {
+            session,
+            structure,
+            rows,
+            ..
+        } => {
+            outbox.emit(Event::Rows {
+                session,
+                request: rows,
+                result: Err(error.clone()),
+            });
+            Event::Structure {
+                session,
+                request: structure,
+                result: Err(error),
+            }
+        }
         Command::CountRows {
             session, request, ..
         } => Event::Count {
@@ -2517,8 +3088,18 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
             request,
             result: Err(error),
         },
+        Command::Redis {
+            session,
+            request,
+            ask,
+        } => Event::Redis {
+            session,
+            request,
+            answer: redis::failed(ask, error),
+        },
         Command::Connect { .. }
         | Command::Test { .. }
+        | Command::StopCheck { .. }
         | Command::Close { .. }
         | Command::Cancel { .. }
         | Command::LoadSecret { .. }
@@ -2536,6 +3117,7 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
         | Command::Export(_)
         | Command::CancelExport(_)
         | Command::Reveal { .. }
+        | Command::OpenPrivacySettings
         | Command::Notify { .. }
         | Command::ListFolder { .. }
         | Command::Agents(_)
@@ -2543,6 +3125,60 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
         | Command::Updates(_) => return,
     };
     outbox.emit(event);
+}
+
+/// The part of `command` that answers `request`, and what is left of it:
+/// an `Open` is a `FetchRows` and a `Describe`, a `ListTree` a
+/// `ListSchemas` and a `ListObjects`, and the one `request` does not name
+/// stays a command of its own. Any other command is all one part.
+fn take_part(command: Command, request: RequestId) -> (Command, Option<Command>) {
+    match command {
+        Command::Open {
+            session,
+            structure,
+            rows,
+            object,
+            query,
+        } => {
+            let page = Command::FetchRows {
+                session,
+                request: rows,
+                query,
+            };
+            let described = Command::Describe {
+                session,
+                request: structure,
+                object,
+            };
+            if request == structure {
+                (described, Some(page))
+            } else {
+                (page, Some(described))
+            }
+        }
+        Command::ListTree {
+            session,
+            schemas,
+            objects,
+            schema,
+        } => {
+            let listed = Command::ListSchemas {
+                session,
+                request: schemas,
+            };
+            let tables = Command::ListObjects {
+                session,
+                request: objects,
+                schema,
+            };
+            if request == objects {
+                (tables, Some(listed))
+            } else {
+                (listed, Some(tables))
+            }
+        }
+        command => (command, None),
+    }
 }
 
 /// Answers a command the user cancelled while it was still queued: it
@@ -2593,13 +3229,19 @@ async fn run_session(
     // Dropped when this task ends, however it ends: a PgBouncer probe still
     // running then is stopped (see `list_databases`).
     let (_ending, ended) = tokio::sync::watch::channel(());
+    // What is left of an `Open` or a `ListTree` one of whose parts was
+    // skipped: it runs next, before anything queued after it.
+    let mut left = None;
     loop {
-        let command = tokio::select! {
-            biased;
-            _ = &mut stop => break,
-            command = end.commands.recv() => match command {
-                Some(command) => command,
-                None => break,
+        let command = match left.take() {
+            Some(command) => command,
+            None => tokio::select! {
+                biased;
+                _ = &mut stop => break,
+                command = end.commands.recv() => match command {
+                    Some(command) => command,
+                    None => break,
+                },
             },
         };
         // Kept by `end` until it has answered, so that it is answered even
@@ -2611,7 +3253,7 @@ async fn run_session(
         for cancel in cancels {
             let _ = cancel.await;
         }
-        let request = request_of(command);
+        let requests = requests_of(command);
         // The stop flag of a script or a save; any other command leaves it
         // unused.
         let run_stop = StopFlag::new();
@@ -2623,36 +3265,57 @@ async fn run_session(
             if running.closed {
                 break;
             }
-            let skipped = request.is_some_and(|request| running.skip.remove(&request));
+            let skipped: Vec<RequestId> = requests
+                .iter()
+                .copied()
+                .filter(|request| running.skip.remove(request))
+                .collect();
             // Requests run in the order they were made, so an id at or
-            // before this one will never come again.
-            if let Some(request) = request {
-                running.skip.retain(|id| id.0 > request.0);
+            // before this one's will never come again. An `Open`'s two,
+            // or a `ListTree`'s, were made together, one after the other.
+            if let Some(last) = requests.iter().map(|request| request.0).max() {
+                running.skip.retain(|id| id.0 > last);
             }
-            if !skipped {
-                running.request = request;
+            if skipped.is_empty() {
+                (running.request, running.also) =
+                    (requests.first().copied(), requests.get(1).copied());
                 // In the same critical section, so a Cancel that arrives
                 // right after the run starts always finds the flag.
                 running.stop = matches!(command, Command::RunSql { .. }).then(|| run_stop.clone());
                 running.save = matches!(command, Command::Write { .. }).then(|| run_stop.clone());
+                running.page_stop =
+                    matches!(command, Command::Open { .. }).then(|| run_stop.clone());
                 running.read = matches!(
                     command,
                     Command::FetchRows { .. }
                         | Command::Describe { .. }
+                        | Command::Open { .. }
                         | Command::ReadDdl { .. }
                         | Command::Lookup { .. }
                 );
             }
             skipped
         };
-        if skipped {
-            if let Some(command) = end.command.take() {
-                skip(&outbox, command);
+        if !skipped.is_empty() {
+            // Each skipped part answers as skipped; of an `Open` or a
+            // `ListTree` with one part skipped, the other runs next, alone.
+            let mut rest = end.command.take();
+            for request in skipped {
+                if let Some(command) = rest.take() {
+                    let (part, other) = take_part(command, request);
+                    skip(&outbox, part);
+                    rest = other;
+                }
             }
+            left = rest;
             continue;
         }
         #[cfg(test)]
-        if request.is_some() && lock(&running).panics == request {
+        let panics = lock(&running).panics;
+        #[cfg(test)]
+        if let Some(request) = panics
+            && requests.contains(&request)
+        {
             panic!("a test has the session panic at {request:?}");
         }
         let lost = match command {
@@ -2680,6 +3343,20 @@ async fn run_session(
                     result,
                 });
                 lost
+            }
+            Command::ListTree {
+                session,
+                schemas,
+                objects,
+                schema,
+            } => {
+                let listing = Listing {
+                    session: *session,
+                    schemas_request: *schemas,
+                    objects_request: *objects,
+                    schema,
+                };
+                run_tree(&connection, &running, &outbox, listing).await
             }
             Command::Describe {
                 session,
@@ -2722,6 +3399,22 @@ async fn run_session(
                     result,
                 });
                 lost
+            }
+            Command::Open {
+                session,
+                structure,
+                rows,
+                object,
+                query,
+            } => {
+                let opening = Opening {
+                    session: *session,
+                    structure_request: *structure,
+                    rows_request: *rows,
+                    object,
+                    query,
+                };
+                run_open(&connection, &running, &outbox, opening, &run_stop).await
             }
             Command::CountRows {
                 session,
@@ -2840,8 +3533,14 @@ async fn run_session(
                 });
                 lost
             }
+            Command::Redis {
+                session,
+                request,
+                ask,
+            } => redis::run(&connection, (*session, *request), ask, &outbox).await,
             Command::Connect { .. }
             | Command::Test { .. }
+            | Command::StopCheck { .. }
             | Command::Close { .. }
             | Command::Cancel { .. }
             | Command::LoadSecret { .. }
@@ -2859,6 +3558,7 @@ async fn run_session(
             | Command::Export(_)
             | Command::CancelExport(_)
             | Command::Reveal { .. }
+            | Command::OpenPrivacySettings
             | Command::Notify { .. }
             | Command::ListFolder { .. }
             | Command::Agents(_)
@@ -2866,15 +3566,7 @@ async fn run_session(
             | Command::Updates(_) => None,
         };
         end.command = None;
-        {
-            let mut running = lock(&running);
-            running.request = None;
-            running.stop = None;
-            running.save = None;
-            running.cancelling = false;
-            running.read = false;
-            running.deferred = false;
-        }
+        lock(&running).end_command();
         if let Some(error) = lost {
             fail_queued(&mut end.commands, &outbox, &error);
             outbox.emit(Event::Disconnected { session, error });
@@ -2883,6 +3575,258 @@ async fn run_session(
     }
     end.finished = true;
     let _ = connection.close().await;
+}
+
+/// An `Open` as `run_open` runs it.
+struct Opening<'a> {
+    session: SessionId,
+    structure_request: RequestId,
+    rows_request: RequestId,
+    object: &'a ObjectRef,
+    query: &'a RowQuery,
+}
+
+/// Runs an `Open`: the table's structure and first page in one go,
+/// answered rows first. A Cancel of either request stops that one run, so
+/// it may stop the other part too: that part, whose own request no Cancel
+/// named, is read again alone, and answers once it is, after the other.
+/// The part the user cancelled answers with what came back, as a
+/// cancelled read does.
+async fn run_open(
+    connection: &Connection,
+    running: &Mutex<Running>,
+    outbox: &Outbox,
+    opening: Opening<'_>,
+    page_stop: &StopFlag,
+) -> Option<Error> {
+    let Opening {
+        session,
+        structure_request,
+        rows_request,
+        object,
+        query,
+    } = opening;
+    let (structure, page) =
+        read_open(connection, running, rows_request, object, query, page_stop).await;
+    let lost = lost_error(&page).or_else(|| lost_error(&structure));
+    let (page_again, structure_again) = {
+        let running = lock(running);
+        let again = |stopped, own, other| {
+            lost.is_none() && runs_again(stopped, own, other, &running.cancelled)
+        };
+        (
+            again(is_cancelled(&page), rows_request, structure_request),
+            again(is_cancelled(&structure), structure_request, rows_request),
+        )
+    };
+    let rows_event = |result| Event::Rows {
+        session,
+        request: rows_request,
+        result,
+    };
+    let structure_event = |result| Event::Structure {
+        session,
+        request: structure_request,
+        result,
+    };
+    if page_again {
+        outbox.emit(structure_event(structure));
+        let page = if ready_again(running, rows_request, true).await {
+            connection.fetch_rows(query).await
+        } else {
+            Err(Error::Cancelled)
+        };
+        let lost = lost_error(&page);
+        outbox.emit(rows_event(page));
+        return lost;
+    }
+    outbox.emit(rows_event(page));
+    if structure_again {
+        let structure = if ready_again(running, structure_request, true).await {
+            connection.describe(object).await
+        } else {
+            Err(Error::Cancelled)
+        };
+        let lost = lost_error(&structure);
+        outbox.emit(structure_event(structure));
+        return lost;
+    }
+    outbox.emit(structure_event(structure));
+    lost
+}
+
+/// The structure and the page an `Open` reads, or what a test has it come
+/// back with (see `FakeOpen`).
+async fn read_open(
+    connection: &Connection,
+    running: &Mutex<Running>,
+    rows_request: RequestId,
+    object: &ObjectRef,
+    query: &RowQuery,
+    page_stop: &StopFlag,
+) -> (Result<Structure, Error>, Result<RowPage, Error>) {
+    #[cfg(test)]
+    {
+        let fake = {
+            let mut running = lock(running);
+            match &running.opens {
+                Some(fake) if fake.rows == rows_request => running.opens.take(),
+                _ => None,
+            }
+        };
+        if let Some(fake) = fake {
+            let _ = fake.gate.await;
+            if let Some(answer) = fake.answer {
+                return answer;
+            }
+        }
+    }
+    #[cfg(not(test))]
+    let _ = (running, rows_request);
+    connection.open(object, query, page_stop).await
+}
+
+/// A `ListTree` as `run_tree` runs it.
+struct Listing<'a> {
+    session: SessionId,
+    schemas_request: RequestId,
+    objects_request: RequestId,
+    schema: &'a str,
+}
+
+/// Runs a `ListTree`: the schemas and `schema`'s objects in one go,
+/// answered schemas first. Cancels work as `run_open`'s: a part stopped
+/// by the Cancel of the other only (on MySQL a cancel of the schemas
+/// stops the objects too) is listed again alone, and answers once it is,
+/// after the other. Either part lost loses the session: on MySQL the
+/// connection can go between the two, the schemas already in.
+async fn run_tree(
+    connection: &Connection,
+    running: &Mutex<Running>,
+    outbox: &Outbox,
+    listing: Listing<'_>,
+) -> Option<Error> {
+    let Listing {
+        session,
+        schemas_request,
+        objects_request,
+        schema,
+    } = listing;
+    let (schemas, objects) = read_tree(connection, running, schemas_request, schema).await;
+    let lost = lost_error(&schemas).or_else(|| lost_error(&objects));
+    let (schemas_again, objects_again) = {
+        let running = lock(running);
+        let again = |stopped, own, other| {
+            lost.is_none() && runs_again(stopped, own, other, &running.cancelled)
+        };
+        (
+            again(is_cancelled(&schemas), schemas_request, objects_request),
+            again(is_cancelled(&objects), objects_request, schemas_request),
+        )
+    };
+    let schemas_event = |result| Event::Schemas {
+        session,
+        request: schemas_request,
+        result,
+    };
+    let objects_event = |result| Event::Objects {
+        session,
+        request: objects_request,
+        schema: schema.to_owned(),
+        result,
+    };
+    if schemas_again {
+        outbox.emit(objects_event(objects));
+        let schemas = if ready_again(running, schemas_request, false).await {
+            connection.list_schemas().await
+        } else {
+            Err(Error::Cancelled)
+        };
+        let lost = lost_error(&schemas);
+        outbox.emit(schemas_event(schemas));
+        return lost;
+    }
+    outbox.emit(schemas_event(schemas));
+    if objects_again {
+        let objects = if ready_again(running, objects_request, false).await {
+            connection.list_objects(schema).await
+        } else {
+            Err(Error::Cancelled)
+        };
+        let lost = lost_error(&objects);
+        outbox.emit(objects_event(objects));
+        return lost;
+    }
+    outbox.emit(objects_event(objects));
+    lost
+}
+
+/// The schemas and the objects a `ListTree` lists, or what a test has it
+/// come back with (see `FakeTree`).
+async fn read_tree(
+    connection: &Connection,
+    running: &Mutex<Running>,
+    schemas_request: RequestId,
+    schema: &str,
+) -> Listed {
+    #[cfg(test)]
+    {
+        let fake = {
+            let mut running = lock(running);
+            match &running.trees {
+                Some(fake) if fake.schemas == schemas_request => running.trees.take(),
+                _ => None,
+            }
+        };
+        if let Some(fake) = fake {
+            let _ = fake.gate.await;
+            if let Some(answer) = fake.answer {
+                return answer;
+            }
+        }
+    }
+    #[cfg(not(test))]
+    let _ = (running, schemas_request);
+    connection.list_tree(schema).await
+}
+
+fn is_cancelled<T>(result: &Result<T, Error>) -> bool {
+    matches!(result, Err(Error::Cancelled))
+}
+
+/// Whether the part of an `Open` or a `ListTree` that answers `own` runs
+/// again alone: it was `stopped` by a cancel, and the Cancel named only
+/// `other`, the other part, whose run it shared.
+fn runs_again(stopped: bool, own: RequestId, other: RequestId, cancelled: &[RequestId]) -> bool {
+    stopped && !cancelled.contains(&own) && cancelled.contains(&other)
+}
+
+/// Readies the session to run `request` alone after the `Open` or the
+/// `ListTree` it was part of, as the session readies its next command: the
+/// cancels sent for that command land first, so none can stop this run.
+/// False when it must not run: the session closed, or a Cancel named
+/// `request`, while the command still ran (after it was told the part runs
+/// again) or since. `read` is whether the part is a cheap read (see
+/// `Running::read`): an `Open`'s are, a `ListTree`'s are not.
+async fn ready_again(running: &Mutex<Running>, request: RequestId, read: bool) -> bool {
+    let (cancelled, cancels) = {
+        let mut running = lock(running);
+        let cancelled = running.cancelled.contains(&request);
+        running.end_command();
+        (cancelled, std::mem::take(&mut running.cancels))
+    };
+    for cancel in cancels {
+        let _ = cancel.await;
+    }
+    let mut running = lock(running);
+    // Both checked, so a skip noted meanwhile is not left behind.
+    let skipped = running.skip.remove(&request);
+    if cancelled || skipped || running.closed {
+        return false;
+    }
+    running.request = Some(request);
+    running.read = read;
+    true
 }
 
 /// Answers `ListDatabases`. On PostgreSQL the check for PgBouncer opens a
@@ -3004,11 +3948,23 @@ fn cancel_request<C>(
     C: Future<Output = ()> + Send + 'static,
 {
     let mut state = lock(running);
-    if state.request != Some(request) {
+    if !state.runs(request) {
         // Queued, or already answered: the session drops the id once it
         // passes it.
         state.skip.insert(request);
         return;
+    }
+    // Which of a running `Open`'s or `ListTree`'s two parts the user
+    // stopped.
+    if !state.cancelled.contains(&request) {
+        state.cancelled.push(request);
+    }
+    // An `Open`'s page, under the same lock: one read after the structure
+    // is then never sent.
+    if state.request == Some(request)
+        && let Some(page) = &state.page_stop
+    {
+        page.stop();
     }
     // Before a cancel is sent: a script it ends at once must already see
     // who stopped it, and a save must not start its next statement.
@@ -3027,6 +3983,9 @@ fn cancel_request<C>(
             let grace = state.grace;
             tokio::spawn(cancel_after(grace, send, Arc::clone(running), request));
         }
+    } else if state.tree_cancel_in_flight() {
+        // The other request of the same `ListTree` sent one: it stops
+        // this one too.
     } else if state.stop.is_none() || state.script_takes_a_cancel() {
         // Anything but a script takes one cancel while it runs. So does a
         // script whose cancels already go out, at once: the next of those
@@ -3052,7 +4011,7 @@ async fn cancel_after<C>(
 {
     tokio::time::sleep(grace).await;
     let mut running = lock(&running);
-    if running.request != Some(request) || running.closed {
+    if !running.runs(request) || running.closed {
         return;
     }
     // No longer a read that is cheap to wait for: should this cancel fail,
@@ -3228,8 +4187,10 @@ mod tests {
                 request: RequestId(10),
                 spec,
                 secrets: Secrets::default(),
+                password_command: None,
                 host_keys: HostKeys::default(),
                 access,
+                attach: Vec::new(),
             });
             match backend.wait(WAIT) {
                 Some(Event::Connected { access: opened, .. }) => assert_eq!(opened, access),
@@ -3249,8 +4210,10 @@ mod tests {
             request: RequestId(10),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         assert!(matches!(
             backend.wait(WAIT),
@@ -3307,12 +4270,13 @@ mod tests {
             std::fs::write(dir.path().join(name), "").unwrap();
         }
         let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
-        let mut ask = |start: &str, folder: PathBuf| {
+        let mut ask_keeping = |start: &str, folder: PathBuf, keep| {
             backend.send(Command::ListFolder {
                 asked: 7,
                 typed: format!("~/x/{start}"),
                 folder,
                 start: start.to_owned(),
+                keep,
             });
             match backend.wait(WAIT) {
                 Some(Event::FolderListed {
@@ -3328,6 +4292,9 @@ mod tests {
                 }
                 other => panic!("expected the names, got {other:?}"),
             }
+        };
+        let mut ask = |start: &str, folder: PathBuf| {
+            ask_keeping(start, folder, crate::source_names::Keep::All)
         };
         let owned = |names: &[(&str, bool)]| {
             names
@@ -3362,6 +4329,42 @@ mod tests {
         }
     }
 
+    /// A Files connection's lines: its folder field lists folders, its
+    /// add line folders and the files a Files connection reads.
+    #[test]
+    fn a_files_line_lists_only_what_it_takes() {
+        use crate::source_names::Keep;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("returns-2025")).unwrap();
+        for name in ["returns.csv", "returns.xlsx", "returns-notes.txt"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        let mut ask = |keep| {
+            backend.send(Command::ListFolder {
+                asked: 8,
+                typed: "/data/ret".into(),
+                folder: dir.path().to_path_buf(),
+                start: "ret".into(),
+                keep,
+            });
+            match backend.wait(WAIT) {
+                Some(Event::FolderListed {
+                    asked: 8, names, ..
+                }) => names
+                    .into_iter()
+                    .map(|listed| listed.name)
+                    .collect::<Vec<_>>(),
+                other => panic!("expected the names, got {other:?}"),
+            }
+        };
+        assert_eq!(ask(Keep::Folders), ["returns-2025"]);
+        assert_eq!(
+            ask(Keep::Readable),
+            ["returns-2025", "returns.csv", "returns.xlsx"]
+        );
+    }
+
     #[test]
     fn a_failed_connect_reports_its_error() {
         let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
@@ -3370,8 +4373,10 @@ mod tests {
             request: RequestId(1),
             spec: ConnectSpec::sqlite("/definitely/not/here.db"),
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         assert!(matches!(
             backend.wait(WAIT),
@@ -3397,6 +4402,141 @@ mod tests {
         }
     }
 
+    /// The dialog's found line is read past the files the connection
+    /// skips: a skipped file the system cannot look at (a link to itself)
+    /// does not stop the folder being read.
+    #[cfg(unix)]
+    #[test]
+    fn a_source_is_read_past_the_files_it_skips() {
+        use tabletist_db::files::{Change, Override, Reading, Source};
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("orders.csv"), "id\n1\n").unwrap();
+        let looped = dir.path().join("returns.csv");
+        std::os::unix::fs::symlink(&looped, &looped).unwrap();
+        let source = Source::Folder(dir.path().to_owned());
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        backend.read_source(RequestId(1), source.clone(), Reading::default());
+        assert!(matches!(
+            backend.wait(WAIT),
+            Some(Event::SourceRead {
+                request: RequestId(1),
+                result: Err(_)
+            })
+        ));
+        let reading = Reading {
+            overrides: vec![Override {
+                file: "returns.csv".into(),
+                change: Change::Skip,
+            }],
+            ..Reading::default()
+        };
+        backend.read_source(RequestId(2), source, reading);
+        match backend.wait(WAIT) {
+            Some(Event::SourceRead {
+                request: RequestId(2),
+                result: Ok(scan),
+            }) => assert_eq!(
+                scan.files
+                    .iter()
+                    .map(|file| file.name.as_str())
+                    .collect::<Vec<_>>(),
+                ["orders"]
+            ),
+            other => panic!("expected the folder read, got {other:?}"),
+        }
+    }
+
+    /// A Files Test says what it read, then reads its CSV, TSV and NDJSON
+    /// files to their end, one at a time, saying each: here a value past
+    /// the sample in `returns.csv`.
+    #[test]
+    fn a_files_test_checks_its_files_in_full_after_it_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        tabletist_db::fixtures::write_bookshop_files(dir.path()).unwrap();
+        let mut text = String::from("order_id,returned_at,reason\n");
+        for order in 1..=30_000 {
+            text.push_str(&format!("{order},2026-02-{:02},damaged\n", order % 28 + 1));
+        }
+        text.push_str("30001,N/A,lost in the post\n");
+        std::fs::write(dir.path().join("returns.csv"), text).unwrap();
+        let spec = ConnectSpec::files(tabletist_db::files::Source::Folder(dir.path().to_owned()));
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        backend.send(Command::Test {
+            request: RequestId(7),
+            spec,
+            secrets: Secrets::default(),
+            password_command: None,
+            host_keys: HostKeys::default(),
+            attach: Vec::new(),
+        });
+        let checks = match backend.wait(WAIT) {
+            Some(Event::FilesTested {
+                request: RequestId(7),
+                result: Ok(read),
+            }) => {
+                assert!(read.failed.is_empty(), "{read:?}");
+                read.checks.len()
+            }
+            other => panic!("expected the Test, got {other:?}"),
+        };
+        assert_eq!(checks, 4);
+        let mut failures = Vec::new();
+        for left in (0..checks).rev() {
+            match backend.wait(WAIT) {
+                Some(Event::FileChecked {
+                    request: RequestId(7),
+                    failure,
+                    left: said,
+                }) => {
+                    assert_eq!(said, left);
+                    failures.extend(failure);
+                }
+                other => panic!("expected a file checked, got {other:?}"),
+            }
+        }
+        assert_eq!(
+            failures
+                .iter()
+                .map(|failure| failure.file.as_str())
+                .collect::<Vec<_>>(),
+            ["returns.csv"]
+        );
+    }
+
+    /// Stopped before it answers, a Files Test checks nothing. The worker
+    /// takes the Test and the stop on one thread before the Test's task
+    /// runs at all. (A stop during a check drops the same task, and
+    /// dropping its statement interrupts DuckDB.)
+    #[test]
+    fn a_files_test_stopped_before_it_answers_checks_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        tabletist_db::fixtures::write_bookshop_files(dir.path()).unwrap();
+        let spec = ConnectSpec::files(tabletist_db::files::Source::Folder(dir.path().to_owned()));
+        let (outbox, received) = quiet_outbox();
+        one_thread().block_on(async {
+            let (mut worker, _ready) = Worker::new(outbox, Keyring::memory());
+            worker.handle(Command::Test {
+                request: RequestId(8),
+                spec,
+                secrets: Secrets::default(),
+                password_command: None,
+                host_keys: HostKeys::default(),
+                attach: Vec::new(),
+            });
+            worker.handle(Command::StopCheck {
+                request: RequestId(8),
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        });
+        let after: Vec<Event> = received.try_iter().collect();
+        assert!(
+            after
+                .iter()
+                .all(|event| !matches!(event, Event::FileChecked { .. })),
+            "{after:?}"
+        );
+    }
+
     #[test]
     fn a_test_connects_and_closes_without_a_session() {
         let (_dir, spec) = fixture();
@@ -3405,13 +4545,15 @@ mod tests {
             request: RequestId(5),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
+            attach: Vec::new(),
         });
         assert!(matches!(
             backend.wait(WAIT),
             Some(Event::Tested {
                 request: RequestId(5),
-                result: Ok(())
+                result: Ok(None)
             })
         ));
     }
@@ -3426,8 +4568,10 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         assert!(matches!(backend.wait(WAIT), Some(Event::Connected { .. })));
         let mut slow = RowQuery::new(ObjectRef::new("main", "big"), 10);
@@ -3483,8 +4627,10 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         assert!(matches!(backend.wait(WAIT), Some(Event::Connected { .. })));
         (backend, session)
@@ -3971,8 +5117,10 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         for command in queued {
             worker.handle(command);
@@ -5209,9 +6357,9 @@ mod tests {
             request: RequestId(3),
         };
         assert_eq!(session_of(&script), SessionId(7));
-        assert_eq!(request_of(&script), Some(RequestId(2)));
+        assert_eq!(requests_of(&script), [RequestId(2)]);
         assert_eq!(session_of(&version), SessionId(7));
-        assert_eq!(request_of(&version), Some(RequestId(3)));
+        assert_eq!(requests_of(&version), [RequestId(3)]);
     }
 
     #[test]
@@ -5545,15 +6693,852 @@ mod tests {
         );
     }
 
+    /// An `Open` of `query`'s table, its structure answering `structure`
+    /// and its page `rows`.
+    fn open(session: SessionId, structure: u64, rows: u64, query: RowQuery) -> Command {
+        Command::Open {
+            session,
+            structure: RequestId(structure),
+            rows: RequestId(rows),
+            object: query.object.clone(),
+            query,
+        }
+    }
+
+    /// A few rows of `users`, quick to read.
+    fn users() -> RowQuery {
+        RowQuery::new(ObjectRef::new("main", "users"), 2)
+    }
+
+    /// The next `count` events, with a Cancel of `request` sent again and
+    /// again until they are in: SQLite ignores an interrupt that comes
+    /// before its query starts.
+    fn answers_while_cancelling(
+        backend: &mut Backend,
+        session: SessionId,
+        request: RequestId,
+        count: usize,
+    ) -> Vec<Event> {
+        let deadline = std::time::Instant::now() + WAIT;
+        let mut events = Vec::new();
+        while events.len() < count {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{count} answers must come"
+            );
+            backend.send(Command::Cancel { session, request });
+            events.extend(backend.wait(Duration::from_millis(200)));
+        }
+        events
+    }
+
+    /// What each of an Open's or a ListTree's answers says: which part, its
+    /// request, and how it ended.
+    fn said(events: &[Event]) -> Vec<(&'static str, u64, &'static str)> {
+        fn ended<T>(result: &Result<T, Error>) -> &'static str {
+            match result {
+                Ok(_) => "ok",
+                Err(Error::Cancelled) => "cancelled",
+                Err(error) if error.is_connection_lost() => "lost",
+                Err(_) => "failed",
+            }
+        }
+        events
+            .iter()
+            .map(|event| match event {
+                Event::Rows {
+                    request, result, ..
+                } => ("rows", request.0, ended(result)),
+                Event::Structure {
+                    request, result, ..
+                } => ("structure", request.0, ended(result)),
+                Event::Count {
+                    request, result, ..
+                } => ("count", request.0, ended(result)),
+                Event::Schemas {
+                    request, result, ..
+                } => ("schemas", request.0, ended(result)),
+                Event::Objects {
+                    request, result, ..
+                } => ("objects", request.0, ended(result)),
+                other => {
+                    panic!("expected an open's, a listing's or a count's answer, got {other:?}")
+                }
+            })
+            .collect()
+    }
+
+    /// Asserts that nothing more is answered.
+    fn assert_quiet(backend: &mut Backend) {
+        if let Some(event) = backend.wait(Duration::from_millis(300)) {
+            panic!("expected nothing more, got {event:?}");
+        }
+    }
+
+    #[test]
+    fn an_open_answers_its_rows_and_then_its_structure() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        backend.send(open(session, 2, 3, users()));
+        match backend.wait(WAIT) {
+            Some(Event::Rows {
+                request: RequestId(3),
+                result: Ok(page),
+                ..
+            }) => assert_eq!(page.rows.len(), 2),
+            other => panic!("expected rows, got {other:?}"),
+        }
+        match backend.wait(WAIT) {
+            Some(Event::Structure {
+                request: RequestId(2),
+                result: Ok(structure),
+                ..
+            }) => assert!(!structure.columns.is_empty()),
+            other => panic!("expected a structure, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_open_for_an_unknown_session_fails_both_its_parts_as_lost() {
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        backend.send(open(SessionId(99), 1, 2, users()));
+        let events: Vec<Event> = (0..2).filter_map(|_| backend.wait(WAIT)).collect();
+        assert_eq!(
+            said(&events),
+            [("rows", 2, "lost"), ("structure", 1, "lost")]
+        );
+    }
+
+    #[test]
+    fn a_cancel_of_an_opens_rows_leaves_its_structure() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        backend.send(open(session, 2, 3, slow_count(100_000)));
+        wait_until_running(&backend, session, RequestId(3), false);
+        let events = answers_while_cancelling(&mut backend, session, RequestId(3), 2);
+        assert_eq!(
+            said(&events),
+            [("rows", 3, "cancelled"), ("structure", 2, "ok")]
+        );
+        assert_quiet(&mut backend);
+        backend.send(Command::ListSchemas {
+            session,
+            request: RequestId(4),
+        });
+        assert!(matches!(
+            backend.wait(WAIT),
+            Some(Event::Schemas {
+                request: RequestId(4),
+                result: Ok(_),
+                ..
+            })
+        ));
+    }
+
+    /// Has the `Open` of `session` whose page is request 3 run until the
+    /// sender returned opens its gate, and then come back with `structure`
+    /// and `page`.
+    fn held_open(
+        backend: &Backend,
+        session: SessionId,
+        structure: Result<tabletist_db::Structure, Error>,
+        page: Result<tabletist_db::RowPage, Error>,
+    ) -> tokio::sync::oneshot::Sender<()> {
+        hold_open(backend, session, Some((structure, page)))
+    }
+
+    /// Has the `Open` of `session` whose page is request 3 wait until the
+    /// sender returned opens its gate, and then come back with `answer`,
+    /// or read as it would have.
+    fn hold_open(
+        backend: &Backend,
+        session: SessionId,
+        answer: Option<(
+            Result<tabletist_db::Structure, Error>,
+            Result<tabletist_db::RowPage, Error>,
+        )>,
+    ) -> tokio::sync::oneshot::Sender<()> {
+        let (release, gate) = tokio::sync::oneshot::channel();
+        let fake = FakeOpen {
+            rows: RequestId(3),
+            gate,
+            answer,
+        };
+        backend.fake_open(session, fake);
+        release
+    }
+
+    /// Cancels `request` of the `Open` `session` runs, and waits until the
+    /// session has noted it.
+    fn cancel_while_open(backend: &mut Backend, session: SessionId, request: RequestId) {
+        wait_until_running(backend, session, RequestId(3), false);
+        backend.send(Command::Cancel { session, request });
+        let deadline = std::time::Instant::now() + WAIT;
+        while !backend.cancelled(session).contains(&request) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the session must note the cancel"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_cancel_of_an_opens_structure_that_stops_its_page_reads_the_page_again() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        let release = held_open(
+            &backend,
+            session,
+            Ok(tabletist_db::Structure::default()),
+            Err(Error::Cancelled),
+        );
+        backend.send(open(session, 2, 3, users()));
+        cancel_while_open(&mut backend, session, RequestId(2));
+        release.send(()).unwrap();
+        let events: Vec<Event> = (0..2).filter_map(|_| backend.wait(WAIT)).collect();
+        // The structure answers as it came back. The page, stopped by a
+        // cancel nobody sent for it, is read again alone, and answers
+        // after it.
+        assert_eq!(said(&events), [("structure", 2, "ok"), ("rows", 3, "ok")]);
+        match &events[1] {
+            Event::Rows {
+                result: Ok(page), ..
+            } => assert_eq!(page.rows.len(), 2),
+            other => panic!("expected rows, got {other:?}"),
+        }
+        assert_quiet(&mut backend);
+    }
+
+    #[test]
+    fn a_cancel_of_an_opens_rows_that_stops_its_structure_reads_the_structure_again() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        let release = held_open(
+            &backend,
+            session,
+            Err(Error::Cancelled),
+            Err(Error::Cancelled),
+        );
+        backend.send(open(session, 2, 3, users()));
+        cancel_while_open(&mut backend, session, RequestId(3));
+        release.send(()).unwrap();
+        let events: Vec<Event> = (0..2).filter_map(|_| backend.wait(WAIT)).collect();
+        assert_eq!(
+            said(&events),
+            [("rows", 3, "cancelled"), ("structure", 2, "ok")]
+        );
+        match &events[1] {
+            Event::Structure {
+                result: Ok(structure),
+                ..
+            } => assert!(!structure.columns.is_empty(), "read again, not the fake"),
+            other => panic!("expected a structure, got {other:?}"),
+        }
+        assert_quiet(&mut backend);
+    }
+
+    /// The state of a session running an `Open` of structure 2 and page 3,
+    /// a cancel of whose page was noted: the structure runs again.
+    fn running_open() -> Running {
+        Running {
+            request: Some(RequestId(3)),
+            also: Some(RequestId(2)),
+            cancelled: vec![RequestId(3)],
+            read: true,
+            ..Running::default()
+        }
+    }
+
+    #[test]
+    fn a_part_cancelled_after_it_was_told_to_run_again_does_not_run() {
+        paused().block_on(async {
+            let running = Mutex::new(running_open());
+            // Its Cancel came once the `Open` was over, while it still
+            // counted as running.
+            lock(&running).cancelled.push(RequestId(2));
+            assert!(!ready_again(&running, RequestId(2), true).await);
+            assert_eq!(lock(&running).request, None);
+        });
+    }
+
+    #[test]
+    fn a_part_runs_again_only_once_the_cancels_of_the_open_are_over() {
+        paused().block_on(async {
+            let running = Arc::new(Mutex::new(running_open()));
+            let (finish, held) = tokio::sync::oneshot::channel::<()>();
+            let held = Arc::new(Mutex::new(Some(held)));
+            // A cancel of the page that is slow to land.
+            cancel_request(&running, RequestId(3), move || {
+                let held = lock(&held).take();
+                async move {
+                    if let Some(held) = held {
+                        let _ = held.await;
+                    }
+                }
+            });
+            assert_eq!(lock(&running).cancels.len(), 1);
+            let ready = ready_again(&running, RequestId(2), true);
+            tokio::pin!(ready);
+            assert!(
+                tokio::time::timeout(Duration::from_secs(60), &mut ready)
+                    .await
+                    .is_err(),
+                "it waits for the cancel"
+            );
+            assert_eq!(lock(&running).request, None, "and nothing runs meanwhile");
+            finish.send(()).unwrap();
+            assert!(ready.await);
+            assert_eq!(lock(&running).request, Some(RequestId(2)));
+        });
+    }
+
+    #[test]
+    fn a_page_cancelled_before_an_open_reads_it_is_never_read() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        // No cancel goes to the server while the test runs: only the
+        // page's flag can keep the page from being read.
+        backend.with_running(session, |running| running.grace = Duration::from_secs(600));
+        let release = hold_open(&backend, session, None);
+        // A page that fails if it is read: one that is not answers as
+        // cancelled.
+        let mut query = users();
+        query.raw_where = Some("no_such_column = 1".into());
+        backend.send(open(session, 2, 3, query));
+        cancel_while_open(&mut backend, session, RequestId(3));
+        release.send(()).unwrap();
+        let events: Vec<Event> = (0..2).filter_map(|_| backend.wait(WAIT)).collect();
+        assert_eq!(
+            said(&events),
+            [("rows", 3, "cancelled"), ("structure", 2, "ok")]
+        );
+        assert_quiet(&mut backend);
+    }
+
+    #[test]
+    fn only_the_part_a_cancel_of_the_other_stopped_runs_again() {
+        let (structure, rows) = (RequestId(2), RequestId(3));
+        // Stopped by the cancel of the page: the structure runs again.
+        assert!(runs_again(true, structure, rows, &[rows]));
+        // Its own request was cancelled: answered as it came back.
+        assert!(!runs_again(true, structure, rows, &[structure]));
+        assert!(!runs_again(true, structure, rows, &[rows, structure]));
+        // Not stopped, or stopped with no cancel of the other part.
+        assert!(!runs_again(false, structure, rows, &[rows]));
+        assert!(!runs_again(true, structure, rows, &[]));
+    }
+
+    #[test]
+    fn a_queued_open_with_one_request_cancelled_runs_only_the_other_part() {
+        for (cancelled, expected) in [
+            (3, [("structure", 3, "cancelled"), ("rows", 4, "ok")]),
+            (4, [("rows", 4, "cancelled"), ("structure", 3, "ok")]),
+        ] {
+            let (_dir, mut backend, session) = connected_sqlite();
+            backend.send(Command::CountRows {
+                session,
+                request: RequestId(2),
+                query: slow_count(100_000),
+            });
+            backend.send(open(session, 3, 4, users()));
+            backend.send(Command::ListSchemas {
+                session,
+                request: RequestId(5),
+            });
+            backend.send(Command::Cancel {
+                session,
+                request: RequestId(cancelled),
+            });
+            let mut events = answers_while_cancelling(&mut backend, session, RequestId(2), 3);
+            let mut all = vec![("count", 2, "cancelled")];
+            all.extend(expected);
+            assert_eq!(said(&events), all, "cancelled {cancelled}");
+            // The part left runs before what was queued after the `Open`.
+            events.extend(backend.wait(WAIT));
+            assert!(
+                matches!(
+                    events.last(),
+                    Some(Event::Schemas {
+                        request: RequestId(5),
+                        result: Ok(_),
+                        ..
+                    })
+                ),
+                "{:?}",
+                events.last()
+            );
+            assert_quiet(&mut backend);
+        }
+    }
+
+    #[test]
+    fn a_queued_open_with_both_requests_cancelled_never_runs() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        backend.send(Command::CountRows {
+            session,
+            request: RequestId(2),
+            query: slow_count(100_000),
+        });
+        backend.send(open(session, 3, 4, users()));
+        for request in [4, 3] {
+            backend.send(Command::Cancel {
+                session,
+                request: RequestId(request),
+            });
+        }
+        let events = answers_while_cancelling(&mut backend, session, RequestId(2), 3);
+        assert_eq!(
+            said(&events),
+            [
+                ("count", 2, "cancelled"),
+                ("rows", 4, "cancelled"),
+                ("structure", 3, "cancelled"),
+            ]
+        );
+        assert_quiet(&mut backend);
+    }
+
+    #[test]
+    fn a_cancel_of_one_request_of_an_open_that_waits_for_the_session_leaves_the_other() {
+        let (outbox, received) = quiet_outbox();
+        let (_dir, spec) = fixture();
+        let session = SessionId(1);
+        let queued = vec![
+            open(session, 2, 3, users()),
+            Command::Cancel {
+                session,
+                request: RequestId(2),
+            },
+        ];
+        runtime().block_on(async {
+            let (mut worker, done) = connecting_with(outbox, session, spec, queued).await;
+            // Skipped at once, as a session skips what it was told to
+            // cancel.
+            assert_eq!(
+                said(&[next_event(&received)]),
+                [("structure", 2, "cancelled")]
+            );
+            worker.adopt(done);
+            assert!(matches!(next_event(&received), Event::Connected { .. }));
+            assert_eq!(said(&[next_event(&received)]), [("rows", 3, "ok")]);
+            assert!(received.recv_timeout(Duration::from_millis(300)).is_err());
+        });
+    }
+
+    #[test]
+    fn a_cancel_of_both_requests_of_an_open_that_waits_for_the_session_takes_it_away() {
+        let (outbox, received) = quiet_outbox();
+        let (_dir, spec) = fixture();
+        let session = SessionId(1);
+        let queued = vec![
+            open(session, 2, 3, users()),
+            Command::Cancel {
+                session,
+                request: RequestId(3),
+            },
+            Command::Cancel {
+                session,
+                request: RequestId(2),
+            },
+        ];
+        runtime().block_on(async {
+            let (mut worker, done) = connecting_with(outbox, session, spec, queued).await;
+            let events = [next_event(&received), next_event(&received)];
+            assert_eq!(
+                said(&events),
+                [("rows", 3, "cancelled"), ("structure", 2, "cancelled")]
+            );
+            worker.adopt(done);
+            assert!(matches!(next_event(&received), Event::Connected { .. }));
+            assert!(received.recv_timeout(Duration::from_millis(300)).is_err());
+        });
+    }
+
+    /// A `ListTree` of the schemas, answering `schemas`, and `main`'s
+    /// objects, answering `objects`.
+    fn list_tree(session: SessionId, schemas: u64, objects: u64) -> Command {
+        Command::ListTree {
+            session,
+            schemas: RequestId(schemas),
+            objects: RequestId(objects),
+            schema: "main".into(),
+        }
+    }
+
+    /// Has the `ListTree` of `session` whose schemas are request 2 wait
+    /// until the sender returned opens its gate, and then come back with
+    /// `answer`, or list as it would have.
+    fn hold_tree(
+        backend: &Backend,
+        session: SessionId,
+        answer: Option<Listed>,
+    ) -> tokio::sync::oneshot::Sender<()> {
+        let (release, gate) = tokio::sync::oneshot::channel();
+        let fake = FakeTree {
+            schemas: RequestId(2),
+            gate,
+            answer,
+        };
+        backend.fake_tree(session, fake);
+        release
+    }
+
+    /// Cancels `request` of the `ListTree` `session` runs, and waits until
+    /// the session has noted it.
+    fn cancel_while_listing(backend: &mut Backend, session: SessionId, request: RequestId) {
+        wait_until_running(backend, session, RequestId(2), false);
+        backend.send(Command::Cancel { session, request });
+        let deadline = std::time::Instant::now() + WAIT;
+        while !backend.cancelled(session).contains(&request) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the session must note the cancel"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_tree_listing_answers_its_schemas_and_then_its_objects() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        backend.send(list_tree(session, 2, 3));
+        match backend.wait(WAIT) {
+            Some(Event::Schemas {
+                request: RequestId(2),
+                result: Ok(schemas),
+                ..
+            }) => assert_eq!(schemas, ["main"]),
+            other => panic!("expected the schemas, got {other:?}"),
+        }
+        match backend.wait(WAIT) {
+            Some(Event::Objects {
+                request: RequestId(3),
+                schema,
+                result: Ok(objects),
+                ..
+            }) => {
+                assert_eq!(schema, "main");
+                assert!(objects.iter().any(|object| object.name == "users"));
+            }
+            other => panic!("expected the objects, got {other:?}"),
+        }
+        assert_quiet(&mut backend);
+    }
+
+    #[test]
+    fn a_tree_listing_for_an_unknown_session_fails_both_its_parts_as_lost() {
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        backend.send(list_tree(SessionId(99), 1, 2));
+        let events: Vec<Event> = (0..2).filter_map(|_| backend.wait(WAIT)).collect();
+        assert_eq!(
+            said(&events),
+            [("schemas", 1, "lost"), ("objects", 2, "lost")]
+        );
+    }
+
+    #[test]
+    fn a_tree_listing_whose_objects_were_lost_loses_the_session() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        // As on MySQL when the connection goes between the two: the
+        // schemas are in.
+        let release = hold_tree(
+            &backend,
+            session,
+            Some((
+                Ok(vec!["main".into()]),
+                Err(Error::ConnectionLost("gone".into())),
+            )),
+        );
+        backend.send(list_tree(session, 2, 3));
+        release.send(()).unwrap();
+        let events: Vec<Event> = (0..2).filter_map(|_| backend.wait(WAIT)).collect();
+        assert_eq!(
+            said(&events),
+            [("schemas", 2, "ok"), ("objects", 3, "lost")]
+        );
+        assert!(matches!(
+            backend.wait(WAIT),
+            Some(Event::Disconnected { .. })
+        ));
+    }
+
+    #[test]
+    fn a_cancel_of_a_tree_listings_schemas_that_stops_its_objects_lists_them_again() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        // As on MySQL, whose one message stops at the cancelled schemas.
+        let release = hold_tree(
+            &backend,
+            session,
+            Some((Err(Error::Cancelled), Err(Error::Cancelled))),
+        );
+        backend.send(list_tree(session, 2, 3));
+        cancel_while_listing(&mut backend, session, RequestId(2));
+        release.send(()).unwrap();
+        let events: Vec<Event> = (0..2).filter_map(|_| backend.wait(WAIT)).collect();
+        assert_eq!(
+            said(&events),
+            [("schemas", 2, "cancelled"), ("objects", 3, "ok")]
+        );
+        match &events[1] {
+            Event::Objects {
+                result: Ok(objects),
+                ..
+            } => assert!(objects.iter().any(|object| object.name == "users")),
+            other => panic!("expected the objects, got {other:?}"),
+        }
+        assert_quiet(&mut backend);
+    }
+
+    #[test]
+    fn a_cancel_of_a_tree_listings_objects_that_stops_its_schemas_lists_them_again() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        let release = hold_tree(
+            &backend,
+            session,
+            Some((Err(Error::Cancelled), Err(Error::Cancelled))),
+        );
+        backend.send(list_tree(session, 2, 3));
+        cancel_while_listing(&mut backend, session, RequestId(3));
+        release.send(()).unwrap();
+        let events: Vec<Event> = (0..2).filter_map(|_| backend.wait(WAIT)).collect();
+        // The schemas, stopped by a cancel nobody sent for them, are
+        // listed again alone, and answer after the objects.
+        assert_eq!(
+            said(&events),
+            [("objects", 3, "cancelled"), ("schemas", 2, "ok")]
+        );
+        assert_quiet(&mut backend);
+    }
+
+    #[test]
+    fn a_cancel_of_both_requests_of_a_tree_listing_lists_nothing_again() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        let release = hold_tree(
+            &backend,
+            session,
+            Some((Err(Error::Cancelled), Err(Error::Cancelled))),
+        );
+        backend.send(list_tree(session, 2, 3));
+        // As a cancel of the tab sends them.
+        cancel_while_listing(&mut backend, session, RequestId(2));
+        cancel_while_listing(&mut backend, session, RequestId(3));
+        release.send(()).unwrap();
+        let events: Vec<Event> = (0..2).filter_map(|_| backend.wait(WAIT)).collect();
+        assert_eq!(
+            said(&events),
+            [("schemas", 2, "cancelled"), ("objects", 3, "cancelled")]
+        );
+        assert_quiet(&mut backend);
+    }
+
+    #[test]
+    fn a_cancel_of_both_requests_of_a_tree_listing_takes_one_cancel() {
+        paused().block_on(async {
+            let running = Arc::new(Mutex::new(running_tree()));
+            let sent = Arc::new(Mutex::new(Vec::new()));
+            let start = tokio::time::Instant::now();
+            // As a cancel of the tab sends them, one right after the other.
+            cancel_request(&running, RequestId(2), noting(&sent));
+            cancel_request(&running, RequestId(3), noting(&sent));
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            assert_eq!(sent_at(&sent, start), [0]);
+            assert_eq!(lock(&running).cancelled, [RequestId(2), RequestId(3)]);
+        });
+    }
+
+    /// A session running a `ListTree` of schemas 2 and objects 3. Not a
+    /// read: its cancels go at once, as a `ListSchemas`'s and a
+    /// `ListObjects`'s do.
+    fn running_tree() -> Running {
+        Running {
+            request: Some(RequestId(2)),
+            also: Some(RequestId(3)),
+            grace: Duration::from_millis(800),
+            ..Running::default()
+        }
+    }
+
+    #[test]
+    fn a_cancel_of_a_tree_listing_is_sent_at_once() {
+        for request in [2, 3] {
+            paused().block_on(async {
+                let running = Arc::new(Mutex::new(running_tree()));
+                let sent = Arc::new(Mutex::new(Vec::new()));
+                let start = tokio::time::Instant::now();
+                cancel_request(&running, RequestId(request), noting(&sent));
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                assert_eq!(sent_at(&sent, start), [0], "request {request}");
+            });
+        }
+    }
+
+    #[test]
+    fn a_cancel_of_a_tree_listing_after_one_that_landed_is_sent_again() {
+        paused().block_on(async {
+            let running = Arc::new(Mutex::new(running_tree()));
+            let sent = Arc::new(Mutex::new(Vec::new()));
+            let start = tokio::time::Instant::now();
+            cancel_request(&running, RequestId(2), noting(&sent));
+            cancel_request(&running, RequestId(3), noting(&sent));
+            // It landed, and the listing runs on: the tab's next cancel
+            // sends another.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(lock(&running).cancels.iter().all(|task| task.is_finished()));
+            cancel_request(&running, RequestId(2), noting(&sent));
+            cancel_request(&running, RequestId(3), noting(&sent));
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            assert_eq!(sent_at(&sent, start), [0, 1000]);
+        });
+    }
+
+    #[test]
+    fn a_cancel_of_a_tree_listings_objects_leaves_its_schemas() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        let release = hold_tree(
+            &backend,
+            session,
+            Some((Ok(vec!["main".into()]), Err(Error::Cancelled))),
+        );
+        backend.send(list_tree(session, 2, 3));
+        cancel_while_listing(&mut backend, session, RequestId(3));
+        release.send(()).unwrap();
+        let events: Vec<Event> = (0..2).filter_map(|_| backend.wait(WAIT)).collect();
+        assert_eq!(
+            said(&events),
+            [("schemas", 2, "ok"), ("objects", 3, "cancelled")]
+        );
+        assert_quiet(&mut backend);
+    }
+
+    #[test]
+    fn a_queued_tree_listing_with_one_request_cancelled_lists_only_the_other_part() {
+        for (cancelled, expected) in [
+            (3, [("schemas", 3, "cancelled"), ("objects", 4, "ok")]),
+            (4, [("objects", 4, "cancelled"), ("schemas", 3, "ok")]),
+        ] {
+            let (_dir, mut backend, session) = connected_sqlite();
+            backend.send(Command::CountRows {
+                session,
+                request: RequestId(2),
+                query: slow_count(100_000),
+            });
+            backend.send(list_tree(session, 3, 4));
+            backend.send(Command::ListSchemas {
+                session,
+                request: RequestId(5),
+            });
+            backend.send(Command::Cancel {
+                session,
+                request: RequestId(cancelled),
+            });
+            let mut events = answers_while_cancelling(&mut backend, session, RequestId(2), 3);
+            let mut all = vec![("count", 2, "cancelled")];
+            all.extend(expected);
+            assert_eq!(said(&events), all, "cancelled {cancelled}");
+            // The part left runs before what was queued after it.
+            events.extend(backend.wait(WAIT));
+            assert_eq!(
+                said(&events[3..]),
+                [("schemas", 5, "ok")],
+                "cancelled {cancelled}"
+            );
+            assert_quiet(&mut backend);
+        }
+    }
+
+    #[test]
+    fn a_queued_tree_listing_with_both_requests_cancelled_never_runs() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        backend.send(Command::CountRows {
+            session,
+            request: RequestId(2),
+            query: slow_count(100_000),
+        });
+        backend.send(list_tree(session, 3, 4));
+        for request in [3, 4] {
+            backend.send(Command::Cancel {
+                session,
+                request: RequestId(request),
+            });
+        }
+        let events = answers_while_cancelling(&mut backend, session, RequestId(2), 3);
+        assert_eq!(
+            said(&events),
+            [
+                ("count", 2, "cancelled"),
+                ("schemas", 3, "cancelled"),
+                ("objects", 4, "cancelled"),
+            ]
+        );
+        assert_quiet(&mut backend);
+    }
+
+    #[test]
+    fn a_cancel_of_both_requests_of_a_tree_listing_that_waits_for_the_session_takes_it_away() {
+        let (outbox, received) = quiet_outbox();
+        let (_dir, spec) = fixture();
+        let session = SessionId(1);
+        let queued = vec![
+            list_tree(session, 2, 3),
+            Command::Cancel {
+                session,
+                request: RequestId(2),
+            },
+            Command::Cancel {
+                session,
+                request: RequestId(3),
+            },
+        ];
+        runtime().block_on(async {
+            let (mut worker, done) = connecting_with(outbox, session, spec, queued).await;
+            let events = [next_event(&received), next_event(&received)];
+            assert_eq!(
+                said(&events),
+                [("schemas", 2, "cancelled"), ("objects", 3, "cancelled")]
+            );
+            worker.adopt(done);
+            assert!(matches!(next_event(&received), Event::Connected { .. }));
+            assert!(received.recv_timeout(Duration::from_millis(300)).is_err());
+        });
+    }
+
+    #[test]
+    fn a_cancel_of_one_request_of_a_tree_listing_that_waits_for_the_session_leaves_the_other() {
+        for (cancelled, kept) in [(2, ("objects", 3, "ok")), (3, ("schemas", 2, "ok"))] {
+            let (outbox, received) = quiet_outbox();
+            let (_dir, spec) = fixture();
+            let session = SessionId(1);
+            let queued = vec![
+                list_tree(session, 2, 3),
+                Command::Cancel {
+                    session,
+                    request: RequestId(cancelled),
+                },
+            ];
+            runtime().block_on(async {
+                let (mut worker, done) = connecting_with(outbox, session, spec, queued).await;
+                // Skipped at once, as a session skips what it was told
+                // to cancel.
+                let skipped = if cancelled == 2 { "schemas" } else { "objects" };
+                assert_eq!(
+                    said(&[next_event(&received)]),
+                    [(skipped, cancelled, "cancelled")]
+                );
+                worker.adopt(done);
+                assert!(matches!(next_event(&received), Event::Connected { .. }));
+                assert_eq!(said(&[next_event(&received)]), [kept]);
+                assert!(received.recv_timeout(Duration::from_millis(300)).is_err());
+            });
+        }
+    }
+
     fn named(name: &str) -> StateFile {
         let mut connections = SavedConnections::default();
         connections.upsert(crate::connections::SavedConnection {
             id: crate::connections::ConnectionId::new(),
             name: name.into(),
+            group: None,
             environment: crate::env::Environment::None,
             read_only: None,
             password: crate::connections::PasswordMode::None,
             ssh_secret: crate::connections::PasswordMode::None,
+            password_command: Vec::new(),
             spec: ConnectSpec::sqlite("/tmp/a.db"),
             agents: Default::default(),
         });
@@ -5613,8 +7598,10 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         assert!(matches!(backend.wait(WAIT), Some(Event::Connected { .. })));
         backend.send(Command::Close { session });
@@ -5640,8 +7627,10 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         assert!(matches!(backend.wait(WAIT), Some(Event::Connected { .. })));
         let mut slow = RowQuery::new(ObjectRef::new("main", "big"), 10);
@@ -5752,7 +7741,9 @@ mod tests {
                 password: Some("hunter2".into()),
                 ..Secrets::default()
             },
+            password_command: None,
             host_keys: HostKeys::default(),
+            attach: Vec::new(),
         };
         assert!(!format!("{command:?}").contains("hunter2"));
     }
@@ -5832,8 +7823,10 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access: Access::ReadOnly,
+            attach: Vec::new(),
         });
         assert!(matches!(backend.wait(WAIT), Some(Event::Connected { .. })));
         backend.send(Command::ListDatabases {
@@ -5885,8 +7878,10 @@ mod tests {
             request: RequestId(1),
             spec,
             secrets: Secrets::default(),
+            password_command: None,
             host_keys: HostKeys::default(),
             access,
+            attach: Vec::new(),
         });
         assert!(matches!(backend.wait(WAIT), Some(Event::Connected { .. })));
         (dir, backend, session)
@@ -6203,7 +8198,7 @@ mod tests {
             changes: rename("Grace"),
         };
         assert_eq!(session_of(&queued), SessionId(7));
-        assert_eq!(request_of(&queued), Some(RequestId(6)));
+        assert_eq!(requests_of(&queued), [RequestId(6)]);
         sender.send(queued).unwrap();
         fail_queued(&mut commands, &outbox, &Error::LeftReadOnly);
         let answered: Vec<Event> = received.try_iter().collect();
@@ -6698,6 +8693,27 @@ mod tests {
     }
 
     const PAGE_500: &str = "[data]\npage_size = 500\n";
+
+    #[test]
+    fn the_reader_says_whether_it_is_live_before_any_text() {
+        paused().block_on(async {
+            // The file is there from the start, and read at once.
+            let (changed, events, _) = reader(|_| found(PAGE_500));
+            changed.send(()).unwrap();
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let events: Vec<_> = events.try_iter().collect();
+            assert!(
+                matches!(
+                    events.as_slice(),
+                    [
+                        Event::SettingsWatch { live: true },
+                        Event::SettingsFile { .. }
+                    ]
+                ),
+                "{events:?}"
+            );
+        });
+    }
 
     #[test]
     fn a_settings_file_that_cannot_be_read_is_tried_again() {

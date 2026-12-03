@@ -303,10 +303,12 @@ mod mcp {
         let connection = SavedConnection {
             id: ConnectionId("shop".into()),
             name: "Bookshop".into(),
+            group: None,
             environment: Environment::Dev,
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
             spec: ConnectSpec::sqlite(database),
             agents: Agents {
                 access: AgentAccess::Read,
@@ -379,10 +381,12 @@ mod mcp {
         let connection = SavedConnection {
             id: ConnectionId("shop".into()),
             name: "Bookshop".into(),
+            group: None,
             environment: Environment::Dev,
             read_only: None,
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
             spec: ConnectSpec::sqlite(database),
             agents: Agents {
                 access: AgentAccess::Read,

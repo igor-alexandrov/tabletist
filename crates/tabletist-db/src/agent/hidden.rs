@@ -817,8 +817,9 @@ impl Hidden {
         // On PostgreSQL a function is called as a column of a row, `b.f`
         // as `f(b)`, by every lookup that would find `f(b)`: a name after a
         // dot that is a function the users wrote is taken for one.
+        // DuckDB calls one so too: `name.upper()` is `upper(name)`.
         match self.dialect {
-            Dialect::Postgres => {
+            Dialect::Postgres | Dialect::DuckDb => {
                 for name in &names.after_dot {
                     self.check_function(name)?;
                 }
@@ -1166,6 +1167,14 @@ fn system_catalog(dialect: Dialect, schema: Option<&str>, name: &str) -> bool {
         // SQLite's own tables are `sqlite_` ones, in any schema, and
         // `dbstat` describes every table's pages.
         Dialect::Sqlite => fold(name).starts_with("sqlite_") || same(name, "dbstat"),
+        // DuckDB's catalog is its `duckdb_` functions and views, and the
+        // two schemas it keeps for PostgreSQL's and the standard's names.
+        Dialect::DuckDb => {
+            in_schema(&["information_schema", "pg_catalog"])
+                || fold(name).starts_with("duckdb_")
+                || fold(name).starts_with("pragma_")
+                || same(name, "sqlite_master")
+        }
     }
 }
 
@@ -1216,10 +1225,29 @@ pub(crate) fn planned(read: &Read) -> &str {
 /// held in a string, which no check reads, and so may read a hidden table.
 /// PostgreSQL keeps no dependency on its own functions, so the text is read.
 pub(crate) fn calls_a_refused_function(dialect: Dialect, definition: &str) -> bool {
+    refused_call(dialect, definition).is_some()
+}
+
+/// The first function `definition` calls that an agent may not call, by
+/// its name as written.
+pub(crate) fn refused_call(dialect: Dialect, definition: &str) -> Option<String> {
     names(dialect, definition)
         .functions
-        .iter()
-        .any(|function| super::function_allowed(dialect, &function.name).is_err())
+        .into_iter()
+        .find(|function| super::function_allowed(dialect, &function.name).is_err())
+        .map(|function| function.name)
+}
+
+/// The relations `definition`, a view's body as the server writes it back,
+/// reads by a name with its schema, as written: its tables and views. A
+/// name without one is a common table expression's, as the server writes
+/// every other with its schema.
+pub(crate) fn qualified_relations(dialect: Dialect, definition: &str) -> Vec<(String, String)> {
+    names(dialect, definition)
+        .relations
+        .into_iter()
+        .filter_map(|relation| Some((relation.schema?, relation.name)))
+        .collect()
 }
 
 /// The names the statement's text gives in a table's place, as written,

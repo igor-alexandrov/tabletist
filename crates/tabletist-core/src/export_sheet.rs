@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::backend::export::{ExportFailure, ExportJob};
 use crate::export::{Format, Options};
-use crate::i18n::{Locale, gettext, ngettext};
+use crate::i18n::{Locale, fill, gettext, ngettext};
 use crate::model::{ConnTabId, TabId};
 
 /// Which rows an export writes.
@@ -292,11 +292,10 @@ impl ExportSheet {
                     let name = column.name.clone();
                     self.columns.insert(to, column);
                     self.column = to;
-                    return Some(
-                        gettext(locale, "{column} moved to position {n}")
-                            .replace("{column}", &name)
-                            .replace("{n}", &(to + 1).to_string()),
-                    );
+                    return Some(fill(
+                        &gettext(locale, "{column} moved to position {n}"),
+                        &[("{column}", &name), ("{n}", &(to + 1).to_string())],
+                    ));
                 }
             }
             ExportChange::AllColumns => self.columns.iter_mut().for_each(|c| c.included = true),
@@ -601,50 +600,34 @@ impl Exporting {
 pub fn left_words(seconds: f64, locale: Locale) -> String {
     if seconds < 60.0 {
         let five = ((seconds / 5.0).round() * 5.0).max(5.0) as u64;
-        gettext(locale, "about {n} s left").replace("{n}", &five.to_string())
+        gettext(locale, "about {n} s left").replace("{n}", &crate::i18n::number(locale, five))
     } else {
         let minutes = (seconds / 60.0).round() as u64;
-        gettext(locale, "about {n} min left").replace("{n}", &minutes.to_string())
+        gettext(locale, "about {n} min left").replace("{n}", &crate::i18n::number(locale, minutes))
     }
 }
 
 /// A size as the toasts say it: "7.8 MB", "312 KB", "640 bytes".
 pub fn size_words(bytes: u64, locale: Locale) -> String {
-    const KB: f64 = 1_000.0;
-    const MB: f64 = 1_000_000.0;
-    const GB: f64 = 1_000_000_000.0;
-    let bytes_f = bytes as f64;
-    if bytes_f >= GB {
-        format!("{:.1} GB", bytes_f / GB)
-    } else if bytes_f >= MB {
-        format!("{:.1} MB", bytes_f / MB)
-    } else if bytes_f >= KB {
-        format!("{:.0} KB", bytes_f / KB)
-    } else {
-        ngettext(
-            locale,
-            "{n} byte",
-            "{n} bytes",
-            u32::try_from(bytes).unwrap_or(u32::MAX),
-        )
-        .replace("{n}", &bytes.to_string())
-    }
+    crate::i18n::numbers::decimal_size(locale, bytes).unwrap_or_else(|| {
+        ngettext(locale, "{n} byte", "{n} bytes", bytes)
+            .replace("{n}", &crate::i18n::number(locale, bytes))
+    })
 }
 
 /// A time as the toasts say it: "18 s", "2 min 5 s".
-pub fn took_words(took: Duration) -> String {
+pub fn took_words(took: Duration, locale: Locale) -> String {
     let seconds = took.as_secs();
     match seconds {
         // "after 60 s", as the boards write a minute.
-        0..120 => format!("{seconds} s"),
-        _ if seconds.is_multiple_of(60) => format!("{} min", seconds / 60),
-        _ => format!("{} min {} s", seconds / 60, seconds % 60),
+        0..120 => crate::i18n::numbers::seconds(locale, seconds as f64, false),
+        _ => crate::i18n::numbers::minutes(locale, seconds),
     }
 }
 
 /// A count as the sheet and the toasts write it: "31,400", "≈ 31,400".
-pub fn count_words(count: Count) -> String {
-    let rows = crate::format::group_digits(count.rows);
+pub fn count_words(count: Count, locale: Locale) -> String {
+    let rows = crate::i18n::number(locale, count.rows);
     match count.exact {
         true => rows,
         false => format!("≈ {rows}"),
@@ -653,18 +636,12 @@ pub fn count_words(count: Count) -> String {
 
 /// The rows, of the total where it is known: "18,200 of ≈ 31,400 rows".
 pub fn of_total(rows: u64, total: Option<Count>, locale: Locale) -> String {
-    let done = crate::format::group_digits(rows);
+    let done = crate::i18n::number(locale, rows);
     match total {
         Some(total) => gettext(locale, "{done} of {total} rows")
             .replace("{done}", &done)
-            .replace("{total}", &count_words(total)),
-        None => ngettext(
-            locale,
-            "{n} row",
-            "{n} rows",
-            u32::try_from(rows).unwrap_or(u32::MAX),
-        )
-        .replace("{n}", &done),
+            .replace("{total}", &count_words(total, locale)),
+        None => ngettext(locale, "{n} row", "{n} rows", rows).replace("{n}", &done),
     }
 }
 
@@ -697,12 +674,16 @@ pub fn failure_words(
             try_again,
         ),
         ExportFailure::ConnectionLost { rows: lost } => (
-            gettext(
-                locale,
-                "Connection to {connection} was lost after {rows}. The partial file was removed.",
-            )
-            .replace("{connection}", &exporting.connection)
-            .replace("{rows}", &of_total((*lost).max(rows), total, locale)),
+            fill(
+                &gettext(
+                    locale,
+                    "Connection to {connection} was lost after {rows}. The partial file was removed.",
+                ),
+                &[
+                    ("{connection}", &exporting.connection),
+                    ("{rows}", &of_total((*lost).max(rows), total, locale)),
+                ],
+            ),
             try_again,
         ),
         ExportFailure::Timeout { after } => (
@@ -710,7 +691,7 @@ pub fn failure_words(
                 locale,
                 "The server stopped the query after {time} (statement_timeout on {connection}).",
             )
-            .replace("{time}", &took_words(*after))
+            .replace("{time}", &took_words(*after, locale))
             .replace("{connection}", &exporting.connection),
             Some(gettext(locale, "Review SQL").into_owned()),
         ),
@@ -728,9 +709,13 @@ pub fn failure_words(
             Some(gettext(locale, "Export…").into_owned()),
         ),
         ExportFailure::Other(why) => (
-            gettext(locale, "Couldn't export {table}: {why}.")
-                .replace("{table}", &exporting.table)
-                .replace("{why}", why.trim_end_matches('.')),
+            fill(
+                &gettext(locale, "Couldn't export {table}: {why}."),
+                &[
+                    ("{table}", &exporting.table),
+                    ("{why}", why.trim_end_matches('.')),
+                ],
+            ),
             try_again,
         ),
     }
@@ -749,7 +734,12 @@ fn written_of(bytes: u64, exporting: &Exporting, locale: Locale) -> String {
             let unit = shown.rsplit(' ').next().unwrap_or_default().to_owned();
             let part = size_words(bytes, locale);
             let part = part.strip_suffix(&format!(" {unit}")).unwrap_or(&part);
-            format!("{part} of ≈ {shown}")
+            crate::i18n::fill(
+                // Translators: what a failed export wrote, of about how much
+                // it would have: "2.1 of ≈ 7.8 MB".
+                &gettext(locale, "{part} of ≈ {shown}"),
+                &[("{part}", part), ("{shown}", &shown)],
+            )
         }
         _ => size_words(bytes, locale),
     }
@@ -789,7 +779,7 @@ pub fn failure_line(
             locale,
             "✗ server stopped the query after {time} (statement_timeout) · :export review sql",
         )
-        .replace("{time}", &took_words(*after)),
+        .replace("{time}", &took_words(*after, locale)),
         ExportFailure::Exists { path } => {
             gettext(locale, "! {path} exists · :w! to replace, or another name")
                 .replace("{path}", &shown_path(path, home))
@@ -800,12 +790,16 @@ pub fn failure_line(
         ExportFailure::TooLarge => {
             gettext(locale, "✗ that's over 20 mb · :export to a file").into_owned()
         }
-        ExportFailure::Other(why) => gettext(
-            locale,
-            "✗ couldn't export {table}: {why} · :export to retry",
-        )
-        .replace("{table}", &exporting.table)
-        .replace("{why}", why.trim_end_matches('.')),
+        ExportFailure::Other(why) => fill(
+            &gettext(
+                locale,
+                "✗ couldn't export {table}: {why} · :export to retry",
+            ),
+            &[
+                ("{table}", &exporting.table),
+                ("{why}", why.trim_end_matches('.')),
+            ],
+        ),
     };
     line.to_lowercase()
 }
@@ -1011,15 +1005,16 @@ mod tests {
         );
     }
 
-    /// The disk-full sentence says what was written when it filled up.
-    #[test]
-    fn a_full_disk_says_what_was_written() {
+    /// An export of `books` from Bookshop that failed with `failure`.
+    fn failed(failure: ExportFailure) -> Exporting {
         let job = crate::backend::export::ExportJob {
             id: crate::backend::export::ExportId(1),
             open: crate::backend::export::Opener {
                 spec: tabletist_db::ConnectSpec::sqlite("bookshop.db"),
                 secrets: tabletist_db::Secrets::default(),
+                password_command: None,
                 host_keys: tabletist_db::HostKeys::default(),
+                attach: Vec::new(),
             },
             rows: crate::backend::export::ExportRows::Query(tabletist_db::RowQuery::new(
                 tabletist_db::ObjectRef::new("main", "books"),
@@ -1033,8 +1028,7 @@ mod tests {
             dialect: tabletist_db::Dialect::Sqlite,
             destination: crate::backend::export::Destination::Clipboard,
         };
-        let failure = ExportFailure::DiskFull { written: 6_100_000 };
-        let exporting = Exporting {
+        Exporting {
             job,
             tab: ConnTabId(1),
             table: "books".into(),
@@ -1048,7 +1042,7 @@ mod tests {
             statement: None,
             sheet: Box::new(sheet()),
             status: ExportStatus::Failed {
-                failure: failure.clone(),
+                failure,
                 rows: 24_560,
                 bytes: 0,
                 at: Instant::now(),
@@ -1058,7 +1052,14 @@ mod tests {
             announced: None,
             reopens: false,
             history: None,
-        };
+        }
+    }
+
+    /// The disk-full sentence says what was written when it filled up.
+    #[test]
+    fn a_full_disk_says_what_was_written() {
+        let failure = ExportFailure::DiskFull { written: 6_100_000 };
+        let exporting = failed(failure.clone());
         let (words, action) =
             failure_words(&exporting, &failure, (24_560, 0), None, Locale::English);
         assert_eq!(
@@ -1072,14 +1073,47 @@ mod tests {
         );
     }
 
+    /// A moved column called `{n}` is said as it is called.
+    #[test]
+    fn a_moved_braced_column_is_said_as_it_is() {
+        let mut sheet = sheet();
+        sheet.columns[2].name = "{n}".into();
+        let said = sheet.change(ExportChange::Move { from: 2, by: -2 }, Locale::English);
+        assert_eq!(said.as_deref(), Some("{n} moved to position 1"));
+    }
+
+    /// A name that holds another placeholder's name is written as it is.
+    #[test]
+    fn a_failure_writes_a_braced_name_as_it_is() {
+        let failure = ExportFailure::Other("disk said no".into());
+        let mut exporting = failed(failure.clone());
+        exporting.table = "{why}".into();
+        exporting.connection = "{rows}".into();
+        let (words, _) = failure_words(&exporting, &failure, (0, 0), None, Locale::English);
+        assert_eq!(words, "Couldn't export {why}: disk said no.");
+        assert_eq!(
+            failure_line(&exporting, &failure, (0, 0), None, Locale::English),
+            "✗ couldn't export {why}: disk said no · :export to retry"
+        );
+        let lost = ExportFailure::ConnectionLost { rows: 10 };
+        let (words, _) = failure_words(&exporting, &lost, (10, 0), None, Locale::English);
+        assert!(
+            words.starts_with("Connection to {rows} was lost after 10 of"),
+            "{words}"
+        );
+    }
+
     #[test]
     fn sizes_times_and_counts_read_as_the_boards_write_them() {
         let en = Locale::English;
         assert_eq!(size_words(7_800_000, en), "7.8 MB");
         assert_eq!(size_words(312_400, en), "312 KB");
         assert_eq!(size_words(640, en), "640 bytes");
-        assert_eq!(took_words(Duration::from_secs(18)), "18 s");
-        assert_eq!(took_words(Duration::from_secs(125)), "2 min 5 s");
+        assert_eq!(took_words(Duration::from_secs(18), Locale::English), "18 s");
+        assert_eq!(
+            took_words(Duration::from_secs(125), Locale::English),
+            "2 min 5 s"
+        );
         assert_eq!(left_words(19.0, en), "about 20 s left");
         assert_eq!(left_words(130.0, en), "about 2 min left");
         let estimate = Count {

@@ -11,8 +11,8 @@ use tabletist_db::{Value, ValueKind};
 
 use crate::edit::{Editor, Lock, State, Table, Unset};
 use crate::format;
-use crate::i18n::gettext;
-use crate::keymap::Command;
+use crate::i18n::{Msgid, gettext, msgid, ngettext, pgettext};
+use crate::keymap::{Command, Scope};
 use crate::model::{Action, CellPos, ConnTabId, RowFields, Tab, TabId, Workspace};
 use crate::style::Icon;
 use crate::theme::{Look, Palette};
@@ -52,7 +52,11 @@ pub fn focused_field(
     columns: usize,
 ) -> Option<usize> {
     let focused = ctx.memory(|memory| memory.focused())?;
-    (0..columns).find(|col| field_stop(tab, id, *col) == focused)
+    // A field's JSON tree is the field's too.
+    (0..columns).find(|col| {
+        let stop = field_stop(tab, id, *col);
+        stop == focused || json_view::tree_stop(stop) == focused
+    })
 }
 /// The most it can be dragged to.
 const WIDEST: f32 = 560.0;
@@ -170,21 +174,29 @@ fn facts(
     look: &Look,
     locale: crate::i18n::Locale,
 ) -> Vec<String> {
-    let say = |text: &'static str| look.label(&gettext(locale, text));
+    let say = |text: Msgid| look.label(&text.say(locale));
     match value {
         // Sixteen bytes read as a UUID: there is nothing more to say.
         Value::Bytes(bytes) if format::uuid(bytes).is_some() => Vec::new(),
-        Value::Bytes(bytes) if look.terminal => std::iter::once(format::terse_size(bytes.len()))
-            .chain(format::sniff(bytes).map(str::to_lowercase))
-            .collect(),
-        Value::Bytes(bytes) => std::iter::once(format::human_size(bytes.len()))
-            .chain(format::sniff(bytes).map(|kind| format!("{} {kind}", say("looks like"))))
-            .collect(),
+        Value::Bytes(bytes) if look.terminal => {
+            std::iter::once(crate::i18n::numbers::terse_size(locale, bytes.len()))
+                .chain(format::sniff(bytes).map(str::to_lowercase))
+                .collect()
+        }
+        Value::Bytes(bytes) => {
+            std::iter::once(crate::i18n::numbers::file_size(locale, bytes.len()))
+                .chain(
+                    format::sniff(bytes)
+                        .map(|kind| say(msgid("looks like {kind}")).replace("{kind}", kind)),
+                )
+                .collect()
+        }
         Value::Text(text) if listed(text, column) => format::array_items(text)
             .map(|array| {
                 let count = array.items.len();
-                let noun = if count == 1 { "element" } else { "elements" };
-                format!("{count} {}", say(noun))
+                let words = ngettext(locale, "{n} element", "{n} elements", count);
+                look.label(&words)
+                    .replace("{n}", &crate::i18n::number(locale, count))
             })
             .into_iter()
             .collect(),
@@ -192,8 +204,13 @@ fn facts(
             .and_then(|field| field.characters)
             .filter(|count| *count > COUNTED_CHARS)
             .map(|count| {
-                let noun = if look.terminal { "chars" } else { "characters" };
-                format!("{} {}", format::group_digits(count as u64), say(noun))
+                let words = if look.terminal {
+                    ngettext(locale, "{n} char", "{n} chars", count)
+                } else {
+                    ngettext(locale, "{n} character", "{n} characters", count)
+                };
+                look.label(&words)
+                    .replace("{n}", &crate::i18n::number(locale, count as u64))
             })
             .into_iter()
             .collect(),
@@ -308,7 +325,7 @@ fn column_facts(
     look: &Look,
     locale: crate::i18n::Locale,
 ) -> Vec<String> {
-    let say = |text: &'static str| look.label(&gettext(locale, text));
+    let say = |text: Msgid| look.label(&text.say(locale));
     let mut facts = Vec::new();
     if let Some(allowed) = &column.allowed_values {
         let listed: Vec<_> = allowed
@@ -318,11 +335,11 @@ fn column_facts(
         facts.push(listed.join(", "));
     }
     if column.identity {
-        facts.push(say("identity"));
+        facts.push(say(msgid("identity")));
     } else if column.generated {
-        facts.push(say("generated"));
+        facts.push(say(msgid("generated")));
     } else if column.nullable {
-        facts.push(say("nullable"));
+        facts.push(say(msgid("nullable")));
     }
     facts
 }
@@ -353,7 +370,7 @@ fn source(workspace: &Workspace, id: TabId, locale: crate::i18n::Locale) -> Opti
         Tab::Sql(sql) => {
             let (columns, rows, _) = sql.shown_rows()?;
             Some(Source {
-                name: format!("{} {}", gettext(locale, "Query"), sql.number),
+                name: gettext(locale, "Query {n}").replace("{n}", &sql.number.to_string()),
                 columns,
                 rows,
                 // The cell only while its row shows: under the Messages
@@ -655,8 +672,14 @@ fn draw(
                 let role = TextRole::OBody;
                 let mut x = header.left() + side;
                 let (word, ink) = match fresh {
-                    Some(_) => (format!("+ {}", gettext(locale, "new row")), green.bar),
-                    None => (gettext(locale, "row").into_owned(), palette.text),
+                    Some(_) => (
+                        format!("+ {}", pgettext(locale, "label", "new row")),
+                        green.bar,
+                    ),
+                    None => (
+                        pgettext(locale, "row panel title", "row").into_owned(),
+                        palette.text,
+                    ),
                 };
                 let word = Text::one(&look, TextRole::OGroup, &word, ink);
                 x += widgets::paint_label(ui, x, y, word) + 10.0;
@@ -693,11 +716,14 @@ fn draw(
                 // edited offers, then the words of its own keys, when the
                 // whole name does not fit before them. The name is cut
                 // where the hint begins, 10 before it.
-                let steps: widgets::Hint<'_> = (&rows_key, "prev/next", true);
-                let focus: widgets::Hint<'_> = (&focus_key, "focus", true);
+                let [prev_next, focus_word, edit_field] =
+                    [msgid("prev/next"), msgid("focus"), msgid("edit field")]
+                        .map(|word| word.say(locale));
+                let steps: widgets::Hint<'_> = (&rows_key, &*prev_next, true);
+                let focus: widgets::Hint<'_> = (&focus_key, &*focus_word, true);
                 let editable = source.table && locked.is_none();
                 let hints: [&[widgets::Hint<'_>]; 4] = [
-                    &[steps, focus, (&edit_key, "edit field", true)],
+                    &[steps, focus, (&edit_key, &*edit_field, true)],
                     &[steps, focus],
                     &[steps],
                     &[(&rows_key, "", true)],
@@ -770,7 +796,10 @@ fn draw(
                     &palette,
                 );
                 // The brackets are what the pointer steps the rows by.
-                let steps = [(can_prev, -1, "Previous row"), (can_next, 1, "Next row")];
+                let steps = [
+                    (can_prev, -1, msgid("Previous row")),
+                    (can_next, 1, msgid("Next row")),
+                ];
                 for (enabled, step, label) in steps.into_iter().filter(|_| !hint.is_empty()) {
                     let hit = Rect::from_min_size(
                         pos2(
@@ -781,7 +810,7 @@ fn draw(
                     );
                     let response = ui.interact(hit, ui.id().with(("step", step)), Sense::click());
                     response.widget_info(|| {
-                        WidgetInfo::labeled(WidgetType::Button, enabled, gettext(locale, label))
+                        WidgetInfo::labeled(WidgetType::Button, enabled, label.say(locale))
                     });
                     if response.clicked() && enabled {
                         actions.push(Action::MoveSelection {
@@ -795,10 +824,11 @@ fn draw(
             } else {
                 let title = match (&key_column, &key_value, &fresh) {
                     (_, _, Some(_)) => gettext(locale, "New row").into_owned(),
-                    (Some(key), Some(value), None) => {
-                        format!("{} · {key} {value}", gettext(locale, "Row"))
-                    }
-                    _ => format!("{} {number}", gettext(locale, "Row")),
+                    (Some(key), Some(value), None) => crate::i18n::fill(
+                        &gettext(locale, "Row · {key} {value}"),
+                        &[("{key}", key), ("{value}", value)],
+                    ),
+                    _ => gettext(locale, "Row {n}").replace("{n}", &number.to_string()),
                 };
                 // The title over the table's name, centred in the 52.
                 let (title_role, sub_role) = (TextRole::UiBodySemibold, TextRole::FieldLabel);
@@ -813,12 +843,9 @@ fn draw(
                     _ if fresh.is_some() => (not_saved.clone(), green.marker),
                     0 => (source.name.clone(), palette.dim),
                     _ => {
-                        let what = if changed == 1 {
-                            "unsaved change"
-                        } else {
-                            "unsaved changes"
-                        };
-                        let said = format!("{changed} {}", gettext(locale, what));
+                        let said =
+                            ngettext(locale, "{n} unsaved change", "{n} unsaved changes", changed)
+                                .replace("{n}", &crate::i18n::number(locale, changed));
                         (said, palette.warning)
                     }
                 };
@@ -869,16 +896,20 @@ fn draw(
                 // Three 30 pt buttons, 4 apart, 8 in from the right.
                 let y = header.top() + 26.0;
                 let mut right = header.right() - 8.0;
-                for (icon, label, enabled, action) in [
+                // No key closes the panel from inside it: its × names the
+                // one that does from the rows beside it.
+                for (icon, label, (command, scope), enabled, action) in [
                     (
                         Icon::X,
-                        "Close the row panel",
+                        msgid("Close the row panel"),
+                        (Command::ToggleInspector, Scope::Grid),
                         true,
                         Action::ToggleRowPanel(tab),
                     ),
                     (
                         Icon::ChevronDown,
-                        "Next row",
+                        msgid("Next row"),
+                        (Command::NextRow, Scope::Inspector),
                         can_next,
                         Action::MoveSelection {
                             tab,
@@ -889,7 +920,8 @@ fn draw(
                     ),
                     (
                         Icon::ChevronUp,
-                        "Previous row",
+                        msgid("Previous row"),
+                        (Command::PreviousRow, Scope::Inspector),
                         can_prev,
                         Action::MoveSelection {
                             tab,
@@ -902,11 +934,14 @@ fn draw(
                     let place = Rect::from_min_size(pos2(right - 30.0, y - 15.0), vec2(30.0, 30.0));
                     right -= 34.0;
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(place));
+                    let name = label.say(locale);
+                    let key = crate::ui::keys::written_in(ui.ctx(), &look, command, scope);
+                    let tip = widgets::Tip::keyed(&name, &key);
                     child.add_enabled_ui(enabled, |ui| {
                         let button = widgets::icon_button_sized(
                             ui,
                             icon,
-                            &gettext(locale, label),
+                            (&name, tip),
                             vec2(30.0, 30.0),
                             14.0,
                             &look,
@@ -1186,8 +1221,11 @@ fn draw(
                 locale,
                 fold,
                 texts,
-                copy_key: source.table,
                 fresh: fresh.as_ref(),
+                engine: crate::json_part::Engine::of(
+                    workspace.driver,
+                    workspace.server_version.value.as_deref(),
+                ),
             };
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -1451,11 +1489,11 @@ struct FieldSkin<'a> {
     fold: bool,
     /// The selected row's text, formatted by the app.
     texts: Option<&'a crate::model::RowFields>,
-    /// Whether `y` copies the selected cell: in a table, not in a result.
-    copy_key: bool,
     /// The form of the new row the panel shows. `None` for a row that is
     /// loaded: a page's, a result's.
     fresh: Option<&'a Fresh>,
+    /// The engine a document's paths are written for.
+    engine: crate::json_part::Engine,
 }
 
 /// What is pending in the column `col` of the row `texts` is of.
@@ -1481,7 +1519,9 @@ fn was(ui: &mut egui::Ui, col: usize, column: &str, skin: FieldSkin<'_>) -> bool
     };
     ui.add_space(if look.terminal { 2.0 } else { 3.0 });
     let role = caption(look);
-    let text = format!("{} {}", look.label(&gettext(locale, "was")), pending.was);
+    let text = look
+        .label(&gettext(locale, "was {value}"))
+        .replace("{value}", &pending.was);
     let width = ui.available_width();
     if look.terminal {
         // Its key reverts: `u`.
@@ -1556,7 +1596,6 @@ fn field(
         palette,
         locale,
         texts,
-        copy_key,
         fresh,
         ..
     } = skin;
@@ -1646,7 +1685,7 @@ fn field(
     };
     // A screen reader hears the mark as a word.
     let name = if pending {
-        format!("{text}, {}", gettext(locale, "pending"))
+        gettext(locale, "{value}, pending").replace("{value}", &text)
     } else {
         text.clone()
     };
@@ -1675,8 +1714,10 @@ fn field(
         },
     );
     if let Some(pending) = pending_cell.filter(|_| pending) {
-        let from = gettext(locale, "changed from");
-        said = format!("{said}, {from} {}", pending.was);
+        said = crate::i18n::fill(
+            &gettext(locale, "{value}, changed from {old}"),
+            &[("{value}", &said), ("{old}", &pending.was)],
+        );
     }
     if let Some(words) = &info.doubt {
         said = format!("{said}, {words}");
@@ -1694,7 +1735,7 @@ fn field(
     // the terminal look's has its hints: there it is said under the value.
     let was = pending_cell
         .filter(|_| pending && !look.terminal && doc.is_none())
-        .map(|cell| format!("{} {}", gettext(locale, "was"), cell.was));
+        .map(|cell| gettext(locale, "was {value}").replace("{value}", &cell.was));
     let revert = gettext(locale, "revert");
     let revert_width = measure(" · ") + measure(&revert);
     // The label gives way to it, down to a few words of what the cell was.
@@ -1866,24 +1907,26 @@ fn field(
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(copy));
         if look.terminal {
-            // "za fold · v y copy", keys in the text colour, at the right. A
-            // SQL result has no `y`: the hint offers only the fold.
+            // "l tree · za fold", keys in the text colour, at the right. A
+            // field that takes no keys (a SQL result's) has no way into its
+            // tree: the hint offers only the fold.
             let role = TextRole::OCaption;
             let key = |command| crate::ui::keys::written(ui.ctx(), look, command);
-            let (fold, copy) = (key(Command::FoldDocuments), key(Command::CopyCells));
-            let hints = Text::new(look)
-                .add(role, &fold, palette.text)
-                .space(role, " ");
-            let hints = if copy_key {
-                hints
-                    .add(role, "fold ·", palette.dim)
+            let (fold, into) = (key(Command::FoldDocuments), key(Command::EnterJson));
+            let word = |text: Msgid| look.label(&text.say(locale));
+            let mut hints = Text::new(look);
+            if part != Part::Read {
+                hints = hints
+                    .add(role, &into, palette.text)
                     .space(role, " ")
-                    .add(role, &copy, palette.text)
-                    .space(role, " ")
-                    .add(role, "copy", palette.dim)
-            } else {
-                hints.add(role, "fold", palette.dim)
-            };
+                    .add(role, &format!("{} ·", word(msgid("tree"))), palette.dim)
+                    .space(role, " ");
+            }
+            let hints = hints.add(role, &fold, palette.text).space(role, " ").add(
+                role,
+                &word(msgid("fold")),
+                palette.dim,
+            );
             let hints = widgets::paint_text_right(ui, line.right(), line.center().y, hints);
             if caption_button(&mut child, Icon::Copy, &copy_label, false, look, palette).clicked() {
                 ui.ctx().copy_text(format::plain_text(value));
@@ -2010,6 +2053,8 @@ fn field(
                 // box of a plain value does: the design's pending
                 // document has the amber line round it.
                 edge: tone.map(|tone| tone.edge(look, palette)),
+                // A row the form has no part in takes no keys.
+                stop: (part != Part::Read).then_some(stop),
             };
             value_of(
                 ui, tab, tab_id, row, col, column, value, info, tag, skin, read, actions,
@@ -2237,11 +2282,11 @@ const CHIP_SIDE: f32 = 6.0;
 /// field nothing is set in. `unique` says the row is a copy that cleared
 /// the column for holding what no other row may.
 fn unset_words(unset: &Unset, unique: bool, locale: crate::i18n::Locale) -> String {
-    let say = |text: &'static str| gettext(locale, text);
+    let say = |text: Msgid| text.say(locale);
     match unset {
-        Unset::Assigned => say("assigned by the database").into_owned(),
+        Unset::Assigned => say(msgid("assigned by the database")).into_owned(),
         Unset::Default(text) | Unset::Expression(text) => {
-            format!("{} {}", say("default"), format::display_safe(text))
+            format!("{} {}", say(msgid("default")), format::display_safe(text))
         }
         Unset::Null => "NULL".to_owned(),
         Unset::Required => format::required_word(unique, locale),
@@ -2268,13 +2313,14 @@ fn unset_value(
         locale,
         ..
     } = skin;
-    let say = |text: &'static str| gettext(locale, text);
+    let say = |text: Msgid| text.say(locale);
     // What a save is called in each look: the terminal's is its command,
     // which is no word to translate.
     let on_save = if look.terminal {
-        format!("{} :w", look.label(&say("on")))
+        look.label(&say(msgid("on {command}")))
+            .replace("{command}", ":w")
     } else {
-        say("on save").into_owned()
+        say(msgid("on save")).into_owned()
     };
     let whole_line = |ui: &mut egui::Ui| {
         let size = vec2(ui.available_width(), line_of(ui, role, look));
@@ -2301,7 +2347,7 @@ fn unset_value(
             let text = short(text);
             if look.terminal {
                 let line = whole_line(ui);
-                let said = format!("{text} · {}", say("default"));
+                let said = format!("{text} · {}", say(msgid("default")));
                 let said = Text::one(look, role, &said, palette.dim);
                 widgets::paint_label(ui, line.left(), line.center().y, said);
                 line
@@ -2317,7 +2363,12 @@ fn unset_value(
                         line
                     }
                 };
-                let from = Text::one(look, caption(look), &say("from DEFAULT"), palette.faint);
+                let from = Text::one(
+                    look,
+                    caption(look),
+                    &say(msgid("from DEFAULT")),
+                    palette.faint,
+                );
                 widgets::paint_text_right(ui, line.right(), line.center().y, from);
                 line
             }
@@ -2335,10 +2386,12 @@ fn unset_value(
         Unset::Assigned => {
             let line = whole_line(ui);
             let said = if look.terminal {
-                let given = format!("{} {on_save}", look.label(&say("assigned")));
+                let given = look
+                    .label(&say(msgid("assigned {when}")))
+                    .replace("{when}", &on_save);
                 let what = match lock {
-                    Some(Lock::Assigned) => Some(say("identity")),
-                    Some(Lock::Generated) => Some(say("generated")),
+                    Some(Lock::Assigned) => Some(say(msgid("identity"))),
+                    Some(Lock::Generated) => Some(say(msgid("generated"))),
                     _ => None,
                 };
                 match what {
@@ -2346,7 +2399,7 @@ fn unset_value(
                     None => given,
                 }
             } else {
-                say("Assigned by the database on save").into_owned()
+                say(msgid("Assigned by the database on save")).into_owned()
             };
             let role = if look.terminal {
                 role
@@ -2464,7 +2517,7 @@ fn new_row_footer(
 /// own case, as it does in the status line.
 fn copy_line(made: &crate::edit::Copied, look: &Look, locale: crate::i18n::Locale) -> String {
     use crate::edit::{Cleared, NotCopied};
-    let say = |text: &'static str| look.label(&gettext(locale, text));
+    let say = |text: Msgid| look.label(&text.say(locale));
     let name = |name: &str| format::display_safe(name).into_owned();
     let mut said = Vec::new();
     let copied: Vec<String> = made.copied.iter().map(|column| name(column)).collect();
@@ -2474,48 +2527,61 @@ fn copy_line(made: &crate::edit::Copied, look: &Look, locale: crate::i18n::Local
         [] => None,
         [first, second, rest @ ..] if rest.len() > 1 => {
             // A placeholder: a translation puts the number where it reads.
-            let more = gettext(locale, "{count} more").replace("{count}", &rest.len().to_string());
-            Some(format!(
-                "{first}, {second} {} {}",
-                say("and"),
-                look.label(&more)
+            let more = ngettext(
+                locale,
+                "{first}, {second} and {count} more",
+                "{first}, {second} and {count} more",
+                rest.len(),
+            )
+            .replace("{count}", &crate::i18n::number(locale, rest.len()));
+            Some(crate::i18n::fill(
+                &look.label(&more),
+                &[("{first}", first), ("{second}", second)],
             ))
         }
         all => Some(all.join(", ")),
     };
     if let Some(listed) = listed {
-        said.push(format!("{}: {listed}.", say("Copied")));
+        said.push(format!("{}: {listed}.", say(msgid("Copied"))));
     }
     let cleared: Vec<String> = made
         .cleared
         .iter()
         .map(|(column, why)| {
             let why = match why {
-                Cleared::Identity => say("identity"),
-                Cleared::Generated => say("generated"),
-                Cleared::PrimaryKey => say("primary key"),
-                Cleared::Unique => say("unique"),
+                Cleared::Identity => say(msgid("identity")),
+                Cleared::Generated => say(msgid("generated")),
+                Cleared::PrimaryKey => say(msgid("primary key")),
+                Cleared::Unique => say(msgid("unique")),
             };
             format!("{} ({why})", name(column))
         })
         .collect();
     if !cleared.is_empty() {
-        said.push(format!("{}: {}.", say("Cleared"), cleared.join(", ")));
+        said.push(format!(
+            "{}: {}.",
+            say(msgid("Cleared")),
+            cleared.join(", ")
+        ));
     }
     let not_copied: Vec<String> = made
         .not_copied
         .iter()
         .map(|(column, why)| {
             let why = match why {
-                NotCopied::Unknown => say("unknown"),
-                NotCopied::Binary => say("binary"),
-                NotCopied::TooLarge => say("too large"),
+                NotCopied::Unknown => say(msgid("unknown")),
+                NotCopied::Binary => say(msgid("binary")),
+                NotCopied::TooLarge => say(msgid("too large")),
             };
             format!("{} ({why})", name(column))
         })
         .collect();
     if !not_copied.is_empty() {
-        said.push(format!("{}: {}.", say("Not copied"), not_copied.join(", ")));
+        said.push(format!(
+            "{}: {}.",
+            say(msgid("Not copied")),
+            not_copied.join(", ")
+        ));
     }
     said.join(" ")
 }
@@ -2613,6 +2679,9 @@ struct Reading<'a> {
     /// The line round a document's frame, where its cell is pending or in
     /// trouble.
     edge: Option<egui::Color32>,
+    /// The field's keyboard stop, where the field takes the keys: a
+    /// document's tree takes them from it.
+    stop: Option<Id>,
 }
 
 /// What a field's value came to on screen.
@@ -2657,6 +2726,7 @@ fn value_of(
         pad,
         color,
         edge,
+        stop,
     } = read;
     let request = texts.and_then(|texts| texts.request);
     let column_name = format::display_safe(&column.name);
@@ -2679,13 +2749,20 @@ fn value_of(
                 Id::new(("row-panel-json", tab, tab_id, request, row, col)),
             );
         }
-        if let Some(file) = json_view::attachment(&doc) {
+        if let Some(file) = json_view::attachment(&doc, locale) {
             attachment_card(ui, &file, look, palette);
             ui.add_space(if look.terminal { 10.0 } else { 6.0 });
         }
         let id = Id::new(("row-panel-json", tab, tab_id, request, row, col));
+        let field = json_view::Field {
+            name: &column_name,
+            column: &column.name,
+            kind: column.kind,
+            engine: skin.engine,
+            stop,
+        };
         if look.terminal {
-            json_view::show(ui, id, &doc, &column_name, locale, palette, look);
+            json_view::show(ui, id, &doc, field, locale, palette, look);
         } else {
             Frame::new()
                 .fill(palette.window)
@@ -2696,7 +2773,7 @@ fn value_of(
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    json_view::show(ui, id, &doc, &column_name, locale, palette, look);
+                    json_view::show(ui, id, &doc, field, locale, palette, look);
                 });
         }
         return shown;
@@ -2704,7 +2781,7 @@ fn value_of(
     let Some(formatted) = formatted else {
         return shown;
     };
-    let say = |text: &'static str| look.label(&gettext(locale, text));
+    let say = |text: Msgid| look.label(&text.say(locale));
     match value {
         // Sixteen bytes are the UUID they hold: text, laid out below.
         Value::Bytes(bytes) if format::uuid(bytes).is_some() => {}
@@ -2723,9 +2800,9 @@ fn value_of(
             let marks = crate::ui::grid::marks(ui.ctx(), look);
             if let Some(blank) = format::blank_text(text, marks) {
                 let note = if text.is_empty() {
-                    say("empty string")
+                    say(msgid("empty string"))
                 } else {
-                    say("whitespace only")
+                    say(msgid("whitespace only"))
                 };
                 ui.add_space(pad);
                 let stood = stand_in(ui, &blank, &note, look, palette);
@@ -2737,7 +2814,7 @@ fn value_of(
                 && let Some(array) = format::array_items(text)
             {
                 if array.items.is_empty() {
-                    stand_in(ui, "{}", &say("empty array"), look, palette);
+                    stand_in(ui, "{}", &say(msgid("empty array")), look, palette);
                 } else {
                     elements(ui, &array, look, palette, locale);
                 }
@@ -2762,11 +2839,8 @@ fn value_of(
             ("gd open".to_owned(), target.clone())
         } else {
             (
-                format!(
-                    "{} {} →",
-                    gettext(locale, "Open"),
-                    singular(&format::display_safe(&target.name))
-                ),
+                gettext(locale, "Open {table} →")
+                    .replace("{table}", &singular(&format::display_safe(&target.name))),
                 target.clone(),
             )
         }
@@ -2858,11 +2932,8 @@ fn value_of(
                 let link = Text::one(look, small, &text, palette.accent)
                     .layout(ui.ctx())
                     .label_sense(ui, Sense::click());
-                let name = format!(
-                    "{} {}",
-                    gettext(locale, "Open"),
-                    format::display_safe(&target.name)
-                );
+                let name = gettext(locale, "Open {table}")
+                    .replace("{table}", &format::display_safe(&target.name));
                 link.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, &name));
                 if link.clicked() {
                     actions.push(Action::FollowForeignKey {
@@ -2995,11 +3066,14 @@ fn elements(
         }
         let more = array.items.len() - shown;
         if more > 0 {
-            let rest = format!(
-                "… {} {}",
-                format::group_digits(more as u64),
-                look.label(&gettext(locale, "more elements"))
-            );
+            let rest = look
+                .label(&ngettext(
+                    locale,
+                    "… {n} more elements",
+                    "… {n} more elements",
+                    more,
+                ))
+                .replace("{n}", &crate::i18n::number(locale, more as u64));
             Text::one(look, role, &rest, palette.faint)
                 .layout(ui.ctx())
                 .label(ui);
@@ -3018,12 +3092,12 @@ fn binary(
     palette: &Palette,
     locale: crate::i18n::Locale,
 ) -> bool {
-    let say = |text: &'static str| look.label(&gettext(locale, text));
+    let say = |text: Msgid| look.label(&text.say(locale));
     if bytes.is_empty() {
         Text::one(
             look,
             widgets::secondary(look),
-            &say("no bytes"),
+            &say(msgid("no bytes")),
             palette.secondary,
         )
         .layout(ui.ctx())
@@ -3033,18 +3107,24 @@ fn binary(
     let role = TextRole::pick(look, TextRole::Json, TextRole::OSecondary);
     let more = bytes.len().saturating_sub(format::HEX_PREVIEW);
     let rest = (more > 0).then(|| {
-        let count = format::group_digits(more as u64);
-        if look.terminal {
-            format!("… {count} {}", say("more"))
+        let count = crate::i18n::number(locale, more as u64);
+        let words = if look.terminal {
+            ngettext(locale, "… {n} more", "… {n} more", more)
         } else {
-            format!(
-                "… {count} {} · {} {} {}",
-                say("more bytes"),
-                say("first"),
-                format::HEX_PREVIEW,
-                say("shown")
+            ngettext(
+                locale,
+                "… {n} more byte · first {shown} shown",
+                "… {n} more bytes · first {shown} shown",
+                more,
             )
-        }
+        };
+        crate::i18n::fill(
+            &look.label(&words),
+            &[
+                ("{n}", &count),
+                ("{shown}", &format::HEX_PREVIEW.to_string()),
+            ],
+        )
     });
     let lines = |ui: &mut egui::Ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -3071,7 +3151,7 @@ fn binary(
                 lines(ui);
             });
     }
-    let save = say("Save to file…");
+    let save = say(msgid("Save to file…"));
     let link = Text::one(look, widgets::secondary(look), &save, palette.accent)
         .layout(ui.ctx())
         .label_sense(ui, Sense::click());
@@ -3116,7 +3196,7 @@ fn format_link(
     // The large editor's own key for it: Omarchy's `=` is a SQL tab's.
     let scope = crate::keymap::Scope::CellEditor;
     let chord = crate::ui::keys::written_in(ui.ctx(), look, Command::Format, scope);
-    let label = format!("{} {chord}", gettext(locale, "Format"));
+    let label = gettext(locale, "Format {key}").replace("{key}", &chord);
     let role = TextRole::FieldLabel;
     let size = vec2(
         role.width(ui.ctx(), look.faces, &label),
@@ -3223,11 +3303,6 @@ fn attachment_card(
                 y,
                 Text::one(look, name_role, &file.filename, palette.text),
             ) + 8.0;
-        let details: Vec<&str> = file
-            .details
-            .split(" · ")
-            .filter(|part| part.contains('×') || part.ends_with('B'))
-            .collect();
         widgets::paint_text(
             ui,
             x,
@@ -3235,7 +3310,7 @@ fn attachment_card(
             Text::one(
                 look,
                 TextRole::OSecondary,
-                &details.join(" · ").replace(" × ", "×"),
+                &file.measures.replace(" × ", "×"),
                 palette.dim,
             ),
         );
@@ -3323,14 +3398,19 @@ fn editing_footer(
         let key = |command| crate::ui::keys::written(ui.ctx(), look, command);
         let (duplicate, delete_key) = (key(Command::DuplicateRow), key(Command::DeleteRow));
         // On a marked row the key takes the mark off again.
-        let deletes = if marked { "restore" } else { "delete" };
+        let deletes = if marked {
+            msgid("restore")
+        } else {
+            msgid("delete")
+        };
         let keys = [
-            (&duplicate, "duplicate", no_copy),
+            (&duplicate, msgid("duplicate"), no_copy),
             (&delete_key, deletes, no_delete),
         ];
         let width = (inner.width() - gap) / 2.0;
         let faded = |color: egui::Color32| palette.panel.lerp_to_gamma(color, 0.55);
         for (index, (key, label, why)) in keys.into_iter().enumerate() {
+            let label = label.say(locale);
             let place = Rect::from_min_size(
                 pos2(inner.left() + index as f32 * (width + gap), top),
                 vec2(width, 28.0),
@@ -3369,7 +3449,7 @@ fn editing_footer(
                 (measure(key), text)
             } else {
                 let text = text.space(role, " ");
-                (total, text.add(role, label, shade(palette.dim)))
+                (total, text.add(role, &label, shade(palette.dim)))
             };
             let x = place.center().x - total / 2.0;
             widgets::paint_text(ui, x, place.center().y, text);
@@ -3416,11 +3496,10 @@ fn editing_footer(
     let measure = |text: &str| note_role.width(ui.ctx(), look.faces, text);
     // And, as the design's hint ends, the keys that copy and delete.
     let key = |command| crate::ui::keys::written(ui.ctx(), look, command);
-    let click = gettext(locale, "Click a value or press");
-    let edit = gettext(locale, "to edit");
+    let edit = gettext(locale, "Click a value or press {key} to edit")
+        .replace("{key}", &key(Command::OpenInspector));
     let said = format!(
-        "{click} {} {edit} · {} · {}",
-        key(Command::OpenInspector),
+        "{edit} · {} · {}",
         key(Command::DuplicateRow),
         key(Command::DeleteRow)
     );
@@ -3525,6 +3604,7 @@ mod tests {
             .chain(std::iter::repeat_n(0, 96))
             .collect();
         harness.answer_rows(RowPage {
+            positions: None,
             columns: vec![
                 column("title", "text", ValueKind::Text),
                 column("subtitle", "text", ValueKind::Text),

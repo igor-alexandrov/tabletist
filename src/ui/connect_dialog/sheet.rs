@@ -8,7 +8,7 @@ use tabletist_db::{Driver, TlsMode};
 
 use crate::connections::PasswordMode;
 use crate::env::Environment;
-use crate::i18n::gettext;
+use crate::i18n::{Msgid, gettext, msgid};
 use crate::model::{Action, ConnectionForm, SshAuthKind};
 use crate::style::Icon;
 use crate::theme;
@@ -19,10 +19,11 @@ use crate::ui::widgets::{self, ButtonSpec};
 
 use super::choice::{Choice, Group, choose, driver_choice, environment_choice};
 use super::{
-    Column, Skin, StatusAt, TLS_MODES, ca_field, connection_line, field_with_button, file_field,
-    forget_saved_password, hint, input, intercept_warning, keeps, named, note, paint_check,
-    paint_status, row, set_keeps, show_url, ssh_host_field, ssh_host_note, ssh_key_hint,
-    ssh_port_hint, ssh_secret_name, ssh_user_hint, subtitle, title, url_field,
+    Column, Skin, StatusAt, TLS_MODES, ca_field, command_box_hover, command_box_label,
+    command_note, connection_line, field_with_button, file_field, forget_saved_password, hint,
+    input, intercept_warning, keeps, named, note, paint_check, paint_status, row, set_keeps,
+    show_url, ssh_host_field, ssh_host_note, ssh_key_hint, ssh_port_hint, ssh_secret_name,
+    ssh_user_hint, subtitle, title, url_field,
 };
 
 /// The stripe in the environment's colour along the macOS dialog's top.
@@ -31,11 +32,11 @@ use super::{
 /// room stays, so nothing moves when an environment is chosen.
 const STRIPE: f32 = 5.0;
 
-fn tls_label(mode: TlsMode) -> &'static str {
+fn tls_label(mode: TlsMode) -> Msgid {
     TLS_MODES
         .iter()
         .find(|(m, _)| *m == mode)
-        .map_or("", |(_, label)| label)
+        .map_or(Msgid::EMPTY, |(_, label)| *label)
 }
 
 /// macOS: the environment's stripe (when there is one), the title over the
@@ -88,10 +89,13 @@ pub(super) fn header(
     );
     let parameters = gettext(skin.locale, "Parameters");
     let url = gettext(skin.locale, "URL");
-    let tabs = [
-        (false, Choice::plain(&parameters)),
-        (true, Choice::plain(&url)),
-    ];
+    // A Files connection has no URL: its tab says why, and is not chosen.
+    let no_url = skin.say(super::NO_URL);
+    let url_choice = match super::is_files(form) {
+        true => Choice::off(&url, &no_url),
+        false => Choice::plain(&url),
+    };
+    let tabs = [(false, Choice::plain(&parameters)), (true, url_choice)];
     let clicked = choose(
         &mut tabs_ui,
         "input",
@@ -111,10 +115,16 @@ pub(super) fn header(
             .layout(right_to_left),
     );
     let close = gettext(skin.locale, "Close");
+    let key = crate::ui::keys::written_in(
+        ui.ctx(),
+        look,
+        crate::keymap::Command::FormCancel,
+        crate::keymap::Scope::Prompt,
+    );
     if widgets::icon_button_sized(
         &mut close_ui,
         Icon::X,
-        &close,
+        (&close, widgets::Tip::keyed(&close, &key)),
         vec2(30.0, 30.0),
         14.0,
         look,
@@ -137,7 +147,7 @@ pub(super) fn header(
 }
 
 /// macOS: a label over what `add` draws, 5 apart, naming it.
-fn labelled(
+pub(super) fn labelled(
     ui: &mut Ui,
     text: &str,
     role: TextRole,
@@ -152,10 +162,10 @@ fn labelled(
 /// macOS: the "Keychain" check box beside a secret, on the field's line.
 /// Screen readers hear `name`, which says whose secret it keeps.
 /// `below_label` puts it beside a field that has its label above it.
-fn keyring_box(
+pub(super) fn keyring_box(
     ui: &mut Ui,
     mode: &mut PasswordMode,
-    name: &'static str,
+    name: Msgid,
     below_label: bool,
     skin: &Skin,
 ) {
@@ -169,7 +179,7 @@ fn keyring_box(
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             let mut keep = keeps(*mode);
-            let text = gettext(skin.locale, skin.keyring());
+            let text = skin.keyring().say(skin.locale);
             let hover = gettext(
                 skin.locale,
                 "Saved for the next connect. Off, it is asked for every time.",
@@ -187,7 +197,7 @@ fn keyring_box(
 /// macOS: a dropdown `width` wide that reads `text`, as tall as the
 /// dialog's fields and filled as they are. It relies on
 /// [`super::style_controls`] having set that fill on `ui`.
-fn select<'a>(
+pub(super) fn select<'a>(
     ui: &Ui,
     salt: &'static str,
     text: &'a str,
@@ -265,37 +275,73 @@ pub(super) fn body(
                 ui.add_space(18.0);
                 match form.driver {
                     Driver::Sqlite => {
-                        fieldset(ui, &skin.say("Database"), skin, |ui| {
+                        fieldset(ui, &skin.say(msgid("Database")), skin, |ui| {
                             file_field(ui, form, skin, actions);
                         });
                     }
                     Driver::BigQuery => {
-                        fieldset(ui, &skin.say("BigQuery"), skin, |ui| {
+                        fieldset(ui, &skin.say(msgid("BigQuery")), skin, |ui| {
                             bigquery(ui, form, skin);
                         });
                     }
+                    Driver::Files => {
+                        fieldset(ui, &skin.say(msgid("Source")), skin, |ui| {
+                            super::files::sheet(ui, form, skin, actions);
+                        });
+                        ui.add_space(12.0);
+                        super::reading::section(ui, form, skin, actions);
+                        ui.add_space(12.0);
+                        super::join::section(ui, form, skin, actions);
+                    }
                     Driver::Postgres | Driver::MySql => {
-                        fieldset(ui, &skin.say("Server"), skin, |ui| {
+                        fieldset(ui, &skin.say(msgid("Server")), skin, |ui| {
                             server(ui, form, skin, actions);
                         });
                         ui.add_space(18.0);
-                        fieldset(ui, &skin.say("Security"), skin, |ui| {
+                        fieldset(ui, &skin.say(msgid("Security")), skin, |ui| {
                             security(ui, form, skin, actions);
                         });
+                    }
+                    Driver::Redis => {
+                        fieldset(ui, &skin.say(msgid("Server")), skin, |ui| {
+                            super::redis::server(ui, form, skin);
+                        });
+                        ui.add_space(18.0);
+                        fieldset(ui, &skin.say(msgid("Sign in")), skin, |ui| {
+                            super::redis::sign_in(ui, form, skin, actions);
+                        });
+                        ui.add_space(18.0);
+                        fieldset(ui, &skin.say(msgid("Security")), skin, |ui| {
+                            super::redis::security(ui, form, skin, actions);
+                            ssh_part(ui, form, skin, actions);
+                        });
+                        ui.add_space(18.0);
+                        super::redis::browsing(ui, form, skin);
                     }
                 }
                 ui.add_space(18.0);
                 safety(ui, form, skin);
-                // What agents may do on it, where they can reach the app.
+                // What agents may do on it, where they can reach the app:
+                // nothing yet on Redis, which says so.
                 if crate::endpoint::AVAILABLE {
                     ui.add_space(18.0);
-                    super::agents::sheet(ui, form, skin);
+                    match form.driver {
+                        Driver::Redis => super::redis::agents(ui, skin),
+                        Driver::Sqlite
+                        | Driver::Postgres
+                        | Driver::MySql
+                        | Driver::BigQuery
+                        | Driver::Files => {
+                            super::agents::sheet(ui, form, skin, actions);
+                        }
+                    }
                 }
             }
         });
 }
 
-/// The name beside the kind of database, then the environment.
+/// The kind of database as a grid of radio buttons on rows of their own,
+/// with what it changes under them; then the name, then the environment.
 fn identity(
     ui: &mut Ui,
     form: &mut ConnectionForm,
@@ -304,37 +350,53 @@ fn identity(
     actions: &mut Vec<Action>,
 ) {
     let Skin { look, palette, .. } = *skin;
-    row(
+    let heading = skin.say(msgid("Type"));
+    widgets::label(ui, TextRole::FormLabel, &heading, palette.secondary, look);
+    ui.add_space(5.0);
+    driver_choice(ui, form, &heading, skin, actions);
+    ui.add_space(6.0);
+    widgets::label(
         ui,
-        12.0,
-        &[Column::Fr(1.4), Column::Fr(1.0)],
-        |ui, column| {
-            if column == 0 {
-                let name = labelled(ui, &skin.say("Name"), TextRole::FormLabel, skin, |ui| {
-                    ui.add(input(ui, &mut form.name, TextRole::UiBody, 34.0, skin))
-                });
-                if focus_name {
-                    name.request_focus();
-                }
-            } else {
-                let heading = skin.say("Type");
-                widgets::label(ui, TextRole::FormLabel, &heading, palette.secondary, look);
-                ui.add_space(5.0);
-                driver_choice(ui, form, &heading, skin, actions);
-            }
-        },
+        TextRole::Secondary,
+        &skin.say(super::type_hint(form.driver)),
+        palette.dim,
+        look,
     );
     ui.add_space(18.0);
-    let heading = skin.say("Environment");
+    // The name, and beside it the group the Connections list shows it in.
+    let columns = [Column::Fr(1.4), Column::Fr(1.0)];
+    row(ui, 12.0, &columns, |ui, column| match column {
+        0 => {
+            let name = labelled(
+                ui,
+                &skin.say(msgid("Name")),
+                TextRole::FormLabel,
+                skin,
+                |ui| ui.add(input(ui, &mut form.name, TextRole::UiBody, 34.0, skin)),
+            );
+            if focus_name {
+                name.request_focus();
+            }
+        }
+        _ => {
+            let heading = skin.say(msgid("Group"));
+            let width = ui.available_width();
+            labelled(ui, &heading, TextRole::FormLabel, skin, |ui| {
+                super::group::control(ui, form, &heading, width, skin)
+            });
+        }
+    });
+    ui.add_space(18.0);
+    let heading = skin.say(msgid("Environment"));
     widgets::label(ui, TextRole::FormLabel, &heading, palette.secondary, look);
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
-        environment_choice(ui, form, &heading, skin);
+        environment_choice(ui, &heading, skin, actions);
         widgets::label(
             ui,
             TextRole::Secondary,
-            &skin.say("Sets the connection color"),
+            &skin.say(msgid("Sets the connection color")),
             palette.dim,
             look,
         );
@@ -348,12 +410,17 @@ fn bigquery(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
     let role = skin.value_role();
     let small = TextRole::Secondary;
     let height = skin.field_height();
-    labelled(ui, &skin.say("Project"), small, skin, |ui| {
+    labelled(ui, &skin.say(msgid("Project")), small, skin, |ui| {
         ui.add(input(ui, &mut form.database, role, height, skin))
     });
     ui.add_space(10.0);
-    labelled(ui, &skin.say("Key file"), small, skin, |ui| {
-        let hint = hint(ui, &skin.say("Default credentials when empty"), role, skin);
+    labelled(ui, &skin.say(msgid("Key file")), small, skin, |ui| {
+        let hint = hint(
+            ui,
+            &skin.say(msgid("Default credentials when empty")),
+            role,
+            skin,
+        );
         ui.add(input(ui, &mut form.bigquery_key, role, height, skin).hint_text(hint))
     });
 }
@@ -365,30 +432,77 @@ fn server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec
     let columns = [Column::Fr(1.0), Column::Px(96.0)];
     row(ui, 12.0, &columns, |ui, column| {
         if column == 0 {
-            labelled(ui, &skin.say("Host"), small, skin, |ui| {
+            labelled(ui, &skin.say(msgid("Host")), small, skin, |ui| {
                 ui.add(input(ui, &mut form.host, role, height, skin))
             });
         } else {
-            labelled(ui, &skin.say("Port"), small, skin, |ui| {
+            labelled(ui, &skin.say(msgid("Port")), small, skin, |ui| {
                 ui.add(input(ui, &mut form.port, role, height, skin))
             });
         }
     });
     ui.add_space(10.0);
-    let same = skin.say("Same as the user");
-    labelled(ui, &skin.say("Database"), small, skin, |ui| {
+    let same = skin.say(msgid("Same as the user"));
+    labelled(ui, &skin.say(msgid("Database")), small, skin, |ui| {
         let hint = hint(ui, &same, role, skin);
         ui.add(input(ui, &mut form.database, role, height, skin).hint_text(hint))
     });
     ui.add_space(10.0);
     row(ui, 12.0, &columns, |ui, column| {
         if column == 0 {
-            labelled(ui, &skin.say("User"), small, skin, |ui| {
+            labelled(ui, &skin.say(msgid("User")), small, skin, |ui| {
                 ui.add(input(ui, &mut form.user, role, height, skin))
             });
         }
     });
     ui.add_space(10.0);
+    if form.runs_command() {
+        command_field(ui, form, skin);
+    } else {
+        password_row(ui, form, &columns, skin, actions);
+    }
+    ui.add_space(8.0);
+    command_box(ui, form, skin);
+}
+
+/// macOS: the field of the command that prints the password, in place of
+/// the Password row, and what it does under it.
+fn command_field(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
+    let role = skin.value_role();
+    let height = skin.field_height();
+    labelled(
+        ui,
+        &skin.say(msgid("Password command")),
+        TextRole::Secondary,
+        skin,
+        |ui| ui.add(input(ui, &mut form.password_command, role, height, skin)),
+    );
+    ui.add_space(4.0);
+    note(ui, &skin.say(command_note()), skin.palette.dim, skin);
+}
+
+/// macOS: the box that gets the password from a command.
+fn command_box(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
+    let Skin { look, palette, .. } = *skin;
+    let mut runs = form.runs_command();
+    let text = skin.say(command_box_label());
+    let hover = skin.say(command_box_hover());
+    let response = widgets::checkbox(ui, &mut runs, &text, look, palette).on_hover_text(hover);
+    if response.changed() {
+        form.set_runs_command(runs);
+    }
+}
+
+/// macOS: the Password field and the Keychain box beside it.
+fn password_row(
+    ui: &mut Ui,
+    form: &mut ConnectionForm,
+    columns: &[Column],
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    let small = TextRole::Secondary;
+    let height = skin.field_height();
     let forgettable = form.password.is_empty() && form.password_is_saved();
     let saved = if form.password_is_saved() {
         skin.say(skin.saved_hint())
@@ -396,16 +510,22 @@ fn server(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut Vec
         String::new()
     };
     let mut field = None;
-    row(ui, 12.0, &columns, |ui, column| {
+    row(ui, 12.0, columns, |ui, column| {
         if column == 0 {
-            field = Some(labelled(ui, &skin.say("Password"), small, skin, |ui| {
-                let hint = hint(ui, &saved, TextRole::UiBody, skin);
-                ui.add(
-                    input(ui, &mut form.password, TextRole::UiBody, height, skin)
-                        .password(true)
-                        .hint_text(hint),
-                )
-            }));
+            field = Some(labelled(
+                ui,
+                &skin.say(msgid("Password")),
+                small,
+                skin,
+                |ui| {
+                    let hint = hint(ui, &saved, TextRole::UiBody, skin);
+                    ui.add(
+                        input(ui, &mut form.password, TextRole::UiBody, height, skin)
+                            .password(true)
+                            .hint_text(hint),
+                    )
+                },
+            ));
         } else {
             keyring_box(ui, &mut form.password_mode, skin.keyring(), true, skin);
         }
@@ -426,11 +546,18 @@ fn security(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut V
         |ui, column| {
             if column == 0 {
                 let width = ui.available_width();
-                labelled(ui, &skin.say("SSL mode"), small, skin, |ui| {
-                    select(ui, "tls-mode", tls_label(form.tls), width, skin)
+                labelled(ui, &skin.say(msgid("SSL mode")), small, skin, |ui| {
+                    select(ui, "tls-mode", tls_label(form.tls).english(), width, skin)
                         .show(ui, look, palette, |ui| {
                             for (mode, label) in TLS_MODES {
-                                menu::value(ui, &mut form.tls, mode, label, look, palette);
+                                menu::value(
+                                    ui,
+                                    &mut form.tls,
+                                    mode,
+                                    label.english(),
+                                    look,
+                                    palette,
+                                );
                             }
                         })
                         .response
@@ -439,7 +566,7 @@ fn security(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut V
                 let label = widgets::label(
                     ui,
                     small,
-                    &skin.say("CA certificate"),
+                    &skin.say(msgid("CA certificate")),
                     palette.secondary,
                     look,
                 );
@@ -452,6 +579,17 @@ fn security(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut V
         ui.add_space(10.0);
         intercept_warning(ui, skin);
     }
+    ssh_part(ui, form, skin, actions);
+}
+
+/// macOS: the box that turns the SSH tunnel on, and its fields under it.
+pub(super) fn ssh_part(
+    ui: &mut Ui,
+    form: &mut ConnectionForm,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    let Skin { look, palette, .. } = *skin;
     ui.add_space(12.0);
     // A line of text, not a row as tall as a field: the tunnel's fields
     // follow 10 below it.
@@ -460,7 +598,7 @@ fn security(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut V
         widgets::checkbox(
             ui,
             &mut form.ssh,
-            &skin.say("Connect through SSH tunnel"),
+            &skin.say(msgid("Connect through SSH tunnel")),
             look,
             palette,
         );
@@ -494,7 +632,7 @@ fn ssh_fields(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut
     // The field's name, where no user is known to show in its place.
     let user = Some(ssh_user_hint(&hints, skin))
         .filter(|user| !user.is_empty())
-        .unwrap_or_else(|| skin.say("User"));
+        .unwrap_or_else(|| skin.say(msgid("User")));
     let columns = [
         Column::Fr(1.2),
         Column::Px(64.0),
@@ -503,27 +641,27 @@ fn ssh_fields(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut
     ];
     row(ui, 10.0, &columns, |ui, column| match column {
         0 => {
-            let field = ssh_host_field(ui, form, role, &skin.say("SSH host"), skin, actions);
-            named(&field, "SSH host", skin);
+            let field = ssh_host_field(ui, form, role, &skin.say(msgid("SSH host")), skin, actions);
+            named(&field, msgid("SSH host"), skin);
         }
         1 => {
             let hint = hint(ui, &port, role, skin);
             let field = ui.add(input(ui, &mut form.ssh_port, role, height, skin).hint_text(hint));
-            named(&field, "SSH port", skin);
+            named(&field, msgid("SSH port"), skin);
         }
         2 => {
             let hint = hint(ui, &user, role, skin);
             let field = ui.add(input(ui, &mut form.ssh_user, role, height, skin).hint_text(hint));
-            named(&field, "SSH user", skin);
+            named(&field, msgid("SSH user"), skin);
         }
         _ => {
             let width = ui.available_width();
             let name = gettext(skin.locale, "Authentication");
-            let value = gettext(skin.locale, form.ssh_auth.label());
+            let value = form.ssh_auth.label().say(skin.locale);
             let response = select(ui, "ssh-auth", &value, width, skin)
                 .show(ui, skin.look, skin.palette, |ui| {
                     for kind in SshAuthKind::ALL {
-                        let label = gettext(skin.locale, kind.label());
+                        let label = kind.label().say(skin.locale);
                         menu::value(
                             ui,
                             &mut form.ssh_auth,
@@ -548,13 +686,18 @@ fn ssh_fields(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut
     }
     if form.ssh_auth == SshAuthKind::KeyFile {
         ui.add_space(10.0);
-        let key = ssh_key_hint(&hints, skin).unwrap_or_else(|| skin.say("Key file"));
-        let (field, clicked) =
-            field_with_button(ui, &skin.say("Choose…"), "Choose a key file", skin, |ui| {
+        let key = ssh_key_hint(&hints, skin).unwrap_or_else(|| skin.say(msgid("Key file")));
+        let (field, clicked) = field_with_button(
+            ui,
+            &skin.say(msgid("Choose…")),
+            msgid("Choose a key file"),
+            skin,
+            |ui| {
                 let hint = hint(ui, &key, role, skin);
                 ui.add(input(ui, &mut form.ssh_key_file, role, height, skin).hint_text(hint))
-            });
-        named(&field, "Key file", skin);
+            },
+        );
+        named(&field, msgid("Key file"), skin);
         if clicked {
             actions.push(Action::PickKeyFile);
         }
@@ -598,7 +741,8 @@ fn ssh_fields(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut
 fn env_check(ui: &mut Ui, on: bool, name: &str, skin: &Skin) -> Response {
     // Three below the line's top, as the design sets the box.
     let (rect, response) = ui.allocate_exact_size(vec2(14.0, 17.0), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, name));
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, enabled, on, name));
     let mark = Rect::from_min_size(rect.min + vec2(0.0, 3.0), vec2(14.0, 14.0));
     let radius = skin.look.radius.min(4);
     // The ring goes round the box, not round the line it sits in.
@@ -634,15 +778,29 @@ fn env_check(ui: &mut Ui, on: bool, name: &str, skin: &Skin) -> Response {
 }
 
 /// What the read-only promise says under its title.
-const READ_ONLY_NOTE: &str =
-    "Blocks every write from this app. On by default for production; turn off to edit.";
+const READ_ONLY_NOTE: Msgid =
+    msgid("Blocks every write from this app. On by default for production; turn off to edit.");
+
+/// What a Redis connection's fixed box says: this version sends only the
+/// commands on `redis::READS`, and these are the ones that read values.
+const REDIS_READ_ONLY_NOTE: Msgid =
+    msgid("Only read commands run: GET, HGETALL, LRANGE, SSCAN, ZRANGE, XRANGE, SCAN, TYPE, PTTL.");
 
 /// macOS: the read-only promise, on the environment's tint. The box shows
 /// the environment's default until it is clicked, and is the user's
 /// choice from then on.
 fn safety(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
     let Skin { look, palette, .. } = *skin;
-    let title = skin.say("Open read-only");
+    let title = skin.say(msgid("Open read-only"));
+    // A Files connection's note says what a save does to its files, and
+    // a Redis one's, fixed on, what runs.
+    let fixed = super::read_only_fixed(form);
+    let note = match (super::is_files(form), form.read_only()) {
+        _ if fixed => skin.say(REDIS_READ_ONLY_NOTE),
+        (true, true) => skin.say(super::FILES_READ_ONLY_NOTE),
+        (true, false) => super::files_editing_note(form, skin.locale),
+        (false, _) => skin.say(READ_ONLY_NOTE),
+    };
     egui::Frame::new()
         .fill(skin.env.bar_bg())
         .corner_radius(CornerRadius::same(10))
@@ -652,7 +810,9 @@ fn safety(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 let on = form.read_only();
-                let mut toggled = env_check(ui, on, &title, skin).clicked();
+                let mut toggled = ui
+                    .add_enabled_ui(!fixed, |ui| env_check(ui, on, &title, skin).clicked())
+                    .inner;
                 ui.vertical(|ui| {
                     // The title toggles the box under the pointer, as a
                     // check box's own label does. It takes clicks alone:
@@ -660,26 +820,32 @@ fn safety(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
                     let label = Text::one(look, TextRole::UiBodyStrong, &title, palette.text)
                         .layout(ui.ctx())
                         .label_sense(ui, Sense::CLICK);
-                    toggled |= label.clicked();
+                    toggled |= label.clicked() && !fixed;
                     ui.add_space(2.0);
                     // The secondary colour, warmed by the environment's
                     // text colour: 0.4 is the share at which production's
                     // red on the light palette comes out in the design's
                     // tone.
                     let tone = theme::mix(palette.secondary, skin.env_ink(&skin.env), 0.4);
-                    widgets::label(
-                        ui,
-                        TextRole::Secondary,
-                        &skin.say(READ_ONLY_NOTE),
-                        tone,
-                        look,
-                    );
+                    let width = ui.available_width();
+                    Text::one(look, TextRole::Secondary, &note, tone)
+                        .wrap(width)
+                        .layout(ui.ctx())
+                        .label(ui);
                 });
                 if toggled {
                     form.read_only = Some(!on);
                 }
             });
         });
+    // Only an ACL user without writes makes the server refuse them.
+    match form.driver {
+        Driver::Redis => {
+            ui.add_space(8.0);
+            super::redis::acl_note(ui, skin);
+        }
+        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Files => {}
+    }
 }
 
 /// macOS: the URL tab, one field that fills the parameters.
@@ -688,14 +854,15 @@ fn url_pane(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut V
     let label = widgets::label(
         ui,
         TextRole::FormLabel,
-        &skin.say("Connection URL"),
+        &skin.say(msgid("Connection URL")),
         palette.secondary,
         look,
     );
     ui.add_space(5.0);
-    let (field, clicked) = field_with_button(ui, &skin.say("Fill"), "Fill", skin, |ui| {
-        url_field(ui, form, skin)
-    });
+    let (field, clicked) =
+        field_with_button(ui, &skin.say(msgid("Fill")), msgid("Fill"), skin, |ui| {
+            url_field(ui, form, skin, actions)
+        });
     let field = field.labelled_by(label.id);
     let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
     if clicked || entered {
@@ -705,7 +872,9 @@ fn url_pane(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut V
     widgets::label(
         ui,
         TextRole::Secondary,
-        &skin.say("Fills the parameters. A password in the URL moves to the password field."),
+        &skin.say(msgid(
+            "Fills the parameters. A password in the URL moves to the password field.",
+        )),
         palette.dim,
         look,
     );

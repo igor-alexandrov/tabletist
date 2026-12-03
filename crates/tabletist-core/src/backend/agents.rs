@@ -13,14 +13,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tabletist_db::agent::{Answer, Hidden, Limits, Read, Sources};
+use tabletist_db::files::Attach;
 use tabletist_db::{
-    Access, CancelHandle, ConnectSpec, Connection, Error, HostKeys, ObjectInfo, ObjectRef, Secrets,
-    StopFlag, Structure,
+    Access, CancelHandle, ConnectSpec, Connection, Driver, Error, HostKeys, ObjectInfo, ObjectRef,
+    Secrets, StopFlag, Structure,
 };
 use tabletist_mcp::{Failure, Gateway, Listed, Log, Schemas, Session};
 use tokio::sync::OwnedMutexGuard;
 use tokio_util::sync::CancellationToken;
 
+use super::attach::{AttachSaved, AttachTo};
 use super::{CANCEL_AGAIN, Outbox, lock, longer, send_cancel};
 use crate::connections::{AgentAccess, ConnectionId, PasswordMode, SavedConnection};
 use crate::env::Platform;
@@ -44,11 +46,29 @@ pub struct Agentable {
     pub spec: ConnectSpec,
     pub password: PasswordMode,
     pub ssh_secret: PasswordMode,
+    /// The command that prints the password, for `PasswordMode::Command`.
+    pub password_command: Vec<String>,
     pub limits: Limits,
     /// What agents may not read of it, and the columns whose values they
     /// get masked: the person's, and each matching rule's of the
     /// administrator's policy.
     pub sources: Sources,
+    /// A Files connection's: the saved connections its agents' session
+    /// attaches, those whose own setting lets agents read them whole (see
+    /// [`reaching`]). Empty for any other connection.
+    pub attach: Vec<AttachTo>,
+}
+
+/// Why agents don't reach a saved connection a Files connection
+/// attaches: its agents' session is opened without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftOut {
+    /// Its own agent access is Off, or the administrator's policy holds
+    /// it Off.
+    Off,
+    /// It hides tables or masks columns, by the person's settings or a
+    /// rule's: an attached database is read with no such check.
+    Guards,
 }
 
 /// The connections of `saved` that agents may use, in its order. One that
@@ -69,19 +89,111 @@ pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
             AgentAccess::Off => false,
             AgentAccess::Read => true,
         })
+        // Agents get no Redis connection in this version, whatever its
+        // table says: one is never opened for them.
+        .filter(|(saved, _)| match saved.spec.driver {
+            tabletist_db::Driver::Redis => false,
+            tabletist_db::Driver::Postgres
+            | tabletist_db::Driver::MySql
+            | tabletist_db::Driver::Sqlite
+            | tabletist_db::Driver::BigQuery
+            | tabletist_db::Driver::Files => true,
+        })
         .map(|(saved, name)| Agentable {
             id: saved.id.clone(),
             name,
             spec: saved.spec.clone(),
             password: saved.password,
             ssh_secret: saved.ssh_secret,
+            password_command: saved.password_command.clone(),
             limits: Limits {
                 rows: saved.agents.rows,
                 timeout: Duration::from_secs(u64::from(saved.agents.timeout_secs)),
             },
             sources: Sources::person(saved.agents.tables.clone(), saved.agents.masked.clone()),
+            attach: Vec::new(),
         })
         .collect()
+}
+
+/// How agents reach each of a Files connection's `attach`: the name SQL
+/// calls it by, and what its agents' session attaches for it, or why that
+/// leaves it out. `connections` are those agents may use ([`agentable`],
+/// with the administrator's sources); `saved` is every saved connection.
+///
+/// One that can't be attached at all is not among them: deleted, of a
+/// type that can't be attached, or one the Join section says can't be
+/// ticked. The person's own open fails on it, and says why.
+pub fn reaching(
+    attach: &[Attach],
+    connections: &[Agentable],
+    saved: &[SavedConnection],
+) -> Vec<(String, Result<AttachTo, LeftOut>)> {
+    let joinable = crate::connections::join::joinable(saved);
+    attach
+        .iter()
+        .filter_map(|each| {
+            let id = ConnectionId(each.connection.clone());
+            let row = joinable
+                .iter()
+                .find(|row| row.id == id && row.blocked.is_none())?;
+            let reached = match connections.iter().find(|agentable| agentable.id == id) {
+                None => Err(LeftOut::Off),
+                Some(agentable) if agentable.sources.guards_anything() => Err(LeftOut::Guards),
+                Some(agentable) => Ok(AttachTo {
+                    name: each.name.clone(),
+                    saved: Some(AttachSaved {
+                        id,
+                        environment: row.environment,
+                        spec: agentable.spec.clone(),
+                        password: agentable.password,
+                        ssh_secret: agentable.ssh_secret,
+                        password_command: agentable.password_command.clone(),
+                    }),
+                }),
+            };
+            Some((each.name.clone(), reached))
+        })
+        .collect()
+}
+
+/// Gives each Files connection among `connections` what its agents'
+/// session attaches, by [`reaching`], and caps that session by the least
+/// rows per answer and statement timeout of its own and of each one it
+/// attaches: an agent reads no more of a connection through a Files
+/// connection than it could directly, the administrator's caps included.
+pub fn reach_attachments(connections: &mut [Agentable], saved: &[SavedConnection]) {
+    let reached: Vec<(Vec<AttachTo>, Limits)> = connections
+        .iter()
+        .map(|files| match files.spec.driver {
+            Driver::Files => {
+                let attach: Vec<AttachTo> = reaching(&files.spec.attach, connections, saved)
+                    .into_iter()
+                    .filter_map(|(_, reached)| reached.ok())
+                    .collect();
+                let limits = attach
+                    .iter()
+                    .filter_map(|to| {
+                        let id = &to.saved.as_ref()?.id;
+                        connections.iter().find(|each| each.id == *id)
+                    })
+                    .fold(files.limits, |least, each| Limits {
+                        rows: least.rows.min(each.limits.rows),
+                        timeout: least.timeout.min(each.limits.timeout),
+                    });
+                (attach, limits)
+            }
+            Driver::Sqlite
+            | Driver::Postgres
+            | Driver::MySql
+            | Driver::BigQuery
+            | Driver::Redis => (Vec::new(), files.limits),
+        })
+        .collect();
+    for (files, (attach, limits)) in connections.iter_mut().zip(reached) {
+        files.attach = attach;
+        files.limits = limits;
+    }
 }
 
 /// What an agent calls each of `saved`, in its order, Off or not, by the
@@ -212,7 +324,8 @@ const CHORES_EVERY: Duration = Duration::from_secs(60);
 const RETENTION_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// How long opening a connection for an agent may take, its read of the
-/// keyring and an SSH tunnel's among it.
+/// keyring and an SSH tunnel's among it. Each password command it runs has
+/// its own time on top ([`open_time`]).
 const CONNECT_TIME: Duration = Duration::from_secs(20);
 
 /// The server in the backend, while it runs.
@@ -828,12 +941,16 @@ impl Gateway for AppGateway {
         lock(&self.inner.policy)
             .connections
             .iter()
-            .map(|agentable| Listed {
-                id: agentable.id.0.clone(),
-                name: agentable.name.clone(),
-                dialect: agentable.spec.driver.dialect(),
-                limits: agentable.limits,
-                sources: agentable.sources.clone(),
+            // A connection with no SQL (Redis) is never an agent's: this
+            // version gives agents none of its keys.
+            .filter_map(|agentable| {
+                Some(Listed {
+                    id: agentable.id.0.clone(),
+                    name: agentable.name.clone(),
+                    dialect: agentable.spec.driver.dialect()?,
+                    limits: agentable.limits,
+                    sources: agentable.sources.clone(),
+                })
             })
             .collect()
     }
@@ -907,17 +1024,32 @@ impl Gateway for AppGateway {
 /// or whose SSH host is not trusted yet. Why it failed goes to the app's
 /// log, never to the agent: it can name a host or a user.
 ///
-/// All of it within [`CONNECT_TIME`]: the keyring does one job at a time,
+/// All of it within [`open_time`]: the keyring does one job at a time,
 /// and a read for a tab may be waiting on the person to unlock it.
 async fn connect(
     keyring: &Keyring,
     agentable: &Agentable,
     host_keys: &HostKeys,
 ) -> Result<Connection, Failure> {
-    match tokio::time::timeout(CONNECT_TIME, opened(keyring, agentable, host_keys)).await {
+    let within = open_time(agentable);
+    match tokio::time::timeout(within, opened(keyring, agentable, host_keys)).await {
         Ok(opened) => opened,
         Err(_) => Err(unavailable("it took too long to open")),
     }
+}
+
+/// How long opening `agentable` may take: [`CONNECT_TIME`], and the whole
+/// of a password command's own time for each it runs, its own and those of
+/// what a Files connection attaches, so that a command is stopped by its
+/// own limit and not by the open's.
+fn open_time(agentable: &Agentable) -> Duration {
+    let own = crate::connections::command_of(agentable.password, &agentable.password_command);
+    let attached = agentable.attach.iter().filter_map(|to| {
+        let saved = to.saved.as_ref()?;
+        crate::connections::command_of(saved.password, &saved.password_command)
+    });
+    let commands = own.into_iter().chain(attached).count();
+    CONNECT_TIME + crate::password_command::TIMEOUT * u32::try_from(commands).unwrap_or(u32::MAX)
 }
 
 fn unavailable(why: &str) -> Failure {
@@ -930,6 +1062,26 @@ async fn opened(
     agentable: &Agentable,
     host_keys: &HostKeys,
 ) -> Result<Connection, Failure> {
+    // A Files connection keeps no secret of its own: those of the saved
+    // connections its agents' session attaches, quietly as the rest.
+    match agentable.spec.driver {
+        Driver::Files => {
+            let attaching = super::attach::attaching_quietly(agentable.attach.clone(), keyring)
+                .await
+                .map_err(|error| unavailable(&error.to_string()))?;
+            return Connection::connect_files(
+                &agentable.spec,
+                &attaching,
+                host_keys,
+                tabletist_db::Access::ReadOnly,
+                None,
+            )
+            .await
+            .map_err(|error| unavailable(&error.to_string()));
+        }
+        // Never an agent's: `agentable` leaves Redis out.
+        Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => {}
+    }
     let mut secrets = Secrets::default();
     let needed = [
         (
@@ -957,6 +1109,16 @@ async fn opened(
                 Ok(None) => return Err(unavailable("the keyring has no password for it")),
                 Err(error) => return Err(unavailable(&error.to_string())),
             },
+            // Run for each session an agent's call opens, so one opened
+            // after the token expired gets a new one. Why it failed goes to
+            // the log without its stderr, which may name the person's
+            // account; the agent is told the connection is unavailable.
+            PasswordMode::Command => {
+                match crate::password_command::run(&agentable.password_command).await {
+                    Ok(secret) => *kind.slot(&mut secrets) = Some(secret),
+                    Err(failure) => return Err(unavailable(&failure.reason())),
+                }
+            }
         }
     }
     Connection::connect_with(&agentable.spec, &secrets, host_keys, Access::ReadOnly)
@@ -1121,10 +1283,12 @@ mod tests {
         SavedConnection {
             id: ConnectionId(id.into()),
             name: name.into(),
+            group: None,
             environment,
             read_only: Some(false),
             password: PasswordMode::None,
             ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
             spec,
             agents: AgentSettings {
                 access: AgentAccess::Read,
@@ -1178,6 +1342,28 @@ mod tests {
             tables.join(", "),
             sum.join(" + ")
         )
+    }
+
+    #[test]
+    fn a_redis_connection_is_never_an_agents_whatever_its_access() {
+        let cache = saved(
+            "5e1d0a77-0004",
+            "Bookshop cache",
+            Environment::Dev,
+            ConnectSpec::redis("localhost", 6379),
+        );
+        assert_eq!(cache.agents.access, AgentAccess::Read);
+        let file = saved(
+            "1f0c2a9e-0001",
+            "Bookshop",
+            Environment::Dev,
+            ConnectSpec::sqlite("/tmp/bookshop.db"),
+        );
+        let named: Vec<String> = agentable(&[cache, file])
+            .into_iter()
+            .map(|agentable| agentable.name)
+            .collect();
+        assert_eq!(named, ["Bookshop · dev"]);
     }
 
     #[test]
@@ -1362,6 +1548,65 @@ mod tests {
             gateway.open("payroll", &stop).await,
             Err(Failure::Unavailable)
         ));
+    }
+
+    /// A password a command prints is fetched for each session an agent's
+    /// call opens, unlike one asked for each time: a command that fails
+    /// leaves the connection unavailable, and nothing else.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_password_command_is_run_for_each_session_an_agent_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = dir.path().join("runs");
+        let sh = |script: String| vec!["sh".to_owned(), "-c".to_owned(), script];
+        let spec = ConnectSpec::sqlite(bookshop(dir.path(), "shop.db"));
+        let mut shop = saved("shop", "Shop", Environment::Dev, spec.clone());
+        shop.password = PasswordMode::Command;
+        shop.password_command = sh(format!("echo run >> '{}'; echo t0ken", runs.display()));
+        let mut failing = saved("failing", "Failing", Environment::Dev, spec);
+        failing.password = PasswordMode::Command;
+        failing.password_command = sh("echo nope >&2; exit 1".into());
+        let gateway = AppGateway::new(Keyring::memory());
+        gateway.set_policy(agentable(&[shop, failing]), HostKeys::default());
+        let stop = CancellationToken::new();
+        assert!(gateway.open("shop", &stop).await.is_ok());
+        assert!(matches!(
+            gateway.open("failing", &stop).await,
+            Err(Failure::Unavailable)
+        ));
+        assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\n");
+    }
+
+    /// A password command has its own whole time within an open, beside
+    /// the open's: one that takes 25 of its 30 seconds is not cut short.
+    #[test]
+    fn each_password_command_adds_its_own_time_to_an_open() {
+        let spec = ConnectSpec::sqlite("/shop.db");
+        let mut shop = saved("shop", "Shop", Environment::Dev, spec.clone());
+        let plain = agentable(std::slice::from_ref(&shop));
+        assert_eq!(open_time(&plain[0]), CONNECT_TIME);
+        shop.password = PasswordMode::Command;
+        shop.password_command = vec!["token".into()];
+        let mut command = agentable(std::slice::from_ref(&shop));
+        assert_eq!(
+            open_time(&command[0]),
+            CONNECT_TIME + crate::password_command::TIMEOUT
+        );
+        command[0].attach = vec![AttachTo {
+            name: "other".into(),
+            saved: Some(super::super::attach::AttachSaved {
+                id: ConnectionId("other".into()),
+                environment: Environment::Dev,
+                spec,
+                password: PasswordMode::Command,
+                ssh_secret: PasswordMode::None,
+                password_command: vec!["token".into()],
+            }),
+        }];
+        assert_eq!(
+            open_time(&command[0]),
+            CONNECT_TIME + 2 * crate::password_command::TIMEOUT
+        );
     }
 
     /// A keyring that is locked: a read would ask the person to unlock it,
@@ -2127,7 +2372,7 @@ mod tests {
             .unwrap();
         let gateway = AppGateway::new(keyring);
         gateway.set_policy(agentable(&[connection]), HostKeys::default());
-        Some((gateway, dialect))
+        Some((gateway, dialect?))
     }
 
     async fn the_password_is_the_keyrings_and_a_stop_reaches_the_server(
@@ -2222,5 +2467,226 @@ mod tests {
              information_schema.columns c",
         )
         .await;
+    }
+
+    /// A Files connection attaching the Bookshop four ways: as it is, Off,
+    /// with a table hidden, and with a column an administrator's rule
+    /// masks. And two that can't be attached: one whose password is asked
+    /// for on every connect, and one deleted.
+    fn attaching_four() -> Vec<SavedConnection> {
+        let postgres = |database: &str| ConnectSpec {
+            driver: Driver::Postgres,
+            host: "db.bookshop.test".into(),
+            user: "reader".into(),
+            database: database.into(),
+            ..ConnectSpec::default()
+        };
+        let mut shown = saved(
+            "dev",
+            "Bookshop",
+            Environment::Dev,
+            postgres("bookshop_development"),
+        );
+        shown.password = PasswordMode::Keyring;
+        let mut off = saved(
+            "prod",
+            "Bookshop",
+            Environment::Production,
+            postgres("bookshop_production"),
+        );
+        off.agents.access = AgentAccess::Off;
+        let mut hides = saved(
+            "staging",
+            "Bookshop",
+            Environment::Staging,
+            postgres("bookshop_staging"),
+        );
+        hides.agents.tables = Tables::AllExcept(vec!["customers".parse().unwrap()]);
+        let ruled = saved("ruled", "Reports", Environment::Dev, postgres("reports"));
+        let mut asks = saved("asks", "Shop", Environment::Dev, postgres("shop"));
+        asks.password = PasswordMode::Ask;
+        let mut spec = ConnectSpec::files(tabletist_db::files::Source::Folder(
+            "/data/bookshop-exports".into(),
+        ));
+        let attach = |connection: &str, name: &str| Attach {
+            connection: connection.into(),
+            name: name.into(),
+        };
+        spec.attach = vec![
+            attach("dev", "bookshop_development"),
+            attach("prod", "bookshop_production"),
+            attach("staging", "bookshop_staging"),
+            attach("ruled", "reports"),
+            attach("asks", "shop"),
+            attach("gone", "gone"),
+        ];
+        let files = saved("files", "Bookshop exports", Environment::Local, spec);
+        vec![shown, off, hides, ruled, asks, files]
+    }
+
+    #[test]
+    fn agents_reach_an_attachment_only_where_its_own_setting_lets_them_read_it_whole() {
+        let saved = attaching_four();
+        let mut connections = agentable(&saved);
+        for agentable in &mut connections {
+            if agentable.id.0 == "ruled" {
+                agentable.sources.administrator = vec![tabletist_db::agent::Source {
+                    tables: Tables::All,
+                    masked: vec!["orders.email".parse().unwrap()],
+                }];
+            }
+        }
+        let files = connections
+            .iter()
+            .find(|each| each.id.0 == "files")
+            .unwrap();
+        let reached: Vec<(String, Result<String, LeftOut>)> =
+            reaching(&files.spec.attach, &connections, &saved)
+                .into_iter()
+                .map(|(name, reached)| {
+                    let id = reached.map(|to| to.saved.unwrap().id.0);
+                    (name, id)
+                })
+                .collect();
+        let pair = |name: &str, reached| (name.to_owned(), reached);
+        // The one asked for on every connect and the deleted one can't be
+        // attached at all: the Join section says so, not the Agents part.
+        assert_eq!(
+            reached,
+            [
+                pair("bookshop_development", Ok("dev".to_owned())),
+                pair("bookshop_production", Err(LeftOut::Off)),
+                pair("bookshop_staging", Err(LeftOut::Guards)),
+                pair("reports", Err(LeftOut::Guards)),
+            ]
+        );
+        reach_attachments(&mut connections, &saved);
+        let attached: Vec<(&str, Vec<&str>)> = connections
+            .iter()
+            .map(|each| {
+                let names = each.attach.iter().map(|to| to.name.as_str()).collect();
+                (each.id.0.as_str(), names)
+            })
+            .collect();
+        assert_eq!(
+            attached,
+            [
+                ("dev", vec![]),
+                ("staging", vec![]),
+                ("ruled", vec![]),
+                ("asks", vec![]),
+                ("files", vec!["bookshop_development"]),
+            ]
+        );
+        // What it attaches is the saved connection as agents get it, with
+        // where its password is kept, never the password.
+        let files = connections
+            .iter()
+            .find(|each| each.id.0 == "files")
+            .unwrap();
+        let dev = files.attach[0].saved.as_ref().unwrap();
+        assert_eq!(dev.password, PasswordMode::Keyring);
+        assert_eq!(dev.environment, Environment::Dev);
+        assert_eq!(dev.spec.database, "bookshop_development");
+    }
+
+    #[test]
+    fn a_files_session_reads_under_the_least_caps_of_what_it_attaches() {
+        let saved = attaching_four();
+        let mut connections = agentable(&saved);
+        let caps = |rows, secs| Limits {
+            rows,
+            timeout: Duration::from_secs(secs),
+        };
+        for agentable in &mut connections {
+            match agentable.id.0.as_str() {
+                // The one reached caps rows lower, as an administrator's
+                // rule on its host would have it.
+                "dev" => agentable.limits = caps(100, 30),
+                // Those left out don't count: agents don't read them here.
+                "staging" => agentable.limits = caps(1, 1),
+                "ruled" => {
+                    agentable.limits = caps(1, 1);
+                    agentable.sources.administrator = vec![tabletist_db::agent::Source {
+                        tables: Tables::All,
+                        masked: vec!["orders.email".parse().unwrap()],
+                    }];
+                }
+                "files" => agentable.limits = caps(10_000, 20),
+                _ => {}
+            }
+        }
+        reach_attachments(&mut connections, &saved);
+        let limits = |id: &str| {
+            connections
+                .iter()
+                .find(|each| each.id.0 == id)
+                .unwrap()
+                .limits
+        };
+        assert_eq!(limits("files"), caps(100, 20));
+        assert_eq!(limits("dev"), caps(100, 30));
+    }
+
+    #[tokio::test]
+    async fn an_agent_s_files_session_attaches_only_what_agents_may_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let exports = dir.path().join("exports");
+        std::fs::create_dir(&exports).unwrap();
+        tabletist_db::fixtures::write_bookshop_files(&exports).unwrap();
+        let shop = saved(
+            "shop",
+            "Bookshop",
+            Environment::Dev,
+            ConnectSpec::sqlite(bookshop(dir.path(), "shop.sqlite3")),
+        );
+        let mut off = saved(
+            "archive",
+            "Archive",
+            Environment::Production,
+            ConnectSpec::sqlite(bookshop(dir.path(), "archive.sqlite3")),
+        );
+        off.agents.access = AgentAccess::Off;
+        let mut spec = ConnectSpec::files(tabletist_db::files::Source::Folder(exports));
+        spec.attach = vec![
+            Attach {
+                connection: "shop".into(),
+                name: "shop".into(),
+            },
+            Attach {
+                connection: "archive".into(),
+                name: "archive".into(),
+            },
+        ];
+        let files = saved("files", "Bookshop exports", Environment::Local, spec);
+        let all = [shop, off, files];
+        let mut connections = agentable(&all);
+        reach_attachments(&mut connections, &all);
+        let gateway = AppGateway::new(Keyring::memory());
+        gateway.set_policy(connections, HostKeys::default());
+        let stop = CancellationToken::new();
+        let session = gateway.open("files", &stop).await.unwrap();
+        assert_eq!(session.connection().unwrap().access(), Access::ReadOnly);
+        let schemas = session.schemas().await.unwrap();
+        assert_eq!(schemas.names, ["main", "bookshop", "shop"]);
+        // A file's table and the attached database's, in one read.
+        let joined = read(
+            &session,
+            Dialect::DuckDb,
+            "SELECT count(*) FROM bookshop.order_items i JOIN shop.books b ON b.id = i.book_id",
+        )
+        .await;
+        assert!(the_int(&joined.unwrap()) > 0);
+        // The one agents may not read isn't in the session at all.
+        let refused = read(
+            &session,
+            Dialect::DuckDb,
+            "SELECT count(*) FROM archive.books",
+        )
+        .await;
+        assert!(
+            matches!(&refused, Err(Failure::Database(error)) if error.to_string().contains("archive")),
+            "{refused:?}"
+        );
     }
 }

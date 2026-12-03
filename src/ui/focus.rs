@@ -117,6 +117,58 @@ struct Regions {
     before: Vec<(Region, Rect)>,
     /// The region asked for, and in which frame.
     wanted: Option<(Region, u64)>,
+    /// The region the keyboard was in once the frame before was drawn.
+    focused: Option<Region>,
+}
+
+/// The region of `regions` round `at`: the smallest one.
+fn round(regions: &[(Region, Rect)], at: egui::Pos2) -> Option<Region> {
+    regions
+        .iter()
+        .filter(|(_, rect)| rect.contains(at))
+        .min_by(|(_, a), (_, b)| a.area().total_cmp(&b.area()))
+        .map(|(region, _)| *region)
+}
+
+/// Where the widget that has the keyboard is: the middle of what shows of
+/// it, as this frame or the one before laid it out. A long text in a
+/// scroll area runs far past its region, so the whole of it would centre
+/// outside; one scrolled out of sight shows nothing, and its whole rect
+/// stands in. (Not its response: working one out reads the frame's
+/// clicks, and a click elsewhere takes the widget's focus away.)
+fn focused_at(ctx: &egui::Context) -> Option<egui::Pos2> {
+    let id = ctx.memory(|memory| memory.focused())?;
+    let usable = |rect: &Rect| rect.is_positive() && rect.is_finite();
+    ctx.viewport(|viewport| {
+        let widgets = [&viewport.this_pass.widgets, &viewport.prev_pass.widgets];
+        widgets
+            .into_iter()
+            .filter_map(|widgets| widgets.get(id))
+            .find_map(|widget| [widget.interact_rect, widget.rect].into_iter().find(usable))
+    })
+    .map(|rect| rect.center())
+}
+
+/// The region the keyboard is in, as F6 counts from it: the smallest one
+/// round the widget that has it, as the frame before ended. None with the
+/// keyboard nowhere, or outside every region.
+pub fn focused_region(ctx: &egui::Context) -> Option<Region> {
+    ctx.data(|data| data.get_temp::<Regions>(regions_id()))
+        .and_then(|regions| regions.focused)
+}
+
+/// Notes, once the frame is drawn, the region the keyboard is in, for
+/// [`focused_region`]: a change asks for a frame that shows it.
+fn note_region(ctx: &egui::Context) {
+    let at = focused_at(ctx);
+    let changed = ctx.data_mut(|data| {
+        let regions: &mut Regions = data.get_temp_mut_or_default(regions_id());
+        let now = at.and_then(|at| round(&regions.drawn, at));
+        std::mem::replace(&mut regions.focused, now) != now
+    });
+    if changed {
+        ctx.request_repaint();
+    }
 }
 
 /// Says where `region` is this frame, so F6 can step to it and from it.
@@ -186,10 +238,7 @@ fn ask(
     from: Option<Region>,
     wrap: bool,
 ) -> bool {
-    let at = ctx
-        .memory(|memory| memory.focused())
-        .and_then(|id| ctx.read_response(id))
-        .map(|response| response.rect.center());
+    let at = focused_at(ctx);
     let now = ctx.cumulative_frame_nr();
     let asked = ctx.data_mut(|data| {
         let regions: &mut Regions = data.get_temp_mut_or_default(regions_id());
@@ -201,17 +250,7 @@ fn ask(
             .collect();
         stops.sort();
         stops.dedup();
-        // The region the keyboard is in: the smallest one round it.
-        let current = at
-            .and_then(|at| {
-                regions
-                    .before
-                    .iter()
-                    .filter(|(_, rect)| rect.contains(at))
-                    .min_by(|(_, a), (_, b)| a.area().total_cmp(&b.area()))
-                    .map(|(region, _)| *region)
-            })
-            .or(from);
+        let current = at.and_then(|at| round(&regions.before, at)).or(from);
         let outside =
             current.is_some_and(|current| among.is_some_and(|among| !among.contains(&current)));
         if outside && !wrap {
@@ -288,6 +327,19 @@ pub fn segment(
     (index, count): (usize, usize),
     chosen: bool,
 ) -> (Response, Option<usize>) {
+    grid_segment(ui, rect, id, group, (index, count, count), chosen)
+}
+
+/// [`segment`] for choices `columns` to a row: ↑ and ↓ also choose the one
+/// above and below. Where there is none, the choice stays.
+pub fn grid_segment(
+    ui: &Ui,
+    rect: Rect,
+    id: Id,
+    group: Id,
+    (index, count, columns): (usize, usize, usize),
+    chosen: bool,
+) -> (Response, Option<usize>) {
     let sense = if chosen { Sense::click() } else { Sense::CLICK };
     let response = ui.interact(rect, id, sense);
     let now = ui.ctx().cumulative_frame_nr();
@@ -305,20 +357,27 @@ pub fn segment(
     }
     let mut picked = None;
     if response.has_focus() {
+        // A single row leaves ↑ and ↓ to whatever holds it.
+        let rows = columns < count;
         let arrows = EventFilter {
             horizontal_arrows: true,
+            vertical_arrows: rows,
             ..Default::default()
         };
         ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, arrows));
-        let (right, left) = ui.input_mut(|input| {
+        let (right, left, down, up) = ui.input_mut(|input| {
             (
                 input.consume_key(Modifiers::NONE, Key::ArrowRight),
                 input.consume_key(Modifiers::NONE, Key::ArrowLeft),
+                rows && input.consume_key(Modifiers::NONE, Key::ArrowDown),
+                rows && input.consume_key(Modifiers::NONE, Key::ArrowUp),
             )
         });
-        let next = match (right, left) {
-            (true, false) => (index + 1).min(count.saturating_sub(1)),
-            (false, true) => index.saturating_sub(1),
+        let next = match (right, left, down, up) {
+            (true, false, _, _) => (index + 1).min(count.saturating_sub(1)),
+            (false, true, _, _) => index.saturating_sub(1),
+            (_, _, true, false) if index + columns < count => index + columns,
+            (_, _, false, true) => index.checked_sub(columns).unwrap_or(index),
             _ => index,
         };
         if next != index {
@@ -413,6 +472,13 @@ pub fn dialog(ctx: &egui::Context, open: bool, place: Id) {
     }
 }
 
+/// Whether a dialog has the keyboard this frame, as [`dialog`] was told
+/// before anything was drawn.
+pub fn dialog_open(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<Behind>(behind_id()))
+        .is_some_and(|behind| behind.open)
+}
+
 /// Whether focus is shown: the keyboard was used last, not the pointer.
 pub fn visible(ctx: &egui::Context) -> bool {
     ctx.data(|data| data.get_temp(visible_id()))
@@ -459,9 +525,10 @@ impl Link for crate::typography::Laid {
     }
 }
 
-/// Draws the ring of whatever has the keyboard. Call once the frame's
-/// widgets are drawn.
+/// Draws the ring of whatever has the keyboard, and notes the region it
+/// is in. Call once the frame's widgets are drawn.
 pub fn paint(ctx: &egui::Context, look: &Look, palette: &Palette) {
+    note_region(ctx);
     let Some(id) = ctx.memory(|memory| memory.focused()) else {
         return;
     };

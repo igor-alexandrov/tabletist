@@ -72,6 +72,9 @@ impl Live {
             let run = &self.runtime;
             let history = &mut self.history;
             let server = &self.server;
+            // An `Open`'s rows, which answer before its structure, or a
+            // `ListTree`'s schemas, which answer before its objects.
+            let mut first = None;
             let event = match command {
                 Command::Connect {
                     session,
@@ -100,6 +103,27 @@ impl Live {
                     schema: schema.clone(),
                     result: run.block_on(connection.list_objects(schema)),
                 }),
+                // Answered as the backend answers it: the schemas, then
+                // the objects.
+                Command::ListTree {
+                    session,
+                    schemas,
+                    objects,
+                    schema,
+                } => {
+                    let (listed, tables) = run.block_on(connection.list_tree(schema));
+                    first = Some(Event::Schemas {
+                        session: *session,
+                        request: *schemas,
+                        result: listed,
+                    });
+                    Some(Event::Objects {
+                        session: *session,
+                        request: *objects,
+                        schema: schema.clone(),
+                        result: tables,
+                    })
+                }
                 Command::Describe {
                     session,
                     request,
@@ -118,6 +142,28 @@ impl Live {
                     request: *request,
                     result: run.block_on(connection.fetch_rows(query)),
                 }),
+                // Answered as the backend answers it: rows, then the
+                // structure.
+                Command::Open {
+                    session,
+                    structure,
+                    rows,
+                    object,
+                    query,
+                } => {
+                    let (described, page) =
+                        run.block_on(connection.open(object, query, &StopFlag::new()));
+                    first = Some(Event::Rows {
+                        session: *session,
+                        request: *rows,
+                        result: page,
+                    });
+                    Some(Event::Structure {
+                        session: *session,
+                        request: *structure,
+                        result: described,
+                    })
+                }
                 Command::CountRows {
                     session,
                     request,
@@ -216,12 +262,16 @@ impl Live {
                 })),
                 // Nothing is written, saved, stored, watched, exported,
                 // revealed, notified or closed here.
+                // The promo's scenes are of a SQL database: no Redis.
                 Command::Test { .. }
+                | Command::Redis { .. }
+                | Command::StopCheck { .. }
                 | Command::Close { .. }
                 | Command::Cancel { .. }
                 | Command::Export(_)
                 | Command::CancelExport(_)
                 | Command::Reveal { .. }
+                | Command::OpenPrivacySettings
                 | Command::Notify { .. }
                 | Command::LoadSecret { .. }
                 | Command::StoreSecret { .. }
@@ -243,7 +293,7 @@ impl Live {
                     | HistoryCommand::Held { .. },
                 ) => None,
             };
-            if let Some(event) = event {
+            for event in first.into_iter().chain(event) {
                 harness.app.apply(Action::Backend(event));
             }
         }

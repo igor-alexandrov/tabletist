@@ -9,7 +9,7 @@ use tabletist_db::Error;
 use crate::edit::{Note, Saved};
 use crate::format;
 pub use crate::i18n::counted;
-use crate::i18n::{Locale, gettext, ngettext};
+use crate::i18n::{Locale, Msgid, gettext, msgid, ngettext};
 use crate::model::{Action, ConnTabId, ObjectTab, SaveBlock};
 use crate::style::Icon;
 use crate::typography::{Text, TextRole};
@@ -51,7 +51,16 @@ pub fn marked_text(marked: usize, skipped: usize, locale: Locale) -> String {
     if skipped == 0 {
         return format!("{rows}.");
     }
-    format!("{rows}. {skipped} {}", gettext(locale, "can't be deleted."))
+    let left = ngettext(
+        locale,
+        "{n} can't be deleted.",
+        "{n} can't be deleted.",
+        skipped,
+    );
+    format!(
+        "{rows}. {}",
+        left.replace("{n}", &crate::i18n::number(locale, skipped))
+    )
 }
 
 /// How many foreign keys name no row: "1 value names no row". What a save
@@ -73,16 +82,19 @@ fn counts_text(counts: crate::edit::Counts, doubts: usize, short: bool, locale: 
         parts.push(if short {
             changes
         } else {
-            format!(
-                "{changes} {} {}",
-                gettext(locale, "in"),
-                counted(locale, counts.rows, "row", "rows")
+            ngettext(
+                locale,
+                "{changes} in {n} row",
+                "{changes} in {n} rows",
+                counts.rows,
             )
+            .replace("{n}", &crate::i18n::number(locale, counts.rows))
+            .replace("{changes}", &changes)
         });
     }
     if counts.deleted > 0 {
-        let to_delete = gettext(locale, "to delete");
-        parts.push(format!("{} {to_delete}", counts.deleted));
+        let to_delete = ngettext(locale, "{n} to delete", "{n} to delete", counts.deleted);
+        parts.push(to_delete.replace("{n}", &crate::i18n::number(locale, counts.deleted)));
     }
     if doubts > 0 && !short {
         parts.push(doubts_text(doubts, locale));
@@ -149,21 +161,17 @@ pub(crate) fn holder_said(
     locale: Locale,
     own: impl Fn(&str) -> String,
 ) -> String {
-    let plural = u32::try_from(holder.rows).unwrap_or(u32::MAX);
-    let points = ngettext(
+    let said = ngettext(
         locale,
-        "still points at this row",
-        "still point at this row",
-        plural,
-    );
-    format!(
-        "{} {} {} {} {}",
+        "{n} row in {table} still points at this row",
+        "{n} rows in {table} still point at this row",
         holder.rows,
-        own(&ngettext(locale, "row", "rows", plural)),
-        own(&gettext(locale, "in")),
-        format::display_safe(&holder.table.name),
-        own(&points)
-    )
+    );
+    // The words are the app's own, and the placeholders are lower case
+    // already: `own` leaves them for the count and the table's own name.
+    own(&said)
+        .replace("{n}", &crate::i18n::number(locale, holder.rows))
+        .replace("{table}", &format::display_safe(&holder.table.name))
 }
 
 /// What `note` says, the app's own words put through `own`: the values of
@@ -174,20 +182,24 @@ fn note_said(
     locale: Locale,
     own: impl Fn(&str) -> String,
 ) -> String {
-    let say = |text: &'static str| own(&gettext(locale, text));
-    let nothing = say("Nothing was written.");
+    let say = |text: Msgid| own(&text.say(locale));
+    let nothing = say(msgid("Nothing was written."));
     match note {
         Note::Conflict { row, gone, others } => {
             let what = if *gone {
-                say("no longer exists on the server.")
+                gettext(locale, "Row {row} no longer exists on the server.")
             } else {
-                say("changed on the server.")
+                gettext(locale, "Row {row} changed on the server.")
             };
-            let mut text = format!("{} {} {what} {nothing}", say("Row"), row_name(object, *row));
+            // The row's key is the table's own: put in after `own`.
+            let what = own(&what).replace("{row}", &row_name(object, *row));
+            let mut text = format!("{what} {nothing}");
             if *others > 0 {
-                let plural = u32::try_from(*others).unwrap_or(u32::MAX);
-                let more = own(&ngettext(locale, "more row too.", "more rows too.", plural));
-                text.push_str(&format!(" {others} {more}"));
+                let more = ngettext(locale, "{n} more row too.", "{n} more rows too.", *others);
+                text.push_str(&format!(
+                    " {}",
+                    own(&more).replace("{n}", &crate::i18n::number(locale, others))
+                ));
             }
             text
         }
@@ -195,14 +207,17 @@ fn note_said(
         // No row of the page to name: the new row says it is the one.
         Note::FailedInsert { error } => format!(
             "{} {}",
-            say("Nothing was saved. 1 new row failed, so the whole transaction rolled back."),
+            say(msgid(
+                "Nothing was saved. 1 new row failed, so the whole transaction rolled back."
+            )),
             database_said(error)
         ),
         // The spec's banner. A save stops at its first statement that
         // fails, so one row fails at a time.
         Note::FailedDelete { row, error } => {
-            let rolled =
-                say("Nothing was saved. 1 row failed, so the whole transaction rolled back.");
+            let rolled = say(msgid(
+                "Nothing was saved. 1 row failed, so the whole transaction rolled back.",
+            ));
             let said = database_said(error);
             // Who holds the row, once it was counted.
             let doomed = object.edits.deleted.get(row);
@@ -216,30 +231,160 @@ fn note_said(
         }
         // Of a save that wrote: the rows by their keys, which are theirs.
         Note::AlreadyDeleted(rows) => match rows.as_slice() {
-            [row] => format!("{} {row} {}", say("Row"), say("was already deleted.")),
+            [row] => say(msgid("Row {row} was already deleted.")).replace("{row}", row),
             // Up to three by name; of more, three and how many more.
             rows => {
                 let named = rows.len().min(3);
                 let names = rows.get(..named).unwrap_or_default().join(", ");
-                let said = format!(
-                    "{} {} {names}",
-                    rows.len(),
-                    say("rows were already deleted:")
-                );
-                match rows.len() - named {
-                    0 => format!("{said}."),
-                    more => format!("{said} {} {more} {}.", say("and"), say("more")),
-                }
+                let more = rows.len() - named;
+                let words = match more {
+                    0 => ngettext(
+                        locale,
+                        "{n} row was already deleted: {names}.",
+                        "{n} rows were already deleted: {names}.",
+                        rows.len(),
+                    ),
+                    _ => ngettext(
+                        locale,
+                        "{n} row was already deleted: {names} and {more} more.",
+                        "{n} rows were already deleted: {names} and {more} more.",
+                        rows.len(),
+                    ),
+                };
+                crate::i18n::fill(
+                    &own(&words),
+                    &[
+                        ("{n}", &crate::i18n::number(locale, rows.len())),
+                        ("{names}", &names),
+                        ("{more}", &crate::i18n::number(locale, more)),
+                    ],
+                )
             }
         },
-        Note::Lost => say("The connection was lost while saving. Reload to see what was written."),
-        Note::NotSent => say("Not connected. Nothing was sent."),
-        Note::Cancelled => format!("{} {nothing}", say("Save cancelled.")),
-        Note::Refused(error) => format!(
-            "{} {nothing}",
-            sentence(&format::capped(&error.to_string()))
-        ),
+        Note::Lost => say(msgid(
+            "The connection was lost while saving. Reload to see what was written.",
+        )),
+        Note::NotSent => say(msgid("Not connected. Nothing was sent.")),
+        Note::Cancelled => format!("{} {nothing}", say(msgid("Save cancelled."))),
+        Note::Refused(error) => match unsaved_of(error) {
+            Some(why) => unsaved_text(why, object, locale, &own),
+            None => format!(
+                "{} {nothing}",
+                sentence(&format::capped(&error.to_string()))
+            ),
+        },
     }
+}
+
+/// Why a save to a Files connection's file wrote nothing, where it was the
+/// file's own doing.
+fn unsaved_of(error: &tabletist_db::Error) -> Option<&tabletist_db::Unsaved> {
+    match error {
+        tabletist_db::Error::Query { named, .. } => named.unsaved.as_ref(),
+        _ => None,
+    }
+}
+
+/// What a save that the file kept from writing says: why, and that every
+/// change it had is still there to save.
+fn unsaved_text(
+    why: &tabletist_db::Unsaved,
+    object: &ObjectTab,
+    locale: Locale,
+    own: &impl Fn(&str) -> String,
+) -> String {
+    let counts = object.edits.counts();
+    let n = counts.changes + counts.added + counts.deleted;
+    let mut why_said = String::new();
+    let (words, file) = match why {
+        tabletist_db::Unsaved::Changed(file) => (
+            ngettext(
+                locale,
+                "{file} changed on disk since you opened it. Reload to see the new version; your \
+                 {n} change stays pending.",
+                "{file} changed on disk since you opened it. Reload to see the new version; your \
+                 {n} changes stay pending.",
+                n,
+            ),
+            file,
+        ),
+        tabletist_db::Unsaved::Unwritable(file) => (
+            ngettext(
+                locale,
+                "{file} couldn't be saved: its folder can't be written to. Your {n} change stays \
+                 pending.",
+                "{file} couldn't be saved: its folder can't be written to. Your {n} changes stay \
+                 pending.",
+                n,
+            ),
+            file,
+        ),
+        tabletist_db::Unsaved::Protected(file) => (
+            ngettext(
+                locale,
+                "{file} couldn't be saved: the file itself is read-only. Your {n} change stays \
+                 pending.",
+                "{file} couldn't be saved: the file itself is read-only. Your {n} changes stay \
+                 pending.",
+                n,
+            ),
+            file,
+        ),
+        tabletist_db::Unsaved::Reread(file) => (
+            ngettext(
+                locale,
+                "{file} was read again since you changed these rows. Reload to see it as it is \
+                 now; your {n} change stays pending.",
+                "{file} was read again since you changed these rows. Reload to see it as it is \
+                 now; your {n} changes stay pending.",
+                n,
+            ),
+            file,
+        ),
+        tabletist_db::Unsaved::Busy(file) => (
+            ngettext(
+                locale,
+                "{file} couldn't be saved: another program has it open. Your {n} change stays \
+                 pending.",
+                "{file} couldn't be saved: another program has it open. Your {n} changes stay \
+                 pending.",
+                n,
+            ),
+            file,
+        ),
+        tabletist_db::Unsaved::OpenHere(file) => (
+            ngettext(
+                locale,
+                "{file} couldn't be saved: another tab, export or agent of Tabletist has it open. \
+                 Your {n} change stays pending.",
+                "{file} couldn't be saved: another tab, export or agent of Tabletist has it open. \
+                 Your {n} changes stay pending.",
+                n,
+            ),
+            file,
+        ),
+        // The system's own words of why, as a database's are said.
+        tabletist_db::Unsaved::Failed(file, said) => {
+            why_said = format::capped(said).trim_end_matches('.').to_owned();
+            (
+                ngettext(
+                    locale,
+                    "{file} couldn't be saved: {why}. Your {n} change stays pending.",
+                    "{file} couldn't be saved: {why}. Your {n} changes stay pending.",
+                    n,
+                ),
+                file,
+            )
+        }
+    };
+    crate::i18n::fill(
+        &own(&words),
+        &[
+            ("{file}", &format::display_safe(file)),
+            ("{n}", &crate::i18n::number(locale, n)),
+            ("{why}", &why_said),
+        ],
+    )
 }
 
 /// What a save that wrote says once it is done: `written 2 changes · 1 row
@@ -262,8 +407,8 @@ pub fn written_text(saved: &Saved, locale: Locale) -> String {
             "rows deleted",
         ));
     }
-    parts.push(format::elapsed(saved.elapsed));
-    format!("{} {}", gettext(locale, "written"), parts.join(" · "))
+    parts.push(format::elapsed(locale, saved.elapsed));
+    gettext(locale, "written {what}").replace("{what}", &parts.join(" · "))
 }
 
 /// Why Save cannot be pressed, as its tooltip says it, and the terminal's
@@ -271,14 +416,13 @@ pub fn written_text(saved: &Saved, locale: Locale) -> String {
 pub(crate) fn block_text(block: SaveBlock, to_fix: usize, locale: Locale) -> String {
     match block {
         SaveBlock::Saving => gettext(locale, "Saving…").into_owned(),
-        SaveBlock::ToFix => {
-            let plural = u32::try_from(to_fix).unwrap_or(u32::MAX);
-            format!(
-                "{} {to_fix} {}",
-                gettext(locale, "Fix"),
-                ngettext(locale, "value to save", "values to save", plural)
-            )
-        }
+        SaveBlock::ToFix => ngettext(
+            locale,
+            "Fix {n} value to save",
+            "Fix {n} values to save",
+            to_fix,
+        )
+        .replace("{n}", &crate::i18n::number(locale, to_fix)),
         SaveBlock::Required => gettext(locale, "Fill required fields to save").into_owned(),
         SaveBlock::Disconnected => gettext(locale, "Not connected").into_owned(),
         SaveBlock::ReadOnly => gettext(locale, "This connection opens read-only").into_owned(),
@@ -366,12 +510,16 @@ pub fn show(
     // What the tab's new rows still need: the column, or how many.
     let needs = match lacking.as_slice() {
         [] => None,
-        [one] => Some(format!("{one} {}", gettext(locale, "is required"))),
-        more => Some(format!(
-            "{} {}",
-            more.len(),
-            gettext(locale, "values are required")
-        )),
+        [one] => Some(gettext(locale, "{column} is required").replace("{column}", one)),
+        more => {
+            let said = ngettext(
+                locale,
+                "{n} value is required",
+                "{n} values are required",
+                more.len(),
+            );
+            Some(said.replace("{n}", &crate::i18n::number(locale, more.len())))
+        }
     };
     let mut actions = Vec::new();
     egui::Panel::bottom(Id::new(("pending-bar", tab.0, id.0)))
@@ -413,8 +561,10 @@ pub fn show(
             let short = pending.then(|| counts_text(counts, doubts, true, locale));
             // What stands against a save, in one place: the values to fix,
             // and what a new row still needs.
-            let fix = (counts.to_fix > 0)
-                .then(|| format!("{} {}", counts.to_fix, gettext(locale, "to fix")));
+            let fix = (counts.to_fix > 0).then(|| {
+                ngettext(locale, "{n} to fix", "{n} to fix", counts.to_fix)
+                    .replace("{n}", &crate::i18n::number(locale, counts.to_fix))
+            });
             // Nothing is to fix, and a new row needs a value: no mistake
             // to mark. A dot and the words, as the design has it.
             let asked = fix.is_none() && needs.is_some();
@@ -522,6 +672,8 @@ pub fn show(
                     name: None,
                     selected: false,
                     disabled: disabled.map(str::to_owned),
+                    badge: None,
+                    rule_before: false,
                 };
                 let mut rows = Vec::new();
                 if pending {

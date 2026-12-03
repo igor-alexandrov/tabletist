@@ -21,12 +21,17 @@ use crate::{
     StopFlag,
 };
 
+mod one;
 mod write;
+
+pub(super) use one::Lossy;
 
 impl Conn {
     /// See [`crate::Connection::run_script`]. Statements run through the
     /// prepared protocol, which cannot hold two, and `sql_select_limit`
-    /// makes the server stop at `limit + 1` rows. The transaction is
+    /// makes the server stop at `limit + 1` rows. A script of one
+    /// statement that only reads runs in one round trip, prepared on the
+    /// server (see `one`), unless its answer lost digits in text before. The transaction is
     /// managed by hand, and the session is reset afterwards: what a script
     /// set must not reach table browsing or the next run. A run that only
     /// reads hands its outcome back before the reset, which goes on under
@@ -55,6 +60,29 @@ impl Conn {
         }
         if mode == ScriptMode::Write {
             return write::run(conn, texts, limit as usize, stop).await;
+        }
+        if let [text] = texts
+            && !stop.is_stopped()
+            && !self.lossy.knows(text)
+        {
+            match one::run(conn, text, limit, kind, stop).await? {
+                one::One::Ran(outcome, unfinished) => {
+                    unfinished.finish_later(session, &self.resetting);
+                    return Ok(*outcome);
+                }
+                one::One::Again { lossy: false } => {}
+                // It ran: the session is put back as it was before, as the
+                // reset after a run does, so that it runs again on the
+                // same session. A cancel waits for that (see `Resetting`),
+                // and then lands on the run below.
+                one::One::Again { lossy: true } => {
+                    self.lossy.remember(text);
+                    let _reset = Reset::begins(&self.resetting);
+                    put_back(conn, kind.access)
+                        .await
+                        .map_err(|error| cleanup_failed(ScriptMode::ReadOnly, &error))?;
+                }
+            }
         }
         let (outcome, _, unfinished) =
             read_only(conn, texts, limit, kind, stop, None, None).await?;
@@ -117,11 +145,13 @@ struct SessionKind {
 
 impl SessionKind {
     /// The read-only setting's names (`READ_ONLY_SETTINGS`), the one the
-    /// server knows first: MariaDB before 11.1 knows only the older one.
-    /// Asked under the other too where the server does not know the first.
+    /// server knows first: MariaDB before 11.1 and MySQL before 5.7.20 know
+    /// only the older one. Asked under the other too where the server does
+    /// not know the first.
     fn read_only_names(self, version: (u16, u16, u16)) -> [&'static str; 2] {
         let [name, older] = READ_ONLY_SETTINGS;
-        if self.mariadb && version < (11, 1, 0) {
+        let oldest = if self.mariadb { (11, 1, 0) } else { (5, 7, 20) };
+        if version < oldest {
             [older, name]
         } else {
             [name, older]
@@ -167,23 +197,31 @@ async fn read_only(
     let mut masked = Vec::new();
     let names = kind.read_only_names(conn.server_version());
     let ended = match open(conn, limit, kind, sent).await {
-        // A lost session ends the run here: nothing to close.
-        Ok(()) => match refused_for_hiding(conn, hiding).await? {
-            Err(error) => {
-                outcome.stopped = error == Error::Cancelled;
-                outcome.results.push(StatementResult {
-                    elapsed: Duration::ZERO,
-                    outcome: statement_failed(error, None)?,
-                });
-                Ended::Unconfirmed
+        // A lost session ends the run here: nothing to close. The views'
+        // question failing is the statement's error, in an open session.
+        Ok((fence, candidates)) => {
+            let checked = match candidates {
+                Ok(candidates) => refused(conn, texts, &candidates, hiding).await?,
+                Err(error) => Err(error),
+            };
+            match checked {
+                Err(error) => {
+                    outcome.stopped = error == Error::Cancelled;
+                    outcome.results.push(StatementResult {
+                        elapsed: Duration::ZERO,
+                        outcome: statement_failed(error, None)?,
+                    });
+                    Ended::Unconfirmed(fence)
+                }
+                Ok(columns) => {
+                    masked = columns;
+                    let params = sent.map(|sent| sent.params);
+                    let limit = limit as usize;
+                    let checks = Checks { names, fence };
+                    statements(conn, texts, limit, checks, stop, params, &mut outcome).await?
+                }
             }
-            Ok(columns) => {
-                masked = columns;
-                let params = sent.map(|sent| sent.params);
-                let limit = limit as usize;
-                statements(conn, texts, limit, names, stop, params, &mut outcome).await?
-            }
-        },
+        }
         // A cancel landed on the opening queries: no results.
         Err(Error::Cancelled) => {
             outcome.stopped = true;
@@ -200,6 +238,24 @@ async fn read_only(
     stop.finish();
     let unfinished = end(conn, ended, kind).await?;
     Ok((outcome, masked, unfinished))
+}
+
+/// Why an agent's statement may not run: it reaches a view that calls a
+/// function an agent may not call (`super::views`, on every connection;
+/// `candidates` are the views the open found that may), or it reads what
+/// its connection hides or masks ([`refused_for_hiding`]). A refusal, the
+/// server's own error, or a cancel. `Ok` where it may run, with which of
+/// its result columns are a masked column's. `Err` is a lost session.
+async fn refused(
+    conn: &mut mysql_async::Conn,
+    texts: &[String],
+    candidates: &[super::views::Candidate],
+    hiding: Option<Hiding<'_>>,
+) -> Result<std::result::Result<Vec<bool>, Error>> {
+    if let Err(error) = super::views::check(conn, texts, candidates).await? {
+        return Ok(Err(error));
+    }
+    refused_for_hiding(conn, hiding).await
 }
 
 /// Why an agent's statement may not run on a connection that hides tables
@@ -235,12 +291,52 @@ enum Standing {
     Left,
 }
 
+/// What a run's checks read to know that its session is read-only, as the
+/// open found it (`fenced`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fence {
+    /// The session's own setting, which the fence or the connect-time
+    /// settings made read-only: on every server but the ones below.
+    Session,
+    /// InnoDB's, where the server left the session's setting read-write
+    /// although it was told otherwise, and InnoDB is read-only on the
+    /// whole server: an Amazon Aurora MySQL reader in a cluster that does
+    /// not forward writes. Only a cluster that does lets a session change
+    /// its setting, and there the fence holds, so a run of such a cluster
+    /// is `Session`. The reader refuses every write and every DDL itself.
+    /// Only a server that knows `aurora_version` is taken at InnoDB's word
+    /// (`READER`): elsewhere a read-only InnoDB still lets a write to a
+    /// table of another engine through, MyISAM's say.
+    /// A failover makes it the writer, and InnoDB then says read-write:
+    /// the run fails as one that left read-only.
+    Server,
+}
+
+/// What a run's checks ask the server: the session's read-only setting
+/// under `names` (the server's first), or InnoDB's, as `fence` says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Checks {
+    names: [&'static str; 2],
+    fence: Fence,
+}
+
+impl Checks {
+    /// The question the checks ask, the session's setting under the
+    /// server's first name.
+    fn question(self) -> String {
+        match self.fence {
+            Fence::Session => question(self.names[0]),
+            Fence::Server => INNODB.to_owned(),
+        }
+    }
+}
+
 /// What a run knows of its session once no more statements run.
 #[derive(Debug, PartialEq)]
 enum Ended {
     /// Nothing the run saw says the session left read-only. The close asks
-    /// the server before it trusts this.
-    Unconfirmed,
+    /// the server before it trusts this, as the fence says.
+    Unconfirmed(Fence),
     /// A cancel landed on the opening queries: no statement of the script
     /// ran, so there is nothing to confirm. On a writable session the
     /// cancel may have landed before the fence, where the session is
@@ -303,7 +399,12 @@ fn started(status: StatusFlags) -> Result<()> {
 /// queries, a lost session, or a transaction that could not start.
 ///
 /// An agent's run also sets the server's own limit on a statement's time
-/// (`time_limits`), which the same reset takes away.
+/// (`time_limits`), which the same reset takes away, and then asks which
+/// views may call a function an agent may not call (`super::views`), so
+/// the limit holds that question too: `Ok(Ok)` holds those views, none for
+/// a script's run, and `Ok(Err)` the question's own error, in a session
+/// that is open all the same. Both come with what the run's checks read
+/// (`fenced`).
 ///
 /// The steps go as one message, one round trip (`opening`). A failed step
 /// stops the rest; where a setting the message names is unknown to the
@@ -313,35 +414,57 @@ async fn open(
     limit: u32,
     kind: SessionKind,
     sent: Option<Sent<'_>>,
-) -> Result<()> {
+) -> Result<(Fence, Views)> {
     let names = kind.read_only_names(conn.server_version());
     let [own_limit, other_limit] = match sent {
         Some(sent) => kind.time_limits(sent.timeout_ms()).map(Some),
         None => [None, None],
     };
-    let steps = opening(kind.access, limit, own_limit.as_deref(), names[0]);
-    let (answers, failure) = answers(conn, &steps).await;
+    let views = sent.map(|_| super::views::candidates());
+    let steps = opening(
+        kind.access,
+        limit,
+        own_limit.as_deref(),
+        views.as_deref(),
+        names[0],
+    );
+    let (mut answers, failure) = answers(conn, &steps).await;
     let step = answers.len();
+    let at = |sql: Option<&str>| sql.and_then(|sql| steps.iter().position(|step| step == sql));
+    let views_step = at(views.as_deref());
+    let time_step = at(own_limit.as_deref());
     if step == steps.len() {
         let last = &answers[step - 1];
         let read_only = last.rows.first().cloned().map(from_row).transpose()?;
-        return opened(read_only, last.status);
+        let fence = fenced(conn, read_only, last.status).await?;
+        let views = views_step.map_or(Ok(Vec::new()), |at| {
+            super::views::listed(std::mem::take(&mut answers[at].rows))
+        });
+        return Ok((fence, views));
     }
     let failure = failure.ok_or_else(|| Error::query("the server did not answer the open"))?;
-    // A setting the server does not know under the name the message used:
-    // the time limit, second last, or the question, last.
     let unknown = matches!(&failure, mysql_async::Error::Server(error)
         if error.code == UNKNOWN_SYSTEM_VARIABLE);
     let question_step = steps.len() - 1;
-    let time_step = other_limit.as_ref().map(|_| question_step - 1);
-    if !unknown || (step != question_step && Some(step) != time_step) {
-        return Err(query_error(failure));
-    }
-    if Some(step) == time_step
-        && let Some(other) = &other_limit
-    {
-        execute(conn, other).await?;
-    }
+    let views_answer = match failed_step(step, unknown, time_step, views_step, question_step) {
+        Failed::Open => return Err(query_error(failure)),
+        Failed::Views => Err(unless_lost(failure)?),
+        Failed::TimeLimit => {
+            if let Some(other) = &other_limit {
+                execute(conn, other).await?;
+            }
+            match views.as_deref() {
+                Some(views) => match conn.query(views).await {
+                    Ok(rows) => super::views::listed(rows),
+                    Err(error) => Err(unless_lost(error)?),
+                },
+                None => Ok(Vec::new()),
+            }
+        }
+        Failed::Question => views_step.map_or(Ok(Vec::new()), |at| {
+            super::views::listed(std::mem::take(&mut answers[at].rows))
+        }),
+    };
     let [first, second] = names;
     let asked = if step == question_step {
         [second, first]
@@ -349,16 +472,78 @@ async fn open(
         names
     };
     let read_only = read_only_setting(conn, asked).await?;
-    opened(read_only, status(conn))
+    let fence = fenced(conn, read_only, status(conn)).await?;
+    Ok((fence, views_answer))
+}
+
+/// What an agent's open found of the views its statement may reach (see
+/// `open`).
+type Views = std::result::Result<Vec<super::views::Candidate>, Error>;
+
+/// Which of the open's steps failed, and so what the open does next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Failed {
+    /// The time limit, under a name the server does not know: it is set
+    /// under the other, and the views' question and the read-only one run
+    /// on their own.
+    TimeLimit,
+    /// The views' question: a slow catalog, cut off by the time limit, or
+    /// one the server would not read. Its error is the statement's, and
+    /// the read-only question runs on its own: the session stays.
+    Views,
+    /// The read-only question, under a name the server does not know: it
+    /// is asked under the other.
+    Question,
+    /// Any other step: the open fails.
+    Open,
+}
+
+/// Which step of the open failed: `step`, of whose position in the message
+/// `time_step`, `views_step` and `question_step` say, and `unknown` where
+/// the server did not know a setting's name.
+fn failed_step(
+    step: usize,
+    unknown: bool,
+    time_step: Option<usize>,
+    views_step: Option<usize>,
+    question_step: usize,
+) -> Failed {
+    if Some(step) == views_step {
+        Failed::Views
+    } else if unknown && Some(step) == time_step {
+        Failed::TimeLimit
+    } else if unknown && step == question_step {
+        Failed::Question
+    } else {
+        Failed::Open
+    }
+}
+
+/// The error `error` is where it did not lose the session: `Err` where it
+/// did.
+fn unless_lost(error: mysql_async::Error) -> Result<Error> {
+    let error = query_error(error);
+    match error.is_connection_lost() {
+        true => Err(error),
+        false => Ok(error),
+    }
 }
 
 /// The open's steps, in order: a writable session is made read-only first
 /// (the checks read the session's own setting, and only that setting makes
 /// the server refuse DDL after the commit DDL implies; the close puts
-/// read-write back), the transaction, its row limit, an agent's time limit
-/// in the server's form, and last the question whether the session is
-/// read-only, whose answer carries the server's status after all of them.
-fn opening(access: Access, limit: u32, time_limit: Option<&str>, read_only: &str) -> Vec<String> {
+/// read-write back), the transaction, its row limit, for an agent its time
+/// limit in the server's form and the question which views may call what
+/// it may not, under that limit, and last the question whether the session
+/// is read-only, whose answer carries the server's status after all of
+/// them.
+fn opening(
+    access: Access,
+    limit: u32,
+    time_limit: Option<&str>,
+    views: Option<&str>,
+    read_only: &str,
+) -> Vec<String> {
     // One row more than the limit, to know whether more exist.
     let rows = u64::from(limit) + 1;
     let fence = (access == Access::Writable).then_some(READ_ONLY.to_owned());
@@ -369,6 +554,7 @@ fn opening(access: Access, limit: u32, time_limit: Option<&str>, read_only: &str
             format!("SET SESSION sql_select_limit = {rows}"),
         ])
         .chain(time_limit.map(str::to_owned))
+        .chain(views.map(str::to_owned))
         .chain([question(read_only)])
         .collect()
 }
@@ -384,6 +570,31 @@ fn opened(read_only: Option<i64>, status: StatusFlags) -> Result<()> {
             "the server did not say that the session is read-only",
         )),
     }
+}
+
+/// The fence the run's checks read (`Fence`), once the open's answer is in:
+/// `read_only` is the session's setting, and `flags` the server's status
+/// with it. Only where the setting says read-write (0), and the
+/// transaction started as it must, is InnoDB asked (`READER`): `Server`
+/// where it is read-only on the whole server of Aurora. Otherwise, and on a
+/// server that is not Aurora or has no InnoDB, the answer is held to what
+/// the open must say (`opened`), and the fence is `Session`. `Err` is the
+/// open's failure, a cancel that landed on InnoDB's question, or a lost
+/// session.
+async fn fenced(
+    conn: &mut mysql_async::Conn,
+    read_only: Option<i64>,
+    flags: StatusFlags,
+) -> Result<Fence> {
+    if read_only == Some(0) && started(flags).is_ok() {
+        let innodb = innodb_setting(conn, READER).await?;
+        if innodb.is_some_and(|innodb| innodb != 0) {
+            opened(innodb, status(conn))?;
+            return Ok(Fence::Server);
+        }
+    }
+    opened(read_only, flags)?;
+    Ok(Fence::Session)
 }
 
 /// One statement's answer in a message of several.
@@ -459,20 +670,21 @@ fn time_limits(ms: u32) -> [String; 2] {
 
 /// Runs the statements in order, up to the first that fails or is
 /// stopped, and says what that showed of the session. `Err` is a lost
-/// session. `names` are the read-only setting's, the server's first.
+/// session. `checks` say what the check before a statement asks.
 /// `params` are an agent's values for its one statement: a script has
 /// none.
 ///
 /// The open has just asked where the session stands, and nothing of the
 /// script has run since, so the first statement goes without the check:
 /// it would only hear what the open did. What may run in between, an
-/// agent's check against what its connection hides (`EXPLAIN`, `SHOW
-/// WARNINGS`), ends no transaction and sets nothing.
+/// agent's checks against the views it reaches and what its connection
+/// hides (`information_schema.VIEWS`, `EXPLAIN`, `SHOW WARNINGS`), ends no
+/// transaction and sets nothing.
 async fn statements(
     conn: &mut mysql_async::Conn,
     texts: &[String],
     limit: usize,
-    names: [&str; 2],
+    checks: Checks,
     stop: &StopFlag,
     params: Option<&[Param]>,
     outcome: &mut ScriptOutcome,
@@ -483,7 +695,7 @@ async fn statements(
         } else if index == 0 {
             Ok(Standing::Inside)
         } else {
-            ready(conn, names).await
+            ready(conn, checks).await
         };
         match checked {
             Ok(Standing::Left) => return Ok(Ended::Left),
@@ -497,7 +709,7 @@ async fn statements(
                     elapsed: Duration::ZERO,
                     outcome: StatementOutcome::Cancelled,
                 });
-                return Ok(Ended::Unconfirmed);
+                return Ok(Ended::Unconfirmed(checks.fence));
             }
             Err(error) if error.is_connection_lost() => return Err(error),
             // Not known to be read-only: nothing more runs.
@@ -522,7 +734,7 @@ async fn statements(
             break;
         }
     }
-    Ok(Ended::Unconfirmed)
+    Ok(Ended::Unconfirmed(checks.fence))
 }
 
 /// The check before every statement: where the session stands, back
@@ -538,8 +750,8 @@ async fn statements(
 ///
 /// `Err` is a cancel that landed on the check, a lost session, or a check
 /// that could not be made.
-async fn ready(conn: &mut mysql_async::Conn, names: [&str; 2]) -> Result<Standing> {
-    match standing(conn, names).await? {
+async fn ready(conn: &mut mysql_async::Conn, checks: Checks) -> Result<Standing> {
+    match standing(conn, checks).await? {
         Standing::Outside => {
             begin(conn).await?;
             Ok(Standing::Inside)
@@ -548,13 +760,35 @@ async fn ready(conn: &mut mysql_async::Conn, names: [&str; 2]) -> Result<Standin
     }
 }
 
-/// Asks the server where the session stands: its read-only setting, under
-/// `names` (the server's first), and the transaction status that comes
-/// with the answer.
-async fn standing(conn: &mut mysql_async::Conn, names: [&str; 2]) -> Result<Standing> {
-    let read_only = read_only_setting(conn, names).await?;
+/// Asks the server where the session stands: the read-only setting
+/// `checks` ask, and the transaction status that comes with the answer.
+async fn standing(conn: &mut mysql_async::Conn, checks: Checks) -> Result<Standing> {
+    let read_only = match checks.fence {
+        Fence::Session => read_only_setting(conn, checks.names).await?,
+        Fence::Server => innodb_setting(conn, INNODB).await?,
+    };
     stands(read_only, status(conn))
 }
+
+/// Whether InnoDB is read-only on the whole server, which only the
+/// server's start sets, asked with `question` (`INNODB` or `READER`);
+/// `None` where the server does not know a setting the question names.
+async fn innodb_setting(conn: &mut mysql_async::Conn, question: &str) -> Result<Option<i64>> {
+    let answer: mysql_async::Result<Option<mysql_async::Row>> = conn.query_first(question).await;
+    match answer {
+        Err(mysql_async::Error::Server(error)) if error.code == UNKNOWN_SYSTEM_VARIABLE => Ok(None),
+        answer => answer.map_err(query_error)?.map(from_row).transpose(),
+    }
+}
+
+/// The question whether InnoDB is read-only (see `innodb_setting`). With a
+/// `LIMIT` of its own, as `question`.
+const INNODB: &str = "SELECT @@global.innodb_read_only LIMIT 1";
+
+/// InnoDB's question at the open (`fenced`), which only Amazon Aurora
+/// answers: any other server does not know `aurora_version`, and says so.
+const READER: &str =
+    "SELECT @@global.innodb_read_only FROM DUAL WHERE @@aurora_version IS NOT NULL LIMIT 1";
 
 /// The session's read-only setting, asked for under `name`, or under
 /// `older` when the server does not know `name`.
@@ -620,9 +854,24 @@ fn stands(read_only: Option<i64>, status: StatusFlags) -> Result<Standing> {
 /// to the caller (`Unfinished`). Otherwise they run here, before the error.
 async fn end(conn: &mut mysql_async::Conn, ended: Ended, kind: SessionKind) -> Result<Unfinished> {
     let (ended, rolled_back) = match ended {
-        Ended::Unconfirmed => confirm(conn, kind.read_only_names(conn.server_version())).await,
+        Ended::Unconfirmed(fence) => {
+            let names = kind.read_only_names(conn.server_version());
+            confirm(conn, Checks { names, fence }).await
+        }
         known => (known, None),
     };
+    settle(conn, ended, rolled_back, kind).await
+}
+
+/// The rest of `end`, once the check has answered: `ended` is what it
+/// found, and `rolled_back` the rollback's answer (`None` where it did not
+/// run).
+async fn settle(
+    conn: &mut mysql_async::Conn,
+    ended: Ended,
+    rolled_back: Option<Result<()>>,
+    kind: SessionKind,
+) -> Result<Unfinished> {
     // Whatever is open is rolled back and reset as far as that works, also
     // when the session is closed anyway.
     let rolled_back = match rolled_back {
@@ -631,12 +880,12 @@ async fn end(conn: &mut mysql_async::Conn, ended: Ended, kind: SessionKind) -> R
         None => retry_cancelled!(execute(conn, ROLLBACK)),
     };
     let error = match (ended, rolled_back) {
-        (Ended::Unconfirmed | Ended::Unopened, Ok(())) => {
+        (Ended::Unconfirmed(_) | Ended::Unopened, Ok(())) => {
             return Ok(Unfinished {
                 access: kind.access,
             });
         }
-        (Ended::Unconfirmed | Ended::Unopened, Err(error)) => {
+        (Ended::Unconfirmed(_) | Ended::Unopened, Err(error)) => {
             cleanup_failed(ScriptMode::ReadOnly, &error)
         }
         (Ended::Left, _) => Error::LeftReadOnly,
@@ -748,18 +997,18 @@ async fn close(conn: &mut mysql_async::Conn, ended: Ended, kind: SessionKind) ->
 /// one, and its answer comes back with the rest (`None` where the message
 /// did not reach it). Where the check did not answer, it runs on its own,
 /// once more after a cancel.
-async fn confirm(conn: &mut mysql_async::Conn, names: [&str; 2]) -> (Ended, Option<Result<()>>) {
-    let (answers, failure) = answers(conn, &closing(names[0])).await;
+async fn confirm(conn: &mut mysql_async::Conn, checks: Checks) -> (Ended, Option<Result<()>>) {
+    let (answers, failure) = answers(conn, &closing(checks.question())).await;
     let standing = match answers.as_slice() {
         [found, asked, ..] => match asked.rows.first().cloned().map(from_row).transpose() {
             Ok(read_only) => stands(read_only, found.status),
             Err(error) => Err(error),
         },
-        _ => retry_cancelled!(standing(conn, names)),
+        _ => retry_cancelled!(standing(conn, checks)),
     };
     let ended = match standing {
         Ok(Standing::Left) => Ended::Left,
-        Ok(Standing::Inside | Standing::Outside) => Ended::Unconfirmed,
+        Ok(Standing::Inside | Standing::Outside) => Ended::Unconfirmed(checks.fence),
         Err(error) => Ended::Broken(cleanup_failed(ScriptMode::ReadOnly, &error)),
     };
     let rolled_back = match (answers.len(), failure) {
@@ -770,10 +1019,10 @@ async fn confirm(conn: &mut mysql_async::Conn, names: [&str; 2]) -> (Ended, Opti
     (ended, rolled_back)
 }
 
-/// The close's steps (see `confirm`), the read-only setting asked for
-/// under `read_only`.
-fn closing(read_only: &str) -> [String; 3] {
-    ["DO 0".to_owned(), question(read_only), ROLLBACK.to_owned()]
+/// The close's steps (see `confirm`), the read-only setting asked for by
+/// `question`.
+fn closing(question: String) -> [String; 3] {
+    ["DO 0".to_owned(), question, ROLLBACK.to_owned()]
 }
 
 /// The rollback that ends the script's transaction, whatever a script set
@@ -989,9 +1238,16 @@ mod tests {
     use mysql_async::Opts;
 
     use super::super::cancel;
-    use super::super::tests::{on_mariadb, session, test_url};
+    use super::super::tests::{on_mariadb, runs_on_the_server, session, test_url};
     use super::*;
     use crate::adapter::Adapter;
+
+    /// The checks of a run whose fence held, on a server that knows the
+    /// read-only setting under its newer name.
+    const ON_SESSION: Checks = Checks {
+        names: READ_ONLY_SETTINGS,
+        fence: Fence::Session,
+    };
 
     /// The session's time limit in milliseconds, asked as its server names
     /// it (`time_limits`): MariaDB has no `max_execution_time`, and counts
@@ -1236,7 +1492,7 @@ mod tests {
     /// Everything of a session that a script could change and the close
     /// puts back, by name: its settings, a user variable, the default
     /// database, and whether a transaction is open.
-    async fn settings(conn: &Conn) -> Vec<(&'static str, Option<String>)> {
+    pub(super) async fn settings(conn: &Conn) -> Vec<(&'static str, Option<String>)> {
         let mut conn = conn.conn.lock().await;
         let asked: Vec<String> = SETTINGS
             .iter()
@@ -1271,29 +1527,6 @@ mod tests {
             .find(|(setting, _)| *setting == name)
             .unwrap_or_else(|| panic!("no setting {name}"));
         value.as_deref()
-    }
-
-    /// Waits until a statement holding `marker` runs on the server.
-    async fn runs_on_the_server(admin: &mut mysql_async::Conn, marker: &str) {
-        let running = async {
-            loop {
-                let found: Option<i64> = admin
-                    .exec_first(
-                        "SELECT count(*) FROM information_schema.processlist \
-                         WHERE id <> CONNECTION_ID() AND info LIKE ?",
-                        (format!("%{marker}%"),),
-                    )
-                    .await
-                    .unwrap();
-                if found.unwrap_or(0) > 0 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(10), running)
-            .await
-            .expect("the statement never ran");
     }
 
     #[test]
@@ -1388,15 +1621,33 @@ mod tests {
                          ROLLBACK AND NO CHAIN NO RELEASE";
 
     #[test]
+    fn a_failed_step_of_the_open_is_told_by_its_place() {
+        // An agent's writable open: fence, begin, row limit, time limit,
+        // views, question.
+        let (time, views, question) = (Some(3), Some(4), 5);
+        let at = |step, unknown| failed_step(step, unknown, time, views, question);
+        assert_eq!(at(4, false), Failed::Views);
+        assert_eq!(at(4, true), Failed::Views);
+        assert_eq!(at(3, true), Failed::TimeLimit);
+        assert_eq!(at(5, true), Failed::Question);
+        assert_eq!(at(3, false), Failed::Open);
+        assert_eq!(at(5, false), Failed::Open);
+        assert_eq!(at(1, true), Failed::Open);
+        // A script's open asks neither.
+        assert_eq!(failed_step(2, false, None, None, 3), Failed::Open);
+        assert_eq!(failed_step(3, true, None, None, 3), Failed::Question);
+    }
+
+    #[test]
     fn the_open_and_the_close_are_one_message_each() {
         let names = on_mysql(Access::ReadOnly).read_only_names((8, 4, 3));
         assert_eq!(
-            opening(Access::ReadOnly, 10, None, names[0]).join("; "),
+            opening(Access::ReadOnly, 10, None, None, names[0]).join("; "),
             OPEN
         );
-        assert_eq!(closing(names[0]).join("; "), CLOSE);
-        // A writable session's fence comes first; an agent's time limit
-        // just before the question, in the server's own form.
+        assert_eq!(closing(question(names[0])).join("; "), CLOSE);
+        // A writable session's fence comes first; an agent's time limit, in
+        // the server's own form, before the views' question it bounds.
         let mariadb = SessionKind {
             access: Access::Writable,
             mariadb: true,
@@ -1404,12 +1655,13 @@ mod tests {
         let [own, _] = mariadb.time_limits(1_500);
         let names = mariadb.read_only_names((10, 11, 6));
         assert_eq!(
-            opening(Access::Writable, 5, Some(&own), names[0]),
+            opening(Access::Writable, 5, Some(&own), Some("SELECT 1"), names[0]),
             [
                 "SET SESSION TRANSACTION READ ONLY",
                 "START TRANSACTION READ ONLY",
                 "SET SESSION sql_select_limit = 6",
                 "SET SESSION max_statement_time = 1.500",
+                "SELECT 1",
                 "SELECT @@session.tx_read_only LIMIT 1",
             ]
         );
@@ -1422,7 +1674,9 @@ mod tests {
     /// The open fails as a whole when any of its steps fails, or when its
     /// answer does not say the session is inside a read-only transaction:
     /// no statement runs, the run closes the session, and the close has
-    /// left it as it connected.
+    /// left it as it connected. A script of two statements, which opens
+    /// on its own (a script of one opens in its message: see
+    /// `one::tests`).
     #[tokio::test]
     async fn an_open_that_fails_on_any_step_runs_no_statement() {
         let Some(url) = test_url() else {
@@ -1454,7 +1708,7 @@ mod tests {
                     .await;
             let connected = settings(&conn).await;
             let stop = StopFlag::new();
-            let ran = past_the_refusal(&conn, &["SELECT 1"], &stop).await;
+            let ran = past_the_refusal(&conn, &["SELECT 1", "SELECT 2"], &stop).await;
             assert!(
                 matches!(&ran, Err(Error::ConnectionLost(message))
                     if message.starts_with("could not start the read-only transaction")
@@ -1466,8 +1720,67 @@ mod tests {
         }
     }
 
+    /// An Amazon Aurora MySQL reader in a cluster that does not forward
+    /// writes leaves the session's setting read-write whatever the fence
+    /// says, and is read-only by InnoDB (see `Fence`). The proxy has the
+    /// server answer the open's question and InnoDB's as that reader does,
+    /// once each: the open lets the script run, and the checks ask InnoDB
+    /// from then on. The test server's InnoDB is read-write, as a reader's
+    /// is once a failover made it the writer, so the check before the
+    /// second statement fails the run, although the session's own setting
+    /// is read-only.
+    #[tokio::test]
+    async fn a_reader_that_ignores_the_fence_runs_on_innodbs_word() {
+        let Some(url) = test_url() else {
+            return;
+        };
+        let reader = "START TRANSACTION READ ONLY; SET SESSION sql_select_limit = 11; SELECT 0";
+        let swaps = [(OPEN, reader), (READER, "SELECT 1")];
+        let (conn, _) = super::super::tests::swapping_each(&url, Access::ReadOnly, &swaps).await;
+        let connected = settings(&conn).await;
+        let stop = StopFlag::new();
+        let ran = past_the_refusal(&conn, &["SELECT 1", "SELECT 2"], &stop).await;
+        assert_eq!(ran, Err(Error::LeftReadOnly));
+        assert!(stop.is_finishing());
+        assert_eq!(settings(&conn).await, connected);
+    }
+
+    /// InnoDB is asked only where the session's setting says read-write,
+    /// and its word counts only where it says read-only on Aurora: where it
+    /// does not, where the server has no InnoDB to ask about, or where the
+    /// server is not Aurora, the open fails as it did before InnoDB was
+    /// asked.
+    #[tokio::test]
+    async fn a_session_left_read_write_without_a_read_only_innodb_fails_the_open() {
+        let Some(url) = test_url() else {
+            return;
+        };
+        let reader = "START TRANSACTION READ ONLY; SET SESSION sql_select_limit = 11; SELECT 0";
+        for innodb in [
+            "SELECT 0",
+            "SELECT @@global.tabletist_no_such_setting LIMIT 1",
+            // A read-only InnoDB on a server that is not Aurora.
+            "SELECT 1 FROM DUAL WHERE @@aurora_version IS NOT NULL LIMIT 1",
+        ] {
+            let swaps = [(OPEN, reader), (READER, innodb)];
+            let (conn, _) =
+                super::super::tests::swapping_each(&url, Access::ReadOnly, &swaps).await;
+            let connected = settings(&conn).await;
+            let stop = StopFlag::new();
+            let ran = past_the_refusal(&conn, &["SELECT 1", "SELECT 2"], &stop).await;
+            assert!(
+                matches!(&ran, Err(Error::ConnectionLost(message))
+                    if message.starts_with("could not start the read-only transaction")
+                        && message.contains("did not say that the session is read-only")),
+                "{innodb}: {ran:?}"
+            );
+            assert_eq!(settings(&conn).await, connected, "{innodb}");
+        }
+    }
+
     /// A cancel that lands on the open stops the run before its first
-    /// statement: no results, and the session as it connected.
+    /// statement: no results, and the session as it connected. A script
+    /// of two, which opens on its own.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_cancel_on_the_open_runs_no_statement() {
         let Some(url) = test_url() else {
@@ -1482,9 +1795,9 @@ mod tests {
         let connected = settings(&conn).await;
         let running = {
             let conn = std::sync::Arc::clone(&conn);
-            tokio::spawn(
-                async move { past_the_refusal(&conn, &["SELECT 1"], &StopFlag::new()).await },
-            )
+            tokio::spawn(async move {
+                past_the_refusal(&conn, &["SELECT 1", "SELECT 2"], &StopFlag::new()).await
+            })
         };
         runs_on_the_server(&mut admin, "SLEEP(46)").await;
         cancel(&conn.opts, conn.id, &conn.server, &conn.spare)
@@ -1501,7 +1814,8 @@ mod tests {
     /// more. Either way the run ends cleanly, the session as it connected.
     /// A real check or `ROLLBACK` is over too soon to cancel on cue, so the
     /// proxy sends the server a slow statement in the step's place; the
-    /// count shows the steps that ran again.
+    /// count shows the steps that ran again. A script of two, whose close
+    /// is a message of its own.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_cancel_on_the_close_runs_the_cancelled_step_again() {
         use std::sync::atomic::Ordering;
@@ -1513,11 +1827,11 @@ mod tests {
                           ROLLBACK AND NO CHAIN NO RELEASE";
         let slow_rollback = "DO 0; SELECT @@session.transaction_read_only LIMIT 1; \
                              SELECT 1 FROM DUAL WHERE SLEEP(48) = 0";
-        // The run's six, and the steps that ran again: the check and the
+        // The run's nine, and the steps that ran again: the check and the
         // rollback, or the rollback.
         for (slow, sleep, asked) in [
-            (slow_check, "SLEEP(47)", 8),
-            (slow_rollback, "SLEEP(48)", 7),
+            (slow_check, "SLEEP(47)", 11),
+            (slow_rollback, "SLEEP(48)", 10),
         ] {
             let (conn, count) =
                 super::super::tests::swapping_session(&url, Access::ReadOnly, (CLOSE, slow)).await;
@@ -1527,7 +1841,7 @@ mod tests {
             let running = {
                 let conn = std::sync::Arc::clone(&conn);
                 tokio::spawn(async move {
-                    past_the_refusal(&conn, &["SELECT 1"], &StopFlag::new()).await
+                    past_the_refusal(&conn, &["SELECT 1", "SELECT 2"], &StopFlag::new()).await
                 })
             };
             runs_on_the_server(&mut admin, sleep).await;
@@ -1542,10 +1856,16 @@ mod tests {
             assert!(
                 matches!(
                     outcome.results.as_slice(),
-                    [StatementResult {
-                        outcome: StatementOutcome::Rows { .. },
-                        ..
-                    }]
+                    [
+                        StatementResult {
+                            outcome: StatementOutcome::Rows { .. },
+                            ..
+                        },
+                        StatementResult {
+                            outcome: StatementOutcome::Rows { .. },
+                            ..
+                        }
+                    ]
                 ),
                 "{outcome:?}"
             );
@@ -1598,9 +1918,9 @@ mod tests {
         cancel(&conn.opts, conn.id, &conn.server, &conn.spare)
             .await
             .unwrap();
-        // The run's six, and the settings again.
+        // The run's three, and the settings again.
         drop(conn.conn.lock().await);
-        assert_eq!(count.load(Ordering::SeqCst) - before, 7);
+        assert_eq!(count.load(Ordering::SeqCst) - before, 4);
         assert_eq!(settings(&conn).await, connected);
     }
 
@@ -1644,8 +1964,8 @@ mod tests {
         first.unwrap();
         second.unwrap();
         drop(conn.conn.lock().await);
-        // The run's six, the settings not run again.
-        assert_eq!(count.load(Ordering::SeqCst) - before, 6);
+        // The run's three, the settings not run again.
+        assert_eq!(count.load(Ordering::SeqCst) - before, 3);
         assert_eq!(settings(&conn).await, connected);
         past_the_refusal(&conn, &["SELECT 1"], &StopFlag::new())
             .await
@@ -1831,7 +2151,7 @@ mod tests {
 
     /// Runs statements straight through the driver, as if the refusal had
     /// missed them.
-    async fn past_the_refusal(
+    pub(super) async fn past_the_refusal(
         conn: &Conn,
         script: &[&str],
         stop: &StopFlag,
@@ -1858,19 +2178,20 @@ mod tests {
 
     const INSERT: &str = "INSERT INTO probe VALUES (1)";
 
-    /// A SELECT's outcome is back after four round trips: the open, the
-    /// prepare, the execute, the close's check with its rollback. The
-    /// reset and the settings follow before anything else uses the
-    /// session: six in all. The first statement needs no check of its own:
-    /// the open asked. Each statement after it adds the check, the prepare
-    /// and the execute. A writable session's fence goes in the open's
-    /// message.
+    /// A SELECT on its own is back after one round trip: the open, the
+    /// statement and the close's check with its rollback go as one message
+    /// (see `one`). The reset and the settings follow before anything else
+    /// uses the session: three in all. A script of two takes the other
+    /// way: the open, the prepare, the execute, the close's check with its
+    /// rollback, and for the second statement the check, the prepare and
+    /// the execute. A writable session's fence goes in the open's message
+    /// either way. Nothing the message set is left after the reset.
     ///
     /// On one thread, so the task that resets the session cannot run
     /// before the count is read: a test that waits for nothing yields
     /// nothing.
     #[tokio::test(flavor = "current_thread")]
-    async fn a_select_waits_for_four_answers() {
+    async fn a_select_waits_for_one_answer() {
         use std::sync::atomic::Ordering;
         let Some(url) = test_url() else {
             return;
@@ -1879,7 +2200,7 @@ mod tests {
             let (conn, asked) = super::super::tests::counted_session(&url, access).await;
             let connected = settings(&conn).await;
             for (script, waited, all) in [
-                (&["SELECT 1"][..], 4, 6),
+                (&["SELECT 1"][..], 1, 3),
                 (&["SELECT 1", "SELECT 2"][..], 7, 9),
             ] {
                 let before = asked.load(Ordering::SeqCst);
@@ -1901,6 +2222,16 @@ mod tests {
                 let reset = asked.load(Ordering::SeqCst) - before;
                 assert_eq!(reset, all, "{access:?} {script:?}");
                 assert_eq!(settings(&conn).await, connected, "{access:?} {script:?}");
+                let mut session = conn.conn.lock().await;
+                let left: mysql_async::Row = session
+                    .query_first("SELECT @tabletist_run")
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(left.unwrap(), [mysql_async::Value::NULL]);
+                let prepared = session.query_drop("EXECUTE tabletist_run").await;
+                assert!(prepared.is_err(), "{access:?} {script:?}");
+                drop(session);
             }
         }
     }
@@ -2007,40 +2338,24 @@ mod tests {
         let connected = settings(&conn).await;
         {
             let mut conn = conn.conn.lock().await;
-            assert_eq!(
-                standing(&mut conn, READ_ONLY_SETTINGS).await,
-                Ok(Standing::Outside)
-            );
+            assert_eq!(standing(&mut conn, ON_SESSION).await, Ok(Standing::Outside));
             // The server marks the transaction read-only, or this fails.
-            open(&mut conn, 10, on_mysql(Access::ReadOnly), None)
+            let (fence, views) = open(&mut conn, 10, on_mysql(Access::ReadOnly), None)
                 .await
                 .unwrap();
-            assert_eq!(
-                standing(&mut conn, READ_ONLY_SETTINGS).await,
-                Ok(Standing::Inside)
-            );
-            assert_eq!(
-                ready(&mut conn, READ_ONLY_SETTINGS).await,
-                Ok(Standing::Inside)
-            );
+            assert_eq!(fence, Fence::Session);
+            assert!(views.unwrap().is_empty());
+            assert_eq!(standing(&mut conn, ON_SESSION).await, Ok(Standing::Inside));
+            assert_eq!(ready(&mut conn, ON_SESSION).await, Ok(Standing::Inside));
 
             // What a statement that commits would have done, and one that
             // makes the next transaction read-write: the session's setting
             // does not show that, and a statement on its own would write.
             conn.query_drop("COMMIT").await.unwrap();
             conn.query_drop("SET TRANSACTION READ WRITE").await.unwrap();
-            assert_eq!(
-                standing(&mut conn, READ_ONLY_SETTINGS).await,
-                Ok(Standing::Outside)
-            );
-            assert_eq!(
-                ready(&mut conn, READ_ONLY_SETTINGS).await,
-                Ok(Standing::Inside)
-            );
-            assert_eq!(
-                standing(&mut conn, READ_ONLY_SETTINGS).await,
-                Ok(Standing::Inside)
-            );
+            assert_eq!(standing(&mut conn, ON_SESSION).await, Ok(Standing::Outside));
+            assert_eq!(ready(&mut conn, ON_SESSION).await, Ok(Standing::Inside));
+            assert_eq!(standing(&mut conn, ON_SESSION).await, Ok(Standing::Inside));
             let written = conn.query_drop(INSERT).await.map_err(query_error);
             assert!(
                 matches!(&written, Err(Error::Query { code: Some(code), .. }) if code == "25006"),
@@ -2052,43 +2367,40 @@ mod tests {
             conn.query_drop("START TRANSACTION READ WRITE")
                 .await
                 .unwrap();
+            assert_eq!(standing(&mut conn, ON_SESSION).await, Ok(Standing::Left));
+            assert_eq!(ready(&mut conn, ON_SESSION).await, Ok(Standing::Left));
             assert_eq!(
-                standing(&mut conn, READ_ONLY_SETTINGS).await,
-                Ok(Standing::Left)
-            );
-            assert_eq!(
-                ready(&mut conn, READ_ONLY_SETTINGS).await,
-                Ok(Standing::Left)
-            );
-            assert_eq!(
-                close(&mut conn, Ended::Unconfirmed, on_mysql(Access::ReadOnly)).await,
+                close(
+                    &mut conn,
+                    Ended::Unconfirmed(Fence::Session),
+                    on_mysql(Access::ReadOnly)
+                )
+                .await,
                 Err(Error::LeftReadOnly)
             );
-            assert_eq!(
-                standing(&mut conn, READ_ONLY_SETTINGS).await,
-                Ok(Standing::Outside)
-            );
+            assert_eq!(standing(&mut conn, ON_SESSION).await, Ok(Standing::Outside));
 
             // A script's own sql_select_limit does not blind the check.
-            open(&mut conn, 10, on_mysql(Access::ReadOnly), None)
+            let (fence, views) = open(&mut conn, 10, on_mysql(Access::ReadOnly), None)
                 .await
                 .unwrap();
+            assert_eq!(fence, Fence::Session);
+            assert!(views.unwrap().is_empty());
             conn.query_drop("SET SESSION sql_select_limit = 0")
                 .await
                 .unwrap();
-            assert_eq!(
-                standing(&mut conn, READ_ONLY_SETTINGS).await,
-                Ok(Standing::Inside)
-            );
+            assert_eq!(standing(&mut conn, ON_SESSION).await, Ok(Standing::Inside));
             conn.query_drop("SET SESSION TRANSACTION READ WRITE")
                 .await
                 .unwrap();
+            assert_eq!(standing(&mut conn, ON_SESSION).await, Ok(Standing::Left));
             assert_eq!(
-                standing(&mut conn, READ_ONLY_SETTINGS).await,
-                Ok(Standing::Left)
-            );
-            assert_eq!(
-                close(&mut conn, Ended::Unconfirmed, on_mysql(Access::ReadOnly)).await,
+                close(
+                    &mut conn,
+                    Ended::Unconfirmed(Fence::Session),
+                    on_mysql(Access::ReadOnly)
+                )
+                .await,
                 Err(Error::LeftReadOnly)
             );
         }
@@ -2110,9 +2422,11 @@ mod tests {
         let connected = settings(&conn).await;
         {
             let mut conn = conn.conn.lock().await;
-            open(&mut conn, 10, on_mysql(Access::ReadOnly), None)
+            let (fence, views) = open(&mut conn, 10, on_mysql(Access::ReadOnly), None)
                 .await
                 .unwrap();
+            assert_eq!(fence, Fence::Session);
+            assert!(views.unwrap().is_empty());
             // What the first statement of the script would have done.
             conn.query_drop("SET SESSION TRANSACTION READ WRITE")
                 .await
@@ -2122,22 +2436,19 @@ mod tests {
             stop.stop();
             let mut outcome = ScriptOutcome::default();
             let texts = ["SELECT 1".to_owned()];
-            let ended = statements(
-                &mut conn,
-                &texts,
-                10,
-                READ_ONLY_SETTINGS,
-                &stop,
-                None,
-                &mut outcome,
-            )
-            .await;
-            assert_eq!(ended, Ok(Ended::Unconfirmed));
+            let ended =
+                statements(&mut conn, &texts, 10, ON_SESSION, &stop, None, &mut outcome).await;
+            assert_eq!(ended, Ok(Ended::Unconfirmed(Fence::Session)));
             assert_eq!(outcome.results.len(), 1);
             assert_eq!(outcome.results[0].outcome, StatementOutcome::Cancelled);
             assert!(outcome.stopped);
             assert_eq!(
-                close(&mut conn, Ended::Unconfirmed, on_mysql(Access::ReadOnly)).await,
+                close(
+                    &mut conn,
+                    Ended::Unconfirmed(Fence::Session),
+                    on_mysql(Access::ReadOnly)
+                )
+                .await,
                 Err(Error::LeftReadOnly)
             );
         }
@@ -2358,6 +2669,19 @@ mod tests {
             read_only_setting(&mut conn, ["sql_mode + nope", name]).await,
             Err(Error::Query { .. })
         ));
+    }
+
+    /// The test servers, MySQL and MariaDB, have InnoDB and are not Aurora:
+    /// InnoDB's word is theirs to give, but not at the open.
+    #[tokio::test]
+    async fn only_aurora_answers_innodbs_question_at_the_open() {
+        let Some(url) = test_url() else {
+            return;
+        };
+        let conn = session(&url).await;
+        let mut conn = conn.conn.lock().await;
+        assert_eq!(innodb_setting(&mut conn, INNODB).await, Ok(Some(0)));
+        assert_eq!(innodb_setting(&mut conn, READER).await, Ok(None));
     }
 
     /// A cancel that landed on a writable session's opening queries: the

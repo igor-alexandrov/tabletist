@@ -2,7 +2,7 @@
 *.png
 !assets/**/*.png
 !packaging/**/*.png
-/docs/_site
-/docs/.jekyll-cache
-/docs/.bundle
-/docs/vendor
+/docs/node_modules
+/docs/dist
+/docs/.astro
+/docs/public/assets/images
