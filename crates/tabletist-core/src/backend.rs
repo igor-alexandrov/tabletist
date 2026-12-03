@@ -817,19 +817,19 @@ impl Backend {
     }
 
     /// The light or dark the desktop prefers, read on the runtime while
-    /// the caller waits: before the first frame, which would otherwise be
-    /// drawn dark on a light desktop. A portal that is slow to answer
-    /// holds the window up for [`COLOR_SCHEME_WAIT`] at most, and its
-    /// answer comes later through [`Command::FollowColorScheme`]. `None`
-    /// without a runtime (tests), and where the window says it itself.
+    /// the caller waits for the answer: before the first frame, which
+    /// would otherwise be drawn dark on a light desktop. A portal that is
+    /// slow to answer holds the window up for [`COLOR_SCHEME_WAIT`] at
+    /// most, and its answer comes later through
+    /// [`Command::FollowColorScheme`]. `None` without a runtime (tests),
+    /// and off Linux, where the window says it itself.
     pub fn read_color_scheme(&self) -> Option<egui::Theme> {
         let runtime = self.runtime.as_ref()?;
-        runtime.block_on(async {
-            tokio::time::timeout(COLOR_SCHEME_WAIT, crate::color_scheme::read())
-                .await
-                .ok()
-                .flatten()
-        })
+        let (answer, answered) = mpsc::channel();
+        runtime.spawn(async move {
+            let _ = answer.send(crate::color_scheme::read().await);
+        });
+        answered.recv_timeout(COLOR_SCHEME_WAIT).ok().flatten()
     }
 
     /// Events that arrived since the last poll. Never blocks.
