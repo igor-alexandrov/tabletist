@@ -5469,6 +5469,18 @@ impl App {
                         matches!(workspace.status, SessionStatus::Connecting { request } if request == attempt)
                     }) =>
                     {
+                        // The connection was saved to get its password
+                        // another way while the keyring was read (a
+                        // command): the answer is for a way the tab no
+                        // longer takes, and the connect goes on the new way.
+                        if !kind.is_ssh()
+                            && self.workspace(tab).is_some_and(|workspace| {
+                                workspace.password_mode != PasswordMode::Keyring
+                            })
+                        {
+                            self.authenticate(tab);
+                            return;
+                        }
                         // Only an empty keyring says the server may need no
                         // password: a read error leaves its contents unknown.
                         if !kind.is_ssh()
@@ -18307,6 +18319,39 @@ masked = ["orders.email"]
             form(&mut app).message.as_deref(),
             Some("Укажите команду, которая выводит пароль.")
         );
+    }
+
+    /// A connection saved to run a command while its tab still read the
+    /// keyring for the password connects with the command once the read
+    /// answers, and asks for nothing, whatever the keyring held.
+    #[test]
+    fn a_keyring_read_that_ends_after_a_switch_to_a_command_runs_the_command() {
+        for result in [Ok(None), Err("locked".to_owned())] {
+            let (mut app, _dir) = app();
+            let conn = postgres_saved(&mut app, PasswordMode::Keyring);
+            let tab = app.active_tab_id();
+            app.apply(Action::Connect {
+                tab,
+                conn: conn.clone(),
+            });
+            let Some(Command::LoadSecret { request, .. }) = app.backend.sent.last() else {
+                panic!("expected the keyring read")
+            };
+            let request = *request;
+            app.apply(Action::EditConnection(conn));
+            form(&mut app).set_runs_command(true);
+            form(&mut app).password_command = "token".into();
+            app.apply(Action::SaveConnection { connect: false });
+            app.apply(Action::Backend(Event::SecretLoaded { request, result }));
+            assert!(app.dialog.is_none(), "{:?}", app.dialog);
+            assert!(app.workspace(tab).unwrap().needs_prompt.is_none());
+            match app.backend.sent.last() {
+                Some(Command::Connect {
+                    password_command, ..
+                }) => assert_eq!(password_command.as_deref(), Some(&["token".to_owned()][..])),
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     /// A password typed at the prompt is written to the keyring once the
