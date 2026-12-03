@@ -96,14 +96,19 @@ from a command"), and brought in line with the code the same day:
 - No prompt, for the command or for a token the server refused: what was
   typed would serve one connect only, and offering the keyring would turn
   the connection back into a saved password.
-- The failure card's title is **The password command failed**, its sentence
-  what to do ("Run it in a terminal to see why, or change it in the
-  connection's settings."), and under it the raw error: why (ended with
-  exit status 1, could not start, took longer than 30 seconds, printed
-  nothing, printed more than one line, printed something that is not
-  text) and the last line the command wrote to stderr, at most 200 characters, which is
-  where `gcloud`, `aws` and `az` say what to do ("You do not currently have
-  an active account selected"). Edit connection comes first, then
+- The failure card's title is **The password command failed**. Its
+  sentence is why, in the person's language, then what to do: "It ended
+  with exit status 1. Run it in a terminal to see why, or change it in the
+  connection's settings." Each reason (ended with exit status 1, was
+  stopped before it ended, could not start, took longer than 30 seconds,
+  printed nothing, printed more than one line, printed something that is
+  not text, printed more than 64 KB) is a whole phrase of the catalogs
+  with named placeholders (`{code}`, `{n}`, `{error}`), so the error
+  carries a kind and its values, not finished words. Under it the raw
+  error stays English, as for every error: why, and the last line the
+  command wrote to stderr, at most 200 characters, which is where
+  `gcloud`, `aws` and `az` say what to do ("You do not currently have an
+  active account selected"). Edit connection comes first, then
   Reconnect, which runs the command again. The card tells it from a
   server it cannot reach by an error of its own,
   `tabletist_db::Error::PasswordCommand`, which no other path makes.
