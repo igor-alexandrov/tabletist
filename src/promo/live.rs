@@ -117,7 +117,15 @@ impl Live {
                 // the app's ask is checked here: the dialog saves a new
                 // Files connection read-only, and a Connect that asks to
                 // write is a regression to stop at, not to film.
-                if spec.driver == Driver::Files && *access != Access::ReadOnly {
+                let files = match spec.driver {
+                    Driver::Files => true,
+                    Driver::Sqlite
+                    | Driver::Postgres
+                    | Driver::MySql
+                    | Driver::BigQuery
+                    | Driver::Redis => false,
+                };
+                if files && *access != Access::ReadOnly {
                     return Err(format!(
                         "the app asked for a {access:?} Files session: a new Files connection is read-only"
                     ));
