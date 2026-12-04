@@ -52,12 +52,14 @@ struct Swipe {
 impl Swipe {
     /// How far what is at `rect` has to move for `view` to show it with
     /// ROOM past it: up, positive; down, negative; 0 where it is there.
-    /// What is too tall for that has its top brought to ROOM under the
-    /// top of the view, and only its top.
+    /// What fits in the view only with less room is shown whole, with as
+    /// much room each side as there is. What is taller than the view has
+    /// its top brought to ROOM under the top of the view, and only its
+    /// top.
     fn left(&self, view: egui::Rect, rect: egui::Rect) -> f32 {
-        let room = self.room;
-        let left = if rect.height() + 2.0 * room > view.height() {
-            rect.top() - view.top() - room
+        let room = self.room.min((view.height() - rect.height()) / 2.0);
+        let left = if rect.height() > view.height() {
+            rect.top() - view.top() - self.room
         } else if rect.bottom() > view.bottom() - room {
             rect.bottom() - view.bottom() + room
         } else if rect.top() < view.top() + room {
@@ -81,10 +83,10 @@ impl Swipe {
     }
 
     /// Whether `view` shows enough of what is at `rect` where what holds
-    /// it scrolls no further: all of it, or of what is too tall for the
-    /// view with ROOM each side, its top.
+    /// it scrolls no further: all of it, or of what is taller than the
+    /// view, its top.
     fn landed(&self, view: egui::Rect, rect: egui::Rect) -> bool {
-        if rect.height() + 2.0 * self.room > view.height() {
+        if rect.height() > view.height() {
             view.y_range().contains(rect.top())
         } else {
             shows(view, rect)
@@ -1274,9 +1276,20 @@ mod tests {
             let (rect, _) = swiped(node(top, 700.0));
             assert!((rect.top() - (100.0 + SCROLL.room)).abs() < 0.5, "{rect:?}");
         }
-        // One that fits only without the room each side.
-        let (rect, _) = swiped(node(900.0, 390.0));
-        assert!((rect.top() - (100.0 + SCROLL.room)).abs() < 0.5, "{rect:?}");
+    }
+
+    #[test]
+    fn a_node_that_fits_only_with_less_room_is_brought_in_whole() {
+        // 390 points in the 400 of the view: 5 points each side.
+        for top in [900.0, -1200.0] {
+            let (rect, _) = swiped(node(top, 390.0));
+            assert!(super::shows(view(), rect), "{rect:?}");
+            assert!((rect.top() - 105.0).abs() < 0.5, "{rect:?}");
+        }
+        // Where what holds it scrolls no further, part of it out of view
+        // has not landed.
+        assert!(!SCROLL.landed(view(), node(112.0, 390.0)));
+        assert!(SCROLL.landed(view(), node(105.0, 390.0)));
     }
 
     #[test]

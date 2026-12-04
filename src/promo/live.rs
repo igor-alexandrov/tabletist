@@ -113,6 +113,15 @@ impl Live {
                 attach,
                 ..
             } => {
+                // A Files session opens read-only whatever is asked, so
+                // the app's ask is checked here: the dialog saves a new
+                // Files connection read-only, and a Connect that asks to
+                // write is a regression to stop at, not to film.
+                if spec.driver == Driver::Files && *access != Access::ReadOnly {
+                    return Err(format!(
+                        "the app asked for a {access:?} Files session: a new Files connection is read-only"
+                    ));
+                }
                 let attaching = attaching_of(attach, &self.logins)?;
                 // One session at a time: the one before is closed first,
                 // so that its files are let go.
@@ -588,6 +597,20 @@ mod tests {
         let error = live.answer(&schemas(1)).unwrap_err();
         assert!(error.contains("of a session the runner closed"), "{error}");
         assert!(live.answer(&schemas(2)).is_ok());
+    }
+
+    #[test]
+    fn a_files_connect_asked_writable_stops_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        tabletist_db::fixtures::write_bookshop_files(dir.path()).unwrap();
+        let mut live = Live::new(HashMap::new());
+        let mut writable = connect(dir.path(), 1);
+        if let Command::Connect { access, .. } = &mut writable {
+            *access = Access::Writable;
+        }
+        let error = live.answer(&writable).unwrap_err();
+        assert!(error.contains("read-only"), "{error}");
+        assert_eq!(live.access(), None);
     }
 
     #[test]

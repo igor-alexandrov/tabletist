@@ -330,6 +330,29 @@ test("over a calm bed a line read waits for a flash card's line, and the card ke
   assert.ok(voices[1].at >= ends - 1e-9, `the next line at ${voices[1].at} s, the card's ends at ${ends} s`);
 });
 
+test("over a calm bed the video ends after its last queued line read, and its tail", () => {
+  const card = { slide: "Files", beats: 1, say: "First line." };
+  const read = {
+    ...record([{ scene: 0, frame: 1, kind: "click", rect }], [card, card, card]),
+    speak: false,
+    music: "calm",
+  };
+  const { voices, duration } = place(read);
+  const last = voices[voices.length - 1];
+  assert.ok(duration >= last.at + last.seconds + 1.2 - 1e-9, `the video ends at ${duration} s, its last line at ${last.at + last.seconds} s`);
+});
+
+test("over a calm bed a line read past an outro fixed in beats stops the run", () => {
+  const card = { slide: "Files", beats: 1, say: "First line." };
+  const read = {
+    ...record([{ scene: 0, frame: 1, kind: "click", rect }], [card, card, card]),
+    speak: false,
+    music: "calm",
+    outro: { beats: 1 },
+  };
+  assert.throws(() => place(read), /runs past the outro/);
+});
+
 test("a short line changes nothing", () => {
   const events = [
     { scene: 0, frame: 1, kind: "command", keys: "⌘F", rect },

@@ -308,9 +308,17 @@
     const closing = spoken(record.outro, record);
     const said = closing ? say(closing, t + CARD_VOICE) - t : 0;
     // The outro is a bar and a half, or as long as its line and a breath;
-    // with beats, exactly that many.
+    // with beats, exactly that many. Over a calm bed the lines read wait
+    // for each other, and the last may still be read as the outro starts:
+    // an outro of its own length waits for it and a breath too, and one
+    // of fixed beats it runs past stops the run, as its music is cut to
+    // those beats.
     const ending = closing ? onGrid(said + closing.seconds + OUTRO_TAIL, bar / 2) : 0;
-    const duration = t + (fixed(record.outro) ? record.outro.beats * beat : Math.max(1.5 * bar, ending));
+    const queued = onGrid(readUntil - t + OUTRO_TAIL, bar / 2);
+    if (fixed(record.outro) && readUntil > t + record.outro.beats * beat + 1e-9) {
+      throw new Error(`a line read ends at ${readUntil.toFixed(2)} s and runs past the outro's ${record.outro.beats} beats`);
+    }
+    const duration = t + (fixed(record.outro) ? record.outro.beats * beat : Math.max(1.5 * bar, ending, queued));
     // The hard cuts: wherever something of fixed length ends and another
     // of fixed length, or the outro, starts. No curtain moves there, and
     // the camera does not spring across it.

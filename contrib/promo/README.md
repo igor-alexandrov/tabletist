@@ -297,7 +297,9 @@ Esc goes to normal mode (a second Esc where the completions are open).
   are heard. With no beat to land on, a scene ends once its steps have
   settled and its line is read, not on the next half bar, and the next
   scene sets off 0.6 s before that line ends; its own line shows once
-  the one before has been read. In any video,
+  the one before has been read. The video ends no sooner than 1.2 s
+  after the last line read; an outro of fixed `beats` that one runs past
+  stops the run. In any video,
   a line read (`speak = false`) has no 0.4 s of room after it.
 
 ## Where a video starts
@@ -317,7 +319,7 @@ never do.
 | `open = "<object>"` | The pointer goes to the object in the tree and clicks it. |
 | `click = "<text>"` | The pointer goes to the node with that label, or else to the painted text (a grid's cell is not a node), and clicks there. |
 | `pick = "<text>"` | Clicked as a `click` is, and the folder picker that button opens is answered with the Bookshop's exports: the window shows the folder chosen, and read. What it clicks must open a folder picker, not a file picker: one that opens none, or a picker for files, stops the run. Only a `database = "bookshop-exports"` scenario picks. |
-| `scroll = "<text>"` | The pointer goes over what scrolls, and a trackpad's swipe brings the node with that label (found as a `click` finds it) into view, a little a frame, with some room past it; one taller than the view is brought to its top. Name a widget inside a scroll area: the swipe scrolls what holds it. A label already in view stops the run: the step would change nothing. So does one still out of view where what holds it scrolls no further, or that a swipe does not move. |
+| `scroll = "<text>"` | The pointer goes over what scrolls, and a trackpad's swipe brings the node with that label (found as a `click` finds it) into view, a little a frame, with some room past it; one that fits only with less room comes in whole, with what room there is, and one taller than the view is brought to its top. Name a widget inside a scroll area: the swipe scrolls what holds it. A label already in view stops the run: the step would change nothing. So does one still out of view where what holds it scrolls no further, or that a swipe does not move. |
 | `command = "<id>"`, `key = "<keys>"`, `times = n` | The command's keys are pressed, `times` times (1 by default): one chord, a few keys one after another (`dd`), or a `:` line and Enter. The id is the one `settings.toml` uses. `key` picks one of the command's keys in the look, spelled as `settings.toml` spells keys; without it, the first. The keycap is shown. |
 | `press = "<keys>"`, `times = n` | Keys that no command holds where the keyboard is (Enter in a field, Backspace, vim's `==`), spelled as `settings.toml` spells keys. |
 | `type = "<text>"` | Typed into what has the keyboard, a character at a time. A newline is Enter. |
