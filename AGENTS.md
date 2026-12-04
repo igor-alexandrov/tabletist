@@ -321,8 +321,8 @@ other way round.
    named `tabletist-<version>-<arch>.AppImage`), Windows (x64, arm64 `.zip`
    and `-setup.exe`) and macOS (universal `.dmg`), signs `checksums.txt`
    (`checksums.txt.sig`), publishes a GitHub release with both, then updates
-   the AUR and the Homebrew tap. A tag with a `-` (`v0.2.0-rc1`) is a
-   pre-release and skips both.
+   the AUR and the Homebrew tap and builds the rpm in Fedora COPR. A tag
+   with a `-` (`v0.2.0-rc1`) is a pre-release and skips all three.
 
 Required: `TABLETIST_UPDATE_SIGNING_KEY`, an Ed25519 private key (PEM) in
 the `release-signing` environment, which only `v*` tags may use. The
@@ -339,7 +339,7 @@ Whoever can push a `v*` tag runs `release.yml` as it is at that tag, with
 the key: keep `v*` tags to the owner (a tag ruleset), or give the
 environment a required reviewer. `publish` creates the release as a draft
 and makes it public only once `checksums.txt.sig` is attached. When only
-the AUR job or the Homebrew tap job failed, use "Re-run failed jobs":
+the AUR, Homebrew tap or COPR job failed, use "Re-run failed jobs":
 "Re-run all jobs" builds, signs and uploads everything again, and takes
 the release back to a draft while it does.
 
@@ -370,6 +370,18 @@ Optional secrets (each step skips with a notice without its own):
   The app's cask is Homebrew's own, `Casks/t/tabletist.rb` in
   Homebrew/homebrew-cask: Homebrew's autobump updates it, and a change to it
   is a pull request there.
+- `COPR_CONFIG`: the whole `~/.config/copr` file that
+  https://copr.fedorainfracloud.org/api/ shows when logged in (login,
+  username, token, copr_url). The job renders
+  `packaging/rpm/tabletist.spec.in` with `packaging/rpm/render.sh` and runs
+  `copr-cli build --enable-net on tabletist` with it, so the project is the
+  token owner's `tabletist` (chroots Fedora 43+ on x86_64 and aarch64,
+  following Fedora branching). COPR downloads the source archive the spec
+  names and builds it with each Fedora release's Rust; no `.rpm` goes on
+  the GitHub release, so an installed rpm is always one `dnf upgrade`
+  updates, as Settings › Updates tells its user. The token lasts 180 days:
+  generate a new one on that page and replace the secret before then, or
+  the job fails.
 
 Dry run without publishing: `gh workflow run release.yml -f tag=v0.0.0-dry`.
 `packaging.yml` builds and installs the DMG, the Windows installer and the
@@ -377,6 +389,11 @@ source AUR package, builds and runs the AppImage, and builds the Homebrew
 formula on macOS and Linux (rendered for the latest release), whenever `packaging/` changes. `packaging/linux/appimage.sh` pins appimagetool and the AppImage
 runtime by version and SHA-256; move them together. Locally,
 `packaging/arch/render.sh` fills a PKGBUILD from a release's checksums.
+
+`packaging.yml` also builds the Fedora rpm from the commit in a `fedora`
+container (its `%check` runs the tests), installs it, runs it and checks
+that `rpm -qf` names its package, as the updater asks. Locally,
+`packaging/rpm/render.sh` fills the spec from a release's checksums.
 
 ## Updates
 

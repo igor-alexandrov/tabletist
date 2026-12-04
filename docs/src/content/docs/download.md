@@ -62,6 +62,22 @@ The AUR packages (`tabletist-bin` and `tabletist`) are not published yet.
 Until they are, use the AppImage to try Tabletist, and the release archive
 to install it with an entry in the app launcher.
 
+### Fedora
+
+Tabletist's packages for Fedora 43 and later, on x86_64 and aarch64, are
+built from each release's source in
+[Fedora COPR](https://copr.fedorainfracloud.org/coprs/igor-alexandrov/tabletist/).
+Turn on the repository once, then install:
+
+```sh
+sudo dnf copr enable igor-alexandrov/tabletist
+sudo dnf install tabletist
+```
+
+Tabletist is then in the app launcher. `sudo dnf upgrade` updates it with
+the rest of the system, and **Settings › Updates** shows that command. To
+remove it, `sudo dnf remove tabletist`.
+
 ### Try it: the AppImage
 
 Download `tabletist-<version>-x86_64.AppImage`, or the
