@@ -323,4 +323,4 @@ Agents cannot change Tabletist's files through MCP. A program that edits
 until you answer: see
 [The connections file](/tabletist/connections-file/#agent-access-changed-outside-tabletist).
 
-:look[The Omarchy look's keys for the Agents tab and the Settings screen are in [Omarchy keys](/tabletist/omarchy-keys/#the-agents-tab).]{omarchy all}
+:look[The Omarchy look's keys for the Agents tab and the Settings screen are in [Keyboard shortcuts](/tabletist/keyboard-shortcuts/#the-agents-tab).]{omarchy all}
