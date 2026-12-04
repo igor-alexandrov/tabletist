@@ -221,9 +221,10 @@ SQLite opens SQLite only.
   builds the `tabletist` program from the release's source with Homebrew's
   Rust. It installs no app bundle and no launcher entry: on macOS, the cask
   above is the app.
-- **Windows:** `winget install Tabletist.Tabletist`, or run
-  `tabletist-v<version>-x86_64-pc-windows-msvc-setup.exe` (or the `aarch64`
-  one on ARM). No administrator rights needed.
+- **Windows:** run `tabletist-v<version>-x86_64-pc-windows-msvc-setup.exe`
+  (or the `aarch64` one on ARM). No administrator rights needed. The winget
+  package (`Tabletist.Tabletist`) is not published yet; once it is,
+  `winget install Tabletist.Tabletist` installs the same setup program.
 - **Other Linux:** to try it, download `tabletist-<version>-x86_64.AppImage`
   (or the `aarch64` one), make it executable and run it. It adds nothing to
   the app launcher. To install it with a launcher entry, take the release

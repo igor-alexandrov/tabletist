@@ -1,7 +1,8 @@
 #!/bin/bash
 # Open the pull request that adds one release to microsoft/winget-pkgs, with
-# komac, from the token owner's fork of winget-pkgs (komac makes it if it is
-# not there):
+# komac, from the token owner's fork of winget-pkgs. komac does not make the
+# fork: fork microsoft/winget-pkgs once with the token's account
+# (`gh repo fork microsoft/winget-pkgs --clone=false`), or this fails:
 #
 #   GITHUB_TOKEN=<classic token, public_repo> packaging/winget/komac.sh <version>
 #
@@ -33,6 +34,15 @@ fi
 if grep -qx "$version" <<<"$versions"; then
   echo "::notice::microsoft/winget-pkgs already has ${id} ${version}."
   exit 0
+fi
+
+# komac opens its branch in <token owner>/winget-pkgs and fails late
+# without it, so say what is missing first.
+owner="$(GH_TOKEN="$GITHUB_TOKEN" gh api user --jq .login)"
+parent="$(GH_TOKEN="$GITHUB_TOKEN" gh api "repos/${owner}/winget-pkgs" --jq '.parent.full_name // ""' 2>/dev/null)" || parent=""
+if [ "$parent" != microsoft/winget-pkgs ]; then
+  echo "::error::${owner}/winget-pkgs is not a fork of microsoft/winget-pkgs; komac opens the pull request from it. Fork it once with that account (gh repo fork microsoft/winget-pkgs --clone=false) and re-run this job."
+  exit 1
 fi
 
 work="$(mktemp -d)"

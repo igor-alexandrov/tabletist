@@ -373,7 +373,8 @@ Optional secrets (each step skips with a notice without its own):
 - `WINGET_TOKEN`: a classic token with `public_repo`, as komac needs.
   `packaging/winget/komac.sh` opens a pull request adding the release to
   `Tabletist.Tabletist` in microsoft/winget-pkgs, from the token owner's
-  fork. It does nothing, with a notice, until the package's first version
+  fork, which has to exist (komac does not make it; the job fails and says
+  so). It does nothing, with a notice, until the package's first version
   is in winget-pkgs (submitted by hand from `packaging/winget/render.sh`),
   or when that version is already there.
 
