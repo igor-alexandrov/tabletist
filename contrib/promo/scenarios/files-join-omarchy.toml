@@ -1,0 +1,86 @@
+# files-join.toml in the Omarchy look: Tokyo Night, lowercase labels and
+# vim's keys. The folder is typed, not picked, so the name is typed too
+# (a pick names the connection after its folder): Tab leaves the folder's
+# field, and that reads it. The dialog fits the window: nothing scrolls.
+#
+#   psql postgres://tabletist:tabletist@localhost:55432/bookshop \
+#     -f crates/tabletist-db/fixtures/bookshop/postgres.sql
+#   CHROME=/usr/bin/chromium contrib/promo/make contrib/promo/scenarios/files-join-omarchy.toml --final
+title = "Tabletist 0.8"
+database = "bookshop-exports"
+start = "connections"
+look = "omarchy"
+speak = false
+music = "calm"
+camera = "still"
+tempo = 96
+
+[[saved]]
+connection = "Bookshop"
+environment = "dev"
+url = "postgres://tabletist:tabletist@localhost:55432/bookshop?sslmode=disable"
+
+[intro]
+title = "Join a CSV to Postgres"
+text = "Tabletist 0.8"
+
+[[scene]]
+say = "Name it, and type a folder: every CSV, Parquet and JSON file in it is a table."
+steps = [
+  { command = "new_connection" },
+  { click = "files" },
+  { click = "name" },
+  { type = "bookshop-exports" },
+  { click = "ctrl+o pick" },
+  { type = "/tmp/bookshop-exports" },
+  { press = "tab" },
+  { hold = 0.4 },
+]
+
+# The row reads "[x] DEV Bookshop · bookshop as <name>": its name is
+# bookshop_2, since the exports have a bookshop.duckdb.
+[[scene]]
+say = "Attach a saved Postgres connection, and name its schema."
+steps = [
+  { click = "join with saved connections, none attached, optional" },
+  { click = "Attach Bookshop dev" },
+  { click = "bookshop_2" },
+  { press = "ctrl+a" },
+  { type = "bookshop_files" },
+  { hold = 0.3 },
+]
+
+# A line read takes its time: each scene does enough to fill it.
+[[scene]]
+say = "Test reads every row and finds the bad one. One click reads that column as text."
+steps = [
+  { command = "form_test" },
+  { hold = 1.2 },
+  { click = "read shipped_on as text" },
+  { hold = 0.6 },
+]
+
+[[scene]]
+say = "Your files are tables, and Postgres is a schema, with its Dev badge."
+steps = [
+  { command = "form_save_and_connect" },
+  { hold = 0.6 },
+  { click = "Schema" },
+  { hold = 1.2 },
+  { press = "esc" },
+]
+
+# The first Esc closes the completions, the second goes to normal mode.
+[[scene]]
+say = "One query joins a CSV to live Postgres rows. Everything stays read-only."
+steps = [
+  { command = "new_sql_tab" },
+  { type = "SELECT r.order_id, r.reason, o.email, o.total\n  FROM returns r\nJOIN bookshop_files.orders o ON o.id = r.order_id" },
+  { press = "esc", times = 2 },
+  { command = "run_statement" },
+  { hold = 0.3 },
+  { click = "97.20" },
+  { hold = 1.5 },
+]
+
+[outro]

@@ -82,6 +82,17 @@ say = "Tabletist is free. Download it today."
 - `tempo`: 80 to 160.
 - `voice`: the macOS voice that says the lines, `Ava (Premium)` unless the
   scenario names another. An empty one is an error.
+- `speak`: `true` unless `speak = false`. Then each `say` is shown as
+  subtitles and never spoken (no speech, even on a Mac), and lasts as long
+  as reading it takes: 0.3 s a word, at least 1.6 s. Its subtitles show in
+  a reel too, where a spoken line is normally not captioned.
+- `music`: `"band"` unless `music = "calm"`: the pad alone, with no bass,
+  drums, claps, hats, plucks, snare roll, riser, bells or outro hit, no
+  reel lift or limiter, at level 0.5 instead of 0.85 and a mix of -20 LUFS
+  instead of -14. Typing, keys and keycaps make no sound; clicks still do.
+- `camera`: `"follow"` unless `camera = "still"`: the camera shows the
+  whole window throughout, with no zoom and no drift, in cuts too. Only
+  the spotlight follows the action.
 - A scene has a `caption` (optional: a scene without one is a move between
   two), a `say` (optional) and its `steps`. The intro and outro cards are
   not scenes: every video has them. `[intro]` and `[outro]` take a
@@ -335,9 +346,19 @@ decides time; the picture and the sound both read its output.
   which it does not move; a slide's starts once its headline is up (0.3 s,
   0.07 s a word, and 0.35 s for the last to rise). A scene with a line
   lasts at least until the line ends and 0.4 s more, rounded up to a half
-  bar as ever. A short line changes nothing. The outro's line starts 0.6 s
+  bar as ever. A line read (`speak = false`) has no 0.4 s after it: the
+  next line takes its place. Over a calm bed (`music = "calm"`) a scene
+  is not rounded up: it ends once its steps have settled and its line
+  is read, less 0.6 s when the next scene is a shot of its own length
+  (not a slide, nor a scene with `beats`), so that its pointer sets off
+  as the line goes. A slide or a scene with `beats` after it starts once
+  the line is read. A line read shows only once the line
+  before it has been read. A short line changes nothing. The outro's line starts 0.6 s
   into it, and the video ends 1.2 s after the line, on a half bar, or a
-  bar and a half after the outro starts, whichever is later. The timeline
+  bar and a half after the outro starts, whichever is later. With lines
+  read (`speak = false`) it ends 1.2 s after the last of them, on a half
+  bar, if that is later still; an outro of fixed beats that a line read
+  runs past stops the run, over a calm bed or a band. The timeline
   lists the lines as `voices: [{ at, file, seconds, text }]`.
 - Subtitles: each line in pieces of four to nine words, about seven, the
   split chosen that costs least, a piece costing its distance from seven
@@ -369,7 +390,8 @@ decides time; the picture and the sound both read its output.
   back to the whole window and the spotlight lets go, so the result is seen
   whole. While it is back, the camera drifts in by `DRIFT` (1.5% a second),
   so a held shot is not a frozen one. From just before the outro, the
-  camera shows the whole window and the spotlight is off.
+  camera shows the whole window and the spotlight is off. A still camera
+  (`camera = "still"`) shows the whole window from start to end.
 - The pointer travels on a slight arc, eased in and out. It hides from the
   first character typed after its last move, as macOS hides it, and comes
   back with the next move.
@@ -421,8 +443,11 @@ decides time; the picture and the sound both read its output.
   thinned keys, a cut framed on its late events and inside the window,
   the reel's zoom limit against the narrated one, a cut framed on its
   last change on screen, no subtitles in a reel, every change of scene
-  in a reel a cut, the hook's count, and that a scenario without beats
-  is no reel.
+  in a reel a cut, the hook's count, that a scenario without beats
+  is no reel, that an unspoken line is read (subtitles, no voice, as long
+  as reading it), needs no speech file and in a reel still gives
+  subtitles, that a calm video rings no bell, lands no hit and makes no
+  key sound, and that a still camera shows the whole window throughout.
 
 ### 3. The composer: `contrib/promo/index.html`, `render.cjs`, `audio.js`
 
@@ -459,14 +484,14 @@ The picture:
   MIT-licensed and free to download.
 - In a reel: at a hard cut no curtain moves, and nothing (the camera, the
   pointer) is blended across it, even in `--final`'s subframes (below).
-  The hook is the intro card in bigger type (172 px), with the intro's
+  The hook is the intro card in bigger type (112 px), with the intro's
   `title` and `text`: the icon pops in, the title's words rise through
   masks one after another, its number counting up in figures of one
   width (eased out, never past its value), and the tagline fades up a
-  beat after the count lands; the card pushes in by 8%. A label is 76 px
+  beat after the count lands; the card pushes in by 8%. A label is 44 px
   bold white in a blue pill at the lower left, under the window,
   snapping in from 1.12 and a blur to sharp in 0.15 s, alone. A flash
-  card is one 176 px phrase on the curtain, landing with a punch from
+  card is one 120 px phrase on the curtain, landing with a punch from
   1.06. The outro lands on the hit: its icon and big line at once, the
   rest a quarter beat apart. The end card pushes in by 4% while it is up.
 - Slides: the curtain rises over the app as for the outro; the headline
@@ -523,7 +548,7 @@ as WAV:
   second before a line and half a second after it, and stays down between
   lines less than a second apart. Before loudness is set, the voice sits
   about 8 dB over the music, 18 dB over it while ducked.
-- The music ducks under each effect. ffmpeg sets the mix to -14 LUFS, the
+- The music ducks under each effect. ffmpeg sets the mix to -14 LUFS (-20 for a calm bed), the
   level the social platforms play at, in two passes: `loudnorm` measures
   it first, then applies the measured values with `linear=true`, one gain
   for all of it, so it lands within a few tenths of the target, with true

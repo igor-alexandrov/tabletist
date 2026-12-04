@@ -116,7 +116,9 @@ pub fn write_bookshop_files(dir: &Path) -> Result<()> {
     duck.execute_batch(&format!(
         "COPY orders TO {} (HEADER, DELIMITER ',');
          COPY (SELECT id AS order_id, placed_at::DATE + 9 AS returned_at,
-                      'damaged' AS reason
+                      CASE id % 4 WHEN 3 THEN 'damaged' WHEN 2 THEN 'arrived late'
+                                  WHEN 1 THEN 'wrong edition' ELSE 'not as described'
+                      END AS reason
                FROM orders WHERE id % 3 = 0)
            TO {} (HEADER, DELIMITER ',');
          COPY authors TO {} (HEADER, DELIMITER '\t');

@@ -86,7 +86,41 @@ is also a column header: the menu's item is taken, see Labels).
 - `database`: `bookshop` (the default) is the Bookshop the site's
   screenshots and the MCP tests use. A path, relative to the scenario, names
   another SQLite file. Every SQLite session is read-only: nothing is written
-  to it.
+  to it. `bookshop-exports` is the Bookshop's exports (`orders.csv`,
+  `returns.csv`, `customers.parquet` and the rest), written afresh to
+  `/tmp/bookshop-exports` and opened as a Files connection, "Bookshop
+  exports", read-only. It has no `[[connection]]` and no `meanwhile`.
+- `[[attach]]`: a saved connection the Bookshop's exports attach, read-only,
+  with the `name` SQL calls it by, the saved connection's own name
+  (`connection`) and `environment`, and the server, as a `url` with its
+  login. The session is given the password; the saved connection keeps
+  none. The server has to be up, holding the Bookshop:
+
+  ```toml
+  [[attach]]
+  name = "bookshop_development"
+  connection = "Bookshop"
+  environment = "dev"
+  url = "postgres://tabletist:tabletist@localhost:55432/bookshop?sslmode=disable"
+  ```
+
+  The test PostgreSQL (`compose.yaml`, on port 55432) holds it once the
+  Bookshop is loaded, as the integration tests load it:
+
+  ```sh
+  psql postgres://tabletist:tabletist@localhost:55432/bookshop \
+    -f crates/tabletist-db/fixtures/bookshop/postgres.sql
+  ```
+- `start`: `connected` (the default) opens the video in its connection.
+  `connections` opens it at the Connections list with nothing connected,
+  for the New connection dialog to be filmed opening the Bookshop's
+  exports: only `bookshop-exports` starts there, and it has no
+  `[[attach]]`, since the dialog attaches. Its exports then have one more,
+  the promo's own `shipments.csv`: 30,000 rows a Test reads as dated, then
+  one whose date is `N/A`, which only the check in full finds.
+- `[[saved]]`: with `start = "connections"`, a saved connection the dialog
+  may attach: its name in the list (`connection`), its `environment` and
+  its `url`, with its login, as `[[attach]]` has them.
 - `tempo`: 80 to 160.
 - `[[connection]]`: another saved connection to the same database, with a
   `name` and an `environment` (`local`, `dev`, `staging`, `production` or
@@ -107,6 +141,16 @@ is also a column header: the menu's item is taken, see Labels).
 
   `scenarios/edit-safely.toml` uses both.
 - `voice`: `Ava (Premium)` unless the scenario names another.
+- `speak`: `true` unless the scenario says `speak = false`. Then every
+  `say` is shown as subtitles and never spoken: no voice, even on a Mac,
+  so any machine renders it. A line lasts as long as reading it takes,
+  0.3 s a word and at least 1.6 s. Its subtitles show in a reel too.
+- `music`: `"band"` unless the scenario says `music = "calm"`. Then the
+  pad plays alone, quieter, for a video that is read, not heard (see
+  What a video looks and sounds like).
+- `camera`: `"follow"` unless the scenario says `camera = "still"`. Then
+  the camera shows the whole window throughout, with no zoom and no
+  drift, in cuts too; only the spotlight follows what is done.
 - A scene has a `caption` (optional: a scene without one is a move between
   two), a `say` (optional) and its `steps`. The intro and outro cards are
   not scenes: every video has them, and `[intro]` and `[outro]` may each
@@ -188,7 +232,8 @@ beats = 8
   hook's words rise through masks one after another, a number in its
   title counts up from 0 and lands just before the voice says it, its
   `text` fades up a beat later, and the card pushes in 8%.
-- A reel's lines are heard, not captioned: its cards say the same.
+- A reel's lines are heard, not captioned: its cards say the same. With
+  `speak = false` they are not heard, so they show as subtitles.
 - The sound builds: the drums come in at the first cut, the music grows
   louder to the outro, the pad's filter opens, the kick goes to every beat
   and the hats to sixteenths at the first flash card, a snare roll runs
@@ -228,7 +273,8 @@ Esc goes to normal mode (a second Esc where the completions are open).
 - The app fills most of the picture, about 1700 pixels wide, on a light
   stage with a soft shadow. The camera stays plain: it moves in gently
   (1.25 times at most) on what is happening, and back out to the whole
-  window when the action stops. Nothing is dimmed.
+  window when the action stops. With `camera = "still"` it never moves.
+  Nothing is dimmed.
 - Keycaps spring in for a `command` (not in a reel's cuts), above the
   subtitles when there are some. The pointer moves on a slight arc and clicks with a blue ripple.
 - The outro is the blue card again: "Download Tabletist. It's free.", the
@@ -243,6 +289,18 @@ Esc goes to normal mode (a second Esc where the completions are open).
   -1.5 dBTP at most: where the gain would lift a peak past that, a
   limiter takes the few peaks down first. The same scenario always gives
   the same sound, to the sample.
+- `music = "calm"` keeps the pad alone: no bass, drums, claps, hats or
+  plucks, no snare roll or riser, no bells and no outro hit, and a reel's
+  lift and limiter are skipped. It plays at 0.5 instead of 0.85, and the
+  mix is set to -20 LUFS instead of -14 (the true peak is still at most
+  -1.5 dBTP). Typing, keys and keycaps make no sound; only the clicks
+  are heard. With no beat to land on, a scene ends once its steps have
+  settled and its line is read, not on the next half bar, and the next
+  scene, if it is a shot without `beats`, sets off 0.6 s before that
+  line ends; its own line shows once the one before has been read. In
+  any video, a line read (`speak = false`) has no 0.4 s of room after
+  it, the video ends no sooner than 1.2 s after the last line read, and
+  an outro of fixed `beats` that a line read runs past stops the run.
 
 ## Where a video starts
 
@@ -260,6 +318,8 @@ never do.
 |---|---|
 | `open = "<object>"` | The pointer goes to the object in the tree and clicks it. |
 | `click = "<text>"` | The pointer goes to the node with that label, or else to the painted text (a grid's cell is not a node), and clicks there. |
+| `pick = "<text>"` | Clicked as a `click` is, and the folder picker that button opens is answered with the Bookshop's exports: the window shows the folder chosen, and read. What it clicks must open a folder picker, not a file picker: one that opens none, or a picker for files, stops the run. Only a `database = "bookshop-exports"` scenario picks. |
+| `scroll = "<text>"` | The pointer goes over what scrolls, and a trackpad's swipe brings the node with that label (found as a `click` finds it) into view, a little a frame, with some room past it; one that fits only with less room comes in whole, with what room there is, and one taller than the view is brought to its top. Name a widget inside a scroll area: the swipe scrolls what holds it. A label already in view stops the run: the step would change nothing. So does one still out of view where what holds it scrolls no further, or that a swipe does not move. |
 | `command = "<id>"`, `key = "<keys>"`, `times = n` | The command's keys are pressed, `times` times (1 by default): one chord, a few keys one after another (`dd`), or a `:` line and Enter. The id is the one `settings.toml` uses. `key` picks one of the command's keys in the look, spelled as `settings.toml` spells keys; without it, the first. The keycap is shown. |
 | `press = "<keys>"`, `times = n` | Keys that no command holds where the keyboard is (Enter in a field, Backspace, vim's `==`), spelled as `settings.toml` spells keys. |
 | `type = "<text>"` | Typed into what has the keyboard, a character at a time. A newline is Enter. |
@@ -276,6 +336,10 @@ with it, with no keycap. If you want the keycap, write a `command`.
   screen, for example a grid cell's value.
 - An `open` takes only an item of the sidebar tree, by its name alone: the
   tree's items are called "books, table", and `open = "books"` takes that.
+- A text field is named by its text too: `click = "bookshop_2"` takes the
+  field holding it, not the run of text inside it. A label beside a field,
+  tied to it as its name, names the field: Omarchy's `click = "name"`
+  takes the connection dialog's Name field, not the word.
 - When several nodes share a label, a click takes the only one that sits in
   a popup or menu over the window. Otherwise the run stops, and lists each
   candidate's role and rect. Name another label to tell them apart.

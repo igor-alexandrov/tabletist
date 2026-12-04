@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::env::Environment;
 use crate::keymap::{self, Command, Keymap, Kind, Layout, Spelled, Stroke};
@@ -37,16 +37,46 @@ impl Look {
     }
 }
 
+/// The music under the video: the band, which builds, or a calm bed,
+/// the pad alone, for a video whose words are read, not heard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Music {
+    #[default]
+    Band,
+    Calm,
+}
+
+/// How the camera films: it follows what is done, zooming in a little and
+/// back out when the action stops, or it keeps still on the whole window,
+/// where only the spotlight follows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Camera {
+    #[default]
+    Follow,
+    Still,
+}
+
 #[derive(Debug)]
 pub struct Scenario {
     /// What the end card says.
     pub title: String,
     pub database: Database,
+    /// Where the video starts: connected, or at the Connections list.
+    pub start: Start,
     pub look: Look,
     /// The music's beats per minute; a scene ends on a half bar.
     pub tempo: u32,
     /// The voice that says the lines, as macOS `say -v` names it.
     pub voice: String,
+    /// Whether the lines are spoken. When they are not, they are shown
+    /// as subtitles.
+    pub speak: bool,
+    /// The music under the video.
+    pub music: Music,
+    /// How the camera films.
+    pub camera: Camera,
     /// The intro card and the outro card.
     pub intro: Intro,
     pub outro: Outro,
@@ -56,7 +86,44 @@ pub struct Scenario {
     /// SQL that someone else ran on the server once the video's rows were
     /// loaded: a save finds what it changed.
     pub meanwhile: Option<String>,
+    /// The saved connections the Bookshop's exports attach, in order.
+    pub attach: Vec<Attached>,
+    /// The saved connections the New connection dialog may attach, when
+    /// the video starts at the Connections list.
+    pub saved: Vec<Attachable>,
     pub scenes: Vec<Scene>,
+}
+
+/// Where the video starts: in the connection, connected, or at the
+/// Connections list with nothing connected, for the dialog to be filmed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Start {
+    #[default]
+    Connected,
+    Connections,
+}
+
+/// A saved connection the dialog may attach: its name in the list, its
+/// environment and how it is reached, as a URL with its login.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Attachable {
+    pub connection: String,
+    pub environment: Environment,
+    pub url: String,
+}
+
+/// A saved connection the Bookshop's exports attach: the name SQL calls
+/// it by, the saved connection's own name and environment, and the server
+/// it reaches, as a URL with its login.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Attached {
+    pub name: String,
+    pub connection: String,
+    pub environment: Environment,
+    pub url: String,
 }
 
 /// Another saved connection to the scenario's database, for a scene to
@@ -89,6 +156,9 @@ pub struct Outro {
 pub enum Database {
     /// The Bookshop fixture, written afresh for each run.
     Bookshop,
+    /// The Bookshop's exports (CSV, Parquet, JSON and a `.duckdb` file),
+    /// written afresh for each run, as a Files connection.
+    BookshopExports,
     /// A SQLite file, opened read-only.
     File(PathBuf),
 }
@@ -131,6 +201,11 @@ pub enum Step {
     Open(String),
     /// The node with this label, or else this painted text, clicked.
     Click(String),
+    /// The button with this label clicked, and the folder picker it opens
+    /// answered with the Bookshop's exports.
+    Pick(String),
+    /// What has this label, scrolled into view where it is out of it.
+    Scroll(String),
     /// The command's key, `times` times, with its keycap.
     Command {
         command: Command,
@@ -210,8 +285,69 @@ pub fn parse(text: &str, dir: &Path) -> Result<Scenario, String> {
     };
     let database = match file.database.as_deref() {
         None | Some("bookshop") => Database::Bookshop,
+        Some("bookshop-exports") => Database::BookshopExports,
         Some(path) => Database::File(dir.join(path)),
     };
+    if database == Database::BookshopExports {
+        // Both stand for a SQLite file: another connection to it, and a
+        // copy of it a save is answered from.
+        if !file.connections.is_empty() {
+            return Err("the Bookshop's exports have no [[connection]]".into());
+        }
+        if file.meanwhile.is_some() {
+            return Err("the Bookshop's exports have no meanwhile".into());
+        }
+    } else if !file.attach.is_empty() {
+        return Err("only the Bookshop's exports have an [[attach]]".into());
+    }
+    match file.start {
+        // The dialog opens the exports' folder, and attaches what it is
+        // told to there.
+        Start::Connections => {
+            if database != Database::BookshopExports {
+                return Err("only the Bookshop's exports start at the connections".into());
+            }
+            if !file.attach.is_empty() {
+                return Err(
+                    "starting at the connections, the dialog attaches: no [[attach]]".into(),
+                );
+            }
+        }
+        Start::Connected => {
+            if !file.saved.is_empty() {
+                return Err("a [[saved]] is for start = \"connections\"".into());
+            }
+        }
+    }
+    for (index, attached) in file.attach.iter().enumerate() {
+        let number = index + 1;
+        if attached.name.trim().is_empty() || attached.connection.trim().is_empty() {
+            return Err(format!("attach {number} needs a name and a connection"));
+        }
+        // DuckDB folds an unquoted name's ASCII case, not the rest.
+        if file.attach[..index]
+            .iter()
+            .any(|earlier| earlier.name.eq_ignore_ascii_case(&attached.name))
+        {
+            return Err(format!("two attached are called {:?}", attached.name));
+        }
+        tabletist_db::ConnectSpec::from_url(&attached.url)
+            .map_err(|error| format!("attach {number}'s url: {error}"))?;
+    }
+    for (index, saved) in file.saved.iter().enumerate() {
+        let number = index + 1;
+        if saved.connection.trim().is_empty() {
+            return Err(format!("saved {number} needs a connection"));
+        }
+        if file.saved[..index]
+            .iter()
+            .any(|earlier| earlier.connection == saved.connection)
+        {
+            return Err(format!("two saved are called {:?}", saved.connection));
+        }
+        tabletist_db::ConnectSpec::from_url(&saved.url)
+            .map_err(|error| format!("saved {number}'s url: {error}"))?;
+    }
     for (index, saved) in file.connections.iter().enumerate() {
         if saved.name.trim().is_empty() {
             return Err(format!("connection {} has no name", index + 1));
@@ -233,17 +369,33 @@ pub fn parse(text: &str, dir: &Path) -> Result<Scenario, String> {
                 .read(look)
                 .map_err(|error| format!("scene {}{error}", index + 1))
         })
-        .collect::<Result<_, String>>()?;
+        .collect::<Result<Vec<_>, String>>()?;
+    // The only folder a pick has to answer with.
+    let picks = scenes.iter().any(|scene| match scene {
+        Scene::Shot { steps, .. } => steps.iter().any(|step| matches!(step, Step::Pick(_))),
+        Scene::Slide { .. } => false,
+    });
+    if picks && database != Database::BookshopExports {
+        return Err(
+            "a pick answers with the Bookshop's exports: database = \"bookshop-exports\"".into(),
+        );
+    }
     Ok(Scenario {
         title: file.title,
         database,
+        start: file.start,
         look,
         tempo: file.tempo,
         voice,
+        speak: file.speak,
+        music: file.music,
+        camera: file.camera,
         intro,
         outro,
         connections: file.connections,
         meanwhile,
+        attach: file.attach,
+        saved: file.saved,
         scenes,
     })
 }
@@ -254,15 +406,27 @@ pub fn parse(text: &str, dir: &Path) -> Result<Scenario, String> {
 struct File {
     title: String,
     database: Option<String>,
+    #[serde(default)]
+    start: Start,
     look: Option<String>,
     #[serde(default = "tempo")]
     tempo: u32,
     voice: Option<String>,
+    #[serde(default = "yes")]
+    speak: bool,
+    #[serde(default)]
+    music: Music,
+    #[serde(default)]
+    camera: Camera,
     intro: Option<RawIntro>,
     outro: Option<RawOutro>,
     #[serde(rename = "connection", default)]
     connections: Vec<Saved>,
     meanwhile: Option<String>,
+    #[serde(default)]
+    attach: Vec<Attached>,
+    #[serde(default)]
+    saved: Vec<Attachable>,
     #[serde(rename = "scene", default)]
     scenes: Vec<RawScene>,
 }
@@ -301,6 +465,10 @@ fn length(beats: Option<f64>) -> Result<Option<f64>, String> {
         }
         beats => Ok(beats),
     }
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn tempo() -> u32 {
@@ -387,6 +555,8 @@ impl RawScene {
 struct RawStep {
     open: Option<String>,
     click: Option<String>,
+    pick: Option<String>,
+    scroll: Option<String>,
     command: Option<String>,
     key: Option<String>,
     press: Option<String>,
@@ -401,6 +571,8 @@ impl RawStep {
         let RawStep {
             open,
             click,
+            pick,
+            scroll,
             command,
             key,
             press,
@@ -411,13 +583,17 @@ impl RawStep {
         let names = [
             open.is_some(),
             click.is_some(),
+            pick.is_some(),
+            scroll.is_some(),
             command.is_some(),
             press.is_some(),
             typed.is_some(),
             hold.is_some(),
         ];
         if names.iter().filter(|named| **named).count() != 1 {
-            return Err("a step is one of open, click, command, press, type or hold".into());
+            return Err(
+                "a step is one of open, click, pick, scroll, command, press, type or hold".into(),
+            );
         }
         if key.is_some() && command.is_none() {
             return Err("only a command takes a key".into());
@@ -434,6 +610,12 @@ impl RawStep {
         }
         if let Some(text) = click {
             return Ok(Step::Click(text));
+        }
+        if let Some(text) = pick {
+            return Ok(Step::Pick(text));
+        }
+        if let Some(text) = scroll {
+            return Ok(Step::Scroll(text));
         }
         if let Some(id) = command {
             return command_step(look, &id, key.as_deref(), times);
@@ -455,7 +637,9 @@ impl RawStep {
             Some(seconds) => Err(format!(
                 "hold {seconds} is not above 0 and up to {LONGEST_HOLD}"
             )),
-            None => Err("a step is one of open, click, command, press, type or hold".into()),
+            None => Err(
+                "a step is one of open, click, pick, scroll, command, press, type or hold".into(),
+            ),
         }
     }
 }
@@ -517,7 +701,7 @@ fn strokes(keys: &str) -> Result<Keys, String> {
 mod tests {
     use std::path::Path;
 
-    use super::{Database, Intro, Keys, Look, Outro, Saved, Scene, Step, load, parse};
+    use super::{Database, Intro, Keys, Look, Outro, Saved, Scene, Start, Step, load, parse};
     use crate::env::Environment;
     use crate::keymap::{Command, Mods, Stroke};
 
@@ -778,6 +962,191 @@ steps = [{ hold = 1 }]
     }
 
     #[test]
+    fn the_bookshop_s_exports_attach_saved_connections() {
+        let scenario = read(
+            r#"
+title = "Files"
+database = "bookshop-exports"
+
+[[attach]]
+name = "bookshop_development"
+connection = "Bookshop"
+environment = "dev"
+url = "postgres://tabletist:tabletist@localhost:55432/bookshop"
+
+[[scene]]
+steps = [{ hold = 1 }]
+"#,
+        )
+        .unwrap();
+        assert_eq!(scenario.database, Database::BookshopExports);
+        assert_eq!(
+            scenario.attach,
+            [super::Attached {
+                name: "bookshop_development".into(),
+                connection: "Bookshop".into(),
+                environment: Environment::Dev,
+                url: "postgres://tabletist:tabletist@localhost:55432/bookshop".into(),
+            }]
+        );
+        let attach = |name: &str, url: &str| {
+            format!(
+                "[[attach]]\nname = \"{name}\"\nconnection = \"Bookshop\"\n\
+                 environment = \"dev\"\nurl = \"{url}\"\n"
+            )
+        };
+        let pg = "postgres://localhost/bookshop";
+        let scene = "[[scene]]\nsteps = [{ hold = 1 }]\n";
+        for (text, said) in [
+            (
+                format!("database = \"bookshop\"\n{}", attach("shop", pg)),
+                "only the Bookshop's exports have an [[attach]]",
+            ),
+            (
+                format!(
+                    "database = \"bookshop-exports\"\n{}{}",
+                    attach("shop", pg),
+                    attach("shop", pg)
+                ),
+                "two attached are called \"shop\"",
+            ),
+            (
+                format!(
+                    "database = \"bookshop-exports\"\n{}{}",
+                    attach("shop", pg),
+                    attach("SHOP", pg)
+                ),
+                "two attached are called \"SHOP\"",
+            ),
+            (
+                format!("database = \"bookshop-exports\"\n{}", attach(" ", pg)),
+                "attach 1 needs a name and a connection",
+            ),
+            (
+                format!(
+                    "database = \"bookshop-exports\"\n{}",
+                    attach("shop", "nowhere")
+                ),
+                "attach 1's url: ",
+            ),
+            (
+                "database = \"bookshop-exports\"\nmeanwhile = \"UPDATE books SET price = 1\"\n"
+                    .into(),
+                "the Bookshop's exports have no meanwhile",
+            ),
+            (
+                "database = \"bookshop-exports\"\n[[connection]]\nname = \"B\"\n\
+                 environment = \"production\"\n"
+                    .into(),
+                "the Bookshop's exports have no [[connection]]",
+            ),
+        ] {
+            let error = read(&format!("title = \"T\"\n{text}{scene}")).unwrap_err();
+            assert!(error.starts_with(said), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_exports_can_start_at_the_connections_with_saved_ones_to_attach() {
+        let scenario = read(
+            "title = \"T\"\ndatabase = \"bookshop-exports\"\nstart = \"connections\"\n\
+             [[saved]]\nconnection = \"Bookshop\"\nenvironment = \"dev\"\n\
+             url = \"postgres://tabletist:tabletist@localhost:55432/bookshop?sslmode=disable\"\n\
+             [[scene]]\nsteps = [{ hold = 1 }]\n",
+        )
+        .unwrap();
+        assert_eq!(scenario.start, Start::Connections);
+        assert_eq!(scenario.saved[0].connection, "Bookshop");
+        assert_eq!(scenario.saved[0].environment, Environment::Dev);
+        let plain = read("title = \"T\"\n[[scene]]\nsteps = [{ hold = 1 }]\n").unwrap();
+        assert_eq!(plain.start, Start::Connected);
+        assert!(plain.saved.is_empty());
+        let saved = |connection: &str, url: &str| {
+            format!(
+                "[[saved]]\nconnection = \"{connection}\"\nenvironment = \"dev\"\nurl = \"{url}\"\n"
+            )
+        };
+        let pg = "postgres://localhost/bookshop";
+        let start = "database = \"bookshop-exports\"\nstart = \"connections\"\n";
+        for (text, said) in [
+            (
+                "database = \"bookshop\"\nstart = \"connections\"\n".to_owned(),
+                "only the Bookshop's exports start at the connections".to_owned(),
+            ),
+            (
+                format!("database = \"bookshop-exports\"\n{}", saved("B", pg)),
+                "a [[saved]] is for start = \"connections\"".to_owned(),
+            ),
+            (
+                format!(
+                    "{start}[[attach]]\nname = \"b\"\nconnection = \"B\"\n\
+                     environment = \"dev\"\nurl = \"{pg}\"\n"
+                ),
+                "starting at the connections, the dialog attaches: no [[attach]]".to_owned(),
+            ),
+            (
+                format!("{start}{}", saved(" ", pg)),
+                "saved 1 needs a connection".to_owned(),
+            ),
+            (
+                format!("{start}{}{}", saved("Bookshop", pg), saved("Bookshop", pg)),
+                "two saved are called \"Bookshop\"".to_owned(),
+            ),
+        ] {
+            let error = read(&format!(
+                "title = \"T\"\n{text}[[scene]]\nsteps = [{{ hold = 1 }}]\n"
+            ))
+            .unwrap_err();
+            assert_eq!(error, said);
+        }
+        let error = read(&format!(
+            "title = \"T\"\n{start}{}[[scene]]\nsteps = [{{ hold = 1 }}]\n",
+            saved("Bookshop", "nowhere")
+        ))
+        .unwrap_err();
+        assert!(error.starts_with("saved 1's url: "), "{error}");
+        let error = read("title = \"T\"\nstart = \"dialog\"\n[[scene]]\nsteps = [{ hold = 1 }]\n")
+            .unwrap_err();
+        assert!(error.contains("unknown variant `dialog`"), "{error}");
+    }
+
+    #[test]
+    fn a_pick_names_the_button_whose_picker_it_answers() {
+        let scenario = read(
+            "title = \"T\"\ndatabase = \"bookshop-exports\"\nstart = \"connections\"\n\
+             [[scene]]\nsteps = [{ pick = \"Choose a folder\" }]\n",
+        )
+        .unwrap();
+        let (_, steps) = shot(&scenario.scenes[0]);
+        assert_eq!(steps[0], Step::Pick("Choose a folder".into()));
+        let error = read("title = \"T\"\n[[scene]]\nsteps = [{ pick = \"Choose a folder\" }]\n")
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "a pick answers with the Bookshop's exports: database = \"bookshop-exports\""
+        );
+        let error = refused("{ pick = \"Choose a folder\", click = \"Files\" }");
+        assert!(error.contains("a step is one of"), "{error}");
+    }
+
+    #[test]
+    fn a_scroll_names_what_it_brings_into_view() {
+        let scenario = read(
+            "title = \"T\"\n[[scene]]\n\
+             steps = [{ scroll = \"Join with saved connections, None attached, optional\" }]\n",
+        )
+        .unwrap();
+        let (_, steps) = shot(&scenario.scenes[0]);
+        assert_eq!(
+            steps[0],
+            Step::Scroll("Join with saved connections, None attached, optional".into())
+        );
+        let error = refused("{ scroll = \"Join with saved connections\", click = \"Files\" }");
+        assert!(error.contains("a step is one of"), "{error}");
+        assert!(error.contains("scroll"), "{error}");
+    }
+
+    #[test]
     fn what_a_scenario_cannot_say_is_refused_with_where() {
         for (step, said) in [
             (
@@ -910,6 +1279,38 @@ say = "Download it today."
         assert_eq!(scenario.voice, "Ava (Premium)");
         assert_eq!(scenario.intro, Intro::default());
         assert_eq!(scenario.outro, Outro::default());
+    }
+
+    #[test]
+    fn a_scenario_may_keep_its_lines_unspoken_and_its_music_calm() {
+        let scenario = read(
+            "title = \"T\"\nspeak = false\nmusic = \"calm\"\n[[scene]]\nsay = \"Open a folder.\"\nsteps = [{ hold = 1 }]\n",
+        )
+        .unwrap();
+        assert!(!scenario.speak);
+        assert_eq!(scenario.music, super::Music::Calm);
+        let spoken = read("title = \"T\"\n[[scene]]\nsteps = [{ hold = 1 }]\n").unwrap();
+        assert!(spoken.speak);
+        assert_eq!(spoken.music, super::Music::Band);
+    }
+
+    #[test]
+    fn a_scenario_may_keep_its_camera_still() {
+        let still =
+            read("title = \"T\"\ncamera = \"still\"\n[[scene]]\nsteps = [{ hold = 1 }]\n").unwrap();
+        assert_eq!(still.camera, super::Camera::Still);
+        let following = read("title = \"T\"\n[[scene]]\nsteps = [{ hold = 1 }]\n").unwrap();
+        assert_eq!(following.camera, super::Camera::Follow);
+        let error = read("title = \"T\"\ncamera = \"shaky\"\n[[scene]]\nsteps = [{ hold = 1 }]\n")
+            .unwrap_err();
+        assert!(error.contains("camera"), "{error}");
+    }
+
+    #[test]
+    fn the_music_is_the_band_or_calm() {
+        let error = read("title = \"T\"\nmusic = \"loud\"\n[[scene]]\nsteps = [{ hold = 1 }]\n")
+            .unwrap_err();
+        assert!(error.contains("music"), "{error}");
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { schedule, place, film, FPS, REACH, WIDTH, HEIGHT } = require("./director.js");
+const { schedule, place, film, READ_WORD, FPS, REACH, WIDTH, HEIGHT } = require("./director.js");
 
 // A record as the runner writes one.
 const record = (events, scenes = [{ caption: "Open a table." }], tempo = 120) => ({
@@ -256,6 +256,16 @@ test("the camera shows the whole window for a slide, and a bell marks it", () =>
   assert.ok(timeline.sounds.some(s => s.kind === "bell" && Math.abs(s.at - card.from) < 1e-9));
 });
 
+test("each frame of a scroll is shown, a moment apart, and makes no sound", () => {
+  const area = [270, 98, 930, 660];
+  const scrolled = [1, 2, 3, 4].map(frame => ({ scene: 0, frame, kind: "scroll", rect: area }));
+  const timeline = schedule(record(scrolled));
+  assert.deepEqual(timeline.frames.map(f => f[1]), [0, 1, 2, 3, 4]);
+  const at = timeline.frames.slice(1).map(f => f[0]);
+  for (let i = 1; i < at.length; i++) assert.ok(Math.abs(at[i] - at[i - 1] - 0.04) < 1e-9, at.join());
+  assert.ok(timeline.sounds.every(s => s.kind === "bell"), timeline.sounds.map(s => s.kind).join());
+});
+
 test("an event the director does not know stops it", () => {
   assert.throws(() => place(record([{ scene: 0, frame: 1, kind: "teleport" }])), /teleport/);
 });
@@ -272,6 +282,85 @@ test("a long line lengthens its scene, with room after it, on a half bar", () =>
   assert.ok(scene.to >= scene.from + 0.2 + 6 + 0.4 - 1e-9, `${scene.to - scene.from} s`);
   assert.ok(scene.to < scene.from + 0.2 + 6 + 0.4 + bar / 2, `${scene.to - scene.from} s`);
   assert.equal(scene.to % (bar / 2), 0);
+});
+
+test("a calm video's read line ends its scene when it is read, off the grid", () => {
+  const events = [{ scene: 0, frame: 1, kind: "command", keys: "⌘F", rect }];
+  const line = "Test reads every file to its end, and says which one won't read, and why.";
+  const read = { ...record(events, [{ say: line }]), speak: false, music: "calm" };
+  const scene = place(read).scenes[0];
+  const said = 0.2 + READ_WORD * 15;
+  assert.ok(Math.abs(scene.to - scene.from - said) < 1e-9, `${scene.to - scene.from} s, not ${said} s`);
+  // With the band, the same line's scene ends on a half bar.
+  const { scenes, bar } = place({ ...read, music: "band" });
+  assert.equal(scenes[0].to % (bar / 2), 0);
+  assert.ok(scenes[0].to - scenes[0].from > said);
+});
+
+test("over a calm bed the next scene sets off as a line ends, and its own line waits for it", () => {
+  const click = scene => ({ scene, frame: scene + 1, kind: "click", rect });
+  const line = "Test reads every file to its end and says which one won't read.";
+  const read = {
+    ...record([click(0), click(1)], [{ say: line }, { say: "Then the next." }]),
+    speak: false,
+    music: "calm",
+  };
+  const { scenes, voices } = place(read);
+  const ends = voices[0].at + voices[0].seconds;
+  // The first scene ends 0.6 s before its line is read...
+  assert.ok(Math.abs(scenes[0].to - (ends - 0.6)) < 1e-9, `${scenes[0].to} s, the line ends at ${ends} s`);
+  // ...and the next line shows only once it is.
+  assert.ok(Math.abs(voices[1].at - ends) < 1e-9, `${voices[1].at} s, not ${ends} s`);
+  const shown = schedule(read).subtitles;
+  for (let i = 1; i < shown.length; i++) assert.ok(shown[i].from >= shown[i - 1].to - 1e-9, "two subtitles at once");
+});
+
+test("over a calm bed a line read waits for a flash card's line, and the card keeps its beats", () => {
+  const read = {
+    ...record(
+      [{ scene: 1, frame: 1, kind: "click", rect }],
+      [{ slide: "Files", beats: 1, say: "First line." }, { say: "Next line." }],
+    ),
+    speak: false,
+    music: "calm",
+  };
+  const { scenes, voices, beat } = place(read);
+  assert.ok(Math.abs(scenes[0].to - scenes[0].from - beat) < 1e-9, "the card keeps its one beat");
+  const ends = voices[0].at + voices[0].seconds;
+  assert.ok(voices[1].at >= ends - 1e-9, `the next line at ${voices[1].at} s, the card's ends at ${ends} s`);
+});
+
+test("over a calm bed the video ends after its last queued line read, and its tail", () => {
+  const card = { slide: "Files", beats: 1, say: "First line." };
+  const read = {
+    ...record([{ scene: 0, frame: 1, kind: "click", rect }], [card, card, card]),
+    speak: false,
+    music: "calm",
+  };
+  const { voices, duration } = place(read);
+  const last = voices[voices.length - 1];
+  assert.ok(duration >= last.at + last.seconds + 1.2 - 1e-9, `the video ends at ${duration} s, its last line at ${last.at + last.seconds} s`);
+});
+
+test("over a calm bed a line read past an outro fixed in beats stops the run", () => {
+  const card = { slide: "Files", beats: 1, say: "First line." };
+  const read = {
+    ...record([{ scene: 0, frame: 1, kind: "click", rect }], [card, card, card]),
+    speak: false,
+    music: "calm",
+    outro: { beats: 1 },
+  };
+  assert.throws(() => place(read), /runs past the outro/);
+});
+
+test("over a band a line read past an outro fixed in beats stops the run too", () => {
+  const card = { slide: "Files", beats: 1, say: "A first line, read for longer than its one beat lasts." };
+  const read = {
+    ...record([{ scene: 0, frame: 1, kind: "click", rect }], [card]),
+    speak: false,
+    outro: { beats: 1 },
+  };
+  assert.throws(() => place(read), /runs past the outro/);
 });
 
 test("a short line changes nothing", () => {
@@ -345,6 +434,35 @@ test("a spoken shot shows its line as subtitles, not its caption", () => {
   assert.equal(sub.text, "Open a table, and it is just there.");
   assert.equal(sub.from, timeline.voices[0].at);
   assert.ok(sub.to >= sub.from + 2, `${sub.to - sub.from} s`);
+});
+
+test("an unspoken line is read: subtitles, no voice, as long as reading it", () => {
+  const line = "Pick the folder: each file becomes a table.";
+  const timeline = schedule({
+    ...record([{ scene: 0, frame: 1, kind: "command", keys: "⌘F", rect }], [{ caption: null, say: line }]),
+    speak: false,
+  });
+  assert.deepEqual(timeline.voices, []);
+  assert.equal(timeline.subtitles.map(s => s.text).join(" "), line);
+  const scene = timeline.scenes[0];
+  assert.ok(scene.to - scene.from >= READ_WORD * 8, "the scene lasts while the line is read");
+  assert.equal(timeline.speak, false);
+});
+
+test("an unspoken line needs no speech file", () => {
+  assert.doesNotThrow(() => schedule({
+    ...record([{ scene: 0, frame: 1, kind: "command", keys: "⌘F", rect }], [{ caption: null, say: "Test it." }]),
+    speak: false,
+  }));
+});
+
+test("an unspoken line in a reel still gives subtitles", () => {
+  const timeline = schedule({
+    ...record([{ scene: 0, frame: 1, kind: "command", keys: "⌘F", rect }], [{ ...cut("Open", 4), say: "Open a table." }]),
+    speak: false,
+  });
+  assert.deepEqual(timeline.voices, []);
+  assert.equal(timeline.subtitles.map(s => s.text).join(" "), "Open a table.");
 });
 
 test("a scenario that says nothing keeps its captions", () => {
@@ -459,6 +577,15 @@ test("the camera cuts straight to a cut's framing, then pushes in slowly", () =>
   assert.ok(timeline.camera[at - 1].x > 650, `before the cut x ${timeline.camera[at - 1].x}`);
   assert.ok(timeline.camera[at].x < 550, `after the cut x ${timeline.camera[at].x}`);
   assert.ok(timeline.cuts.some(c => Math.abs(c - two.from) < 1e-9), "the cut is not listed");
+});
+
+test("a cut of a scroll frames all of what scrolls, not its left as a typed field's", () => {
+  const area = [40, 300, 1140, 360];
+  const events = [1, 2, 3, 4].map(frame => ({ scene: 0, frame, kind: "scroll", rect: area }));
+  const timeline = schedule(record(events, [cut("Scroll", 4)]));
+  const first = timeline.camera[Math.ceil(timeline.scenes[0].from * FPS - 1e-9)];
+  assert.ok(Math.abs(first.x - 590) < 20, `the camera looks at x ${first.x}, not the area's middle`);
+  assert.ok(first.zoom < 1.5, `zoomed in to ${first.zoom}, past the area's width`);
 });
 
 test("flash cards in a row cut hard on their beats, and the outro hits after them", () => {
@@ -617,4 +744,38 @@ test("the hook's number counts up to land just before the voice says it", () => 
   assert.equal(plain.intro.count, null);
   const narrated = schedule(record(events));
   assert.ok(!("count" in narrated.intro) && !("words" in narrated.intro));
+});
+
+test("a calm video rings no bell and lands no hit", () => {
+  const events = [{ scene: 1, frame: 1, kind: "command", keys: "⌘F", rect }];
+  const scenes = [{ caption: null, slide: "Files", text: "Open a file." }, cut("Join", 4)];
+  const kindsOf = extra => schedule({ ...record(events, scenes), speak: false, ...extra }).sounds.map(s => s.kind);
+  const band = kindsOf({});
+  assert.ok(band.includes("bell") && band.includes("hit"), band.join(","));
+  const calm = kindsOf({ music: "calm" });
+  assert.ok(!calm.includes("bell") && !calm.includes("hit"), calm.join(","));
+});
+
+test("a calm video types, presses and runs without a sound; a click is still heard", () => {
+  const events = [
+    ...typing("SELECT"),
+    { scene: 0, frame: 8, kind: "press", keys: "esc", rect },
+    { scene: 0, frame: 9, kind: "command", keys: "⌘↩", rect },
+    { scene: 0, frame: 10, kind: "click", rect, where: { x: 150, y: 110 } },
+  ];
+  const kindsOf = extra => schedule({ ...record(events), speak: false, ...extra }).sounds.map(s => s.kind);
+  assert.ok(kindsOf({}).includes("key"));
+  assert.deepEqual(kindsOf({ music: "calm" }), ["click"]);
+});
+
+test("a still camera shows the whole window throughout", () => {
+  const events = [...typing("SELECT 1"), { scene: 0, frame: 10, kind: "click", rect, where: { x: 150, y: 110 } }];
+  const moving = schedule({ ...record(events), speak: false }).camera;
+  assert.ok(moving.some(c => c.zoom > 1.01), "a camera that follows zooms in");
+  const still = schedule({ ...record(events), speak: false, camera: "still" }).camera;
+  for (const c of still) {
+    assert.equal(c.zoom, 1);
+    assert.equal(c.x, WIDTH / 2);
+    assert.equal(c.y, HEIGHT / 2);
+  }
 });

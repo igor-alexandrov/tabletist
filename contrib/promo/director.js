@@ -29,6 +29,9 @@
   // A line the voice says starts this far into its shot, and its scene
   // keeps this much room after it.
   const VOICE_IN = 0.2, VOICE_ROOM = 0.4;
+  // Over a calm bed, the next shot sets off this long before a line read
+  // ends: its pointer is on the way as the line goes.
+  const OVERLAP = 0.6;
   // A slide's line starts once its headline is up: index.html raises the
   // headline from HEADLINE.start into the slide, a word every
   // HEADLINE.word seconds, each taking HEADLINE.rise to be read.
@@ -45,6 +48,9 @@
   // How long a click, a command or a key holds before the next step.
   const STEP = 0.25;
   const KEYCAP = 0.8;
+  // How long each frame of a scroll shows: the runner writes one each
+  // time what scrolls has moved a little.
+  const SCROLL_FRAME = 0.04;
   // The pause between the last typed character and a key (Enter, Run).
   const AFTER_TYPING = 0.3;
   // The spotlight lights an event a moment before it happens.
@@ -129,14 +135,20 @@
   // What the voice says of `owner` (a scene, the intro, the outro) and how
   // long it takes, or null where it says nothing. render.cjs measures each
   // line before the director runs.
-  function spoken(owner) {
+  // With `speak` off the line is only read: it has no file, and takes the
+  // time it takes to read.
+  function spoken(owner, record) {
     if (!owner || !owner.say) return null;
+    if (record && record.speak === false) {
+      return { text: owner.say, file: null, seconds: Math.max(READ_LEAST, READ_WORD * words(owner.say)), read: true };
+    }
     if (!owner.speech) throw new Error(`a line to say was not measured: "${owner.say}"`);
     return { text: owner.say, file: owner.speech.file, seconds: owner.speech.seconds };
   }
 
-  // A line said from `at`: when it ends, with its room after.
-  const heard = (voice, at) => (voice ? at + voice.seconds + VOICE_ROOM : 0);
+  // A line said from `at`: when it ends, with its room after. A line read
+  // needs no breath after it: the next takes its place.
+  const heard = (voice, at) => (voice ? at + voice.seconds + (voice.read ? 0 : VOICE_ROOM) : 0);
 
   // Whether a scene, the intro or the outro lasts a fixed number of beats.
   const fixed = owner => Boolean(owner && owner.beats);
@@ -156,18 +168,33 @@
   function place(record) {
     const beat = 60 / record.tempo, bar = 4 * beat;
     const random = seeded(record.title);
+    // A calm bed has no beat to land on: its scenes end when they are done.
+    const calm = record.music === "calm";
     const timed = [], scenes = [], voices = [];
+    // When the last line read leaves the screen. Over a calm bed a line
+    // read, of a card or a shot, shows once it has: the line is pushed at
+    // `at` or then, whichever is later, and where it was pushed is given
+    // back. What it is in keeps its length.
+    let readUntil = 0;
+    const say = (voice, at) => {
+      if (voice.read) {
+        if (calm) at = Math.max(at, readUntil);
+        readUntil = Math.max(readUntil, at + voice.seconds);
+      }
+      voices.push({ at, ...voice });
+      return at;
+    };
     let pointer = { x: WIDTH * 0.7, y: HEIGHT * 0.75 };
     // The intro is a bar, or as long as its line and the beat its card
     // takes to leave; with beats, exactly that many, its line running on
     // into the first scene if it is longer.
-    const opening = spoken(record.intro);
+    const opening = spoken(record.intro, record);
     let t;
     if (fixed(record.intro)) {
-      if (opening) voices.push({ at: HOOK_VOICE, ...opening });
+      if (opening) say(opening, HOOK_VOICE);
       t = record.intro.beats * beat;
     } else {
-      if (opening) voices.push({ at: CARD_VOICE, ...opening });
+      if (opening) say(opening, CARD_VOICE);
       t = Math.max(bar, onGrid(heard(opening, CARD_VOICE) + beat, bar / 2));
     }
     const named = record.intro || {};
@@ -179,10 +206,10 @@
     }
     record.scenes.forEach((scene, index) => {
       const from = t;
-      const voice = spoken(scene);
+      const voice = spoken(scene, record);
       // A flash card: exactly its beats, whatever it says.
       if (scene.slide && fixed(scene)) {
-        if (voice) voices.push({ at: from + VOICE_IN, ...voice });
+        if (voice) say(voice, from + VOICE_IN);
         const to = from + scene.beats * beat;
         scenes.push({ from, to, caption: null, slide: { title: scene.slide, text: scene.text || null }, beats: scene.beats });
         t = to;
@@ -190,15 +217,16 @@
       }
       // A slide: the app is away, and only the words take time.
       if (scene.slide) {
-        const at = from + HEADLINE.start + HEADLINE.word * (words(scene.slide) - 1) + HEADLINE.rise;
-        if (voice) voices.push({ at, ...voice });
+        const up = from + HEADLINE.start + HEADLINE.word * (words(scene.slide) - 1) + HEADLINE.rise;
+        const at = voice ? say(voice, up) : up;
         const reading = from + Math.max(SLIDE_LEAST, SLIDE_WORD * words(`${scene.slide} ${scene.text || ""}`) + SLIDE_BUILD);
         const to = onGrid(Math.max(reading, heard(voice, at)), bar / 2);
         scenes.push({ from, to, caption: null, slide: { title: scene.slide, text: scene.text || null }, beats: null });
         t = to;
         return;
       }
-      if (voice) voices.push({ at: from + VOICE_IN, ...voice });
+      const read = calm && voice && voice.read;
+      const at = voice ? say(voice, from + VOICE_IN) : from + VOICE_IN;
       // A cut's steps are placed from its start, then squeezed into it.
       const cut = fixed(scene);
       const own = [];
@@ -233,6 +261,10 @@
             own.push({ ...event, at: now });
             break;
           }
+          case "scroll":
+            now += SCROLL_FRAME;
+            own.push({ ...event, at: now });
+            break;
           case "hold":
             now += event.seconds;
             break;
@@ -263,17 +295,30 @@
       now += SETTLE;
       const reading = caption ? Math.max(READ_LEAST, READ_WORD * words(caption)) : 0;
       // A scene ends on a half bar: the next starts on the beat, without
-      // waiting out a whole bar.
-      const to = onGrid(Math.max(now, from + reading, heard(voice, from + VOICE_IN)), bar / 2);
+      // waiting out a whole bar. Over a calm bed it ends when it is done,
+      // and nothing waits for the grid; the shot after it sets off before
+      // its line read ends.
+      const next = record.scenes[index + 1];
+      const early = read && next && !next.slide && !fixed(next) ? OVERLAP : 0;
+      const done = Math.max(now, from + reading, heard(voice, at) - early);
+      const to = calm ? done : onGrid(done, bar / 2);
       scenes.push({ from, to, caption, label, slide: null, beats: null });
       t = to;
     });
-    const closing = spoken(record.outro);
-    if (closing) voices.push({ at: t + CARD_VOICE, ...closing });
+    const closing = spoken(record.outro, record);
+    const said = closing ? say(closing, t + CARD_VOICE) - t : 0;
     // The outro is a bar and a half, or as long as its line and a breath;
-    // with beats, exactly that many.
-    const ending = closing ? onGrid(CARD_VOICE + closing.seconds + OUTRO_TAIL, bar / 2) : 0;
-    const duration = t + (fixed(record.outro) ? record.outro.beats * beat : Math.max(1.5 * bar, ending));
+    // with beats, exactly that many. The last line read may still be read
+    // as the outro starts (over a calm bed the lines wait for each other):
+    // an outro of its own length waits for it and a breath too, and one
+    // of fixed beats it runs past stops the run, as its music is cut to
+    // those beats.
+    const ending = closing ? onGrid(said + closing.seconds + OUTRO_TAIL, bar / 2) : 0;
+    const queued = onGrid(readUntil - t + OUTRO_TAIL, bar / 2);
+    if (fixed(record.outro) && readUntil > t + record.outro.beats * beat + 1e-9) {
+      throw new Error(`a line read ends at ${readUntil.toFixed(2)} s and runs past the outro's ${record.outro.beats} beats`);
+    }
+    const duration = t + (fixed(record.outro) ? record.outro.beats * beat : Math.max(1.5 * bar, ending, queued));
     // The hard cuts: wherever something of fixed length ends and another
     // of fixed length, or the outro, starts. No curtain moves there, and
     // the camera does not spring across it.
@@ -371,10 +416,11 @@
 
   // What a cut frames of an event: its rect, but of a key in a wide field
   // (the SQL editor: typing, Format, Run), only the left part, where the
-  // text is.
+  // text is. A pointer's event (a point, a click, a scroll) is framed whole.
   function near(event) {
     const [x0, y0, x1, y1] = event.rect;
-    return event.kind === "point" || event.kind === "click" ? event.rect : [x0, y0, Math.min(x1, x0 + TYPE_SPAN), y1];
+    const pointer = event.kind === "point" || event.kind === "click" || event.kind === "scroll";
+    return pointer ? event.rect : [x0, y0, Math.min(x1, x0 + TYPE_SPAN), y1];
   }
 
   // A cut's framing, `events` its own: its result. The rects of what it
@@ -440,7 +486,9 @@
   // camera: it lights the event of the moment. When the action stops, both
   // let go and show the whole window. In each of `shots`, the cuts, it is
   // set straight on the cut's framing at its first frame, and pushes in.
-  function film(timed, outro, duration, hold = 0, away = [], shots = []) {
+  // A `still` camera shows the whole window throughout, with no drift:
+  // only the spotlight follows what is done.
+  function film(timed, outro, duration, hold = 0, away = [], shots = [], still = false) {
     const framed = timed.filter(e => e.rect);
     const acts = timed.filter(e => e.kind !== "point");
     let target = WHOLE;
@@ -465,9 +513,9 @@
       // shows it whole, so it comes back as it left.
       const ending = t >= outro - LEAD || away.some(card => t >= card.from - LEAD && t < card.to);
       const since = ending ? null : quiet(acts, t);
-      const still = ending || since !== null;
+      const settled = ending || since !== null;
       let want = null;
-      if (still || t < hold) want = WHOLE;
+      if (still || settled || t < hold) want = WHOLE;
       else {
         const near = framed.filter(e => e.at > t - BEHIND && e.at <= t + LEAD + AHEAD);
         if (near.length) want = view(near.map(aim));
@@ -476,9 +524,9 @@
         moves.push({ at: t });
         target = want;
       }
-      const drift = target === WHOLE && since !== null ? DRIFT * (t - since) : 0;
+      const drift = !still && target === WHOLE && since !== null ? DRIFT * (t - since) : 0;
       if (!shot) spring(pos, vel, { x: target.x, y: target.y, zoom: target.zoom + drift }, 1 / FPS);
-      const now = still ? null : latest(framed, e => e.at <= t + GLOW);
+      const now = settled ? null : latest(framed, e => e.at <= t + GLOW);
       const [x0, y0, x1, y1] = now ? now.rect : [];
       spring(spot, spotVel, now ? lit(x0, y0, x1, y1) : WHOLE.area, 1 / FPS);
       camera.push({ ...pos });
@@ -529,11 +577,16 @@
   // What is heard when: a key for each character and key, a click, a tick
   // under a keycap (none in a cut), a soft bell as a slide comes in, a bell on the outro,
   // and in a reel a hit with it. In a cut, typing is heard a key every
-  // KEY_GAP at most. The camera's moves are silent.
-  function sounds(timed, outro, slides, random, reel) {
+  // KEY_GAP at most. The camera's moves are silent. A calm video keeps
+  // only the clicks: no key, tick, bell or hit.
+  function sounds(timed, outro, slides, random, reel, calm) {
     const all = [];
     let key = -Infinity;
     for (const e of timed) {
+      if (calm) {
+        if (e.kind === "click") all.push({ at: e.at, kind: "click", gain: 1 });
+        continue;
+      }
       if (e.kind === "type" && !(e.cut && e.at - key < KEY_GAP)) {
         all.push({ at: e.at, kind: "key", gain: 0.55 + 0.35 * random() });
         key = e.at;
@@ -545,9 +598,12 @@
       if (e.kind === "press" || e.kind === "command") key = e.at;
       if (e.kind === "click") all.push({ at: e.at, kind: "click", gain: 1 });
     }
-    for (const card of slides) all.push({ at: card.from, kind: "bell", gain: 0.45 });
-    all.push({ at: outro, kind: "bell", gain: 1 });
-    if (reel) all.push({ at: outro, kind: "hit", gain: 1 });
+    // A calm video has no bell and no hit: its bed is the pad alone.
+    if (!calm) {
+      for (const card of slides) all.push({ at: card.from, kind: "bell", gain: 0.45 });
+      all.push({ at: outro, kind: "bell", gain: 1 });
+      if (reel) all.push({ at: outro, kind: "hit", gain: 1 });
+    }
     return all.sort((a, b) => a.at - b.at);
   }
 
@@ -564,7 +620,9 @@
       if (!scene.beats || scene.slide) return [];
       return [{ from: scene.from, to: scene.to, view: result(timed.filter(e => e.scene === index), scene) }];
     });
-    const { camera, spot } = film(timed, outro, duration, intro.to + beat / 2, slides, shots);
+    // A still camera shows the whole window throughout, cuts and all.
+    const still = record.camera === "still";
+    const { camera, spot } = film(timed, outro, duration, intro.to + beat / 2, slides, still ? [] : shots, still);
     const reel = scenes.some(scene => scene.beats);
     return {
       title: record.title,
@@ -586,16 +644,19 @@
       clicks: timed.filter(e => e.kind === "click").map(e => ({ at: e.at, x: e.where.x, y: e.where.y })),
       // A cut has no keycap: its label stands alone.
       keycaps: timed.filter(e => e.kind === "command" && !e.cut).map(e => ({ at: e.at, until: e.at + KEYCAP, keys: e.keys })),
-      sounds: sounds(timed, outro, slides.filter(card => !card.beats), seeded(`${record.title} keys`), reel),
+      sounds: sounds(timed, outro, slides.filter(card => !card.beats), seeded(`${record.title} keys`), reel, record.music === "calm"),
       reel,
       cuts,
-      voices: voices.map(({ at, file, seconds, text }) => ({ at, file, seconds, text })),
-      // A reel's lines are heard, not read: its cards say the same.
-      subtitles: reel ? [] : subtitles(voices),
+      voices: voices.filter(v => v.file).map(({ at, file, seconds, text }) => ({ at, file, seconds, text })),
+      // A reel's lines are heard, not read: its cards say the same. An
+      // unspoken line is read, so it gets subtitles even in a reel.
+      subtitles: reel && record.speak !== false ? [] : subtitles(voices),
+      speak: record.speak !== false,
+      music: record.music || "band",
     };
   }
 
-  const api = { schedule, place, film, seeded, FPS, PICTURE, pull, REACH, WIDTH, HEIGHT };
+  const api = { schedule, place, film, seeded, READ_WORD, FPS, PICTURE, pull, REACH, WIDTH, HEIGHT };
   if (typeof module !== "undefined") module.exports = api;
   else globalThis.Director = api;
 })();

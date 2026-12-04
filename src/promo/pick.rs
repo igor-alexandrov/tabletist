@@ -13,13 +13,15 @@
 //!
 //! No GPU here, so the tests run in the normal suite.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use egui::accesskit::{NodeId, Role, TreeUpdate};
 
 /// A node a step's label could mean.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Candidate {
+    /// The node itself: a field, where a label stands for it.
+    pub id: NodeId,
     pub role: Role,
     /// In window points.
     pub rect: egui::Rect,
@@ -45,6 +47,13 @@ pub fn candidates(tree: &TreeUpdate, label: &str) -> Vec<Candidate> {
 }
 
 /// The nodes with bounds whose name passes `wanted`, whatever their role.
+/// A label that names a field (a row's "name" beside its text field,
+/// which egui ties to the field, not the field to its text) stands for
+/// the field: a click on what the label says means the field. A field
+/// named both ways, its text what its label says, is one candidate. A
+/// text field's text is a run inside it, named as the field is: the field
+/// is meant, so a run under a field that is a candidate is not one, even
+/// where its bounds run past the field's (egui keeps the whole row's).
 fn named(tree: &TreeUpdate, wanted: impl Fn(&str) -> bool) -> Vec<Candidate> {
     let parents: HashMap<NodeId, NodeId> = tree
         .nodes
@@ -56,12 +65,31 @@ fn named(tree: &TreeUpdate, wanted: impl Fn(&str) -> bool) -> Vec<Candidate> {
         .iter()
         .map(|(id, node)| (*id, node.role()))
         .collect();
-    tree.nodes
+    let mut labelled: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for (id, node) in &tree.nodes {
+        for label in node.labelled_by() {
+            labelled.entry(*label).or_default().push(*id);
+        }
+    }
+    let nodes: HashMap<NodeId, &egui::accesskit::Node> =
+        tree.nodes.iter().map(|(id, node)| (*id, node)).collect();
+    let mut seen = HashSet::new();
+    let found: Vec<Candidate> = tree
+        .nodes
         .iter()
         .filter(|(_, node)| node.label().or_else(|| node.value()).is_some_and(&wanted))
+        .flat_map(|(id, node)| match labelled.get(id) {
+            Some(fields) if node.role() == Role::Label => fields
+                .iter()
+                .filter_map(|field| Some((field, *nodes.get(field)?)))
+                .collect(),
+            _ => vec![(id, node)],
+        })
+        .filter(|(id, _)| seen.insert(**id))
         .filter_map(|(id, node)| {
             let bounds = node.bounds()?;
             Some(Candidate {
+                id: *id,
                 role: node.role(),
                 rect: egui::Rect::from_min_max(
                     egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
@@ -70,6 +98,19 @@ fn named(tree: &TreeUpdate, wanted: impl Fn(&str) -> bool) -> Vec<Candidate> {
                 over: over(&parents, &roles, *id),
             })
         })
+        .collect();
+    let fields: HashSet<NodeId> = found
+        .iter()
+        .filter(|one| one.role == Role::TextInput)
+        .map(|one| one.id)
+        .collect();
+    let in_field = |id: NodeId| {
+        std::iter::successors(parents.get(&id), |above| parents.get(above))
+            .any(|above| fields.contains(above))
+    };
+    found
+        .into_iter()
+        .filter(|one| one.role != Role::TextRun || !in_field(one.id))
         .collect()
 }
 
@@ -288,6 +329,153 @@ mod tests {
         let found = candidates(&window(), "title");
         assert_eq!(found.iter().filter(|one| one.over).count(), 1);
         assert_eq!(choose(found), Pick::One(rect(266.0, 282.0, 416.0, 310.0)));
+    }
+
+    #[test]
+    fn a_field_is_taken_by_its_text_not_the_run_inside_it() {
+        use Role::{GenericContainer, TextInput, TextRun, Window};
+        let window = tree(vec![
+            Laid(0, Window, None, None, vec![1]),
+            Laid(1, GenericContainer, None, None, vec![2]),
+            Laid(
+                2,
+                TextInput,
+                Some("bookshop_2"),
+                Some([714.0, 623.0, 904.0, 651.0]),
+                vec![3],
+            ),
+            Laid(
+                3,
+                TextRun,
+                Some("bookshop_2"),
+                Some([719.5, 628.0, 797.5, 645.0]),
+                vec![],
+            ),
+        ]);
+        assert_eq!(
+            choose(candidates(&window, "bookshop_2")),
+            Pick::One(rect(714.0, 623.0, 904.0, 651.0))
+        );
+    }
+
+    #[test]
+    fn a_field_is_taken_by_its_text_even_when_the_text_runs_past_it() {
+        use Role::{GenericContainer, TextInput, TextRun, Window};
+        let long: &'static str = "W".repeat(200).leak();
+        let window = tree(vec![
+            Laid(0, Window, None, None, vec![1]),
+            Laid(1, GenericContainer, None, None, vec![2, 4]),
+            Laid(
+                2,
+                TextInput,
+                Some(long),
+                Some([714.0, 623.0, 904.0, 651.0]),
+                vec![3],
+            ),
+            // egui keeps the whole row's bounds: far past the field.
+            Laid(
+                3,
+                TextRun,
+                Some(long),
+                Some([719.5, 628.0, 2719.5, 645.0]),
+                vec![],
+            ),
+            // Another run of the same text, in no field, is still a candidate.
+            Laid(
+                4,
+                TextRun,
+                Some(long),
+                Some([20.0, 20.0, 220.0, 37.0]),
+                vec![],
+            ),
+        ]);
+        let Pick::Ambiguous(found) = choose(candidates(&window, long)) else {
+            panic!("the field and the run outside it are two");
+        };
+        assert_eq!(
+            found.iter().map(|one| one.id).collect::<Vec<_>>(),
+            [NodeId(2), NodeId(4)]
+        );
+    }
+
+    #[test]
+    fn a_label_that_names_a_field_stands_for_the_field() {
+        use Role::{GenericContainer, Label, TextInput, Window};
+        let mut window = tree(vec![
+            Laid(0, Window, None, None, vec![1]),
+            Laid(1, GenericContainer, None, None, vec![2, 3]),
+            Laid(
+                2,
+                Label,
+                Some("name"),
+                Some([228.0, 143.0, 258.0, 160.0]),
+                vec![],
+            ),
+            Laid(
+                3,
+                TextInput,
+                None,
+                Some([392.0, 138.0, 971.0, 167.0]),
+                vec![],
+            ),
+        ]);
+        let field = window
+            .nodes
+            .iter_mut()
+            .find(|(id, _)| *id == NodeId(3))
+            .unwrap();
+        field.1.push_labelled_by(NodeId(2));
+        assert_eq!(
+            choose(candidates(&window, "name")),
+            Pick::One(rect(392.0, 138.0, 971.0, 167.0))
+        );
+    }
+
+    /// A row's "name" label tied to its field, the field's text `text`.
+    fn named_field(text: &'static str) -> TreeUpdate {
+        use Role::{GenericContainer, Label, TextInput, Window};
+        let mut window = tree(vec![
+            Laid(0, Window, None, None, vec![1]),
+            Laid(1, GenericContainer, None, None, vec![2, 3]),
+            Laid(
+                2,
+                Label,
+                Some("name"),
+                Some([228.0, 143.0, 258.0, 160.0]),
+                vec![],
+            ),
+            Laid(
+                3,
+                TextInput,
+                None,
+                Some([392.0, 138.0, 971.0, 167.0]),
+                vec![],
+            ),
+        ]);
+        let field = window
+            .nodes
+            .iter_mut()
+            .find(|(id, _)| *id == NodeId(3))
+            .unwrap();
+        field.1.push_labelled_by(NodeId(2));
+        field.1.set_value(text);
+        window
+    }
+
+    #[test]
+    fn a_field_named_as_its_label_says_is_one_field() {
+        let found = candidates(&named_field("name"), "name");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(choose(found), Pick::One(rect(392.0, 138.0, 971.0, 167.0)));
+    }
+
+    #[test]
+    fn a_label_s_field_is_named_by_its_own_node() {
+        let found = candidates(&named_field("bookshop-exports"), "name");
+        assert_eq!(
+            found.iter().map(|one| one.id).collect::<Vec<_>>(),
+            [NodeId(3)]
+        );
     }
 
     #[test]
