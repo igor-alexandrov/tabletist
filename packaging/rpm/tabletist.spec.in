@@ -39,12 +39,12 @@ Requires:       libxkbcommon
 Requires:       libwayland-client
 Requires:       libwayland-cursor
 Requires:       libwayland-egl
+# In an X11 session winit opens all of these before the window can open.
 Requires:       libX11
-# An X11 session's keyboard, cursors and screens.
-Recommends:     libxkbcommon-x11
-Recommends:     libXcursor
-Recommends:     libXi
-Recommends:     libXrandr
+Requires:       libX11-xcb
+Requires:       libXcursor
+Requires:       libXi
+Requires:       libxkbcommon-x11
 
 %description
 Tabletist is a native database client for PostgreSQL, MySQL, MariaDB,
