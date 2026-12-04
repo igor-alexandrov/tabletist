@@ -321,8 +321,8 @@ other way round.
    named `tabletist-<version>-<arch>.AppImage`), Windows (x64, arm64 `.zip`
    and `-setup.exe`) and macOS (universal `.dmg`), signs `checksums.txt`
    (`checksums.txt.sig`), publishes a GitHub release with both, then updates
-   the AUR and the Homebrew tap. A tag with a `-` (`v0.2.0-rc1`) is a
-   pre-release and skips both.
+   the AUR and the Homebrew tap and opens the winget-pkgs pull request. A
+   tag with a `-` (`v0.2.0-rc1`) is a pre-release and skips all three.
 
 Required: `TABLETIST_UPDATE_SIGNING_KEY`, an Ed25519 private key (PEM) in
 the `release-signing` environment, which only `v*` tags may use. The
@@ -339,7 +339,7 @@ Whoever can push a `v*` tag runs `release.yml` as it is at that tag, with
 the key: keep `v*` tags to the owner (a tag ruleset), or give the
 environment a required reviewer. `publish` creates the release as a draft
 and makes it public only once `checksums.txt.sig` is attached. When only
-the AUR job or the Homebrew tap job failed, use "Re-run failed jobs":
+the AUR, Homebrew tap or winget job failed, use "Re-run failed jobs":
 "Re-run all jobs" builds, signs and uploads everything again, and takes
 the release back to a draft while it does.
 
@@ -370,6 +370,12 @@ Optional secrets (each step skips with a notice without its own):
   The app's cask is Homebrew's own, `Casks/t/tabletist.rb` in
   Homebrew/homebrew-cask: Homebrew's autobump updates it, and a change to it
   is a pull request there.
+- `WINGET_TOKEN`: a classic token with `public_repo`, as komac needs.
+  `packaging/winget/komac.sh` opens a pull request adding the release to
+  `Tabletist.Tabletist` in microsoft/winget-pkgs, from the token owner's
+  fork. It does nothing, with a notice, until the package's first version
+  is in winget-pkgs (submitted by hand from `packaging/winget/render.sh`),
+  or when that version is already there.
 
 Dry run without publishing: `gh workflow run release.yml -f tag=v0.0.0-dry`.
 `packaging.yml` builds and installs the DMG, the Windows installer and the
