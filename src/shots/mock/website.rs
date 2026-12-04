@@ -14,8 +14,10 @@ const GRID: [(&str, Scene); 11] = [
         let tab = workspace(h);
         production_beside(h, tab);
     }),
+    // `book_images`, whose structure `structure()` is: the mockups'
+    // workspace opens `book_covers`.
     ("structure", |h| {
-        let tab = workspace(h);
+        let tab = super::super::workspace(h);
         let object_tab = h.app.workspace(tab).unwrap().active_tab.unwrap();
         h.app.apply(Action::SetView {
             tab,
