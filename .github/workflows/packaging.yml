@@ -224,6 +224,43 @@ jobs:
             grep -qx "$file" <<<"$files" || { echo "the package has no $file" >&2; exit 1; }
           done
 
+  # The rpm Fedora COPR builds, from this commit: the spec as release.yml
+  # renders it, built with Fedora's Rust and its %check running the tests,
+  # then installed, run, and owned by a package as the updater checks.
+  rpm:
+    name: Fedora rpm
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container: fedora:latest
+    steps:
+      - run: dnf install -y git rpm-build 'dnf-command(builddep)'
+      - uses: actions/checkout@v4
+      - name: Build the rpm
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          top="$HOME/rpmbuild"
+          mkdir -p "$top/SOURCES" "$top/SPECS"
+          archive="$top/SOURCES/tabletist-v0.0.0-source.tar.gz"
+          git archive --prefix=tabletist-0.0.0/ HEAD | gzip -n > "$archive"
+          printf '%s  tabletist-v0.0.0-source.tar.gz\n' "$(sha256sum "$archive" | cut -d' ' -f1)" > "$top/checksums.txt"
+          packaging/rpm/render.sh packaging/rpm/tabletist.spec.in 0.0.0 "$top/checksums.txt" > "$top/SPECS/tabletist.spec"
+          dnf builddep -y "$top/SPECS/tabletist.spec"
+          rpmbuild -ba "$top/SPECS/tabletist.spec"
+      - name: Install, run and remove
+        run: |
+          # dnf resolves the runtime requirements by name.
+          dnf install -y "$HOME"/rpmbuild/RPMS/"$(uname -m)"/tabletist-0.0.0-1.*.rpm
+          files="$(rpm -ql tabletist)"
+          for file in /usr/bin/tabletist /usr/share/applications/dev.tabletist.Tabletist.desktop \
+            /usr/share/icons/hicolor/scalable/apps/dev.tabletist.Tabletist.svg \
+            /usr/share/licenses/tabletist/LICENSE /usr/share/licenses/tabletist/THIRD_PARTY_NOTICES.md; do
+            grep -qx "$file" <<<"$files" || { echo "the package has no $file" >&2; exit 1; }
+          done
+          tabletist --version
+          # What fastframe-update asks before it says dnf updates Tabletist.
+          test "$(rpm -qf --queryformat '%{NAME}' /usr/bin/tabletist)" = tabletist
+          dnf remove -y tabletist
+          test ! -e /usr/bin/tabletist
 
   # The tap's formula as release.yml renders it, against the latest release:
   # `brew install igor-alexandrov/tabletist/tabletist` builds that release's
