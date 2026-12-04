@@ -200,4 +200,6 @@ check you ask for offers it anyway.
 :look[On macOS and Windows the window shows where the settings file is, and can reveal it in your file manager, export it, or reset the options of the pane it shows (on the Editor pane, every key of the `[editor.…]` tables). On the Agents pane, a reset leaves the server's switch as it is.]{mac win all}:look[The window shows where the settings file is, and can reveal it in your file manager, export it, or reset the options of the pane it shows (on the Editor pane, every key of the `[editor.…]` tables). On the Agents pane, a reset leaves the server's switch as it is.]{linux}
 :look[In the Omarchy look the file is shown beside the options.]{omarchy all}
 
+::::look{all}
 <a class="shot" href="/tabletist/assets/images/omarchy-settings.webp"><img src="/tabletist/assets/images/omarchy-settings.webp" alt="The Settings screen in the Omarchy look, with settings.toml beside the options" width="2880" height="1800" loading="lazy"></a>
+::::

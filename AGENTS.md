@@ -225,12 +225,17 @@ uses 24).
   at build time. Do not copy them into `docs/`. A page shows one as
   `<a class="shot" href="/tabletist/assets/images/name.webp"><img src="/tabletist/assets/images/name.webp" alt="..." width="2560" height="1600" loading="lazy"></a>`,
   with the picture's size if it is not 2560 by 1600.
-  The site's are lossless WebP, rendered from the scenes of `src/shots.rs`
-  (the Bookshop data, never a real project's). Where `name-dark.webp` sits
-  beside `name.webp`, the site shows it in dark mode by itself
-  (`docs/src/markdown/shots.mjs`): a page names the light one only. A
-  link whose class is more than `shot` is left alone, as on `your-look.md`,
-  which shows the other appearance than the reader's on purpose.
+  The site's are lossless WebP of the Bookshop data, never a real
+  project's: `docs/scripts/pictures.sh` renders every scene in every look
+  (`src/shots/mock/website.rs`) as `<look>-<scene>[-dark].webp`, with
+  `<look>` one of `macos`, `windows`, `linux` and `omarchy`. Look at each
+  one before a push: pictures go to GitHub only once Igor has seen them.
+  A page names the macOS picture, and `docs/src/markdown/shots.mjs` shows
+  the look chosen in the switch its own copy, and the dark copy
+  (`name-dark.webp`) in dark mode. A link inside a look's own part, or to
+  another look's picture, gets its dark copy only. A link whose class is
+  more than `shot` is left alone, as on `your-look.md`, which shows the
+  other appearance than the reader's on purpose.
 - Page titles and headings are in sentence case ("Browsing data"); a menu
   item quoted from the app keeps its own capitals.
 - Two kinds of table are drawn by their header row

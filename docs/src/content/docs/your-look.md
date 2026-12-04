@@ -286,7 +286,7 @@ look, and the keys the system keeps are the ones Windows keeps. In
 On Linux, Tabletist takes the Omarchy look: square corners, the keyboard
 first, vim keys, and the desktop's monospace font throughout.
 
-<a class="shot" href="/tabletist/assets/images/omarchy-table.webp"><img src="/tabletist/assets/images/omarchy-table.webp" alt="Tabletist in its Omarchy look: a table filtered with a WHERE line, a row open beside it, and key hints along the bottom" width="2880" height="1800" loading="lazy"></a>
+<a class="shot" href="/tabletist/assets/images/omarchy-workspace.webp"><img src="/tabletist/assets/images/omarchy-workspace.webp" alt="Tabletist in its Omarchy look: a table filtered with a WHERE line, a row open beside it, and key hints along the bottom" width="2880" height="1800" loading="lazy"></a>
 
 Its keys, grouped by where they work, are in
 [Keyboard shortcuts](/tabletist/keyboard-shortcuts/#the-omarchy-look).
