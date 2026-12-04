@@ -7,6 +7,7 @@
 pub mod agents_shown;
 pub mod backend;
 pub mod clock;
+pub mod color_scheme;
 pub mod completion;
 pub mod connections;
 pub mod dates;

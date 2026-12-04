@@ -8,11 +8,7 @@ export const sidebar = [
 	},
 	{
 		label: 'Use',
-		items: ['browsing-data', 'editing-data', 'editing-files', 'sql-editor', 'agents'],
-	},
-	{
-		label: 'Looks',
-		items: ['omarchy', 'omarchy-keys', 'macos'],
+		items: ['browsing-data', 'editing-data', 'editing-files', 'sql-editor', 'agents', 'your-look'],
 	},
 	{
 		label: 'Reference',
