@@ -296,11 +296,11 @@ Esc goes to normal mode (a second Esc where the completions are open).
   -1.5 dBTP). Typing, keys and keycaps make no sound; only the clicks
   are heard. With no beat to land on, a scene ends once its steps have
   settled and its line is read, not on the next half bar, and the next
-  scene sets off 0.6 s before that line ends; its own line shows once
-  the one before has been read. The video ends no sooner than 1.2 s
-  after the last line read; an outro of fixed `beats` that one runs past
-  stops the run. In any video,
-  a line read (`speak = false`) has no 0.4 s of room after it.
+  scene, if it is a shot without `beats`, sets off 0.6 s before that
+  line ends; its own line shows once the one before has been read. In
+  any video, a line read (`speak = false`) has no 0.4 s of room after
+  it, the video ends no sooner than 1.2 s after the last line read, and
+  an outro of fixed `beats` that a line read runs past stops the run.
 
 ## Where a video starts
 

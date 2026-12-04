@@ -353,6 +353,16 @@ test("over a calm bed a line read past an outro fixed in beats stops the run", (
   assert.throws(() => place(read), /runs past the outro/);
 });
 
+test("over a band a line read past an outro fixed in beats stops the run too", () => {
+  const card = { slide: "Files", beats: 1, say: "A first line, read for longer than its one beat lasts." };
+  const read = {
+    ...record([{ scene: 0, frame: 1, kind: "click", rect }], [card]),
+    speak: false,
+    outro: { beats: 1 },
+  };
+  assert.throws(() => place(read), /runs past the outro/);
+});
+
 test("a short line changes nothing", () => {
   const events = [
     { scene: 0, frame: 1, kind: "command", keys: "⌘F", rect },

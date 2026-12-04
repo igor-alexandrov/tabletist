@@ -177,9 +177,9 @@
     // back. What it is in keeps its length.
     let readUntil = 0;
     const say = (voice, at) => {
-      if (calm && voice.read) {
-        at = Math.max(at, readUntil);
-        readUntil = at + voice.seconds;
+      if (voice.read) {
+        if (calm) at = Math.max(at, readUntil);
+        readUntil = Math.max(readUntil, at + voice.seconds);
       }
       voices.push({ at, ...voice });
       return at;
@@ -308,8 +308,8 @@
     const closing = spoken(record.outro, record);
     const said = closing ? say(closing, t + CARD_VOICE) - t : 0;
     // The outro is a bar and a half, or as long as its line and a breath;
-    // with beats, exactly that many. Over a calm bed the lines read wait
-    // for each other, and the last may still be read as the outro starts:
+    // with beats, exactly that many. The last line read may still be read
+    // as the outro starts (over a calm bed the lines wait for each other):
     // an outro of its own length waits for it and a breath too, and one
     // of fixed beats it runs past stops the run, as its music is cut to
     // those beats.
