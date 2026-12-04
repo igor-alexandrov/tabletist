@@ -1,7 +1,7 @@
 name: Release
 
 # A v* tag builds every package, publishes a GitHub release with checksums,
-# and updates the AUR, the Homebrew tap and winget. Run it by hand
+# and updates the AUR, the Homebrew tap, winget and Fedora COPR. Run it by hand
 # (workflow_dispatch) for a dry run that builds and uploads the artifacts but
 # publishes nothing.
 on:
@@ -504,3 +504,53 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
         run: bash packaging/winget/komac.sh "${TAG#v}"
+
+  # The rpm in Fedora COPR, for `dnf copr enable igor-alexandrov/tabletist`:
+  # COPR downloads the release's source archive the rendered spec names,
+  # checks it against the checksum in %prep, builds it with each Fedora
+  # release's Rust in mock, signs the packages and serves the repository. The
+  # build fetches crates, so it runs with network access. COPR_CONFIG is the
+  # ~/.config/copr file from https://copr.fedorainfracloud.org/api/ (owner,
+  # token): the project is the token owner's `tabletist`. The token lasts 180
+  # days; an expired one fails this job. Independent of the AUR,
+  # Homebrew and winget jobs: any of them can fail and be re-run alone.
+  copr:
+    name: Fedora COPR
+    needs: publish
+    if: github.event_name == 'push' && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    # copr-cli waits for every chroot's build, DuckDB's C++ included.
+    timeout-minutes: 300
+    container: fedora:latest
+    env:
+      # Only whether the config is set; the config itself is in the one step
+      # that uses it.
+      HAS_COPR_CONFIG: ${{ secrets.COPR_CONFIG != '' }}
+    steps:
+      - name: Skipped without COPR_CONFIG
+        if: env.HAS_COPR_CONFIG != 'true'
+        run: echo "::notice::COPR_CONFIG is not set; the Fedora COPR packages were not built."
+      - name: Tools
+        if: env.HAS_COPR_CONFIG == 'true'
+        run: dnf install -y copr-cli
+      - uses: actions/checkout@v4
+        if: env.HAS_COPR_CONFIG == 'true'
+        with:
+          persist-credentials: false
+      - name: Build in COPR
+        if: env.HAS_COPR_CONFIG == 'true'
+        env:
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+        run: |
+          version="${TAG#v}"
+          curl --fail --location --retry 3 \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/checksums.txt" \
+            --output "$RUNNER_TEMP/checksums.txt"
+          bash packaging/rpm/render.sh packaging/rpm/tabletist.spec.in "$version" \
+            "$RUNNER_TEMP/checksums.txt" > "$RUNNER_TEMP/tabletist.spec"
+          # The token is never readable by anyone else, not even briefly.
+          mkdir -p ~/.config
+          (umask 077 && printf '%s\n' "$COPR_CONFIG" > ~/.config/copr)
+          # Waits for the builds and fails when one does. A re-run for the
+          # same tag builds the same version again, which dnf ignores.
+          copr-cli build --enable-net on tabletist "$RUNNER_TEMP/tabletist.spec"
