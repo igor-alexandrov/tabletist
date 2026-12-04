@@ -374,9 +374,16 @@ Optional secrets (each step skips with a notice without its own):
 Dry run without publishing: `gh workflow run release.yml -f tag=v0.0.0-dry`.
 `packaging.yml` builds and installs the DMG, the Windows installer and the
 source AUR package, builds and runs the AppImage, and builds the Homebrew
-formula on macOS and Linux (rendered for the latest release), whenever `packaging/` changes. `packaging/linux/appimage.sh` pins appimagetool and the AppImage
-runtime by version and SHA-256; move them together. Locally,
-`packaging/arch/render.sh` fills a PKGBUILD from a release's checksums.
+formula on macOS and Linux (rendered for the latest release), whenever `packaging/` changes. It also renders the winget manifests for the latest
+release and checks them against winget's schema and the downloads
+(`packaging/winget/check.sh`), and installs the Windows installer with the
+switches winget passes, checking the Apps list entry the manifest names.
+`packaging/linux/appimage.sh` pins appimagetool and the AppImage
+runtime by version and SHA-256; move them together. `packaging/winget/komac.sh`
+pins komac the same way. The winget ProductCode is the installer's AppId
+plus `_is1`; never change either. Locally,
+`packaging/arch/render.sh` fills a PKGBUILD from a release's checksums, and
+`packaging/winget/render.sh` the winget manifests.
 
 ## Updates
 
