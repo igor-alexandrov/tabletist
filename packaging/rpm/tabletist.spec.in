@@ -9,6 +9,8 @@
 # ring compiles its own C, and LTO objects from Fedora's C flags leave the
 # Rust linker symbols it cannot resolve (the AUR package's !lto).
 %global _lto_cflags %{nil}
+# No %changelog (the GitHub releases have the notes), so no date to take.
+%global source_date_epoch_from_changelog 0
 
 Name:           tabletist
 Version:        @VERSION@
@@ -66,9 +68,11 @@ install -Dm644 packaging/linux/dev.tabletist.Tabletist.svg \
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/dev.tabletist.Tabletist.desktop
-# The app's own tests: its interface's and its core's.
+# The app's own tests: its interface's and its core's. In release-check,
+# the release profile without its LTO and single codegen unit: with them,
+# compiling the two crates' tests ran out of memory on a 16 GB runner.
 export CARGO_TARGET_DIR=target
-cargo test --frozen --release --lib -p tabletist -p tabletist-core
+cargo test --frozen --profile release-check --lib -p tabletist -p tabletist-core
 
 %files
 %license LICENSE THIRD_PARTY_NOTICES.md
