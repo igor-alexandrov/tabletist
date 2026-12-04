@@ -63,7 +63,8 @@ same moment.
 
 The pictures are made by a test that is committed and run by hand:
 
-- `src/shots.rs` gets `#[test] #[ignore] fn website()` in `mod mock`. It
+- `src/shots/mock/website.rs`, a child of `mod mock` in `src/shots.rs`,
+  holds `#[test] #[ignore] fn website()`. It
   asserts nothing: it renders every scene of section 1 in every look into
   `target/shots/website/`, with the same harness settings as today
   (`Harness::for_shots(size, 2.0, light, look)`, `pin_now(Some(NOW))`,
