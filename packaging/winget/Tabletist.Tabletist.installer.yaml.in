@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: Tabletist.Tabletist
+PackageVersion: @VERSION@
+InstallerLocale: en-US
+InstallerType: inno
+Scope: user
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+UpgradeBehavior: install
+ProductCode: '{BCEAD0A6-B951-499D-BEA2-9D34B12A288F}_is1'
+AppsAndFeaturesEntries:
+- DisplayName: Tabletist @VERSION@
+  Publisher: Igor Alexandrov
+  ProductCode: '{BCEAD0A6-B951-499D-BEA2-9D34B12A288F}_is1'
+MinimumOSVersion: 10.0.0.0
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/igor-alexandrov/tabletist/releases/download/v@VERSION@/tabletist-v@VERSION@-x86_64-pc-windows-msvc-setup.exe
+  InstallerSha256: @X64_SHA256@
+- Architecture: arm64
+  InstallerUrl: https://github.com/igor-alexandrov/tabletist/releases/download/v@VERSION@/tabletist-v@VERSION@-aarch64-pc-windows-msvc-setup.exe
+  InstallerSha256: @ARM64_SHA256@
+ManifestType: installer
+ManifestVersion: 1.28.0
