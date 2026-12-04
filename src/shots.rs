@@ -2373,4 +2373,6 @@ pub(crate) mod mock {
             harness.shot(&out(&format!("mock-{}.png", screen.name())));
         }
     }
+
+    mod website;
 }
