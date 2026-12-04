@@ -279,23 +279,27 @@ jobs:
     timeout-minutes: 90
     container: fedora:latest
     steps:
-      - run: dnf install -y git rpm-build 'dnf-command(builddep)'
+      - run: dnf install -y git sudo rpm-build 'dnf-command(builddep)'
       - uses: actions/checkout@v4
+      # As a user, as COPR's mock builds: the core's tests that take write
+      # permission away from a folder fail as root, who can still write.
       - name: Build the rpm
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          top="$HOME/rpmbuild"
+          useradd -m builder
+          top=/home/builder/rpmbuild
           mkdir -p "$top/SOURCES" "$top/SPECS"
           archive="$top/SOURCES/tabletist-v0.0.0-source.tar.gz"
           git archive --prefix=tabletist-0.0.0/ HEAD | gzip -n > "$archive"
           printf '%s  tabletist-v0.0.0-source.tar.gz\n' "$(sha256sum "$archive" | cut -d' ' -f1)" > "$top/checksums.txt"
           packaging/rpm/render.sh packaging/rpm/tabletist.spec.in 0.0.0 "$top/checksums.txt" > "$top/SPECS/tabletist.spec"
           dnf builddep -y "$top/SPECS/tabletist.spec"
-          rpmbuild -ba "$top/SPECS/tabletist.spec"
+          chown -R builder:builder "$top"
+          sudo -u builder -H rpmbuild --define "_topdir $top" -ba "$top/SPECS/tabletist.spec"
       - name: Install, run and remove
         run: |
           # dnf resolves the runtime requirements by name.
-          dnf install -y "$HOME"/rpmbuild/RPMS/"$(uname -m)"/tabletist-0.0.0-1.*.rpm
+          dnf install -y /home/builder/rpmbuild/RPMS/"$(uname -m)"/tabletist-0.0.0-1.*.rpm
           files="$(rpm -ql tabletist)"
           for file in /usr/bin/tabletist /usr/share/applications/dev.tabletist.Tabletist.desktop \
             /usr/share/icons/hicolor/scalable/apps/dev.tabletist.Tabletist.svg \
