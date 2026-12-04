@@ -1,0 +1,78 @@
+# Tabletist for Fedora, built by Fedora COPR from the release's source
+# archive with Fedora's Rust. packaging/rpm/render.sh fills in the version
+# and the archive's checksum from the release's checksums.txt, and
+# release.yml submits the result with network access on: %prep fetches the
+# locked crates, as the AUR's tabletist package does.
+
+# The release profile strips the binary: no debug information to package.
+%global debug_package %{nil}
+# ring compiles its own C, and LTO objects from Fedora's C flags leave the
+# Rust linker symbols it cannot resolve (the AUR package's !lto).
+%global _lto_cflags %{nil}
+
+Name:           tabletist
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        Native database client for PostgreSQL, MySQL, SQLite, BigQuery and data files
+License:        MIT
+URL:            https://igor.works/tabletist/
+Source0:        https://github.com/igor-alexandrov/tabletist/releases/download/v%{version}/tabletist-v%{version}-source.tar.gz
+
+ExclusiveArch:  x86_64 aarch64
+
+# rust-version in Cargo.toml. Fedora has no rustup, so rust-toolchain.toml
+# is not read.
+BuildRequires:  cargo >= 1.98
+BuildRequires:  rust >= 1.98
+BuildRequires:  gcc
+# DuckDB is built from its bundled C++.
+BuildRequires:  gcc-c++
+BuildRequires:  desktop-file-utils
+
+# winit and glow open these with dlopen when the window opens, so rpm's
+# automatic dependencies do not see them.
+Requires:       mesa-libEGL
+Requires:       mesa-libGL
+Requires:       libxkbcommon
+Requires:       libwayland-client
+Requires:       libwayland-cursor
+Requires:       libwayland-egl
+Requires:       libX11
+# An X11 session's keyboard, cursors and screens.
+Recommends:     libxkbcommon-x11
+Recommends:     libXcursor
+Recommends:     libXi
+Recommends:     libXrandr
+
+%description
+Tabletist is a native database client for PostgreSQL, MySQL, MariaDB,
+SQLite and BigQuery, and for CSV, Parquet, JSON and DuckDB files.
+
+%prep
+echo "@SOURCE_SHA256@  %{SOURCE0}" | sha256sum --check --strict
+%autosetup -n tabletist-%{version}
+cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+
+%build
+export CARGO_TARGET_DIR=target
+cargo build --frozen --release
+
+%install
+install -Dm755 target/release/tabletist %{buildroot}%{_bindir}/tabletist
+install -Dm644 packaging/linux/dev.tabletist.Tabletist.desktop \
+  %{buildroot}%{_datadir}/applications/dev.tabletist.Tabletist.desktop
+install -Dm644 packaging/linux/dev.tabletist.Tabletist.svg \
+  %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/dev.tabletist.Tabletist.svg
+
+%check
+desktop-file-validate %{buildroot}%{_datadir}/applications/dev.tabletist.Tabletist.desktop
+# The app's own tests: its interface's and its core's.
+export CARGO_TARGET_DIR=target
+cargo test --frozen --release --lib -p tabletist -p tabletist-core
+
+%files
+%license LICENSE THIRD_PARTY_NOTICES.md
+%doc README.md
+%{_bindir}/tabletist
+%{_datadir}/applications/dev.tabletist.Tabletist.desktop
+%{_datadir}/icons/hicolor/scalable/apps/dev.tabletist.Tabletist.svg
