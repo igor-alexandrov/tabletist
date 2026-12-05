@@ -1,8 +1,9 @@
 name: Release
 
 # A v* tag builds every package, publishes a GitHub release with checksums,
-# and updates the AUR and the Homebrew tap. Run it by hand (workflow_dispatch)
-# for a dry run that builds and uploads the artifacts but publishes nothing.
+# and updates the AUR, the Homebrew tap and winget. Run it by hand
+# (workflow_dispatch) for a dry run that builds and uploads the artifacts but
+# publishes nothing.
 on:
   push:
     tags: ["v*"]
@@ -474,3 +475,32 @@ jobs:
             git commit -m "tabletist ${version}"
             git push origin HEAD:main
           fi
+
+  # Tabletist.Tabletist in microsoft/winget-pkgs, for `winget install
+  # Tabletist.Tabletist`: a pull request there from the token owner's fork,
+  # which winget-pkgs' bots validate and merge. The token is a classic one
+  # with public_repo, as komac needs. The first version went in by hand
+  # (packaging/winget/render.sh); until it is in, this job only says so.
+  # Independent of the AUR and Homebrew jobs.
+  winget:
+    name: winget
+    needs: publish
+    if: github.event_name == 'push' && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    env:
+      # Only whether the token is set; the token itself is in the one step
+      # that uses it.
+      HAS_WINGET_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
+    steps:
+      - name: Skipped without WINGET_TOKEN
+        if: env.HAS_WINGET_TOKEN != 'true'
+        run: echo "::notice::WINGET_TOKEN is not set; no pull request was opened in microsoft/winget-pkgs."
+      - uses: actions/checkout@v4
+        if: env.HAS_WINGET_TOKEN == 'true'
+        with:
+          persist-credentials: false
+      - name: Pull request to microsoft/winget-pkgs
+        if: env.HAS_WINGET_TOKEN == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: bash packaging/winget/komac.sh "${TAG#v}"
