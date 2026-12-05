@@ -66,11 +66,11 @@ to install it with an entry in the app launcher.
 
 Tabletist's packages for Fedora 43 and later, on x86_64 and aarch64, are
 built from each release's source in
-[Fedora COPR](https://copr.fedorainfracloud.org/coprs/igor-alexandrov/tabletist/).
+[Fedora COPR](https://copr.fedorainfracloud.org/coprs/aleksandrov/tabletist/).
 Turn on the repository once, then install:
 
 ```sh
-sudo dnf copr enable igor-alexandrov/tabletist
+sudo dnf copr enable aleksandrov/tabletist
 sudo dnf install tabletist
 ```
 

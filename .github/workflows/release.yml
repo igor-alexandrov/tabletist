@@ -476,7 +476,7 @@ jobs:
             git push origin HEAD:main
           fi
 
-  # The rpm in Fedora COPR, for `dnf copr enable igor-alexandrov/tabletist`:
+  # The rpm in Fedora COPR, for `dnf copr enable aleksandrov/tabletist`:
   # COPR downloads the release's source archive the rendered spec names,
   # checks it against the checksum in %prep, builds it with each Fedora
   # release's Rust in mock, signs the packages and serves the repository. The
