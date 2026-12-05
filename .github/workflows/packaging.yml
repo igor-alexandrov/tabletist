@@ -293,7 +293,11 @@ jobs:
           git archive --prefix=tabletist-0.0.0/ HEAD | gzip -n > "$archive"
           printf '%s  tabletist-v0.0.0-source.tar.gz\n' "$(sha256sum "$archive" | cut -d' ' -f1)" > "$top/checksums.txt"
           packaging/rpm/render.sh packaging/rpm/tabletist.spec.in 0.0.0 "$top/checksums.txt" > "$top/SPECS/tabletist.spec"
+          # COPR's build root is minimal and has no zoneinfo, which the date
+          # tests need: the spec's BuildRequires has to bring it back.
+          if rpm -q tzdata; then rpm -e --nodeps tzdata; fi
           dnf builddep -y "$top/SPECS/tabletist.spec"
+          test -e /usr/share/zoneinfo/America/New_York
           chown -R builder:builder "$top"
           sudo -u builder -H rpmbuild --define "_topdir $top" -ba "$top/SPECS/tabletist.spec"
       - name: Install, run and remove
@@ -306,11 +310,12 @@ jobs:
             /usr/share/licenses/tabletist/LICENSE /usr/share/licenses/tabletist/THIRD_PARTY_NOTICES.md; do
             grep -qx "$file" <<<"$files" || { echo "the package has no $file" >&2; exit 1; }
           done
-          # The libraries winit and glow open with dlopen, which rpm cannot
-          # find on its own: hard requirements, not weak ones a system may skip.
+          # The libraries winit and glow open with dlopen, and the zones jiff
+          # reads, which rpm cannot find on its own: hard requirements, not
+          # weak ones a system may skip.
           requires="$(rpm -q --requires tabletist)"
           for lib in mesa-libEGL mesa-libGL libxkbcommon libwayland-client libwayland-cursor \
-            libwayland-egl libX11 libX11-xcb libXcursor libXi libxkbcommon-x11; do
+            libwayland-egl libX11 libX11-xcb libXcursor libXi libxkbcommon-x11 tzdata; do
             grep -qx "$lib" <<<"$requires" || { echo "the package does not require $lib" >&2; exit 1; }
           done
           tabletist --version

@@ -30,6 +30,8 @@ BuildRequires:  gcc
 # DuckDB is built from its bundled C++.
 BuildRequires:  gcc-c++
 BuildRequires:  desktop-file-utils
+# The date tests ask for named zones; mock's build root has no zoneinfo.
+BuildRequires:  tzdata
 
 # winit and glow open these with dlopen when the window opens, so rpm's
 # automatic dependencies do not see them.
@@ -45,6 +47,8 @@ Requires:       libX11-xcb
 Requires:       libXcursor
 Requires:       libXi
 Requires:       libxkbcommon-x11
+# jiff reads the zones from /usr/share/zoneinfo.
+Requires:       tzdata
 
 %description
 Tabletist is a native database client for PostgreSQL, MySQL, MariaDB,
