@@ -380,7 +380,7 @@ Both looks run on Linux, and what follows holds in either.
 
 The AppImage runs without installing anything, and the release archive
 installs `tabletist` with an entry in the app launcher; Homebrew builds
-it too. On Fedora, `sudo dnf copr enable igor-alexandrov/tabletist` and
+it too. On Fedora, `sudo dnf copr enable aleksandrov/tabletist` and
 `sudo dnf install tabletist` install it from Fedora COPR
 ([Download › Fedora](/tabletist/download/#fedora)), and `sudo dnf upgrade`
 updates it. The [Download page](/tabletist/download/#linux) has each. The
