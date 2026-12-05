@@ -47,12 +47,22 @@ Download and run `tabletist-v<version>-x86_64-pc-windows-msvc-setup.exe`, or
 the `aarch64` one on an ARM PC. The installer does not need administrator
 rights.
 
+The [winget](https://learn.microsoft.com/windows/package-manager/winget/)
+package, `Tabletist.Tabletist`, is not published yet. Once it is, this
+installs the same setup program:
+
+```sh
+winget install Tabletist.Tabletist
+```
+
 To run Tabletist without an installer, download the `.zip` for your PC,
 extract it and open `tabletist.exe`.
 
 **Settings › Updates** says when there is a newer version, with a link to
-its release on GitHub. To update, run the new setup program, or extract
-the new `.zip` in place of the old folder.
+its release on GitHub. To update, run the new setup program (or, once the
+winget package is published, `winget upgrade Tabletist.Tabletist`; either
+one updates a copy the other installed), or extract the new `.zip` in place
+of the old folder.
 
 ## Linux
 

@@ -2,7 +2,8 @@ name: Packaging
 
 # Builds the macOS app and DMG, the Windows installer and the Linux AppImage
 # the way the release does, and installs or runs them, whenever packaging
-# changes. No signing here.
+# changes; renders the Homebrew formula and the winget manifests for the
+# latest release and checks them. No signing here.
 on:
   pull_request:
     paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, .github/workflows/packaging.yml, .github/workflows/release.yml]
@@ -119,13 +120,57 @@ jobs:
             "/DBinary=$PWD\target\${{ matrix.target }}\release\tabletist.exe" `
             "/DOutputDir=$PWD\dist" packaging\windows\tabletist.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The winget manifests for this installer, so the install below checks
+      # what they say against what Windows records. The arm64 installer is
+      # the other job's: its sum here is a stand-in.
+      - name: winget manifests for this installer
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: bash
+        run: |
+          cd dist
+          sha256sum tabletist-v0.0.0-x86_64-pc-windows-msvc-setup.exe > checksums.txt
+          echo "0000000000000000000000000000000000000000000000000000000000000000  tabletist-v0.0.0-aarch64-pc-windows-msvc-setup.exe" >> checksums.txt
+          bash ../packaging/winget/render.sh 0.0.0 checksums.txt winget
+          cat winget/Tabletist.Tabletist.installer.yaml
       # The x64 runner can install and run only the x64 build.
       - name: Install, run and uninstall
         if: matrix.target == 'x86_64-pc-windows-msvc'
         shell: pwsh
         run: |
           $setup = Get-ChildItem dist\*-setup.exe | Select-Object -First 1
-          Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/CURRENTUSER', '/SUPPRESSMSGBOXES' -Wait
+          # The switches winget passes an Inno installer (Silent and Log; no
+          # /CURRENTUSER, which winget never adds): PrivilegesRequired=lowest
+          # alone makes this a per-user install.
+          $log = "$env:RUNNER_TEMP\tabletist-setup.log"
+          Start-Process $setup.FullName -ArgumentList '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"" -Wait
+          # The Apps list entry winget finds the package by: the manifest's
+          # ProductCode, under HKCU, with its DisplayName and Publisher and
+          # the package version as DisplayVersion.
+          $manifest = Get-Content dist\winget\Tabletist.Tabletist.installer.yaml -Raw
+          function Manifest-Field($pattern) {
+            $match = [regex]::Match($manifest, "(?m)^$pattern\s*$")
+            if (-not $match.Success) { throw "no '$pattern' in the installer manifest" }
+            $match.Groups[1].Value.Trim().Trim("'")
+          }
+          $productCode = Manifest-Field "ProductCode: (.+?)"
+          $expected = [ordered]@{
+            DisplayVersion = Manifest-Field "PackageVersion: (.+?)"
+            DisplayName    = Manifest-Field "- DisplayName: (.+?)"
+            Publisher      = Manifest-Field "  Publisher: (.+?)"
+          }
+          $uninstall = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
+          $key = "HKCU:\$uninstall\$productCode"
+          if (-not (Test-Path $key)) { Get-Content $log; throw "no Apps list entry at $key" }
+          $entry = Get-ItemProperty $key
+          foreach ($name in $expected.Keys) {
+            if ($entry.$name -ne $expected[$name]) {
+              throw "the Apps list's $name is '$($entry.$name)', the manifest says '$($expected[$name])'"
+            }
+          }
+          foreach ($machine in "HKLM:\$uninstall\$productCode",
+            "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\$productCode") {
+            if (Test-Path $machine) { throw "a per-machine entry at $machine" }
+          }
           $app = "$env:LOCALAPPDATA\Programs\Tabletist"
           if (-not (Test-Path "$app\tabletist.exe")) { throw "not installed to $app" }
           # The fonts' and icons' licences go wherever the app's does.
@@ -155,6 +200,7 @@ jobs:
           if (Test-Path $staging) { throw "an update's staging folder is left after uninstall" }
           # A staging folder left behind would keep the folder too.
           if (Test-Path $app) { throw "$app is left after uninstall" }
+          if (Test-Path $key) { throw "the Apps list entry is left after uninstall" }
 
   appimage:
     name: Linux AppImage (${{ matrix.target }})
@@ -271,3 +317,23 @@ jobs:
         run: |
           brew uninstall --formula tabletist/test/tabletist
           test ! -e "$(brew --prefix)/bin/tabletist"
+
+  # The winget manifests as packaging/winget/render.sh fills them, against
+  # the latest release: valid against winget's schema, and each installer's
+  # download matches its SHA-256. The Windows job runs the installer the way
+  # winget does.
+  winget-manifests:
+    name: winget manifests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render for the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt --dir "$RUNNER_TEMP"
+          bash packaging/winget/render.sh "${tag#v}" "$RUNNER_TEMP/checksums.txt" "$RUNNER_TEMP/winget"
+          for file in "$RUNNER_TEMP"/winget/*.yaml; do echo "== ${file##*/}"; cat "$file"; done
+      - run: bash packaging/winget/check.sh "$RUNNER_TEMP/winget"
