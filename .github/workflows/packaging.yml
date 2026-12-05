@@ -306,6 +306,13 @@ jobs:
             /usr/share/licenses/tabletist/LICENSE /usr/share/licenses/tabletist/THIRD_PARTY_NOTICES.md; do
             grep -qx "$file" <<<"$files" || { echo "the package has no $file" >&2; exit 1; }
           done
+          # The libraries winit and glow open with dlopen, which rpm cannot
+          # find on its own: hard requirements, not weak ones a system may skip.
+          requires="$(rpm -q --requires tabletist)"
+          for lib in mesa-libEGL mesa-libGL libxkbcommon libwayland-client libwayland-cursor \
+            libwayland-egl libX11 libX11-xcb libXcursor libXi libxkbcommon-x11; do
+            grep -qx "$lib" <<<"$requires" || { echo "the package does not require $lib" >&2; exit 1; }
+          done
           tabletist --version
           # What fastframe-update asks before it says dnf updates Tabletist.
           test "$(rpm -qf --queryformat '%{NAME}' /usr/bin/tabletist)" = tabletist
