@@ -56,6 +56,10 @@ echo "@SOURCE_SHA256@  %{SOURCE0}" | sha256sum --check --strict
 cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 
 %build
+# Fedora's build flags export RUSTFLAGS (-Copt-level=3 -Cdebuginfo=2
+# -Ccodegen-units=1 -Cstrip=none), which override Cargo.toml's profiles:
+# the binary is built as the release profile builds it, as on GitHub.
+unset RUSTFLAGS
 export CARGO_TARGET_DIR=target
 cargo build --frozen --release
 
@@ -71,6 +75,8 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/dev.tabletist.Tableti
 # The app's own tests: its interface's and its core's. In release-check,
 # the release profile without its LTO and single codegen unit: with them,
 # compiling the two crates' tests ran out of memory on a 16 GB runner.
+# Fedora's RUSTFLAGS would put those back, with full debug information.
+unset RUSTFLAGS
 export CARGO_TARGET_DIR=target
 cargo test --frozen --profile release-check --lib -p tabletist -p tabletist-core
 
