@@ -212,6 +212,10 @@ SQLite opens SQLite only.
 - **Arch Linux / Omarchy:** the AUR packages (`tabletist-bin` and
   `tabletist`) are not published yet. Until they are, use the release
   AppImage or `.tar.gz` (see Other Linux below).
+- **Fedora:** `sudo dnf copr enable aleksandrov/tabletist`, then
+  `sudo dnf install tabletist`. Built from the release's source in
+  [Fedora COPR](https://copr.fedorainfracloud.org/coprs/aleksandrov/tabletist/),
+  for Fedora 43 and later on x86_64 and aarch64; `sudo dnf upgrade` updates it.
 - **macOS:** `brew install --cask tabletist`, or
   download `tabletist-v<version>-macos-universal.dmg` from the
   [releases](https://github.com/igor-alexandrov/tabletist/releases) and drag
