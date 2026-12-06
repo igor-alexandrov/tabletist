@@ -321,8 +321,9 @@ other way round.
    named `tabletist-<version>-<arch>.AppImage`), Windows (x64, arm64 `.zip`
    and `-setup.exe`) and macOS (universal `.dmg`), signs `checksums.txt`
    (`checksums.txt.sig`), publishes a GitHub release with both, then updates
-   the AUR and the Homebrew tap and opens the winget-pkgs pull request. A
-   tag with a `-` (`v0.2.0-rc1`) is a pre-release and skips all three.
+   the AUR and the Homebrew tap, opens the winget-pkgs pull request and
+   builds the rpm in Fedora COPR. A tag with a `-` (`v0.2.0-rc1`) is a
+   pre-release and skips all four.
 
 Required: `TABLETIST_UPDATE_SIGNING_KEY`, an Ed25519 private key (PEM) in
 the `release-signing` environment, which only `v*` tags may use. The
@@ -339,7 +340,7 @@ Whoever can push a `v*` tag runs `release.yml` as it is at that tag, with
 the key: keep `v*` tags to the owner (a tag ruleset), or give the
 environment a required reviewer. `publish` creates the release as a draft
 and makes it public only once `checksums.txt.sig` is attached. When only
-the AUR, Homebrew tap or winget job failed, use "Re-run failed jobs":
+the AUR, Homebrew tap, winget or COPR job failed, use "Re-run failed jobs":
 "Re-run all jobs" builds, signs and uploads everything again, and takes
 the release back to a draft while it does.
 
@@ -377,6 +378,18 @@ Optional secrets (each step skips with a notice without its own):
   so). It does nothing, with a notice, until the package's first version
   is in winget-pkgs (submitted by hand from `packaging/winget/render.sh`),
   or when that version is already there.
+- `COPR_CONFIG`: the whole `~/.config/copr` file that
+  https://copr.fedorainfracloud.org/api/ shows when logged in (login,
+  username, token, copr_url). The job renders
+  `packaging/rpm/tabletist.spec.in` with `packaging/rpm/render.sh` and runs
+  `copr-cli build --enable-net on tabletist` with it, so the project is the
+  token owner's `tabletist` (chroots Fedora 43+ on x86_64 and aarch64,
+  following Fedora branching). COPR downloads the source archive the spec
+  names and builds it with each Fedora release's Rust; no `.rpm` goes on
+  the GitHub release, so an installed rpm is always one `dnf upgrade`
+  updates, as Settings › Updates tells its user. The token lasts 180 days:
+  generate a new one on that page and replace the secret before then, or
+  the job fails.
 
 Dry run without publishing: `gh workflow run release.yml -f tag=v0.0.0-dry`.
 `packaging.yml` builds and installs the DMG, the Windows installer and the
@@ -391,6 +404,11 @@ pins komac the same way. The winget ProductCode is the installer's AppId
 plus `_is1`; never change either. Locally,
 `packaging/arch/render.sh` fills a PKGBUILD from a release's checksums, and
 `packaging/winget/render.sh` the winget manifests.
+
+`packaging.yml` also builds the Fedora rpm from the commit in a `fedora`
+container (its `%check` runs the tests), installs it, runs it and checks
+that `rpm -qf` names its package, as the updater asks. Locally,
+`packaging/rpm/render.sh` fills the spec from a release's checksums.
 
 ## Updates
 
