@@ -22524,10 +22524,21 @@ value_tags   = true
                 .lines
                 .len();
             assert_eq!(lines, 25);
+            let tree = harness.settle();
             let placed = drawn(&harness).expect("the drawer was drawn");
             // The room the tab has for its grid and its drawer: from its
             // toolbar down to the bar of pending changes, which the drawer
-            // stands on.
+            // stands on. The toolbar is 45 points with Add filter centred
+            // above its rule, so its bottom is found from the button.
+            let filter = crate::testing::bounds(&tree, "Add filter", egui::accesskit::Role::Button)
+                .expect("the toolbar's Add filter");
+            let toolbar = filter.center().y + (45.0 + 1.0) / 2.0;
+            assert!(
+                (placed.room.top() - toolbar).abs() < 0.5,
+                "{}: the room starts at {} under a toolbar ending at {toolbar}",
+                look.name,
+                placed.room.top()
+            );
             assert!(
                 (placed.rect.bottom() - placed.room.bottom()).abs() < 0.5,
                 "{}",
