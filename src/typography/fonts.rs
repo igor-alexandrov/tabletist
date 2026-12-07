@@ -419,9 +419,7 @@ mod tests {
     }
 
     fn configured(look: &Look) -> FontDefinitions {
-        let mut fonts = fastframe_fonts::FontSetup::default()
-            .system_fallbacks(false)
-            .definitions();
+        let mut fonts = crate::style::font_setup(false).definitions();
         configure(&mut fonts, look, None);
         fonts
     }
@@ -521,6 +519,16 @@ mod tests {
         assert_eq!(
             first(&standard, FontFamily::Name("inter-600".into())),
             first(&standard, FontFamily::Name(SEMIBOLD.into()))
+        );
+    }
+
+    #[test]
+    fn the_standard_look_draws_the_bundled_inter() {
+        // fastframe 0.19 put the platform's face under "inter" by default.
+        let fonts = configured(&Look::standard());
+        assert!(
+            fonts.font_data["inter"].bytes() == fastframe_fonts::INTER,
+            "\"inter\" holds another face"
         );
     }
 }

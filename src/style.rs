@@ -23,6 +23,15 @@ fn text_rendering() -> fastframe_text::TextRendering {
     })
 }
 
+/// fastframe's font setup with the bundled Inter as the interface face.
+/// fastframe 0.19 draws with the platform's own face by default and files
+/// it under Inter's name, which would change the standard look's face.
+pub(crate) fn font_setup(system_fallbacks: bool) -> fastframe_fonts::FontSetup {
+    fastframe_fonts::FontSetup::default()
+        .primary(fastframe_fonts::Primary::Inter)
+        .system_fallbacks(system_fallbacks)
+}
+
 /// Installs fonts, image loaders and icons once per egui context.
 /// `system_fallbacks` is off in tests and screenshots for reproducible output.
 pub fn install(ctx: &egui::Context, system_fallbacks: bool, look: &Look) {
@@ -38,9 +47,7 @@ pub fn install_with(
     look: &Look,
     desktop: Option<&TerminalFaces>,
 ) -> egui::FontDefinitions {
-    let mut fonts = fastframe_fonts::FontSetup::default()
-        .system_fallbacks(system_fallbacks)
-        .definitions();
+    let mut fonts = font_setup(system_fallbacks).definitions();
     crate::typography::configure(&mut fonts, look, desktop);
     text_rendering().apply_to(&mut fonts);
     ctx.set_fonts(fonts.clone());
@@ -58,9 +65,7 @@ pub fn install_both(
     (look, next): (&Look, &Look),
     desktop: Option<&TerminalFaces>,
 ) -> egui::FontDefinitions {
-    let mut fonts = fastframe_fonts::FontSetup::default()
-        .system_fallbacks(system_fallbacks)
-        .definitions();
+    let mut fonts = font_setup(system_fallbacks).definitions();
     crate::typography::configure(&mut fonts, look, desktop);
     crate::typography::configure(&mut fonts, next, desktop);
     text_rendering().apply_to(&mut fonts);
@@ -198,6 +203,10 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette, look: &Look) {
     style.spacing.combo_height = 240.0;
     style.spacing.menu_margin = egui::Margin::same(6);
     style.spacing.window_margin = egui::Margin::same(16);
+    // egui 0.37 coasts after a drag and rubber-bands past the edges; the
+    // app scrolls as it did, where the platform's own momentum leaves it.
+    style.spacing.scroll.kinetic.decay_time = 0.0;
+    style.spacing.scroll.kinetic.rubber_band = false;
     style.interaction.selectable_labels = false;
     style.interaction.tooltip_delay = 0.4;
     style.animation_time = 0.12;
@@ -283,6 +292,16 @@ mod tests {
         apply(&ctx, &palette, &Look::standard());
         ctx.set_theme(egui::Theme::Light);
         assert_eq!(ctx.global_style().visuals.panel_fill, palette.panel);
+    }
+
+    #[test]
+    fn scrolling_stops_where_it_is_let_go_and_at_the_edges() {
+        // egui 0.37 coasts after a drag and rubber-bands past the edges.
+        let ctx = egui::Context::default();
+        apply(&ctx, &Palette::light(), &Look::standard());
+        let kinetic = ctx.global_style().spacing.scroll.kinetic;
+        assert_eq!(kinetic.decay_time, 0.0);
+        assert!(!kinetic.rubber_band);
     }
 
     #[test]

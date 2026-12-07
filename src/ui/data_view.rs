@@ -3338,9 +3338,7 @@ mod tests {
     /// are there to ask for the marks. No system fonts, as in every test.
     fn context() -> egui::Context {
         let ctx = egui::Context::default();
-        let mut fonts = fastframe_fonts::FontSetup::default()
-            .system_fallbacks(false)
-            .definitions();
+        let mut fonts = crate::style::font_setup(false).definitions();
         for look in Look::ALL {
             crate::typography::configure(&mut fonts, &look, None);
         }
