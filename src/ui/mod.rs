@@ -485,7 +485,7 @@ fn notice(ui: &mut egui::Ui, paint: Paint, notice: Option<&str>, actions: &mut V
     let Some(message) = notice else {
         return 0.0;
     };
-    let shown = egui::Panel::top(egui::Id::new("notice"))
+    let shown = egui::Panel::top(egui::Id::unique("notice"))
         .resizable(false)
         .show_separator_line(false)
         .frame(
@@ -518,7 +518,7 @@ fn agents_held(
     };
     // The buttons answer what the bar says, not what a later change holds.
     let held = held.to_vec();
-    let shown = egui::Panel::top(egui::Id::new("agents-held"))
+    let shown = egui::Panel::top(egui::Id::unique("agents-held"))
         .resizable(false)
         .show_separator_line(false)
         .frame(
@@ -2760,6 +2760,7 @@ value_tags   = true
                 break;
             }
             harness.frame(vec![egui::Event::MouseWheel {
+                source: egui::MouseWheelSource::Unknown,
                 unit: egui::MouseWheelUnit::Page,
                 delta: egui::vec2(0.0, -10.0),
                 phase: egui::TouchPhase::Move,
@@ -6988,6 +6989,7 @@ value_tags   = true
             harness.frame(vec![
                 egui::Event::PointerMoved(over),
                 egui::Event::MouseWheel {
+                    source: egui::MouseWheelSource::Unknown,
                     unit: egui::MouseWheelUnit::Point,
                     delta: egui::vec2(-5_000.0, 0.0),
                     modifiers: Modifiers::NONE,
@@ -11084,7 +11086,7 @@ value_tags   = true
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, harness.size);
             // The veil over the window, as the look's dialogs draw it.
             let veil =
-                crate::ui::widgets::modal(egui::Id::new("veil"), &look, &palette).backdrop_color;
+                crate::ui::widgets::modal(egui::Id::unique("veil"), &look, &palette).backdrop_color;
             let title = look.label("Edit connection");
             harness.app.apply(crate::model::Action::EditConnection(id));
             // egui fades an area in, and a sheet this large is see-through
@@ -19725,6 +19727,7 @@ value_tags   = true
         let at = cell_of(&harness, "user9@example.com");
         harness.frame(vec![egui::Event::PointerMoved(at)]);
         let wheel = egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, -3000.0),
             modifiers: Modifiers::NONE,
@@ -22508,7 +22511,7 @@ value_tags   = true
             let panel = |name: &str| {
                 egui::containers::panel::PanelState::load(
                     &harness.ctx,
-                    egui::Id::new((name, tab.0, id.0)),
+                    egui::Id::unique((name, tab.0, id.0)),
                 )
                 .unwrap_or_else(|| panic!("no panel {name}"))
                 .outer_rect
@@ -22595,6 +22598,7 @@ value_tags   = true
                 harness.frame(vec![egui::Event::PointerMoved(over)]);
                 for _ in 0..40 {
                     harness.frame(vec![egui::Event::MouseWheel {
+                        source: egui::MouseWheelSource::Unknown,
                         unit: egui::MouseWheelUnit::Point,
                         delta: egui::vec2(0.0, -200.0),
                         phase: egui::TouchPhase::Move,

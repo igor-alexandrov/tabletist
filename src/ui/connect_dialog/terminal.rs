@@ -1,7 +1,7 @@
 //! The connection dialog as the terminal look draws it: a two-column form
 //! of labels and fields under headings, with its keys in the footer.
 
-use egui::{Color32, Rect, Response, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{Color32, Rect, Response, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use tabletist_db::Driver;
 
 use crate::connections::PasswordMode;
@@ -323,7 +323,7 @@ pub(super) fn terminal_check(
     let laid = laid.layout(ui.ctx());
     let (rect, mut response) = ui.allocate_exact_size(laid.size(), Sense::click());
     let enabled = ui.is_enabled();
-    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, enabled, on, name));
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, name));
     laid.paint(ui.painter(), rect.min);
     if response.clicked() {
         *checked = !*checked;

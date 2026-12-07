@@ -2,7 +2,7 @@
 //! Connections list's, with New group… under them, which turns it into a
 //! field where a new one is named. Escape there goes back to the dropdown.
 
-use egui::{Response, Ui, WidgetInfo, WidgetType, vec2};
+use egui::{Response, Role, Ui, WidgetInfo, vec2};
 
 use super::{Skin, input};
 use crate::connections::groups;
@@ -34,7 +34,7 @@ pub(super) fn control(
         let field = ui.add_sized(
             vec2(width, height),
             input(ui, typed, role, height, skin)
-                .id(ui.id().with("group-typed"))
+                .id(ui.scope_id().with("group-typed"))
                 .hint_text(placeholder),
         );
         if focus {
@@ -70,7 +70,7 @@ pub(super) fn control(
         })
         .response;
     response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, name);
+        let mut info = WidgetInfo::labeled(Role::ComboBox, true, name);
         info.current_text_value = Some(shown.clone());
         info
     });

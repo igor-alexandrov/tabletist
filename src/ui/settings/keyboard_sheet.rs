@@ -6,7 +6,7 @@
 //! a command by its name, or by its keys where a chord with ⌘, ⌃ or ⌥ is
 //! pressed in it.
 
-use egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{CornerRadius, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 
 use crate::i18n::msgid;
 use crate::keymap::{Group, Keymap, Layout, Row, Why, Written, fixed};
@@ -47,17 +47,17 @@ const ROWS_MIN: f32 = 56.0;
 
 /// The search field's id: the chord pressed in it is read before it is.
 pub(crate) fn search_id() -> egui::Id {
-    egui::Id::new("keyboard-search")
+    egui::Id::unique("keyboard-search")
 }
 
 /// The refusal line's buttons: the keys that press them are theirs, not
 /// the recorder's.
 fn swap_id() -> egui::Id {
-    egui::Id::new("keyboard-swap")
+    egui::Id::unique("keyboard-swap")
 }
 
 fn cancel_id() -> egui::Id {
-    egui::Id::new("keyboard-cancel")
+    egui::Id::unique("keyboard-cancel")
 }
 
 /// Whether the keyboard is on a button of the refusal line.
@@ -304,8 +304,12 @@ fn found_line(ui: &mut Ui, found: &'static str, skin: &Skin, actions: &mut Vec<A
     let all = skin.say(msgid("Show all"));
     let all_width = role.width(ui.ctx(), look.faces, &all).ceil();
     let rect = Rect::from_min_size(pos2(top.x + width + 12.0, top.y), vec2(all_width, height));
-    let link = ui.interact(rect, ui.id().with("keyboard-show-all"), Sense::click());
-    link.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, &all));
+    let link = ui.interact(
+        rect,
+        ui.scope_id().with("keyboard-show-all"),
+        Sense::click(),
+    );
+    link.widget_info(|| WidgetInfo::labeled(Role::Link, true, &all));
     let color = if link.hovered() {
         palette.accent_hover
     } else {
@@ -413,12 +417,12 @@ fn key_row(
     let changed = keymap.changed(layout, row);
     let built = row.command.info().built;
     let spoken = keyboard::spoken_keys(keymap, layout, skin.locale, row);
-    let id = ui.id().with(("keyboard-row", row));
+    let id = ui.scope_id().with(("keyboard-row", row));
     // The row, for the pointer's hover and its context menu, and what a
     // screen reader says of it.
     let line = ui.interact(rect, id, Sense::click());
     let said = keyboard::said(keymap, look, skin.locale, row, [&name, &scope, &spoken]);
-    line.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, &said));
+    line.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, &said));
     ui.ctx().accesskit_node_builder(line.id, |node| {
         node.set_role(egui::accesskit::Role::Row);
     });
@@ -428,8 +432,8 @@ fn key_row(
         pos2(keys_right - SHORTCUT, rect.top()),
         pos2(keys_right - RESET - 2.0, rect.bottom()),
     );
-    let caps_id = ui.id().with(("keyboard-caps", row));
-    let reset_id = ui.id().with(("keyboard-reset", row));
+    let caps_id = ui.scope_id().with(("keyboard-caps", row));
+    let reset_id = ui.scope_id().with(("keyboard-reset", row));
     let keyboard_here = ui.memory(|memory| memory.has_focus(caps_id) || memory.has_focus(reset_id));
     let hovered = line.hovered() || ui.rect_contains_pointer(rect);
     let painter = ui.painter();
@@ -503,7 +507,7 @@ fn key_row(
         let place =
             Rect::from_center_size(pos2(keys_right - RESET / 2.0, middle), vec2(RESET, RESET));
         let reset = ui.interact(place, reset_id, Sense::click());
-        reset.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &named));
+        reset.widget_info(|| WidgetInfo::labeled(Role::Button, true, &named));
         if hovered || keyboard_here {
             if reset.hovered() {
                 let corner = CornerRadius::same(look.radius.saturating_sub(2));
@@ -595,7 +599,7 @@ fn key_row(
             &[("{name}", &name), ("{keys}", &spoken)],
         ),
     };
-    button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, fixed.is_none(), &named));
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, fixed.is_none(), &named));
     focus::hint(
         ui,
         &button,
@@ -677,16 +681,16 @@ fn refusal_line(
     // An alert to a screen reader, whole.
     let alert = ui.interact(
         inner,
-        ui.id().with(("keyboard-refusal", row)),
+        ui.scope_id().with(("keyboard-refusal", row)),
         Sense::hover(),
     );
-    alert.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &said));
+    alert.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
     ui.ctx().accesskit_node_builder(alert.id, |node| {
         node.set_role(egui::accesskit::Role::Alert);
     });
     let link = |rect: Rect, id: egui::Id, text: &str, color: egui::Color32| {
         let response = ui.interact(rect, id, Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, text));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
         widgets::paint_text(ui, rect.left(), middle, Text::one(look, role, text, color));
         focus::hint(ui, &response, rect, Ring::Outer { radius: 3 });
         response
@@ -705,7 +709,7 @@ fn refusal_line(
         actions.push(Action::StopRecording);
     }
     // The keyboard to the first button, once for each refusal.
-    let seen = egui::Id::new("keyboard-refusal-seen");
+    let seen = egui::Id::unique("keyboard-refusal-seen");
     let now = format!("{row:?}{keys}{why:?}");
     let before: Option<String> = ui.data(|data| data.get_temp(seen));
     if before.as_deref() != Some(now.as_str()) {

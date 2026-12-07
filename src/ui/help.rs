@@ -133,7 +133,7 @@ const FOUND_LINE: f32 = 20.0;
 
 /// The search field of the macOS and Windows looks.
 fn field_id() -> egui::Id {
-    egui::Id::new("help-search")
+    egui::Id::unique("help-search")
 }
 
 /// Whether the field was given the keyboard since the dialog opened.
@@ -182,7 +182,7 @@ pub fn show(
     let say = |words: Msgid| look.label(&words.say(locale));
     let searching = !search.search.is_empty() || search.found.is_some();
     let mut actions = Vec::new();
-    crate::ui::widgets::modal(egui::Id::new("help"), &look, &palette).show(ctx, |ui| {
+    crate::ui::widgets::modal(egui::Id::unique("help"), &look, &palette).show(ctx, |ui| {
         // Esc takes back the search first, then closes; read before the
         // field, which would take it.
         let top = ui
@@ -540,8 +540,8 @@ fn found_line(ui: &mut egui::Ui, paint: Paint, found: &'static str, actions: &mu
     let all = look.label(&gettext(locale, "Show all"));
     let all_width = role.width(ui.ctx(), look.faces, &all).ceil();
     let rect = Rect::from_min_size(pos2(top.x + width + 12.0, top.y), vec2(all_width, height));
-    let link = ui.interact(rect, ui.id().with("help-show-all"), Sense::click());
-    link.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, &all));
+    let link = ui.interact(rect, ui.scope_id().with("help-show-all"), Sense::click());
+    link.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &all));
     let color = if link.hovered() {
         palette.accent_hover
     } else {

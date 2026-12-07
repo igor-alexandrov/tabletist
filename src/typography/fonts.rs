@@ -488,7 +488,7 @@ mod tests {
         for (weight, bytes) in [(400, JETBRAINS_MONO), (500, PLEX_MONO_MEDIUM)] {
             let name = first(&fonts, family(weight));
             assert_eq!(name, format!("installed-mono-{weight}"));
-            assert_eq!(fonts.font_data[&name].font.len(), bytes.len());
+            assert_eq!(fonts.font_data[&name].bytes().len(), bytes.len());
             assert!(fonts.families[&family(weight)].len() > 1);
         }
         // And back to Plex Mono when none is.

@@ -4,9 +4,7 @@
 
 use std::borrow::Cow;
 
-use egui::{
-    CornerRadius, Id, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
-};
+use egui::{CornerRadius, Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use tabletist_db::SortDir;
 
 use crate::edit::RowMark;
@@ -350,7 +348,7 @@ pub fn marks(ctx: &egui::Context, look: &Look) -> Marks {
 
 /// Where the marks found for `look`'s faces are kept.
 pub(crate) fn marks_id(look: &Look) -> Id {
-    Id::new(("cell-marks", look.faces))
+    Id::unique(("cell-marks", look.faces))
 }
 
 /// Forgets the marks found for every look's faces: a face read from the
@@ -825,7 +823,7 @@ pub fn show<'a>(
     // The grid is one Tab stop, not one for each row: with the keyboard on
     // it the arrows move the selected cell, which shows where they are.
     let stop = ui.interact(visible, id.with("keys"), Sense::focusable_noninteractive());
-    stop.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Rows"));
+    stop.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, "Rows"));
     ui.ctx().accesskit_node_builder(stop.id, |node| {
         node.set_role(egui::accesskit::Role::Group);
         if let Some(said) = picked.said {
@@ -860,6 +858,11 @@ pub fn show<'a>(
         .auto_shrink([false, false]);
     if let Some((before, offset)) = before.filter(|(before, _)| *before != row_height) {
         area = area.vertical_scroll_offset(offset / before * row_height);
+    }
+    // Where the hidden-columns pill asked the last frame to scroll to.
+    let jump_id = id.with("jump-to-column");
+    if let Some(left) = ui.data_mut(|data| data.remove_temp::<f32>(jump_id)) {
+        area = area.horizontal_scroll_offset(left);
     }
     let scroll = area.show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -931,7 +934,7 @@ pub fn show<'a>(
                 Some(number) => format!("Row {number}"),
                 None => "New row, not saved".to_owned(),
             };
-            response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
             if ranged {
                 ui.ctx().accesskit_node_builder(response.id, |node| {
                     node.set_selected(true);
@@ -1481,9 +1484,9 @@ pub fn show<'a>(
             // clicks, and drops them: a hover-only header would let
             // them through to a row scrolled under it.
             let (sense, kind) = if column.sortable {
-                (Sense::click(), WidgetType::Button)
+                (Sense::click(), Role::Button)
             } else {
-                (Sense::CLICK, WidgetType::Label)
+                (Sense::CLICK, Role::Label)
             };
             // Only the part of it that shows, as a cell's hint.
             let seen = past_lead(col, rect);
@@ -1553,7 +1556,7 @@ pub fn show<'a>(
     // Columns the viewport cuts off entirely. Their pill and the fade under
     // it cover the viewport's end, so a column that shows less than the
     // narrowest one before the fade is as much out of sight.
-    let offset = scroll.state.offset.x;
+    let offset = scroll.state.clamped_offset().x;
     let lead = if pinned { gutter + widths[0] } else { 0.0 };
     let view_right = offset + scroll.inner_rect.width();
     let end = ViewEnd::of(&widths, gutter, view_right, !look.terminal);
@@ -1607,7 +1610,7 @@ pub fn show<'a>(
         );
         let response = ui.interact(pill, id.with("hidden-columns"), Sense::click());
         response.widget_info(|| {
-            WidgetInfo::labeled(WidgetType::Button, true, format!("{hidden} more columns"))
+            WidgetInfo::labeled(Role::Button, true, format!("{hidden} more columns"))
         });
         let painter = ui.painter();
         // The fade the pill sits on, clear to the window.
@@ -1652,10 +1655,9 @@ pub fn show<'a>(
         if response.clicked()
             && let Some(left) = first_hidden
         {
-            // Beside the pinned column, not under it.
-            let mut state = scroll.state;
-            state.offset.x = left - lead;
-            state.store(ui.ctx(), scroll.id);
+            // Beside the pinned column, not under it: drawn there next frame.
+            ui.data_mut(|data| data.insert_temp(jump_id, left - lead));
+            ui.ctx().request_repaint();
         }
     }
 
@@ -1675,7 +1677,7 @@ pub fn show<'a>(
             },
         );
     });
-    ui.data_mut(|data| data.insert_temp(height_id, (row_height, scroll.state.offset.y)));
+    ui.data_mut(|data| data.insert_temp(height_id, (row_height, scroll.state.clamped_offset().y)));
     let viewport = scroll.inner_rect;
     output.body = Some(Rect::from_min_max(
         pos2(viewport.left(), viewport.top() + header_height),
@@ -1915,7 +1917,7 @@ pub fn null_label(ui: &mut Ui, look: &Look, palette: &Palette) -> egui::Response
         role.row_height(ui.ctx(), look.faces),
     );
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, "NULL"));
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, "NULL"));
     if ui.is_rect_visible(rect) {
         paint_chip(
             ui.painter(),
@@ -2330,7 +2332,7 @@ mod tests {
             |ui| {
                 result = show(
                     ui,
-                    egui::Id::new("grid"),
+                    egui::Id::unique("grid"),
                     columns,
                     rows,
                     None,
@@ -2386,7 +2388,7 @@ mod tests {
             focus::begin_frame(ui.ctx());
             show(
                 ui,
-                egui::Id::new("grid"),
+                egui::Id::unique("grid"),
                 &columns(),
                 3,
                 Some(CellPos { row: 1, col: 1 }),
@@ -2520,7 +2522,7 @@ mod tests {
             focus::begin_frame(ui.ctx());
             show(
                 ui,
-                egui::Id::new("grid"),
+                egui::Id::unique("grid"),
                 &columns(),
                 3,
                 selection,
@@ -2914,7 +2916,7 @@ mod tests {
             let mut output = ctx.run_ui(input, |ui| {
                 show(
                     ui,
-                    egui::Id::new("grid"),
+                    egui::Id::unique("grid"),
                     &columns(),
                     3,
                     None,
@@ -2979,7 +2981,7 @@ mod tests {
             |ui| {
                 show(
                     ui,
-                    egui::Id::new("grid"),
+                    egui::Id::unique("grid"),
                     &columns(),
                     3,
                     None,
@@ -3221,7 +3223,7 @@ mod tests {
         frame(&ctx, 10, vec![]);
         // The second row, a little into the second column.
         let widths: Vec<f32> = ctx
-            .data(|data| data.get_temp(egui::Id::new("grid").with(("widths", 2_usize))))
+            .data(|data| data.get_temp(egui::Id::unique("grid").with(("widths", 2_usize))))
             .expect("the widths");
         let x = gutter(&look) + widths[0] + 5.0;
         let pos = egui::pos2(x, header_height(&look) + look.grid_row * 1.5);
@@ -3247,7 +3249,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::style::install(&ctx, false, &Look::standard());
         ctx.enable_accesskit();
-        let id = egui::Id::new("grid");
+        let id = egui::Id::unique("grid");
         let names: Vec<String> = (0..8).map(|col| format!("column_{col}")).collect();
         let columns: Vec<Column<'_>> = names
             .iter()
@@ -3394,7 +3396,7 @@ mod tests {
             let ctx = egui::Context::default();
             crate::style::install(&ctx, false, &look);
             ctx.enable_accesskit();
-            let id = egui::Id::new("grid");
+            let id = egui::Id::unique("grid");
             let frame = || {
                 let input = egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -3494,7 +3496,7 @@ mod tests {
         columns[0].key = false;
         frame_of(&ctx, &columns, 3, Vec::new());
         frame_of(&ctx, &columns, 3, Vec::new());
-        let shown = columns_shown(&ctx, egui::Id::new("grid")).expect("the columns in view");
+        let shown = columns_shown(&ctx, egui::Id::unique("grid")).expect("the columns in view");
         assert!(!shown.pinned);
         assert!(!shown.partial(), "every column fits: {shown:?}");
     }
@@ -3575,7 +3577,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::style::install(&ctx, false, &crate::theme::Look::standard());
         ctx.enable_accesskit();
-        let id = egui::Id::new("grid");
+        let id = egui::Id::unique("grid");
         frame(&ctx, 10, vec![]);
         frame(&ctx, 10, vec![]);
         let kept: Kept = ctx.data(|data| data.get_temp(id)).expect("kept");
@@ -3588,7 +3590,7 @@ mod tests {
         assert!(!remembered(&ctx, id) && !has_widths() && !scrolled());
         // Forgetting a grid never drawn, or one already forgotten, is fine.
         forget(&ctx, id);
-        forget(&ctx, egui::Id::new("another grid"));
+        forget(&ctx, egui::Id::unique("another grid"));
         // Drawn again, it fits its columns anew.
         frame(&ctx, 10, vec![]);
         assert!(remembered(&ctx, id) && has_widths());
@@ -3650,6 +3652,7 @@ mod tests {
         let header = crate::testing::bounds(&tree, "email", Role::Label).unwrap();
         let at = header.center();
         let wheel = egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, -300.0),
             modifiers: egui::Modifiers::NONE,
@@ -3733,7 +3736,7 @@ mod tests {
         columns[0].key = false;
         frame_of(&ctx, &columns, 10, vec![]);
         frame_of(&ctx, &columns, 10, vec![]);
-        let widths_id = egui::Id::new("grid").with(("widths", 2_usize));
+        let widths_id = egui::Id::unique("grid").with(("widths", 2_usize));
         let widths = |ctx: &egui::Context| -> Vec<f32> {
             ctx.data(|data| data.get_temp(widths_id))
                 .expect("the widths")
@@ -3750,7 +3753,7 @@ mod tests {
         frame_of(&ctx, &columns, 10, vec![egui::Event::PointerMoved(pos)]);
         frame_of(&ctx, &columns, 10, vec![]);
         let header = ctx
-            .read_response(egui::Id::new("grid").with(("header", 1_usize)))
+            .read_response(egui::Id::unique("grid").with(("header", 1_usize)))
             .expect("the second header");
         assert!(!header.hovered(), "the handle is over the header");
         // A click there sorts nothing.
@@ -3799,7 +3802,7 @@ mod tests {
                 |ui| {
                     result = show(
                         ui,
-                        egui::Id::new("grid"),
+                        egui::Id::unique("grid"),
                         &columns,
                         3,
                         None,
@@ -3828,7 +3831,7 @@ mod tests {
         frame(vec![]);
         frame(vec![]);
         let widths: Vec<f32> = ctx
-            .data(|data| data.get_temp(egui::Id::new("grid").with(("widths", 2_usize))))
+            .data(|data| data.get_temp(egui::Id::unique("grid").with(("widths", 2_usize))))
             .expect("the widths");
         // Scrolled half the email column's width: its left half is under
         // the key's header.
@@ -3836,6 +3839,7 @@ mod tests {
         let over = egui::pos2(100.0, header_height(&look) + 10.0);
         frame(vec![egui::Event::PointerMoved(over)]);
         frame(vec![egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(-half, 0.0),
             modifiers: egui::Modifiers::NONE,
@@ -3858,7 +3862,7 @@ mod tests {
         // Over the email header's hidden half, clear of the key's handle,
         // the pointer is the key header's, and so is a click.
         let hovered = |col: usize| {
-            ctx.read_response(egui::Id::new("grid").with(("header", col)))
+            ctx.read_response(egui::Id::unique("grid").with(("header", col)))
                 .expect("the header")
                 .hovered()
         };

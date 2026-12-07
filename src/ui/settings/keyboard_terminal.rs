@@ -5,7 +5,7 @@
 //! recorded. The file pane beside it shows the `[keys.*]` part of
 //! `settings.toml` (`file_pane::show_keys`).
 
-use egui::{CornerRadius, Rect, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{CornerRadius, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 
 use crate::i18n::{Locale, msgid};
 use crate::keymap::{Command, Group, Keymap, Layout, Row, Scope, Spelled, Stroke, Why, fixed};
@@ -72,7 +72,7 @@ fn chords(keymap: &Keymap, command: Command) -> impl Iterator<Item = &'static st
 
 /// The waiting first key of the screen's keys of several (`d` of `dd`).
 fn waiting_id() -> egui::Id {
-    egui::Id::new("keyboard-pane-typed")
+    egui::Id::unique("keyboard-pane-typed")
 }
 
 /// The pane's keys while nothing is recorded and the `/` line does not
@@ -505,12 +505,12 @@ fn key_row(
     let scope = skin.say(row.scope.name(layout));
     let fixed = fixed(layout, row);
     let changed = keymap.changed(layout, row);
-    let id = ui.id().with(("keyboard-row", row));
+    let id = ui.scope_id().with(("keyboard-row", row));
     let built = row.command.info().built;
     let line = ui.interact(rect, id, Sense::click());
     let spoken = keyboard::spoken_keys(keymap, Layout::of(look), skin.locale, row);
     let said = keyboard::said(keymap, look, skin.locale, row, [&name, &scope, &spoken]);
-    line.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, &said));
+    line.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, &said));
     ui.ctx().accesskit_node_builder(line.id, |node| {
         node.set_role(egui::accesskit::Role::Row);
     });
@@ -622,7 +622,11 @@ fn key_row(
     } else {
         Sense::click()
     };
-    let caps = ui.interact(keys_place, ui.id().with(("keyboard-caps", row)), sense);
+    let caps = ui.interact(
+        keys_place,
+        ui.scope_id().with(("keyboard-caps", row)),
+        sense,
+    );
     let named = match fixed {
         Some(_) => crate::i18n::fill(
             &skin.say(msgid("shortcut for {name}: {keys}. it cannot be changed.")),
@@ -647,7 +651,7 @@ fn key_row(
             )
         }
     };
-    caps.widget_info(|| WidgetInfo::labeled(WidgetType::Button, fixed.is_none(), &named));
+    caps.widget_info(|| WidgetInfo::labeled(Role::Button, fixed.is_none(), &named));
     focus::hint(ui, &caps, keys_place, Ring::Inset { radius: 0 });
     if caps.clicked() && fixed.is_none() && recording.is_none() {
         actions.push(Action::KeyboardCursor(row));
@@ -684,10 +688,10 @@ fn refusal_line(
     );
     let alert = ui.interact(
         place,
-        ui.id().with(("keyboard-refusal", row)),
+        ui.scope_id().with(("keyboard-refusal", row)),
         Sense::hover(),
     );
-    alert.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &said));
+    alert.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
     ui.ctx().accesskit_node_builder(alert.id, |node| {
         node.set_role(egui::accesskit::Role::Alert);
     });

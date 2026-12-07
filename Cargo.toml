@@ -52,29 +52,32 @@ log = "0.4"
 # to the headless tests. `links` opens the About dialog's link to the source
 # in the browser, through webbrowser: the one crate it adds, since its own
 # (url, log, objc2) are in the tree already.
-eframe = { version = "0.36", default-features = false, features = ["accesskit", "default_fonts", "glow", "links", "persistence", "wayland", "x11"] }
-egui = "0.36"
+# `clipboard`: egui-winit's OS clipboard. eframe built it always up to 0.36;
+# since 0.37 it is an eframe feature, off with the defaults turned off, and
+# without it copy and paste stay inside the window.
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "persistence", "wayland", "x11"] }
+egui = "0.38"
 # SVG loading for the Lucide icons.
-egui_extras = { version = "0.36", features = ["svg"] }
+egui_extras = { version = "0.38", features = ["svg"] }
 # Writes --demo-shot screenshots as PNG.
 image = { version = "0.25", default-features = false, features = ["png"] }
 # `--features shots`: render test frames to PNG through wgpu, for visual
 # review (tests only; never in release builds).
-egui_kittest = { version = "0.36", optional = true, default-features = false, features = ["wgpu"] }
+egui_kittest = { version = "0.38", optional = true, default-features = false, features = ["wgpu"] }
 # Shared foundation with spotifast (crmne/fastframe). Every crate comes from
 # the same tag; move them together.
-fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
-fastframe-fonts = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
-fastframe-icons = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+fastframe-fonts = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+fastframe-icons = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # Palettes, presets, and following the Omarchy theme live.
-fastframe-theme = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+fastframe-theme = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # The gettext calls the views make (`crate::i18n`, tabletist-core's).
-fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # Log file for bug reports and a panic log without payloads.
-fastframe-log = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+fastframe-log = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # Self-update from GitHub releases (tabletist-core's `update`): the
 # entrypoint runs the helper that installs an update.
-fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # The app beneath its interface: its state and edits, the backend, the
 # settings, the keymap and the theme's data (src/lib.rs re-exports each of
 # its modules). The crate boundary keeps it off the interface.
@@ -104,7 +107,7 @@ jiff = "0.2"
 # A press on the bar that leads the window: the drag starts on the press,
 # as AppKit needs, and a double-click does what System Settings says. The
 # same tag as the other fastframe crates; move them together.
-fastframe-titlebar = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+fastframe-titlebar = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # The unified title bar the tabs share with the window buttons.
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry"] }
@@ -177,34 +180,29 @@ opt-level = 2
 debug = false
 
 [patch.crates-io]
-# crmne/egui apps-0.36.2, the branch's tip, shared with spotifast: bidi
-# shaping with right-to-left runs wrapped in reading order, Wayland
-# frame-callback pacing, the clipboard through winit's data device on
-# Wayland, IME surrounding-text deletes, Windows frames paced by DwmFlush,
-# and a closed Wayland connection reported rather than a panic, on egui
-# 0.36.2 (which carries the busy-loop fix itself). fastframe 0.18 moved to
-# egui 0.37, which this fork does not carry yet, so fastframe stays on 0.17.
+# crmne/egui apps-0.38 at f10a3930, the revision fastframe 0.20's guide
+# names, shared with spotifast: bidi shaping with right-to-left runs
+# wrapped in reading order, Wayland frame-callback pacing and touchpads
+# that scroll as far as GTK 4's, the clipboard through winit's data device
+# on Wayland, IME surrounding-text deletes, Windows frames paced by
+# DwmFlush, and a closed Wayland connection reported rather than a panic.
 # Every egui crate from one revision.
-ecolor = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
-eframe = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
-egui = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
-egui-winit = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
-egui_extras = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
-egui_glow = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
-egui-wgpu = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
-egui_kittest = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
-emath = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
-epaint = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
-epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "df1eace6bd5b30e4764d8dfcf4ef0132477630a0" }
+ecolor = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+eframe = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+egui = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+egui-winit = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+egui_extras = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+egui_glow = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+egui-wgpu = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+egui_kittest = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+emath = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+epaint = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
 # crmne/winit apps-0.30, used by the eframe fork above. It moves with egui:
 # winit makes one wl_data_device per seat (for file drops), and egui-winit
 # reads and writes the clipboard through it rather than through
 # smithay-clipboard's own. Hyprland sends the selection only to a client's
 # first data device, so with two of them paste never worked there (#115).
-# The branch's tip, the revision the egui fork above builds against. Past
-# ed7caa90, the one fastframe's guide names, it carries two macOS event-loop
-# fixes, the accent picker fixes, the clipboard's MIME bytes read on the same
-# data device, Wayland outputs and seats announced at runtime, macOS redraws
-# held for a pending scale change, and the minimum size kept when Windows
-# moves a window.
-winit = { git = "https://github.com/crmne/winit", rev = "e85070917e34c420b6273785820a9e29ca10dae1" }
+# 87de1de0, the revision the egui fork above builds against and the one
+# fastframe 0.20's guide names.
+winit = { git = "https://github.com/crmne/winit", rev = "87de1de06e4561e7a77a1f05ab337fbaac4adbb9" }

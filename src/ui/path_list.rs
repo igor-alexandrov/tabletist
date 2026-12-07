@@ -155,12 +155,7 @@ fn names(
                     Text::one(look, TextRole::OBody, &name, ink),
                 );
                 response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::WidgetType::SelectableLabel,
-                        true,
-                        at == lit,
-                        &name,
-                    )
+                    egui::WidgetInfo::selected(egui::Role::Button, true, at == lit, &name)
                 });
                 if response.clicked() {
                     taken = Some(at);

@@ -117,7 +117,7 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette, look: &Look) {
     visuals.window_fill = palette.overlay;
     visuals.extreme_bg_color = palette.surface;
     visuals.faint_bg_color = palette.surface;
-    visuals.code_bg_color = palette.surface;
+    visuals.code.bg_color = palette.surface;
     visuals.override_text_color = Some(palette.text);
     visuals.weak_text_color = Some(palette.secondary);
     visuals.hyperlink_color = palette.accent;
@@ -187,7 +187,9 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette, look: &Look) {
         }
     }
     visuals.text_cursor.stroke = Stroke::new(2.0, palette.accent);
-    visuals.striped = false;
+    // egui 0.38 stripes grids and tables unless told not to.
+    visuals.grid.striped = false;
+    visuals.table.striped = false;
 
     style.text_styles = crate::typography::text_styles(look.faces);
     style.spacing.item_spacing = Vec2::new(8.0, 6.0);

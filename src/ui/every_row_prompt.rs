@@ -22,7 +22,7 @@ use tabletist_db::sql::Verb;
 /// Where the terminal look's status line of `tab` was last drawn: the
 /// question stands there.
 pub(crate) fn status_line_id(tab: crate::model::ConnTabId) -> Id {
-    Id::new(("status-line-rect", tab.0))
+    Id::unique(("status-line-rect", tab.0))
 }
 
 /// Asks `prompt` over the window, and returns the answer once there is
@@ -48,7 +48,7 @@ pub fn show(
     // still has it in the frame the question opens in, being drawn before
     // it. The keyboard goes back there after the answer, and nowhere else.
     // Kept under the question's own number, which no other question has.
-    let kept = Id::new(("every-row-refocus", prompt.asked));
+    let kept = Id::unique(("every-row-refocus", prompt.asked));
     let refocus = ctx
         .data(|data| data.get_temp::<bool>(kept))
         .unwrap_or_else(|| {
@@ -212,7 +212,7 @@ fn sheet(
     } = skin;
     let title = question(prompt, skin);
     let lines = details(prompt, skin);
-    let modal = widgets::modal(Id::new("every-row-prompt"), look, palette).show(ctx, |ui| {
+    let modal = widgets::modal(Id::unique("every-row-prompt"), look, palette).show(ctx, |ui| {
         ui.set_width(fitted(ui.ctx(), 440.0));
         widgets::label(ui, widgets::dialog_title(look), &title, palette.text, look);
         ui.add_space(4.0);
@@ -323,11 +323,11 @@ fn line(
     );
     let (yes, no) = (skin.say(msgid("yes")), skin.say(msgid("no")));
     let (run, cancel) = (gettext(locale, "Run anyway"), gettext(locale, "Cancel"));
-    let modal = egui::Modal::new(Id::new("every-row-prompt"))
+    let modal = egui::Modal::new(Id::unique("every-row-prompt"))
         .backdrop_color(egui::Color32::TRANSPARENT)
         .frame(Frame::new().fill(palette.panel).inner_margin(Margin::ZERO))
         .area(
-            egui::Area::new(Id::new("every-row-prompt-line"))
+            egui::Area::new(Id::unique("every-row-prompt-line"))
                 .order(egui::Order::Foreground)
                 .anchor(Align2::LEFT_TOP, at.min.to_vec2()),
         )

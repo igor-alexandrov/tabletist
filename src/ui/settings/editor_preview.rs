@@ -28,7 +28,7 @@ const QUERY: &str = "SELECT p.name AS publisher, count(*) as covers, \
 
 /// The preview's text field: the editor's state is kept by it.
 pub(crate) fn field_id() -> Id {
-    Id::new("editor preview")
+    Id::unique("editor preview")
 }
 
 /// The query as Format writes it with `settings` in `look`.

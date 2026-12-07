@@ -4,7 +4,7 @@
 //! the grid edits that cell. The panel itself (`row_panel`) draws the
 //! fields; the reducer owns every change (`app/editing.rs`).
 
-use egui::{Sense, WidgetInfo, WidgetType, vec2};
+use egui::{Role, Sense, WidgetInfo, vec2};
 
 use crate::edit::{Editor, EditorPlace, Lock, Table};
 use crate::i18n::{Locale, gettext};
@@ -311,7 +311,7 @@ pub fn in_grid(ui: &mut egui::Ui, look: &Look, palette: &Palette, locale: Locale
     let size = vec2(ui.available_width(), height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     let text = look.label(&gettext(locale, "Editing in the grid…"));
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &text));
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
     // The design's dashes are the accent drawn towards the panel: the
     // words are what is read, not the box.
     let dashes = palette.window.lerp_to_gamma(palette.accent, 0.45);

@@ -315,7 +315,7 @@ fn leave_sheet(
             prompt.changes,
         )
     };
-    let modal = widgets::modal(Id::new("leave-prompt"), look, palette).show(ctx, |ui| {
+    let modal = widgets::modal(Id::unique("leave-prompt"), look, palette).show(ctx, |ui| {
         ui.set_width(fitted(ui.ctx(), 420.0));
         widgets::label(ui, widgets::dialog_title(look), &title, palette.text, look);
         ui.add_space(4.0);
@@ -436,7 +436,7 @@ fn leave_box(
             .replace("{n}", &crate::i18n::number(locale, prompt.changes))
     };
     let (frame, radius) = skin.frame();
-    let modal = widgets::modal(Id::new("leave-prompt"), look, palette)
+    let modal = widgets::modal(Id::unique("leave-prompt"), look, palette)
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(fitted(ui.ctx(), 460.0));
@@ -570,7 +570,7 @@ pub fn confirm_write(
     // Nor does a click whose press went down in that moment, let go after
     // it: on the button that sends, on Cancel, on Copy SQL or on a key hint
     // of the terminal's box.
-    let early = pressed_early(ctx, Id::new("write-prompt-pressed"), ripe);
+    let early = pressed_early(ctx, Id::unique("write-prompt-pressed"), ripe);
     let table = format::display_safe(&prompt.changeset.object.name).into_owned();
     // The columns the save sets, the new rows' first as they are written
     // first.
@@ -789,7 +789,7 @@ fn confirm_sheet(
     let about = format!("{} · {}", facts.connection, facts.rows);
     let (frame, radius) = skin.frame();
     let mut copy = false;
-    let modal = widgets::modal(Id::new("write-prompt"), look, palette)
+    let modal = widgets::modal(Id::unique("write-prompt"), look, palette)
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(fitted(ui.ctx(), 560.0));
@@ -967,7 +967,7 @@ fn confirm_box(
     let ask = skin
         .say(msgid("type {name} to confirm"))
         .replace("{name}", &format::display_safe(&facts.name));
-    let id = Id::new("write-prompt");
+    let id = Id::unique("write-prompt");
     let modal = widgets::modal(id, look, palette).frame(frame);
     let modal = match panel {
         // In the middle of what the panel leaves above it. No backdrop: it

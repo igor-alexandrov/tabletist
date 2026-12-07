@@ -168,7 +168,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
                                     .is_some_and(super::filter_bar::is_open);
                                 if open {
                                     let palette = app.palette;
-                                    egui::Panel::top(egui::Id::new((
+                                    egui::Panel::top(egui::Id::unique((
                                         "filter-bar",
                                         tab.0,
                                         object_tab.0,
@@ -1380,7 +1380,7 @@ fn announce_switcher(
 ) {
     response.widget_info(|| {
         let mut announced = egui::WidgetInfo::labeled(
-            egui::WidgetType::ComboBox,
+            egui::Role::ComboBox,
             switchable,
             gettext(locale, "Database"),
         );
@@ -1393,7 +1393,7 @@ fn announce_switcher(
 /// chip's, or the start screen's button's. A key opens one with
 /// [`egui::Popup::open_id`].
 pub fn database_menu_id(tab: ConnTabId, start: bool) -> egui::Id {
-    egui::Id::new(("database-menu", tab.0, start))
+    egui::Id::unique(("database-menu", tab.0, start))
 }
 
 /// Where the keyboard was when a key opened the database menu, and
@@ -1581,7 +1581,7 @@ fn top_bar(
     let inset = inset / zoom;
     let height = top_bar_height(&look, titlebar, zoom);
     let mut actions = Vec::new();
-    egui::Panel::top(egui::Id::new(("workspace-top", tab.0)))
+    egui::Panel::top(egui::Id::unique(("workspace-top", tab.0)))
         .exact_size(height)
         .resizable(false)
         .show_separator_line(false)
@@ -1662,8 +1662,12 @@ fn mac_bar(
         Rect::from_min_size(pos2(rect.left() + 16.0, center - 16.0), vec2(34.0, 32.0));
     {
         let label = gettext(locale, "Connections");
-        let response = ui.interact(connections, ui.id().with("connections"), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+        let response = ui.interact(
+            connections,
+            ui.scope_id().with("connections"),
+            Sense::click(),
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
         focus::claim(ui, Region::Header, &response);
         let (fill, tint) = if response.hovered() {
             (face(1.0), palette.text)
@@ -1699,8 +1703,8 @@ fn mac_bar(
         pos2(rect.right() - 12.0 - width, center - 16.0),
         vec2(width, 32.0),
     );
-    let response = ui.interact(button, ui.id().with("disconnect"), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    let response = ui.interact(button, ui.scope_id().with("disconnect"), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     if response.hovered() {
         ui.painter()
             .rect_filled(button, CornerRadius::same(6), face(0.7));
@@ -1803,15 +1807,18 @@ fn mac_bar(
         let colors = crate::env::env_colors(chip.env, platform, palette);
         let hint = card_hint(chip, switchable, look, locale);
         let response = ui
-            .interact(hit, ui.id().with(("chip", chip.tab.0)), Sense::click())
+            .interact(
+                hit,
+                ui.scope_id().with(("chip", chip.tab.0)),
+                Sense::click(),
+            )
             .on_hover_ui(|ui| chip_card(ui, chip, hint.as_deref(), look, palette));
         let (name_color, fill) = if chip.own {
             announce_switcher(&response, info, switchable, locale);
             (palette.text, Some(face(0.85)))
         } else {
             let label = switch_label(chip, look, locale);
-            response
-                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
             (palette.secondary, response.hovered().then(|| face(0.5)))
         };
         if let Some(fill) = fill {
@@ -1938,8 +1945,8 @@ fn terminal_bar(
             pos2(x, center - 12.0),
             vec2(text.width() + 16.0 + 2.0, 24.0),
         );
-        let response = ui.interact(button, ui.id().with("connections"), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+        let response = ui.interact(button, ui.scope_id().with("connections"), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
         focus::claim(ui, Region::Header, &response);
         let line = if response.hovered() {
             env.base()
@@ -1977,9 +1984,9 @@ fn terminal_bar(
         pos2(left - 4.0, rect.top()),
         vec2(width + 8.0, rect.height()),
     );
-    let response = ui.interact(hit, ui.id().with("disconnect"), Sense::click());
+    let response = ui.interact(hit, ui.scope_id().with("disconnect"), Sense::click());
     let label = label.say(locale);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     let color = if response.hovered() {
         palette.text
     } else {
@@ -2079,7 +2086,11 @@ fn terminal_bar(
         let colors = crate::env::env_colors(chip.env, platform, palette);
         let hint = card_hint(chip, switchable, look, locale);
         let response = ui
-            .interact(hit, ui.id().with(("chip", chip.tab.0)), Sense::click())
+            .interact(
+                hit,
+                ui.scope_id().with(("chip", chip.tab.0)),
+                Sense::click(),
+            )
             .on_hover_ui(|ui| chip_card(ui, chip, hint.as_deref(), look, palette));
         // The bar's own chip: the panel's colour inside its environment's
         // line. The others: the window's line, the text's when pointed at.
@@ -2089,8 +2100,7 @@ fn terminal_bar(
             colors.base()
         } else {
             let label = switch_label(chip, look, locale);
-            response
-                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
             if response.hovered() {
                 palette.dim
             } else {
@@ -2707,7 +2717,7 @@ pub(crate) const STATUS_LINE: f32 = 31.0;
 
 /// The field of the terminal's `:` prompt in the tab `tab`.
 fn command_id(tab: ConnTabId) -> egui::Id {
-    egui::Id::new(("command-line", tab.0))
+    egui::Id::unique(("command-line", tab.0))
 }
 
 /// The status line while the `:` prompt is open: the colon, the line being
@@ -2732,7 +2742,7 @@ fn command_line(
     let Some(line) = workspace.command.as_mut() else {
         return actions;
     };
-    egui::Panel::bottom(egui::Id::new(("status-line", tab.0)))
+    egui::Panel::bottom(egui::Id::unique(("status-line", tab.0)))
         .exact_size(STATUS_LINE)
         .resizable(false)
         .show_separator_line(false)
@@ -2783,9 +2793,7 @@ fn command_line(
                     .layouter(&mut layouter),
             );
             let name = gettext(locale, "Command");
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &*name)
-            });
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &*name));
             // A line of the bar, not a box: its caret says where the
             // keyboard is.
             focus::hint(ui, &response, field, focus::Ring::Own);
@@ -3389,7 +3397,7 @@ fn status_line(
         .active_sql_tab()
         .is_some_and(crate::ui::keys::shows_grid);
     let (results_key, editor_key) = (key(Command::FocusResults), key(Command::PaneUp));
-    egui::Panel::bottom(egui::Id::new(("status-line", tab.0)))
+    egui::Panel::bottom(egui::Id::unique(("status-line", tab.0)))
         .exact_size(STATUS_LINE)
         .resizable(false)
         .show_separator_line(false)

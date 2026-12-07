@@ -701,7 +701,7 @@ impl Laid {
     pub fn allocate(self, ui: &mut Ui, sense: Sense) -> (Rect, Response) {
         let (rect, response) = ui.allocate_exact_size(self.size(), sense);
         let text = self.galley.text().to_owned();
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
         if ui.is_rect_visible(rect) {
             self.paint(ui.painter(), rect.min);
         }

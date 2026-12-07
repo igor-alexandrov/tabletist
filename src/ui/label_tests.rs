@@ -1977,6 +1977,7 @@ fn the_structure_views_cursor_is_in_view_when_the_keys_come_back() {
     harness.frame(vec![egui::Event::PointerMoved(over)]);
     for _ in 0..10 {
         harness.frame(vec![egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Line,
             delta: egui::vec2(0.0, 40.0),
             phase: egui::TouchPhase::Move,

@@ -112,6 +112,7 @@ fn row_density_keeps_the_top_row_where_it_was() {
             harness.frame(vec![
                 egui::Event::PointerMoved(middle.to_pos2()),
                 egui::Event::MouseWheel {
+                    source: egui::MouseWheelSource::Unknown,
                     unit: egui::MouseWheelUnit::Point,
                     delta: egui::vec2(0.0, -400.0),
                     modifiers: egui::Modifiers::NONE,

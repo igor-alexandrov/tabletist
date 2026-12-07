@@ -3,8 +3,8 @@
 //! results (`sql_results`) draw their own panes.
 
 use egui::{
-    Color32, CornerRadius, Frame, Id, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType,
-    pos2, vec2,
+    Color32, CornerRadius, Frame, Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2,
+    vec2,
 };
 
 use crate::format;
@@ -93,8 +93,8 @@ pub fn show(
         // An id of its own: one counted from the parent's widgets would
         // change when the row panel appears beside the panes, and the
         // widgets in them would lose the keyboard focus with it.
-        let pane_id = Id::new(("sql-pane", salt, tab.0, id.0));
-        let mut child = ui.new_child(egui::UiBuilder::new().id(pane_id).max_rect(rect));
+        let pane_id = Id::unique(("sql-pane", salt, tab.0, id.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().scope_id(pane_id).max_rect(rect));
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
         child
     };
@@ -166,14 +166,10 @@ fn splitter(
         band
     };
     // A drag only: the Tab key passes the band by.
-    let handle_id = ui.id().with(("sql-split", id.0));
+    let handle_id = ui.scope_id().with(("sql-split", id.0));
     let response = ui.interact(handle, handle_id, Sense::DRAG);
     response.widget_info(|| {
-        WidgetInfo::labeled(
-            WidgetType::Other,
-            true,
-            gettext(locale, "Resize the editor"),
-        )
+        WidgetInfo::labeled(Role::Unknown, true, gettext(locale, "Resize the editor"))
     });
     let held = response.hovered() || response.dragged();
     if held {
@@ -419,7 +415,7 @@ fn toolbar(
     let mut actions = Vec::new();
     // 48 (macOS) or 40 (terminal), and a rule.
     let height = if look.terminal { 41.0 } else { 49.0 };
-    egui::Panel::top(Id::new(("sql-toolbar", tab.0, id.0)))
+    egui::Panel::top(Id::unique(("sql-toolbar", tab.0, id.0)))
         .exact_size(height)
         .resizable(false)
         .show_separator_line(false)
@@ -674,7 +670,7 @@ fn switch(ui: &mut Ui, rect: Rect, bar: &Bar<'_>) -> Option<RunMode> {
     if !look.terminal {
         painter.rect_filled(rect, track_corner(look), fade(palette.surface));
     }
-    let group = ui.id().with("transaction-modes");
+    let group = ui.scope_id().with("transaction-modes");
     let mut left = rect.left() + pad;
     let mut picked = None;
     for (index, (choice, width)) in MODES.into_iter().zip(switch_cells(ui, bar)).enumerate() {
@@ -685,7 +681,7 @@ fn switch(ui: &mut Ui, rect: Rect, bar: &Bar<'_>) -> Option<RunMode> {
         left += width + gap;
         let chosen = choice == mode;
         let name = mode_name(choice).say(locale);
-        let id = ui.id().with(("transaction-mode", index));
+        let id = ui.scope_id().with(("transaction-mode", index));
         // A segment that cannot be picked answers no press, and still
         // takes the keyboard, as a button that cannot be pressed does: the
         // keyboard can then read why.
@@ -708,7 +704,7 @@ fn switch(ui: &mut Ui, rect: Rect, bar: &Bar<'_>) -> Option<RunMode> {
             (None, Err(_)) => ui.interact(cell, id, Sense::hover()),
         };
         response.widget_info(|| {
-            WidgetInfo::selected(WidgetType::Button, reason.is_none(), chosen, name.as_ref())
+            WidgetInfo::selected(Role::Button, reason.is_none(), chosen, name.as_ref())
         });
         if let Some(reason) = &reason {
             ui.ctx().accesskit_node_builder(response.id, |node| {
@@ -1109,9 +1105,13 @@ fn menu(
     (look, palette): (&Look, &Palette),
     choices: impl FnOnce() -> Vec<menu::Choice>,
 ) -> Option<usize> {
-    let response = ui.interact(rect, ui.id().with(("menu", &label.name)), Sense::click());
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(("menu", &label.name)),
+        Sense::click(),
+    );
     response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, &label.name);
+        let mut info = WidgetInfo::labeled(Role::ComboBox, true, &label.name);
         info.current_text_value = Some(label.value.clone());
         info
     });
@@ -1297,7 +1297,7 @@ fn footer(
     // And before it, the pane the shortcuts reach.
     let named = super::pane_hints::Named::of(ui.ctx(), tab, workspace)
         .map(|named| named.word().say(locale).into_owned());
-    egui::Panel::bottom(Id::new(("sql-footer", tab.0, id.0)))
+    egui::Panel::bottom(Id::unique(("sql-footer", tab.0, id.0)))
         .exact_size(33.0)
         .resizable(false)
         .show_separator_line(false)

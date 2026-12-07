@@ -789,6 +789,7 @@ fn the_list_keeps_a_wheel_scroll() {
     harness.frame(vec![
         egui::Event::PointerMoved(row.center()),
         egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, -200.0),
             modifiers: Modifiers::NONE,

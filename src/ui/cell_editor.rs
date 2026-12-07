@@ -253,7 +253,7 @@ impl Keys {
 
 /// The id of the field that edits a cell of the table `id` shows.
 pub fn field_id(tab: ConnTabId, id: TabId) -> Id {
-    Id::new(("cell-editor", tab.0, id.0))
+    Id::unique(("cell-editor", tab.0, id.0))
 }
 
 /// Where egui's memory keeps whether the field `id` had the keyboard when
@@ -949,7 +949,7 @@ pub fn large(
     let id = target.id;
     // One area for the editors of every table: only the table on screen
     // has one, and egui keeps each area's place for good.
-    let area = Id::new("cell-editor-large");
+    let area = Id::unique("cell-editor-large");
     egui::Area::new(area)
         .order(egui::Order::Foreground)
         .fade_in(false)
@@ -1031,7 +1031,7 @@ pub fn tall(
     ui.painter()
         .rect_filled(rect, CornerRadius::same(corner), fill);
     let mut within = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    let salt = Id::new("row-panel-tall");
+    let salt = Id::unique("row-panel-tall");
     let skin = (look, palette, locale);
     let (response, has) = large_body(&mut within, rect, salt, editor, target, (had, at), skin);
     // The field can open far down a long row: it is brought into view
@@ -1904,7 +1904,7 @@ mod tests {
             select: false,
         };
         let target = Target {
-            id: Id::new("field"),
+            id: Id::unique("field"),
             name: "publisher_id".into(),
             type_name: "int8".into(),
             max_chars,

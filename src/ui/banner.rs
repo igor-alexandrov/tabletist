@@ -209,7 +209,7 @@ impl Banner<'_> {
         let width = ui.available_width();
         let height = self.height(ui.ctx(), width, look, palette);
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        let id = ui.id().with(("banner", self.salt));
+        let id = ui.scope_id().with(("banner", self.salt));
         // An alert: a screen reader reads it out when it appears.
         let alert = ui.interact(rect, id, Sense::hover());
         let said = self.said();
@@ -305,7 +305,7 @@ impl Banner<'_> {
 
 /// Says `response` is a button named `name`.
 fn name(response: &Response, name: &str) {
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
 }
 
 /// The width of `text` in the terminal look's body.

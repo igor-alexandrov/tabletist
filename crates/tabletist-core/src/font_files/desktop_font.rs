@@ -352,7 +352,7 @@ mod load_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("hack.ttf");
         let hack = egui::FontDefinitions::default().font_data["Hack"]
-            .font
+            .bytes()
             .to_vec();
         std::fs::write(&path, hack).unwrap();
         let data = load(&path, 0).expect("loads");
@@ -365,7 +365,7 @@ mod load_tests {
         // Hack with its glyf table renamed: it parses, like a bitmap-only
         // font (Terminus .otb), but has nothing to draw with.
         let mut bytes = egui::FontDefinitions::default().font_data["Hack"]
-            .font
+            .bytes()
             .to_vec();
         let tables = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
         let record = (0..tables)

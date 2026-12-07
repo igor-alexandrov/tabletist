@@ -246,7 +246,7 @@ fn at_the_narrowest_the_schema_picker_keeps_clear_of_the_header_s_buttons() {
         let narrowest = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(160.0, 800.0));
         harness.ctx.data_mut(|data| {
             data.insert_persisted(
-                egui::Id::new(("sidebar", tab.0)),
+                egui::Id::unique(("sidebar", tab.0)),
                 egui::containers::panel::PanelState {
                     outer_rect: narrowest,
                 },

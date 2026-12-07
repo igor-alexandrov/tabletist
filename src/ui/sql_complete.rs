@@ -5,10 +5,9 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use egui::accesskit::Role;
 use egui::{
-    Color32, CornerRadius, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo,
-    WidgetType, pos2, vec2,
+    Color32, CornerRadius, Id, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder,
+    WidgetInfo, pos2, vec2,
 };
 
 use crate::completion::{Candidate, Kind};
@@ -250,7 +249,7 @@ pub fn show(
     // a list. egui sizes a new area in a pass that paints nothing, and
     // keeps every area's place for good: with an area each, the first list
     // of every editor would show a frame late and leave its place behind.
-    let id = Id::new("sql-completions");
+    let id = Id::unique("sql-completions");
     egui::Area::new(id)
         .order(egui::Order::Foreground)
         // Whole at once: a list that fades in lags the typing.
@@ -267,7 +266,7 @@ pub fn show(
             // never focused, as the rows are.
             let whole = ui.interact(rect, id.with("list"), Sense::CLICK);
             whole.widget_info(|| {
-                WidgetInfo::labeled(WidgetType::Other, true, gettext(locale, "Completions"))
+                WidgetInfo::labeled(Role::Unknown, true, gettext(locale, "Completions"))
             });
             ui.ctx().accesskit_node_builder(whole.id, |node| {
                 node.set_role(Role::ListBox);
@@ -300,7 +299,7 @@ pub fn show(
                 let response = options.interact(row, row_id, Sense::CLICK);
                 let selected = index == list.selected;
                 response.widget_info(|| {
-                    WidgetInfo::labeled(WidgetType::Other, true, row_name(candidate, locale))
+                    WidgetInfo::labeled(Role::Unknown, true, row_name(candidate, locale))
                 });
                 ui.ctx().accesskit_node_builder(row_id, |node| {
                     node.set_role(Role::ListBoxOption);

@@ -34,6 +34,7 @@ fn to_the_end(harness: &mut Harness) {
     harness.frame(vec![
         egui::Event::PointerMoved(at),
         egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, -2000.0),
             modifiers: Modifiers::NONE,
@@ -372,7 +373,7 @@ fn the_preview_s_dropped_edits_leave_the_editors_register_be() {
     letter(&mut harness, 'd');
     let register: crate::vim::Register = harness
         .ctx
-        .data(|data| data.get_temp(egui::Id::new("vim register")))
+        .data(|data| data.get_temp(egui::Id::unique("vim register")))
         .unwrap_or_default();
     assert_eq!(register, crate::vim::Register::default());
     // And vim's cursor stays a block once the keyboard is gone.

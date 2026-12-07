@@ -3,9 +3,7 @@
 //! key open in front. It takes the window's [`Browser`] and edits only its
 //! filter's text in place; everything else it asks for as actions.
 
-use egui::{
-    CornerRadius, Id, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
-};
+use egui::{CornerRadius, Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use tabletist_db::redis::{KeyInfo, KeyType};
 
 use crate::i18n::{Msgid, gettext, msgid, ngettext};
@@ -41,12 +39,12 @@ fn tag_slot(kind: &KeyType) -> usize {
 
 /// The id of the sidebar's filter field, by window.
 pub fn filter_id(tab: ConnTabId) -> Id {
-    Id::new(("redis-filter", tab.0))
+    Id::unique(("redis-filter", tab.0))
 }
 
 /// The id of the tree's one keyboard stop, by window.
 pub fn tree_id(tab: ConnTabId) -> Id {
-    Id::new(("redis-tree", tab.0))
+    Id::unique(("redis-tree", tab.0))
 }
 
 /// Draws the window, and returns what it asks for. `stale` dims what a
@@ -64,7 +62,7 @@ pub fn show(
     if look.terminal {
         terminal_footer(ui, paint, tab, browser, keymap);
     }
-    egui::Panel::left(Id::new(("redis-sidebar", tab.0)))
+    egui::Panel::left(Id::unique(("redis-sidebar", tab.0)))
         .resizable(true)
         .default_size(sidebar_width(&look))
         .size_range(200.0..=520.0)
@@ -136,7 +134,7 @@ fn sidebar(
         let field =
             widgets::filter_field(ui, &mut browser.filter, &hint, size, style, &look, &palette);
         let name = gettext(locale, "Filter keys");
-        field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, &*name));
+        field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &*name));
         focus::region(ui, focus::Region::Search, field.rect.expand(8.0));
         focus::claim(ui, focus::Region::Search, &field);
         if std::mem::take(&mut browser.focus_filter) {
@@ -249,7 +247,7 @@ fn tree(
     );
     let stop = ui.interact(area, tree_id(tab), Sense::focusable_noninteractive());
     let name = gettext(locale, "Keys");
-    stop.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, &*name));
+    stop.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, &*name));
     ui.ctx().accesskit_node_builder(stop.id, |node| {
         node.set_role(egui::accesskit::Role::Tree);
     });
@@ -345,7 +343,7 @@ fn tree_row(
     let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let inset = if look.terminal { 4.0 } else { 8.0 };
     let rect = full.shrink2(vec2(inset, 0.0));
-    let id = Id::new(("redis-row", tab.0)).with(row.place());
+    let id = Id::unique(("redis-row", tab.0)).with(row.place());
     let response = ui.interact(rect, id, Sense::click());
     let painter = ui.painter();
     let radius = CornerRadius::same(if look.terminal { 0 } else { 6 });
@@ -409,7 +407,7 @@ fn tree_row(
                     ("{count}", &crate::i18n::number(locale, *count)),
                 ],
             );
-            response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, &said));
+            response.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, &said));
             let open = *open;
             ui.ctx().accesskit_node_builder(response.id, |node| {
                 node.set_role(egui::accesskit::Role::TreeItem);
@@ -440,7 +438,7 @@ fn tree_row(
                 Some(kind) => format!("{name}, {}", kind.tag()),
                 None => name.clone(),
             };
-            response.widget_info(|| WidgetInfo::selected(WidgetType::Other, true, selected, &said));
+            response.widget_info(|| WidgetInfo::selected(Role::Unknown, true, selected, &said));
             ui.ctx().accesskit_node_builder(response.id, |node| {
                 node.set_role(egui::accesskit::Role::TreeItem);
             });
@@ -458,7 +456,7 @@ fn tree_row(
                 palette.dim
             };
             widgets::paint_text(ui, x, y, Text::one(&look, count_role, &said, color));
-            response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &said));
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &said));
             if response.clicked() {
                 actions.push(Action::Redis(tab, RedisAction::More(prefix.clone())));
                 actions.push(Action::Redis(
@@ -635,7 +633,7 @@ fn footer_of(
     });
     // When it was last said is the view's, kept in egui's memory under
     // the footer's id: nothing of the scan's state.
-    let said_at = Id::new(("redis-scan-announced", tab.0));
+    let said_at = Id::unique(("redis-scan-announced", tab.0));
     let last: Option<std::time::Instant> = ui.ctx().data(|data| data.get_temp(said_at));
     if last.is_none_or(|at| at.elapsed() >= ANNOUNCE_EVERY) {
         widgets::announce_polite(ui, line.rect, &said);
@@ -730,8 +728,12 @@ fn key_tabs(
         let rect = Rect::from_min_size(pos2(left, strip.top()), vec2(width, strip.height()));
         left += width;
         let front = browser.active == Some(at);
-        let response = ui.interact(rect, Id::new(("redis-key-tab", tab.0, at)), Sense::click());
-        response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, front, &name));
+        let response = ui.interact(
+            rect,
+            Id::unique(("redis-key-tab", tab.0, at)),
+            Sense::click(),
+        );
+        response.widget_info(|| WidgetInfo::selected(Role::Button, true, front, &name));
         if front {
             ui.painter().rect_filled(rect, 0.0, palette.window);
             ui.painter().hline(
@@ -746,11 +748,11 @@ fn key_tabs(
             Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(16.0, 16.0));
         let close_response = ui.interact(
             x,
-            Id::new(("redis-key-tab-close", tab.0, at)),
+            Id::unique(("redis-key-tab-close", tab.0, at)),
             Sense::click(),
         );
         let named = format!("{close} {name}");
-        close_response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &named));
+        close_response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &named));
         let tint = if close_response.hovered() {
             palette.text
         } else {
@@ -1002,7 +1004,7 @@ fn value(ui: &mut Ui, paint: Paint, tab: ConnTabId, open: &KeyTab, actions: &mut
                     .layout(ui.ctx());
                 let response = laid.label(ui);
                 let name = gettext(locale, "Value");
-                response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &*name));
+                response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &*name));
             });
     } else if !open.rows.columns.is_empty() {
         table(ui, paint, tab, open, height, actions);
@@ -1104,10 +1106,10 @@ fn table(
     let (frame, _) = ui.allocate_exact_size(vec2(width, 0.0), Sense::hover());
     let table = ui.interact(
         Rect::from_min_size(frame.min, vec2(width, 1.0)),
-        Id::new(("redis-table", tab.0)),
+        Id::unique(("redis-table", tab.0)),
         Sense::hover(),
     );
-    table.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, &name));
+    table.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, &name));
     ui.ctx().accesskit_node_builder(table.id, |node| {
         node.set_role(egui::accesskit::Role::Table);
         node.set_row_count(open.rows.cells.len() + 1);
@@ -1170,10 +1172,10 @@ fn table_rows(
     let mut x = head.left();
     for (at, column) in columns.iter().enumerate() {
         let rect = Rect::from_min_size(pos2(x, head.top()), vec2(widths[at], head.height()));
-        let id = Id::new(("redis-head", tab.0, at));
+        let id = Id::unique(("redis-head", tab.0, at));
         let response = ui.interact(rect, id, Sense::hover());
         let said = gettext(locale, column);
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &*said));
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &*said));
         ui.ctx().accesskit_node_builder(response.id, |node| {
             node.set_role(egui::accesskit::Role::ColumnHeader);
         });
@@ -1202,9 +1204,9 @@ fn table_rows(
                         Rect::from_min_size(pos2(x, rect.top()), vec2(widths[at], row_height));
                     x += widths[at];
                     let text = lossy(cell);
-                    let id = Id::new(("redis-cell", tab.0, index, at));
+                    let id = Id::unique(("redis-cell", tab.0, index, at));
                     let response = ui.interact(place, id, Sense::click());
-                    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &text));
+                    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
                     ui.ctx().accesskit_node_builder(response.id, |node| {
                         node.set_role(egui::accesskit::Role::Cell);
                     });
@@ -1264,7 +1266,7 @@ fn terminal_footer(ui: &mut Ui, paint: Paint, tab: ConnTabId, browser: &Browser,
         (Command::CopyKeyName, Scope::Redis, "copy key"),
         (Command::SwitchDatabase, Scope::Global, "database"),
     ];
-    egui::Panel::bottom(Id::new(("redis-footer", tab.0)))
+    egui::Panel::bottom(Id::unique(("redis-footer", tab.0)))
         .resizable(false)
         .show_separator_line(false)
         .frame(

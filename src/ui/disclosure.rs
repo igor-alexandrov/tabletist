@@ -15,8 +15,8 @@
 //! its title and, closed, the summary: "Reading CSV, Header detect, …".
 
 use egui::{
-    Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType,
-    pos2, vec2,
+    Color32, CornerRadius, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2,
+    vec2,
 };
 
 use crate::style::Icon;
@@ -130,7 +130,7 @@ pub(crate) fn pressed(ui: &Ui, response: &Response) -> bool {
 
 /// Says the toggle is a button named `name`, open or closed.
 fn announce(response: &Response, name: &str, open: bool) {
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     response
         .ctx
         .accesskit_node_builder(response.id, |node| node.set_expanded(open));
@@ -145,7 +145,7 @@ fn row(
     rule: Color32,
 ) -> Response {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-    let id = ui.id().with(("disclosure", section.salt));
+    let id = ui.scope_id().with(("disclosure", section.salt));
     let response = ui.interact(rect, id, Sense::click());
     announce(&response, &section.name(false), false);
     if ui.is_rect_visible(rect) {
@@ -210,7 +210,7 @@ fn open_box(
         pos2(start.x + 15.0, start.y - half),
         vec2(width + 12.0, legend.height()),
     );
-    let id = ui.id().with(("disclosure", section.salt));
+    let id = ui.scope_id().with(("disclosure", section.salt));
     let response = ui.interact(gap, id, Sense::click());
     announce(&response, &section.name(true), true);
     let border = ui.painter().add(egui::Shape::Noop);
@@ -298,7 +298,7 @@ fn terminal_heading(
     if open && !section.hint.is_empty() {
         widgets::announce(ui, rect, section.hint);
     }
-    let id = ui.id().with(("disclosure", section.salt));
+    let id = ui.scope_id().with(("disclosure", section.salt));
     let response = ui.interact(rect, id, Sense::click());
     announce(&response, &section.name(open), open);
     if focus::shown(&response) {

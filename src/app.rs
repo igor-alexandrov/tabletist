@@ -9415,11 +9415,10 @@ impl App {
         if follow_desktop {
             theme::enable_desktop_themes(&mut self.themes);
             let repaint = ctx.clone();
-            self.themes.start(
-                self.dirs.themes_dir(),
-                self.palette_file(),
-                &fastframe_theme::Waker::new(move || repaint.request_repaint()),
-            );
+            self.themes
+                .start(self.dirs.themes_dir(), self.palette_file(), move || {
+                    repaint.request_repaint()
+                });
             self.read_desktop_theme();
             // Not in tests or a demo's screenshot, which must not watch the
             // user's directories any more than they scan them.
@@ -9758,11 +9757,10 @@ impl App {
         // of the moment and the pin are read again with the folder.
         if self.themes.needs_reload() || (renamed && self.follow_desktop) {
             let repaint = ctx.clone();
-            self.themes.start(
-                self.dirs.themes_dir(),
-                self.palette_file(),
-                &fastframe_theme::Waker::new(move || repaint.request_repaint()),
-            );
+            self.themes
+                .start(self.dirs.themes_dir(), self.palette_file(), move || {
+                    repaint.request_repaint()
+                });
             self.read_desktop_theme();
         }
         let scanned = self.themes.poll();
@@ -9996,7 +9994,7 @@ impl App {
         let workspace = self
             .workspace(tab)
             .map(|workspace| (workspace.active_tab, workspace.pane == Pane::Tree));
-        egui::Id::new((tab, workspace))
+        egui::Id::unique((tab, workspace))
     }
 
     /// Draws one frame, then applies what the frame asked for.
@@ -11489,12 +11487,11 @@ mod tests {
         // first, so the one logic pass below cannot see the folder read,
         // however soon the first read ends.
         let folder = tempfile::tempdir().unwrap();
-        let waker = fastframe_theme::Waker::default();
         for _ in 0..2 {
             harness
                 .app
                 .themes
-                .start(folder.path().to_owned(), None, &waker);
+                .start(folder.path().to_owned(), None, || {});
         }
         read(&mut harness, "Gone", None);
         assert_eq!(harness.app.pin_state(), Some(PinState::Reading));
@@ -11670,11 +11667,13 @@ mod tests {
         harness.app.logic(&harness.ctx.clone());
         harness.settle();
         let hack = egui::FontDefinitions::default().font_data["Hack"]
-            .font
+            .bytes()
             .len();
-        let drawn = harness
-            .ctx
-            .fonts(|fonts| fonts.definitions().font_data["omarchy-mono-400"].font.len());
+        let drawn = harness.ctx.fonts(|fonts| {
+            fonts.definitions().font_data["omarchy-mono-400"]
+                .bytes()
+                .len()
+        });
         assert_eq!(drawn, hack);
         let kept = harness
             .ctx
@@ -21759,6 +21758,7 @@ masked = ["orders.email"]
                 }),
                 egui::Event::Ime(egui::ImeEvent::Commit("é".into())),
                 egui::Event::MouseWheel {
+                    source: egui::MouseWheelSource::Unknown,
                     unit: egui::MouseWheelUnit::Point,
                     delta: egui::vec2(0.0, -40.0),
                     modifiers: egui::Modifiers::NONE,

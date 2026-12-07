@@ -415,8 +415,8 @@ mod tests {
         let faces = read.faces.expect("read");
         let plex_mono = include_bytes!("../../../../assets/fonts/IBMPlexMono-Regular.ttf");
         let plex_mono_medium = include_bytes!("../../../../assets/fonts/IBMPlexMono-Medium.ttf");
-        assert_eq!(faces[0].font.len(), plex_mono.len());
-        assert_eq!(faces[1].font.len(), plex_mono_medium.len());
+        assert_eq!(faces[0].bytes().len(), plex_mono.len());
+        assert_eq!(faces[1].bytes().len(), plex_mono_medium.len());
         assert!(Arc::ptr_eq(&faces[1], &faces[2]));
         // Written by hand in another case: the name as written.
         let read = read_with(Some(" fira CODE "), &faces_of);

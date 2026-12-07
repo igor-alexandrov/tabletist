@@ -137,6 +137,8 @@ impl Harness {
                 egui::OutputCommand::CopyText(text) => self.copied = Some(text.clone()),
                 egui::OutputCommand::OpenUrl(open) => self.opened = Some(open.url.clone()),
                 egui::OutputCommand::CopyImage(_) => {}
+                // The PRIMARY selection on Linux, which egui-winit fills.
+                egui::OutputCommand::TextSelectionSettled(_) => {}
             }
         }
         let tree = output

@@ -494,6 +494,7 @@ fn a_heading_stays_on_top_while_its_group_scrolls() {
             harness.frame(vec![
                 Event::PointerMoved(top.center()),
                 Event::MouseWheel {
+                    source: egui::MouseWheelSource::Unknown,
                     unit: egui::MouseWheelUnit::Point,
                     delta: egui::vec2(0.0, -150.0),
                     modifiers: Modifiers::NONE,

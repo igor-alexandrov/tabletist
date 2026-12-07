@@ -293,14 +293,14 @@ pub(super) fn sheet(
 /// so neither takes the other's text back with undo.
 pub(crate) fn source_line_id(kind: FilesKind) -> egui::Id {
     match kind {
-        FilesKind::Folder => egui::Id::new("files-folder-line"),
-        FilesKind::Files => egui::Id::new("files-add-line"),
+        FilesKind::Folder => egui::Id::unique("files-folder-line"),
+        FilesKind::Files => egui::Id::unique("files-add-line"),
     }
 }
 
 /// The names listed under the path line, over the dialog.
 fn names_id() -> egui::Id {
-    egui::Id::new("files-source-names")
+    egui::Id::unique("files-source-names")
 }
 
 /// The names under the path line `field` (the "Omarchy – Files, path

@@ -13,7 +13,7 @@ pub fn show(ctx: &egui::Context, paint: Paint, prompt: &HostKeyPrompt) -> Vec<Ac
         look,
     } = paint;
     let mut actions = Vec::new();
-    let modal = crate::ui::widgets::modal(egui::Id::new("host-key-prompt"), &look, &palette);
+    let modal = crate::ui::widgets::modal(egui::Id::unique("host-key-prompt"), &look, &palette);
     let modal = modal.show(ctx, |ui| {
         ui.set_width(420.0);
         widgets::label(

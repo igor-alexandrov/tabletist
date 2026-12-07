@@ -580,7 +580,7 @@ pub fn fold_all_link(
         vec2(width, height),
     );
     let response = ui.interact(rect, id.with("fold-all"), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(egui::WidgetType::Link, true, label.as_ref()));
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Link, true, label.as_ref()));
     let color = if response.hovered() {
         palette.accent_hover
     } else {
@@ -1203,7 +1203,7 @@ impl View<'_> {
         shown: bool,
     ) -> bool {
         let response = ui.interact(rect, id.with("toggle"), Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, label));
         if shown || response.hovered() || response.has_focus() {
             let icon = if open {
                 Icon::ChevronDown

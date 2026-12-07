@@ -7,8 +7,7 @@ use std::sync::Arc;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Color32, CornerRadius, Galley, Id, Margin, Rect, Sense, Shape, Ui, WidgetInfo, WidgetType,
-    pos2, vec2,
+    Color32, CornerRadius, Galley, Id, Margin, Rect, Role, Sense, Shape, Ui, WidgetInfo, pos2, vec2,
 };
 use tabletist_db::Dialect;
 use tabletist_db::sql::{self, Statement, Token, TokenKind};
@@ -120,7 +119,7 @@ pub(crate) fn parsed(
 
 /// The id egui keeps the text field of the editor `id` under.
 pub fn editor_id(tab: ConnTabId, id: TabId) -> Id {
-    Id::new(("sql-text", tab.0, id.0))
+    Id::unique(("sql-text", tab.0, id.0))
 }
 
 /// The scroll area of an editor, kept under the editor's id so `forget`
@@ -171,7 +170,7 @@ pub fn remembered(ctx: &egui::Context, tab: ConnTabId, id: TabId) -> Vec<&'stati
 #[cfg(test)]
 pub fn scroll_offset(ctx: &egui::Context, tab: ConnTabId, id: TabId) -> Option<egui::Vec2> {
     let ScrollId(area) = ctx.data(|data| data.get_temp(editor_id(tab, id)))?;
-    egui::scroll_area::State::load(ctx, area).map(|state| state.offset)
+    egui::scroll_area::State::load(ctx, area).map(|state| state.clamped_offset())
 }
 
 /// A text edit layouter for the editor `id` that colours `dialect`'s
@@ -706,9 +705,9 @@ fn draw_text(
     // keys, with the cursor at the start of the line pressed. (After the
     // field, which gives the keys up when a press lands outside it.)
     let numbers = Rect::from_min_max(pane.min, pos2(text_pane.left(), pane.bottom()));
-    let pressed = ui.interact(numbers, ui.id().with("gutter"), Sense::CLICK);
+    let pressed = ui.interact(numbers, ui.scope_id().with("gutter"), Sense::CLICK);
     let name = gettext(locale, "Line numbers");
-    pressed.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, name.as_ref()));
+    pressed.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, name.as_ref()));
     // From the press to the click that ends it: the field gives the keys
     // up on either, whichever egui counts as a click elsewhere.
     if (pressed.is_pointer_button_down_on() || pressed.clicked())
@@ -1708,7 +1707,7 @@ fn vim_keys(ui: &mut Ui, sql_tab: &mut SqlTab, field: &Field<'_>) -> (bool, bool
         }
     }
     let mut prompt = false;
-    let register_id = Id::new("vim register");
+    let register_id = Id::unique("vim register");
     // The preview's yanks and deletes are its own: the editors' register
     // is not theirs to fill.
     let mut register: vim::Register = if field.read_only {
@@ -2167,7 +2166,7 @@ mod tests {
         let mut galleys = Vec::new();
         let mut harness = crate::testing::Harness::new();
         harness.frame_with(|ui| {
-            let id = Id::new("an editor");
+            let id = Id::unique("an editor");
             let mut layouter = layouter(&look, &palette, Dialect::Postgres, id, false);
             // A width to wrap at is not taken: lines scroll instead.
             galleys.push(layouter(ui, &long, 100.0));
@@ -2217,7 +2216,7 @@ mod tests {
         let mut galleys = Vec::new();
         let mut harness = crate::testing::Harness::new();
         harness.frame_with(|ui| {
-            let id = Id::new("an editor");
+            let id = Id::unique("an editor");
             let mut wrapping = layouter(&look, &palette, Dialect::Postgres, id, true);
             galleys.push(wrapping(ui, &long, 300.0));
             galleys.push(wrapping(ui, &String::new(), 300.0));
@@ -2423,7 +2422,7 @@ mod tests {
                 // not held by the editor.
                 let _ = ui.button("above");
                 let field = Field {
-                    id: Id::new("held editor"),
+                    id: Id::unique("held editor"),
                     name: "SQL",
                     left: 14,
                     dialect: Dialect::Sqlite,

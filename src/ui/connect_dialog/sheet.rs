@@ -2,7 +2,7 @@
 //! of labelled fields in groups, between a header and a footer of buttons.
 
 use egui::{
-    CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    CornerRadius, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use tabletist_db::{Driver, TlsMode};
 
@@ -674,7 +674,7 @@ fn ssh_fields(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin, actions: &mut
                 })
                 .response;
             response.widget_info(|| {
-                let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, &*name);
+                let mut info = WidgetInfo::labeled(Role::ComboBox, true, &*name);
                 info.current_text_value = Some(value.to_string());
                 info
             });
@@ -742,7 +742,7 @@ fn env_check(ui: &mut Ui, on: bool, name: &str, skin: &Skin) -> Response {
     // Three below the line's top, as the design sets the box.
     let (rect, response) = ui.allocate_exact_size(vec2(14.0, 17.0), Sense::click());
     let enabled = ui.is_enabled();
-    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, enabled, on, name));
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, name));
     let mark = Rect::from_min_size(rect.min + vec2(0.0, 3.0), vec2(14.0, 14.0));
     let radius = skin.look.radius.min(4);
     // The ring goes round the box, not round the line it sits in.
@@ -939,8 +939,8 @@ pub(super) fn footer(ui: &mut Ui, form: &ConnectionForm, skin: &Skin, actions: &
         let place =
             Rect::from_min_size(pos2(rect.left() + 20.0, y - 16.0), vec2(laid.width(), 32.0));
         let name = format!("{} {}", delete, form.name.trim());
-        let response = ui.interact(place, ui.id().with("delete"), Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
+        let response = ui.interact(place, ui.scope_id().with("delete"), Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
         laid.paint_left(ui.painter(), place.left(), y);
         if response.hovered() || response.has_focus() {
             let under = y + laid.height() / 2.0;

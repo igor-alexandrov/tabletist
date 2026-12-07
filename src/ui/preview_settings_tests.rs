@@ -56,6 +56,7 @@ fn wheel_at(harness: &mut Harness, at: egui::Pos2, delta: f32) {
     harness.frame(vec![
         egui::Event::PointerMoved(at),
         egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, delta),
             modifiers: egui::Modifiers::NONE,
