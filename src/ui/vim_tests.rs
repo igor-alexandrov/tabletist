@@ -587,3 +587,44 @@ fn the_screen_leads_typing_with_the_keybindings_row_and_its_hint() {
     let left = |harness: &Harness, words: &str| harness.painted_rect(words).expect(words).left();
     assert!(left(&harness, "vim") < left(&harness, "standard"));
 }
+
+/// The standard keys too: a click elsewhere takes the field's focus and, in
+/// the same frame, its selection, before Run reads it (egui 0.38).
+#[test]
+fn a_click_on_run_runs_the_selection_with_the_standard_keys() {
+    let (mut harness, _) = editor(Look::macos(), "SELECT 1;\nSELECT 2;");
+    harness.press(Key::A, Modifiers::COMMAND);
+    harness.settle();
+    let tree = harness.settle();
+    let run = crate::testing::bounds(&tree, "Run", egui::accesskit::Role::Button)
+        .expect("the Run button")
+        .center();
+    let button = |pressed| egui::Event::PointerButton {
+        pos: run,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.frame(vec![egui::Event::PointerMoved(run), button(true)]);
+    harness.frame(vec![button(false)]);
+    harness.settle();
+    let sent = harness
+        .app
+        .backend
+        .sent
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            crate::backend::Command::RunSql { statements, .. } => Some(
+                statements
+                    .iter()
+                    .map(|s| s.text.clone())
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        });
+    assert_eq!(
+        sent,
+        Some(vec!["SELECT 1".to_owned(), "SELECT 2".to_owned()])
+    );
+}

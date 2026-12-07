@@ -2074,7 +2074,12 @@ fn edit(ui: &mut Ui, sql_tab: &mut SqlTab, field: &Field<'_>) -> Edited {
     // none, and the tab keeps the one it has. The footer and the status
     // line, drawn before the editor, say where the cursor is a frame later
     // (egui draws one after any event).
-    if let Some(range) = output.state.cursor.range(&output.galley) {
+    // Since egui 0.38 a click elsewhere takes the focus as the field starts
+    // drawing, and the field drops its selection to the caret in that same
+    // frame: Run, drawn after, would find none. Keep the one it had.
+    let cursor = &output.state.cursor;
+    let dropped = output.response.lost_focus() && cursor.char_range().is_some_and(|r| r.is_empty());
+    if let Some(range) = cursor.range(&output.galley).filter(|_| !dropped) {
         // In vim's visual mode the selection runs one past the cursor.
         let cursor = if field.vim && sql_tab.vim.mode.is_visual() {
             sql_tab.vim.head()

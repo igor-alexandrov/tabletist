@@ -70,10 +70,13 @@ fn width_range(room: f32) -> egui::Rangef {
     egui::Rangef::new(NARROWEST.min(most), most)
 }
 
-/// The width egui last drew the panel `id` at, its edge included. egui
-/// does not update it while the edge is being dragged: it is the width
-/// from before the drag until the pointer lets go.
-fn drawn_width(ui: &egui::Ui, id: Id) -> Option<f32> {
+/// The width egui last drew the panel `salt` at in `ui`, its edge
+/// included. egui does not update it while the edge is being dragged: it
+/// is the width from before the drag until the pointer lets go.
+fn drawn_width(ui: &egui::Ui, salt: Id) -> Option<f32> {
+    // Since egui 0.38 a panel's id is its parent's scope salted with the
+    // one it was given, which is the key its state is kept under.
+    let id = ui.scope_id().with(salt);
     egui::PanelState::load(ui.ctx(), id).map(|state| state.outer_rect.width())
 }
 

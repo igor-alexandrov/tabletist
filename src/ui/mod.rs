@@ -22505,19 +22505,6 @@ value_tags   = true
 
     #[test]
     fn the_drawer_scrolls_what_does_not_fit_and_leaves_the_grid_half_its_room() {
-        // The room a table's tab has for its grid and its drawer: from its
-        // toolbar down to the bar of pending changes.
-        let room = |harness: &Harness, tab: ConnTabId, id: TabId| {
-            let panel = |name: &str| {
-                egui::containers::panel::PanelState::load(
-                    &harness.ctx,
-                    egui::Id::unique((name, tab.0, id.0)),
-                )
-                .unwrap_or_else(|| panic!("no panel {name}"))
-                .outer_rect
-            };
-            panel("pending-bar").top() - panel("object-toolbar").bottom()
-        };
         // Every row of the fixture changed, in a window `tall` points
         // high, and the drawer open: 25 lines, more than it shows at once.
         let all_rows = |look: Look, tall: f32| {
@@ -22538,7 +22525,15 @@ value_tags   = true
                 .len();
             assert_eq!(lines, 25);
             let placed = drawn(&harness).expect("the drawer was drawn");
-            let shared = room(&harness, tab, id);
+            // The room the tab has for its grid and its drawer: from its
+            // toolbar down to the bar of pending changes, which the drawer
+            // stands on.
+            assert!(
+                (placed.rect.bottom() - placed.room.bottom()).abs() < 0.5,
+                "{}",
+                look.name
+            );
+            let shared = placed.room.height();
             (harness, placed.rect, shared)
         };
         for look in desktop_looks() {

@@ -367,9 +367,8 @@ pub fn show(
     let foot = if look.terminal { FOOT } else { 0.0 };
     // As tall as its lines, to at most `MAX_ROWS` of them, and never more
     // than half of what the tab has for its grid and for this.
-    let height = (HEAD + body + foot)
-        .min(ui.available_height() / 2.0)
-        .max(0.0);
+    let room = ui.available_rect_before_wrap();
+    let height = (HEAD + body + foot).min(room.height() / 2.0).max(0.0);
     // The neighbour under it sets the lines' left edge: the bar's, or the
     // status line's.
     let side = if look.terminal { 12.0 } else { 20.0 };
@@ -442,6 +441,7 @@ pub fn show(
         rect: panel.response.rect,
         lines: shown.y,
         width: shown.x,
+        room,
     };
     let now = ui.ctx().cumulative_frame_nr();
     ui.ctx()
@@ -647,6 +647,9 @@ pub struct Placed {
     /// How wide they stand: what is past it of a longer line is not seen
     /// until the lines are moved sideways.
     pub width: f32,
+    /// What the tab had for its grid and for this panel, which takes at
+    /// most half of it: from the toolbar down to the bar it stands on.
+    pub room: Rect,
 }
 
 /// Pages a panel was asked to turn, and the number of the frame it was

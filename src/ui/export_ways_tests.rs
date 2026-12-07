@@ -867,7 +867,24 @@ fn the_clipboards_failure_offers_the_file() {
             harness.app.workspace_mut(tab).unwrap().command = Some("export".into());
             harness.app.apply(Action::RunCommand(tab));
         } else {
-            harness.click("Export…");
+            // The toast's Export…, at the window's foot: the toolbar has
+            // one of its own, which opens the sheet as it was left.
+            let tree = harness.settle();
+            let (offer, _) = tree
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == Role::Button && node.label() == Some("Export…"))
+                .filter_map(|(id, node)| Some((*id, node.bounds()?.y0)))
+                .max_by(|(_, a), (_, b)| a.total_cmp(b))
+                .expect("the toast's Export…");
+            harness.frame(vec![egui::Event::AccessKitActionRequest(
+                egui::accesskit::ActionRequest {
+                    target_tree: egui::accesskit::TreeId::ROOT,
+                    target_node: offer,
+                    action: egui::accesskit::Action::Click,
+                    data: None,
+                },
+            )]);
         }
         harness.settle();
         let open = sheet(&harness).expect("the sheet again");

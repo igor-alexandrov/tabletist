@@ -243,15 +243,23 @@ fn at_the_narrowest_the_schema_picker_keeps_clear_of_the_header_s_buttons() {
         harness.set_look(look);
         let id = bookshop(&mut harness);
         let tab = opened(&mut harness, &id);
-        let narrowest = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(160.0, 800.0));
-        harness.ctx.data_mut(|data| {
-            data.insert_persisted(
-                egui::Id::unique(("sidebar", tab.0)),
-                egui::containers::panel::PanelState {
-                    outer_rect: narrowest,
-                },
-            );
-        });
+        // The sidebar's divider, the leftmost, set as narrow as it goes.
+        let tree = harness.settle();
+        let (divider, _) = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == egui::accesskit::Role::Splitter)
+            .filter_map(|(id, node)| Some((*id, node.bounds()?.x0)))
+            .min_by(|(_, a), (_, b)| a.total_cmp(b))
+            .unwrap_or_else(|| panic!("{name}: no sidebar divider"));
+        harness.frame(vec![egui::Event::AccessKitActionRequest(
+            egui::accesskit::ActionRequest {
+                target_tree: egui::accesskit::TreeId::ROOT,
+                target_node: divider,
+                action: egui::accesskit::Action::SetValue,
+                data: Some(egui::accesskit::ActionData::NumericValue(0.0)),
+            },
+        )]);
         harness.app.apply(Action::ShowSchema {
             tab,
             schema: "bookshop_development".into(),
