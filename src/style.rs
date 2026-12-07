@@ -3,6 +3,7 @@
 //! and look on egui's own widgets and text styles ([`apply`]). The palette
 //! and the looks themselves are [`crate::theme`]'s, which knows no context.
 
+use egui::widget_style::TextEditStyle;
 use egui::{CornerRadius, Stroke, Vec2};
 
 use crate::font_files::TerminalFaces;
@@ -53,7 +54,24 @@ pub fn install_with(
     ctx.set_fonts(fonts.clone());
     egui_extras::install_image_loaders(ctx);
     fastframe_icons::install::<Icon>(ctx);
+    ctx.add_widget_theme(TextFields);
     fonts
+}
+
+/// egui's style for text fields, without the floor its theme puts under
+/// them since 0.38: a control's height (`interact_size.y`, as a button),
+/// grown from the top. The app's fields are as tall as their text and
+/// margins make them, as they were, so a row's values and the bars' bare
+/// lines keep their places.
+struct TextFields;
+
+impl egui::theme::StyleProvider<TextEditStyle> for TextFields {
+    fn style(&mut self, args: &egui::widget_style::StyleArgs<'_>) -> TextEditStyle {
+        let mut style: TextEditStyle =
+            egui::theme::StyleProvider::style(&mut egui::theme::DefaultStyle, args);
+        style.atom_layout.min_size.y = 0.0;
+        style
+    }
 }
 
 /// The fonts of `look` and of `next` in one set, made and set as
@@ -302,6 +320,35 @@ mod tests {
         let kinetic = ctx.global_style().spacing.scroll.kinetic;
         assert_eq!(kinetic.decay_time, 0.0);
         assert!(!kinetic.rubber_band);
+    }
+
+    #[test]
+    fn a_bare_text_field_is_as_tall_as_its_line() {
+        // egui 0.38's theme would stand it a control tall.
+        let ctx = egui::Context::default();
+        let look = Look::standard();
+        install(&ctx, false, &look);
+        apply(&ctx, &Palette::light(), &look);
+        let mut heights = (0.0, 0.0);
+        for _ in 0..2 {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mut text = String::from("user2@example.com");
+                let font = egui::FontId::proportional(13.0);
+                let line = ui.fonts_mut(|fonts| fonts.row_height(&font));
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut text)
+                        .font(font)
+                        .frame(egui::Frame::NONE)
+                        .margin(egui::Margin::ZERO),
+                );
+                heights = (field.rect.height(), line);
+            })
+            .textures_delta
+            .clear();
+        }
+        let (field, line) = heights;
+        assert!((field - line).abs() < 1.0, "{field} for a line of {line}");
+        assert!(field < ctx.global_style().spacing.interact_size.y);
     }
 
     #[test]

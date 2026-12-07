@@ -56,7 +56,9 @@ log = "0.4"
 # since 0.37 it is an eframe feature, off with the defaults turned off, and
 # without it copy and paste stay inside the window.
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "persistence", "wayland", "x11"] }
-egui = "0.38"
+# `experimental`: egui's theme, public only with it, for the text fields'
+# style (`style::TextFields`).
+egui = { version = "0.38", features = ["experimental"] }
 # SVG loading for the Lucide icons.
 egui_extras = { version = "0.38", features = ["svg"] }
 # Writes --demo-shot screenshots as PNG.
