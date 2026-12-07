@@ -1,8 +1,7 @@
 //! Small widgets shared by the views.
 
 use egui::{
-    Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType,
-    vec2,
+    Color32, CornerRadius, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2,
 };
 
 use crate::keymap::Written;
@@ -92,11 +91,14 @@ pub fn wrapping_field<'a>(
             top,
             bottom,
         })
+        .min_size(egui::vec2(0.0, height))
 }
 
-/// A field `height` tall with `left` and `right` points of padding. egui
-/// ignores the height of `TextEdit::min_size`, so the height comes from
-/// padding the text above and below, measured for `font`.
+/// A field `height` tall with `left` and `right` points of padding: the
+/// text padded above and below, measured for `font`, and the height asked
+/// as the least too. Since egui 0.38 a field takes its border out of its
+/// margin in whole points, so a hairline of half a point (a 2x screen's)
+/// would leave it a point short.
 fn padded<'a>(
     ui: &Ui,
     text: &'a mut String,
@@ -116,7 +118,8 @@ fn padded<'a>(
             top,
             bottom,
         })
-        .vertical_align(egui::Align::Center)
+        .min_size(egui::vec2(0.0, height))
+        .align(egui::Align2::LEFT_CENTER)
 }
 
 /// Makes `rect`, the bar that leads the window, move the window as a title
@@ -136,7 +139,7 @@ pub fn title_bar_drag(ui: &mut Ui, rect: Rect) {
     {
         let drag = ui.interact(
             rect,
-            ui.id().with("title-bar-drag"),
+            ui.scope_id().with("title-bar-drag"),
             Sense::CLICK | Sense::DRAG,
         );
         if drag.drag_started() {
@@ -219,7 +222,7 @@ pub fn icon_button_tipped(
 ) -> Response {
     let size = vec2(24.0, 24.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             ui.painter().rect_filled(
@@ -254,7 +257,7 @@ pub fn icon_button_sized(
     palette: &Palette,
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             ui.painter().rect_filled(
@@ -859,10 +862,10 @@ pub fn paint_text_right(ui: &Ui, right: f32, y: f32, text: Text) -> f32 {
 /// label node over `rect`.
 pub fn announce(ui: &Ui, rect: Rect, text: &str) {
     let id = ui
-        .id()
+        .scope_id()
         .with(("announce", text, rect.min.x as i32, rect.min.y as i32));
     ui.interact(rect, id, Sense::hover())
-        .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
+        .widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
 }
 
 /// [`announce`], as a polite live region: a screen reader reads it out
@@ -873,9 +876,9 @@ pub fn announce_polite(ui: &Ui, rect: Rect, text: &str) {
     // change, and a list that moves (it flips above its cell, the window
     // is resized) must not make a new node, which a screen reader would
     // read out again.
-    let id = ui.id().with(("announce-polite", text));
+    let id = ui.scope_id().with(("announce-polite", text));
     let response = ui.interact(rect, id, Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_live(egui::accesskit::Live::Polite);
     });
@@ -1239,14 +1242,13 @@ fn segments_in(
         let (response, arrow) = focus::segment(
             ui,
             cell,
-            ui.id().with(("segment", name)),
-            ui.id().with("segments"),
+            ui.scope_id().with(("segment", name)),
+            ui.scope_id().with("segments"),
             (index, segments.len()),
             index == selected,
         );
-        response.widget_info(|| {
-            WidgetInfo::selected(WidgetType::RadioButton, true, index == selected, name)
-        });
+        response
+            .widget_info(|| WidgetInfo::selected(Role::RadioButton, true, index == selected, name));
         if let Some(description) = description {
             ui.ctx().accesskit_node_builder(response.id, |node| {
                 node.set_description(description);
@@ -1479,7 +1481,7 @@ impl<'a> ButtonSpec<'a> {
 
     fn id(&self, ui: &Ui) -> egui::Id {
         let name = self.key.or(self.label).unwrap_or(self.text);
-        ui.id().with(("button", name, self.salt))
+        ui.scope_id().with(("button", name, self.salt))
     }
 
     /// Whether the keyboard is on this button as `ui` draws it. For what
@@ -1519,7 +1521,7 @@ impl<'a> ButtonSpec<'a> {
             (false, false) => Sense::hover(),
         };
         let response = ui.interact(rect, self.id(ui), sense);
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
         if let Some(reason) = self.reason {
             ui.ctx().accesskit_node_builder(response.id, |node| {
                 node.set_description(reason);
@@ -1612,7 +1614,7 @@ impl<'a> ButtonSpec<'a> {
         };
         let name = self.label.unwrap_or(self.text);
         let response = ui.interact(rect, self.id(ui), sense);
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
         let hovered = response.hovered() && enabled;
         let pressed = response.is_pointer_button_down_on() && enabled;
         let corner =
@@ -1811,7 +1813,7 @@ pub fn toggle(
     palette: &Palette,
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(TOGGLE, Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, name));
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, name));
     if let Some(description) = description {
         ui.ctx().accesskit_node_builder(response.id, |node| {
             node.set_description(description);
@@ -2034,6 +2036,29 @@ mod tests {
     }
 
     #[test]
+    fn a_field_with_a_hairline_border_is_as_tall_as_it_is_asked_to_be() {
+        // On a 2x screen a hairline is half a point: egui 0.38 takes it
+        // out of the field's margin as a whole point.
+        for look in crate::theme::Look::ALL {
+            let mut harness = crate::testing::Harness::new();
+            harness.set_look(look);
+            harness.ctx.set_pixels_per_point(2.0);
+            let mut text = String::from("bookshop_production");
+            let mut drawn = 0.0;
+            harness.frame_with(|ui| {
+                let stroke = egui::Stroke::new(super::hairline(ui), Color32::GRAY);
+                ui.visuals_mut().widgets.inactive.bg_stroke = stroke;
+                let role = super::body(&look);
+                drawn = ui
+                    .add(super::field(ui, &mut text, &look, role, 32.0, 10))
+                    .rect
+                    .height();
+            });
+            assert!((drawn - 32.0).abs() <= 0.5, "{}: {drawn}", look.name);
+        }
+    }
+
+    #[test]
     fn a_field_is_as_tall_as_it_is_asked_to_be() {
         for look in crate::theme::Look::ALL {
             let mut harness = crate::testing::Harness::new();
@@ -2173,14 +2198,14 @@ mod tests {
     fn omarchy_dialogs_use_a_scrim_and_an_accent_border() {
         use crate::theme::{Look, Palette};
         for palette in [Palette::dark(), Palette::light()] {
-            let modal = super::modal(egui::Id::new("t"), &Look::omarchy(), &palette);
+            let modal = super::modal(egui::Id::unique("t"), &Look::omarchy(), &palette);
             assert_eq!(modal.backdrop_color.a(), 128);
             let frame = modal.frame.expect("a frame");
             assert_eq!(frame.stroke, Stroke::new(2.0, palette.accent));
             assert_eq!(frame.corner_radius, CornerRadius::ZERO);
             assert_eq!(frame.shadow, egui::epaint::Shadow::NONE);
 
-            let shadowed = super::modal(egui::Id::new("t"), &Look::macos(), &palette);
+            let shadowed = super::modal(egui::Id::unique("t"), &Look::macos(), &palette);
             let alpha = if palette.dark { 120 } else { 70 };
             assert_eq!(shadowed.backdrop_color.a(), alpha);
             let frame = shadowed.frame.expect("a frame");

@@ -25,7 +25,7 @@ const LABEL: f32 = 110.0;
 /// The id of the override at `at`'s row in the terminal look: what `R`
 /// resets while it has the keyboard.
 pub(super) fn override_id(at: usize) -> egui::Id {
-    egui::Id::new(("csv-override", at))
+    egui::Id::unique(("csv-override", at))
 }
 
 /// The override whose row has the keyboard (the terminal look).
@@ -275,7 +275,7 @@ fn sheet_rows(ui: &mut Ui, form: &ConnectionForm, skin: &Skin, actions: &mut Vec
             },
         );
         picked.response.widget_info(|| {
-            let mut info = egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, &label);
+            let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &label);
             info.current_text_value = Some(shown.to_owned());
             info
         });
@@ -336,8 +336,8 @@ fn reset_link(ui: &mut Ui, at: usize, text: &str, name: &str, skin: &Skin) -> eg
     let Skin { look, palette, .. } = *skin;
     let laid = Text::one(look, TextRole::Secondary, text, palette.accent).layout(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(laid.size(), Sense::hover());
-    let response = ui.interact(rect, ui.id().with(("csv-reset", at)), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, name));
+    let response = ui.interact(rect, ui.scope_id().with(("csv-reset", at)), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, name));
     laid.paint(ui.painter(), rect.min);
     focus::hint(ui, &response, rect, focus::Ring::Outer { radius: 3 });
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -412,8 +412,7 @@ fn terminal_rows(ui: &mut Ui, form: &ConnectionForm, skin: &Skin, actions: &mut 
                 each.file,
                 override_words(&each.change, skin.locale, true)
             );
-            response
-                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
             // The row is its Reset, as the sheet's link is: a press of it,
             // by the pointer, Enter or a screen reader, takes the override
             // off, as `R` does while it has the keyboard. Once a press: a

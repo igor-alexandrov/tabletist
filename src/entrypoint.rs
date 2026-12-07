@@ -314,6 +314,8 @@ struct Shot {
     path: PathBuf,
     due: std::time::Instant,
     asked: bool,
+    /// The frame read back, put here by egui's screenshot callback.
+    taken: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>>,
 }
 
 impl Shot {
@@ -323,6 +325,7 @@ impl Shot {
             // Enough frames for fonts, icons and (later) demo queries to land.
             due: std::time::Instant::now() + std::time::Duration::from_millis(1500),
             asked: false,
+            taken: Default::default(),
         }
     }
 }
@@ -350,21 +353,25 @@ impl Window {
         };
         ctx.request_repaint();
         if !shot.asked && std::time::Instant::now() >= shot.due {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            let taken = shot.taken.clone();
+            ctx.request_screenshot(move |image| {
+                *taken
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(image);
+            });
             shot.asked = true;
         }
-        let image = ctx.input(|input| {
-            input.events.iter().find_map(|event| match event {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
-        let Some(image) = image else {
+        let taken = shot
+            .taken
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let Some(image) = taken else {
             return;
         };
-        let [width, height] = [image.size[0] as u32, image.size[1] as u32];
+        let [width, height] = image.resolution().map(|side| side as u32);
         let pixels: Vec<u8> = image
-            .pixels
+            .pixels()
             .iter()
             .flat_map(|pixel| pixel.to_srgba_unmultiplied())
             .collect();

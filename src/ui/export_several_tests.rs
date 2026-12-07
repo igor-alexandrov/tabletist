@@ -734,7 +734,7 @@ fn a_braced_file_name_is_written_as_it_is_in_the_toasts() {
     assert!(painted(&harness, "Exporting {n}{size}.csv"));
     // What a screen reader was told before the total was known is kept
     // for 2 s: forgotten, it is told again with the share.
-    let told = egui::Id::new(("export-spoken", ids[0].0));
+    let told = egui::Id::unique(("export-spoken", ids[0].0));
     harness
         .ctx
         .data_mut(|data| data.remove_temp::<(f64, String)>(told));

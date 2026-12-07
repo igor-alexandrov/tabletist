@@ -640,7 +640,11 @@ pub fn running(
     // otherwise. Registered before the button, so the button, which comes
     // after it, still wins inside it. It senses them without being
     // focusable, so the keyboard skips it.
-    ui.interact(card, ui.id().with("running"), Sense::CLICK | Sense::DRAG);
+    ui.interact(
+        card,
+        ui.scope_id().with("running"),
+        Sense::CLICK | Sense::DRAG,
+    );
     let (mut x, center) = (card.left() + 14.0, card.center().y);
     // The spinner asks for the frames that keep the time going.
     let ring = Rect::from_center_size(pos2(x + side / 2.0, center), vec2(side, side));
@@ -984,7 +988,7 @@ mod tests {
         sense: Sense,
     ) -> (egui::Response, bool) {
         let rect = ui.max_rect();
-        let page = ui.interact(rect, ui.id().with("page"), sense);
+        let page = ui.interact(rect, ui.scope_id().with("page"), sense);
         let cancel = button("Cancel", look).label("Cancel query");
         let (text, elapsed) = ("Running query…", Duration::from_millis(4200));
         let cancelled = running(ui, rect, text, elapsed, Some(cancel), look, palette);

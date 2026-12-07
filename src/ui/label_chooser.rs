@@ -4,8 +4,7 @@
 //! the chooser's keys. What it lists and where its keys are is in
 //! `crate::labels`.
 
-use egui::accesskit::Role;
-use egui::{Id, Rect, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{Id, Rect, Role, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 
 use crate::env::{Environment, Platform};
 use crate::format::display_safe;
@@ -279,7 +278,7 @@ pub fn show(
             (left, anchor.bottom() + gap, wanted)
         }
     };
-    let id = Id::new("label-chooser");
+    let id = Id::unique("label-chooser");
     let menu_id = id.with("menu");
     let title = title(&open.table, look, locale);
     let muted = if look.terminal {
@@ -320,7 +319,7 @@ pub fn show(
                     // The menu itself, for a screen reader: its lines are
                     // its own.
                     let whole = ui.interact(head, menu_id, Sense::hover());
-                    whole.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, &title));
+                    whole.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, &title));
                     ui.ctx().accesskit_node_builder(menu_id, |node| {
                         node.set_role(Role::Menu);
                     });

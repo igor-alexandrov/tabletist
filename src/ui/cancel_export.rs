@@ -92,7 +92,7 @@ pub fn show(
     let title = look.label(&gettext(locale, "Cancel export"));
     let count =
         gettext(locale, "{n} running").replace("{n}", &crate::i18n::number(locale, rows.len()));
-    let area = Area::new(Id::new("cancel-export"))
+    let area = Area::new(Id::unique("cancel-export"))
         .order(Order::Foreground)
         .kind(egui::UiKind::Menu)
         .anchor(Align2::RIGHT_BOTTOM, vec2(-8.0, -36.0))
@@ -103,7 +103,7 @@ pub fn show(
                 title_line(ui, paint, &title, &count);
                 // As many rows as the window holds; the rest scroll, to the
                 // lit one as the keys move it.
-                let seen = Id::new("cancel-export-lit");
+                let seen = Id::unique("cancel-export-lit");
                 // The row lit as drawn: the first, once the lit one ended.
                 let shown = rows[lit].job.id.0;
                 let moved = ctx.data_mut(|data| {

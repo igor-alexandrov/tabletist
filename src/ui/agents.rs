@@ -149,7 +149,7 @@ pub fn show(
     let stop_key = keymap.key(layout, crate::keymap::Command::StopAgentSession);
     let show_elsewhere_key = keymap.key(layout, crate::keymap::Command::ShowAgentsElsewhere);
     let mut actions = Vec::new();
-    egui::Panel::top(Id::new(("agents-header", tab.0)))
+    egui::Panel::top(Id::unique(("agents-header", tab.0)))
         .exact_size(HEADER)
         .resizable(false)
         .show_separator_line(false)
@@ -437,7 +437,7 @@ fn status_bar(
         _ => gettext(locale, "Server: stdio"),
     };
     let shows = gettext(locale, "{key} shows this tab").replace("{key}", key.as_str());
-    egui::Panel::bottom(Id::new(("agents-status", tab.0)))
+    egui::Panel::bottom(Id::unique(("agents-status", tab.0)))
         .exact_size(STATUS)
         .resizable(false)
         .show_separator_line(false)
@@ -935,7 +935,7 @@ fn terminal_nav(
     let shows = gettext(locale, "{key} shows").replace("{key}", show_key.as_str());
     // A narrow window gives the calls the room the list would take.
     let nav = NAV.min(ui.available_width() * 0.35);
-    egui::Panel::left(Id::new(("agents-sessions", tab.0)))
+    egui::Panel::left(Id::unique(("agents-sessions", tab.0)))
         .exact_size(nav)
         .resizable(false)
         .show_separator_line(false)
@@ -1365,7 +1365,7 @@ fn log_view(
     let lines = log.calls.len() + usize::from(log.more);
     // A selection that moved since the last frame is brought into sight:
     // `j` and `k` move it past the window's edge.
-    let seen_id = area.id().with("selected-seen");
+    let seen_id = area.scope_id().with("selected-seen");
     let seen: Option<i64> = area.data(|data| data.get_temp(seen_id)).flatten();
     let chosen_at = log
         .selected
@@ -1398,7 +1398,7 @@ fn log_view(
                 let clicked = ui
                     .interact(
                         line,
-                        ui.id().with(("log-call", logged.id)),
+                        ui.scope_id().with(("log-call", logged.id)),
                         egui::Sense::click(),
                     )
                     .clicked();
@@ -1751,7 +1751,7 @@ fn log_filters(
         board.map(|width: f32| (width * share).max(40.0).floor());
     let named = |response: &egui::Response, name: &str, value: &str| {
         response.widget_info(|| {
-            let mut info = egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, name);
+            let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name);
             info.current_text_value = Some(value.to_owned());
             info
         });
@@ -1828,7 +1828,7 @@ fn log_filters(
     let field = ui.add_sized(
         vec2(search_width, 28.0),
         widgets::field(ui, &mut text, look, role, 28.0, 8)
-            .id(Id::new("agents-log-search"))
+            .id(Id::unique("agents-log-search"))
             .hint_text(placeholder.as_ref()),
     );
     ui.ctx().accesskit_node_builder(field.id, |node| {
@@ -1890,7 +1890,7 @@ fn terminal_filters(
         })
         .collect();
     // Each `/` gives the search the keyboard: the count of them seen last.
-    let seen_id = Id::new("agents-log-filters-seen");
+    let seen_id = Id::unique("agents-log-filters-seen");
     let seen: Option<u64> = ui.data(|data| data.get_temp(seen_id));
     ui.data_mut(|data| data.insert_temp(seen_id, log.filters_asked));
     if !log.filters_open {
@@ -1958,7 +1958,7 @@ fn terminal_filters(
     let field = child.add_sized(
         vec2(cell(0).width().min(420.0), FILTER_ROW - 4.0),
         widgets::field(&child, &mut text, look, body, FILTER_ROW - 4.0, 6)
-            .id(Id::new("agents-log-search")),
+            .id(Id::unique("agents-log-search")),
     );
     ui.ctx().accesskit_node_builder(field.id, |node| {
         node.set_label(labels[0].as_str());
@@ -2063,9 +2063,13 @@ fn words(
             let cell = Rect::from_min_size(pos2(left, middle - height / 2.0), vec2(width, height));
             left += width + gap;
             let active = index == chosen;
-            let response = ui.interact(cell, ui.id().with((salt, index)), egui::Sense::click());
+            let response = ui.interact(
+                cell,
+                ui.scope_id().with((salt, index)),
+                egui::Sense::click(),
+            );
             response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, active, label)
+                egui::WidgetInfo::selected(egui::Role::RadioButton, true, active, label)
             });
             if response.clicked() {
                 clicked = Some(index);

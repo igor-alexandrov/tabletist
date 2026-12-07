@@ -107,7 +107,7 @@ pub fn show(
     let radius = look.dialog_radius.saturating_sub(frame.stroke.width as u8);
     let say = |text: Msgid| look.label(&text.say(locale));
     let new_group = say(msgid("New group…"));
-    widgets::modal(Id::new("group-list"), &look, &palette)
+    widgets::modal(Id::unique("group-list"), &look, &palette)
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(420.0);
@@ -137,7 +137,7 @@ pub fn show(
                 .chain(std::iter::once(new_group.as_str()));
             // The cursor's row is brought into sight when it moves, and as
             // the list opens.
-            let seen_id = Id::new("group-list-lit");
+            let seen_id = Id::unique("group-list-lit");
             let seen: Option<usize> = ui.data(|data| data.get_temp(seen_id));
             ui.data_mut(|data| data.insert_temp(seen_id, list.lit));
             let reveal = seen != Some(list.lit);

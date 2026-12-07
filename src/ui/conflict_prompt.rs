@@ -6,8 +6,8 @@
 //! without rules, and the answers as keys in its foot.
 
 use egui::{
-    Color32, CornerRadius, Frame, Id, Key, Margin, Modifiers, Rect, Sense, Stroke, WidgetInfo,
-    WidgetType, pos2, vec2,
+    Color32, CornerRadius, Frame, Id, Key, Margin, Modifiers, Rect, Role, Sense, Stroke,
+    WidgetInfo, pos2, vec2,
 };
 
 use crate::edit::{Answer, LEAD, Shown, ShownLine};
@@ -272,7 +272,7 @@ pub fn show(
     let ripe = crate::edit::answers_taken(prompt.shown);
     // A click is its press too: one that went down in that first moment
     // answers nothing, whenever it is let go.
-    let early = pressed_early(ctx, Id::new("conflict-prompt-pressed"), ripe);
+    let early = pressed_early(ctx, Id::unique("conflict-prompt-pressed"), ripe);
     // Taken before anything is drawn: a button that has the keyboard would
     // read Enter as a press of itself, and Overwrite is one of them. With a
     // modifier too, which is no Enter to the question and answers nothing.
@@ -335,7 +335,7 @@ fn sheet(
     answers: &mut Vec<Answer>,
 ) -> bool {
     let Skin { look, palette, .. } = skin;
-    let modal = widgets::modal(Id::new("conflict-prompt"), look, palette).show(ctx, |ui| {
+    let modal = widgets::modal(Id::unique("conflict-prompt"), look, palette).show(ctx, |ui| {
         ui.set_width(fitted(ui.ctx(), WIDTH));
         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
         let width = ui.available_width();
@@ -430,7 +430,7 @@ fn conflict_box(
     answers.extend(typed.filter(|answer| answer.offered(asked.gone)));
     let (frame, radius) = skin.frame();
     let height = TextRole::OBody.row_height(ctx, look.faces) + 4.0;
-    let modal = widgets::modal(Id::new("conflict-prompt"), look, palette)
+    let modal = widgets::modal(Id::unique("conflict-prompt"), look, palette)
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(fitted(ui.ctx(), BOX_WIDTH));
@@ -522,7 +522,7 @@ fn headed(ui: &mut egui::Ui, title: &Title, skin: Skin<'_>) {
     });
     let (shown, whole) = (title.with(&name), title.whole());
     let text = Text::one(look, role, &shown, palette.text);
-    let id = ui.id().with("conflict-title");
+    let id = ui.scope_id().with("conflict-title");
     let cut = (shown != whole).then_some(&*whole);
     written(ui, place, 0.0, id, text, &whole, cut);
 }
@@ -600,7 +600,7 @@ fn said(ui: &mut egui::Ui, shown: &str, whole: &str, role: TextRole, color: Colo
     let laid = Text::one(look, role, shown, color).layout(ui.ctx());
     let size = vec2(ui.available_width(), laid.height());
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, whole));
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, whole));
     if ui.is_rect_visible(rect) {
         laid.paint(ui.painter(), rect.min);
     }
@@ -722,7 +722,7 @@ fn line(
             // faint whatever became of it: the word, in that colour.
             Some(Tone::Danger) if read.is_none() => {
                 let text = Text::one(look, grid::data_role(look), "NULL", color);
-                let id = ui.id().with(("conflict-value", salt));
+                let id = ui.scope_id().with(("conflict-value", salt));
                 let name = named("NULL", changed);
                 written(ui, place, form.inset, id, text, &name, None);
                 continue;
@@ -743,7 +743,7 @@ fn line(
     let measure = |text: &str| role.width(ui.ctx(), look.faces, text);
     let cut = grid::ellipsize(&name, form.name - 2.0 * form.inset, false, measure);
     let text = Text::one(look, role, &cut, palette.text);
-    let id = ui.id().with(("conflict-name", index));
+    let id = ui.scope_id().with(("conflict-name", index));
     let whole = (cut != name).then_some(&*name);
     written(ui, place, form.inset, id, text, &name, whole);
 }
@@ -926,13 +926,13 @@ fn value(
         let null = grid::null_label(&mut ui.new_child(builder), look, palette);
         if changed.is_some() {
             let name = named("NULL", changed);
-            null.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &name));
+            null.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
         }
         return;
     };
     let whole = read.whole();
     let text = Text::one(look, role, &shown, color);
-    let id = ui.id().with(("conflict-value", salt));
+    let id = ui.scope_id().with(("conflict-value", salt));
     let name = named(&whole, changed);
     let hover = (shown != whole).then_some(&*whole);
     written(ui, place, inset, id, text, &name, hover);
@@ -954,7 +954,7 @@ fn written(
     widgets::paint_text(ui, place.left() + inset, place.center().y, text);
     // Hovered and no more: nothing in the table is pressed.
     let response = ui.interact(place, id, Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, name));
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, name));
     if let Some(whole) = whole {
         response.on_hover_text(whole);
     }

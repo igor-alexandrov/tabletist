@@ -293,12 +293,10 @@ pub(super) fn progress_bar(ui: &Ui, rect: Rect, downloading: &Downloading, skin:
 
 /// The progress indicator a screen reader is told of over `rect`.
 pub(super) fn progress_node(ui: &Ui, rect: Rect, downloading: &Downloading, locale: Locale) {
-    let id = ui.id().with("update-progress");
+    let id = ui.scope_id().with("update-progress");
     let response = ui.interact(rect, id, Sense::hover());
     let name = gettext(locale, "Download progress");
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, true, &name)
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, &name));
     let value = amount(downloading, locale);
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_min_numeric_value(0.0);
@@ -587,10 +585,10 @@ fn card(
         StrokeKind::Inside,
     );
     // The region, named; what is in it is its own.
-    let region_id = ui.id().with("update-status");
+    let region_id = ui.scope_id().with("update-status");
     let region = ui.interact(rect, region_id, Sense::hover());
     let named = skin.say(msgid("Update status"));
-    region.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &named));
+    region.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, &named));
     ui.ctx().accesskit_node_builder(region_id, |node| {
         node.set_role(Role::Region);
     });
@@ -662,14 +660,14 @@ fn card(
     }
     if !notes.is_empty() {
         y += 2.0;
-        let list_id = ui.id().with("update-notes");
+        let list_id = ui.scope_id().with("update-notes");
         let list_rect = Rect::from_min_size(
             pos2(left, y),
             vec2(words, notes.iter().map(|laid| laid.height() + 2.0).sum()),
         );
         let list = ui.interact(list_rect, list_id, Sense::hover());
         let named = skin.say(msgid("What's new"));
-        list.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &named));
+        list.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, &named));
         ui.ctx().accesskit_node_builder(list_id, |node| {
             node.set_role(Role::List);
         });
@@ -689,7 +687,7 @@ fn card(
                 Sense::hover(),
             );
             let text = laid.galley.text().to_owned();
-            item.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
+            item.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
             ui.ctx().accesskit_node_builder(item.id, |node| {
                 node.set_role(Role::ListItem);
             });
@@ -796,10 +794,10 @@ fn work_box(ui: &mut Ui, (left, top, width): (f32, f32, f32), work: &[Laid], ski
         Stroke::new(1.0, color.gamma_multiply(0.35)),
         StrokeKind::Inside,
     );
-    let list_id = ui.id().with("update-work");
+    let list_id = ui.scope_id().with("update-work");
     let list = ui.interact(band, list_id, Sense::hover());
     let named = skin.say(msgid("Work in progress"));
-    list.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &named));
+    list.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, &named));
     ui.ctx().accesskit_node_builder(list_id, |node| {
         node.set_role(Role::List);
     });
@@ -818,7 +816,7 @@ fn work_box(ui: &mut Ui, (left, top, width): (f32, f32, f32), work: &[Laid], ski
             Sense::hover(),
         );
         let text = laid.galley.text().to_owned();
-        item.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
+        item.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
         ui.ctx().accesskit_node_builder(item.id, |node| {
             node.set_role(Role::ListItem);
         });
@@ -1096,9 +1094,9 @@ fn paint(ui: &Ui, text: &Laid, at: egui::Pos2) {
 /// one node for `which` of the card's lines whatever it says, so that a
 /// change is a change and not a new node.
 pub(super) fn announce_live(ui: &Ui, rect: Rect, (text, which): (&str, &str), live: Live) {
-    let id = ui.id().with(("announce-live", which));
+    let id = ui.scope_id().with(("announce-live", which));
     let response = ui.interact(rect, id, Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_live(live);
     });

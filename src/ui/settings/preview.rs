@@ -193,7 +193,7 @@ fn paint_grid(ui: &mut Ui, rect: Rect, settings: &Settings, look: &Look, palette
     // Disabled at full strength: egui draws a disabled Ui faded.
     still.visuals_mut().disabled_alpha = 1.0;
     still.disable();
-    let id = still.id().with("rows");
+    let id = still.scope_id().with("rows");
     grid::forget(still.ctx(), id);
     let metas = columns();
     let rows = rows();

@@ -3,8 +3,7 @@
 //! and the status footer.
 
 use egui::{
-    CornerRadius, Frame, Id, Margin, Rect, Sense, Stroke, StrokeKind, WidgetInfo, WidgetType, pos2,
-    vec2,
+    CornerRadius, Frame, Id, Margin, Rect, Role, Sense, Stroke, StrokeKind, WidgetInfo, pos2, vec2,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -277,7 +276,7 @@ pub fn header(
     } else {
         14.0 + title_line + 2.0 + sub_line + 12.0 + 1.0
     };
-    egui::Panel::top(Id::new(("object-header", tab.0, object_tab.0)))
+    egui::Panel::top(Id::unique(("object-header", tab.0, object_tab.0)))
         .exact_size(height)
         .resizable(false)
         .show_separator_line(false)
@@ -366,7 +365,8 @@ pub fn header(
                         pos2(x - 4.0, rect.top()),
                         vec2(width + 8.0, rect.height()),
                     );
-                    let response = ui.interact(hit, ui.id().with(("view", *salt)), Sense::click());
+                    let response =
+                        ui.interact(hit, ui.scope_id().with(("view", *salt)), Sense::click());
                     let selected = view == *target;
                     if selected {
                         focus::claim(ui, focus::Region::Toolbar, &response);
@@ -376,9 +376,8 @@ pub fn header(
                         .find(|(v, ..)| v == target)
                         .map(|(_, l, _)| l.to_string())
                         .unwrap_or_default();
-                    response.widget_info(|| {
-                        WidgetInfo::selected(WidgetType::Button, true, selected, &name)
-                    });
+                    response
+                        .widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &name));
                     view_tab(ui, &response, selected);
                     let color = if selected {
                         palette.accent
@@ -558,13 +557,13 @@ pub fn header(
                 let (response, arrow) = focus::segment(
                     ui,
                     cell,
-                    ui.id().with(("view", label.as_ref())),
-                    ui.id().with("views"),
+                    ui.scope_id().with(("view", label.as_ref())),
+                    ui.scope_id().with("views"),
                     (index, views.len()),
                     selected,
                 );
                 response.widget_info(|| {
-                    WidgetInfo::selected(WidgetType::Button, true, selected, label.as_ref())
+                    WidgetInfo::selected(Role::Button, true, selected, label.as_ref())
                 });
                 view_tab(ui, &response, selected);
                 // "Rows ⌃⌘1" under the pointer, the key dimmed.
@@ -732,9 +731,9 @@ fn sort_chip(
         Text::one(look, column_role, &column, palette.text),
     );
     let hit = Rect::from_min_size(pos2(chip.right() - 26.0, center - 10.0), vec2(20.0, 20.0));
-    let response = ui.interact(hit, ui.id().with("clear-sort"), Sense::click());
+    let response = ui.interact(hit, ui.scope_id().with("clear-sort"), Sense::click());
     let label = gettext(locale, "Clear sort");
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
     if response.hovered() {
         ui.painter()
             .rect_filled(hit, CornerRadius::same(4), palette.surface_hover);
@@ -806,7 +805,7 @@ pub fn toolbar(
     } else {
         palette.window
     };
-    egui::Panel::top(Id::new(("object-toolbar", tab.0, object_tab.0)))
+    egui::Panel::top(Id::unique(("object-toolbar", tab.0, object_tab.0)))
         .exact_size(height)
         .resizable(false)
         .show_separator_line(false)
@@ -853,8 +852,8 @@ pub fn toolbar(
                 pos2(left, center - 14.0),
                 vec2(1.0 + 10.0 + 13.0 + 6.0 + text_width + 10.0 + 1.0, 28.0),
             );
-            let response = ui.interact(button, ui.id().with("add-filter"), Sense::click());
-            response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+            let response = ui.interact(button, ui.scope_id().with("add-filter"), Sense::click());
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
             if response.hovered() {
                 ui.painter()
                     .rect_filled(button, CornerRadius::same(6), palette.panel);
@@ -899,9 +898,13 @@ pub fn toolbar(
                 );
                 let hit =
                     Rect::from_center_size(pos2(chip.right() - 12.0, center), vec2(18.0, 18.0));
-                let remove = ui.interact(hit, ui.id().with(("drop-filter", index)), Sense::click());
+                let remove = ui.interact(
+                    hit,
+                    ui.scope_id().with(("drop-filter", index)),
+                    Sense::click(),
+                );
                 let name = format!("{} {text}", gettext(locale, "Remove filter"));
-                remove.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
+                remove.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
                 Icon::X
                     .image(palette.dim, 11.0)
                     .paint_at(ui, Rect::from_center_size(hit.center(), vec2(11.0, 11.0)));
@@ -945,9 +948,9 @@ pub fn toolbar(
                         pos2(right - link_width, center - 9.0),
                         vec2(link_width, 18.0),
                     );
-                    let response = ui.interact(hit, ui.id().with("precision"), Sense::click());
-                    response
-                        .widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, link.as_ref()));
+                    let response =
+                        ui.interact(hit, ui.scope_id().with("precision"), Sense::click());
+                    response.widget_info(|| WidgetInfo::labeled(Role::Link, true, link.as_ref()));
                     let color = if response.hovered() {
                         palette.accent_hover
                     } else {
@@ -1039,7 +1042,7 @@ fn where_line(
             .hint_text(placeholder.galley)
             .layouter(&mut layouter),
     );
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "WHERE"));
+    response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "WHERE"));
     // A line of the bar, not a box: its caret says where the keyboard is.
     crate::ui::focus::hint(ui, &response, field, crate::ui::focus::Ring::Own);
     if focus {
@@ -1146,13 +1149,13 @@ impl Fit {
 
 /// The id of a table's grid, one per [`Fit`].
 fn grid_id(tab: ConnTabId, object_tab: TabId, fit: Fit) -> Id {
-    Id::new(("grid", tab.0, object_tab.0, fit))
+    Id::unique(("grid", tab.0, object_tab.0, fit))
 }
 
 /// Where egui's memory keeps which grid the table `object_tab` was last
 /// drawn with.
 fn table_id(tab: ConnTabId, object_tab: TabId) -> Id {
-    Id::new(("table-grid", tab.0, object_tab.0))
+    Id::unique(("table-grid", tab.0, object_tab.0))
 }
 
 /// What a status line says of the columns while some are out of view:
@@ -1266,7 +1269,7 @@ pub fn footer(
     let named = super::pane_hints::Named::of(ui.ctx(), tab, workspace)
         .map(|named| named.word().say(locale).into_owned());
     let mut actions = Vec::new();
-    egui::Panel::bottom(Id::new(("object-footer", tab.0, object_tab.0)))
+    egui::Panel::bottom(Id::unique(("object-footer", tab.0, object_tab.0)))
         .exact_size(33.0)
         .resizable(false)
         .show_separator_line(false)
@@ -1399,7 +1402,7 @@ pub fn footer(
                         .layout(ui.ctx())
                         .label_sense(ui, Sense::click());
                         link.widget_info(|| {
-                            WidgetInfo::labeled(WidgetType::Link, true, gettext(locale, "Count"))
+                            WidgetInfo::labeled(Role::Link, true, gettext(locale, "Count"))
                         });
                         let link = match &count_error {
                             Some(error) => link.on_hover_text(error),
@@ -1455,7 +1458,7 @@ fn pager(
     (look, palette): (&Look, &Palette),
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
     if response.hovered() && enabled {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(5), palette.surface);
@@ -1628,7 +1631,7 @@ fn error_line(
     };
     let role = TextRole::OBody;
     let height = role.row_height(ui.ctx(), look.faces) + 10.0;
-    egui::Panel::bottom(Id::new(("error-line", tab.0, object_tab.0)))
+    egui::Panel::bottom(Id::unique(("error-line", tab.0, object_tab.0)))
         .exact_size(height)
         .resizable(false)
         .show_separator_line(false)
@@ -3335,9 +3338,7 @@ mod tests {
     /// are there to ask for the marks. No system fonts, as in every test.
     fn context() -> egui::Context {
         let ctx = egui::Context::default();
-        let mut fonts = fastframe_fonts::FontSetup::default()
-            .system_fallbacks(false)
-            .definitions();
+        let mut fonts = crate::style::font_definitions(false);
         for look in Look::ALL {
             crate::typography::configure(&mut fonts, &look, None);
         }

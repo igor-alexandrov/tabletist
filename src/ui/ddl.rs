@@ -9,9 +9,7 @@
 use std::borrow::Cow;
 use std::time::Duration;
 
-use egui::{
-    CornerRadius, Frame, Id, Margin, Rect, Sense, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
-};
+use egui::{CornerRadius, Frame, Id, Margin, Rect, Role, Sense, UiBuilder, WidgetInfo, pos2, vec2};
 use tabletist_db::ddl::{PartKind, Source};
 use tabletist_db::{Ddl, Driver, ObjectKind};
 
@@ -33,7 +31,7 @@ fn role(look: &Look) -> TextRole {
 /// The id of the text field of the DDL view of the tab `id`, and of the
 /// terminal look's lines in its place.
 pub fn text_id(tab: ConnTabId, id: TabId) -> Id {
-    Id::new(("ddl-text", tab.0, id.0))
+    Id::unique(("ddl-text", tab.0, id.0))
 }
 
 /// What a part of the text is called where the view lists it.
@@ -611,10 +609,10 @@ impl Links<'_> {
             };
             let response = ui.interact(
                 rect,
-                ui.id().with(("ddl-link", label.as_str())),
+                ui.scope_id().with(("ddl-link", label.as_str())),
                 Sense::click(),
             );
-            response.widget_info(|| WidgetInfo::selected(WidgetType::Link, true, current, &label));
+            response.widget_info(|| WidgetInfo::selected(Role::Link, true, current, &label));
             ui.ctx()
                 .accesskit_node_builder(response.id, |node| node.set_selected(current));
             let fill = match (current, response.hovered()) {
@@ -823,10 +821,10 @@ impl Outline<'_> {
             let label = format!("{name} {count}");
             let response = ui.interact(
                 row,
-                ui.id().with(("ddl-outline", label.as_str())),
+                ui.scope_id().with(("ddl-outline", label.as_str())),
                 Sense::click(),
             );
-            response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, on, &label));
+            response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &label));
             ui.ctx()
                 .accesskit_node_builder(response.id, |node| node.set_selected(on));
             let mark = if on { "▌ " } else { "  " };
@@ -947,7 +945,7 @@ pub fn footer(
         .as_ref()
         .filter(|_| object.ddl.shown_error().is_none())
         .map(|ddl| ddl.text().lines().count());
-    egui::Panel::bottom(Id::new(("ddl-footer", tab.0, object_tab.0)))
+    egui::Panel::bottom(Id::unique(("ddl-footer", tab.0, object_tab.0)))
         .exact_size(36.0)
         .resizable(false)
         .show_separator_line(false)
@@ -1216,7 +1214,7 @@ impl Field<'_> {
         // The line at the top, for the links to mark its part. A part near
         // the end cannot come to the top: the link that asked for it stays
         // marked until the text is scrolled.
-        let offset = scrolled.state.offset.y;
+        let offset = scrolled.state.clamped_offset().y;
         let jumped = self.id.with("jumped");
         if let Some(line) = jump {
             ui.data_mut(|data| data.insert_temp(jumped, (line, offset)));

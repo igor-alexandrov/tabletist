@@ -32,12 +32,12 @@ pub struct Row<'a> {
 
 /// The id of the box of the row at `at`: the keyboard's stop on it.
 pub fn toggle_id(at: usize) -> egui::Id {
-    egui::Id::new(("attach-toggle", at))
+    egui::Id::unique(("attach-toggle", at))
 }
 
 /// The id of the name field of the row at `at`.
 pub fn name_id(at: usize) -> egui::Id {
-    egui::Id::new(("attach-name", at))
+    egui::Id::unique(("attach-name", at))
 }
 
 /// The row whose box has the keyboard, among `rows` rows.
@@ -136,9 +136,8 @@ fn toggle(
             .memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
     }
     let label = named(row, locale);
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, checked, &label)
-    });
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, checked, &label));
     let pressed = enabled && crate::ui::disclosure::pressed(ui, &response);
     (response, pressed)
 }

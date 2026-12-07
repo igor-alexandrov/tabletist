@@ -3,7 +3,7 @@
 //! them as.
 
 use egui::{
-    Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Color32, CornerRadius, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use tabletist_db::Driver;
 
@@ -255,11 +255,9 @@ fn radio_group(
             Some(_) => Sense::focusable_noninteractive() | Sense::hover(),
             None => Sense::click(),
         };
-        let mut response = ui.interact(cell, ui.id().with((salt, index)), sense);
+        let mut response = ui.interact(cell, ui.scope_id().with((salt, index)), sense);
         let can = enabled && choice.off.is_none();
-        response.widget_info(|| {
-            WidgetInfo::selected(WidgetType::RadioButton, can, active, choice.label)
-        });
+        response.widget_info(|| WidgetInfo::selected(Role::RadioButton, can, active, choice.label));
         if let Some(why) = choice.off {
             ui.ctx().accesskit_node_builder(response.id, |node| {
                 node.set_description(why);
@@ -387,7 +385,7 @@ fn radio_grid(
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter().clone();
     let enabled = ui.is_enabled();
-    let group = ui.id().with((salt, "grid"));
+    let group = ui.scope_id().with((salt, "grid"));
     let mut clicked = None;
     for (index, choice) in choices.iter().enumerate() {
         let (row, column) = (index / columns, index % columns);
@@ -399,7 +397,7 @@ fn radio_grid(
             vec2(cell_width, shape.row),
         );
         let active = index == chosen;
-        let id = ui.id().with((salt, index));
+        let id = ui.scope_id().with((salt, index));
         let (response, arrow) = if look.terminal {
             (ui.interact(cell, id, Sense::click()), None)
         } else {
@@ -413,9 +411,7 @@ fn radio_grid(
             )
         };
         let can = enabled && choice.off.is_none();
-        response.widget_info(|| {
-            WidgetInfo::selected(WidgetType::RadioButton, can, active, choice.label)
-        });
+        response.widget_info(|| WidgetInfo::selected(Role::RadioButton, can, active, choice.label));
         if can && response.clicked() {
             clicked = Some(index);
         }

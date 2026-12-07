@@ -1,7 +1,7 @@
 //! The tab bar inside a connection tab: the open tables and views and the
 //! SQL editors. Preview tabs read fainter.
 
-use egui::{CornerRadius, Frame, Id, Rect, Sense, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{CornerRadius, Frame, Id, Rect, Role, Sense, WidgetInfo, pos2, vec2};
 
 use crate::i18n::gettext;
 use crate::keymap::{Command, Keymap, Scope};
@@ -101,7 +101,7 @@ pub fn show(
     } else {
         palette.surface_hover
     };
-    egui::Panel::top(Id::new(("object-tabs", tab.0)))
+    egui::Panel::top(Id::unique(("object-tabs", tab.0)))
         .exact_size(height(&look))
         .resizable(false)
         .show_separator_line(false)
@@ -176,12 +176,7 @@ pub fn show(
                                 };
                                 let label = label.replace("{name}", name);
                                 response.widget_info(|| {
-                                    WidgetInfo::selected(
-                                        WidgetType::Button,
-                                        true,
-                                        is_active,
-                                        &label,
-                                    )
+                                    WidgetInfo::selected(Role::Button, true, is_active, &label)
                                 });
                                 if response.double_clicked() {
                                     actions.push(Action::PinObjectTab {
@@ -253,8 +248,7 @@ pub fn show(
                 &palette,
             );
             // Whether the panel is open is more than the icon's colour.
-            response
-                .widget_info(|| WidgetInfo::selected(WidgetType::Button, true, row_panel, &label));
+            response.widget_info(|| WidgetInfo::selected(Role::Button, true, row_panel, &label));
             // The other looks' strip has the tone a button takes under the
             // pointer: there the button takes the tone a tab does.
             let lit = !look.terminal && response.hovered();
@@ -495,7 +489,7 @@ fn small_close(
     palette: &Palette,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
     if response.hovered() {
         ui.painter().rect_filled(
             rect,

@@ -62,19 +62,19 @@ pub(crate) fn hinted(ctx: &egui::Context) -> Option<(Rect, Ring)> {
 }
 
 fn visible_id() -> Id {
-    Id::new("focus-visible")
+    Id::unique("focus-visible")
 }
 
 fn hint_id() -> Id {
-    Id::new("focus-hint")
+    Id::unique("focus-hint")
 }
 
 fn pane_id() -> Id {
-    Id::new("focus-pane")
+    Id::unique("focus-pane")
 }
 
 fn regions_id() -> Id {
-    Id::new("focus-regions")
+    Id::unique("focus-regions")
 }
 
 /// The parts of the window F6 steps between, in the order it takes them.
@@ -419,7 +419,7 @@ pub fn begin_frame(ctx: &egui::Context) {
 }
 
 fn behind_id() -> Id {
-    Id::new("focus-behind")
+    Id::unique("focus-behind")
 }
 
 /// What had the keyboard when a dialog opened.
@@ -829,7 +829,7 @@ mod tests {
     ) -> (Id, Id) {
         let (mut behind, mut other) = (Id::NULL, Id::NULL);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            dialog(ui.ctx(), open, Id::new(place));
+            dialog(ui.ctx(), open, Id::unique(place));
             egui::CentralPanel::default().show(ui, |ui| {
                 if drawn {
                     behind = ui.push_id("behind", |ui| ui.button("Behind")).inner.id;
@@ -840,7 +840,7 @@ mod tests {
                 }
             });
             if open {
-                egui::Modal::new(Id::new("dialog")).show(ui.ctx(), |ui| {
+                egui::Modal::new(Id::unique("dialog")).show(ui.ctx(), |ui| {
                     let _ = ui.button("Inside");
                 });
             }

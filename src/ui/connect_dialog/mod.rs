@@ -16,7 +16,7 @@ mod sheet;
 mod terminal;
 
 use egui::{
-    Color32, CornerRadius, Rect, Response, Sense, Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Color32, CornerRadius, Rect, Response, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 use tabletist_db::ssh_config::Proxy;
 use tabletist_db::{Driver, TlsMode};
@@ -165,12 +165,12 @@ const INTERCEPT_WARNING: Msgid = msgid(
 
 /// Where the dialog's top edge settled once it opened (see [`Placement`]).
 fn placement_id() -> egui::Id {
-    egui::Id::new("connection-dialog-placement")
+    egui::Id::unique("connection-dialog-placement")
 }
 
 /// Set for one frame after the URL field appears: it takes the keyboard.
 fn focus_url_id() -> egui::Id {
-    egui::Id::new("connection-dialog-focus-url")
+    egui::Id::unique("connection-dialog-focus-url")
 }
 
 /// The dialog's place. egui centres a modal on its size, so a dialog that
@@ -490,7 +490,7 @@ pub fn show(
     let width: f32 = if look.terminal { 780.0 } else { 700.0 };
     let width = width.min(screen.width() - 48.0).max(320.0);
     // A modal: nothing behind it can be clicked while it is open.
-    let id = egui::Id::new("connection-dialog");
+    let id = egui::Id::unique("connection-dialog");
     let top = placement
         .top
         .unwrap_or_else(|| top_edge(screen.height(), reserve(&look)));
@@ -829,8 +829,8 @@ fn connection_line(
     let laid = Text::one(look, role, &shown, palette.dim).layout(ui.ctx());
     laid.paint_left(ui.painter(), left, center);
     let place = Rect::from_min_size(pos2(left, center - laid.height() / 2.0), laid.size());
-    let response = ui.interact(place, ui.id().with("connection-line"), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &*shown));
+    let response = ui.interact(place, ui.scope_id().with("connection-line"), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &*shown));
     if shown != text {
         response.on_hover_text(text);
     }

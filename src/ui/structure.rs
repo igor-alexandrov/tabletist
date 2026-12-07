@@ -5,8 +5,7 @@
 
 use std::borrow::Cow;
 
-use egui::accesskit::Role;
-use egui::{CornerRadius, Frame, Rect, Sense, Stroke, WidgetInfo, WidgetType, vec2};
+use egui::{CornerRadius, Frame, Rect, Role, Sense, Stroke, WidgetInfo, vec2};
 use tabletist_db::Driver;
 
 use crate::format::{NAME_MAX_CHARS, display_safe, for_display, one_line};
@@ -56,8 +55,7 @@ fn comment_cell(
     let laid = Text::one(look, role, &shown, palette.text).layout(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(laid.size(), Sense::hover());
     // Made only while a screen reader, or a test, reads the tree.
-    response
-        .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, for_display(comment.trim())));
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, for_display(comment.trim())));
     if ui.is_rect_visible(rect) {
         laid.paint(ui.painter(), rect.min);
     }
@@ -313,10 +311,10 @@ fn label_part(
                     .replace("{label}", &words.replace(" · ", ", "));
                 let whole = ui.interact(
                     line.response.rect,
-                    ui.id().with("label-for-foreign-keys"),
+                    ui.scope_id().with("label-for-foreign-keys"),
                     Sense::hover(),
                 );
-                whole.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, &group));
+                whole.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, &group));
                 ui.ctx().accesskit_node_builder(whole.id, |node| {
                     node.set_role(Role::Group);
                 });
@@ -344,7 +342,7 @@ fn label_part(
                     .wrap(wrap)
                     .layout(ui.ctx())
                     .label(ui);
-                let seen = ui.id().with("label-refused");
+                let seen = ui.scope_id().with("label-refused");
                 if let Some(refused) = refused {
                     let danger = states::Tone::Danger.color(palette);
                     let said = widgets::label(ui, small, refused, danger, look);
@@ -624,11 +622,11 @@ pub fn show(
                         let seen = ui.clip_rect();
                         let stop = ui.interact(
                             seen,
-                            ui.id().with(("structure-keys", object_tab.0)),
+                            ui.scope_id().with(("structure-keys", object_tab.0)),
                             Sense::focusable_noninteractive(),
                         );
                         let named = gettext(locale, "Columns");
-                        stop.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, &named));
+                        stop.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, &named));
                         ui.ctx().accesskit_node_builder(stop.id, |node| {
                             node.set_role(Role::Group);
                         });
@@ -648,7 +646,7 @@ pub fn show(
                         // on. Forgotten while the view has no keys: the
                         // view may be scrolled meanwhile, and the cursor
                         // is brought into view when the keys come back.
-                        let seen = ui.id().with(("structure-cursor", object_tab.0));
+                        let seen = ui.scope_id().with(("structure-cursor", object_tab.0));
                         if cursor.is_none() {
                             ui.data_mut(|data| data.remove_temp::<usize>(seen));
                         }
@@ -657,7 +655,7 @@ pub fn show(
                         {
                             let rect = Rect::from_x_y_ranges(columns.x_range(), rows.expand(3.0));
                             let row = ("structure-column", object_tab.0, line);
-                            let response = ui.interact(rect, ui.id().with(row), Sense::CLICK);
+                            let response = ui.interact(rect, ui.scope_id().with(row), Sense::CLICK);
                             if response.clicked() || response.secondary_clicked() {
                                 actions.push(Action::SetStructureCursor { tab, id, line });
                                 actions.push(Action::GridKeys(tab));
@@ -667,7 +665,7 @@ pub fn show(
                             // widget under it would not be hovered.
                             if let Some(Some(at)) = cut.get(line) {
                                 let id = ("structure-comment", object_tab.0, line);
-                                let tip = ui.interact(*at, ui.id().with(id), Sense::hover());
+                                let tip = ui.interact(*at, ui.scope_id().with(id), Sense::hover());
                                 if tip.hovered()
                                     && let Some(comment) = &column.comment
                                 {

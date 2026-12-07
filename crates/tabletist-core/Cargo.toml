@@ -31,21 +31,21 @@ directories = "6"
 # stands on egui itself, so egui is in this crate's tree either way.
 # `serde` for the colours settings.toml and the theme files hold: eframe's
 # `persistence` turns it on in the app already.
-egui = { version = "0.36", features = ["serde"] }
+egui = { version = "0.38", features = ["serde"] }
 # Checks that a font read from the system parses before egui loads it (egui
 # panics on a font it cannot read): the desktop's monospace on Linux, an
 # installed data font on macOS, whose face in a collection it finds by name.
 # The version epaint already uses on every platform.
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
 # Palettes, presets, and following the Omarchy theme live.
-fastframe-theme = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+fastframe-theme = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # gettext catalogs compiled at build time (see build.rs).
-fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # Self-update from GitHub releases (src/update.rs): detects how this copy
 # was installed, checks the signature on checksums.txt, hands an update to
 # a helper that installs it and rolls back if the new version does not
 # start.
-fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2" }
+fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # The database layer (no UI dependencies).
 tabletist-db = { path = "../tabletist-db" }
 # The MCP server agents reach the saved connections through. The backend
@@ -143,7 +143,7 @@ windows-native-keyring-store = { version = "1.1", default-features = false }
 tokio = { version = "1", features = ["test-util"] }
 
 [build-dependencies]
-fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.17.2", features = ["build"] }
+fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0", features = ["build"] }
 
 [features]
 # The test hooks and the data fixtures (`fixtures`), for the interface's

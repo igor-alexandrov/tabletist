@@ -340,7 +340,7 @@ impl View<'_> {
         child.spacing_mut().item_spacing.x = 8.0;
         let named = |response: &egui::Response, name: &str, value: &str| {
             response.widget_info(|| {
-                let mut info = egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, name);
+                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name);
                 info.current_text_value = Some(value.to_owned());
                 info
             });
@@ -418,7 +418,7 @@ impl View<'_> {
             }));
         }
         // ⌘F gives the search the keyboard: each ask once.
-        let seen_id = Id::new(("history-search-seen", tab.0));
+        let seen_id = Id::unique(("history-search-seen", tab.0));
         let seen: Option<u64> = ui.data(|data| data.get_temp(seen_id));
         ui.data_mut(|data| data.insert_temp(seen_id, self.history.line_asked));
         if seen.is_some_and(|seen| seen != self.history.line_asked) {
@@ -512,7 +512,7 @@ impl View<'_> {
             ui.ctx().accesskit_node_builder(field.id, |node| {
                 node.set_label(look.label(&pgettext(locale, "label", "filter")).as_str());
             });
-            let seen_id = Id::new(("history-line-seen", self.tab.0));
+            let seen_id = Id::unique(("history-line-seen", self.tab.0));
             let seen: Option<u64> = ui.data(|data| data.get_temp(seen_id));
             ui.data_mut(|data| data.insert_temp(seen_id, self.history.line_asked));
             if seen != Some(self.history.line_asked) {
@@ -662,11 +662,11 @@ impl View<'_> {
         // The list, as one stop of the keyboard: a table of the entries.
         let stop = ui.interact(
             area_rect,
-            Id::new(("history-list", self.tab.0)),
+            Id::unique(("history-list", self.tab.0)),
             egui::Sense::focusable_noninteractive(),
         );
         let label = self.say(msgid("Statements"));
-        stop.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &label));
+        stop.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, &label));
         ui.ctx().accesskit_node_builder(stop.id, |node| {
             node.set_role(egui::accesskit::Role::Table);
         });
@@ -725,7 +725,7 @@ impl View<'_> {
         let mono = TextRole::pick(look, TextRole::GridCell, TextRole::OBody);
         // A selection that moved since the last frame is brought into
         // sight; a new entry at the top moves neither it nor the keyboard.
-        let seen_id = Id::new(("history-selected-seen", self.tab.0));
+        let seen_id = Id::unique(("history-selected-seen", self.tab.0));
         let seen: Option<u64> = area.data(|data| data.get_temp(seen_id)).flatten();
         egui::ScrollArea::vertical()
             .id_salt(("history-list", self.tab.0))
@@ -754,10 +754,10 @@ impl View<'_> {
                                 place.center().y + 3.0,
                                 text,
                             );
-                            let id = ui.id().with(("history-day", word.as_str()));
+                            let id = ui.scope_id().with(("history-day", word.as_str()));
                             let response = ui.interact(place, id, egui::Sense::hover());
                             response.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::WidgetType::Label, true, word)
+                                egui::WidgetInfo::labeled(egui::Role::Label, true, word)
                             });
                             ui.ctx().accesskit_node_builder(response.id, |node| {
                                 node.set_role(egui::accesskit::Role::RowGroup);
@@ -767,7 +767,7 @@ impl View<'_> {
                             let clicked = ui
                                 .interact(
                                     place,
-                                    ui.id().with(("history-entry", entry.key)),
+                                    ui.scope_id().with(("history-entry", entry.key)),
                                     egui::Sense::click(),
                                 )
                                 .clicked();
@@ -903,9 +903,11 @@ impl View<'_> {
         result_pill(ui, (x + 8.0, y), &result, tone, look, palette);
         // What a screen reader and the tests read of the row.
         let said = [time, source, statement, rows, took, result].join(" · ");
-        let id = ui.id().with(("history-row", entry.at_ms, said.as_str()));
+        let id = ui
+            .scope_id()
+            .with(("history-row", entry.at_ms, said.as_str()));
         let response = ui.interact(place, id, egui::Sense::hover());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &said));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &said));
         ui.ctx().accesskit_node_builder(response.id, |node| {
             node.set_role(egui::accesskit::Role::Row);
         });
@@ -918,11 +920,11 @@ impl View<'_> {
         widgets::vline(ui, rect.left() + 0.5, rect.y_range(), palette.border);
         let region = ui.interact(
             rect,
-            Id::new(("history-pane", self.tab.0)),
+            Id::unique(("history-pane", self.tab.0)),
             egui::Sense::hover(),
         );
         let named = self.say(msgid("Statement"));
-        region.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &named));
+        region.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, &named));
         ui.ctx().accesskit_node_builder(region.id, |node| {
             node.set_role(egui::accesskit::Role::Region);
         });
@@ -1315,7 +1317,7 @@ enum Line<'a> {
 
 /// The search field's id, which ⌘F and `/` give the keyboard.
 pub fn search_id(tab: ConnTabId) -> Id {
-    Id::new(("history-search", tab.0))
+    Id::unique(("history-search", tab.0))
 }
 
 /// Whether the keymap's close of the filter line was pressed this frame.

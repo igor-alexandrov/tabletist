@@ -5,9 +5,7 @@
 //! comes with writes. A Files connection keeps no hidden tables and no
 //! masked columns: its part has the access, the rows and the timeout.
 
-use egui::{
-    Align, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, vec2,
-};
+use egui::{Align, CornerRadius, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2};
 
 use super::choice::{Choice, Group, choose};
 use super::{Skin, input};
@@ -229,7 +227,7 @@ fn table_names(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
         match form.agents_table_typed.clone() {
             Some(before) => {
                 let role = widgets::code(skin.look);
-                let id = ui.id().with("agents-table-typed");
+                let id = ui.scope_id().with("agents-table-typed");
                 let list = id.with("list");
                 // Up and Down move in the list, taken before the field
                 // reads them, so that they do not move its caret too.
@@ -403,7 +401,7 @@ fn column_names(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
             return;
         };
         let role = widgets::code(skin.look);
-        let id = ui.id().with("agents-column-typed");
+        let id = ui.scope_id().with("agents-column-typed");
         let list = id.with("list");
         let offered = form.columns_offered(&before);
         let rows: Vec<String> = offered.rows.iter().map(ToString::to_string).collect();
@@ -735,12 +733,7 @@ fn offered_list(
                         let response = ui.interact(rect, id.with(at), Sense::click());
                         let chosen = pick == Some(at);
                         response.widget_info(|| {
-                            WidgetInfo::selected(
-                                WidgetType::SelectableLabel,
-                                ui.is_enabled(),
-                                chosen,
-                                written,
-                            )
+                            WidgetInfo::selected(Role::Button, ui.is_enabled(), chosen, written)
                         });
                         widgets::selection(ui, rect, chosen, response.hovered(), look, palette);
                         let ink = widgets::selection_text(chosen, look, palette);
@@ -870,10 +863,10 @@ fn chip(
         let said = format!("{name}, {mark}");
         ui.interact(
             place,
-            ui.id().with((kind, "missing", at, name)),
+            ui.scope_id().with((kind, "missing", at, name)),
             Sense::hover(),
         )
-        .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &said));
+        .widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
     }
     let cell = Rect::from_min_max(
         egui::pos2(rect.right() - right - cross_width - gap / 2.0, rect.top()),
@@ -881,11 +874,11 @@ fn chip(
     );
     let response = ui.interact(
         cell,
-        ui.id().with((kind, "remove", at, name)),
+        ui.scope_id().with((kind, "remove", at, name)),
         Sense::click(),
     );
     let label = skin.say(msgid("Remove {name}")).replace("{name}", name);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &label));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &label));
     let ink = if response.hovered() || response.has_focus() {
         palette.text
     } else {

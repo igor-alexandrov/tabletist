@@ -962,6 +962,7 @@ fn shows(view: egui::Rect, rect: egui::Rect) -> bool {
 /// down: egui takes all of it at once, as it takes a trackpad's.
 fn swipe(phase: egui::TouchPhase, by: f32) -> egui::Event {
     egui::Event::MouseWheel {
+        source: egui::MouseWheelSource::Unknown,
         unit: egui::MouseWheelUnit::Point,
         delta: egui::vec2(0.0, by),
         phase,

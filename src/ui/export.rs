@@ -23,7 +23,7 @@ use crate::ui::{Paint, menu};
 
 /// The path line's field: Enter there exports.
 pub fn path_id(sheet: &ExportSheet) -> Id {
-    Id::new(("export-path", sheet.asked))
+    Id::unique(("export-path", sheet.asked))
 }
 
 /// How the sheet draws: the paint, and the facts the app gave it.
@@ -116,7 +116,7 @@ pub fn show(
     let mut actions = Vec::new();
     keys(ctx, sheet, skin, &mut actions);
     let width = crate::ui::write_prompts::fitted(ctx, if look.terminal { 760.0 } else { 600.0 });
-    let modal = widgets::modal(Id::new(("export-sheet", sheet.asked)), &look, &palette)
+    let modal = widgets::modal(Id::unique(("export-sheet", sheet.asked)), &look, &palette)
         .frame(sheet_frame(&look, &palette))
         .show(ctx, |ui| {
             ui.set_width(width);
@@ -727,7 +727,7 @@ fn choices(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec<A
 
 /// The path line's list's area.
 fn list_id(sheet: &ExportSheet) -> Id {
-    Id::new(("export-path-list", sheet.asked))
+    Id::unique(("export-path-list", sheet.asked))
 }
 
 /// The keyboard to the path line, its cursor at the end, once for each
@@ -921,7 +921,7 @@ fn rows_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec
         };
         response.widget_info(|| {
             let mut info =
-                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, chosen, &spoken);
+                egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, chosen, &spoken);
             info.enabled = enabled;
             info
         });
@@ -1003,10 +1003,14 @@ fn rows_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut Vec
             );
             laid.paint_left(ui.painter(), link.left(), y);
             let clicked = ui
-                .interact(link, Id::new(("export-count", sheet.asked)), Sense::click())
+                .interact(
+                    link,
+                    Id::unique(("export-count", sheet.asked)),
+                    Sense::click(),
+                )
                 .on_hover_text(gettext(locale, "Count the rows exactly"));
             clicked.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, !facts.counting, &words)
+                egui::WidgetInfo::labeled(egui::Role::Button, !facts.counting, &words)
             });
             if clicked.clicked() && !facts.counting {
                 actions.push(Action::CountForExport);
@@ -1098,12 +1102,7 @@ fn column_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut V
                 let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
                 let name = column_name(column, locale);
                 response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::WidgetType::Checkbox,
-                        true,
-                        column.included,
-                        &name,
-                    )
+                    egui::WidgetInfo::selected(egui::Role::CheckBox, true, column.included, &name)
                 });
                 if response.clicked() {
                     actions.push(Action::ChangeExport(ExportChange::Toggle(at)));
@@ -1180,7 +1179,7 @@ fn column_list(ui: &mut Ui, sheet: &ExportSheet, skin: Skin<'_>, actions: &mut V
                     );
                     let drag = ui.interact(
                         handle,
-                        Id::new(("export-column-drag", sheet.asked, at)),
+                        Id::unique(("export-column-drag", sheet.asked, at)),
                         Sense::drag(),
                     );
                     if drag.drag_started() {

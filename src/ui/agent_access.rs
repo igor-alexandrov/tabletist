@@ -93,7 +93,7 @@ pub fn show(
     let frame = widgets::modal_frame(&look, &palette).inner_margin(Margin::ZERO);
     let radius = look.dialog_radius.saturating_sub(frame.stroke.width as u8);
     let say = |text: Msgid| look.label(&text.say(locale));
-    widgets::modal(Id::new("agent-access"), &look, &palette)
+    widgets::modal(Id::unique("agent-access"), &look, &palette)
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(320.0);

@@ -3,7 +3,7 @@
 //! Discard all and Save. The words of a save's end are here too, for the
 //! terminal's lines.
 
-use egui::{Frame, Id, Rect, Sense, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{Frame, Id, Rect, Role, Sense, WidgetInfo, pos2, vec2};
 use tabletist_db::Error;
 
 use crate::edit::{Note, Saved};
@@ -522,7 +522,7 @@ pub fn show(
         }
     };
     let mut actions = Vec::new();
-    egui::Panel::bottom(Id::new(("pending-bar", tab.0, id.0)))
+    egui::Panel::bottom(Id::unique(("pending-bar", tab.0, id.0)))
         .exact_size(HEIGHT)
         .resizable(false)
         .show_separator_line(false)
@@ -867,8 +867,8 @@ fn take(left: &mut f32, width: f32) -> bool {
 /// Names `rect` as `whole` to a screen reader, and under the pointer too
 /// where the bar drew less than that there (`cut`).
 fn named(ui: &egui::Ui, rect: Rect, salt: &str, whole: &str, cut: bool) {
-    let response = ui.interact(rect, ui.id().with(salt), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, whole));
+    let response = ui.interact(rect, ui.scope_id().with(salt), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, whole));
     if cut {
         response.on_hover_text(whole);
     }

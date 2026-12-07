@@ -3,6 +3,7 @@
 //! and look on egui's own widgets and text styles ([`apply`]). The palette
 //! and the looks themselves are [`crate::theme`]'s, which knows no context.
 
+use egui::widget_style::TextEditStyle;
 use egui::{CornerRadius, Stroke, Vec2};
 
 use crate::font_files::TerminalFaces;
@@ -23,6 +24,32 @@ fn text_rendering() -> fastframe_text::TextRendering {
     })
 }
 
+/// fastframe's fonts with the bundled Inter as the interface face, at its
+/// text optical size. fastframe 0.19 draws with the platform's own face by
+/// default and files it under Inter's name, and 0.20 draws Inter at its
+/// display size, tighter and narrower: either would change the standard
+/// look's text.
+pub(crate) fn font_definitions(system_fallbacks: bool) -> egui::FontDefinitions {
+    let mut fonts = fastframe_fonts::FontSetup::default()
+        .primary(fastframe_fonts::Primary::Inter)
+        .system_fallbacks(system_fallbacks)
+        .definitions();
+    for data in fonts.font_data.values_mut() {
+        if data.bytes() == fastframe_fonts::INTER {
+            let coords = &mut std::sync::Arc::make_mut(data).tweak.coords;
+            for (tag, value) in coords.as_mut() {
+                if tag.to_be_bytes() == *b"opsz" {
+                    *value = INTER_TEXT_SIZE;
+                }
+            }
+        }
+    }
+    fonts
+}
+
+/// Inter's text optical size: the default of its `opsz` axis.
+const INTER_TEXT_SIZE: f32 = 14.0;
+
 /// Installs fonts, image loaders and icons once per egui context.
 /// `system_fallbacks` is off in tests and screenshots for reproducible output.
 pub fn install(ctx: &egui::Context, system_fallbacks: bool, look: &Look) {
@@ -38,15 +65,30 @@ pub fn install_with(
     look: &Look,
     desktop: Option<&TerminalFaces>,
 ) -> egui::FontDefinitions {
-    let mut fonts = fastframe_fonts::FontSetup::default()
-        .system_fallbacks(system_fallbacks)
-        .definitions();
+    let mut fonts = font_definitions(system_fallbacks);
     crate::typography::configure(&mut fonts, look, desktop);
     text_rendering().apply_to(&mut fonts);
     ctx.set_fonts(fonts.clone());
     egui_extras::install_image_loaders(ctx);
     fastframe_icons::install::<Icon>(ctx);
+    ctx.add_widget_theme(TextFields);
     fonts
+}
+
+/// egui's style for text fields, without the floor its theme puts under
+/// them since 0.38: a control's height (`interact_size.y`, as a button),
+/// grown from the top. The app's fields are as tall as their text and
+/// margins make them, as they were, so a row's values and the bars' bare
+/// lines keep their places.
+struct TextFields;
+
+impl egui::theme::StyleProvider<TextEditStyle> for TextFields {
+    fn style(&mut self, args: &egui::widget_style::StyleArgs<'_>) -> TextEditStyle {
+        let mut style: TextEditStyle =
+            egui::theme::StyleProvider::style(&mut egui::theme::DefaultStyle, args);
+        style.atom_layout.min_size.y = 0.0;
+        style
+    }
 }
 
 /// The fonts of `look` and of `next` in one set, made and set as
@@ -58,9 +100,7 @@ pub fn install_both(
     (look, next): (&Look, &Look),
     desktop: Option<&TerminalFaces>,
 ) -> egui::FontDefinitions {
-    let mut fonts = fastframe_fonts::FontSetup::default()
-        .system_fallbacks(system_fallbacks)
-        .definitions();
+    let mut fonts = font_definitions(system_fallbacks);
     crate::typography::configure(&mut fonts, look, desktop);
     crate::typography::configure(&mut fonts, next, desktop);
     text_rendering().apply_to(&mut fonts);
@@ -117,7 +157,7 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette, look: &Look) {
     visuals.window_fill = palette.overlay;
     visuals.extreme_bg_color = palette.surface;
     visuals.faint_bg_color = palette.surface;
-    visuals.code_bg_color = palette.surface;
+    visuals.code.bg_color = palette.surface;
     visuals.override_text_color = Some(palette.text);
     visuals.weak_text_color = Some(palette.secondary);
     visuals.hyperlink_color = palette.accent;
@@ -187,7 +227,9 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette, look: &Look) {
         }
     }
     visuals.text_cursor.stroke = Stroke::new(2.0, palette.accent);
-    visuals.striped = false;
+    // egui 0.38 stripes grids and tables unless told not to.
+    visuals.grid.striped = false;
+    visuals.table.striped = false;
 
     style.text_styles = crate::typography::text_styles(look.faces);
     style.spacing.item_spacing = Vec2::new(8.0, 6.0);
@@ -196,6 +238,10 @@ fn apply_to_style(style: &mut egui::Style, palette: &Palette, look: &Look) {
     style.spacing.combo_height = 240.0;
     style.spacing.menu_margin = egui::Margin::same(6);
     style.spacing.window_margin = egui::Margin::same(16);
+    // egui 0.37 coasts after a drag and rubber-bands past the edges; the
+    // app scrolls as it did, where the platform's own momentum leaves it.
+    style.spacing.scroll.kinetic.decay_time = 0.0;
+    style.spacing.scroll.kinetic.rubber_band = false;
     style.interaction.selectable_labels = false;
     style.interaction.tooltip_delay = 0.4;
     style.animation_time = 0.12;
@@ -281,6 +327,45 @@ mod tests {
         apply(&ctx, &palette, &Look::standard());
         ctx.set_theme(egui::Theme::Light);
         assert_eq!(ctx.global_style().visuals.panel_fill, palette.panel);
+    }
+
+    #[test]
+    fn scrolling_stops_where_it_is_let_go_and_at_the_edges() {
+        // egui 0.37 coasts after a drag and rubber-bands past the edges.
+        let ctx = egui::Context::default();
+        apply(&ctx, &Palette::light(), &Look::standard());
+        let kinetic = ctx.global_style().spacing.scroll.kinetic;
+        assert_eq!(kinetic.decay_time, 0.0);
+        assert!(!kinetic.rubber_band);
+    }
+
+    #[test]
+    fn a_bare_text_field_is_as_tall_as_its_line() {
+        // egui 0.38's theme would stand it a control tall.
+        let ctx = egui::Context::default();
+        let look = Look::standard();
+        install(&ctx, false, &look);
+        apply(&ctx, &Palette::light(), &look);
+        let mut heights = (0.0, 0.0);
+        for _ in 0..2 {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mut text = String::from("user2@example.com");
+                let font = egui::FontId::proportional(13.0);
+                let line = ui.fonts_mut(|fonts| fonts.row_height(&font));
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut text)
+                        .font(font)
+                        .frame(egui::Frame::NONE)
+                        .margin(egui::Margin::ZERO),
+                );
+                heights = (field.rect.height(), line);
+            })
+            .textures_delta
+            .clear();
+        }
+        let (field, line) = heights;
+        assert!((field - line).abs() < 1.0, "{field} for a line of {line}");
+        assert!(field < ctx.global_style().spacing.interact_size.y);
     }
 
     #[test]

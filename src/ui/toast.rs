@@ -33,7 +33,7 @@ struct Said {
 }
 
 fn id() -> Id {
-    Id::new("toast")
+    Id::unique("toast")
 }
 
 /// Says `text`, already in the user's language, for [`SECONDS`]. It takes

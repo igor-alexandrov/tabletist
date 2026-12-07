@@ -485,7 +485,7 @@ fn notice(ui: &mut egui::Ui, paint: Paint, notice: Option<&str>, actions: &mut V
     let Some(message) = notice else {
         return 0.0;
     };
-    let shown = egui::Panel::top(egui::Id::new("notice"))
+    let shown = egui::Panel::top(egui::Id::unique("notice"))
         .resizable(false)
         .show_separator_line(false)
         .frame(
@@ -518,7 +518,7 @@ fn agents_held(
     };
     // The buttons answer what the bar says, not what a later change holds.
     let held = held.to_vec();
-    let shown = egui::Panel::top(egui::Id::new("agents-held"))
+    let shown = egui::Panel::top(egui::Id::unique("agents-held"))
         .resizable(false)
         .show_separator_line(false)
         .frame(
@@ -2760,6 +2760,7 @@ value_tags   = true
                 break;
             }
             harness.frame(vec![egui::Event::MouseWheel {
+                source: egui::MouseWheelSource::Unknown,
                 unit: egui::MouseWheelUnit::Page,
                 delta: egui::vec2(0.0, -10.0),
                 phase: egui::TouchPhase::Move,
@@ -6988,6 +6989,7 @@ value_tags   = true
             harness.frame(vec![
                 egui::Event::PointerMoved(over),
                 egui::Event::MouseWheel {
+                    source: egui::MouseWheelSource::Unknown,
                     unit: egui::MouseWheelUnit::Point,
                     delta: egui::vec2(-5_000.0, 0.0),
                     modifiers: Modifiers::NONE,
@@ -11084,7 +11086,7 @@ value_tags   = true
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, harness.size);
             // The veil over the window, as the look's dialogs draw it.
             let veil =
-                crate::ui::widgets::modal(egui::Id::new("veil"), &look, &palette).backdrop_color;
+                crate::ui::widgets::modal(egui::Id::unique("veil"), &look, &palette).backdrop_color;
             let title = look.label("Edit connection");
             harness.app.apply(crate::model::Action::EditConnection(id));
             // egui fades an area in, and a sheet this large is see-through
@@ -19725,6 +19727,7 @@ value_tags   = true
         let at = cell_of(&harness, "user9@example.com");
         harness.frame(vec![egui::Event::PointerMoved(at)]);
         let wheel = egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, -3000.0),
             modifiers: Modifiers::NONE,
@@ -22502,19 +22505,6 @@ value_tags   = true
 
     #[test]
     fn the_drawer_scrolls_what_does_not_fit_and_leaves_the_grid_half_its_room() {
-        // The room a table's tab has for its grid and its drawer: from its
-        // toolbar down to the bar of pending changes.
-        let room = |harness: &Harness, tab: ConnTabId, id: TabId| {
-            let panel = |name: &str| {
-                egui::containers::panel::PanelState::load(
-                    &harness.ctx,
-                    egui::Id::new((name, tab.0, id.0)),
-                )
-                .unwrap_or_else(|| panic!("no panel {name}"))
-                .outer_rect
-            };
-            panel("pending-bar").top() - panel("object-toolbar").bottom()
-        };
         // Every row of the fixture changed, in a window `tall` points
         // high, and the drawer open: 25 lines, more than it shows at once.
         let all_rows = |look: Look, tall: f32| {
@@ -22534,8 +22524,27 @@ value_tags   = true
                 .lines
                 .len();
             assert_eq!(lines, 25);
+            let tree = harness.settle();
             let placed = drawn(&harness).expect("the drawer was drawn");
-            let shared = room(&harness, tab, id);
+            // The room the tab has for its grid and its drawer: from its
+            // toolbar down to the bar of pending changes, which the drawer
+            // stands on. The toolbar is 45 points with Add filter centred
+            // above its rule, so its bottom is found from the button.
+            let filter = crate::testing::bounds(&tree, "Add filter", egui::accesskit::Role::Button)
+                .expect("the toolbar's Add filter");
+            let toolbar = filter.center().y + (45.0 + 1.0) / 2.0;
+            assert!(
+                (placed.room.top() - toolbar).abs() < 0.5,
+                "{}: the room starts at {} under a toolbar ending at {toolbar}",
+                look.name,
+                placed.room.top()
+            );
+            assert!(
+                (placed.rect.bottom() - placed.room.bottom()).abs() < 0.5,
+                "{}",
+                look.name
+            );
+            let shared = placed.room.height();
             (harness, placed.rect, shared)
         };
         for look in desktop_looks() {
@@ -22595,6 +22604,7 @@ value_tags   = true
                 harness.frame(vec![egui::Event::PointerMoved(over)]);
                 for _ in 0..40 {
                     harness.frame(vec![egui::Event::MouseWheel {
+                        source: egui::MouseWheelSource::Unknown,
                         unit: egui::MouseWheelUnit::Point,
                         delta: egui::vec2(0.0, -200.0),
                         phase: egui::TouchPhase::Move,

@@ -5,8 +5,7 @@
 
 use std::borrow::Cow;
 
-use egui::accesskit::Role;
-use egui::{CornerRadius, Id, Rect, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{CornerRadius, Id, Rect, Role, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use tabletist_db::{LookupRow, Value};
 
 use crate::format::{display_safe, plain_text};
@@ -484,7 +483,7 @@ fn label_button(
         nothing_text(names.table, look, locale)
     };
     let name = label_name(&picker.label, names.table, locale).unwrap_or_default();
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, &name));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &name));
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_description(tip.as_str());
         if enabled {
@@ -812,11 +811,11 @@ pub fn show(
     // Where it is kept that a press beside the chooser closed it, until
     // the button comes up: the frame the list was last drawn in with that
     // press down.
-    let closed_by_press = Id::new("key-picker").with("closed-by-press");
+    let closed_by_press = Id::unique("key-picker").with("closed-by-press");
     let frame = ui.ctx().cumulative_frame_nr();
     // One area for the lists of every table: only the table on screen
     // has one, and egui keeps each area's place for good.
-    let id = Id::new("key-picker");
+    let id = Id::unique("key-picker");
     egui::Area::new(id)
         .order(egui::Order::Foreground)
         .fade_in(false)
@@ -829,7 +828,7 @@ pub fn show(
             let whole = ui.interact(rect, id.with("list"), Sense::CLICK);
             let list_name =
                 gettext(locale, "Matching {table}").replace("{table}", &display_safe(names.table));
-            whole.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, &list_name));
+            whole.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, &list_name));
             ui.ctx().accesskit_node_builder(whole.id, |node| {
                 node.set_role(Role::ListBox);
                 node.set_size_of_set(total);
@@ -887,7 +886,7 @@ pub fn show(
                 let current = picker.is_current(&option.key);
                 response.widget_info(|| {
                     let name = option_name(option, current, locale);
-                    WidgetInfo::labeled(WidgetType::Other, true, name)
+                    WidgetInfo::labeled(Role::Unknown, true, name)
                 });
                 ui.ctx().accesskit_node_builder(row_id, |node| {
                     node.set_role(Role::ListBoxOption);

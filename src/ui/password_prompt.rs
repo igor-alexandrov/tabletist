@@ -12,9 +12,8 @@ pub fn show(ctx: &egui::Context, paint: Paint, prompt: &mut PasswordPrompt) -> V
         look,
     } = paint;
     let mut actions = Vec::new();
-    let modal = crate::ui::widgets::modal(egui::Id::new("password-prompt"), &look, &palette).show(
-        ctx,
-        |ui| {
+    let modal = crate::ui::widgets::modal(egui::Id::unique("password-prompt"), &look, &palette)
+        .show(ctx, |ui| {
             ui.set_width(360.0);
             let title = match prompt.kind {
                 SecretKind::Database => gettext(locale, "Password for {connection}"),
@@ -70,8 +69,7 @@ pub fn show(ctx: &egui::Context, paint: Paint, prompt: &mut PasswordPrompt) -> V
                     }
                 });
             });
-        },
-    );
+        });
     if modal.is_top_modal
         && !modal.any_popup_open
         && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))

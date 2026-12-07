@@ -129,7 +129,7 @@ fn database_dropdown(ui: &mut Ui, form: &mut ConnectionForm, width: f32, skin: &
         .response;
     let name = gettext(skin.locale, "Database");
     response.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, &*name);
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &*name);
         info.current_text_value = Some(current.clone());
         info
     });
@@ -334,11 +334,11 @@ pub(super) fn browsing(ui: &mut Ui, form: &mut ConnectionForm, skin: &Skin) {
         });
         let toggle = ui.interact(
             line.response.rect,
-            ui.id().with("redis-browsing"),
+            ui.scope_id().with("redis-browsing"),
             egui::Sense::click(),
         );
         toggle.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::CollapsingHeader, true, &title)
+            egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, true, &title)
         });
         if toggle.clicked() {
             form.redis_browsing_open = !open;
@@ -620,12 +620,10 @@ pub(super) fn terminal_browsing(ui: &mut Ui, form: &mut ConnectionForm, skin: &S
     });
     let toggle = ui.interact(
         line.response.rect,
-        ui.id().with("redis-browsing"),
+        ui.scope_id().with("redis-browsing"),
         egui::Sense::click(),
     );
-    toggle.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::CollapsingHeader, true, &title)
-    });
+    toggle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, true, &title));
     if toggle.clicked() {
         form.redis_browsing_open = !open;
     }

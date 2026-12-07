@@ -552,7 +552,7 @@ pub fn show(
     let left = anchor.left().min(screen.right() - width).max(screen.left());
     let rect = Rect::from_min_size(pos2(left, top), vec2(width, height));
     // One area for the lines of every editor: only one editor is open.
-    let id = Id::new("date-line");
+    let id = Id::unique("date-line");
     egui::Area::new(id)
         .order(egui::Order::Foreground)
         .fade_in(false)
@@ -562,7 +562,7 @@ pub fn show(
             let (rect, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
             let whole = ui.interact(rect, id.with("whole"), Sense::CLICK);
             let name = format!("{}, {}", head.column, kind_words(kind, locale));
-            whole.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &name));
+            whole.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, &name));
             ui.ctx().accesskit_node_builder(whole.id, |node| {
                 node.set_role(Role::Dialog);
             });
@@ -596,7 +596,7 @@ pub fn show(
             // One node whatever it says: a screen reader reads a region
             // out as it changes, not one that is made again.
             let live = ui.interact(words_rect, id.with("said"), Sense::hover());
-            live.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &said));
+            live.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &said));
             ui.ctx().accesskit_node_builder(live.id, |node| {
                 node.set_live(match line.tone {
                     Tone::Danger => Live::Assertive,

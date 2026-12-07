@@ -111,7 +111,7 @@ pub fn show(
             let selected = Some(display_safe(&row.column).into_owned());
             combo.response.widget_info(|| {
                 let mut info = egui::WidgetInfo::labeled(
-                    egui::WidgetType::ComboBox,
+                    egui::Role::ComboBox,
                     true,
                     gettext(locale, "Filter column"),
                 );
@@ -134,7 +134,7 @@ pub fn show(
             let selected = Some(op_label(row.op).say(locale).into_owned());
             combo.response.widget_info(|| {
                 let mut info = egui::WidgetInfo::labeled(
-                    egui::WidgetType::ComboBox,
+                    egui::Role::ComboBox,
                     true,
                     gettext(locale, "Filter operator"),
                 );

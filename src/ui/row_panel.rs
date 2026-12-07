@@ -1,8 +1,8 @@
 //! The row panel: every field of the selected row, in full.
 
 use egui::{
-    CornerRadius, Frame, Id, Rect, Sense, Stroke, StrokeKind, TextEdit, WidgetInfo, WidgetType,
-    pos2, vec2,
+    CornerRadius, Frame, Id, Rect, Role, Sense, Stroke, StrokeKind, TextEdit, WidgetInfo, pos2,
+    vec2,
 };
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -40,7 +40,7 @@ const NARROWEST: f32 = 260.0;
 /// on this. One per column, whatever row the panel shows: the keyboard
 /// stays on a column's field when the selection steps to another row.
 pub fn field_stop(tab: ConnTabId, id: TabId, col: usize) -> Id {
-    Id::new(("row-panel-field", tab, id, col))
+    Id::unique(("row-panel-field", tab, id, col))
 }
 
 /// The column of the panel's field that has the keyboard, of the tab's
@@ -70,10 +70,13 @@ fn width_range(room: f32) -> egui::Rangef {
     egui::Rangef::new(NARROWEST.min(most), most)
 }
 
-/// The width egui last drew the panel `id` at, its edge included. egui
-/// does not update it while the edge is being dragged: it is the width
-/// from before the drag until the pointer lets go.
-fn drawn_width(ui: &egui::Ui, id: Id) -> Option<f32> {
+/// The width egui last drew the panel `salt` at in `ui`, its edge
+/// included. egui does not update it while the edge is being dragged: it
+/// is the width from before the drag until the pointer lets go.
+fn drawn_width(ui: &egui::Ui, salt: Id) -> Option<f32> {
+    // Since egui 0.38 a panel's id is its parent's scope salted with the
+    // one it was given, which is the key its state is kept under.
+    let id = ui.scope_id().with(salt);
     egui::PanelState::load(ui.ctx(), id).map(|state| state.outer_rect.width())
 }
 
@@ -453,7 +456,7 @@ fn draw(
     let mut actions = Vec::new();
     // What ends the panel's open field, queued ahead of the rest.
     let mut ending = Vec::new();
-    let panel = Id::new(("row-panel", tab.0));
+    let panel = Id::unique(("row-panel", tab.0));
     let range = width_range(ui.available_width());
     // egui remembers the width it last drew, which a small window cuts
     // down. The width the user gave the panel (or its default) is kept
@@ -764,9 +767,9 @@ fn draw(
                         Rect::from_min_size(pos2(x, y - 8.0), vec2(name_width.max(1.0), 16.0));
                     widgets::announce(ui, place, &whole);
                 }
-                let response = ui.interact(esc, ui.id().with("close"), Sense::click());
+                let response = ui.interact(esc, ui.scope_id().with("close"), Sense::click());
                 let close = gettext(locale, "Close the row panel");
-                response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &close));
+                response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &close));
                 focus::claim(ui, Region::Panel, &response);
                 ui.painter().rect_stroke(
                     esc,
@@ -808,9 +811,10 @@ fn draw(
                         ),
                         vec2(12.0, 18.0),
                     );
-                    let response = ui.interact(hit, ui.id().with(("step", step)), Sense::click());
+                    let response =
+                        ui.interact(hit, ui.scope_id().with(("step", step)), Sense::click());
                     response.widget_info(|| {
-                        WidgetInfo::labeled(WidgetType::Button, enabled, label.say(locale))
+                        WidgetInfo::labeled(Role::Button, enabled, label.say(locale))
                     });
                     if response.clicked() && enabled {
                         actions.push(Action::MoveSelection {
@@ -1551,7 +1555,7 @@ fn was(ui: &mut egui::Ui, col: usize, column: &str, skin: FieldSkin<'_>) -> bool
             gettext(locale, "Revert"),
             format::display_safe(column)
         );
-        link.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, &name));
+        link.widget_info(|| WidgetInfo::labeled(Role::Link, true, &name));
         widgets::hline(
             ui,
             link.rect.x_range(),
@@ -1689,7 +1693,7 @@ fn field(
     } else {
         text.clone()
     };
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &name));
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
     let part = form.part(col);
     let editable = part == Part::Editable;
     // Why this field alone cannot be edited, where it has a reason to give.
@@ -1828,7 +1832,7 @@ fn field(
         let word = Rect::from_min_max(pos2(line.right() - measure(&revert), line.top()), line.max);
         let link = ui.interact(word.expand(2.0), name_id.with("revert"), Sense::click());
         let name = format!("{} {column_name}", gettext(locale, "Revert"));
-        link.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, &name));
+        link.widget_info(|| WidgetInfo::labeled(Role::Link, true, &name));
         widgets::hline(ui, word.x_range(), word.bottom() - 0.5, palette.warning);
         if link.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1852,7 +1856,7 @@ fn field(
         copy_right = place.left() - 6.0;
         let lock = ui.interact(place.expand(3.0), name_id.with("lock"), Sense::hover());
         let said = format!("{}: {reason}", gettext(locale, "Locked"));
-        lock.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &said));
+        lock.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
         Icon::Lock.image(palette.faint, LOCK).paint_at(ui, place);
         lock.on_hover_text(reason.as_str());
     }
@@ -1892,7 +1896,7 @@ fn field(
         // It is the field's stop: a screen reader hears what the field
         // holds as the button's value, after its name.
         response.widget_info(|| {
-            let mut info = WidgetInfo::labeled(WidgetType::Button, true, &edit_label);
+            let mut info = WidgetInfo::labeled(Role::Button, true, &edit_label);
             info.current_text_value = Some(said.clone());
             info
         });
@@ -1946,7 +1950,7 @@ fn field(
                 pencil = Some(pencil_at(ui, left - 4.0, 26.0, true));
                 left -= 4.0 + 26.0;
             }
-            let id = Id::new(("row-panel-json", tab, tab_id, request, row, col));
+            let id = Id::unique(("row-panel-json", tab, tab_id, request, row, col));
             // "Collapse all": a 24 pt button 6 at its sides, 4 before the
             // buttons.
             let link_right = left - 4.0 - 6.0;
@@ -2077,7 +2081,7 @@ fn field(
             .wrap(width)
             .layout(ui.ctx())
             .label(ui);
-        let asked = Id::new(("row-panel-refused", tab, tab_id));
+        let asked = Id::unique(("row-panel-refused", tab, tab_id));
         let at = (request, row, col);
         let seen = ui.data(|data| data.get_temp(asked)) == Some(at);
         if !seen {
@@ -2119,7 +2123,7 @@ fn field(
         // neither the label's line above nor what stands under the value.
         let frame = outline(line.left(), place, pad, look);
         let response = ui.interact(frame, stop, Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &said));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &said));
         let corner = CornerRadius::same(look.radius);
         let hovering = editable && response.hovered();
         if look.terminal {
@@ -2206,7 +2210,7 @@ fn field(
         // A field the grid is editing can be stood on and not pressed:
         // its editor is at its cell.
         let enabled = part != Part::InGrid;
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, &said));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &said));
         response
     });
     let Some(stop) = control.as_ref().or(pencil.as_ref()).or(bare.as_ref()) else {
@@ -2746,14 +2750,14 @@ fn value_of(
         if fold {
             json_view::toggle_fold_all(
                 ui,
-                Id::new(("row-panel-json", tab, tab_id, request, row, col)),
+                Id::unique(("row-panel-json", tab, tab_id, request, row, col)),
             );
         }
         if let Some(file) = json_view::attachment(&doc, locale) {
             attachment_card(ui, &file, look, palette);
             ui.add_space(if look.terminal { 10.0 } else { 6.0 });
         }
-        let id = Id::new(("row-panel-json", tab, tab_id, request, row, col));
+        let id = Id::unique(("row-panel-json", tab, tab_id, request, row, col));
         let field = json_view::Field {
             name: &column_name,
             column: &column.name,
@@ -2823,7 +2827,7 @@ fn value_of(
         }
         Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) => {}
     }
-    let expanded_id = Id::new(("row-panel-expanded", tab, tab_id, request, row, col));
+    let expanded_id = Id::unique(("row-panel-expanded", tab, tab_id, request, row, col));
     let expanded: bool = ui.data(|data| data.get_temp(expanded_id)).unwrap_or(false);
     // Whether the value takes more lines than the panel shows at first:
     // known once it is laid out at the width it gets.
@@ -2934,7 +2938,7 @@ fn value_of(
                     .label_sense(ui, Sense::click());
                 let name = gettext(locale, "Open {table}")
                     .replace("{table}", &format::display_safe(&target.name));
-                link.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, &name));
+                link.widget_info(|| WidgetInfo::labeled(Role::Link, true, &name));
                 if link.clicked() {
                     actions.push(Action::FollowForeignKey {
                         tab,
@@ -2956,7 +2960,7 @@ fn value_of(
         let link = Text::one(look, small, &label, palette.accent)
             .layout(ui.ctx())
             .label_sense(ui, Sense::click());
-        link.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, &label));
+        link.widget_info(|| WidgetInfo::labeled(Role::Link, true, &label));
         if link.clicked() {
             ui.data_mut(|data| data.insert_temp(expanded_id, !expanded));
         }
@@ -3155,7 +3159,7 @@ fn binary(
     let link = Text::one(look, widgets::secondary(look), &save, palette.accent)
         .layout(ui.ctx())
         .label_sense(ui, Sense::click());
-    link.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, &save));
+    link.widget_info(|| WidgetInfo::labeled(Role::Link, true, &save));
     link.clicked()
 }
 
@@ -3204,7 +3208,7 @@ fn format_link(
     );
     let place = Rect::from_min_size(pos2(right - size.x, y - size.y / 2.0), size);
     let link = ui.interact(place, name_id.with("format"), Sense::click());
-    link.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, &label));
+    link.widget_info(|| WidgetInfo::labeled(Role::Link, true, &label));
     let color = if link.hovered() {
         palette.accent_hover
     } else {
@@ -3251,7 +3255,7 @@ fn caption_face(
     palette: &Palette,
 ) -> egui::Response {
     let size = rect.size();
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
     if shown || response.hovered() || response.has_focus() {
         let corner = CornerRadius::same(look.radius.saturating_sub(2));
         if response.hovered() {
@@ -3423,9 +3427,9 @@ fn editing_footer(
                 // button would say it is.
                 None => widgets::announce(ui, place, &name),
                 Some(why) => {
-                    let id = ui.id().with(("edit", index));
+                    let id = ui.scope_id().with(("edit", index));
                     let response = ui.interact(place, id, Sense::hover());
-                    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, false, &name));
+                    response.widget_info(|| WidgetInfo::labeled(Role::Button, false, &name));
                     // Said to a screen reader as it is shown under the
                     // pointer, as a disabled button says its reason.
                     ui.ctx().accesskit_node_builder(response.id, |node| {

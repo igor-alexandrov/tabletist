@@ -1437,6 +1437,7 @@ fn wheel_up(harness: &mut Harness, lines: f32) {
     harness.frame(vec![egui::Event::PointerMoved(over)]);
     for _ in 0..10 {
         harness.frame(vec![egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Line,
             delta: egui::vec2(0.0, lines),
             phase: egui::TouchPhase::Move,
@@ -1465,6 +1466,7 @@ fn scrolling_the_word_out_of_the_pane_sideways_closes_the_list() {
     harness.frame(vec![egui::Event::PointerMoved(over)]);
     for _ in 0..10 {
         harness.frame(vec![egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Line,
             delta: egui::vec2(-20.0, 0.0),
             phase: egui::TouchPhase::Move,

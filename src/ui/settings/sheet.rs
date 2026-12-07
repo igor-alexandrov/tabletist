@@ -4,7 +4,7 @@
 //! pane is `agents.rs`'s). Under the rows, the footer says where the file
 //! is and what can be done with it.
 
-use egui::{CornerRadius, Rect, Sense, Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{CornerRadius, Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 
 use crate::app::Work;
 use crate::i18n::{Locale, Msgid, msgid, ngettext};
@@ -166,7 +166,7 @@ pub(super) fn show(
     // One height for every pane, whatever it holds: switching panes moves
     // neither the footer nor the sheet.
     let height = HEIGHT.min(screen.height() - 2.0 * MARGIN);
-    let id = egui::Id::new("settings");
+    let id = egui::Id::unique("settings");
     // Its parts fill it edge to edge: no margin of its own. The shadow is
     // the connection dialog's, the app's other sheet.
     let frame = egui::Frame::new()
@@ -370,8 +370,8 @@ fn nav(
         );
         let on = pane == shown;
         let name = skin.say(pane.name());
-        let button = ui.interact(item, ui.id().with(pane.name()), Sense::click());
-        button.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, on, &name));
+        let button = ui.interact(item, ui.scope_id().with(pane.name()), Sense::click());
+        button.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
         if button.clicked() && !on {
             actions.push(Action::ShowSettingsPane(pane));
         }
@@ -597,8 +597,8 @@ fn tiles(ui: &mut Ui, settings: &Settings, skin: &Skin, actions: &mut Vec<Action
         x += tile.x + 12.0;
         let word = skin.say(word);
         let set = settings.theme.mode() == mode;
-        let button = group.interact(area, group.id().with(word.as_str()), Sense::click());
-        button.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, set, &word));
+        let button = group.interact(area, group.scope_id().with(word.as_str()), Sense::click());
+        button.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, set, &word));
         focus::hint(&group, &button, area, Ring::Outer { radius: 10 });
         // Tab comes round to them from the pane's last control, scrolled
         // out of view in a short window or a large scale: they come to
@@ -931,7 +931,7 @@ fn row_of(
         let width = role.width(ui.ctx(), look.faces, text).ceil();
         let link = link(
             ui,
-            ui.id().with(("row-link", label(option))),
+            ui.scope_id().with(("row-link", label(option))),
             pos2(at, end.y),
             width,
             text,
@@ -1300,7 +1300,7 @@ fn control(
             // readers, with the size as its value.
             let value = crate::i18n::number(locale, u64::from(settings.page_size));
             menu.response.widget_info(|| {
-                let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, &name);
+                let mut info = WidgetInfo::labeled(Role::ComboBox, true, &name);
                 info.current_text_value = Some(value.clone());
                 info
             });
@@ -1465,7 +1465,7 @@ fn control(
                 }
             });
             menu.response.widget_info(|| {
-                let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, &name);
+                let mut info = WidgetInfo::labeled(Role::ComboBox, true, &name);
                 info.current_text_value = Some(shown.clone());
                 info
             });
@@ -1487,7 +1487,7 @@ fn control(
                 }
             });
             menu.response.widget_info(|| {
-                let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, &name);
+                let mut info = WidgetInfo::labeled(Role::ComboBox, true, &name);
                 info.current_text_value = Some(shown.clone());
                 info
             });
@@ -1540,7 +1540,7 @@ fn font_menu(
         }
     });
     menu.response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, name);
+        let mut info = WidgetInfo::labeled(Role::ComboBox, true, name);
         info.current_text_value = Some(shown.to_owned());
         info
     });
@@ -1588,7 +1588,7 @@ fn scale_menu(
         }
     });
     menu.response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, name);
+        let mut info = WidgetInfo::labeled(Role::ComboBox, true, name);
         info.current_text_value = Some(spoken(current));
         info
     });
@@ -1624,7 +1624,7 @@ fn size_menu(
         }
     });
     menu.response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, &name);
+        let mut info = WidgetInfo::labeled(Role::ComboBox, true, &name);
         info.current_text_value = Some(shown.clone());
         info
     });
@@ -1742,7 +1742,7 @@ fn launch_menu(
         }
     });
     menu.response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, name);
+        let mut info = WidgetInfo::labeled(Role::ComboBox, true, name);
         info.current_text_value = Some(value.clone());
         info
     });
@@ -1788,7 +1788,7 @@ fn language_menu(
         }
     });
     menu.response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, name);
+        let mut info = WidgetInfo::labeled(Role::ComboBox, true, name);
         info.current_text_value = Some(shown.clone());
         info
     });
@@ -1810,7 +1810,7 @@ fn help_translate(ui: &mut Ui, skin: &Skin) {
     let (place, _) = ui.allocate_exact_size(vec2(width, LINK), Sense::hover());
     let link = link(
         ui,
-        ui.id().with("help-translate"),
+        ui.scope_id().with("help-translate"),
         place.left_center(),
         width,
         &text,
@@ -1835,7 +1835,7 @@ fn zone_menu(
 ) {
     let Skin { look, palette, .. } = *skin;
     let shown = zone_text(skin.locale, &settings.tz, skin.system);
-    let search_id = ui.id().with("zone-search");
+    let search_id = ui.scope_id().with("zone-search");
     let dropdown = menu::Dropdown::new("zone", &shown, ZONE_MENU).description(description);
     let menu = dropdown.show(ui, look, palette, |ui| {
         let mut pick = |ui: &mut Ui, zone: Zone| {
@@ -1855,7 +1855,7 @@ fn zone_menu(
         let search = skin.say(msgid("Search zones"));
         let field = widgets::search_field(ui, &mut typed, &search, look);
         widgets::add_search(ui, field, look)
-            .widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, &search));
+            .widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &search));
         ui.data_mut(|data| data.insert_temp(search_id, typed.clone()));
         let typed = typed.to_lowercase();
         egui::ScrollArea::vertical()
@@ -1877,7 +1877,7 @@ fn zone_menu(
     // The row's label is beside it, not its own: named for screen readers,
     // with the zone as its value.
     menu.response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, name);
+        let mut info = WidgetInfo::labeled(Role::ComboBox, true, name);
         info.current_text_value = Some(shown.clone());
         info
     });
@@ -2021,7 +2021,7 @@ fn choice_menu(
         }
     });
     menu.response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, name);
+        let mut info = WidgetInfo::labeled(Role::ComboBox, true, name);
         info.current_text_value = Some(shown.to_owned());
         info
     });
@@ -2167,7 +2167,7 @@ fn footer(
 
     // Whether the question stood here in the frame before and is answered
     // now. Noted in every frame that asks, and read once.
-    let asked = ui.id().with("asked");
+    let asked = ui.scope_id().with("asked");
     let now = ui.ctx().cumulative_frame_nr();
     let answered = if asking.is_some() {
         ui.data_mut(|data| data.insert_temp(asked, now));
@@ -2278,8 +2278,8 @@ fn footer(
                 // other link has: one it shared with Export would leave
                 // the keyboard there, and the key still held would export.
                 let id = match action {
-                    Action::ConfirmResetSettings(true) => ui.id().with("reset"),
-                    _ => ui.id().with(("link", count - 1 - index)),
+                    Action::ConfirmResetSettings(true) => ui.scope_id().with("reset"),
+                    _ => ui.scope_id().with(("link", count - 1 - index)),
                 };
                 let link = link(ui, id, pos2(x, middle), width, &text, color, skin);
                 // Whatever answered, the keyboard is back on the link that
@@ -2381,10 +2381,10 @@ fn keyboard_footer(
                 widgets::paint_label(ui, x, middle, Text::one(look, role, &text, palette.text));
             }
             Some((color, action)) => {
-                let id = ui.id().with(("keyboard-link", index));
+                let id = ui.scope_id().with(("keyboard-link", index));
                 let link = link(ui, id, pos2(x, middle), width, &text, color, skin);
                 if resetting && index == 2 && !link.has_focus() {
-                    let asked = ui.id().with("keyboard-asked");
+                    let asked = ui.scope_id().with("keyboard-asked");
                     let once = ui.data(|data| data.get_temp::<bool>(asked)).is_none();
                     if once {
                         ui.data_mut(|data| data.insert_temp(asked, true));
@@ -2399,7 +2399,7 @@ fn keyboard_footer(
         x += width + FOOT_GAP;
     }
     if !resetting {
-        ui.data_mut(|data| data.remove_temp::<bool>(ui.id().with("keyboard-asked")));
+        ui.data_mut(|data| data.remove_temp::<bool>(ui.scope_id().with("keyboard-asked")));
     }
     if resetting {
         return;
@@ -2417,7 +2417,7 @@ fn keyboard_footer(
     if at + width > first - FOOT_GAP {
         return;
     }
-    let id = ui.id().with("keyboard-editor-keys");
+    let id = ui.scope_id().with("keyboard-editor-keys");
     let to_editor = link(
         ui,
         id,
@@ -2453,7 +2453,7 @@ fn link(
     let Skin { look, palette, .. } = *skin;
     let rect = Rect::from_min_size(pos2(at.x, at.y - LINK / 2.0), vec2(width, LINK));
     let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, text));
+    response.widget_info(|| WidgetInfo::labeled(Role::Link, true, text));
     // The accent has a colour of its own under the pointer. The danger
     // colour has none.
     let color = if response.hovered() && color == palette.accent {

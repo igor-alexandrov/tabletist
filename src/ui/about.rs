@@ -1,7 +1,7 @@
 //! The About dialog: the icon, the version, and a link to where the project
 //! lives.
 
-use egui::{Sense, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{Role, Sense, WidgetInfo, pos2, vec2};
 
 use crate::i18n::gettext;
 use crate::model::Action;
@@ -31,7 +31,7 @@ const FONT_NOTICES: &[&str] = &[
 
 /// Whether the fonts' notices are unfolded, in egui's memory.
 fn notices_id() -> egui::Id {
-    egui::Id::new("about-font-licenses")
+    egui::Id::unique("about-font-licenses")
 }
 
 /// How tall the fonts' notices are at most: they scroll.
@@ -67,7 +67,7 @@ pub fn show(ctx: &egui::Context, paint: Paint) -> Vec<Action> {
         look,
     } = paint;
     let mut actions = Vec::new();
-    let modal = widgets::modal(egui::Id::new("about"), &look, &palette).show(ctx, |ui| {
+    let modal = widgets::modal(egui::Id::unique("about"), &look, &palette).show(ctx, |ui| {
         ui.set_width(380.0);
         ui.vertical_centered(|ui| {
             ui.add(
@@ -181,7 +181,7 @@ fn centered(ui: &mut egui::Ui, mut text: Text) {
     let laid = text.wrap(width).layout(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(vec2(width, laid.height()), Sense::hover());
     let label = laid.galley.text().to_owned();
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &label));
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &label));
     if ui.is_rect_visible(rect) {
         // A centred galley is laid out around its position.
         laid.paint(ui.painter(), pos2(rect.center().x, rect.top()));

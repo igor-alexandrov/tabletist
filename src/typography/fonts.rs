@@ -40,9 +40,7 @@ pub(crate) const PLEX_MONO_MEDIUM: &[u8] =
     include_bytes!("../../assets/fonts/IBMPlexMono-Medium.ttf");
 /// Noto Sans Symbols 2 cut down to the keyboard symbols Plex lacks (⌘ ⌥ ⇧
 /// ⌫ ⌦ ⏎), with ⌃ from Noto Sans Symbols beside them, for the macOS
-/// shortcuts (both SIL OFL 1.1, of the same authors). It keeps the line of
-/// the first cut, which the symbols' place on the baseline is tuned to.
-/// Neither has ⇥: the keymap writes that key as a word.
+/// shortcuts (both SIL OFL 1.1, of the same authors). Neither has ⇥: the keymap writes that key as a word.
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(crate) const KEYS: &[u8] = include_bytes!("../../assets/fonts/NotoSansSymbols2-Keys.ttf");
 /// JetBrains Mono, variable in weight (SIL OFL 1.1): Omarchy's default, for
@@ -52,34 +50,6 @@ pub(crate) const KEYS: &[u8] = include_bytes!("../../assets/fonts/NotoSansSymbol
 pub(crate) const JETBRAINS_MONO: &[u8] =
     include_bytes!("../../assets/fonts/JetBrainsMono-Variable.ttf");
 
-/// A face's line box in ems: what epaint places its glyphs by.
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
-#[derive(Clone, Copy)]
-struct Metrics {
-    ascent: f32,
-    descent: f32,
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
-impl Metrics {
-    /// The baseline, below the middle of the line box.
-    fn baseline(self) -> f32 {
-        (self.ascent - self.descent) / 2.0
-    }
-}
-
-/// IBM Plex's line box, Sans and Mono alike.
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
-const PLEX_METRICS: Metrics = Metrics {
-    ascent: 1.025,
-    descent: 0.275,
-};
-/// The key symbols' line box: it reaches far deeper below the baseline.
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
-const KEYS_METRICS: Metrics = Metrics {
-    ascent: 1.069,
-    descent: 0.63,
-};
 /// The height of Plex's capitals in ems, Sans and Mono alike.
 const PLEX_CAPITALS: f32 = 0.698;
 
@@ -223,12 +193,11 @@ fn plex(fonts: &mut FontDefinitions, installed: Option<&TerminalFaces>) {
         &family_name(Typeface::Plex, Kind::Mono, 400),
     );
     // The keyboard symbols right behind each face, ahead of the fallbacks.
-    // epaint centres a fallback face's line box on the leading face's
-    // instead of sharing its baseline, which would stand the symbols well
-    // above the letters: the shift puts them on Plex's baseline.
-    let mut keys = FontData::from_static(KEYS);
-    keys.tweak.y_offset_factor = PLEX_METRICS.baseline() - KEYS_METRICS.baseline();
-    fonts.font_data.insert("keys".into(), Arc::new(keys));
+    // Since egui 0.38 epaint stands a fallback face's glyphs on the leading
+    // face's baseline by itself.
+    fonts
+        .font_data
+        .insert("keys".into(), Arc::new(FontData::from_static(KEYS)));
     for list in fonts.families.values_mut() {
         if list.first().is_some_and(|face| face.starts_with("plex-")) {
             list.retain(|face| face != "keys");
@@ -390,38 +359,25 @@ mod tests {
         assert_eq!(capitals(Typeface::Terminal), None);
     }
 
-    /// The metrics above are the bundled files' own.
+    /// The capitals' height above is the bundled files' own.
     #[cfg(target_os = "linux")]
     #[test]
-    fn the_metrics_are_the_bundled_fonts() {
+    fn the_capitals_are_the_bundled_fonts() {
         use skrifa::MetadataProvider as _;
-        let same = |read: f32, expected: f32| (read - expected).abs() < 1e-6;
-        for (bytes, expected, capitals) in [
-            (PLEX_SANS, PLEX_METRICS, Some(PLEX_CAPITALS)),
-            (PLEX_MONO, PLEX_METRICS, Some(PLEX_CAPITALS)),
-            (PLEX_MONO_MEDIUM, PLEX_METRICS, Some(PLEX_CAPITALS)),
-            (KEYS, KEYS_METRICS, None),
-        ] {
+        for bytes in [PLEX_SANS, PLEX_MONO, PLEX_MONO_MEDIUM] {
             let font = skrifa::FontRef::new(bytes).expect("a bundled font parses");
             let metrics = font.metrics(
                 skrifa::instance::Size::unscaled(),
                 skrifa::instance::LocationRef::default(),
             );
             let units = f32::from(metrics.units_per_em);
-            assert!(same(metrics.leading, 0.0), "no line gap to count");
-            assert!(same(metrics.ascent / units, expected.ascent));
-            assert!(same(-metrics.descent / units, expected.descent));
-            if let Some(capitals) = capitals {
-                let read = metrics.cap_height.expect("Plex has a cap height");
-                assert!(same(read / units, capitals));
-            }
+            let read = metrics.cap_height.expect("Plex has a cap height");
+            assert!((read / units - PLEX_CAPITALS).abs() < 1e-6);
         }
     }
 
     fn configured(look: &Look) -> FontDefinitions {
-        let mut fonts = fastframe_fonts::FontSetup::default()
-            .system_fallbacks(false)
-            .definitions();
+        let mut fonts = crate::style::font_definitions(false);
         configure(&mut fonts, look, None);
         fonts
     }
@@ -488,7 +444,7 @@ mod tests {
         for (weight, bytes) in [(400, JETBRAINS_MONO), (500, PLEX_MONO_MEDIUM)] {
             let name = first(&fonts, family(weight));
             assert_eq!(name, format!("installed-mono-{weight}"));
-            assert_eq!(fonts.font_data[&name].font.len(), bytes.len());
+            assert_eq!(fonts.font_data[&name].bytes().len(), bytes.len());
             assert!(fonts.families[&family(weight)].len() > 1);
         }
         // And back to Plex Mono when none is.
@@ -522,5 +478,27 @@ mod tests {
             first(&standard, FontFamily::Name("inter-600".into())),
             first(&standard, FontFamily::Name(SEMIBOLD.into()))
         );
+    }
+
+    #[test]
+    fn the_standard_look_draws_the_bundled_inter() {
+        // fastframe 0.19 put the platform's face under "inter" by default,
+        // and 0.20 draws Inter at its display optical size.
+        let fonts = configured(&Look::standard());
+        for name in ["inter", "inter-medium", "inter-semibold", "inter-bold"] {
+            let data = &fonts.font_data[name];
+            assert!(
+                data.bytes() == fastframe_fonts::INTER,
+                "{name} holds another face"
+            );
+            let opsz = data
+                .tweak
+                .coords
+                .as_ref()
+                .iter()
+                .find(|(tag, _)| tag.to_be_bytes() == *b"opsz")
+                .map(|(_, value)| *value);
+            assert!(opsz.is_none_or(|size| size == 14.0), "{name} at {opsz:?}");
+        }
     }
 }

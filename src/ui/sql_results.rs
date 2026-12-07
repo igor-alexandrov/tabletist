@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use egui::{CornerRadius, Id, Rect, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{CornerRadius, Id, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use tabletist_db::{Driver, Error, ScriptEnd, ScriptMode, StatementOutcome, ValueKind};
 
 use crate::backend::{CancelReason, RequestId};
@@ -148,13 +148,13 @@ fn state(sql: &SqlTab) -> State<'_> {
 /// The id of the grid that shows the result of `run`: one per run and per
 /// fit, so the widths that fit one result's columns are not another's.
 fn grid_id(tab: ConnTabId, id: TabId, run: Option<RequestId>, fit: data_view::Fit) -> Id {
-    Id::new(("sql-grid", tab.0, id.0, run.map(|run| run.0), fit))
+    Id::unique(("sql-grid", tab.0, id.0, run.map(|run| run.0), fit))
 }
 
 /// Where egui's memory keeps what the results of the editor `id` were
 /// last drawn with.
 fn results_id(tab: ConnTabId, id: TabId) -> Id {
-    Id::new(("sql-results", tab.0, id.0))
+    Id::unique(("sql-results", tab.0, id.0))
 }
 
 /// The scroll area an editor's messages were last drawn in, one per run
@@ -642,11 +642,11 @@ fn pane_tabs(
         x = end + gap;
         // The terminal's words take the pointer a little past their ends.
         let hit = cell.expand2(vec2(if look.terminal { 4.0 } else { 0.0 }, 0.0));
-        let response = ui.interact(hit, ui.id().with(("pane", &tab.name)), Sense::click());
+        let response = ui.interact(hit, ui.scope_id().with(("pane", &tab.name)), Sense::click());
         let selected = place.sql.pane == tab.pane;
         // Named alike with and without rows: the count is its value.
         response.widget_info(|| {
-            let mut info = WidgetInfo::selected(WidgetType::Button, true, selected, &tab.name);
+            let mut info = WidgetInfo::selected(Role::Button, true, selected, &tab.name);
             info.current_text_value = tab.count.clone();
             info
         });
@@ -1517,7 +1517,7 @@ fn messages(
                     lower: false,
                 };
                 let name = message(line, run, driver, named).line();
-                response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &name));
+                response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
                 if ui.is_rect_visible(rect) {
                     let at = pos2(rect.left() + pad + indent(line), rect.top() + above);
                     let laid = lay(line);
@@ -3677,6 +3677,7 @@ mod tests {
             // The wheel over the card brings the rest up.
             harness.frame(vec![egui::Event::PointerMoved(title_at.center())]);
             harness.frame(vec![egui::Event::MouseWheel {
+                source: egui::MouseWheelSource::Unknown,
                 unit: egui::MouseWheelUnit::Point,
                 delta: egui::vec2(0.0, -2000.0),
                 modifiers: Modifiers::NONE,

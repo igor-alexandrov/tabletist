@@ -5,7 +5,7 @@
 //! is given here), and the screen's keys in the footer.
 
 use egui::emath::GuiRounding as _;
-use egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{CornerRadius, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 
 use crate::app::{PinState, Work};
 use crate::i18n::{Locale, Msgid, gettext, msgid, ngettext, pmsgid};
@@ -182,7 +182,7 @@ pub(super) fn show(
     let (pane, row) = (dialog.pane, dialog.row);
     let settings = &asked.shown;
     let screen = ctx.content_rect();
-    let id = egui::Id::new("settings");
+    let id = egui::Id::unique("settings");
     // A modal: nothing behind it can be clicked while it is open. It is
     // whole on the first frame it paints: through a fade the workspace
     // would show in every row.
@@ -519,7 +519,7 @@ fn nav(
         let on = pane == shown;
         let name = pane.name().say(locale);
         let button = ButtonSpec::new(&name).hidden_at(ui, item);
-        button.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, on, &name));
+        button.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
         focus::hint(ui, &button, item, Ring::Inset { radius: 0 });
         if button.clicked() && !on {
             actions.push(Action::ShowSettingsPane(pane));
@@ -1528,7 +1528,7 @@ pub(super) fn option_row(
         let name = super::said(ui.ctx(), skin.look, locale, terminal_label(option));
         let value = stepped_text(option, settings, skin);
         button.widget_info(|| {
-            let mut info = WidgetInfo::labeled(WidgetType::Button, true, &name);
+            let mut info = WidgetInfo::labeled(Role::Button, true, &name);
             info.current_text_value = Some(value.clone());
             info
         });
@@ -2256,7 +2256,7 @@ fn choice(
         Press::Step { drawn: true } | Press::Value { .. } => button.hidden_at(ui, place),
     };
     if let Press::Value { set } = press {
-        button.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, set, &name));
+        button.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, set, &name));
     }
     describe(ui, &button, cell.described);
     if button.clicked() {
@@ -2296,7 +2296,7 @@ fn radio_group(ui: &mut Ui, cell: Cell, option: OptionId, skin: &Skin) -> Ui {
         .ctx()
         .accesskit_node_builder(group.unique_id(), |node| {
             node.set_role(egui::accesskit::Role::RadioGroup);
-            node.set_label(name.as_ref());
+            node.set_label(name.as_str());
         });
     group
 }

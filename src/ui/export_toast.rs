@@ -75,7 +75,7 @@ pub const CANCELLED: Msgid =
 /// What a screen reader is told of a running export, at most every 2 s:
 /// "Exporting reviews, 58 percent".
 fn spoken(ctx: &egui::Context, exporting: &Exporting, locale: crate::i18n::Locale) -> String {
-    let id = Id::new(("export-spoken", exporting.job.id.0));
+    let id = Id::unique(("export-spoken", exporting.job.id.0));
     let now = ctx.input(|input| input.time);
     let kept: Option<(f64, String)> = ctx.data(|data| data.get_temp(id));
     if let Some((when, text)) = &kept
@@ -138,7 +138,7 @@ pub fn show(
         .filter(|exporting| !pilled(exporting))
         .collect();
     if !pills.is_empty() {
-        Area::new(Id::new("export-pill"))
+        Area::new(Id::unique("export-pill"))
             .order(Order::Foreground)
             .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -16.0))
             .show(ctx, |ui| {
@@ -152,7 +152,7 @@ pub fn show(
             });
     }
     if !toasts.is_empty() {
-        Area::new(Id::new("export-toast"))
+        Area::new(Id::unique("export-toast"))
             .order(Order::Foreground)
             .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -lift(ctx)))
             .show(ctx, |ui| {
@@ -206,11 +206,11 @@ fn pill(
     // button does.
     let response = ui.interact(
         drawn.rect,
-        Id::new(("export-pill-button", exporting.job.id.0)),
+        Id::unique(("export-pill-button", exporting.job.id.0)),
         Sense::click(),
     );
     let spoken = spoken(ui.ctx(), exporting, locale);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &spoken));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &spoken));
     toast::button(ui.ctx(), &response, first);
     if response.clicked() {
         actions.push(Action::HideExport {
@@ -319,11 +319,11 @@ fn one_toast(
             let spoken = spoken(ui.ctx(), exporting, locale);
             let response = ui.interact(
                 bar,
-                Id::new(("export-progress", exporting.job.id.0)),
+                Id::unique(("export-progress", exporting.job.id.0)),
                 Sense::hover(),
             );
             response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, true, &spoken)
+                egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, &spoken)
             });
             ui.ctx().accesskit_node_builder(response.id, |node| {
                 node.set_live(egui::accesskit::Live::Polite);

@@ -5,7 +5,7 @@
 //! look a dashboard whose keys the status line lists: while the screen has
 //! the keyboard, a number opens a row and a letter starts something.
 
-use egui::{CornerRadius, Frame, Margin, Rect, Sense, Stroke, StrokeKind, WidgetInfo, WidgetType};
+use egui::{CornerRadius, Frame, Margin, Rect, Role, Sense, Stroke, StrokeKind, WidgetInfo};
 use egui::{pos2, vec2};
 use tabletist_db::{Driver, ObjectKind, ObjectRef};
 
@@ -175,7 +175,7 @@ struct Keys {
 
 /// Where the start screen's search field keeps the keyboard, by window.
 pub(crate) fn search_field_id(tab: ConnTabId) -> egui::Id {
-    egui::Id::new(("start-search", tab.0))
+    egui::Id::unique(("start-search", tab.0))
 }
 
 fn keys(keymap: &Keymap, layout: Layout) -> Keys {
@@ -286,9 +286,13 @@ pub fn show(
             // screen's, lit while the keyboard is in it. The other looks
             // put the keyboard on the screen's controls.
             if look.terminal {
-                let pane = ui.interact(full, egui::Id::new(("start-pane", tab.0)), Sense::click());
+                let pane = ui.interact(
+                    full,
+                    egui::Id::unique(("start-pane", tab.0)),
+                    Sense::click(),
+                );
                 let name = gettext(locale, "Start");
-                pane.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, name.clone()));
+                pane.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, name.clone()));
                 focus::claim(ui, Region::Start, &pane);
                 focus::pane(ui, &pane);
                 if pane.clicked() {
@@ -748,7 +752,7 @@ fn list_row(
     let (look, palette) = (skin.look, skin.palette);
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, row_height(look)), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, row.label.clone()));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, row.label.clone()));
     let hovered = response.hovered();
     if look.terminal {
         if hovered {
@@ -971,7 +975,7 @@ fn starts(
         } else {
             format!("{words}, {hint}")
         };
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label.clone()));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label.clone()));
         if response.hovered() {
             ui.painter()
                 .rect_filled(rect, CornerRadius::ZERO, palette.text.gamma_multiply(0.08));
@@ -1079,7 +1083,7 @@ fn search_field(
     );
     // The accessible name is the placeholder, so a screen reader names
     // the field whether it is empty or holds a query.
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, &hint));
+    response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &hint));
     // Esc is the search's: it clears the search (`keys.rs`), where egui
     // would take the field's keyboard away first and leave the key unread.
     // The field set its own filter while it drew (the arrows); egui
@@ -1235,8 +1239,7 @@ fn result_row(
         ObjectKind::View | ObjectKind::MaterializedView => msgid("view"),
     });
     let label = format!("{name}, {kind_word}, {schema}");
-    response
-        .widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, picked, &label));
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, picked, &label));
     widgets::selection(ui, rect, picked, response.hovered(), look, palette);
     if !look.terminal {
         focus::hint(
@@ -1386,7 +1389,7 @@ fn status_bar(
     named: Option<super::pane_hints::Named>,
 ) {
     let (look, palette) = (skin.look, skin.palette);
-    egui::Panel::bottom(egui::Id::new(("start-status", skin.tab.0)))
+    egui::Panel::bottom(egui::Id::unique(("start-status", skin.tab.0)))
         .exact_size(STATUS_BAR)
         .resizable(false)
         .show_separator_line(false)
@@ -1487,7 +1490,7 @@ pub fn status_line(
             (&keys.help, &*words[6], true),
         ]
     };
-    egui::Panel::bottom(egui::Id::new(("status-line", tab.0)))
+    egui::Panel::bottom(egui::Id::unique(("status-line", tab.0)))
         .exact_size(STATUS_LINE)
         .resizable(false)
         .show_separator_line(false)

@@ -23,7 +23,7 @@ const NUMBERS: [Key; 9] = [
 
 /// Where a frame's drawing finds the keymap in force.
 fn keymap_id() -> egui::Id {
-    egui::Id::new("keymap")
+    egui::Id::unique("keymap")
 }
 
 /// Leaves the keymap in force where what is drawn this frame reads a
@@ -1568,7 +1568,7 @@ pub(crate) fn copy_is_ctrl_c(input: &egui::InputState) -> bool {
 
 /// Whether the Ctrl+C that dropped an edit is still down.
 fn copy_held_id() -> egui::Id {
-    egui::Id::new("copy-held")
+    egui::Id::unique("copy-held")
 }
 
 /// Takes the repeats of a Ctrl+C that an editor (`open`, at this frame's
@@ -2608,7 +2608,7 @@ pub(crate) fn forget_pending(ctx: &egui::Context) {
 /// The characters typed so far of a key of several (`yy p`), as the
 /// keymap reads them, kept between frames.
 fn typed_id() -> egui::Id {
-    egui::Id::new("typed-keys")
+    egui::Id::unique("typed-keys")
 }
 
 /// A Redis window's chords, as the keymap has them: the filter, Reload,
@@ -2712,7 +2712,7 @@ fn redis_letters(app: &App, ctx: &egui::Context, tab: ConnTabId, actions: &mut V
 
 /// Whether a text field had the keyboard when the last frame ended.
 fn was_editing_id() -> egui::Id {
-    egui::Id::new("was-editing")
+    egui::Id::unique("was-editing")
 }
 
 /// Notes, once the frame is drawn, whether a text field has the keyboard.

@@ -10,9 +10,8 @@
 
 use std::collections::HashMap;
 
-use egui::accesskit::Role;
 use egui::{Align2, Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, UiBuilder};
-use egui::{WidgetInfo, WidgetType, pos2, vec2};
+use egui::{Role, WidgetInfo, pos2, vec2};
 use tabletist_db::ObjectKind;
 
 use crate::app::{QuickHeading, QuickList, QuickRow};
@@ -33,7 +32,7 @@ use crate::ui::workspace::{Badge, env_badge};
 
 /// The panel's id: its area's, and the root of its parts' ids.
 fn panel_id() -> egui::Id {
-    egui::Id::new("quick-open")
+    egui::Id::unique("quick-open")
 }
 
 /// Where quick open's field keeps the keyboard.
@@ -503,7 +502,7 @@ fn field(
         .hint_text(placeholder.galley)
         .show(&mut child);
     let response = &output.response;
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, &hint));
+    response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &hint));
     ui.ctx().accesskit_node_builder(id, |node| {
         node.set_role(Role::EditableComboBox);
         node.push_controlled(list_id().accesskit_id());
@@ -924,7 +923,7 @@ fn rows(
                 list_id(),
                 Sense::hover(),
             );
-            whole.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Results"));
+            whole.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, "Results"));
             ui.ctx().accesskit_node_builder(list_id(), |node| {
                 node.set_role(Role::ListBox);
                 node.set_size_of_set(count);
@@ -965,7 +964,7 @@ fn rows(
                 }
             }
         });
-    output.state.offset.y
+    output.state.clamped_offset().y
 }
 
 /// A heading over a group: Recent, Tables, Views, Commands, or a
@@ -1047,7 +1046,7 @@ fn result_row(
     let id = panel_id().with(("result", index));
     let response = ui.interact(rect, id, Sense::click());
     let shown = shown(item, skin);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, &shown.label));
+    response.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, &shown.label));
     ui.ctx().accesskit_node_builder(id, |node| {
         node.set_role(Role::ListBoxOption);
         node.set_selected(picked);

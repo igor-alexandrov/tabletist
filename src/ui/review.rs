@@ -6,7 +6,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use egui::{Color32, Frame, Id, Rect, Sense, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{Color32, Frame, Id, Rect, Role, Sense, WidgetInfo, pos2, vec2};
 use tabletist_db::sql::TokenKind;
 
 use crate::edit::Effect;
@@ -254,8 +254,8 @@ pub fn rows(
         // Named by its place in the review, not by its place among the
         // rows in view: a selection stays on its line while the lines
         // scroll under it.
-        let response = ui.interact(rect, ui.id().with(("line", first + index)), sense);
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, laid.galley.text()));
+        let response = ui.interact(rect, ui.scope_id().with(("line", first + index)), sense);
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, laid.galley.text()));
         if ui.is_rect_visible(rect) {
             // Selected as it is shown: a value that is cut is copied cut,
             // with its `…`. Copy SQL gives the whole.
@@ -288,7 +288,7 @@ pub fn widest(
     std::mem::discriminant(&locale).hash(&mut hasher);
     ctx.pixels_per_point().to_bits().hash(&mut hasher);
     let key = hasher.finish();
-    let id = Id::new("review-sql-widest");
+    let id = Id::unique("review-sql-widest");
     let kept: Option<(u64, f32)> = ctx.data(|data| data.get_temp(id));
     if let Some((_, width)) = kept.filter(|(of, _)| *of == key) {
         return width;
@@ -367,9 +367,8 @@ pub fn show(
     let foot = if look.terminal { FOOT } else { 0.0 };
     // As tall as its lines, to at most `MAX_ROWS` of them, and never more
     // than half of what the tab has for its grid and for this.
-    let height = (HEAD + body + foot)
-        .min(ui.available_height() / 2.0)
-        .max(0.0);
+    let room = ui.available_rect_before_wrap();
+    let height = (HEAD + body + foot).min(room.height() / 2.0).max(0.0);
     // The neighbour under it sets the lines' left edge: the bar's, or the
     // status line's.
     let side = if look.terminal { 12.0 } else { 20.0 };
@@ -377,7 +376,7 @@ pub fn show(
     // How tall the lines stand, and how wide: nothing in a panel too low
     // for them.
     let mut shown = egui::Vec2::ZERO;
-    let panel = egui::Panel::bottom(Id::new(("review-sql", tab.0, id.0)))
+    let panel = egui::Panel::bottom(Id::unique(("review-sql", tab.0, id.0)))
         .exact_size(height)
         .resizable(false)
         .show_separator_line(false)
@@ -442,6 +441,7 @@ pub fn show(
         rect: panel.response.rect,
         lines: shown.y,
         width: shown.x,
+        room,
     };
     let now = ui.ctx().cumulative_frame_nr();
     ui.ctx()
@@ -647,6 +647,9 @@ pub struct Placed {
     /// How wide they stand: what is past it of a longer line is not seen
     /// until the lines are moved sideways.
     pub width: f32,
+    /// What the tab had for its grid and for this panel, which takes at
+    /// most half of it: from the toolbar down to the bar it stands on.
+    pub room: Rect,
 }
 
 /// Pages a panel was asked to turn, and the number of the frame it was
@@ -661,7 +664,7 @@ struct Turn {
 
 /// Where a turn of the panel's pages is kept until the panel is drawn.
 fn turned_id() -> Id {
-    Id::new("review-sql-turned")
+    Id::unique("review-sql-turned")
 }
 
 /// Asks the panel of the tab `id` to move its lines by `pages` of what it
@@ -700,7 +703,7 @@ fn turned(ctx: &egui::Context, tab: ConnTabId, id: TabId) -> f32 {
 
 /// Where the last panel drawn is kept, with the number of its frame.
 fn placed_id() -> Id {
-    Id::new("review-sql-placed")
+    Id::unique("review-sql-placed")
 }
 
 /// The last panel drawn, and the number of the frame it was drawn in.

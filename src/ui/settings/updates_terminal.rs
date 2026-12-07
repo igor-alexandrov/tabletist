@@ -305,10 +305,10 @@ fn block(ui: &mut Ui, status: Status, interrupted: impl FnOnce() -> Vec<Work>, s
         StrokeKind::Inside,
     );
     // The region, named; its lines are its own.
-    let region_id = ui.id().with("update-status");
+    let region_id = ui.scope_id().with("update-status");
     let region = ui.interact(band, region_id, Sense::hover());
     let named = skin.say(msgid("Update status"));
-    region.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &named));
+    region.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, &named));
     ui.ctx().accesskit_node_builder(region_id, |node| {
         node.set_role(egui::accesskit::Role::Region);
     });
@@ -364,10 +364,10 @@ fn block(ui: &mut Ui, status: Status, interrupted: impl FnOnce() -> Vec<Work>, s
             pos2(left, top),
             pos2(right.max(left), top + line * work.len() as f32),
         );
-        let list_id = ui.id().with("update-work");
+        let list_id = ui.scope_id().with("update-work");
         let list = ui.interact(rect, list_id, Sense::hover());
         let named = skin.say(msgid("Work in progress"));
-        list.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &named));
+        list.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, &named));
         ui.ctx().accesskit_node_builder(list_id, |node| {
             node.set_role(egui::accesskit::Role::List);
         });
@@ -423,7 +423,7 @@ fn block(ui: &mut Ui, status: Status, interrupted: impl FnOnce() -> Vec<Work>, s
         {
             let item = items.interact(place, list_id.with(index), Sense::hover());
             let said = said.trim().trim_start_matches("- ").to_owned();
-            item.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &said));
+            item.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &said));
             ui.ctx().accesskit_node_builder(item.id, |node| {
                 node.set_role(egui::accesskit::Role::ListItem);
             });

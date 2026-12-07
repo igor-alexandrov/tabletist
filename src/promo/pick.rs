@@ -164,7 +164,7 @@ pub fn choose(candidates: Vec<Candidate>) -> Pick {
 
 #[cfg(test)]
 mod tests {
-    use egui::accesskit::{Node, Tree, TreeId};
+    use egui::accesskit::{Node, TreeId, TreeInfo};
 
     use super::*;
 
@@ -189,7 +189,7 @@ mod tests {
             .collect();
         TreeUpdate {
             nodes,
-            tree: Some(Tree::new(NodeId(0))),
+            tree: Some(TreeInfo::new(NodeId(0))),
             tree_id: TreeId::ROOT,
             focus: NodeId(0),
         }

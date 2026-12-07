@@ -535,7 +535,7 @@ fn month(
     }
     y += WEEKDAYS;
     // The month is a grid of its days, each a button.
-    let grid_id = Id::new("calendar-grid");
+    let grid_id = Id::unique("calendar-grid");
     ui.scope_builder(egui::UiBuilder::new().id_salt(grid_id), |ui| {
         ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
             node.set_role(Role::Grid);
@@ -581,7 +581,7 @@ fn day_cell(
     let today = model.today == day;
     let was = model.was == Some(day) && !selected;
     let id = ui
-        .id()
+        .scope_id()
         .with(("calendar-day", day.year(), day.month(), day.day()));
     let sense = if holds {
         Sense::click()
@@ -590,7 +590,7 @@ fn day_cell(
     };
     let response = ui.interact(cell, id, sense);
     let name = day_name(day, locale);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, holds, &name));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, holds, &name));
     let said: Vec<String> = [(today, msgid("today")), (was, msgid("current value"))]
         .into_iter()
         .filter(|(on, _)| *on)
@@ -685,11 +685,10 @@ fn time_row(
         x = field.right();
         // A spin button with its range: the keys that step it come with
         // the picker's keys.
-        let id = ui.id().with(("calendar-time", at));
+        let id = ui.scope_id().with(("calendar-time", at));
         let response = ui.interact(field, id, Sense::hover());
         let name = tr(locale, part.name);
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, &name));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, true, &name));
         ui.ctx().accesskit_node_builder(response.id, |node| {
             node.set_min_numeric_value(0.0);
             node.set_max_numeric_value(part.most);

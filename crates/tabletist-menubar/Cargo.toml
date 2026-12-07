@@ -25,7 +25,7 @@ undocumented_unsafe_blocks = "deny"
 [dependencies]
 # `egui::Key`, the key a `Shortcut` names: the app's keymap reads keys as
 # egui does. The crate draws nothing.
-egui = "0.36"
+egui = "0.38"
 # The window the bar attaches to (`MenuBar::attach` takes it on every
 # platform; macOS reads none of it); eframe already builds it.
 raw-window-handle = "0.6"

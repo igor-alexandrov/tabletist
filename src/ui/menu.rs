@@ -12,8 +12,8 @@
 //! and a green `✓` the choice in use.
 
 use egui::{
-    Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType,
-    pos2, vec2,
+    Color32, CornerRadius, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2,
+    vec2,
 };
 
 use crate::style::Icon;
@@ -270,8 +270,8 @@ impl<'a> Item<'a> {
         let (rect, response) = ui.allocate_at_least(vec2(wanted, shape.height), sense);
         let name = self.name.unwrap_or(self.text);
         response.widget_info(|| match self.current {
-            Some(current) => WidgetInfo::selected(WidgetType::Button, enabled, current, name),
-            None => WidgetInfo::labeled(WidgetType::Button, enabled, name),
+            Some(current) => WidgetInfo::selected(Role::Button, enabled, current, name),
+            None => WidgetInfo::labeled(Role::Button, enabled, name),
         });
         // The note is drawn apart from the words: a screen reader hears it
         // as what the row is described by.
@@ -654,7 +654,7 @@ impl<'a> Dropdown<'a> {
     /// others in its `Ui`.
     pub fn new(salt: impl egui::AsIdSalt, text: &'a str, width: f32) -> Self {
         Self {
-            id: egui::Id::new(salt),
+            id: egui::Id::unique(salt),
             text,
             width,
             height: None,
@@ -695,9 +695,9 @@ impl<'a> Dropdown<'a> {
     ) -> egui::InnerResponse<Option<R>> {
         let height = self.height.unwrap_or(look.control_height);
         let (_, rect) = ui.allocate_space(vec2(self.width, height));
-        let response = ui.interact(rect, ui.id().with(self.id), Sense::click());
+        let response = ui.interact(rect, ui.scope_id().with(self.id), Sense::click());
         response.widget_info(|| {
-            let mut info = WidgetInfo::new(WidgetType::ComboBox);
+            let mut info = WidgetInfo::new(Role::ComboBox);
             info.enabled = ui.is_enabled();
             info.current_text_value = Some(self.text.to_owned());
             info
@@ -952,7 +952,7 @@ mod tests {
                 assert_eq!(response.rect.width(), 160.0, "{}", look.name);
                 response.widget_info(|| {
                     let mut info =
-                        egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Database");
+                        egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Database");
                     info.current_text_value = Some("bookshop_test".into());
                     info
                 });

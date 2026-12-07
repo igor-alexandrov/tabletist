@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{CornerRadius, Rect, Role, Sense, Stroke, StrokeKind, WidgetInfo, pos2, vec2};
 
 use crate::app::App;
 use crate::connections::{ConnectionId, SavedConnection, SavedConnections};
@@ -531,7 +531,7 @@ fn body(
         &look,
         &palette,
     );
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "Search connections"));
+    response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Search connections"));
     if focus {
         response.request_focus();
     }
@@ -981,7 +981,7 @@ fn group_header(
     let height = if look.terminal { 34.0 } else { 16.0 + 8.0 };
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &group.title));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &group.title));
     let title = &group.title;
     let count = group.connections.len().to_string();
     // The heading being renamed, here: macOS and Windows only, as the
@@ -1088,10 +1088,10 @@ fn rename_field(
             size.y,
             8,
         )
-        .id(ui.id().with("rename-group")),
+        .id(ui.scope_id().with("rename-group")),
     );
     let name = msgid("Group name").say(locale);
-    field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, &name));
+    field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &name));
     answer_naming(ui, &field, renaming, tab, actions);
     size.x
 }
@@ -1161,9 +1161,9 @@ fn status_prompt(
         place.size(),
         widgets::field(&child, &mut asking.typed, look, small, height, 4)
             .frame(egui::Frame::NONE)
-            .id(ui.id().with("name-group")),
+            .id(ui.scope_id().with("name-group")),
     );
-    field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, &asked));
+    field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &asked));
     answer_naming(ui, &field, asking, tab, actions);
 }
 
@@ -1454,10 +1454,10 @@ fn row_response(
     let tab = opening.tab;
     let response = ui.interact(
         rect,
-        ui.id().with(("connection", &connection.id.0)),
+        ui.scope_id().with(("connection", &connection.id.0)),
         Sense::click(),
     );
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &connection.name));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &connection.name));
     // A row of a list that scrolls: the ring inside it.
     crate::ui::focus::hint(
         ui,

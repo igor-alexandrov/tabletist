@@ -629,7 +629,7 @@ fn the_popovers_area_is_the_popover_and_no_taller() {
         .expect("the popover");
     let area = harness
         .ctx
-        .memory(|memory| memory.area_rect(egui::Id::new("date-line")))
+        .memory(|memory| memory.area_rect(egui::Id::unique("date-line")))
         .expect("its area");
     assert!(
         (f64::from(area.height()) - (dialog.y1 - dialog.y0)).abs() < 0.5,

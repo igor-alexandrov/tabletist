@@ -48,7 +48,7 @@ impl Chosen {
 }
 
 fn anchor_id() -> Id {
-    Id::new("copy-as-anchor")
+    Id::unique("copy-as-anchor")
 }
 
 /// Keeps where the cursor's cell is drawn: the menu opens under it.
@@ -144,7 +144,7 @@ pub fn show(ctx: &egui::Context, paint: Paint, open: &CopyAsMenu, size: &str) ->
     let anchor = ctx
         .data(|data| data.get_temp::<Rect>(anchor_id()))
         .unwrap_or_else(|| Rect::from_center_size(ctx.content_rect().center(), vec2(0.0, 0.0)));
-    let area = Area::new(Id::new("copy-as"))
+    let area = Area::new(Id::unique("copy-as"))
         .order(Order::Foreground)
         .kind(egui::UiKind::Menu)
         .fixed_pos(pos2(anchor.left(), anchor.bottom() + 4.0))
@@ -224,7 +224,7 @@ pub fn fold(ctx: &egui::Context) {
 }
 
 fn keyboard_id() -> Id {
-    Id::new("copy-as-keyboard")
+    Id::unique("copy-as-keyboard")
 }
 
 /// The terminal look's title: "copy as", then what it copies.

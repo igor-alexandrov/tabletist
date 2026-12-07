@@ -2,7 +2,7 @@
 //! schema's objects in prefix groups or one flat list, and the button that
 //! opens a SQL editor.
 
-use egui::{CornerRadius, Id, Rect, Sense, WidgetInfo, WidgetType, pos2, vec2};
+use egui::{CornerRadius, Id, Rect, Role, Sense, WidgetInfo, pos2, vec2};
 use tabletist_db::{ObjectKind, ObjectRef};
 
 use crate::format::display_safe;
@@ -37,7 +37,7 @@ fn field_height(look: &Look) -> f32 {
 /// Where the macOS and Windows sidebar's search field keeps the keyboard,
 /// by window.
 pub(crate) fn find_field_id(tab: ConnTabId) -> Id {
-    Id::new(("sidebar-find", tab.0))
+    Id::unique(("sidebar-find", tab.0))
 }
 
 /// The macOS and Windows sidebar's search field, which is quick open's
@@ -56,7 +56,7 @@ fn find_field(
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let response = ui.interact(rect, find_field_id(tab), Sense::click());
     let name = gettext(locale, "Find any object…");
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
     focus::region(ui, focus::Region::Search, rect.expand(8.0));
     focus::claim(ui, focus::Region::Search, &response);
     let corner = CornerRadius::same(look.radius);
@@ -281,7 +281,7 @@ pub fn show(
     } else {
         palette.window
     };
-    egui::Panel::left(Id::new(("sidebar", tab.0)))
+    egui::Panel::left(Id::unique(("sidebar", tab.0)))
         .resizable(true)
         .default_size(default_width(&look))
         .size_range(160.0..=400.0)
@@ -326,7 +326,7 @@ pub fn show(
                         &look,
                         &palette,
                     );
-                    field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "Filter"));
+                    field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Filter"));
                     // The status line, drawn before the sidebar, asks
                     // whether it has the keyboard.
                     ui.data_mut(|data| data.insert_temp(filter_field_key(tab), field.id));
@@ -428,11 +428,11 @@ pub fn show(
                 let area = Rect::from_min_size(ui.cursor().min, vec2(full.width(), body.max(0.0)));
                 let stop = ui.interact(
                     area,
-                    Id::new(("tree-keys", tab.0)),
+                    Id::unique(("tree-keys", tab.0)),
                     Sense::focusable_noninteractive(),
                 );
                 stop.widget_info(|| {
-                    WidgetInfo::labeled(WidgetType::Other, true, gettext(locale, "Objects"))
+                    WidgetInfo::labeled(Role::Unknown, true, gettext(locale, "Objects"))
                 });
                 ui.ctx().accesskit_node_builder(stop.id, |node| {
                     node.set_role(egui::accesskit::Role::Tree);
@@ -518,7 +518,7 @@ pub fn show(
 
 /// Where the terminal look's filter field above the tree keeps its id.
 fn filter_field_key(tab: ConnTabId) -> egui::Id {
-    egui::Id::new(("tree-filter-field", tab.0))
+    egui::Id::unique(("tree-filter-field", tab.0))
 }
 
 /// Whether the terminal look's filter field above the tree has the
@@ -695,9 +695,8 @@ fn agents_line(
     );
     let label = look.label(&gettext(locale, "Agents"));
     let (said, color, dot) = agents_said(here, look, palette, locale);
-    let response = ui.interact(rect, Id::new(("agents-entry", tab.0)), Sense::click());
-    response
-        .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{label}, {said}")));
+    let response = ui.interact(rect, Id::unique(("agents-entry", tab.0)), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{label}, {said}")));
     let fill = if front || response.hovered() {
         palette.surface
     } else {
@@ -757,9 +756,13 @@ fn sql_button(
         pos2(full.left() + 12.0, top + 1.0 + 10.0),
         vec2(full.width() - 24.0, 34.0),
     );
-    let group = ui.interact(rect, Id::new(("sql-editor-button", tab.0)), Sense::hover());
+    let group = ui.interact(
+        rect,
+        Id::unique(("sql-editor-button", tab.0)),
+        Sense::hover(),
+    );
     let group_name = gettext(locale, "SQL editor");
-    group.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, &group_name));
+    group.widget_info(|| WidgetInfo::labeled(Role::Unknown, true, &group_name));
     ui.ctx().accesskit_node_builder(group.id, |node| {
         node.set_role(egui::accesskit::Role::Group);
     });
@@ -810,9 +813,9 @@ fn sql_button(
     // from the line on, so the two read as one button with a line between
     // them.
     let history = format!("{} ({})", gettext(locale, "History"), history_keys.as_str());
-    let pressed_id = Id::new(("sql-editor-history", tab.0));
+    let pressed_id = Id::unique(("sql-editor-history", tab.0));
     let segment = parts.interact(clock, pressed_id, Sense::click());
-    segment.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, history_front, &history));
+    segment.widget_info(|| WidgetInfo::selected(Role::Button, true, history_front, &history));
     // Pressed while History is in front.
     let held = history_front || segment.is_pointer_button_down_on();
     let radius = look.radius;
@@ -987,10 +990,9 @@ fn schema_header(
             pos2(left - 6.0, center - 13.0),
             vec2(6.0 + text_width + gap + glyph_width + 6.0, 26.0),
         );
-        let response = ui.interact(hit, ui.id().with("schema-menu"), Sense::click());
+        let response = ui.interact(hit, ui.scope_id().with("schema-menu"), Sense::click());
         response.widget_info(|| {
-            let mut info =
-                WidgetInfo::labeled(WidgetType::ComboBox, true, gettext(locale, "Schema"));
+            let mut info = WidgetInfo::labeled(Role::ComboBox, true, gettext(locale, "Schema"));
             info.current_text_value = Some(display_safe(schema).into_owned());
             info
         });
@@ -1255,7 +1257,7 @@ fn tree_row(
             let link = Text::one(look, small, &refresh, palette.accent)
                 .layout(ui.ctx())
                 .label_sense(ui, Sense::click());
-            link.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, refresh.as_ref()));
+            link.widget_info(|| WidgetInfo::labeled(Role::Link, true, refresh.as_ref()));
             if link.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -1289,7 +1291,7 @@ fn tree_row(
         TreeNode::Object(_, kind) => format!("{full_name}, {}", kind_name(locale, *kind)),
         TreeNode::Empty(_) => label.to_string(),
     };
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_role(egui::accesskit::Role::TreeItem);
         node.set_level(usize::from(row.depth) + 1);
