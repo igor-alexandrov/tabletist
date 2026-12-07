@@ -446,7 +446,7 @@ mod tests {
             let faces = read.faces.expect("Menlo's faces");
             // The regular, found in the collection by its name; Menlo has
             // no medium, so the regular again at 500.
-            let font = FontRef::from_index(&faces[0].font, faces[0].index).unwrap();
+            let font = FontRef::from_index(faces[0].bytes(), faces[0].index).unwrap();
             let name = font
                 .localized_strings(StringId::POSTSCRIPT_NAME)
                 .english_or_first()
