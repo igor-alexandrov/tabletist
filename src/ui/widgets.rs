@@ -91,11 +91,14 @@ pub fn wrapping_field<'a>(
             top,
             bottom,
         })
+        .min_size(egui::vec2(0.0, height))
 }
 
-/// A field `height` tall with `left` and `right` points of padding. egui
-/// ignores the height of `TextEdit::min_size`, so the height comes from
-/// padding the text above and below, measured for `font`.
+/// A field `height` tall with `left` and `right` points of padding: the
+/// text padded above and below, measured for `font`, and the height asked
+/// as the least too. Since egui 0.38 a field takes its border out of its
+/// margin in whole points, so a hairline of half a point (a 2x screen's)
+/// would leave it a point short.
 fn padded<'a>(
     ui: &Ui,
     text: &'a mut String,
@@ -115,6 +118,7 @@ fn padded<'a>(
             top,
             bottom,
         })
+        .min_size(egui::vec2(0.0, height))
         .align(egui::Align2::LEFT_CENTER)
 }
 
@@ -2028,6 +2032,29 @@ mod tests {
                 "monospace field, {}: {mono}",
                 look.name
             );
+        }
+    }
+
+    #[test]
+    fn a_field_with_a_hairline_border_is_as_tall_as_it_is_asked_to_be() {
+        // On a 2x screen a hairline is half a point: egui 0.38 takes it
+        // out of the field's margin as a whole point.
+        for look in crate::theme::Look::ALL {
+            let mut harness = crate::testing::Harness::new();
+            harness.set_look(look);
+            harness.ctx.set_pixels_per_point(2.0);
+            let mut text = String::from("bookshop_production");
+            let mut drawn = 0.0;
+            harness.frame_with(|ui| {
+                let stroke = egui::Stroke::new(super::hairline(ui), Color32::GRAY);
+                ui.visuals_mut().widgets.inactive.bg_stroke = stroke;
+                let role = super::body(&look);
+                drawn = ui
+                    .add(super::field(ui, &mut text, &look, role, 32.0, 10))
+                    .rect
+                    .height();
+            });
+            assert!((drawn - 32.0).abs() <= 0.5, "{}: {drawn}", look.name);
         }
     }
 
