@@ -24,14 +24,31 @@ fn text_rendering() -> fastframe_text::TextRendering {
     })
 }
 
-/// fastframe's font setup with the bundled Inter as the interface face.
-/// fastframe 0.19 draws with the platform's own face by default and files
-/// it under Inter's name, which would change the standard look's face.
-pub(crate) fn font_setup(system_fallbacks: bool) -> fastframe_fonts::FontSetup {
-    fastframe_fonts::FontSetup::default()
+/// fastframe's fonts with the bundled Inter as the interface face, at its
+/// text optical size. fastframe 0.19 draws with the platform's own face by
+/// default and files it under Inter's name, and 0.20 draws Inter at its
+/// display size, tighter and narrower: either would change the standard
+/// look's text.
+pub(crate) fn font_definitions(system_fallbacks: bool) -> egui::FontDefinitions {
+    let mut fonts = fastframe_fonts::FontSetup::default()
         .primary(fastframe_fonts::Primary::Inter)
         .system_fallbacks(system_fallbacks)
+        .definitions();
+    for data in fonts.font_data.values_mut() {
+        if data.bytes() == fastframe_fonts::INTER {
+            let coords = &mut std::sync::Arc::make_mut(data).tweak.coords;
+            for (tag, value) in coords.as_mut() {
+                if tag.to_be_bytes() == *b"opsz" {
+                    *value = INTER_TEXT_SIZE;
+                }
+            }
+        }
+    }
+    fonts
 }
+
+/// Inter's text optical size: the default of its `opsz` axis.
+const INTER_TEXT_SIZE: f32 = 14.0;
 
 /// Installs fonts, image loaders and icons once per egui context.
 /// `system_fallbacks` is off in tests and screenshots for reproducible output.
@@ -48,7 +65,7 @@ pub fn install_with(
     look: &Look,
     desktop: Option<&TerminalFaces>,
 ) -> egui::FontDefinitions {
-    let mut fonts = font_setup(system_fallbacks).definitions();
+    let mut fonts = font_definitions(system_fallbacks);
     crate::typography::configure(&mut fonts, look, desktop);
     text_rendering().apply_to(&mut fonts);
     ctx.set_fonts(fonts.clone());
@@ -83,7 +100,7 @@ pub fn install_both(
     (look, next): (&Look, &Look),
     desktop: Option<&TerminalFaces>,
 ) -> egui::FontDefinitions {
-    let mut fonts = font_setup(system_fallbacks).definitions();
+    let mut fonts = font_definitions(system_fallbacks);
     crate::typography::configure(&mut fonts, look, desktop);
     crate::typography::configure(&mut fonts, next, desktop);
     text_rendering().apply_to(&mut fonts);

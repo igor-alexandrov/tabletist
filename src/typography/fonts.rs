@@ -377,7 +377,7 @@ mod tests {
     }
 
     fn configured(look: &Look) -> FontDefinitions {
-        let mut fonts = crate::style::font_setup(false).definitions();
+        let mut fonts = crate::style::font_definitions(false);
         configure(&mut fonts, look, None);
         fonts
     }
@@ -482,11 +482,23 @@ mod tests {
 
     #[test]
     fn the_standard_look_draws_the_bundled_inter() {
-        // fastframe 0.19 put the platform's face under "inter" by default.
+        // fastframe 0.19 put the platform's face under "inter" by default,
+        // and 0.20 draws Inter at its display optical size.
         let fonts = configured(&Look::standard());
-        assert!(
-            fonts.font_data["inter"].bytes() == fastframe_fonts::INTER,
-            "\"inter\" holds another face"
-        );
+        for name in ["inter", "inter-medium", "inter-semibold", "inter-bold"] {
+            let data = &fonts.font_data[name];
+            assert!(
+                data.bytes() == fastframe_fonts::INTER,
+                "{name} holds another face"
+            );
+            let opsz = data
+                .tweak
+                .coords
+                .as_ref()
+                .iter()
+                .find(|(tag, _)| tag.to_be_bytes() == *b"opsz")
+                .map(|(_, value)| *value);
+            assert!(opsz.is_none_or(|size| size == 14.0), "{name} at {opsz:?}");
+        }
     }
 }
