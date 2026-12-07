@@ -3,7 +3,7 @@
 //! `keys.rs` and the text fields read it as they read the key.
 //!
 //! egui decides what is a repeat from the keys it holds down, and lets a
-//! key go only on a release; egui 0.36 takes what is held from
+//! key go only on a release; egui 0.38 takes what is held from
 //! `ModifiersChanged` events, the last in a frame winning.
 
 use egui::{Event, Modifiers};

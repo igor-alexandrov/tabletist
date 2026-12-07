@@ -248,7 +248,7 @@ impl Harness {
         self.settle();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
-            // egui 0.36 tracks modifiers through events, not a RawInput field.
+            // egui 0.38 tracks modifiers through events, not a RawInput field.
             events: vec![
                 egui::Event::ModifiersChanged(egui::Modifiers {
                     shift,
