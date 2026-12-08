@@ -1,0 +1,230 @@
+//! A query plan as PostgreSQL writes it, read from `EXPLAIN`'s text or
+//! JSON into one tree, with the numbers the plan view shows: each node's
+//! own time or cost, the node that takes most of it, and estimates that
+//! are far off.
+
+mod json;
+mod text;
+
+/// One plan.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Plan {
+    /// Every node in pre-order: the root first, each node before its
+    /// children, each child after its elder siblings' whole branches.
+    pub nodes: Vec<Node>,
+    pub planning_ms: Option<f64>,
+    pub execution_ms: Option<f64>,
+    /// The plan's lines other than its two times (triggers, JIT, the
+    /// planner's buffers), as written.
+    pub notes: Vec<Property>,
+    /// Whether nodes are weighed by time (`ANALYZE` with timing) or by
+    /// cost. Set by `measure`.
+    pub timed: bool,
+    /// The weights of all nodes together. Set by `measure`.
+    pub total: f64,
+    /// The node with the largest weight, when any weighs anything. Set by
+    /// `measure`.
+    pub hottest: Option<usize>,
+}
+
+/// One operation of a plan.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Node {
+    /// "Seq Scan", "Hash Left Join", "HashAggregate".
+    pub operation: String,
+    /// What it works on: "on book_covers c", "using covers_kind_idx on
+    /// book_covers c". Empty when nothing.
+    pub target: String,
+    /// The subplan the node heads: "InitPlan 1 (returns $0)", "SubPlan 2",
+    /// "CTE recent".
+    pub label: Option<String>,
+    pub estimate: Option<Estimate>,
+    pub actual: Option<Actual>,
+    /// Analyzed, and this node never ran.
+    pub never_executed: bool,
+    pub buffers: Option<Buffers>,
+    /// Its other lines in the order written: Filter, Sort Key, Buffers…
+    pub properties: Vec<Property>,
+    pub parent: Option<usize>,
+    pub children: Vec<usize>,
+    /// 0 for the root.
+    pub depth: usize,
+    /// Its time over all its loops less its children's, never below 0.
+    /// Set by `measure`.
+    pub self_ms: Option<f64>,
+    /// Its total cost less its children's, never below 0. Set by
+    /// `measure`.
+    pub self_cost: Option<f64>,
+}
+
+/// The planner's numbers for a node.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Estimate {
+    pub startup_cost: f64,
+    pub total_cost: f64,
+    /// Per loop.
+    pub rows: f64,
+    pub width: u64,
+}
+
+/// What a node did when it ran.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Actual {
+    /// `None` under `TIMING OFF`.
+    pub startup_ms: Option<f64>,
+    /// Per loop; `None` under `TIMING OFF`.
+    pub total_ms: Option<f64>,
+    /// Per loop.
+    pub rows: f64,
+    pub loops: f64,
+}
+
+impl Actual {
+    /// Its time over all its loops.
+    pub fn spent_ms(self) -> Option<f64> {
+        Some(self.total_ms? * self.loops)
+    }
+}
+
+/// The shared buffers a node (with its children) touched.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Buffers {
+    pub shared_hit: u64,
+    pub shared_read: u64,
+}
+
+impl Buffers {
+    /// From a text plan's `Buffers:` line: `shared hit=12212 read=19190,
+    /// temp read=10 written=10`. `None` without a shared group.
+    pub(crate) fn from_text(value: &str) -> Option<Buffers> {
+        let shared = value
+            .split(", ")
+            .find_map(|group| group.strip_prefix("shared "))?;
+        let mut buffers = Buffers::default();
+        for (key, count) in shared.split(' ').filter_map(|pair| pair.split_once('=')) {
+            let count = count.parse().ok()?;
+            match key {
+                "hit" => buffers.shared_hit = count,
+                "read" => buffers.shared_read = count,
+                _ => {}
+            }
+        }
+        Some(buffers)
+    }
+}
+
+/// One line of a node or of the plan: `Filter: (kind = 'ebook'::text)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Property {
+    pub name: String,
+    pub value: String,
+}
+
+impl Node {
+    /// The value of its line `name`, as written.
+    pub fn property(&self, name: &str) -> Option<&str> {
+        self.properties
+            .iter()
+            .find(|property| property.name == name)
+            .map(|property| property.value.as_str())
+    }
+}
+
+impl Plan {
+    /// Reads a plan `EXPLAIN` wrote as text. `None` when `text` is not one.
+    pub fn from_text(text: &str) -> Option<Plan> {
+        text::read(text).map(Plan::measure)
+    }
+
+    /// Reads a plan `EXPLAIN (FORMAT JSON)` wrote. `None` when `text` is
+    /// not one.
+    pub fn from_json(text: &str) -> Option<Plan> {
+        json::read(text).map(Plan::measure)
+    }
+
+    /// Works out the measures the fields above say `measure` sets.
+    fn measure(self) -> Plan {
+        self
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    pub(super) const ANALYZE: &str = include_str!("../fixtures/plans/analyze.txt");
+    pub(super) const ESTIMATE: &str = include_str!("../fixtures/plans/estimate.txt");
+
+    fn names(plan: &Plan) -> Vec<(&str, &str, usize, Option<usize>)> {
+        plan.nodes
+            .iter()
+            .map(|node| {
+                let (operation, target) = (node.operation.as_str(), node.target.as_str());
+                (operation, target, node.depth, node.parent)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_text_plan_reads_as_its_tree() {
+        let plan = Plan::from_text(ANALYZE).unwrap();
+        assert_eq!(
+            names(&plan),
+            [
+                ("Sort", "", 0, None),
+                ("HashAggregate", "", 1, Some(0)),
+                ("Hash Join", "", 2, Some(1)),
+                ("Seq Scan", "on book_covers c", 3, Some(2)),
+                ("Hash", "", 3, Some(2)),
+                ("Seq Scan", "on publishers p", 4, Some(4)),
+            ]
+        );
+        assert_eq!(plan.nodes[2].children, [3, 4]);
+        assert_eq!(
+            plan.nodes[3].estimate,
+            Some(Estimate {
+                startup_cost: 0.0,
+                total_cost: 48183.0,
+                rows: 17900.0,
+                width: 8,
+            })
+        );
+        assert_eq!(
+            plan.nodes[3].actual,
+            Some(Actual {
+                startup_ms: Some(0.019),
+                total_ms: Some(1187.304),
+                rows: 18204.0,
+                loops: 1.0,
+            })
+        );
+        assert_eq!(
+            plan.nodes[3].property("Rows Removed by Filter"),
+            Some("2381796")
+        );
+        assert_eq!(
+            plan.nodes[0].property("Sort Method"),
+            Some("quicksort  Memory: 49kB")
+        );
+        assert_eq!(
+            plan.nodes[0].buffers,
+            Some(Buffers {
+                shared_hit: 12212,
+                shared_read: 19190,
+            })
+        );
+        assert_eq!(plan.planning_ms, Some(3.104));
+        assert_eq!(plan.execution_ms, Some(1284.402));
+        assert!(plan.notes.is_empty());
+    }
+
+    #[test]
+    fn an_estimate_has_no_actual_numbers() {
+        let plan = Plan::from_text(ESTIMATE).unwrap();
+        assert_eq!(plan.nodes.len(), 6);
+        assert!(plan.nodes.iter().all(|node| node.actual.is_none()));
+        assert_eq!(plan.nodes[0].estimate.unwrap().total_cost, 48210.61);
+        assert_eq!(plan.planning_ms, None);
+    }
+}
