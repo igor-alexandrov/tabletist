@@ -97,8 +97,9 @@ Read-only tab would then write.
 - Inserting and duplicating rows from a result.
 - Results of BigQuery, Files (DuckDB) and Redis connections, and an
   agent's run.
-- A temporary table (PostgreSQL `relpersistence = 't'`, SQLite `temp`)
-  and an attached SQLite database: only `main` is written today.
+- A temporary table (PostgreSQL `relpersistence = 't'`, SQLite `temp`,
+  a MySQL or MariaDB `TEMPORARY` table) and an attached SQLite database:
+  only `main` is written today.
 - Results other than the one shown.
 
 ## When a result's rows can be deleted
@@ -127,7 +128,15 @@ every row says the same:
 8. **Not a table:** a view or a materialized view: "Views cannot be
    edited" (the table's own); a temporary table or one outside SQLite's
    `main`: "Rows of a temporary or attached table can't be deleted from a
-   result".
+   result". On MySQL and MariaDB the same words refuse every result of a
+   run one of whose statements creates a temporary table (its words
+   include `CREATE` and `TEMPORARY`, unquoted): a `TEMPORARY` table
+   shadows a base table of the same name, its columns' definitions name
+   it as they would the base table, and the run's end drops it (the
+   session is reset), so the name would then find the base table and a
+   delete would take its rows by keys read from the copy. A temporary
+   table lives only in the run that made it, so the run's own text is
+   enough to tell.
 9. **No key:** the table's own `NoKey` words.
 10. **The key is not shown as it is:** "This result doesn't show
     {table}'s key ({columns}) as it is stored, so a row can't be targeted
@@ -214,8 +223,11 @@ hand in many places and goes into agents' answers
   `run_statement` and the cursor flight). No round trip is added to a
   run.
 - **MySQL and MariaDB.** The column definitions the result already
-  carries: `schema_str` and `org_table_str` (mysql_common 0.37.3);
-  `None` where `org_table` is empty.
+  carries: their `schema` and `org_table` bytes (mysql_common 0.37.3);
+  `None` where `org_table` is empty, and where either is not UTF-8 (read
+  with U+FFFD, it could name another table). They cannot tell a
+  `TEMPORARY` table from the base table it shadows: reason 8 refuses a
+  run that makes one.
 - **SQLite.** rusqlite's `column_metadata` feature (one line in
   `crates/tabletist-db/Cargo.toml`, with its reason), which builds the
   bundled SQLite with `SQLITE_ENABLE_COLUMN_METADATA`. From
@@ -380,7 +392,8 @@ Headless (`src/testing.rs`, the Bookshop fixtures, the backend's `sent`):
 - Every whole-result reason, in its order, each with its words: a
   read-only connection; a Read-only tab; a
   rolled-back read-write run; a join; a `UNION`; a `WITH`; a view; an
-  origin in another table than the `FROM`; a temporary table; a table
+  origin in another table than the `FROM`; a temporary table; a MySQL
+  run of `CREATE TEMPORARY TABLE users ...; SELECT * FROM users`; a table
   without a key; `SELECT author_id AS id`; `SELECT id::text`;
   `SELECT id, (SELECT id FROM authors LIMIT 1)`; a key column left out; a
   structure still loading; a save running.
