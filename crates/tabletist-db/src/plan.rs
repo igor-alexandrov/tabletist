@@ -6,6 +6,8 @@
 mod json;
 mod text;
 
+use crate::{ColumnMeta, Value};
+
 /// How far off an estimate must be, either way, to be marked.
 pub const FAR_OFF: f64 = 10.0;
 
@@ -478,6 +480,50 @@ fn unwrapped(value: &str) -> &str {
         }
     }
     inner
+}
+
+/// What a statement's rows are to Results.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum ResultPlan {
+    /// Not a plan: the grid shows them.
+    #[default]
+    None,
+    /// A plan, and its text as PostgreSQL wrote it (the JSON as it came).
+    Plan { plan: Plan, text: String },
+    /// A text plan the row limit cut: the grid shows it, and says so.
+    Cut,
+}
+
+/// Reads a statement's rows as a plan. PostgreSQL answers `EXPLAIN` in
+/// one column named `QUERY PLAN`: a row per line of text, or one cell of
+/// JSON. No other engine names a column so.
+pub fn read_result(columns: &[ColumnMeta], rows: &[Vec<Value>], truncated: bool) -> ResultPlan {
+    let [column] = columns else {
+        return ResultPlan::None;
+    };
+    if column.name != "QUERY PLAN" || rows.is_empty() {
+        return ResultPlan::None;
+    }
+    if truncated {
+        return ResultPlan::Cut;
+    }
+    let mut lines = Vec::with_capacity(rows.len());
+    for row in rows {
+        match row.first() {
+            Some(Value::Text(line)) => lines.push(&**line),
+            _ => return ResultPlan::None,
+        }
+    }
+    let text = lines.join("\n");
+    let plan = if text.trim_start().starts_with('[') {
+        Plan::from_json(&text)
+    } else {
+        Plan::from_text(&text)
+    };
+    match plan {
+        Some(plan) => ResultPlan::Plan { plan, text },
+        None => ResultPlan::None,
+    }
 }
 
 #[cfg(test)]
@@ -1342,5 +1388,52 @@ Execution Time: 1.0 ms
         assert!(Plan::from_text(ANALYZE).unwrap().analyzed());
         assert!(Plan::from_json(ANALYZE_JSON).unwrap().analyzed());
         assert!(!Plan::from_text(ESTIMATE).unwrap().analyzed());
+    }
+
+    use crate::{ColumnMeta, Value, ValueKind};
+
+    fn plan_rows(text: &str) -> (Vec<ColumnMeta>, Vec<Vec<Value>>) {
+        let column = ColumnMeta {
+            name: "QUERY PLAN".to_owned(),
+            type_name: "text".to_owned(),
+            kind: ValueKind::Text,
+        };
+        let rows = text
+            .lines()
+            .map(|line| vec![Value::Text(line.into())])
+            .collect();
+        (vec![column], rows)
+    }
+
+    #[test]
+    fn rows_in_one_query_plan_column_are_a_plan() {
+        let (columns, rows) = plan_rows(ANALYZE);
+        let ResultPlan::Plan { plan, text } = read_result(&columns, &rows, false) else {
+            panic!("no plan");
+        };
+        assert_eq!(plan.nodes.len(), 6);
+        assert_eq!(text, ANALYZE.trim_end());
+        // FORMAT JSON: one cell.
+        let json = vec![vec![Value::Text(ANALYZE_JSON.into())]];
+        let ResultPlan::Plan { plan, .. } = read_result(&columns, &json, false) else {
+            panic!("no plan");
+        };
+        assert_eq!(plan.nodes.len(), 6);
+    }
+
+    #[test]
+    fn a_cut_plan_and_other_rows_are_not_read() {
+        let (columns, rows) = plan_rows(ANALYZE);
+        assert_eq!(read_result(&columns, &rows, true), ResultPlan::Cut);
+        let mut other = columns.clone();
+        other[0].name = "plan".to_owned();
+        assert_eq!(read_result(&other, &rows, false), ResultPlan::None);
+        let two = [columns.clone(), columns.clone()].concat();
+        assert_eq!(read_result(&two, &rows, false), ResultPlan::None);
+        assert_eq!(read_result(&columns, &[], false), ResultPlan::None);
+        let yaml = plan_rows("- Plan: \n    Node Type: \"Sort\"").1;
+        assert_eq!(read_result(&columns, &yaml, false), ResultPlan::None);
+        let null = vec![vec![Value::Null]];
+        assert_eq!(read_result(&columns, &null, false), ResultPlan::None);
     }
 }
