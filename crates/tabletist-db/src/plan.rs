@@ -288,4 +288,102 @@ mod tests {
             (Some(0.1), Some(0.2))
         );
     }
+
+    pub(super) const SUBPLANS: &str = include_str!("../fixtures/plans/subplans.txt");
+
+    #[test]
+    fn subplans_head_their_nodes_and_the_plans_lines_are_notes() {
+        let plan = Plan::from_text(SUBPLANS).unwrap();
+        assert_eq!(
+            names(&plan),
+            [
+                ("Gather", "", 0, None),
+                ("Result", "", 1, Some(0)),
+                ("Parallel Seq Scan", "on orders o", 1, Some(0)),
+                (
+                    "Index Scan",
+                    "using customers_pkey on customers c",
+                    2,
+                    Some(2)
+                ),
+            ]
+        );
+        assert_eq!(
+            plan.nodes[1].label.as_deref(),
+            Some("InitPlan 1 (returns $0)")
+        );
+        assert_eq!(plan.nodes[3].label.as_deref(), Some("SubPlan 2"));
+        assert_eq!(plan.nodes[2].label, None);
+        assert!(plan.nodes[3].never_executed);
+        assert_eq!(plan.nodes[3].actual, None);
+        assert_eq!(
+            plan.nodes[3].property("Index Cond"),
+            Some("(id = o.customer_id)")
+        );
+        assert_eq!(plan.nodes[2].actual.unwrap().loops, 3.0);
+        assert_eq!(
+            plan.nodes[2].property("Worker 0"),
+            Some(" actual time=30.101..30.101 rows=0 loops=1")
+        );
+        assert_eq!(plan.nodes[0].property("Workers Launched"), Some("2"));
+        assert_eq!(plan.planning_ms, Some(0.21));
+        assert_eq!(plan.execution_ms, Some(42.007));
+        let notes: Vec<&str> = plan.notes.iter().map(|note| note.name.as_str()).collect();
+        assert_eq!(
+            notes,
+            [
+                "Trigger for constraint orders_customer_fk",
+                "JIT",
+                "Functions",
+                "Options"
+            ]
+        );
+    }
+
+    #[test]
+    fn costs_off_and_timing_off_leave_their_numbers_out() {
+        let text = "Sort (actual rows=412 loops=1)\n  Sort Key: (count(*)) DESC\n  ->  HashAggregate (actual rows=412 loops=1)\n        Group Key: p.name\n";
+        let plan = Plan::from_text(text).unwrap();
+        assert_eq!(plan.nodes.len(), 2);
+        assert_eq!(plan.nodes[0].operation, "Sort");
+        assert_eq!(plan.nodes[0].estimate, None);
+        assert_eq!(
+            plan.nodes[1].actual,
+            Some(Actual {
+                startup_ms: None,
+                total_ms: None,
+                rows: 412.0,
+                loops: 1.0,
+            })
+        );
+        assert_eq!(plan.nodes[1].property("Group Key"), Some("p.name"));
+    }
+
+    #[test]
+    fn rows_with_decimals_read() {
+        // PostgreSQL 18 writes a node's actual rows with two decimals.
+        let text = "Seq Scan on book_covers c  (cost=0.00..48183.00 rows=17900 width=8) (actual time=0.019..1187.304 rows=18204.00 loops=1)\n";
+        let plan = Plan::from_text(text).unwrap();
+        assert_eq!(plan.nodes[0].actual.unwrap().rows, 18204.0);
+    }
+
+    #[test]
+    fn a_line_ending_in_a_carriage_return_reads_as_one_without() {
+        let plan = Plan::from_text(&ANALYZE.replace('\n', "\r\n")).unwrap();
+        assert_eq!(plan, Plan::from_text(ANALYZE).unwrap());
+    }
+
+    #[test]
+    fn other_formats_are_no_text_plan() {
+        for text in [
+            "",
+            "   ",
+            "- Plan: \n    Node Type: \"Sort\"",
+            "<explain xmlns=\"http://www.postgresql.org/2009/explain\">",
+            "[\n  {\n    \"Plan\": {}\n  }\n]",
+            "  ->  Hash  (cost=9.00..9.00 rows=412 width=40)",
+        ] {
+            assert_eq!(Plan::from_text(text), None, "{text:?}");
+        }
+    }
 }
