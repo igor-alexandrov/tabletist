@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use mysql_async::prelude::Queryable;
 use tabletist_db::{
-    Access, ConnectSpec, Connection, Driver, Error, HostKeys, ObjectKind, Secrets, TlsMode,
+    Access, ConnectSpec, Connection, Driver, Error, HostKeys, ObjectKind, Secrets, TableOrigin,
+    TlsMode,
 };
 use tokio::sync::OnceCell;
 
@@ -4970,4 +4971,70 @@ async fn a_structure_lists_the_keys_that_point_at_its_table() {
     assert_eq!(orders.ref_columns, ["id"]);
     assert_eq!(orders.name.as_deref(), Some("orders_user_id_fkey"));
     assert_eq!(orders.acts(), Some(tabletist_db::Acts::Deletes));
+}
+
+/// The outcome of the last statement of `outcome`.
+fn last_rows(outcome: &ScriptOutcome) -> &StatementOutcome {
+    &outcome.results.last().expect("a statement ran").outcome
+}
+
+/// A single statement normally runs as one message in the text protocol
+/// (`one::run`, whose `answered` reads the definitions); a script of two
+/// goes statement by statement in the binary one (`run_statement`). If
+/// `one::run` answers `Again`, both iterations exercise `run_statement`;
+/// `one.rs`'s own tests pin `answered` directly.
+#[tokio::test]
+async fn a_results_columns_say_the_table_they_were_read_from() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    for prefix in ["", "SELECT 1; "] {
+        let outcome = run(
+            &connection,
+            &format!("{prefix}SELECT id, email AS mail, id + 1 AS next FROM users ORDER BY id"),
+            10,
+        )
+        .await
+        .unwrap();
+        let rows = last_rows(&outcome);
+        let Some(TableOrigin::Named(users)) = rows.table_of(0).cloned() else {
+            panic!("a column of users says its table: {rows:?}");
+        };
+        assert_eq!(users, ObjectRef::new("tabletist", "users"));
+        assert_eq!(
+            rows.table_of(1),
+            Some(&TableOrigin::Named(users)),
+            "through an alias"
+        );
+        assert_eq!(rows.table_of(2), None, "an expression");
+        // Another database's table, by its own database.
+        let outcome = run(
+            &connection,
+            &format!("{prefix}SELECT * FROM billing.invoices"),
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            last_rows(&outcome).table_of(0),
+            Some(&TableOrigin::Named(ObjectRef::new("billing", "invoices")))
+        );
+        // A view's column names the view, on both servers: deleting from
+        // a view's result is refused later because of this, so a server
+        // that changed it should fail here.
+        let outcome = run(
+            &connection,
+            &format!("{prefix}SELECT id FROM active_users"),
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            last_rows(&outcome).table_of(0),
+            Some(&TableOrigin::Named(ObjectRef::new(
+                "tabletist",
+                "active_users"
+            )))
+        );
+    }
 }

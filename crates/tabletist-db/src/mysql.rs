@@ -36,8 +36,8 @@ use crate::{
     Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta, ConnectSpec,
     Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED, Named,
     ObjectInfo, ObjectKind, ObjectRef, ReferencingKey, Result, RowPage, RowQuery, ScriptMode,
-    ScriptOutcome, Secrets, StopFlag, Structure, TlsMode, Value, ValueKind, WriteOutcome,
-    column_class,
+    ScriptOutcome, Secrets, StopFlag, Structure, TableOrigin, TlsMode, Value, ValueKind,
+    WriteOutcome, column_class,
 };
 
 /// A column as `describe` reads it from `information_schema.columns`: its
@@ -1934,6 +1934,22 @@ fn column_metas(columns: &[mysql_async::Column]) -> Vec<ColumnMeta> {
                 kind: kind(&type_name),
                 type_name: type_name.into_owned(),
             }
+        })
+        .collect()
+}
+
+/// Each result column's table, as its definition says (`schema`,
+/// `org_table`, through an alias too). None for an expression's column,
+/// whose `org_table` is empty, and for a name that is not UTF-8: read
+/// lossily it would hold U+FFFD and could name another table.
+fn table_origins(columns: &[mysql_async::Column]) -> Vec<Option<TableOrigin>> {
+    columns
+        .iter()
+        .map(|column| {
+            let table = std::str::from_utf8(column.org_table_ref()).ok()?;
+            let schema = std::str::from_utf8(column.schema_ref()).ok()?;
+            (!table.is_empty())
+                .then(|| TableOrigin::Named(ObjectRef::new(schema.to_owned(), table.to_owned())))
         })
         .collect()
 }
