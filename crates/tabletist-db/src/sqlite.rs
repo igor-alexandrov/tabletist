@@ -527,7 +527,10 @@ fn statement(
     // which is the safe value, and the fence stays as it is.
     let origins = match params {
         Some(_) => columns.iter().map(|_| None).collect(),
-        None => unshadowed(connection, result_origins(&columns))?,
+        // A lookup that fails gives no origin: the origins only offer
+        // deleting, and no lookup may break a run the user wrote.
+        None => unshadowed(connection, result_origins(&columns))
+            .unwrap_or_else(|_| columns.iter().map(|_| None).collect()),
     };
     let declared: Vec<(String, String)> = columns
         .into_iter()
@@ -2162,6 +2165,45 @@ mod tests {
     use crate::{ColumnOrigin, Error, ObjectRef, Origin, TableOrigin};
     use rusqlite::ErrorCode;
     use tabletist_sqlite_ffi::{Origin as Found, ResultColumn};
+
+    #[test]
+    fn a_failed_lookup_of_temporary_tables_gives_no_origin_and_keeps_the_run() {
+        use tabletist_sqlite_ffi::Authorization;
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY); INSERT INTO users VALUES (1);",
+            )
+            .unwrap();
+        let origins = |connection: &rusqlite::Connection| match super::statement(
+            connection,
+            "SELECT id FROM users",
+            10,
+            None,
+        )
+        .unwrap()
+        {
+            crate::StatementOutcome::Rows { rows, origins, .. } => {
+                assert_eq!(rows.len(), 1);
+                origins
+            }
+            other => panic!("expected rows, got {other:?}"),
+        };
+        assert!(origins(&connection)[0].is_some(), "known without the fence");
+        // Refuse the read of the schema tables, as an agent's fence does.
+        tabletist_sqlite_ffi::set_authorizer(&connection, |action| {
+            let schema = action
+                .first
+                .is_some_and(|table| table.starts_with("sqlite_"));
+            if action.code == rusqlite::ffi::SQLITE_READ && schema {
+                Authorization::Deny
+            } else {
+                Authorization::Allow
+            }
+        })
+        .unwrap();
+        assert_eq!(origins(&connection), vec![None]);
+    }
 
     #[test]
     fn a_name_that_was_not_utf8_gives_no_origin() {
