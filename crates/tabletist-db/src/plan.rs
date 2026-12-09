@@ -253,7 +253,7 @@ impl Plan {
 
     /// How many times `child` runs under `parent` when `parent` is a Nested
     /// Loop (of any join type) and `child` its inner side: once per outer
-    /// row at most, and no more than the loop's own cost allows
+    /// row at most (not for a Materialize), and no more than the loop's own cost allows
     /// (`loop - outer` over the inner's cost), which covers a Memoize.
     fn inner_runs(&self, parent: usize, child: usize) -> Option<f64> {
         let parent_node = &self.nodes[parent];
@@ -266,7 +266,9 @@ impl Plan {
             .filter(|&&side| self.nodes[side].label.is_none());
         let outer = &self.nodes[*sides.next()?];
         let inner = *sides.next()?;
-        if inner != child {
+        // A Materialize is cheap to rescan: most of the loop's cost is the
+        // loop's own work of comparing, so its side is not scaled.
+        if inner != child || self.nodes[inner].operation == "Materialize" {
             return None;
         }
         let rows = outer.estimate?.rows;
@@ -1229,12 +1231,12 @@ Execution Time: 1.0 ms
 ";
         let plan = Plan::from_text(text).unwrap();
         let own = self_costs(&plan);
-        // The Materialize runs 763.625 times at most: (15287.5 - 15) / 20.
-        for (got, want) in own.iter().zip([0.0, 15.0, 3818.125, 15.0]) {
+        // A materialized side is not scaled: the loop's own work is the rest.
+        for (got, want) in own.iter().zip([15252.5, 15.0, 5.0, 15.0]) {
             assert!(close(*got, want), "{own:?}");
         }
-        assert!(own.iter().sum::<f64>() <= 15287.5);
-        assert_eq!(plan.hottest, Some(2));
+        assert!(close(own.iter().sum::<f64>(), 15287.5));
+        assert_eq!(plan.hottest, Some(0));
     }
 
     #[test]
