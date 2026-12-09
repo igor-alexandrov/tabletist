@@ -5,9 +5,13 @@
 //! text says only that there is one, and how the key reaches the result.
 //!
 //! A result row must be one stored row: a `GROUP BY`, a `DISTINCT` or an
-//! aggregate makes one of many, and is refused. An aggregate is known by
-//! its name (the three engines' own: `count`, `sum`, `string_agg`, …), so
-//! a user-defined aggregate called without `OVER` is not seen.
+//! aggregate makes one of many, and is refused. PostgreSQL, and MySQL in
+//! its default `ONLY_FULL_GROUP_BY` mode, refuse a bare column beside an
+//! aggregate themselves; SQLite, MariaDB (whose default mode lacks it) and
+//! a MySQL server set up without it return one row for the whole table.
+//! An aggregate is known by its name, from a list of the engines' own
+//! (`count`, `sum`, `string_agg`, …) that is not complete, so a
+//! user-defined aggregate, or one the list misses, is not seen.
 //!
 //! The text is read as the session lexes it: MySQL without
 //! `NO_BACKSLASH_ESCAPES` and `ANSI_QUOTES`, PostgreSQL with
@@ -162,7 +166,7 @@ pub fn makes_temporary_table(dialect: Dialect, statement: &str) -> bool {
 /// The aggregates of PostgreSQL, MySQL, MariaDB and SQLite, lower-cased,
 /// and every `regr_` one of PostgreSQL's. SQLite's `min` and `max` with
 /// two arguments are scalar; they count too, which only refuses more.
-const AGGREGATES: [&str; 42] = [
+const AGGREGATES: [&str; 51] = [
     "count",
     "sum",
     "avg",
@@ -205,6 +209,15 @@ const AGGREGATES: [&str; 42] = [
     "range_intersect_agg",
     "json_agg_strict",
     "jsonb_agg_strict",
+    "json_object_agg_strict",
+    "json_object_agg_unique",
+    "json_object_agg_unique_strict",
+    "jsonb_object_agg_strict",
+    "jsonb_object_agg_unique",
+    "jsonb_object_agg_unique_strict",
+    "jsonb_group_array",
+    "jsonb_group_object",
+    "st_collect",
 ];
 
 fn aggregate(name: &str) -> bool {
@@ -212,36 +225,43 @@ fn aggregate(name: &str) -> bool {
     AGGREGATES.contains(&name.as_str()) || name.starts_with("regr_")
 }
 
-/// Whether the statement, outside its subqueries, calls an aggregate
-/// without `OVER (...)`, or any function with `FILTER` or `WITHIN GROUP`:
-/// one result row then stands for many of the table's. Read on the app's
-/// own tokens, which end a string and a comment where the database does,
-/// whatever kind of expression sqlparser makes of the call. Outside the
-/// subqueries, an aggregate stands in the select list, in `ORDER BY`, or
-/// where the database refuses it. A subquery's own aggregate (`(SELECT
-/// count(*) FROM reviews WHERE ...)`) is one value of the row.
+/// Whether the statement calls an aggregate that can make one result
+/// row of many, or any function with `FILTER` or `WITHIN GROUP`. Read on
+/// the app's own tokens, which end a string and a comment where the
+/// database does, whatever kind of expression sqlparser makes of the call.
+///
+/// Outside a subquery, an aggregate without `OVER (...)` is refused: it
+/// stands in the select list, in `ORDER BY`, or where the database refuses
+/// it. Inside one, only `count(*)` is let through. An aggregate whose
+/// argument names only the outer query's columns counts in the outer
+/// query (`SELECT id, (SELECT count(b.id)) FROM books b` is one row on
+/// SQLite and MariaDB), and the text cannot tell which query a column
+/// belongs to; `count(*)` names none, so it counts in its own. A
+/// subquery begins at `( SELECT` or `( WITH`: MySQL's `VALUES(id)` is a
+/// function, and `(VALUES ...)` and `(TABLE ...)` are read as the outer
+/// query is, which only refuses more.
 fn aggregates(text: &str, tokens: &[Token]) -> bool {
     let code: Vec<&Token> = tokens
         .iter()
         .filter(|token| !matches!(token.kind, TokenKind::Whitespace | TokenKind::Comment))
         .collect();
+    let written = |token: Option<&&Token>| token.map(|token| &text[token.range.clone()]);
     let punctuation = |token: Option<&&Token>, mark: &str| {
-        token.is_some_and(|token| {
-            token.kind == TokenKind::Punctuation && &text[token.range.clone()] == mark
-        })
+        token.is_some_and(|token| token.kind == TokenKind::Punctuation)
+            && written(token) == Some(mark)
     };
     let bare = |token: Option<&&Token>| token.and_then(|token| bare_word(text, token));
-    let mut at = 0;
-    while at < code.len() {
+    // For each parenthesis open at this point, whether it began a subquery.
+    let mut open: Vec<bool> = Vec::new();
+    for at in 0..code.len() {
         if punctuation(code.get(at), "(") {
-            let subquery = bare(code.get(at + 1)).is_some_and(|word| {
-                matches!(word.as_str(), "SELECT" | "WITH" | "VALUES" | "TABLE")
-            });
-            at = if subquery {
-                closing(text, &code, at) + 1
-            } else {
-                at + 1
-            };
+            let subquery = bare(code.get(at + 1))
+                .is_some_and(|word| matches!(word.as_str(), "SELECT" | "WITH"));
+            open.push(subquery);
+            continue;
+        }
+        if punctuation(code.get(at), ")") {
+            open.pop();
             continue;
         }
         let called = punctuation(code.get(at + 1), "(");
@@ -251,8 +271,20 @@ fn aggregates(text: &str, tokens: &[Token]) -> bool {
             _ => {}
         }
         // A name in quotes calls the same function: `"count"(*)`.
-        let name = word_of(text, code[at]);
-        if called && name.is_some_and(|name| aggregate(&name)) {
+        let Some(name) = word_of(text, code[at]) else {
+            continue;
+        };
+        if !called || !aggregate(&name) {
+            continue;
+        }
+        if open.contains(&true) {
+            let counts_rows = name.eq_ignore_ascii_case("count")
+                && written(code.get(at + 2)) == Some("*")
+                && punctuation(code.get(at + 3), ")");
+            if !counts_rows {
+                return true;
+            }
+        } else {
             let end = closing(text, &code, at + 1);
             let windowed = bare(code.get(end + 1)).as_deref() == Some("OVER")
                 && punctuation(code.get(end + 2), "(");
@@ -260,7 +292,6 @@ fn aggregates(text: &str, tokens: &[Token]) -> bool {
                 return true;
             }
         }
-        at += 1;
     }
     false
 }
@@ -905,13 +936,64 @@ mod tests {
     }
 
     #[test]
+    fn an_aggregate_in_a_subquery_other_than_count_of_rows_is_refused() {
+        // An aggregate of the outer query's columns counts in the outer
+        // query: one row for the whole table on SQLite and MariaDB.
+        for dialect in EVERY {
+            for text in [
+                "SELECT id, title, (SELECT count(b.id)) FROM books b",
+                "SELECT id, (SELECT max(b.author_id)) FROM books b",
+                "SELECT * FROM books WHERE price > (SELECT avg(price) FROM books)",
+                "SELECT id, (SELECT count(*) FROM reviews WHERE (SELECT sum(b.price)) > 1) FROM books b",
+                "SELECT id, (SELECT count(*) FILTER (WHERE true) FROM reviews) FROM books",
+            ] {
+                assert_eq!(one_table(dialect, text), None, "{dialect:?}: {text}");
+            }
+        }
+        // MySQL's `VALUES(id)` is a function, not a subquery.
+        assert_eq!(
+            one_table(
+                Dialect::MySql,
+                "SELECT *, (VALUES(id) + count(*)) FROM books"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn every_listed_aggregate_is_refused() {
+        for name in AGGREGATES.iter().copied().chain(["regr_count"]) {
+            let text = format!("SELECT id, {name}(price) FROM books");
+            assert!(
+                aggregates(&text, &tokenize(Dialect::Postgres, &text)),
+                "{text}"
+            );
+        }
+        for name in [
+            "jsonb_group_array",
+            "jsonb_group_object",
+            "st_collect",
+            "json_object_agg_strict",
+            "json_object_agg_unique",
+            "json_object_agg_unique_strict",
+            "jsonb_object_agg_strict",
+            "jsonb_object_agg_unique",
+            "jsonb_object_agg_unique_strict",
+        ] {
+            for dialect in EVERY {
+                let text = format!("SELECT id, {name}(id, title) FROM books");
+                assert_eq!(one_table(dialect, &text), None, "{dialect:?}: {text}");
+            }
+        }
+    }
+
+    #[test]
     fn a_window_a_scalar_function_or_a_subquerys_aggregate_is_read() {
         for dialect in EVERY {
             for text in [
                 "SELECT id, count(*) OVER () FROM books",
                 "SELECT id, upper(title) FROM books",
                 "SELECT id, (SELECT count(*) FROM reviews WHERE reviews.book_id = books.id) FROM books",
-                "SELECT * FROM books WHERE price > (SELECT avg(price) FROM books)",
                 "SELECT id, 'count(*)' FROM books",
                 "SELECT id FROM books /* count(*) */",
             ] {
@@ -941,6 +1023,8 @@ mod tests {
             "SET standard_conforming_strings TO off",
             "SET standard_conforming_strings = off",
             "SELECT pg_catalog.set_config('standard_conforming_strings', 'off', false)",
+            "SET client_encoding = 'SJIS'",
+            "SET NAMES 'SJIS'",
         ] {
             assert!(
                 super::super::refusal(Dialect::Postgres, text).is_some(),
