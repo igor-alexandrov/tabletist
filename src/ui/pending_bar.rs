@@ -261,6 +261,13 @@ fn note_said(
                 )
             }
         },
+        Note::Changed(n) => own(&ngettext(
+            locale,
+            "{n} row changed since it was read. Nothing was written.",
+            "{n} rows changed since they were read. Nothing was written.",
+            *n,
+        ))
+        .replace("{n}", &crate::i18n::number(locale, n)),
         Note::Lost => say(msgid(
             "The connection was lost while saving. Reload to see what was written.",
         )),

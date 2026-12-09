@@ -240,6 +240,33 @@ fn a_refused_delete_stays_marked_with_its_error() {
     assert_eq!(page_ids(&harness, tab, id).len(), 3);
 }
 
+/// A save whose rows to delete no longer hold what was read of them
+/// (`WriteOutcome::Changed`, which only a result's save asks for) wrote
+/// nothing: the rows stay marked, and the line says how many changed.
+#[test]
+fn rows_changed_since_they_were_read_stay_marked_and_are_counted() {
+    let (mut harness, tab, id) = covers_in(Look::macos());
+    mark(&mut harness, tab, id, 0);
+    mark(&mut harness, tab, id, 1);
+    harness.app.apply(Action::WriteEdits { tab, id });
+    harness.answer_written(Ok(tabletist_db::WriteOutcome::Changed {
+        deletes: vec![0, 1],
+    }));
+    harness.settle();
+    let edits = edits(&harness, tab, id);
+    assert_eq!(edits.note, Some(crate::edit::Note::Changed(2)));
+    assert_eq!(edits.deleted.len(), 2);
+    assert_eq!(page_ids(&harness, tab, id).len(), 3);
+    assert!(harness.has("2 rows changed since they were read. Nothing was written."));
+    let one = crate::edit::Note::Changed(1);
+    let workspace = harness.app.workspace(tab).unwrap();
+    let object = workspace.object_tab(id).unwrap();
+    assert_eq!(
+        crate::ui::pending_bar::note_text(&one, object, harness.app.locale),
+        "1 row changed since it was read. Nothing was written."
+    );
+}
+
 /// Spec 1 and test 1, in the desktop looks: Backspace and Delete mark the
 /// row, again restore it, and the key that puts a cell back restores it
 /// too.

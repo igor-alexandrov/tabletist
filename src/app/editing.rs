@@ -2585,6 +2585,12 @@ impl App {
                 // The row panel says what stands against a cell.
                 object.fields = None;
             }
+            // A table's grid sends no values to compare, so its save never
+            // ends here: only a result's save can, once results are wired
+            // to save. Said, and the rows stay marked.
+            Ok(WriteOutcome::Changed { deletes }) => {
+                object.edits.note = Some(Note::Changed(deletes.len()));
+            }
             Ok(WriteOutcome::FailedDelete { delete, error }) => {
                 let row = saving.deletes.get(delete).copied();
                 object.edits.fail_delete(row, error);

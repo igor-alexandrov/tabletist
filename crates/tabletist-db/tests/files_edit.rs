@@ -169,6 +169,7 @@ async fn a_save_writes_a_csv_back_keeping_every_row_it_did_not_change() {
     ));
     changes.deletes.push(RowDelete {
         key: at(&orders, 2),
+        expected: None,
     });
     changes.inserts.push(RowInsert {
         set: vec![
@@ -209,6 +210,7 @@ async fn a_save_writes_a_csv_back_keeping_every_row_it_did_not_change() {
     let mut more = set("orders");
     more.deletes.push(RowDelete {
         key: at(&again, 11),
+        expected: None,
     });
     save(&connection, &more).await.unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 12);
@@ -225,7 +227,10 @@ async fn parquet_json_and_ndjson_are_written_back_as_they_were_read() {
         let first = page(&connection, name).await;
         let rows = first.rows.len() as i64;
         let mut changes = set(name);
-        changes.deletes.push(RowDelete { key: at(&first, 0) });
+        changes.deletes.push(RowDelete {
+            key: at(&first, 0),
+            expected: None,
+        });
         save(&connection, &changes).await.unwrap();
         let again = page(&connection, name).await;
         assert_eq!(again.rows.len() as i64, rows - 1, "{file}");
@@ -261,6 +266,7 @@ async fn a_file_changed_on_disk_since_it_was_read_is_never_written_over() {
     let mut changes = set("returns");
     changes.deletes.push(RowDelete {
         key: at(&returns, 0),
+        expected: None,
     });
     let error = save(&connection, &changes).await.unwrap_err();
     assert_eq!(
@@ -284,6 +290,7 @@ async fn a_file_changed_on_disk_is_read_again_on_the_next_page() {
     let mut changes = set("returns");
     changes.deletes.push(RowDelete {
         key: at(&again, rows as i64),
+        expected: None,
     });
     save(&connection, &changes).await.unwrap();
     assert_eq!(
@@ -311,6 +318,7 @@ async fn a_folder_that_cannot_be_written_to_keeps_the_file_as_it_was() {
     let mut changes = set("orders");
     changes.deletes.push(RowDelete {
         key: at(&orders, 0),
+        expected: None,
     });
     let error = save(&connection, &changes).await.unwrap_err();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -339,6 +347,7 @@ async fn a_file_that_cannot_be_read_back_is_not_blamed_on_its_folder() {
     let mut changes = set("orders");
     changes.deletes.push(RowDelete {
         key: at(&orders, 0),
+        expected: None,
     });
     let error = save(&connection, &changes).await.unwrap_err();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -361,6 +370,7 @@ async fn a_file_made_read_only_is_not_written_over() {
     let mut changes = set("orders");
     changes.deletes.push(RowDelete {
         key: at(&orders, 0),
+        expected: None,
     });
     let error = save(&connection, &changes).await.unwrap_err();
     // Puts the test's own file back so its folder can be removed: who may
@@ -395,6 +405,7 @@ async fn a_file_its_owner_may_not_write_is_not_written_over() {
     let mut changes = set("orders");
     changes.deletes.push(RowDelete {
         key: at(&orders, 0),
+        expected: None,
     });
     let error = save(&connection, &changes).await.unwrap_err();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -416,6 +427,7 @@ async fn a_saved_file_keeps_its_own_permissions() {
     let mut changes = set("orders");
     changes.deletes.push(RowDelete {
         key: at(&orders, 0),
+        expected: None,
     });
     save(&connection, &changes).await.unwrap();
     let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
@@ -439,6 +451,7 @@ async fn a_csv_whose_rows_are_not_counted_as_duckdb_reads_them_is_not_edited() {
     let mut changes = set("authors");
     changes.deletes.push(RowDelete {
         key: at(&authors, 0),
+        expected: None,
     });
     assert!(save(&connection, &changes).await.is_err());
 }
@@ -592,6 +605,7 @@ async fn rows_of_a_page_read_before_a_save_are_not_saved_after_it() {
     let mut first = set("orders");
     first.deletes.push(RowDelete {
         key: at(&orders, 0),
+        expected: None,
     });
     save(&connection, &first).await.unwrap();
     let written = std::fs::read(&path).unwrap();
@@ -599,6 +613,7 @@ async fn rows_of_a_page_read_before_a_save_are_not_saved_after_it() {
     let mut stale = set("orders");
     stale.deletes.push(RowDelete {
         key: at(&orders, 1),
+        expected: None,
     });
     let error = save(&connection, &stale).await.unwrap_err();
     assert_eq!(unsaved(&error), Some(Unsaved::Reread("orders.csv".into())));
@@ -616,6 +631,7 @@ async fn a_hidden_file_that_cannot_be_made_says_the_system_s_words() {
     let mut changes = set("orders");
     changes.deletes.push(RowDelete {
         key: at(&orders, 0),
+        expected: None,
     });
     let error = save(&connection, &changes).await.unwrap_err();
     assert!(
@@ -639,6 +655,7 @@ async fn a_hidden_file_already_there_is_left_as_it_is() {
     let mut changes = set("events");
     changes.deletes.push(RowDelete {
         key: at(&events, 0),
+        expected: None,
     });
     let error = save(&connection, &changes).await.unwrap_err();
     assert!(
@@ -663,6 +680,7 @@ async fn rows_read_before_a_reconnect_are_not_saved_after_it() {
     let mut changes = set("orders");
     changes.deletes.push(RowDelete {
         key: at(&orders, 0),
+        expected: None,
     });
     changes.rows.push(change(
         &orders,

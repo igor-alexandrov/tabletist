@@ -2607,6 +2607,9 @@ pub enum Note {
     /// The save wrote, and found these rows already deleted: each by its
     /// key (`id 9`), named before the save took them out of the page.
     AlreadyDeleted(Vec<String>),
+    /// Nothing was written: this many rows to delete no longer held what
+    /// was read of them ([`tabletist_db::WriteOutcome::Changed`]).
+    Changed(usize),
     /// What was written is not known: the connection was lost while
     /// saving, or the answer is about a row the save did not send.
     Lost,
@@ -3123,7 +3126,10 @@ pub fn change_set(
     // page's order.
     let mut deletes = Vec::new();
     for row in delete_order(object, table) {
-        deletes.push(RowDelete { key: key_of(row)? });
+        deletes.push(RowDelete {
+            key: key_of(row)?,
+            expected: None,
+        });
         sent.deletes.push(row);
     }
     (!rows.is_empty() || !inserts.is_empty() || !deletes.is_empty()).then(|| {
@@ -3848,6 +3854,7 @@ mod tests {
             changes.deletes,
             [tabletist_db::RowDelete {
                 key: vec![("id".to_owned(), Value::Int(2))],
+                expected: None,
             }]
         );
         assert_eq!(sent.deletes, [1]);
@@ -3950,6 +3957,7 @@ mod tests {
             rows: Vec::new(),
             deletes: vec![tabletist_db::RowDelete {
                 key: vec![("id".to_owned(), Value::Int(id))],
+                expected: None,
             }],
         };
         assert!(same_changes(&deleting(9), &deleting(9)));
