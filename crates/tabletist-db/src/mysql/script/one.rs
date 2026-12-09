@@ -15,7 +15,7 @@ use mysql_async::{QueryResult, TextProtocol};
 
 use super::super::{
     LONGEST, UNKNOWN_SYSTEM_VARIABLE, WRONG_ARGUMENTS, column_metas, from_row, hex_literal, lossy,
-    origins, query_error, status, text_values,
+    query_error, result_origins, status, text_values,
 };
 use super::{
     Ended, Fence, SessionKind, Standing, Unfinished, closing, counts_rows, driver_parameter, end,
@@ -342,7 +342,7 @@ fn missing() -> Error {
 /// [`lossy`]) or is not what the server writes for its type.
 fn answered(answer: &mut Heard, text: &str, limit: usize) -> Option<StatementOutcome> {
     let columns = column_metas(&answer.columns);
-    let origins = origins(&answer.columns);
+    let origins = result_origins(&answer.columns);
     if columns.is_empty() {
         return Some(StatementOutcome::Done {
             affected: counts_rows(text).then_some(answer.affected),
@@ -424,7 +424,7 @@ mod tests {
     use super::super::tests::{admin, past_the_refusal, probe, probe_rows, settings};
     use super::super::{SessionKind, read_only};
     use super::*;
-    use crate::{Access, ObjectRef, TableOrigin, Value};
+    use crate::{Access, ColumnOrigin, ObjectRef, TableOrigin, Value};
 
     /// The message for `text` on a read-only MySQL session, as the server
     /// gets it, with a limit of 10 rows: what a test proxy swaps.
@@ -1131,6 +1131,10 @@ mod tests {
         assert_eq!(
             rows.table_of(0),
             Some(&TableOrigin::Named(ObjectRef::new("tabletist", "users")))
+        );
+        assert_eq!(
+            rows.origin_of(0).map(|origin| origin.column.clone()),
+            Some(ColumnOrigin::Named("id".into()))
         );
     }
 }

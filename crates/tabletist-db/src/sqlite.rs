@@ -521,7 +521,7 @@ fn statement(
         }
     }
     let columns = checked_columns(connection, &statement, text)?;
-    let origins = origins(&columns);
+    let origins = result_origins(&columns);
     let declared: Vec<(String, String)> = columns
         .into_iter()
         .map(|column| (column.name, column.decl_type))
@@ -679,7 +679,7 @@ fn declared_columns(
 /// to the table under it, and for a compound SELECT its leftmost's. None
 /// for an expression's column, and for a database, table or column name
 /// that was not UTF-8 (read with U+FFFD, it could name another one).
-fn origins(columns: &[tabletist_sqlite_ffi::ResultColumn]) -> Vec<Option<Origin>> {
+fn result_origins(columns: &[tabletist_sqlite_ffi::ResultColumn]) -> Vec<Option<Origin>> {
     columns
         .iter()
         .map(|column| {
@@ -2048,7 +2048,7 @@ fn foreign_keys(
 
 #[cfg(test)]
 mod tests {
-    use super::{code_only, counts_changes, named, origins};
+    use super::{code_only, counts_changes, named, result_origins};
     use crate::{ColumnOrigin, Error, ObjectRef, Origin, TableOrigin};
     use rusqlite::ErrorCode;
     use tabletist_sqlite_ffi::{Origin as Found, ResultColumn};
@@ -2069,7 +2069,7 @@ mod tests {
             ..column("main", "t", "id")
         };
         assert_eq!(
-            origins(&[
+            result_origins(&[
                 column("main", "users", "email"),
                 column("main", "us\u{FFFD}rs", "email"),
                 column("ma\u{FFFD}n", "users", "email"),

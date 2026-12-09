@@ -5084,10 +5084,14 @@ async fn a_column_shown_under_an_invisible_keys_name_says_what_it_was_read_from(
     ] {
         match admin.query_drop(ddl).await {
             Ok(()) => break,
-            Err(error) => refused.push(error.to_string()),
+            Err(error) => refused.push(error),
         }
     }
     if refused.len() == 2 {
+        // A server without INVISIBLE columns says so with a syntax error;
+        // any other refusal (permissions, a typo) fails the test.
+        let syntax = |error: &mysql_async::Error| matches!(error, mysql_async::Error::Server(server) if server.code == 1064);
+        assert!(refused.iter().all(syntax), "refused: {refused:?}");
         println!("skipped: this server has no INVISIBLE columns: {refused:?}");
         return;
     }
@@ -5111,4 +5115,73 @@ async fn a_column_shown_under_an_invisible_keys_name_says_what_it_was_read_from(
         Some(ColumnOrigin::Named("author_id".into())),
         "{columns:?}"
     );
+}
+
+/// A derived table's column is named by its alias. MySQL names the table it
+/// reads (`users`) and the alias (`id`) for `SELECT id FROM (SELECT email AS
+/// id FROM users) d`, though the column holds `email`; MariaDB names the
+/// derived table itself (`d`) under the current database. Either way the
+/// origin proves nothing about the column, which is why the shape check
+/// refuses derived tables (and CTEs): the origin proves a column only for a
+/// statement that reads one named table.
+#[tokio::test]
+async fn a_derived_tables_column_is_named_by_its_alias() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let outcome = run(
+        &connection,
+        "SELECT id FROM (SELECT email AS id FROM users) d",
+        10,
+    )
+    .await
+    .unwrap();
+    let rows = last_rows(&outcome);
+    let table = if on_mariadb(&connection).await {
+        "d"
+    } else {
+        "users"
+    };
+    assert_eq!(
+        rows.origin_of(0).cloned(),
+        Some(tabletist_db::Origin {
+            table: TableOrigin::Named(ObjectRef::new("tabletist", table)),
+            column: ColumnOrigin::Named("id".into()),
+        })
+    );
+}
+
+/// A `TEMPTABLE` view's column has no schema on MariaDB, so it has no
+/// origin. MySQL names the table the view reads (`users`) and the view's
+/// own column (`id`), not the view.
+#[tokio::test]
+async fn a_temptable_views_column_without_a_schema_has_no_origin() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let mut admin = admin().await;
+    admin
+        .query_drop("DROP VIEW IF EXISTS users_t")
+        .await
+        .unwrap();
+    admin
+        .query_drop("CREATE ALGORITHM=TEMPTABLE VIEW users_t AS SELECT email AS id FROM users")
+        .await
+        .unwrap();
+    let outcome = run(&connection, "SELECT * FROM users_t", 10).await;
+    admin.query_drop("DROP VIEW users_t").await.unwrap();
+    let outcome = outcome.unwrap();
+    let rows = last_rows(&outcome);
+    let origin = rows.origin_of(0).cloned();
+    if on_mariadb(&connection).await {
+        assert_eq!(origin, None);
+    } else {
+        assert_eq!(
+            origin,
+            Some(tabletist_db::Origin {
+                table: TableOrigin::Named(ObjectRef::new("tabletist", "users")),
+                column: ColumnOrigin::Named("id".into()),
+            })
+        );
+    }
 }

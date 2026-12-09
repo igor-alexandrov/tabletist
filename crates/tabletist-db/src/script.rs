@@ -154,6 +154,11 @@ pub enum ColumnOrigin {
     /// PostgreSQL: the column's number in its table (`attnum`).
     Number(i16),
     /// MySQL, MariaDB and SQLite: the column's own name, through an alias.
+    ///
+    /// MySQL and MariaDB name a derived table's or a CTE's column by its
+    /// alias, under the table it reads, and a view's by the view's own
+    /// column. The origin proves the column only for a statement that reads
+    /// one named table ([`crate::sql::one_table`]).
     Named(String),
 }
 

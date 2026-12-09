@@ -1942,15 +1942,21 @@ fn column_metas(columns: &[mysql_async::Column]) -> Vec<ColumnMeta> {
 /// (`schema`, `org_table` and `org_name`, through an alias too). None for
 /// an expression's column, whose `org_table` is empty, and for a name that
 /// is not UTF-8: read lossily it would hold U+FFFD and could name another
-/// table or column.
-fn origins(columns: &[mysql_async::Column]) -> Vec<Option<Origin>> {
+/// table or column, and for one without a schema (MariaDB gives none for a
+/// materialized derived table, a CTE with `LIMIT` or a `TEMPTABLE` view).
+///
+/// MySQL and MariaDB name a derived table's or a CTE's column by its alias,
+/// under the table it reads, and a view's by the view's own column. The
+/// origin proves the column only for a statement that reads one named table
+/// ([`crate::sql::one_table`]).
+fn result_origins(columns: &[mysql_async::Column]) -> Vec<Option<Origin>> {
     columns
         .iter()
         .map(|column| {
             let table = std::str::from_utf8(column.org_table_ref()).ok()?;
             let schema = std::str::from_utf8(column.schema_ref()).ok()?;
             let name = std::str::from_utf8(column.org_name_ref()).ok()?;
-            (!table.is_empty() && !name.is_empty()).then(|| Origin {
+            (!table.is_empty() && !schema.is_empty() && !name.is_empty()).then(|| Origin {
                 table: TableOrigin::Named(ObjectRef::new(schema.to_owned(), table.to_owned())),
                 column: ColumnOrigin::Named(name.to_owned()),
             })
