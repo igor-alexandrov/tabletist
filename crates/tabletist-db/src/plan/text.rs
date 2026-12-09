@@ -133,6 +133,23 @@ fn is_open(value: &str) -> bool {
     in_single || in_double
 }
 
+/// Where `needle` first stands in `head` outside a quoted name: an alias
+/// such as `"a (never executed)"` is not the node's own group.
+fn find_unquoted(head: &str, needle: &str) -> Option<usize> {
+    let (mut in_single, mut in_double) = (false, false);
+    for (at, c) in head.char_indices() {
+        if !in_single && !in_double && head[at..].starts_with(needle) {
+            return Some(at);
+        }
+        match c {
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Whether a first line is not another EXPLAIN format's (JSON, YAML, XML).
 fn looks_like_text(first: &str) -> bool {
     !["[", "{", "<", "- "]
@@ -140,12 +157,14 @@ fn looks_like_text(first: &str) -> bool {
         .any(|start| first.starts_with(start))
 }
 
-/// A line that names the subplan under it.
+/// A line that names the subplan under it. A CTE's name is written as it
+/// is, so it may hold a colon.
 fn is_subplan(line: &str) -> bool {
-    !line.contains(':')
-        && ["InitPlan", "SubPlan", "CTE "]
-            .iter()
-            .any(|start| line.starts_with(start))
+    line.starts_with("CTE ")
+        || (!line.contains(':')
+            && ["InitPlan", "SubPlan"]
+                .iter()
+                .any(|start| line.starts_with(start)))
 }
 
 fn node(head: &str, parent: Option<usize>, depth: usize, label: Option<String>) -> Node {
@@ -169,7 +188,7 @@ fn node(head: &str, parent: Option<usize>, depth: usize, label: Option<String>) 
 fn head_parts(head: &str) -> (&str, Option<Estimate>, Option<Actual>, bool) {
     let at = [" (cost=", " (actual ", " (never executed)"]
         .iter()
-        .filter_map(|start| head.find(start))
+        .filter_map(|start| find_unquoted(head, start))
         .min();
     let Some(at) = at else {
         return (head.trim_end(), None, None, false);

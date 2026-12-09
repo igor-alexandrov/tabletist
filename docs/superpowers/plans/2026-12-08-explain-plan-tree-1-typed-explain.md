@@ -1662,7 +1662,7 @@ git commit -m "Measure a plan: own time and cost, the hottest node, far-off esti
 Add to `mod tests` in `plan.rs`:
 
 ```rust
-    use crate::{ColumnMeta, Value, ValueKind};
+    use crate::{ColumnMeta, Dialect, Value, ValueKind};
 
     fn plan_rows(text: &str) -> (Vec<ColumnMeta>, Vec<Vec<Value>>) {
         let column = ColumnMeta {
@@ -1677,14 +1677,14 @@ Add to `mod tests` in `plan.rs`:
     #[test]
     fn rows_in_one_query_plan_column_are_a_plan() {
         let (columns, rows) = plan_rows(ANALYZE);
-        let ResultPlan::Plan { plan, text } = read_result(&columns, &rows, false) else {
+        let ResultPlan::Plan { plan, text } = read_result(Dialect::Postgres, &columns, &rows, false) else {
             panic!("no plan");
         };
         assert_eq!(plan.nodes.len(), 6);
         assert_eq!(text, ANALYZE.trim_end());
         // FORMAT JSON: one cell.
         let json = vec![vec![Value::Text(ANALYZE_JSON.into())]];
-        let ResultPlan::Plan { plan, .. } = read_result(&columns, &json, false) else {
+        let ResultPlan::Plan { plan, .. } = read_result(Dialect::Postgres, &columns, &json, false) else {
             panic!("no plan");
         };
         assert_eq!(plan.nodes.len(), 6);
@@ -1693,17 +1693,17 @@ Add to `mod tests` in `plan.rs`:
     #[test]
     fn a_cut_plan_and_other_rows_are_not_read() {
         let (columns, rows) = plan_rows(ANALYZE);
-        assert_eq!(read_result(&columns, &rows, true), ResultPlan::Cut);
+        assert_eq!(read_result(Dialect::Postgres, &columns, &rows, true), ResultPlan::Cut);
         let mut other = columns.clone();
         other[0].name = "plan".to_owned();
-        assert_eq!(read_result(&other, &rows, false), ResultPlan::None);
+        assert_eq!(read_result(Dialect::Postgres, &other, &rows, false), ResultPlan::None);
         let two = [columns.clone(), columns.clone()].concat();
-        assert_eq!(read_result(&two, &rows, false), ResultPlan::None);
-        assert_eq!(read_result(&columns, &[], false), ResultPlan::None);
+        assert_eq!(read_result(Dialect::Postgres, &two, &rows, false), ResultPlan::None);
+        assert_eq!(read_result(Dialect::Postgres, &columns, &[], false), ResultPlan::None);
         let yaml = plan_rows("- Plan: \n    Node Type: \"Sort\"").1;
-        assert_eq!(read_result(&columns, &yaml, false), ResultPlan::None);
+        assert_eq!(read_result(Dialect::Postgres, &columns, &yaml, false), ResultPlan::None);
         let null = vec![vec![Value::Null]];
-        assert_eq!(read_result(&columns, &null, false), ResultPlan::None);
+        assert_eq!(read_result(Dialect::Postgres, &columns, &null, false), ResultPlan::None);
     }
 ```
 
@@ -1714,7 +1714,7 @@ Expected: compile errors for `ResultPlan` and `read_result`.
 
 - [ ] **Step 3: Write `read_result`**
 
-In `plan.rs`, add `use crate::{ColumnMeta, Value};` under the `mod` lines (the test module's own `use` stays), and:
+In `plan.rs`, add `use crate::{ColumnMeta, Dialect, Value};` under the `mod` lines (the test module's own `use` stays), and:
 
 ```rust
 /// What a statement's rows are to Results.
@@ -1729,10 +1729,22 @@ pub enum ResultPlan {
     Cut,
 }
 
-/// Reads a statement's rows as a plan. PostgreSQL answers `EXPLAIN` in
-/// one column named `QUERY PLAN`: a row per line of text, or one cell of
-/// JSON. No other engine names a column so.
-pub fn read_result(columns: &[ColumnMeta], rows: &[Vec<Value>], truncated: bool) -> ResultPlan {
+/// Reads a statement's rows, from a database of `dialect`, as a plan.
+/// PostgreSQL answers `EXPLAIN` in one column named `QUERY PLAN`: a row
+/// per line of text, or one cell of JSON. Other engines' plans are not
+/// read, even under a column of that name.
+pub fn read_result(
+    dialect: Dialect,
+    columns: &[ColumnMeta],
+    rows: &[Vec<Value>],
+    truncated: bool,
+) -> ResultPlan {
+    match dialect {
+        Dialect::Postgres => {}
+        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
+            return ResultPlan::None;
+        }
+    }
     let [column] = columns else {
         return ResultPlan::None;
     };
@@ -1789,7 +1801,7 @@ async fn a_typed_explain_reads_as_a_plan_in_text_and_in_json() {
         let StatementOutcome::Rows { columns, rows, truncated } = &outcome.results[0].outcome else {
             panic!("{text}: {:?}", outcome.results[0].outcome);
         };
-        let ResultPlan::Plan { plan, .. } = read_result(columns, rows, *truncated) else {
+        let ResultPlan::Plan { plan, .. } = read_result(tabletist_db::Dialect::Postgres, columns, rows, *truncated) else {
             panic!("{text}: no plan in {rows:?}");
         };
         assert_eq!(plan.analyzed(), analyzed, "{text}");
@@ -2075,7 +2087,7 @@ Add to the tests of `crates/tabletist-core/src/model.rs`, next to other `SqlTab`
             rows,
             truncated: false,
         }]);
-        assert!(sql.finish_run(request, Ok(outcome), None));
+        assert!(sql.finish_run(request, Ok(outcome), None, tabletist_db::Dialect::Postgres));
         let (plan, shown) = sql.shown_plan().unwrap();
         assert_eq!(plan.nodes.len(), 6);
         assert_eq!(shown, text.trim_end());
@@ -2101,7 +2113,7 @@ In `SqlRun` (model.rs:6290), after `pub on: Option<RanOn>,`:
     pub plan: tabletist_db::plan::ResultPlan,
 ```
 
-In `SqlRun::new`, before `Self {`:
+`SqlRun::new` takes the run's `dialect: tabletist_db::Dialect` as its last argument: only a PostgreSQL result is read as a plan. In `SqlRun::new`, before `Self {`:
 
 ```rust
         let plan = outcome
@@ -2113,7 +2125,7 @@ In `SqlRun::new`, before `Self {`:
                     columns,
                     rows,
                     truncated,
-                } => Some(tabletist_db::plan::read_result(columns, rows, *truncated)),
+                } => Some(tabletist_db::plan::read_result(dialect, columns, rows, *truncated)),
                 _ => None,
             })
             .unwrap_or_default();
@@ -2130,7 +2142,7 @@ In `SqlTab` (6622), after `pub pane: ResultPane,`:
 
 Initialise it with `PlanView::default()` wherever `SqlTab` is built (its constructor; the compiler lists the rest).
 
-In `finish_run` (6803), after `let in_flight = self.in_flight.take();`:
+`finish_run` (6803) takes the run's dialect too, as its last argument (`dialect: tabletist_db::Dialect`), and hands it to `SqlRun::new(ran, outcome, cancel, dialect)`. The app's call (app.rs:5937) passes the `dialect` it already has there (`workspace.driver.dialect()`); `fixtures.rs` and the model's tests pass `tabletist_db::Dialect::Postgres`. After `let in_flight = self.in_flight.take();`:
 
 ```rust
         self.plan_view = crate::plan_view::PlanView::default();
@@ -2184,7 +2196,8 @@ In `src/app.rs`, in the `Action` match after the `MoveStructureCursor` arm (2113
 
 - [ ] **Step 7: Run the tests to see them pass**
 
-Run: `~/.cargo/bin/cargo test -p tabletist-core --lib a_finished_run_reads plan_view::`
+Run: `~/.cargo/bin/cargo test -p tabletist-core --lib a_finished_run_reads`
+Then: `~/.cargo/bin/cargo test -p tabletist-core --lib plan_view::`
 Then: `~/.cargo/bin/cargo build`
 Expected: PASS, and the app builds.
 
@@ -2547,7 +2560,7 @@ Create `src/ui/plan_view.rs`:
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
 use tabletist_db::plan::Plan;
 
-use crate::i18n::{Locale, fill, gettext, ngettext, numbers};
+use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, numbers};
 use crate::keymap::Command;
 use crate::model::{Action, ConnTabId, TabId};
 use crate::plan_view::{PlanKey, PlanView};
@@ -2754,12 +2767,14 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
     let value_right = bar_right - bar_width - 12.0;
     let center = header.center().y;
     let (value_name, rows_name, estimate_name) = match (plan.timed, plan.analyzed()) {
-        (true, _) => ("Time (self)", "Rows", "Estimate"),
-        (false, true) => ("Cost (self)", "Rows", "Estimate"),
-        (false, false) => ("Cost (self)", "Rows (est.)", "Width"),
+        (true, _) => (msgid("Time (self)"), msgid("Rows"), msgid("Estimate")),
+        (false, true) => (msgid("Cost (self)"), msgid("Rows"), msgid("Estimate")),
+        (false, false) => (msgid("Cost (self)"), msgid("Rows (est.)"), msgid("Width")),
     };
-    let head = |text: &str| paint.text(paint.secondary(), &paint.said(gettext(locale, text).to_string()), palette.secondary);
-    widgets::paint_text(ui, header.left() + side, center, head("Operation"));
+    // A word picked at run time is marked with `msgid` where it is
+    // written, so `assets/i18n/update.sh` extracts it.
+    let head = |text: Msgid| paint.text(paint.secondary(), &paint.said(text.say(locale).to_string()), palette.secondary);
+    widgets::paint_text(ui, header.left() + side, center, head(msgid("Operation")));
     widgets::paint_text_right(ui, value_right, center, head(value_name));
     widgets::paint_text_right(ui, rows_right, center, head(rows_name));
     widgets::paint_text_right(ui, estimate_right, center, head(estimate_name));
@@ -2774,16 +2789,16 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
     };
     widgets::paint_text(ui, footer.left() + side, footer.center().y, paint.text(paint.secondary(), &paint.said(foot.to_string()), palette.secondary));
     let hints = [
-        (Command::MoveInPlan, "move"),
-        (Command::StepInPlan, "fold, open"),
-        (Command::OpenPlanDetails, "details"),
-        (Command::CopyPlan, "copy plan"),
-        (Command::ShowPlanRaw, "raw"),
+        (Command::MoveInPlan, msgid("move")),
+        (Command::StepInPlan, msgid("fold, open")),
+        (Command::OpenPlanDetails, msgid("details")),
+        (Command::CopyPlan, msgid("copy plan")),
+        (Command::ShowPlanRaw, msgid("raw")),
     ];
     let mut x = footer.right() - side;
     for (command, word) in hints.iter().rev() {
         let keys = crate::ui::keys::written(ui.ctx(), look, *command);
-        let word = paint.said(gettext(locale, word).to_string());
+        let word = paint.said(word.say(locale).to_string());
         x -= widgets::paint_text_right(ui, x, footer.center().y, paint.text(paint.secondary(), &word, palette.secondary)) + 4.0;
         x -= widgets::paint_text_right(ui, x, footer.center().y, paint.text(paint.body(), keys.as_str(), palette.text)) + 16.0;
     }
@@ -2823,6 +2838,9 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
                     let on_twisty = response.interact_pointer_pos().is_some_and(|at| twisty.contains(at));
                     let key = if on_twisty { PlanKey::Twisty(node) } else { PlanKey::At(node) };
                     actions.push(Action::PlanKey { tab, id, key });
+                    // A click gives Results the keys, as a click in the
+                    // DDL view does (ddl.rs:422): the arrows walk the tree.
+                    actions.push(Action::GridKeys(tab));
                 }
                 if !look.terminal {
                     widgets::hline(ui, line.x_range(), line.bottom() - 0.5, palette.outline);
@@ -2862,12 +2880,13 @@ fn draw_line(
     x += widgets::paint_text(ui, x, center, paint.text(paint.strong(), &item.operation, palette.text)) + 6.0;
     let sub = if folded && !item.children.is_empty() {
         let count = plan.descendants(node);
-        let (one, many) = if plan.timed {
-            ("{count} fast operation inside", "{count} fast operations inside")
+        // Each pair written in its own ngettext call, so both are extracted.
+        let inside = if plan.timed {
+            ngettext(locale, "{count} fast operation inside", "{count} fast operations inside", count)
         } else {
-            ("{count} cheap operation inside", "{count} cheap operations inside")
+            ngettext(locale, "{count} cheap operation inside", "{count} cheap operations inside", count)
         };
-        paint.said(fill(&ngettext(locale, one, many, count), &[("{count}", &numbers::number(locale, count))]))
+        paint.said(fill(&inside, &[("{count}", &numbers::number(locale, count))]))
     } else {
         plan.summary(node)
     };
@@ -2879,8 +2898,8 @@ fn draw_line(
     // The marks.
     let mut marks: Vec<(String, Color32)> = Vec::new();
     if plan.hottest == Some(node) {
-        let of = if plan.timed { "{percent} of time" } else { "{percent} of cost" };
-        marks.push((fill(&gettext(locale, of), &[("{percent}", &percent(plan.share(node)))]), palette.danger));
+        let of = if plan.timed { msgid("{percent} of time") } else { msgid("{percent} of cost") };
+        marks.push((fill(&of.say(locale), &[("{percent}", &percent(plan.share(node)))]), palette.danger));
     }
     if plan.far_off(node)
         && let Some(times) = plan.misestimate(node)
@@ -3032,13 +3051,18 @@ In `head` (340), put "Plan · " before the statement's line when the shown resul
 
 Keep the existing `info` as it is and wrap it as above. If `Words` has a plain `say(msgid)`, use it in place of `fill(…, &[])`.
 
-In the strip's words (2293), when the cut rows are a plan:
+In the strip's words (2293), when the cut rows are a plan. Show all reads it as a tree only where the strip offers Show all (`place.links.show_all`: a run that only read, of the text the editor still holds, on this connection); elsewhere, a run sent to write among them, the words do not promise it:
 
 ```rust
         let said = env.said(|words| {
-            if sql.plan_cut() {
+            if sql.plan_cut() && place.links.show_all {
                 words.fill(
                     msgid("Plan cut at {rows} lines. Show all reads it as a tree."),
+                    &[("{rows}", &rows.len().to_string())],
+                )
+            } else if sql.plan_cut() {
+                words.fill(
+                    msgid("Plan cut at {rows} lines."),
                     &[("{rows}", &rows.len().to_string())],
                 )
             } else {
@@ -3433,7 +3457,7 @@ The entries:
 - **Folded branches:** "{count} fast operation inside" / "{count} fast operations inside", "{count} cheap operation inside" / "{count} cheap operations inside".
 - **Footers:** "Time is per operation, children excluded, loops counted. Fast branches start folded.", "Cost is the planner's estimate in its own units, children excluded. Cheap branches start folded.", "The plan as PostgreSQL wrote it. Select to copy part of it.".
 - **Key hints:** "move", "fold, open", "details", "copy plan", "raw", "tree".
-- **Cut plan:** "Plan cut at {rows} lines. Show all reads it as a tree."
+- **Cut plan:** "Plan cut at {rows} lines. Show all reads it as a tree.", and without Show all "Plan cut at {rows} lines."
 - **The seven command names from Task 7.**
 
 Some may already exist ("Rows", "Width", "Estimate"). Then the template keeps one entry and nothing is added.
@@ -3473,7 +3497,7 @@ The operation that takes the most is marked in red with its share ("92% of time"
 
 :look[Use :key[↑] and :key[↓] to move, :key[←] and :key[→] to fold and open, and :key[Return] to see an operation's details. **Raw** (:key[⌃⌘2]) shows the plan as PostgreSQL wrote it, and **Copy plan** (:key[⌘C]) copies all of it.]{mac}:look[Use :key[↑] and :key[↓] to move, :key[←] and :key[→] to fold and open, and :key[Enter] to see an operation's details. **Raw** (:key[Alt+2]) shows the plan as PostgreSQL wrote it, and **Copy plan** (:key[Ctrl+C]) copies all of it.]{win linux}:look[`j`/`k` move, `h`/`l` fold and open, `enter` shows an operation's details, `r` shows the plan as PostgreSQL wrote it and `t` the tree again, and `yy` copies the plan.]{omarchy}
 
-Text plans and `FORMAT JSON` plans both show as a tree. A text plan longer than the row limit shows as rows; **Show all** reads it as a tree.
+Text plans and `FORMAT JSON` plans both show as a tree. A text plan longer than the row limit shows as rows; where **Show all** is offered (a run in Read-only), it reads the plan as a tree.
 ```
 
 Check the Windows and Linux chords against `keymap.label(Layout::Windows, …)` from Task 7's test. Copy the page's own form for `{win linux}` blocks from a neighbouring section.

@@ -1242,7 +1242,7 @@ async fn explained(connection: &Connection, text: &str) -> Plan {
     else {
         panic!("{text}: {:?}", last.outcome);
     };
-    match read_result(columns, rows, *truncated) {
+    match read_result(tabletist_db::Dialect::Postgres, columns, rows, *truncated) {
         ResultPlan::Plan { plan, .. } => plan,
         _ => panic!("{text}: no plan in {rows:?}"),
     }
@@ -1266,7 +1266,7 @@ async fn text_and_json_plans_read_alike() {
     // own transaction, so a SET LOCAL ends with it.
     let fixed = "SET LOCAL max_parallel_workers_per_gather = 0; ";
     let bitmap = "SET LOCAL enable_seqscan = off; SET LOCAL enable_indexscan = off; ";
-    let shapes: [(&str, &str, &str, &str, &[&str]); 9] = [
+    let shapes: [(&str, &str, &str, &str, &[&str]); 11] = [
         (
             "bitmap",
             "SELECT * FROM big WHERE id < 50",
@@ -1286,7 +1286,8 @@ async fn text_and_json_plans_read_alike() {
             "SELECT u.name, o.total FROM users u LEFT JOIN orders o ON o.user_id = u.id",
             "",
             "",
-            &["Left Join"],
+            // Or the planner hashes the users and joins the other way.
+            &["Left Join", "Right Join"],
         ),
         (
             "exists",
@@ -1323,6 +1324,21 @@ async fn text_and_json_plans_read_alike() {
             "",
             "",
             &["HashAggregate", "GroupAggregate"],
+        ),
+        (
+            "except",
+            "SELECT id FROM users EXCEPT SELECT user_id FROM orders",
+            "",
+            "",
+            &["SetOp Except"],
+        ),
+        (
+            "keyword aliases",
+            "SELECT \"user\".name FROM users AS \"user\" \
+             JOIN orders AS \"order\" ON \"order\".user_id = \"user\".id",
+            "",
+            "",
+            &["Join", "Nested Loop"],
         ),
         (
             "verbose join",

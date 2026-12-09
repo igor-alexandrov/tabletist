@@ -12,6 +12,7 @@ const READ: &[&str] = &[
     "Strategy",
     "Partial Mode",
     "Operation",
+    "Command",
     "Join Type",
     "Parallel Aware",
     "Async Capable",
@@ -273,6 +274,34 @@ fn text_of<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     object.get(key).and_then(Value::as_str)
 }
 
+/// The keywords `quote_identifier` quotes, as PostgreSQL 17 lists them
+/// (reserved, type or function names, and column names), in order. A
+/// server older than 17 quotes fewer, so an alias that is a newer keyword
+/// can read quoted here and plain in its text.
+#[rustfmt::skip]
+const RESERVED: &[&str] = &[
+    "all", "analyse", "analyze", "and", "any", "array", "as", "asc", "asymmetric", "authorization",
+    "between", "bigint", "binary", "bit", "boolean", "both", "case", "cast", "char", "character",
+    "check", "coalesce", "collate", "collation", "column", "concurrently", "constraint", "create",
+    "cross", "current_catalog", "current_date", "current_role", "current_schema", "current_time",
+    "current_timestamp", "current_user", "dec", "decimal", "default", "deferrable", "desc",
+    "distinct", "do", "else", "end", "except", "exists", "extract", "false", "fetch", "float",
+    "for", "foreign", "freeze", "from", "full", "grant", "greatest", "group", "grouping", "having",
+    "ilike", "in", "initially", "inner", "inout", "int", "integer", "intersect", "interval",
+    "into", "is", "isnull", "join", "json", "json_array", "json_arrayagg", "json_exists",
+    "json_object", "json_objectagg", "json_query", "json_scalar", "json_serialize", "json_table",
+    "json_value", "lateral", "leading", "least", "left", "like", "limit", "localtime",
+    "localtimestamp", "merge_action", "national", "natural", "nchar", "none", "normalize", "not",
+    "notnull", "null", "nullif", "numeric", "offset", "on", "only", "or", "order", "out", "outer",
+    "overlaps", "overlay", "placing", "position", "precision", "primary", "real", "references",
+    "returning", "right", "row", "select", "session_user", "setof", "similar", "smallint", "some",
+    "substring", "symmetric", "system_user", "table", "tablesample", "then", "time", "timestamp",
+    "to", "trailing", "treat", "trim", "true", "union", "unique", "user", "using", "values",
+    "varchar", "variadic", "verbose", "when", "where", "window", "with", "xmlattributes",
+    "xmlconcat", "xmlelement", "xmlexists", "xmlforest", "xmlnamespaces", "xmlparse", "xmlpi",
+    "xmlroot", "xmlserialize", "xmltable",
+];
+
 /// The name the text gives the node: `HashAggregate` for a hashed
 /// Aggregate, `Hash Left Join`, `Parallel Seq Scan`, `Index Scan Backward`.
 fn operation(object: &Map<String, Value>) -> String {
@@ -285,11 +314,17 @@ fn operation(object: &Map<String, Value>) -> String {
             _ => "Aggregate",
         }
         .to_owned(),
-        "SetOp" => match text_of(object, "Strategy") {
-            Some("Hashed") => "HashSetOp",
-            _ => "SetOp",
+        // `HashSetOp Except`, `SetOp Intersect All`.
+        "SetOp" => {
+            let name = match text_of(object, "Strategy") {
+                Some("Hashed") => "HashSetOp",
+                _ => "SetOp",
+            };
+            match text_of(object, "Command") {
+                Some(command) => format!("{name} {command}"),
+                None => name.to_owned(),
+            }
         }
-        .to_owned(),
         "ModifyTable" => text_of(object, "Operation").unwrap_or(node_type).to_owned(),
         other => other.to_owned(),
     };
@@ -315,13 +350,15 @@ fn operation(object: &Map<String, Value>) -> String {
 }
 
 /// An identifier as the text writes it: quoted unless it is lower case
-/// letters, digits and `_` not starting with a digit (`$` is not plain).
+/// letters, digits and `_` not starting with a digit (`$` is not plain),
+/// and not a keyword PostgreSQL reserves in any way.
 fn quoted(name: &str) -> String {
     let mut chars = name.chars();
     let plain = chars
         .next()
         .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && RESERVED.binary_search(&name).is_err();
     if plain {
         name.to_owned()
     } else {

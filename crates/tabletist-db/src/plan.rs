@@ -6,7 +6,7 @@
 mod json;
 mod text;
 
-use crate::{ColumnMeta, Value};
+use crate::{ColumnMeta, Dialect, Value};
 
 /// How far off an estimate must be, either way, to be marked.
 pub const FAR_OFF: f64 = 10.0;
@@ -196,9 +196,7 @@ impl Plan {
         let wall = |at: usize| spent(&self.nodes[at]).map(|ms| ms / divisor[at]);
         let mut cte_left: Vec<Option<f64>> = vec![None; count];
         let mut measures: Vec<(Option<f64>, Option<f64>)> = Vec::with_capacity(count);
-        #[allow(clippy::needless_range_loop)]
-        for at in 0..count {
-            let node = &self.nodes[at];
+        for (at, node) in self.nodes.iter().enumerate() {
             let own_ms = wall(at);
             // An InitPlan's or CTE's time is in the node that reads it,
             // except a Gather's InitPlans, which the Gather itself runs.
@@ -319,8 +317,8 @@ impl Plan {
     }
 
     /// The node holding the CTE that `node` reads, when it is a CTE Scan.
-    fn cte_read(&self, node: usize) -> Option<usize> {
-        let node = &self.nodes[node];
+    fn cte_read(&self, at: usize) -> Option<usize> {
+        let node = &self.nodes[at];
         if node.operation != "CTE Scan" {
             return None;
         }
@@ -344,10 +342,23 @@ impl Plan {
             }
             None => target.split(' ').next()?.to_owned(),
         };
+        // The CTE hangs under the query level that defines it: the scan
+        // itself or one of the nodes above it. The nearest is the one the
+        // scan reads, when two levels each define a CTE of that name.
         let label = format!("CTE {name}");
-        self.nodes
-            .iter()
-            .position(|other| other.label.as_deref() == Some(label.as_str()))
+        let mut level = Some(at);
+        while let Some(holder) = level {
+            let found = self.nodes[holder]
+                .children
+                .iter()
+                .copied()
+                .find(|&child| self.nodes[child].label.as_deref() == Some(label.as_str()));
+            if found.is_some() {
+                return found;
+            }
+            level = self.nodes[holder].parent;
+        }
+        None
     }
 
     /// Whether the plan ran (`EXPLAIN ANALYZE`): its rows are found, not
@@ -407,7 +418,7 @@ impl Plan {
     }
 
     /// Whether `node`'s branch starts folded: a branch, not the root,
-    /// under [`FOLD_BELOW`] of the plan's weight all together, with no
+    /// under 2% of the plan's weight all together, with no
     /// node in it marked (the hottest, or an estimate far off).
     pub fn starts_folded(&self, node: usize) -> bool {
         let first = &self.nodes[node];
@@ -494,10 +505,22 @@ pub enum ResultPlan {
     Cut,
 }
 
-/// Reads a statement's rows as a plan. PostgreSQL answers `EXPLAIN` in
-/// one column named `QUERY PLAN`: a row per line of text, or one cell of
-/// JSON. No other engine names a column so.
-pub fn read_result(columns: &[ColumnMeta], rows: &[Vec<Value>], truncated: bool) -> ResultPlan {
+/// Reads a statement's rows, from a database of `dialect`, as a plan.
+/// PostgreSQL answers `EXPLAIN` in one column named `QUERY PLAN`: a row
+/// per line of text, or one cell of JSON. Other engines' plans are not
+/// read, even under a column of that name.
+pub fn read_result(
+    dialect: Dialect,
+    columns: &[ColumnMeta],
+    rows: &[Vec<Value>],
+    truncated: bool,
+) -> ResultPlan {
+    match dialect {
+        Dialect::Postgres => {}
+        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
+            return ResultPlan::None;
+        }
+    }
     let [column] = columns else {
         return ResultPlan::None;
     };
@@ -652,6 +675,32 @@ mod tests {
             (plan.planning_ms, plan.execution_ms),
             (Some(0.1), Some(0.2))
         );
+    }
+
+    #[test]
+    fn a_marker_inside_a_quoted_alias_is_part_of_the_name() {
+        let plan = Plan::from_text(
+            "Seq Scan on t \"a (never executed)\"  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..2.0 rows=1 loops=1)\n",
+        )
+        .unwrap();
+        let node = &plan.nodes[0];
+        assert_eq!(node.target, "on t \"a (never executed)\"");
+        assert!(!node.never_executed);
+        assert!(close(node.self_ms.unwrap(), 2.0));
+    }
+
+    #[test]
+    fn a_cte_name_with_a_colon_still_labels_its_subplan() {
+        let plan = Plan::from_text(
+            "CTE Scan on \"a:b\"  (cost=0.00..1.00 rows=1 width=4)
+  CTE a:b
+    ->  Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)
+",
+        )
+        .unwrap();
+        assert_eq!(plan.nodes.len(), 2);
+        assert_eq!(plan.nodes[1].label.as_deref(), Some("CTE a:b"));
+        assert!(plan.nodes[0].properties.is_empty());
     }
 
     #[test]
@@ -873,6 +922,19 @@ mod tests {
         assert_eq!(
             node(r#""Node Type": "Subquery Scan", "Alias": "recent""#),
             "Subquery Scan | on recent"
+        );
+        assert_eq!(
+            node(r#""Node Type": "SetOp", "Strategy": "Hashed", "Command": "Except All""#),
+            "HashSetOp Except All | "
+        );
+        // A keyword is quoted as the text quotes it; a plain name is not.
+        assert_eq!(
+            node(r#""Node Type": "Seq Scan", "Relation Name": "orders", "Alias": "select""#),
+            "Seq Scan | on orders \"select\""
+        );
+        assert_eq!(
+            node(r#""Node Type": "Seq Scan", "Relation Name": "users", "Alias": "name""#),
+            "Seq Scan | on users name"
         );
         assert_eq!(
             node(r#""Node Type": "CTE Scan", "CTE Name": "recent", "Alias": "r""#),
@@ -1407,32 +1469,91 @@ Execution Time: 1.0 ms
     #[test]
     fn rows_in_one_query_plan_column_are_a_plan() {
         let (columns, rows) = plan_rows(ANALYZE);
-        let ResultPlan::Plan { plan, text } = read_result(&columns, &rows, false) else {
+        let ResultPlan::Plan { plan, text } =
+            read_result(Dialect::Postgres, &columns, &rows, false)
+        else {
             panic!("no plan");
         };
         assert_eq!(plan.nodes.len(), 6);
         assert_eq!(text, ANALYZE.trim_end());
         // FORMAT JSON: one cell.
         let json = vec![vec![Value::Text(ANALYZE_JSON.into())]];
-        let ResultPlan::Plan { plan, .. } = read_result(&columns, &json, false) else {
+        let ResultPlan::Plan { plan, .. } = read_result(Dialect::Postgres, &columns, &json, false)
+        else {
             panic!("no plan");
         };
         assert_eq!(plan.nodes.len(), 6);
     }
 
     #[test]
+    fn only_postgresql_rows_are_read_as_a_plan() {
+        // `SELECT 'Seq Scan on t' AS "QUERY PLAN"` names its column so too.
+        let (columns, rows) = plan_rows(ANALYZE);
+        for dialect in [
+            Dialect::MySql,
+            Dialect::Sqlite,
+            Dialect::BigQuery,
+            Dialect::DuckDb,
+        ] {
+            assert_eq!(
+                read_result(dialect, &columns, &rows, false),
+                ResultPlan::None,
+                "{dialect:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cte_is_found_in_the_query_level_that_defines_it() {
+        // Each operand of the UNION ALL defines its own x: each scan reads
+        // its own, and each CTE's time is taken off its own reader.
+        let text = "Append  (cost=0.00..2.00 rows=2 width=4) (actual time=0.0..60.0 rows=2 loops=1)
+  ->  CTE Scan on x  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..10.5 rows=1 loops=1)
+        CTE x
+          ->  Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..10.0 rows=1 loops=1)
+  ->  CTE Scan on x x_1  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..49.0 rows=1 loops=1)
+        CTE x
+          ->  Seq Scan on u  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..48.0 rows=1 loops=1)
+";
+        let plan = Plan::from_text(text).unwrap();
+        let own: Vec<f64> = plan.nodes.iter().map(|n| n.self_ms.unwrap()).collect();
+        for (got, want) in own.iter().zip([0.5, 0.5, 10.0, 1.0, 48.0]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert_eq!(plan.hottest, Some(4));
+    }
+
+    #[test]
     fn a_cut_plan_and_other_rows_are_not_read() {
         let (columns, rows) = plan_rows(ANALYZE);
-        assert_eq!(read_result(&columns, &rows, true), ResultPlan::Cut);
+        assert_eq!(
+            read_result(Dialect::Postgres, &columns, &rows, true),
+            ResultPlan::Cut
+        );
         let mut other = columns.clone();
         other[0].name = "plan".to_owned();
-        assert_eq!(read_result(&other, &rows, false), ResultPlan::None);
+        assert_eq!(
+            read_result(Dialect::Postgres, &other, &rows, false),
+            ResultPlan::None
+        );
         let two = [columns.clone(), columns.clone()].concat();
-        assert_eq!(read_result(&two, &rows, false), ResultPlan::None);
-        assert_eq!(read_result(&columns, &[], false), ResultPlan::None);
+        assert_eq!(
+            read_result(Dialect::Postgres, &two, &rows, false),
+            ResultPlan::None
+        );
+        assert_eq!(
+            read_result(Dialect::Postgres, &columns, &[], false),
+            ResultPlan::None
+        );
         let yaml = plan_rows("- Plan: \n    Node Type: \"Sort\"").1;
-        assert_eq!(read_result(&columns, &yaml, false), ResultPlan::None);
+        assert_eq!(
+            read_result(Dialect::Postgres, &columns, &yaml, false),
+            ResultPlan::None
+        );
         let null = vec![vec![Value::Null]];
-        assert_eq!(read_result(&columns, &null, false), ResultPlan::None);
+        assert_eq!(
+            read_result(Dialect::Postgres, &columns, &null, false),
+            ResultPlan::None
+        );
     }
 }
