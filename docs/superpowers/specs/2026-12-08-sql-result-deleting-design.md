@@ -753,28 +753,29 @@ Each its own plan and pull request, each passing every check:
    `DescribeResultTable`. Nothing visible. The plan
    (`docs/superpowers/plans/2026-12-08-sql-result-deleting-1-origins.md`)
    was extended while it was carried out (Tasks 4b, 7c and 7d), as the
-   reviews found what the table above lists. The commits, in order:
+   reviews found what the table above lists. The commits, in order
+   (`git log 4b7db4eb..` on the branch; the log is the list, and this
+   copy ends at the commit before the one that wrote it):
+   - Spec and slice 1 plan for deleting a SQL result's rows
    - Say which table each result column was read from, where known
+   - Link result_table from the docs only once it exists, in the plan
    - Say which PostgreSQL relation each result column was read from
    - Say which MySQL table each result column was read from
-   - Refuse a MySQL result read in a run that makes a temporary table, in
-     the spec
+   - Refuse a MySQL result read in a run that makes a temporary table, in the spec
    - Say which SQLite table each result column was read from
-   - Read whether a statement is one SELECT from one table, and how its
-     key is shown
+   - Read whether a statement is one SELECT from one table, and how its key is shown
    - Say which column each result column was read from
    - Refuse an aggregate a subquery counts in the outer query
-   - Say what a MySQL result column's origin proves, and refuse one
-     without a schema
-   - Name the table a result was read from, with its kind, columns and
-     database
-   - Delete a result's row only while it holds what the result showed, in
-     the spec
-   - Decide whether a result's rows may be deleted, from the run to the
-     key
+   - Say what a MySQL result column's origin proves, and refuse one without a schema
+   - Name the table a result was read from, with its kind, columns and database
+   - Delete a result's row only while it holds what the result showed, in the spec
+   - Decide whether a result's rows may be deleted, from the run to the key
    - Delete a result's row only while it holds what the result showed
-   - the backend's `DescribeResultTable`, and `RowDelete::expected` as an
-     `Option`
+   - Describe the table a SQL result was read from, in the backend
+   - Say in the spec and the plan what slice 1 built and what slice 2 must do
+   - Build the shots with a result's origins
+   - Keep the deleting checks' parts inside tabletist-db
+   - Give no origins where SQLite's temp lookup fails
 2. **Not built.** The app: `ResultTarget` on the run's own session,
    `Table` over slices, `expected` from every column read from the table,
    the new locks and messages, `Note::Changed` with its rows, `Edited`
