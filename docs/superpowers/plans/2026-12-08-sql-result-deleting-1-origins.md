@@ -1758,3 +1758,29 @@ Everything visible: `ResultTarget` on `SqlTab`, `edit::Table` over a
 result, the new `Lock`s, the reducers, the grid, the keys, the messages
 and the website. That is slice 2, its own plan, written once this one is
 merged.
+
+## Changed during execution
+
+Adversarial reviews built, on the real servers, results that passed the
+plan's checks and still showed keys naming other rows. The spec records
+each case and the decision it led to; these tasks were added or grew:
+
+- **Task 4b (added):** each driver reports the column a result column was
+  read from, not only the table (`Origin { table, column }`, the field
+  renamed `origins`). PostgreSQL by `attnum`, MySQL by `org_name` (none
+  without a schema), SQLite by its origin name.
+- **Tasks 5 and 6 (grew):** `one_table` also refuses grouping, `DISTINCT`,
+  aggregates (a token scan, subqueries included), `FROM ONLY`, a renaming
+  table alias and executable comments; `names_table` became `reads_table`;
+  `makes_temporary_table` was added.
+- **Task 7 (grew):** `ResultTable` carries the relation's `columns`
+  (PostgreSQL), the `session_schema` (MySQL) and the `origin` it was asked
+  for; SQLite decides a temp shadow inside the run (`unshadowed`, not for
+  an agent's run) and again when asked.
+- **Task 7c (added):** `the_table`, `key_read`, and the two entry points
+  `shown_table` and `shown_key` with `NotDeletable`, including `NotLast`
+  and, on MySQL and MariaDB, `WriteRun`; end-to-end tests on every engine.
+- **Task 7d (added, decided 2026-12-09):** the value check:
+  `RowDelete::expected`, compared with the locked row; `WriteOutcome::Changed`.
+- **Task 9:** the spec was rewritten to what was built and what slice 2
+  must do.
