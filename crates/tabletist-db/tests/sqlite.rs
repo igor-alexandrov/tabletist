@@ -6,10 +6,10 @@
 use std::time::Duration;
 
 use tabletist_db::{
-    Access, CellChange, ChangeSet, Conflict, ConnectSpec, Connection, Dialect, Driver, Error,
-    Filter, FilterOp, HostKeys, InsertValue, NewValue, ObjectRef, RowChange, RowInsert, RowQuery,
-    ScriptEnd, ScriptMode, Secrets, Sort, SortDir, StatementOutcome, StopFlag, TableOrigin, Value,
-    ValueKind, WriteOutcome,
+    Access, CellChange, ChangeSet, ColumnOrigin, Conflict, ConnectSpec, Connection, Dialect,
+    Driver, Error, Filter, FilterOp, HostKeys, InsertValue, NewValue, ObjectRef, RowChange,
+    RowInsert, RowQuery, ScriptEnd, ScriptMode, Secrets, Sort, SortDir, StatementOutcome, StopFlag,
+    TableOrigin, Value, ValueKind, WriteOutcome,
 };
 
 async fn fixture_as(access: Access) -> (Connection, tempfile::TempDir) {
@@ -3924,6 +3924,16 @@ async fn a_results_columns_say_the_table_they_were_read_from() {
     assert_eq!(rows.table_of(0), Some(&users));
     assert_eq!(rows.table_of(1), Some(&users), "through an alias");
     assert_eq!(rows.table_of(2), None, "an expression");
+    let column = |rows: &StatementOutcome, index: usize| {
+        rows.origin_of(index).map(|origin| origin.column.clone())
+    };
+    assert_eq!(column(rows, 0), Some(ColumnOrigin::Named("id".into())));
+    assert_eq!(
+        column(rows, 1),
+        Some(ColumnOrigin::Named("email".into())),
+        "through an alias"
+    );
+    assert_eq!(column(rows, 2), None, "an expression");
     // SQLite names a view's column after the table under it, and a
     // UNION's after its leftmost SELECT, which is why a later slice reads
     // the statement's text as well.
@@ -3956,4 +3966,34 @@ async fn a_results_columns_say_the_table_they_were_read_from() {
         Some(&TableOrigin::Named(ObjectRef::new("temp", "users"))),
         "a temporary table"
     );
+    // A view that shows `email` as `id` names the table under it, and the
+    // column it was read from.
+    let outcome = write(
+        &writable,
+        "CREATE TEMP VIEW books_v AS SELECT email AS id, name FROM main.users; \
+         SELECT * FROM books_v",
+    )
+    .await
+    .unwrap();
+    let rows = last_rows(&outcome);
+    assert_eq!(rows.table_of(0), Some(&users), "through a view");
+    assert_eq!(
+        column(rows, 0),
+        Some(ColumnOrigin::Named("email".into())),
+        "a column shown under another's name"
+    );
+    // The same view named as the table it reads: the table alone looks
+    // right, which is why the column is checked as well. (A connection of
+    // its own: the temporary table above is still there.)
+    let (shadowing, _dir) = fixture_as(Access::Writable).await;
+    let outcome = write(
+        &shadowing,
+        "CREATE TEMP VIEW users AS SELECT email AS id FROM main.users; \
+         SELECT * FROM users",
+    )
+    .await
+    .unwrap();
+    let rows = last_rows(&outcome);
+    assert_eq!(rows.table_of(0), Some(&users), "a view that shadows users");
+    assert_eq!(column(rows, 0), Some(ColumnOrigin::Named("email".into())));
 }

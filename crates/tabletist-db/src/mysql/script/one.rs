@@ -15,7 +15,7 @@ use mysql_async::{QueryResult, TextProtocol};
 
 use super::super::{
     LONGEST, UNKNOWN_SYSTEM_VARIABLE, WRONG_ARGUMENTS, column_metas, from_row, hex_literal, lossy,
-    query_error, status, table_origins, text_values,
+    origins, query_error, status, text_values,
 };
 use super::{
     Ended, Fence, SessionKind, Standing, Unfinished, closing, counts_rows, driver_parameter, end,
@@ -342,7 +342,7 @@ fn missing() -> Error {
 /// [`lossy`]) or is not what the server writes for its type.
 fn answered(answer: &mut Heard, text: &str, limit: usize) -> Option<StatementOutcome> {
     let columns = column_metas(&answer.columns);
-    let tables = table_origins(&answer.columns);
+    let origins = origins(&answer.columns);
     if columns.is_empty() {
         return Some(StatementOutcome::Done {
             affected: counts_rows(text).then_some(answer.affected),
@@ -370,7 +370,7 @@ fn answered(answer: &mut Heard, text: &str, limit: usize) -> Option<StatementOut
         columns,
         rows,
         truncated,
-        tables,
+        origins,
     })
 }
 

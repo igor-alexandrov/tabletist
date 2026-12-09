@@ -140,6 +140,23 @@ pub enum TableOrigin {
     Named(ObjectRef),
 }
 
+/// Where a result column was read from, as the database said: its table
+/// and the table's column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    pub table: TableOrigin,
+    pub column: ColumnOrigin,
+}
+
+/// The table's column a result column was read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ColumnOrigin {
+    /// PostgreSQL: the column's number in its table (`attnum`).
+    Number(i16),
+    /// MySQL, MariaDB and SQLite: the column's own name, through an alias.
+    Named(String),
+}
+
 /// The table a [`TableOrigin`] names, with its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultTable {
@@ -159,9 +176,9 @@ pub enum StatementOutcome {
         columns: Vec<ColumnMeta>,
         rows: Vec<Vec<Value>>,
         truncated: bool,
-        /// Each column's table, where the database said: empty, or as long
-        /// as `columns`. Ask [`StatementOutcome::table_of`].
-        tables: Vec<Option<TableOrigin>>,
+        /// Where each column was read from, where the database said: empty,
+        /// or as long as `columns`. Ask [`StatementOutcome::origin_of`].
+        origins: Vec<Option<Origin>>,
     },
     /// A statement without a result set, with the rows it affected when
     /// the database says (`None` when it has no meaningful count), and the
@@ -183,22 +200,28 @@ pub enum StatementOutcome {
 }
 
 impl StatementOutcome {
-    /// The table the result column `column` was read from, where the
-    /// database said. `None` for an expression's column, for an outcome
-    /// that does not know, and for every outcome without rows.
-    pub fn table_of(&self, column: usize) -> Option<&TableOrigin> {
+    /// Where the result column `column` was read from, where the database
+    /// said. `None` for an expression's column, for an outcome that does
+    /// not know, and for every outcome without rows.
+    pub fn origin_of(&self, column: usize) -> Option<&Origin> {
         match self {
             Self::Rows {
-                columns, tables, ..
+                columns, origins, ..
             } => {
                 debug_assert!(
-                    tables.is_empty() || tables.len() == columns.len(),
-                    "a result's tables are none, or one a column"
+                    origins.is_empty() || origins.len() == columns.len(),
+                    "a result's origins are none, or one a column"
                 );
-                tables.get(column)?.as_ref()
+                origins.get(column)?.as_ref()
             }
             Self::Done { .. } | Self::Error { .. } | Self::Cancelled => None,
         }
+    }
+
+    /// The table the result column `column` was read from, where the
+    /// database said.
+    pub fn table_of(&self, column: usize) -> Option<&TableOrigin> {
+        self.origin_of(column).map(|origin| &origin.table)
     }
 }
 
@@ -442,25 +465,34 @@ mod origin_tests {
     }
 
     #[test]
-    fn a_column_says_its_table_only_where_the_database_said_it() {
+    fn a_column_says_where_it_was_read_from_only_where_the_database_said_it() {
         let users = TableOrigin::Named(ObjectRef::new("main", "users"));
+        let origin = Origin {
+            table: users.clone(),
+            column: ColumnOrigin::Named("email".into()),
+        };
         let rows = StatementOutcome::Rows {
             columns: vec![column("id"), column("next")],
             rows: Vec::new(),
             truncated: false,
-            tables: vec![Some(users.clone()), None],
+            origins: vec![Some(origin.clone()), None],
         };
+        assert_eq!(rows.origin_of(0), Some(&origin));
         assert_eq!(rows.table_of(0), Some(&users));
+        assert_eq!(rows.origin_of(1), None);
         assert_eq!(rows.table_of(1), None);
+        assert_eq!(rows.origin_of(2), None);
         assert_eq!(rows.table_of(2), None);
         // An outcome that does not know says nothing of any column.
         let unknown = StatementOutcome::Rows {
             columns: vec![column("id")],
             rows: Vec::new(),
             truncated: false,
-            tables: Vec::new(),
+            origins: Vec::new(),
         };
+        assert_eq!(unknown.origin_of(0), None);
         assert_eq!(unknown.table_of(0), None);
+        assert_eq!(StatementOutcome::Cancelled.origin_of(0), None);
         assert_eq!(StatementOutcome::Cancelled.table_of(0), None);
     }
 }

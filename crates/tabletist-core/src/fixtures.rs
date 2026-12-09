@@ -665,7 +665,7 @@ pub fn rows_outcome(rows: usize) -> tabletist_db::StatementOutcome {
         columns: page.columns,
         rows: page.rows,
         truncated: false,
-        tables: Vec::new(),
+        origins: Vec::new(),
     }
 }
 
@@ -676,7 +676,7 @@ pub fn cut_outcome(rows: usize) -> tabletist_db::StatementOutcome {
         columns: page.columns,
         rows: page.rows,
         truncated: true,
-        tables: Vec::new(),
+        origins: Vec::new(),
     }
 }
 

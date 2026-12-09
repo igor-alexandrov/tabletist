@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use mysql_async::prelude::Queryable;
 use tabletist_db::{
-    Access, ConnectSpec, Connection, Driver, Error, HostKeys, ObjectKind, Secrets, TableOrigin,
-    TlsMode,
+    Access, ColumnOrigin, ConnectSpec, Connection, Driver, Error, HostKeys, ObjectKind, Secrets,
+    TableOrigin, TlsMode,
 };
 use tokio::sync::OnceCell;
 
@@ -5007,6 +5007,29 @@ async fn a_results_columns_say_the_table_they_were_read_from() {
             "through an alias"
         );
         assert_eq!(rows.table_of(2), None, "an expression");
+        let column = |index: usize| rows.origin_of(index).map(|origin| origin.column.clone());
+        assert_eq!(column(0), Some(ColumnOrigin::Named("id".into())));
+        assert_eq!(
+            column(1),
+            Some(ColumnOrigin::Named("email".into())),
+            "through an alias"
+        );
+        assert_eq!(column(2), None, "an expression");
+        // The column shown as `id` is read from `email`.
+        let outcome = run(
+            &connection,
+            &format!("{prefix}SELECT email AS id FROM users"),
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            last_rows(&outcome)
+                .origin_of(0)
+                .map(|origin| origin.column.clone()),
+            Some(ColumnOrigin::Named("email".into())),
+            "a column shown under another's name"
+        );
         // Another database's table, by its own database.
         let outcome = run(
             &connection,
@@ -5037,4 +5060,55 @@ async fn a_results_columns_say_the_table_they_were_read_from() {
             )))
         );
     }
+}
+
+/// An invisible column is left out of `*`, so `SELECT *, author_id AS id`
+/// shows another column under the key's name. Each server that knows
+/// INVISIBLE says which column the one named `id` was read from.
+#[tokio::test]
+async fn a_column_shown_under_an_invisible_keys_name_says_what_it_was_read_from() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let mut admin = admin().await;
+    admin
+        .query_drop("DROP TABLE IF EXISTS inv_key")
+        .await
+        .unwrap();
+    // MariaDB wants an invisible column to have a default; MySQL takes it
+    // without one.
+    let mut refused = Vec::new();
+    for ddl in [
+        "CREATE TABLE inv_key (id INT INVISIBLE PRIMARY KEY, author_id INT, title TEXT)",
+        "CREATE TABLE inv_key (id INT INVISIBLE DEFAULT 0 PRIMARY KEY, author_id INT, title TEXT)",
+    ] {
+        match admin.query_drop(ddl).await {
+            Ok(()) => break,
+            Err(error) => refused.push(error.to_string()),
+        }
+    }
+    if refused.len() == 2 {
+        println!("skipped: this server has no INVISIBLE columns: {refused:?}");
+        return;
+    }
+    admin
+        .query_drop("INSERT INTO inv_key (id, author_id, title) VALUES (1, 7, 'a')")
+        .await
+        .unwrap();
+    let outcome = run(&connection, "SELECT *, author_id AS id FROM inv_key", 10).await;
+    admin.query_drop("DROP TABLE inv_key").await.unwrap();
+    let outcome = outcome.unwrap();
+    let rows = last_rows(&outcome);
+    let StatementOutcome::Rows { columns, .. } = rows else {
+        panic!("a result: {rows:?}");
+    };
+    let shown = columns
+        .iter()
+        .position(|column| column.name == "id")
+        .unwrap();
+    assert_eq!(
+        rows.origin_of(shown).map(|origin| origin.column.clone()),
+        Some(ColumnOrigin::Named("author_id".into())),
+        "{columns:?}"
+    );
 }

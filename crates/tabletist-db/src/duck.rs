@@ -1389,7 +1389,7 @@ fn script(
                     columns,
                     rows,
                     truncated,
-                    tables: Vec::new(),
+                    origins: Vec::new(),
                 },
                 false,
             ),

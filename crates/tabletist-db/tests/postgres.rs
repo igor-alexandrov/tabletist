@@ -982,7 +982,8 @@ async fn a_cancel_lands_before_it_returns_over_tls() {
 }
 
 use tabletist_db::{
-    Dialect, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StopFlag, TableOrigin,
+    ColumnOrigin, Dialect, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StopFlag,
+    TableOrigin,
 };
 
 /// A writable session for arranging and probing, outside the adapter.
@@ -4268,6 +4269,29 @@ async fn a_results_columns_say_the_table_they_were_read_from() {
         "through an alias"
     );
     assert_eq!(rows.table_of(2), None, "an expression");
+    // The column's number in `users` (`id`, then `email`), through an alias.
+    assert_eq!(
+        rows.origin_of(0).map(|origin| &origin.column),
+        Some(&ColumnOrigin::Number(1))
+    );
+    assert_eq!(
+        rows.origin_of(1).map(|origin| &origin.column),
+        Some(&ColumnOrigin::Number(2)),
+        "through an alias"
+    );
+    assert_eq!(rows.origin_of(2), None, "an expression");
+    // The column shown as `id` is read from `email`: the table alone looks
+    // right, the column says otherwise.
+    let outcome = run(&connection, "SELECT email AS id FROM users", 10)
+        .await
+        .unwrap();
+    let rows = last_rows(&outcome);
+    assert_eq!(rows.table_of(0), Some(&TableOrigin::Oid(users)));
+    assert_eq!(
+        rows.origin_of(0).map(|origin| &origin.column),
+        Some(&ColumnOrigin::Number(2)),
+        "a column shown under another's name"
+    );
     // A run that writes reads its rows another way (no cursor), and says
     // the same.
     let Some(writable) = connect_as(Access::Writable).await else {
@@ -4277,6 +4301,12 @@ async fn a_results_columns_say_the_table_they_were_read_from() {
     assert_eq!(
         last_rows(&outcome).table_of(0),
         Some(&TableOrigin::Oid(users))
+    );
+    assert_eq!(
+        last_rows(&outcome)
+            .origin_of(0)
+            .map(|origin| &origin.column),
+        Some(&ColumnOrigin::Number(1))
     );
 }
 

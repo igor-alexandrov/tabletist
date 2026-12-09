@@ -807,7 +807,7 @@ impl Adapter for Conn {
                             columns,
                             rows,
                             truncated,
-                            tables: Vec::new(),
+                            origins: Vec::new(),
                         },
                     });
                 }
@@ -863,7 +863,7 @@ impl Adapter for Conn {
                         columns,
                         rows,
                         truncated,
-                        tables: Vec::new(),
+                        origins: Vec::new(),
                     },
                 });
             }

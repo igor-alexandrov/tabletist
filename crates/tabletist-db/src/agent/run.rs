@@ -100,7 +100,7 @@ pub(crate) fn answer(outcome: ScriptOutcome, stop: &StopFlag) -> Result<Answer> 
             columns,
             rows,
             truncated,
-            tables: _,
+            origins: _,
         } => Ok(Answer {
             columns,
             masked: Vec::new(),
@@ -200,7 +200,7 @@ mod tests {
             }],
             rows: vec![vec![Value::Text("Lanterns".into())]],
             truncated: true,
-            tables: Vec::new(),
+            origins: Vec::new(),
         }
     }
 

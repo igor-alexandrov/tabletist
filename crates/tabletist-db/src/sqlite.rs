@@ -19,11 +19,11 @@ use crate::agent::{
 };
 use crate::script::{cancelled_commit, cleanup_failed};
 use crate::{
-    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta, Ddl,
-    Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED, Named, ObjectInfo,
-    ObjectKind, ObjectRef, ReferencingKey, Result, RowPage, RowQuery, ScriptEnd, ScriptMode,
-    ScriptOutcome, StatementOutcome, StatementResult, StopFlag, Structure, TableOrigin, Value,
-    ValueKind, WriteOutcome, column_class,
+    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta,
+    ColumnOrigin, Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED,
+    Named, ObjectInfo, ObjectKind, ObjectRef, Origin, ReferencingKey, Result, RowPage, RowQuery,
+    ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StatementResult, StopFlag, Structure,
+    TableOrigin, Value, ValueKind, WriteOutcome, column_class,
 };
 
 mod fence;
@@ -521,7 +521,7 @@ fn statement(
         }
     }
     let columns = checked_columns(connection, &statement, text)?;
-    let tables = table_origins(&columns);
+    let origins = origins(&columns);
     let declared: Vec<(String, String)> = columns
         .into_iter()
         .map(|column| (column.name, column.decl_type))
@@ -551,7 +551,7 @@ fn statement(
         columns: column_metas(declared, &values),
         rows: values,
         truncated,
-        tables,
+        origins,
     })
 }
 
@@ -675,22 +675,25 @@ fn declared_columns(
         .collect())
 }
 
-/// Each result column's table, as SQLite says: through a view to the
-/// table under it, and for a compound SELECT its leftmost's. None for an
-/// expression's column, and for a database or table name that was not
-/// UTF-8 (read with U+FFFD, it could name another table).
-fn table_origins(columns: &[tabletist_sqlite_ffi::ResultColumn]) -> Vec<Option<TableOrigin>> {
+/// Each result column's table and column, as SQLite says: through a view
+/// to the table under it, and for a compound SELECT its leftmost's. None
+/// for an expression's column, and for a database, table or column name
+/// that was not UTF-8 (read with U+FFFD, it could name another one).
+fn origins(columns: &[tabletist_sqlite_ffi::ResultColumn]) -> Vec<Option<Origin>> {
     columns
         .iter()
         .map(|column| {
             let origin = column.origin.as_ref()?;
             let lossy = |name: &str| name.contains('\u{FFFD}');
-            (!lossy(&origin.database) && !lossy(&origin.table)).then(|| {
-                TableOrigin::Named(ObjectRef::new(
-                    origin.database.clone(),
-                    origin.table.clone(),
-                ))
-            })
+            (!lossy(&origin.database) && !lossy(&origin.table) && !lossy(&origin.column)).then(
+                || Origin {
+                    table: TableOrigin::Named(ObjectRef::new(
+                        origin.database.clone(),
+                        origin.table.clone(),
+                    )),
+                    column: ColumnOrigin::Named(origin.column.clone()),
+                },
+            )
         })
         .collect()
 }
@@ -2045,35 +2048,40 @@ fn foreign_keys(
 
 #[cfg(test)]
 mod tests {
-    use super::{code_only, counts_changes, named, table_origins};
-    use crate::{Error, ObjectRef, TableOrigin};
+    use super::{code_only, counts_changes, named, origins};
+    use crate::{ColumnOrigin, Error, ObjectRef, Origin, TableOrigin};
     use rusqlite::ErrorCode;
-    use tabletist_sqlite_ffi::{Origin, ResultColumn};
+    use tabletist_sqlite_ffi::{Origin as Found, ResultColumn};
 
     #[test]
-    fn a_name_that_was_not_utf8_gives_no_table() {
-        let column = |database: &str, table: &str| ResultColumn {
+    fn a_name_that_was_not_utf8_gives_no_origin() {
+        let column = |database: &str, table: &str, name: &str| ResultColumn {
             name: "id".into(),
             decl_type: String::new(),
-            origin: Some(Origin {
+            origin: Some(Found {
                 database: database.into(),
                 table: table.into(),
-                column: "id".into(),
+                column: name.into(),
             }),
         };
         let expression = ResultColumn {
             origin: None,
-            ..column("main", "t")
+            ..column("main", "t", "id")
         };
         assert_eq!(
-            table_origins(&[
-                column("main", "users"),
-                column("main", "us\u{FFFD}rs"),
-                column("ma\u{FFFD}n", "users"),
+            origins(&[
+                column("main", "users", "email"),
+                column("main", "us\u{FFFD}rs", "email"),
+                column("ma\u{FFFD}n", "users", "email"),
+                column("main", "users", "em\u{FFFD}il"),
                 expression,
             ]),
             vec![
-                Some(TableOrigin::Named(ObjectRef::new("main", "users"))),
+                Some(Origin {
+                    table: TableOrigin::Named(ObjectRef::new("main", "users")),
+                    column: ColumnOrigin::Named("email".into()),
+                }),
+                None,
                 None,
                 None,
                 None

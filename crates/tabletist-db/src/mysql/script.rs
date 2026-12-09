@@ -11,8 +11,8 @@ use mysql_async::{Params, QueryResult, TextProtocol};
 use mysql_common::named_params::ParsedNamedParams;
 
 use super::{
-    Conn, READ_ONLY, Session, UNKNOWN_SYSTEM_VARIABLE, column_metas, execute, from_row,
-    prepare_session, query_error, row_values, status, table_origins,
+    Conn, READ_ONLY, Session, UNKNOWN_SYSTEM_VARIABLE, column_metas, execute, from_row, origins,
+    prepare_session, query_error, row_values, status,
 };
 use crate::agent::{Limits, Param, Read, Sent, count_mismatch};
 use crate::script::{cannot_start, cleanup_failed, retry_cancelled, statement_failed};
@@ -1198,7 +1198,7 @@ async fn run_statement(
     // From the result, not the prepared statement: EXPLAIN prepares
     // without columns.
     let columns = column_metas(result.columns_ref());
-    let tables = table_origins(result.columns_ref());
+    let origins = origins(result.columns_ref());
     if columns.is_empty() {
         let affected = result.affected_rows();
         let warnings = result.warnings();
@@ -1231,7 +1231,7 @@ async fn run_statement(
         columns,
         rows,
         truncated,
-        tables,
+        origins,
     })
 }
 
