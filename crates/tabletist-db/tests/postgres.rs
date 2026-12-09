@@ -982,8 +982,8 @@ async fn a_cancel_lands_before_it_returns_over_tls() {
 }
 
 use tabletist_db::{
-    ColumnOrigin, Dialect, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StopFlag,
-    TableOrigin,
+    ColumnOrigin, Dialect, ResultTable, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome,
+    StopFlag, TableOrigin,
 };
 
 /// A writable session for arranging and probing, outside the adapter.
@@ -4330,4 +4330,122 @@ async fn a_table_found_through_the_runs_own_search_path_is_the_one_read() {
             last_rows(&outcome)
         );
     };
+}
+
+/// The table the first column of `text`'s last statement was read from.
+async fn first_origin(connection: &Connection, text: &str) -> TableOrigin {
+    let outcome = run(connection, text, 10).await.unwrap();
+    last_rows(&outcome)
+        .table_of(0)
+        .cloned()
+        .expect("a column of a relation")
+}
+
+#[tokio::test]
+async fn a_results_table_is_named_by_its_oid() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let origin = |text| first_origin(&connection, text);
+    let users = origin("SELECT id FROM users").await;
+    let mut table = connection.result_table(&users).await.unwrap();
+    assert_eq!(&table.columns[..2], [(1, "id".into()), (2, "email".into())]);
+    table.columns.clear();
+    assert_eq!(
+        table,
+        ResultTable {
+            object: ObjectRef::new("public", "users"),
+            kind: ObjectKind::Table,
+            apart: false,
+            columns: Vec::new(),
+            session_schema: None,
+        }
+    );
+    let invoices = origin("SET search_path = billing; SELECT * FROM invoices").await;
+    assert_eq!(
+        connection.result_table(&invoices).await.unwrap().object,
+        ObjectRef::new("billing", "invoices"),
+        "the table the run read, not the one the name finds now"
+    );
+    let view = origin("SELECT id FROM active_users").await;
+    assert_eq!(
+        connection.result_table(&view).await.unwrap().kind,
+        ObjectKind::View
+    );
+    let counts = origin("SELECT n FROM user_counts").await;
+    assert_eq!(
+        connection.result_table(&counts).await.unwrap().kind,
+        ObjectKind::MaterializedView
+    );
+    assert!(connection.result_table(&TableOrigin::Oid(0)).await.is_err());
+    let named = TableOrigin::Named(ObjectRef::new("public", "users"));
+    assert!(connection.result_table(&named).await.is_err());
+}
+
+#[tokio::test]
+async fn a_results_table_does_not_list_a_dropped_column() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let admin = admin().await;
+    admin
+        .batch_execute(
+            "DROP TABLE IF EXISTS result_columns_scratch;
+             CREATE TABLE result_columns_scratch (a int, b int, c int);
+             ALTER TABLE result_columns_scratch DROP COLUMN b",
+        )
+        .await
+        .unwrap();
+    let scratch = first_origin(&connection, "SELECT a FROM result_columns_scratch").await;
+    let table = connection.result_table(&scratch).await.unwrap();
+    admin
+        .batch_execute("DROP TABLE result_columns_scratch")
+        .await
+        .unwrap();
+    assert_eq!(table.columns, [(1, "a".into()), (3, "c".into())]);
+}
+
+#[tokio::test]
+async fn a_temporary_tables_result_is_apart() {
+    let Some(connection) = connect_as(Access::Writable).await else {
+        return;
+    };
+    let outcome = write(
+        &connection,
+        "CREATE TEMP TABLE scratch_t (id int); SELECT id FROM scratch_t",
+        10,
+    )
+    .await
+    .unwrap();
+    let Some(origin) = last_rows(&outcome).table_of(0).cloned() else {
+        panic!("a column of a relation: {:?}", last_rows(&outcome));
+    };
+    // The run's end does not drop a temporary table, which belongs to the
+    // session, so a later look on the same connection finds it and sets it
+    // apart.
+    let table = connection.result_table(&origin).await.unwrap();
+    assert!(table.apart, "a temporary table is apart");
+    assert_eq!(table.object.name, "scratch_t");
+}
+
+#[tokio::test]
+async fn a_result_that_is_not_a_table_or_view_is_refused() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let admin = admin().await;
+    admin
+        .batch_execute(
+            "DROP SEQUENCE IF EXISTS result_seq_scratch;
+             CREATE SEQUENCE result_seq_scratch",
+        )
+        .await
+        .unwrap();
+    let origin = first_origin(&connection, "SELECT last_value FROM result_seq_scratch").await;
+    let result = connection.result_table(&origin).await;
+    admin
+        .batch_execute("DROP SEQUENCE result_seq_scratch")
+        .await
+        .unwrap();
+    assert!(result.is_err(), "a sequence is neither table nor view");
 }

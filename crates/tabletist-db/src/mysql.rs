@@ -35,9 +35,9 @@ use crate::script::retry_cancelled;
 use crate::{
     Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta,
     ColumnOrigin, ConnectSpec, Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage,
-    MAX_LISTED, Named, ObjectInfo, ObjectKind, ObjectRef, Origin, ReferencingKey, Result, RowPage,
-    RowQuery, ScriptMode, ScriptOutcome, Secrets, StopFlag, Structure, TableOrigin, TlsMode, Value,
-    ValueKind, WriteOutcome, column_class,
+    MAX_LISTED, Named, ObjectInfo, ObjectKind, ObjectRef, Origin, ReferencingKey, Result,
+    ResultTable, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets, StopFlag, Structure,
+    TableOrigin, TlsMode, Value, ValueKind, WriteOutcome, column_class,
 };
 
 /// A column as `describe` reads it from `information_schema.columns`: its
@@ -104,6 +104,10 @@ const COMMENT: &str = "SELECT CASE WHEN table_type LIKE '%VIEW' THEN '' \
                               ELSE COALESCE(table_comment, '') END \
                        FROM information_schema.tables \
                        WHERE table_schema = ? AND table_name = ?";
+
+/// A table's type by its database and name.
+const TABLE_TYPE: &str =
+    "SELECT TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
 
 /// A table's primary key, its columns in the key's order.
 const PRIMARY_KEY: &str = "SELECT column_name FROM information_schema.key_column_usage \
@@ -1173,6 +1177,33 @@ impl Conn {
         let conn = session.conn()?;
         let rows: Vec<mysql_async::Row> = conn.exec(sql, params).await.map_err(query_error)?;
         rows.into_iter().map(from_row).collect()
+    }
+
+    /// See [`crate::Connection::result_table`]. A `TEMPORARY` table is in
+    /// no catalog: a name the catalog does not list is taken for one.
+    pub(crate) async fn result_table(&self, object: &ObjectRef) -> Result<ResultTable> {
+        let types: Vec<(String,)> = self
+            .catalog(TABLE_TYPE, (&object.schema, &object.name))
+            .await?;
+        let (kind, apart) = match types.first().map(|(kind,)| kind.as_str()) {
+            // MariaDB's system-versioned tables are tables.
+            Some("BASE TABLE" | "SYSTEM VERSIONED") => (ObjectKind::Table, false),
+            Some("VIEW" | "SYSTEM VIEW") => (ObjectKind::View, false),
+            Some(_) => {
+                return Err(Error::query(
+                    "This result was not read from a table or a view",
+                ));
+            }
+            None => (ObjectKind::Table, true),
+        };
+        let current: Vec<(Option<String>,)> = self.catalog("SELECT DATABASE()", ()).await?;
+        Ok(ResultTable {
+            object: object.clone(),
+            kind,
+            apart,
+            columns: Vec::new(),
+            session_schema: current.into_iter().next().and_then(|(name,)| name),
+        })
     }
 
     #[cfg(test)]

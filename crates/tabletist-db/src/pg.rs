@@ -17,8 +17,8 @@ use crate::agent::{Catalog, ColumnName, Limits, Read, Sources};
 use crate::{
     Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta, ConnectSpec,
     Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED, Named,
-    ObjectInfo, ObjectKind, ObjectRef, ReferencingKey, Result, RowPage, RowQuery, ScriptMode,
-    ScriptOutcome, Secrets, Sql, StopFlag, Structure, Value, ValueKind, WriteOutcome,
+    ObjectInfo, ObjectKind, ObjectRef, ReferencingKey, Result, ResultTable, RowPage, RowQuery,
+    ScriptMode, ScriptOutcome, Secrets, Sql, StopFlag, Structure, Value, ValueKind, WriteOutcome,
     value_from_pg_text,
 };
 use tokio_postgres::error::SqlState;
@@ -70,6 +70,19 @@ struct Shape {
     key: Vec<String>,
     bytea: Vec<String>,
 }
+
+/// A relation by its OID: its schema, name, kind and persistence.
+const RESULT_TABLE_SQL: &str = "\
+SELECT n.nspname::text, c.relname::text, c.relkind::text, c.relpersistence::text
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.oid = $1";
+
+/// A relation's live columns by number.
+const RESULT_COLUMNS_SQL: &str = "\
+SELECT attnum, attname::text FROM pg_attribute
+WHERE attrelid = $1 AND attnum > 0 AND NOT attisdropped
+ORDER BY attnum";
 
 /// The query [`Shape`] reads, with the table's schema and name as `$1` and
 /// `$2`. Only the key's own columns: `INCLUDE` puts more after them in
@@ -667,6 +680,46 @@ impl Conn {
     ) -> Result<Vec<tokio_postgres::Row>> {
         let client = self.client.lock().await;
         client.query_typed(sql, params).await.map_err(query_error)
+    }
+
+    /// See [`crate::Connection::result_table`].
+    pub(crate) async fn result_table(&self, oid: u32) -> Result<ResultTable> {
+        let rows = self.catalog(RESULT_TABLE_SQL, &[(&oid, Type::OID)]).await?;
+        let Some(row) = rows.first() else {
+            return Err(Error::query(
+                "The table this result was read from no longer exists",
+            ));
+        };
+        let schema: String = column(row, 0)?;
+        let name: String = column(row, 1)?;
+        let kind: String = column(row, 2)?;
+        let persistence: String = column(row, 3)?;
+        let kind = match kind.as_str() {
+            "r" | "p" => ObjectKind::Table,
+            "v" => ObjectKind::View,
+            "m" => ObjectKind::MaterializedView,
+            _ => {
+                return Err(Error::query(
+                    "This result was not read from a table or a view",
+                ));
+            }
+        };
+        // A DROP between the two queries leaves `columns` empty, which is
+        // safe: no key column then resolves.
+        let mut columns = Vec::new();
+        for row in self
+            .catalog(RESULT_COLUMNS_SQL, &[(&oid, Type::OID)])
+            .await?
+        {
+            columns.push((column::<i16>(&row, 0)?, column::<String>(&row, 1)?));
+        }
+        Ok(ResultTable {
+            object: ObjectRef::new(schema, name),
+            kind,
+            apart: persistence == "t",
+            columns,
+            session_schema: None,
+        })
     }
 
     /// PgBouncer's reserved admin database is the protocol-level source of

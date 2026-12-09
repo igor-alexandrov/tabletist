@@ -133,7 +133,8 @@ pub struct StatementResult {
 /// statement's text names a table only as the session read the name then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TableOrigin {
-    /// PostgreSQL: the relation's OID (`RowDescription`).
+    /// PostgreSQL: the relation's OID (`RowDescription`), which
+    /// [`crate::Connection::result_table`] names.
     Oid(u32),
     /// MySQL, MariaDB and SQLite: the table by its database (or attached
     /// database) and its name.
@@ -162,15 +163,25 @@ pub enum ColumnOrigin {
     Named(String),
 }
 
-/// The table a [`TableOrigin`] names, with its kind.
+/// The table a [`TableOrigin`] names, with its kind, as
+/// [`crate::Connection::result_table`] finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultTable {
     pub object: ObjectRef,
     pub kind: ObjectKind,
     /// A table a save does not write: a PostgreSQL temporary table, a
     /// MySQL `TEMPORARY` one (no catalog lists it), a table of a SQLite
-    /// database other than `main`.
+    /// database other than `main`, and a SQLite `main` table that a `temp`
+    /// table or view of the same name shadows.
     pub apart: bool,
+    /// PostgreSQL: the relation's columns by number (`attnum`, from 1, not
+    /// dropped), to read a [`ColumnOrigin::Number`] by. Empty elsewhere.
+    pub columns: Vec<(i16, String)>,
+    /// MySQL and MariaDB: the session's database (`DATABASE()`), which a
+    /// table the statement names without a database is in. The script
+    /// guard refuses `USE`, so on the run's own session it is the one the
+    /// run had. `None` elsewhere.
+    pub session_schema: Option<String>,
 }
 
 /// What one statement of a script did.

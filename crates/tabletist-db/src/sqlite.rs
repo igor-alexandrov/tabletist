@@ -21,9 +21,9 @@ use crate::script::{cancelled_commit, cleanup_failed};
 use crate::{
     Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta,
     ColumnOrigin, Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED,
-    Named, ObjectInfo, ObjectKind, ObjectRef, Origin, ReferencingKey, Result, RowPage, RowQuery,
-    ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StatementResult, StopFlag, Structure,
-    TableOrigin, Value, ValueKind, WriteOutcome, column_class,
+    Named, ObjectInfo, ObjectKind, ObjectRef, Origin, ReferencingKey, Result, ResultTable, RowPage,
+    RowQuery, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StatementResult, StopFlag,
+    Structure, TableOrigin, Value, ValueKind, WriteOutcome, column_class,
 };
 
 mod fence;
@@ -521,7 +521,14 @@ fn statement(
         }
     }
     let columns = checked_columns(connection, &statement, text)?;
-    let origins = result_origins(&columns);
+    // The shadow lookup reads `temp.sqlite_schema`, which an agent's fence
+    // refuses (the system catalog is not its to read), and an agent never
+    // uses origins: its run drops them. So an agent's statement has none,
+    // which is the safe value, and the fence stays as it is.
+    let origins = match params {
+        Some(_) => columns.iter().map(|_| None).collect(),
+        None => unshadowed(connection, result_origins(&columns))?,
+    };
     let declared: Vec<(String, String)> = columns
         .into_iter()
         .map(|column| (column.name, column.decl_type))
@@ -696,6 +703,52 @@ fn result_origins(columns: &[tabletist_sqlite_ffi::ResultColumn]) -> Vec<Option<
             )
         })
         .collect()
+}
+
+/// `origins` without the columns of a `main` table that a `temp` table or
+/// view of the same name shadows right now. SQLite reports a temporary
+/// view's columns as the `main` table's, and temporary objects outlive the
+/// run: a later statement of the script (or the next run) may have dropped
+/// the view by the time the table is looked up again, so the shadow is read
+/// here, on the connection that prepared the statement, once for each name.
+fn unshadowed(
+    connection: &rusqlite::Connection,
+    mut origins: Vec<Option<Origin>>,
+) -> Result<Vec<Option<Origin>>> {
+    let mut known: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    for slot in &mut origins {
+        let Some(Origin {
+            table: TableOrigin::Named(object),
+            ..
+        }) = slot
+        else {
+            continue;
+        };
+        if object.schema != "main" {
+            continue;
+        }
+        let shadowed = match known.get(&object.name) {
+            Some(shadowed) => *shadowed,
+            None => {
+                // SQLite matches names without regard to ASCII case.
+                let shadowed: bool = connection
+                    .query_row(
+                        "SELECT EXISTS (SELECT 1 FROM temp.sqlite_schema \
+                                        WHERE type IN ('table', 'view') \
+                                          AND name = ?1 COLLATE NOCASE)",
+                        [&object.name],
+                        |row| row.get(0),
+                    )
+                    .map_err(map_error)?;
+                known.insert(object.name.clone(), shadowed);
+                shadowed
+            }
+        };
+        if shadowed {
+            *slot = None;
+        }
+    }
+    Ok(origins)
 }
 
 /// The settings every session has from the start: read-only, an untrusted
@@ -946,6 +999,61 @@ impl Conn {
             fences,
             journal_mode,
         })
+    }
+
+    /// See [`crate::Connection::result_table`]. Only `main` is written: a
+    /// table of `temp` or of an attached database is apart, and so is one of `main`
+    /// that a `temp` table or view of the same name shadows (SQLite then
+    /// reports the temporary object's columns as the `main` table's).
+    pub(crate) async fn result_table(&self, object: &ObjectRef) -> Result<ResultTable> {
+        let object = object.clone();
+        self.run(move |connection| {
+            if object.schema != "main" {
+                return Ok(ResultTable {
+                    object,
+                    kind: ObjectKind::Table,
+                    apart: true,
+                    columns: Vec::new(),
+                    session_schema: None,
+                });
+            }
+            let kind: Option<String> = connection
+                .query_row(
+                    "SELECT type FROM main.sqlite_schema \
+                     WHERE name = ?1 AND type IN ('table', 'view')",
+                    [&object.name],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(map_error)?;
+            let kind = match kind.as_deref() {
+                Some("table") => ObjectKind::Table,
+                Some(_) => ObjectKind::View,
+                None => {
+                    return Err(Error::query(
+                        "The table this result was read from no longer exists",
+                    ));
+                }
+            };
+            // SQLite matches names without regard to ASCII case.
+            let shadowed: bool = connection
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM temp.sqlite_schema \
+                                    WHERE type IN ('table', 'view') \
+                                      AND name = ?1 COLLATE NOCASE)",
+                    [&object.name],
+                    |row| row.get(0),
+                )
+                .map_err(map_error)?;
+            Ok(ResultTable {
+                object,
+                kind,
+                apart: shadowed,
+                columns: Vec::new(),
+                session_schema: None,
+            })
+        })
+        .await
     }
 
     /// Runs `work` on the blocking pool with the connection.

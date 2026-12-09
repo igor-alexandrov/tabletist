@@ -5185,3 +5185,29 @@ async fn a_temptable_views_column_without_a_schema_has_no_origin() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_results_table_is_named_with_its_kind() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let outcome = run(&connection, "SELECT id FROM users", 10).await.unwrap();
+    let users = last_rows(&outcome).table_of(0).cloned().unwrap();
+    let table = connection.result_table(&users).await.unwrap();
+    assert_eq!(table.object.name, "users");
+    assert_eq!((table.kind, table.apart), (ObjectKind::Table, false));
+    assert!(table.columns.is_empty());
+    assert_eq!(table.session_schema.as_deref(), Some("tabletist"));
+    let TableOrigin::Named(users_ref) = &users else {
+        panic!("MySQL names its tables");
+    };
+    let view = TableOrigin::Named(ObjectRef::new(users_ref.schema.clone(), "active_users"));
+    assert_eq!(
+        connection.result_table(&view).await.unwrap().kind,
+        ObjectKind::View
+    );
+    // A TEMPORARY table is in no catalog.
+    let temporary = TableOrigin::Named(ObjectRef::new(users_ref.schema.clone(), "no_such_table"));
+    assert!(connection.result_table(&temporary).await.unwrap().apart);
+    assert!(connection.result_table(&TableOrigin::Oid(1)).await.is_err());
+}

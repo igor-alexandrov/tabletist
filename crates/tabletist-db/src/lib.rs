@@ -504,6 +504,30 @@ impl Connection {
         }
     }
 
+    /// The table `origin` names, with its kind, and whether a save would
+    /// write it ([`ResultTable::apart`]): what deleting a SQL editor's
+    /// result's rows needs before it describes the table. An error for an
+    /// origin of another engine's kind, for a table that is gone, and for
+    /// a PostgreSQL relation that is no table or view (a foreign table).
+    pub async fn result_table(&self, origin: &TableOrigin) -> Result<ResultTable> {
+        match (&self.inner, origin) {
+            (Inner::Postgres(conn), TableOrigin::Oid(oid)) => conn.result_table(*oid).await,
+            (Inner::MySql(conn), TableOrigin::Named(object)) => conn.result_table(object).await,
+            (Inner::Sqlite(conn), TableOrigin::Named(object)) => conn.result_table(object).await,
+            (
+                Inner::Postgres(_)
+                | Inner::MySql(_)
+                | Inner::Sqlite(_)
+                | Inner::BigQuery(_)
+                | Inner::Redis(_)
+                | Inner::Files(_),
+                _,
+            ) => Err(Error::query(
+                "This connection does not name a result's table",
+            )),
+        }
+    }
+
     pub async fn describe(&self, object: &ObjectRef) -> Result<Structure> {
         match &self.inner {
             Inner::Sqlite(conn) => conn.describe(object).await,

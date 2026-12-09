@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use tabletist_db::{
     Access, CellChange, ChangeSet, ColumnOrigin, Conflict, ConnectSpec, Connection, Dialect,
-    Driver, Error, Filter, FilterOp, HostKeys, InsertValue, NewValue, ObjectRef, RowChange,
-    RowInsert, RowQuery, ScriptEnd, ScriptMode, Secrets, Sort, SortDir, StatementOutcome, StopFlag,
-    TableOrigin, Value, ValueKind, WriteOutcome,
+    Driver, Error, Filter, FilterOp, HostKeys, InsertValue, NewValue, ObjectKind, ObjectRef,
+    ResultTable, RowChange, RowInsert, RowQuery, ScriptEnd, ScriptMode, Secrets, Sort, SortDir,
+    StatementOutcome, StopFlag, TableOrigin, Value, ValueKind, WriteOutcome,
 };
 
 async fn fixture_as(access: Access) -> (Connection, tempfile::TempDir) {
@@ -3967,9 +3967,11 @@ async fn a_results_columns_say_the_table_they_were_read_from() {
         "a temporary table"
     );
     // A view that shows `email` as `id` names the table under it, and the
-    // column it was read from.
+    // column it was read from. (A connection of its own: the temporary
+    // table above is still there, and it would shadow `main.users`.)
+    let (viewing, _dir) = fixture_as(Access::Writable).await;
     let outcome = write(
-        &writable,
+        &viewing,
         "CREATE TEMP VIEW books_v AS SELECT email AS id, name FROM main.users; \
          SELECT * FROM books_v",
     )
@@ -3994,6 +3996,105 @@ async fn a_results_columns_say_the_table_they_were_read_from() {
     .await
     .unwrap();
     let rows = last_rows(&outcome);
-    assert_eq!(rows.table_of(0), Some(&users), "a view that shadows users");
-    assert_eq!(column(rows, 0), Some(ColumnOrigin::Named("email".into())));
+    // The view's name is the table's, so the run cannot tell which one a
+    // later delete would name: the result has no origin.
+    assert_eq!(rows.origin_of(0), None, "a view that shadows users");
+}
+
+#[tokio::test]
+async fn a_shadow_dropped_after_the_select_still_leaves_no_origin() {
+    let (connection, _dir) = fixture_as(Access::Writable).await;
+    write(
+        &connection,
+        "CREATE TEMP VIEW users AS SELECT b.id AS id, a.email AS email \
+         FROM main.users a JOIN main.users b ON b.id = a.id + 1",
+    )
+    .await
+    .unwrap();
+    let outcome = write(&connection, "SELECT id, email FROM users; DROP VIEW users")
+        .await
+        .unwrap();
+    let rows = &outcome.results[0].outcome;
+    assert_eq!(rows.origin_of(0), None);
+    assert_eq!(rows.origin_of(1), None);
+    // The view is gone by now, so the later look finds nothing to set apart:
+    // the result's lack of an origin is what keeps it safe.
+    let users = TableOrigin::Named(ObjectRef::new("main", "users"));
+    assert!(!connection.result_table(&users).await.unwrap().apart);
+    // With no temporary object, the origin is the table's.
+    let outcome = write(&connection, "SELECT id FROM users").await.unwrap();
+    assert_eq!(last_rows(&outcome).table_of(0), Some(&users));
+}
+
+#[tokio::test]
+async fn a_results_table_is_named_with_its_kind() {
+    let (connection, _dir) = fixture().await;
+    let named = |schema: &str, name: &str| TableOrigin::Named(ObjectRef::new(schema, name));
+    assert_eq!(
+        connection
+            .result_table(&named("main", "users"))
+            .await
+            .unwrap(),
+        ResultTable {
+            object: ObjectRef::new("main", "users"),
+            kind: ObjectKind::Table,
+            apart: false,
+            columns: Vec::new(),
+            session_schema: None,
+        },
+        "on a fresh fixture"
+    );
+    assert_eq!(
+        connection
+            .result_table(&named("main", "active_users"))
+            .await
+            .unwrap()
+            .kind,
+        ObjectKind::View
+    );
+    assert!(
+        connection
+            .result_table(&named("temp", "scratch"))
+            .await
+            .unwrap()
+            .apart
+    );
+    assert!(
+        connection
+            .result_table(&named("main", "gone"))
+            .await
+            .is_err()
+    );
+    assert!(connection.result_table(&TableOrigin::Oid(1)).await.is_err());
+}
+
+#[tokio::test]
+async fn a_temporary_object_named_like_a_table_sets_it_apart() {
+    let users = TableOrigin::Named(ObjectRef::new("main", "users"));
+    let (view, _dir) = fixture_as(Access::Writable).await;
+    write(
+        &view,
+        "CREATE TEMP VIEW users AS SELECT email AS id FROM main.users",
+    )
+    .await
+    .unwrap();
+    assert!(view.result_table(&users).await.unwrap().apart);
+    let (table, _dir) = fixture_as(Access::Writable).await;
+    write(&table, "CREATE TEMP TABLE users (id INTEGER)")
+        .await
+        .unwrap();
+    assert!(table.result_table(&users).await.unwrap().apart);
+}
+
+#[tokio::test]
+async fn a_shadow_is_found_without_regard_to_case() {
+    let users = TableOrigin::Named(ObjectRef::new("main", "users"));
+    let (view, _dir) = fixture_as(Access::Writable).await;
+    write(
+        &view,
+        "CREATE TEMP VIEW USERS AS SELECT email AS id FROM main.users",
+    )
+    .await
+    .unwrap();
+    assert!(view.result_table(&users).await.unwrap().apart);
 }
