@@ -344,19 +344,19 @@ impl Plan {
         };
         // The CTE hangs under the query level that defines it: the scan
         // itself or one of the nodes above it. The nearest is the one the
-        // scan reads, when two levels each define a CTE of that name.
+        // scan reads, when two levels each define a CTE of that name, but
+        // never the branch the search came up from: a CTE that reads a
+        // CTE of its own name reads the outer one.
         let label = format!("CTE {name}");
-        let mut level = Some(at);
+        let (mut level, mut from) = (Some(at), None);
         while let Some(holder) = level {
-            let found = self.nodes[holder]
-                .children
-                .iter()
-                .copied()
-                .find(|&child| self.nodes[child].label.as_deref() == Some(label.as_str()));
+            let found = self.nodes[holder].children.iter().copied().find(|&child| {
+                Some(child) != from && self.nodes[child].label.as_deref() == Some(label.as_str())
+            });
             if found.is_some() {
                 return found;
             }
-            level = self.nodes[holder].parent;
+            (level, from) = (self.nodes[holder].parent, Some(holder));
         }
         None
     }
@@ -1521,6 +1521,27 @@ Execution Time: 1.0 ms
             assert!(close(*got, want), "{own:?}");
         }
         assert_eq!(plan.hottest, Some(4));
+    }
+
+    #[test]
+    fn a_cte_that_reads_its_own_name_reads_the_outer_one() {
+        // WITH x AS MATERIALIZED (…) SELECT … FROM (WITH x AS MATERIALIZED
+        // (SELECT * FROM x) SELECT * FROM x) s: the inner x reads the outer.
+        let text = "Subquery Scan on s  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..30.0 rows=1 loops=1)
+  CTE x
+    ->  Function Scan on generate_series g  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..10.0 rows=1 loops=1)
+  ->  CTE Scan on x  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..29.0 rows=1 loops=1)
+        CTE x
+          ->  CTE Scan on x x_1  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..25.0 rows=1 loops=1)
+";
+        let plan = Plan::from_text(text).unwrap();
+        let own: Vec<f64> = plan.nodes.iter().map(|n| n.self_ms.unwrap()).collect();
+        // The inner CTE's scan takes off the outer CTE's 10 ms, not its own
+        // 25: what is left, 15 ms, is the work it did.
+        for (got, want) in own.iter().zip([1.0, 10.0, 4.0, 15.0]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert_eq!(plan.hottest, Some(3));
     }
 
     #[test]
