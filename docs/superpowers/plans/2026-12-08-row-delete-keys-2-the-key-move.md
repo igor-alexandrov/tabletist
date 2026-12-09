@@ -384,12 +384,27 @@ with:
 Add after `fn delete_selected` (~2300):
 
 ```rust
-/// What Set NULL's key says on whole rows: the key that deletes them.
+/// What Set NULL's key says on whole rows: the key that deletes them,
+/// or, where Settings › Keyboard took every key Delete row had, where to
+/// give it one.
 fn rows_hint(key: &str, look: &crate::theme::Look, locale: crate::i18n::Locale) -> String {
+    if key.is_empty() {
+        let words = crate::i18n::msgid("Delete row has no key. Set one in Settings › Keyboard");
+        return look.label(&words.say(locale)).into_owned();
+    }
     let words = crate::i18n::msgid("{key} deletes the selected rows").say(locale);
     crate::i18n::fill(&look.label(&words), &[("{key}", key)])
 }
 ```
+
+With no key left for Delete row (`written` gives the empty string), the
+toast must not read " deletes the selected rows". Add a test beside
+`backspace_on_whole_rows_sets_nothing_and_names_the_delete_key` that
+unbinds Delete row in the keymap's overrides (see how
+`src/app/keyboard_tests.rs` sets one), presses ⇧Space and ⌫, and expects
+"Delete row has no key. Set one in Settings › Keyboard" and no NULL. The
+new message needs its Russian and Portuguese lines in Step 5, as the
+other does.
 
 Before building:
 - Check that `object` is the `&ObjectTab` this function reads `object.selection` from. Its `range` field is `pub range: Option<Range>`.
@@ -475,7 +490,7 @@ Make these replacements, each line as it stands now:
 - [ ] **Step 2: keyboard-shortcuts.md, the Editing table**
 
 1. ~215: `| Backspace, Delete | [Delete the row](…` → `| Mod+Backspace, Mod+Delete | [Delete the row](…`. The rest of the row stays.
-2. ~216: `:key[Backspace] then [deletes their rows](/tabletist/editing-data/#delete-a-row) |` → `:key[Backspace] then sets them to NULL, and :key[Mod+Backspace] [deletes their rows](/tabletist/editing-data/#delete-a-row) |`
+2. ~216: `:key[Backspace] then [deletes their rows](/tabletist/editing-data/#delete-a-row) |` → `:key[Backspace] then sets those that can be NULL to it ([which those are](/tabletist/editing-data/#change-a-value)), and :key[Mod+Backspace] [deletes their rows](/tabletist/editing-data/#delete-a-row) |`.
 3. ~227: `| Mod+Backspace | Set NULL |` → `| Backspace, Delete | Set NULL in the selected cells. On whole rows it sets nothing and names :key[Mod+Backspace] |`
 
 Check that the Omarchy section's table and the connection rows (~96, ~112, ~363) are untouched.
@@ -526,9 +541,9 @@ Expected: no hand-written hint that names ⌫ for Delete row or ⌘⌫ for Set N
 
 - [ ] **Step 3: Check it by hand, in both desktop looks**
 
-On a real backend with the Bookshop demo database (see the "Shots render headless" memory), in `book_covers`:
-- ⌫ on `image_data` → NULL. ⌘⌫ → the row is marked, and ⌘⌫ again restores it.
-- A rectangle, then ⌫ → NULLs, then ⌘Z → back.
+On a real backend with the Bookshop demo database (see the "Shots render headless" memory), in `customers`. Its `book_covers` has no `image_data`, and its `image` is binary, which Set NULL skips:
+- ⌫ on `phone` → NULL; on `name`, NOT NULL, the cell says why. ⌘⌫ → the row is marked, and ⌘⌫ again restores it.
+- A rectangle over `name` and `phone`, then ⌫ → NULLs in `phone` alone, then ⌘Z → back.
 - ⇧Space, then ⌫ → the toast.
 - In an open editor, ⌫ deletes a character and ⌘⌫ marks nothing.
 - The row panel's footer reads `… · ⌘D · ⌘⌫`.

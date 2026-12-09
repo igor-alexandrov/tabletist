@@ -623,10 +623,20 @@ Set NULL on a column that cannot be NULL does nothing, and the cell says
 why. Pressed on a field of the row panel, the field says it.
 
 With a rectangle of cells selected (:key[Shift] with the arrows, or a
-drag), Set NULL sets every cell of it whose column can be NULL, and
-leaves the others as they are. Undo, with the same cells still selected,
-puts them all back.
+drag), Set NULL sets every cell of it that can be edited and whose column
+can be NULL, and leaves the others as they are.
+
+:::caution
+Undo, with a rectangle still selected, takes back every pending change in
+it, not only the NULLs: each cell goes back to the value it loaded with,
+the cells Set NULL left alone too, and each marked row it crosses is
+restored. It does not ask first.
+:::
 ```
+
+Undo does not give back the state just before Set NULL: there is no undo
+history, so an edit made earlier in the rectangle goes too. The caution
+says so, as AGENTS.md asks of edits dropped without asking.
 
 - [ ] **Step 2: Build the docs**
 
@@ -664,7 +674,7 @@ Expected: no format diff, no warnings, and every test passing. Fix whatever fail
 
 - [ ] **Step 2: Look at it by eye**
 
-In a throwaway shots-style scene, or on a real backend with the Bookshop demo database (see the "Shots render headless" memory), draw a rectangle over `book_covers.image_data` and one NOT NULL column. Press ⌘⌫, see the NULLs, then press ⌘Z. Take no picture for GitHub.
+In a throwaway shots-style scene (see the "Shots render headless" memory), draw a rectangle over `book_images.image_data` and one NOT NULL column: the shots data has that column. On a real backend with the Bookshop demo database, which has no `image_data` (its `book_covers.image` is binary, so Set NULL skips it), use nullable `customers.phone` beside NOT NULL `customers.name`. Press ⌘⌫, see the NULLs, then press ⌘Z. Take no picture for GitHub.
 
 - [ ] **Step 3: Commit any fixes**
 
