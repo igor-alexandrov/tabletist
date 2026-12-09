@@ -8008,7 +8008,11 @@ mod tests {
         // Whole rows: the cursor's cell alone.
         tab.set_cursor(Some(cell(3, 2)), Reach::End);
         tab.select_rows_of_cursor();
-        assert!(tab.range.as_ref().is_some_and(crate::selection::Range::rows));
+        assert!(
+            tab.range
+                .as_ref()
+                .is_some_and(crate::selection::Range::rows)
+        );
         assert_eq!(tab.block_cells(), [cell(3, 2)]);
     }
 
