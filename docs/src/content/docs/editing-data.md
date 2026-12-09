@@ -51,9 +51,12 @@ why. Pressed on a field of the row panel, the field says it.
 
 With a rectangle of cells selected (:key[Shift] with the arrows, or a
 drag), Set NULL sets every cell of it that can be edited and whose column
-can be NULL, and leaves the others as they are. Pressed on a field of the
-row panel, Set NULL and Undo act on that field's cell alone, though a
-rectangle is still selected in the grid.
+can be NULL, and leaves the others as they are. It says why only where no
+cell of the rectangle took a NULL and the selected cell's column cannot
+be NULL. Pressed on a field of the row panel, Set NULL and Undo act on
+that field's cell alone, though a rectangle is still selected in the
+grid; on a marked row, Undo there restores the whole row, with the edits
+it had.
 
 :::caution
 Undo in the grid, with a rectangle still selected, takes back every

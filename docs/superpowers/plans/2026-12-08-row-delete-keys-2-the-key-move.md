@@ -509,6 +509,28 @@ git commit -m "Document Delete row on Mod+Backspace and Set NULL on Backspace"
 
 ---
 
+### Task 4b: The row panel footer's keys
+
+Found while running this plan: at the panel's default width (344 pt) the
+footer's one line, `Click a value or press Ctrl+I to edit · Ctrl+D ·
+Ctrl+Backspace`, runs past the panel in the standard look and was cut at
+`Ctrl+Backs…`. The Mac's `⌘⌫` fits. The design canvas' board "macOS and
+Windows – Row panel footer, the delete key" draws the fix chosen (A):
+
+- One line where the whole of it fits, as today.
+- Else the words on the first line and both keys together on a second:
+  `Ctrl+D · Ctrl+Backspace`. A line still too wide is cut at the side.
+- A screen reader has the whole line either way.
+
+**Files:** `src/ui/row_panel.rs` (a new `editing_hint` that both the
+footer's height and its painting ask for its lines), `src/ui/mod.rs`
+(`the_row_panel_says_how_a_value_is_edited` checks the painted footer in
+every desktop look: one line on the Mac, the keys whole on their own line
+in the standard look).
+
+Commit: "Put the row panel footer's keys on a line of their own where
+they don't fit".
+
 ### Task 5: The whole check
 
 - [ ] **Step 1: Format, lint, test**
