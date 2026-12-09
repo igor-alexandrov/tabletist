@@ -22,8 +22,8 @@ use crate::{
     Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta, Ddl,
     Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED, Named, ObjectInfo,
     ObjectKind, ObjectRef, ReferencingKey, Result, RowPage, RowQuery, ScriptEnd, ScriptMode,
-    ScriptOutcome, StatementOutcome, StatementResult, StopFlag, Structure, Value, ValueKind,
-    WriteOutcome, column_class,
+    ScriptOutcome, StatementOutcome, StatementResult, StopFlag, Structure, TableOrigin, Value,
+    ValueKind, WriteOutcome, column_class,
 };
 
 mod fence;
@@ -520,7 +520,12 @@ fn statement(
                 .map_err(map_error)?;
         }
     }
-    let declared = declared_columns(connection, &statement, text)?;
+    let columns = checked_columns(connection, &statement, text)?;
+    let tables = table_origins(&columns);
+    let declared: Vec<(String, String)> = columns
+        .into_iter()
+        .map(|column| (column.name, column.decl_type))
+        .collect();
     if declared.is_empty() {
         let changed = statement.raw_execute().map_err(map_error)?;
         return Ok(StatementOutcome::Done {
@@ -546,7 +551,7 @@ fn statement(
         columns: column_metas(declared, &values),
         rows: values,
         truncated,
-        tables: Vec::new(),
+        tables,
     })
 }
 
@@ -636,15 +641,16 @@ fn optional_text(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Opti
     Ok(row.get::<_, Option<Lossy>>(index)?.map(|lossy| lossy.text))
 }
 
-/// The name and the declared type of each result column of `statement`,
-/// which was prepared from `text`. rusqlite's own `columns()` panics on a
-/// name or a type that is not UTF-8, which a file can hold, so they are read
-/// as bytes instead, from a second preparation of `text`.
-fn declared_columns(
+/// The result columns of `statement` as `tabletist-sqlite-ffi` reads them
+/// (names and types as bytes, and where each was read from), from a second
+/// preparation of `text`. rusqlite's own `columns()` panics on a name or a
+/// type that is not UTF-8, which a file can hold. It refuses them when they
+/// are not as many as `statement` has.
+fn checked_columns(
     connection: &rusqlite::Connection,
     statement: &rusqlite::Statement<'_>,
     text: &str,
-) -> Result<Vec<(String, String)>> {
+) -> Result<Vec<tabletist_sqlite_ffi::ResultColumn>> {
     let columns = tabletist_sqlite_ffi::result_columns(connection, text).map_err(map_error)?;
     // Another process can change the file's schema between the two
     // preparations.
@@ -653,10 +659,40 @@ fn declared_columns(
             "The file's schema changed while this was read. Try again.",
         ));
     }
-    Ok(columns
+    Ok(columns)
+}
+
+/// The name and the declared type of each result column of `statement`,
+/// which was prepared from `text`.
+fn declared_columns(
+    connection: &rusqlite::Connection,
+    statement: &rusqlite::Statement<'_>,
+    text: &str,
+) -> Result<Vec<(String, String)>> {
+    Ok(checked_columns(connection, statement, text)?
         .into_iter()
         .map(|column| (column.name, column.decl_type))
         .collect())
+}
+
+/// Each result column's table, as SQLite says: through a view to the
+/// table under it, and for a compound SELECT its leftmost's. None for an
+/// expression's column, and for a database or table name that was not
+/// UTF-8 (read with U+FFFD, it could name another table).
+fn table_origins(columns: &[tabletist_sqlite_ffi::ResultColumn]) -> Vec<Option<TableOrigin>> {
+    columns
+        .iter()
+        .map(|column| {
+            let origin = column.origin.as_ref()?;
+            let lossy = |name: &str| name.contains('\u{FFFD}');
+            (!lossy(&origin.database) && !lossy(&origin.table)).then(|| {
+                TableOrigin::Named(ObjectRef::new(
+                    origin.database.clone(),
+                    origin.table.clone(),
+                ))
+            })
+        })
+        .collect()
 }
 
 /// The settings every session has from the start: read-only, an untrusted
@@ -2009,9 +2045,41 @@ fn foreign_keys(
 
 #[cfg(test)]
 mod tests {
-    use super::{code_only, counts_changes, named};
-    use crate::Error;
+    use super::{code_only, counts_changes, named, table_origins};
+    use crate::{Error, ObjectRef, TableOrigin};
     use rusqlite::ErrorCode;
+    use tabletist_sqlite_ffi::{Origin, ResultColumn};
+
+    #[test]
+    fn a_name_that_was_not_utf8_gives_no_table() {
+        let column = |database: &str, table: &str| ResultColumn {
+            name: "id".into(),
+            decl_type: String::new(),
+            origin: Some(Origin {
+                database: database.into(),
+                table: table.into(),
+                column: "id".into(),
+            }),
+        };
+        let expression = ResultColumn {
+            origin: None,
+            ..column("main", "t")
+        };
+        assert_eq!(
+            table_origins(&[
+                column("main", "users"),
+                column("main", "us\u{FFFD}rs"),
+                column("ma\u{FFFD}n", "users"),
+                expression,
+            ]),
+            vec![
+                Some(TableOrigin::Named(ObjectRef::new("main", "users"))),
+                None,
+                None,
+                None
+            ]
+        );
+    }
 
     #[test]
     fn a_failure_is_named_from_its_code_and_its_message() {

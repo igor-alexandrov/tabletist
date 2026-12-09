@@ -8,8 +8,8 @@ use std::time::Duration;
 use tabletist_db::{
     Access, CellChange, ChangeSet, Conflict, ConnectSpec, Connection, Dialect, Driver, Error,
     Filter, FilterOp, HostKeys, InsertValue, NewValue, ObjectRef, RowChange, RowInsert, RowQuery,
-    ScriptEnd, ScriptMode, Secrets, Sort, SortDir, StatementOutcome, StopFlag, Value, ValueKind,
-    WriteOutcome,
+    ScriptEnd, ScriptMode, Secrets, Sort, SortDir, StatementOutcome, StopFlag, TableOrigin, Value,
+    ValueKind, WriteOutcome,
 };
 
 async fn fixture_as(access: Access) -> (Connection, tempfile::TempDir) {
@@ -3903,4 +3903,57 @@ async fn a_structure_lists_the_keys_that_point_at_its_table() {
         .await
         .unwrap();
     assert!(orders.referenced_by.is_empty());
+}
+
+/// The outcome of the last statement of `outcome`.
+fn last_rows(outcome: &tabletist_db::ScriptOutcome) -> &StatementOutcome {
+    &outcome.results.last().expect("a statement ran").outcome
+}
+
+#[tokio::test]
+async fn a_results_columns_say_the_table_they_were_read_from() {
+    let (connection, _dir) = fixture().await;
+    let users = TableOrigin::Named(ObjectRef::new("main", "users"));
+    let outcome = run(
+        &connection,
+        "SELECT id, email AS mail, id + 1 AS next FROM users ORDER BY id",
+    )
+    .await
+    .unwrap();
+    let rows = last_rows(&outcome);
+    assert_eq!(rows.table_of(0), Some(&users));
+    assert_eq!(rows.table_of(1), Some(&users), "through an alias");
+    assert_eq!(rows.table_of(2), None, "an expression");
+    // SQLite names a view's column after the table under it, and a
+    // UNION's after its leftmost SELECT, which is why a later slice reads
+    // the statement's text as well.
+    let outcome = run(&connection, "SELECT id FROM active_users")
+        .await
+        .unwrap();
+    assert_eq!(last_rows(&outcome).table_of(0), Some(&users), "a view");
+    let outcome = run(
+        &connection,
+        "SELECT id FROM users UNION SELECT id FROM orders",
+    )
+    .await
+    .unwrap();
+    assert_eq!(last_rows(&outcome).table_of(0), Some(&users), "a UNION");
+    // A run that writes builds its rows through the same `statement`, so
+    // one assertion covers it.
+    let (writable, _dir) = fixture_as(Access::Writable).await;
+    let outcome = write(&writable, "SELECT id FROM users").await.unwrap();
+    assert_eq!(last_rows(&outcome).table_of(0), Some(&users), "a write run");
+    // Slice 2 deletes only from `main`, so a temporary table that shadows
+    // `main.users` must never be named `main`.
+    let outcome = write(
+        &writable,
+        "CREATE TEMP TABLE users (id INTEGER PRIMARY KEY); SELECT id FROM users",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        last_rows(&outcome).table_of(0),
+        Some(&TableOrigin::Named(ObjectRef::new("temp", "users"))),
+        "a temporary table"
+    );
 }
