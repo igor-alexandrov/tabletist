@@ -67,30 +67,129 @@ const FIRST: &[&str] = &[
     "Workers Launched",
 ];
 
+/// Plan-level keys read on their own, not as notes.
+const PLAN_READ: &[&str] = &[
+    "Plan",
+    "Planning",
+    "Planning Time",
+    "Execution Time",
+    "Total Runtime",
+    "Triggers",
+    "JIT",
+];
+
+/// Flags the text writes only when true (or under VERBOSE).
+const WHEN_TRUE: &[&str] = &["Inner Unique", "Single Copy", "Disabled"];
+
 pub(super) fn read(text: &str) -> Option<Plan> {
     let value: Value = serde_json::from_str(text).ok()?;
     let top = match &value {
+        // A rewritten statement can have several plans; the first is read.
         Value::Array(items) => items.first()?.as_object()?,
         Value::Object(object) => object,
         _ => return None,
     };
     let root = top.get("Plan")?.as_object()?;
+    // Not a plan without a node type, as the text reader finds none.
+    text_of(root, "Node Type")?;
     let mut plan = Plan::default();
     add(&mut plan, root, None, 0);
     let ms = |key: &str| top.get(key).and_then(Value::as_f64);
     plan.planning_ms = ms("Planning Time");
     plan.execution_ms = ms("Execution Time").or_else(|| ms("Total Runtime"));
+    notes(&mut plan, top);
+    Some(plan)
+}
+
+fn note(plan: &mut Plan, name: &str, value: String) {
+    plan.notes.push(Property {
+        name: name.to_owned(),
+        value,
+    });
+}
+
+/// The plan's lines other than its times, as the text writes them:
+/// `Planning:` with its buffers, one line per trigger, `JIT:` with its
+/// lines, then any other key as JSON.
+fn notes(plan: &mut Plan, top: &Map<String, Value>) {
+    if let Some(line) = top
+        .get("Planning")
+        .and_then(Value::as_object)
+        .and_then(buffers_line)
+    {
+        note(plan, "Planning", String::new());
+        note(plan, "Buffers", line);
+    }
+    for trigger in top
+        .get("Triggers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+    {
+        let name = match (
+            text_of(trigger, "Constraint Name"),
+            text_of(trigger, "Trigger Name"),
+        ) {
+            (Some(constraint), _) => format!("Trigger for constraint {constraint}"),
+            (None, Some(name)) => format!("Trigger {name}"),
+            (None, None) => continue,
+        };
+        let time = trigger.get("Time").and_then(Value::as_f64).unwrap_or(0.0);
+        let calls = trigger.get("Calls").and_then(Value::as_f64).unwrap_or(0.0);
+        note(plan, &name, format!("time={time:.3} calls={calls:.0}"));
+    }
+    if let Some(jit) = top.get("JIT").and_then(Value::as_object) {
+        jit_notes(plan, jit);
+    }
     for (name, value) in top {
-        let read = ["Plan", "Planning Time", "Execution Time", "Total Runtime"];
-        if read.contains(&name.as_str()) || value.as_array().is_some_and(Vec::is_empty) {
+        if PLAN_READ.contains(&name.as_str()) || value.as_array().is_some_and(Vec::is_empty) {
             continue;
         }
-        plan.notes.push(Property {
-            name: name.clone(),
-            value: shown(value),
-        });
+        note(plan, name, shown(value));
     }
-    Some(plan)
+}
+
+/// `JIT:` and its lines: `Functions`, `Options`, `Timing`.
+fn jit_notes(plan: &mut Plan, jit: &Map<String, Value>) {
+    note(plan, "JIT", String::new());
+    if let Some(functions) = jit.get("Functions") {
+        note(plan, "Functions", shown(functions));
+    }
+    if let Some(options) = jit.get("Options").and_then(Value::as_object) {
+        let words: Vec<String> = ["Inlining", "Optimization", "Expressions", "Deforming"]
+            .iter()
+            .filter_map(|key| Some(format!("{key} {}", shown(options.get(*key)?))))
+            .collect();
+        note(plan, "Options", words.join(", "));
+    }
+    if let Some(timing) = jit.get("Timing").and_then(Value::as_object) {
+        let ms = |key: &str, value: &Value| Some(format!("{key} {:.3} ms", value.as_f64()?));
+        let mut words: Vec<String> = Vec::new();
+        for key in [
+            "Generation",
+            "Inlining",
+            "Optimization",
+            "Emission",
+            "Total",
+        ] {
+            let word = match timing.get(key) {
+                // PostgreSQL 15 and later: Generation has its Deform inside.
+                Some(Value::Object(group)) => {
+                    let total = group.get("Total").and_then(|total| ms(key, total));
+                    let deform = group.get("Deform").and_then(|deform| ms("Deform", deform));
+                    match (total, deform) {
+                        (Some(total), Some(deform)) => Some(format!("{total} ({deform})")),
+                        (total, _) => total,
+                    }
+                }
+                Some(value) => ms(key, value),
+                None => None,
+            };
+            words.extend(word);
+        }
+        note(plan, "Timing", words.join(", "));
+    }
 }
 
 /// Adds `object` and its children, in pre-order.
@@ -161,65 +260,95 @@ fn node(object: &Map<String, Value>, parent: Option<usize>, depth: usize) -> Nod
     }
 }
 
-fn text<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+fn text_of<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     object.get(key).and_then(Value::as_str)
 }
 
 /// The name the text gives the node: `HashAggregate` for a hashed
 /// Aggregate, `Hash Left Join`, `Parallel Seq Scan`, `Index Scan Backward`.
 fn operation(object: &Map<String, Value>) -> String {
-    let node_type = text(object, "Node Type").unwrap_or("Unknown");
+    let node_type = text_of(object, "Node Type").unwrap_or("Unknown");
     let mut name = match node_type {
-        "Aggregate" => match text(object, "Strategy") {
+        "Aggregate" => match text_of(object, "Strategy") {
             Some("Sorted") => "GroupAggregate",
             Some("Hashed") => "HashAggregate",
             Some("Mixed") => "MixedAggregate",
             _ => "Aggregate",
         }
         .to_owned(),
-        "SetOp" => match text(object, "Strategy") {
+        "SetOp" => match text_of(object, "Strategy") {
             Some("Hashed") => "HashSetOp",
             _ => "SetOp",
         }
         .to_owned(),
-        "ModifyTable" => text(object, "Operation").unwrap_or(node_type).to_owned(),
+        "ModifyTable" => text_of(object, "Operation").unwrap_or(node_type).to_owned(),
         other => other.to_owned(),
     };
-    if let Some(partial) = text(object, "Partial Mode").filter(|mode| *mode != "Simple") {
+    if let Some(partial) = text_of(object, "Partial Mode").filter(|mode| *mode != "Simple") {
         name = format!("{partial} {name}");
     }
-    if let Some(join) = text(object, "Join Type").filter(|join| *join != "Inner") {
+    if let Some(join) = text_of(object, "Join Type").filter(|join| *join != "Inner") {
         name = match name.strip_suffix(" Join") {
             Some(stem) => format!("{stem} {join} Join"),
             None => format!("{name} {join} Join"),
         };
     }
-    if object.get("Parallel Aware") == Some(&Value::Bool(true)) {
-        name = format!("Parallel {name}");
-    }
     if object.get("Async Capable") == Some(&Value::Bool(true)) {
         name = format!("Async {name}");
     }
-    if text(object, "Scan Direction") == Some("Backward") {
+    if object.get("Parallel Aware") == Some(&Value::Bool(true)) {
+        name = format!("Parallel {name}");
+    }
+    if text_of(object, "Scan Direction") == Some("Backward") {
         name.push_str(" Backward");
     }
     name
 }
 
-/// "using orders_pkey on orders o", as the text writes what a node reads.
+/// An identifier as the text writes it: quoted unless it is lower case
+/// letters, digits, `_` and `$` not starting with a digit.
+fn quoted(name: &str) -> String {
+    let mut chars = name.chars();
+    let plain = chars
+        .next()
+        .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '$');
+    if plain {
+        name.to_owned()
+    } else {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    }
+}
+
+/// "using orders_pkey on public.orders o", as the text writes what a node
+/// reads. A Bitmap Index Scan has only its index: "on orders_pkey".
 fn target(object: &Map<String, Value>) -> String {
-    let index = text(object, "Index Name").map(|index| format!("using {index}"));
-    let alias = text(object, "Alias");
-    let named = text(object, "Relation Name")
-        .or_else(|| text(object, "CTE Name"))
-        .or_else(|| text(object, "Function Name"));
+    let index = text_of(object, "Index Name").map(quoted);
+    if text_of(object, "Node Type") == Some("Bitmap Index Scan") {
+        return index.map(|index| format!("on {index}")).unwrap_or_default();
+    }
+    let alias = text_of(object, "Alias");
+    let schema = text_of(object, "Schema");
+    let named = text_of(object, "Relation Name")
+        .or_else(|| text_of(object, "Function Name"))
+        .map(|name| match schema {
+            Some(schema) => format!("{}.{}", quoted(schema), quoted(name)),
+            None => quoted(name),
+        })
+        .or_else(|| text_of(object, "CTE Name").map(quoted));
+    let named_bare = text_of(object, "Relation Name")
+        .or_else(|| text_of(object, "Function Name"))
+        .or_else(|| text_of(object, "CTE Name"));
     let on = match (named, alias) {
-        (Some(named), Some(alias)) if alias != named => Some(format!("on {named} {alias}")),
+        (Some(named), Some(alias)) if Some(alias) != named_bare => {
+            Some(format!("on {named} {}", quoted(alias)))
+        }
         (Some(named), _) => Some(format!("on {named}")),
-        (None, Some(alias)) => Some(format!("on {alias}")),
+        (None, Some(alias)) => Some(format!("on {}", quoted(alias))),
         (None, None) => None,
     };
-    [index, on]
+    let using = index.map(|index| format!("using {index}"));
+    [using, on]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -238,7 +367,11 @@ fn lines(object: &Map<String, Value>) -> Vec<Property> {
         .filter_map(|name| Some(line(name, object.get(*name)?)));
     let rest = object
         .iter()
-        .filter(|(name, _)| !READ.contains(&name.as_str()) && !FIRST.contains(&name.as_str()))
+        .filter(|(name, value)| {
+            !READ.contains(&name.as_str())
+                && !FIRST.contains(&name.as_str())
+                && !(WHEN_TRUE.contains(&name.as_str()) && **value == Value::Bool(false))
+        })
         .map(|(name, value)| line(name, value));
     first.chain(rest).collect()
 }

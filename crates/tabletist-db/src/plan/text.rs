@@ -70,7 +70,7 @@ fn read_with(text: &str, join: bool) -> Result<Option<Plan>, Unclosed> {
         while open.last().is_some_and(|&(_, column)| column > indent) {
             open.pop();
         }
-        let Some(&(owner, _)) = open.last() else {
+        let Some(&(owner, column)) = open.last() else {
             return Ok(None);
         };
         if let Some(head) = rest.strip_prefix("->") {
@@ -86,7 +86,8 @@ fn read_with(text: &str, join: bool) -> Result<Option<Plan>, Unclosed> {
             label = Some(rest.to_owned());
         } else {
             label = None;
-            property(&mut plan.nodes[owner], rest);
+            // A line deeper than the node's own (a worker's) is not its.
+            property(&mut plan.nodes[owner], rest, indent <= column);
             let last = plan.nodes[owner].properties.last();
             if join && last.is_some_and(|last| is_open(&last.value)) {
                 quoting = Some(Quoted::Node(owner));
@@ -255,9 +256,11 @@ fn split_line(line: &str) -> Property {
     }
 }
 
-fn property(node: &mut Node, line: &str) {
+/// Adds a line of `node`. Only a `Buffers:` line at the node's own column
+/// is its buffers; a worker's, one level deeper, is kept as a line only.
+fn property(node: &mut Node, line: &str, own: bool) {
     let property = split_line(line);
-    if property.name == "Buffers" {
+    if own && property.name == "Buffers" {
         node.buffers = Buffers::from_text(&property.value);
     }
     node.properties.push(property);

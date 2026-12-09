@@ -217,7 +217,19 @@ mod tests {
         );
         assert_eq!(plan.planning_ms, Some(3.104));
         assert_eq!(plan.execution_ms, Some(1284.402));
-        assert!(plan.notes.is_empty());
+        assert_eq!(
+            plan.notes,
+            [
+                Property {
+                    name: "Planning".to_owned(),
+                    value: String::new()
+                },
+                Property {
+                    name: "Buffers".to_owned(),
+                    value: "shared hit=12".to_owned()
+                },
+            ]
+        );
     }
 
     #[test]
@@ -416,6 +428,7 @@ mod tests {
         assert_eq!(shape(&json), shape(&text));
         assert_eq!(json.planning_ms, text.planning_ms);
         assert_eq!(json.execution_ms, text.execution_ms);
+        assert_eq!(json.notes, text.notes);
         assert_eq!(
             json.nodes[2].property("Hash Cond"),
             Some("(c.publisher_id = p.id)")
@@ -487,6 +500,119 @@ mod tests {
             node(r#""Node Type": "CTE Scan", "CTE Name": "recent", "Alias": "r""#),
             "CTE Scan | on recent r"
         );
+        assert_eq!(
+            node(r#""Node Type": "Bitmap Index Scan", "Index Name": "orders_customer_idx""#),
+            "Bitmap Index Scan | on orders_customer_idx"
+        );
+        assert_eq!(
+            node(
+                r#""Node Type": "Seq Scan", "Schema": "public", "Relation Name": "orders", "Alias": "o""#
+            ),
+            "Seq Scan | on public.orders o"
+        );
+        assert_eq!(
+            node(
+                r#""Node Type": "Seq Scan", "Schema": "public", "Relation Name": "orders", "Alias": "orders""#
+            ),
+            "Seq Scan | on public.orders"
+        );
+        assert_eq!(
+            node(
+                r#""Node Type": "Function Scan", "Schema": "pg_catalog", "Function Name": "generate_series", "Alias": "g""#
+            ),
+            "Function Scan | on pg_catalog.generate_series g"
+        );
+        assert_eq!(
+            node(r#""Node Type": "Values Scan", "Alias": "*VALUES*""#),
+            r#"Values Scan | on "*VALUES*""#
+        );
+        assert_eq!(
+            node(r#""Node Type": "Subquery Scan", "Alias": "*SELECT* 1""#),
+            r#"Subquery Scan | on "*SELECT* 1""#
+        );
+        assert_eq!(
+            node(r#""Node Type": "Seq Scan", "Relation Name": "Or\"ders", "Alias": "x""#),
+            r#"Seq Scan | on "Or""ders" x"#
+        );
+        assert_eq!(
+            node(r#""Node Type": "Foreign Scan", "Parallel Aware": true, "Async Capable": true"#),
+            "Parallel Async Foreign Scan | "
+        );
+    }
+
+    #[test]
+    fn json_leaves_out_flags_the_text_writes_only_when_true() {
+        let text = r#"[{"Plan": {"Node Type": "Hash Join", "Inner Unique": false, "Single Copy": false, "Disabled": false, "Startup Cost": 0, "Total Cost": 1, "Plan Rows": 1, "Plan Width": 4}}]"#;
+        assert!(
+            Plan::from_json(text).unwrap().nodes[0]
+                .properties
+                .is_empty()
+        );
+        let text = text.replace("false", "true");
+        let plan = Plan::from_json(&text).unwrap();
+        assert_eq!(plan.nodes[0].properties.len(), 3);
+    }
+
+    #[test]
+    fn json_notes_are_what_the_text_writes() {
+        let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "t", "Alias": "t", "Startup Cost": 0.0, "Total Cost": 1.0, "Plan Rows": 1, "Plan Width": 4},
+            "Planning": {"Shared Hit Blocks": 0, "Shared Read Blocks": 0, "Local Hit Blocks": 0, "Temp Read Blocks": 0},
+            "Planning Time": 0.1,
+            "Triggers": [
+              {"Trigger Name": "RI_ConstraintTrigger_c_1", "Constraint Name": "orders_customer_fk", "Relation": "orders", "Time": 0.412, "Calls": 1},
+              {"Trigger Name": "audit_trg", "Relation": "orders", "Time": 0.1, "Calls": 2}
+            ],
+            "JIT": {"Functions": 4, "Options": {"Inlining": false, "Optimization": false, "Expressions": true, "Deforming": true},
+              "Timing": {"Generation": {"Deform": 0.1, "Total": 0.5}, "Inlining": 0.0, "Optimization": 0.4, "Emission": 3.2, "Total": 4.1}},
+            "Execution Time": 1.0}]"#;
+        let text = "Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)
+Planning Time: 0.1 ms
+Trigger for constraint orders_customer_fk: time=0.412 calls=1
+Trigger audit_trg: time=0.100 calls=2
+JIT:
+  Functions: 4
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+  Timing: Generation 0.500 ms (Deform 0.100 ms), Inlining 0.000 ms, Optimization 0.400 ms, Emission 3.200 ms, Total 4.100 ms
+Execution Time: 1.0 ms
+";
+        let (json, text) = (
+            Plan::from_json(json).unwrap(),
+            Plan::from_text(text).unwrap(),
+        );
+        assert_eq!(json.notes, text.notes);
+        assert_eq!(json.notes.len(), 6);
+        // A key the reader does not know stays as JSON.
+        let other = r#"[{"Plan": {"Node Type": "Result"}, "Mystery": {"a": 1}}]"#;
+        let plan = Plan::from_json(other).unwrap();
+        assert_eq!(plan.notes[0].name, "Mystery");
+    }
+
+    #[test]
+    fn worker_buffers_do_not_replace_the_nodes_own() {
+        let head = "Parallel Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.1..1.0 rows=1 loops=3)
+";
+        let own = "  Buffers: shared hit=300
+";
+        let workers = "  Worker 0:  actual time=0.1..0.9 rows=1 loops=1
+    Buffers: shared hit=100
+  Worker 1:  actual time=0.1..0.9 rows=1 loops=1
+    Buffers: shared hit=100
+";
+        for body in [format!("{own}{workers}"), format!("{workers}{own}")] {
+            let plan = Plan::from_text(&format!("{head}{body}")).unwrap();
+            let node = &plan.nodes[0];
+            assert_eq!(
+                node.buffers,
+                Some(Buffers {
+                    shared_hit: 300,
+                    shared_read: 0
+                })
+            );
+            // The workers' lines stay among the node's lines, as written.
+            let names: Vec<&str> = node.properties.iter().map(|p| p.name.as_str()).collect();
+            assert_eq!(names.len(), 5, "{names:?}");
+            assert_eq!(names.iter().filter(|name| **name == "Buffers").count(), 3);
+        }
     }
 
     #[test]
@@ -500,7 +626,15 @@ mod tests {
 
     #[test]
     fn json_that_is_no_plan_reads_as_none() {
-        for text in ["", "[]", "[{}]", "{\"Plan\": 3}", "not json"] {
+        for text in [
+            "",
+            "[]",
+            "[{}]",
+            "{\"Plan\": 3}",
+            "not json",
+            "[{\"Plan\": {}}]",
+            "[{\"Plan\": {\"Node Type\": 3}}]",
+        ] {
             assert_eq!(Plan::from_json(text), None, "{text:?}");
         }
     }

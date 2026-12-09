@@ -18,5 +18,7 @@ Sort  (cost=48210.11..48210.61 rows=200 width=40) (actual time=1284.104..1284.20
                     Buffers: shared hit=32
                     ->  Seq Scan on publishers p  (cost=0.00..9.00 rows=412 width=40) (actual time=0.006..0.141 rows=412 loops=1)
                           Buffers: shared hit=32
+Planning:
+  Buffers: shared hit=12
 Planning Time: 3.104 ms
 Execution Time: 1284.402 ms
