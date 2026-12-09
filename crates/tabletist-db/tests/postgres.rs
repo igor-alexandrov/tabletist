@@ -1262,40 +1262,52 @@ async fn text_and_json_plans_read_alike() {
         return;
     };
     // A fixed planner, so the two runs of a query choose the same plan:
-    // no workers, and for the bitmap scan no other way in.
-    let fixed = "RESET ALL; SET max_parallel_workers_per_gather = 0; ";
-    let bitmap = "SET enable_seqscan = off; SET enable_indexscan = off; ";
-    let shapes = [
-        ("bitmap", "SELECT * FROM big WHERE id < 50", bitmap, ""),
+    // no workers, and for the bitmap scan no other way in. Each run is its
+    // own transaction, so a SET LOCAL ends with it.
+    let fixed = "SET LOCAL max_parallel_workers_per_gather = 0; ";
+    let bitmap = "SET LOCAL enable_seqscan = off; SET LOCAL enable_indexscan = off; ";
+    let shapes: [(&str, &str, &str, &str, &[&str]); 9] = [
+        (
+            "bitmap",
+            "SELECT * FROM big WHERE id < 50",
+            bitmap,
+            "",
+            &["Bitmap Index Scan"],
+        ),
         (
             "join",
             "SELECT u.name, o.total FROM users u JOIN orders o ON o.user_id = u.id",
             "",
             "",
+            &["Join", "Nested Loop"],
         ),
         (
             "left join",
             "SELECT u.name, o.total FROM users u LEFT JOIN orders o ON o.user_id = u.id",
             "",
             "",
+            &["Left Join"],
         ),
         (
             "exists",
             "SELECT * FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)",
             "",
             "",
+            &["Semi Join"],
         ),
         (
             "values",
             "SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS v (n, s)",
             "",
             "",
+            &["Values Scan"],
         ),
         (
             "union all",
             "SELECT id FROM users UNION ALL SELECT id FROM orders",
             "",
             "",
+            &["Append"],
         ),
         (
             "cte",
@@ -1303,21 +1315,24 @@ async fn text_and_json_plans_read_alike() {
              SELECT * FROM c WHERE n > 0",
             "",
             "",
+            &["CTE Scan"],
         ),
         (
             "aggregate",
             "SELECT bucket, count(*) FROM big GROUP BY bucket",
             "",
             "",
+            &["HashAggregate", "GroupAggregate"],
         ),
         (
             "verbose join",
             "SELECT i.amount, u.name FROM billing.invoices i JOIN users u ON u.id = i.user_id",
             "",
             ", VERBOSE",
+            &["Join", "Nested Loop"],
         ),
     ];
-    for (name, query, setup, verbose) in shapes {
+    for (name, query, setup, verbose, wanted) in shapes {
         let text = format!("{fixed}{setup}EXPLAIN (ANALYZE, BUFFERS{verbose}) {query}");
         let json =
             format!("{fixed}{setup}EXPLAIN (ANALYZE, BUFFERS{verbose}, FORMAT JSON) {query}");
@@ -1326,7 +1341,14 @@ async fn text_and_json_plans_read_alike() {
             explained(&connection, &json).await,
         );
         assert_eq!(shape(&from_text), shape(&from_json), "{name}");
-        assert!(!from_text.nodes.is_empty(), "{name}");
+        // The query got the plan it is named for.
+        assert!(
+            from_text.nodes.iter().any(|node| wanted
+                .iter()
+                .any(|operation| node.operation.contains(operation))),
+            "{name}: {:?}",
+            shape(&from_text)
+        );
         if verbose.is_empty() {
             continue;
         }

@@ -530,6 +530,7 @@ pub fn read_result(columns: &[ColumnMeta], rows: &[Vec<Value>], truncated: bool)
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::ValueKind;
 
     pub(super) const ANALYZE: &str = include_str!("../fixtures/plans/analyze.txt");
     pub(super) const ESTIMATE: &str = include_str!("../fixtures/plans/estimate.txt");
@@ -1389,8 +1390,6 @@ Execution Time: 1.0 ms
         assert!(Plan::from_json(ANALYZE_JSON).unwrap().analyzed());
         assert!(!Plan::from_text(ESTIMATE).unwrap().analyzed());
     }
-
-    use crate::{ColumnMeta, Value, ValueKind};
 
     fn plan_rows(text: &str) -> (Vec<ColumnMeta>, Vec<Vec<Value>>) {
         let column = ColumnMeta {
