@@ -809,7 +809,7 @@ fn select_of(dialect: Dialect, query: &Query) -> Option<OneTable> {
     };
     let items = projection
         .iter()
-        .map(|item| item_of(item, &qualifies))
+        .map(|item| item_of(dialect, item, &qualifies))
         .collect::<Option<Vec<_>>>()?;
     Some(OneTable {
         schema: schema.map(written),
@@ -821,7 +821,11 @@ fn select_of(dialect: Dialect, query: &Query) -> Option<OneTable> {
 
 /// One select item; `None` refuses the whole statement (a wildcard with
 /// more after it: `* REPLACE (x AS id)` makes a column of an expression).
-fn item_of(item: &SelectItem, qualifies: &impl Fn(&[Ident]) -> bool) -> Option<Item> {
+fn item_of(
+    dialect: Dialect,
+    item: &SelectItem,
+    qualifies: &impl Fn(&[Ident]) -> bool,
+) -> Option<Item> {
     Some(match item {
         SelectItem::Wildcard(options) => {
             plain(options)?;
@@ -839,14 +843,14 @@ fn item_of(item: &SelectItem, qualifies: &impl Fn(&[Ident]) -> bool) -> Option<I
             Item::Wildcard
         }
         SelectItem::QualifiedWildcard(SelectItemQualifiedWildcardKind::Expr(_), _) => return None,
-        SelectItem::UnnamedExpr(expr) => match column_of(expr, qualifies) {
+        SelectItem::UnnamedExpr(expr) => match column_of(dialect, expr, qualifies) {
             Some(column) => Item::Column {
                 column,
                 alias: None,
             },
             None => Item::Other,
         },
-        SelectItem::ExprWithAlias { expr, alias } => match column_of(expr, qualifies) {
+        SelectItem::ExprWithAlias { expr, alias } => match column_of(dialect, expr, qualifies) {
             Some(column) => Item::Column {
                 column,
                 alias: Some(written(alias)),
@@ -877,36 +881,76 @@ fn plain(options: &WildcardAdditionalOptions) -> Option<()> {
     .then_some(())
 }
 
-/// Words the databases read as a value of the session or the clock, not
-/// as a column, where they stand unquoted and alone: `SELECT user FROM t`
-/// shows the user's name, in a column named `user`. sqlparser reads some
-/// of them as a name, on some dialects.
-const VALUE_WORDS: [&str; 15] = [
-    "USER",
-    "CURRENT_USER",
-    "SESSION_USER",
-    "CURRENT_ROLE",
-    "CURRENT_CATALOG",
-    "CURRENT_SCHEMA",
-    "SYSTEM_USER",
-    "CURRENT_DATE",
-    "CURRENT_TIME",
-    "CURRENT_TIMESTAMP",
-    "LOCALTIME",
-    "LOCALTIMESTAMP",
-    "UTC_DATE",
-    "UTC_TIME",
-    "UTC_TIMESTAMP",
-];
+/// Words the database reads as a value of the session or the clock, not
+/// as a column, where they stand unquoted and alone: on PostgreSQL,
+/// `SELECT user FROM t` shows the user's name, in a column named `user`.
+/// sqlparser reads some of them as a name, on some dialects.
+///
+/// Each engine has its own: a word that is a column there would refuse a
+/// key that is one. A word left out only lets the text through, and the
+/// database's origin then refuses the value's column ([`key_read`]).
+///
+/// - MySQL and MariaDB read a bare `user` as a column (`USER()` takes its
+///   parentheses). MySQL 8.4 reads `current_role` as one too, and MariaDB
+///   as the role: it is left out, and MariaDB's role is refused by its
+///   origin.
+/// - SQLite reads only its three clock words so.
+fn value_words(dialect: Dialect) -> &'static [&'static str] {
+    match dialect {
+        Dialect::Postgres => &[
+            "USER",
+            "CURRENT_USER",
+            "SESSION_USER",
+            "CURRENT_ROLE",
+            "CURRENT_CATALOG",
+            "CURRENT_SCHEMA",
+            "SYSTEM_USER",
+            "CURRENT_DATE",
+            "CURRENT_TIME",
+            "CURRENT_TIMESTAMP",
+            "LOCALTIME",
+            "LOCALTIMESTAMP",
+        ],
+        Dialect::MySql => &[
+            "CURRENT_USER",
+            "CURRENT_DATE",
+            "CURRENT_TIME",
+            "CURRENT_TIMESTAMP",
+            "LOCALTIME",
+            "LOCALTIMESTAMP",
+            "UTC_DATE",
+            "UTC_TIME",
+            "UTC_TIMESTAMP",
+        ],
+        Dialect::Sqlite => &["CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP"],
+        Dialect::BigQuery | Dialect::DuckDb => &[
+            "USER",
+            "CURRENT_USER",
+            "SESSION_USER",
+            "CURRENT_ROLE",
+            "CURRENT_CATALOG",
+            "CURRENT_SCHEMA",
+            "SYSTEM_USER",
+            "CURRENT_DATE",
+            "CURRENT_TIME",
+            "CURRENT_TIMESTAMP",
+            "LOCALTIME",
+            "LOCALTIMESTAMP",
+            "UTC_DATE",
+            "UTC_TIME",
+            "UTC_TIMESTAMP",
+        ],
+    }
+}
 
 /// The column `expr` reads as it is, where it is a plain reference to one
 /// of this table's: `id`, `b.id`, `(id)`. Every other expression is none,
 /// a cast too (PostgreSQL names `id::text` after `id`).
-fn column_of(expr: &Expr, qualifies: &impl Fn(&[Ident]) -> bool) -> Option<Name> {
+fn column_of(dialect: Dialect, expr: &Expr, qualifies: &impl Fn(&[Ident]) -> bool) -> Option<Name> {
     match expr {
         Expr::Identifier(ident) => {
             let value = ident.quote_style.is_none()
-                && VALUE_WORDS
+                && value_words(dialect)
                     .iter()
                     .any(|word| ident.value.eq_ignore_ascii_case(word));
             (!value).then(|| written(ident))
@@ -917,7 +961,7 @@ fn column_of(expr: &Expr, qualifies: &impl Fn(&[Ident]) -> bool) -> Option<Name>
             }
             _ => None,
         },
-        Expr::Nested(inner) => column_of(inner, qualifies),
+        Expr::Nested(inner) => column_of(dialect, inner, qualifies),
         _ => None,
     }
 }
@@ -1126,29 +1170,60 @@ mod tests {
     fn a_word_the_database_reads_as_a_value_is_no_column() {
         // Each of these is the session's user, role, schema or clock, in a
         // column named as the word: never the key's own value, whatever
-        // the key is called.
-        for dialect in EVERY {
-            for word in [
-                "user",
-                "current_user",
-                "session_user",
-                "current_role",
-                "current_catalog",
-                "current_schema",
-                "system_user",
-                "current_date",
-                "current_time",
-                "current_timestamp",
-                "localtime",
-                "localtimestamp",
-                "utc_date",
-                "utc_time",
-                "utc_timestamp",
-            ] {
+        // the key is called. Each engine has its own.
+        let clock = ["current_date", "current_time", "current_timestamp"];
+        let values: [(Dialect, &[&str]); 3] = [
+            (
+                Dialect::Postgres,
+                &[
+                    "user",
+                    "current_user",
+                    "session_user",
+                    "current_role",
+                    "current_catalog",
+                    "current_schema",
+                    "system_user",
+                    "localtime",
+                    "localtimestamp",
+                ],
+            ),
+            (
+                Dialect::MySql,
+                &[
+                    "current_user",
+                    "localtime",
+                    "localtimestamp",
+                    "utc_date",
+                    "utc_time",
+                    "utc_timestamp",
+                ],
+            ),
+            (Dialect::Sqlite, &[]),
+        ];
+        for (dialect, words) in values {
+            for word in clock.iter().chain(words) {
                 let text = format!("SELECT {word} FROM accounts");
                 let shape =
                     one_table(dialect, &text).unwrap_or_else(|| panic!("{dialect:?}: {text}"));
                 assert_eq!(shape.items, vec![Item::Other], "{dialect:?}: {text}");
+            }
+        }
+        // A word another engine reads as a value is a column where the
+        // engine reads it as one: MySQL, MariaDB and SQLite read a bare
+        // `user` so, MySQL `current_role`, SQLite `current_user`, and
+        // PostgreSQL `utc_date`. (sqlparser reads SQLite's `localtime` as
+        // a value itself, which only refuses more.)
+        let columns: [(Dialect, &[&str]); 3] = [
+            (Dialect::Postgres, &["utc_date"]),
+            (Dialect::MySql, &["user", "current_role"]),
+            (Dialect::Sqlite, &["user", "current_user", "utc_date"]),
+        ];
+        for (dialect, words) in columns {
+            for word in words {
+                let text = format!("SELECT {word} FROM accounts");
+                let shape =
+                    one_table(dialect, &text).unwrap_or_else(|| panic!("{dialect:?}: {text}"));
+                assert_eq!(shape.items, vec![column(word)], "{dialect:?}: {text}");
             }
         }
         // In quotes, or qualified, it is the column.

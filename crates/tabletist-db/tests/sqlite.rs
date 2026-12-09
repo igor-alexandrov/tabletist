@@ -4180,3 +4180,27 @@ async fn a_results_rows_are_offered_for_deleting_only_where_it_shows_one_tables_
         Err(NotDeletable::NotOneTable)
     );
 }
+
+/// SQLite reads a bare `user` as a column, so a table keyed by one offers
+/// its rows, as PostgreSQL's `user` (the session's) would not.
+#[tokio::test]
+async fn a_key_column_named_user_is_offered_for_deleting() {
+    let (connection, _dir) = fixture_as(Access::Writable).await;
+    write(
+        &connection,
+        "CREATE TABLE logins (user TEXT PRIMARY KEY, seen INTEGER); \
+         INSERT INTO logins VALUES ('ada', 1)",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        deletable(
+            &connection,
+            "SELECT user, seen FROM logins",
+            ScriptMode::ReadOnly,
+            0
+        )
+        .await,
+        Ok(())
+    );
+}
