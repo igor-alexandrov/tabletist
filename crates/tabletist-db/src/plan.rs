@@ -291,7 +291,7 @@ impl Plan {
     }
 
     /// What a Gather's workers' children divide their time by: the loops
-    /// the first of them ran when the plan ran, else the workers launched
+    /// the first of them ran per run of the Gather, else the workers launched
     /// (or planned) and the leader.
     fn gather_divisor(&self, gather: usize) -> f64 {
         let node = &self.nodes[gather];
@@ -300,7 +300,8 @@ impl Plan {
             .iter()
             .find(|&&child| self.nodes[child].label.is_none())
             .and_then(|&child| self.nodes[child].actual)
-            .map(|actual| actual.loops)
+            // A rescanned Gather: its child's loops are those of every run.
+            .map(|actual| actual.loops / node.actual.map_or(1.0, |own| own.loops.max(1.0)))
             .filter(|loops| loops.is_finite() && *loops >= 1.0);
         let workers = |name: &str| {
             node.property(name)
@@ -1115,6 +1116,18 @@ Execution Time: 1.0 ms
             let plan = Plan::from_text(&format!("{head}{workers}{tail}")).unwrap();
             assert!(close(plan.nodes[2].self_ms.unwrap(), want), "{workers}");
         }
+    }
+
+    #[test]
+    fn a_rescanned_gather_divides_by_the_workers_per_run() {
+        // The Gather ran twice, its scan 6 loops in all: 3 per run.
+        let text = "Gather  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..450.0 rows=1 loops=2)
+  Workers Launched: 2
+  ->  Parallel Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..390.0 rows=1 loops=6)
+";
+        let plan = Plan::from_text(text).unwrap();
+        assert!(close(plan.nodes[1].self_ms.unwrap(), 780.0));
+        assert!(close(plan.nodes[0].self_ms.unwrap(), 120.0));
     }
 
     #[test]
