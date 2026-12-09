@@ -40,6 +40,8 @@ mod keyboard;
 mod keyboard_tests;
 mod labels;
 mod menu;
+#[cfg(test)]
+mod null_block_tests;
 mod quick_open;
 mod redis;
 mod source_names;

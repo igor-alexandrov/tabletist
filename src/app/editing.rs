@@ -1688,50 +1688,72 @@ impl App {
         }
     }
 
-    /// Makes the selected cell NULL, where its column takes one. Where it
-    /// takes none the cell says why, at `place`: where it was asked for.
+    /// Makes the selected cells NULL where their columns take one: every
+    /// cell of a rectangle on the grid, the field's own cell in the row
+    /// panel (`place`). A cell that loaded NULL has its change reverted.
+    /// Cells NULL cannot go in are left as they are. Where none took one
+    /// and the cursor's column takes none, the cursor's cell says why, at
+    /// `place`: where it was asked for.
     pub(super) fn set_null(&mut self, tab: ConnTabId, id: TabId, place: EditorPlace) {
         let verdict = self.table(tab, id, |table, object| {
-            let cell = object.selection?;
-            if object.edits.editor.is_some() || table.lock(cell).is_some() {
+            let cursor = object.selection?;
+            if object.edits.editor.is_some() {
                 return None;
             }
-            let column = table.column(cell.col)?;
-            if !column.nullable {
-                // Refused, and the cell says why.
-                return Some((cell, Err(Lock::NotNull)));
-            }
-            // A new row's cell loaded nothing: NULL is a value set in it.
-            let changed = table.loaded(cell).is_none_or(|loaded| !loaded.is_null());
-            Some((cell, Ok(changed)))
+            let cells = match place {
+                EditorPlace::Panel => vec![cursor],
+                EditorPlace::Grid => object.block_cells(),
+            };
+            let set: Vec<(CellPos, bool)> = cells
+                .into_iter()
+                .filter(|cell| table.lock(*cell).is_none())
+                .filter(|cell| table.column(cell.col).is_some_and(|column| column.nullable))
+                .map(|cell| {
+                    // A new row's cell loaded nothing: NULL is a value set
+                    // in it.
+                    let changed = table.loaded(cell).is_none_or(|loaded| !loaded.is_null());
+                    (cell, changed)
+                })
+                .collect();
+            let refused = set.is_empty()
+                && table.lock(cursor).is_none()
+                && table
+                    .column(cursor.col)
+                    .is_some_and(|column| !column.nullable);
+            Some((cursor, set, refused))
         });
-        let Some(Some((cell, verdict))) = verdict else {
+        let Some(Some((cursor, set, refused))) = verdict else {
             return;
         };
         let Some(object) = self.object_tab_mut(tab, id) else {
             return;
         };
-        let changed = match verdict {
-            Ok(changed) => changed,
-            Err(lock) => {
-                object.edits.why = Some((cell, lock));
-                object.edits.why_place = place;
-                return;
-            }
-        };
+        if refused {
+            // Refused, and the cell says why.
+            object.edits.why = Some((cursor, Lock::NotNull));
+            object.edits.why_place = place;
+            return;
+        }
+        if set.is_empty() {
+            return;
+        }
         object.edits.why = None;
-        let key = (cell.row, cell.col);
-        if changed {
-            let null = Pending {
-                new: NewValue::Null,
-                state: State::Ready,
-            };
-            object.edits.put(key, null);
+        for (cell, changed) in &set {
+            let key = (cell.row, cell.col);
+            if *changed {
+                let null = Pending {
+                    new: NewValue::Null,
+                    state: State::Ready,
+                };
+                object.edits.put(key, null);
+            } else {
+                object.edits.revert(key);
+            }
+        }
+        if set.iter().any(|(_, changed)| *changed) {
             // As opening an editor does: a tab with a pending cell is no
             // preview for the next single click to replace.
             object.pinned = true;
-        } else {
-            object.edits.revert(key);
         }
         object.fields = None;
     }
