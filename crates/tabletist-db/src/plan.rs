@@ -6,6 +6,12 @@
 mod json;
 mod text;
 
+/// How far off an estimate must be, either way, to be marked.
+pub const FAR_OFF: f64 = 10.0;
+
+/// A branch under this share of the plan's weight starts folded.
+const FOLD_BELOW: f64 = 0.02;
+
 /// One plan.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Plan {
@@ -144,9 +150,169 @@ impl Plan {
     }
 
     /// Works out the measures the fields above say `measure` sets.
-    fn measure(self) -> Plan {
+    fn measure(mut self) -> Plan {
+        // A number that is not finite (a loop count gone wild) weighs nothing.
+        let finite = |number: f64| Some(number).filter(|number| number.is_finite());
+        let spent = |node: &Node| node.actual.and_then(Actual::spent_ms).and_then(finite);
+        let cost = |node: &Node| {
+            node.estimate
+                .and_then(|estimate| finite(estimate.total_cost))
+        };
+        let measures: Vec<(Option<f64>, Option<f64>)> = self
+            .nodes
+            .iter()
+            .map(|node| {
+                let children = node.children.iter().map(|&child| &self.nodes[child]);
+                let less = |own: Option<f64>, of: &dyn Fn(&Node) -> Option<f64>| {
+                    let below: f64 = children.clone().filter_map(of).sum();
+                    own.and_then(|own| finite((own - below).max(0.0)))
+                };
+                let self_ms = if node.never_executed {
+                    Some(0.0)
+                } else {
+                    less(spent(node), &spent)
+                };
+                (self_ms, less(cost(node), &cost))
+            })
+            .collect();
+        for (node, (self_ms, self_cost)) in self.nodes.iter_mut().zip(measures) {
+            node.self_ms = self_ms;
+            node.self_cost = self_cost;
+        }
+        self.timed = self.nodes.iter().any(|node| spent(node).is_some());
+        let weights: Vec<f64> = (0..self.nodes.len())
+            .map(|node| self.weight(node))
+            .collect();
+        self.total = finite(weights.iter().sum()).unwrap_or(0.0);
+        self.hottest = (0..weights.len())
+            .filter(|&node| weights[node] > 0.0)
+            .max_by(|&left, &right| weights[left].total_cmp(&weights[right]));
         self
     }
+
+    /// Whether the plan ran (`EXPLAIN ANALYZE`): its rows are found, not
+    /// guessed.
+    pub fn analyzed(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|node| node.actual.is_some() || node.never_executed)
+    }
+
+    /// What `node` is weighed by: its own time when the plan has times,
+    /// else its own cost.
+    pub fn weight(&self, node: usize) -> f64 {
+        let node = &self.nodes[node];
+        if self.timed {
+            node.self_ms
+        } else {
+            node.self_cost
+        }
+        .unwrap_or(0.0)
+    }
+
+    /// `node`'s share of the plan's weight, 0 to 1.
+    pub fn share(&self, node: usize) -> f64 {
+        if self.total > 0.0 {
+            (self.weight(node) / self.total).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// How many times off the row estimate was, either way: 151.7 for 120
+    /// guessed and 18,204 found. Both per loop. `None` until a node ran.
+    pub fn misestimate(&self, node: usize) -> Option<f64> {
+        let node = &self.nodes[node];
+        let (estimate, actual) = (node.estimate?, node.actual?);
+        if actual.loops <= 0.0 {
+            return None;
+        }
+        let (found, guessed) = (actual.rows.max(1.0), estimate.rows.max(1.0));
+        Some((found / guessed).max(guessed / found)).filter(|times| times.is_finite())
+    }
+
+    /// Whether `node`'s estimate is marked: [`FAR_OFF`] times or more.
+    pub fn far_off(&self, node: usize) -> bool {
+        self.misestimate(node).is_some_and(|times| times >= FAR_OFF)
+    }
+
+    /// The nodes under `node`, at any depth.
+    pub fn descendants(&self, node: usize) -> usize {
+        self.nodes[node]
+            .children
+            .iter()
+            .map(|&child| 1 + self.descendants(child))
+            .sum()
+    }
+
+    /// Whether `node`'s branch starts folded: a branch, not the root,
+    /// under [`FOLD_BELOW`] of the plan's weight all together, with no
+    /// node in it marked (the hottest, or an estimate far off).
+    pub fn starts_folded(&self, node: usize) -> bool {
+        let first = &self.nodes[node];
+        if first.parent.is_none() || first.children.is_empty() || self.total <= 0.0 {
+            return false;
+        }
+        let mut branch = vec![node];
+        let mut weight = 0.0;
+        while let Some(at) = branch.pop() {
+            if Some(at) == self.hottest || self.far_off(at) {
+                return false;
+            }
+            weight += self.weight(at);
+            branch.extend(&self.nodes[at].children);
+        }
+        weight / self.total < FOLD_BELOW
+    }
+
+    /// The words after a node's operation: what it reads, else its key or
+    /// condition. Empty when it has none.
+    pub fn summary(&self, node: usize) -> String {
+        let node = &self.nodes[node];
+        if !node.target.is_empty() {
+            return node.target.clone();
+        }
+        let keys = [
+            "Hash Cond",
+            "Merge Cond",
+            "Join Filter",
+            "Index Cond",
+            "Sort Key",
+            "Group Key",
+        ];
+        keys.iter()
+            .find_map(|&name| {
+                let value = node.property(name)?;
+                Some(match name {
+                    "Group Key" => format!("by {value}"),
+                    _ => unwrapped(value).to_owned(),
+                })
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// `value` without one pair of parentheses round all of it:
+/// `(c.publisher_id = p.id)`, but not `(count(*)) DESC`.
+fn unwrapped(value: &str) -> &str {
+    let Some(inner) = value
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return value;
+    };
+    let mut depth = 0_i32;
+    for character in inner.chars() {
+        depth += match character {
+            '(' => 1,
+            ')' => -1,
+            _ => 0,
+        };
+        if depth < 0 {
+            return value;
+        }
+    }
+    inner
 }
 
 #[cfg(test)]
@@ -588,6 +754,47 @@ Execution Time: 1.0 ms
     }
 
     #[test]
+    fn json_quotes_identifiers_as_postgresql_does() {
+        let text =
+            r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "a$b", "Alias": "a$b"}}]"#;
+        let plan = Plan::from_json(text).unwrap();
+        assert_eq!(plan.nodes[0].target, "on \"a$b\"");
+        let text =
+            r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "ab_1", "Alias": "ab_1"}}]"#;
+        assert_eq!(Plan::from_json(text).unwrap().nodes[0].target, "on ab_1");
+    }
+
+    #[test]
+    fn json_triggers_without_timing_write_only_their_calls() {
+        let json = r#"[{"Plan": {"Node Type": "Result"}, "Triggers": [{"Trigger Name": "audit_trg", "Relation": "orders", "Calls": 2}]}]"#;
+        let text = "Result  (cost=0.00..1.00 rows=1 width=4)\nTrigger audit_trg: calls=2\n";
+        let (json, text) = (
+            Plan::from_json(json).unwrap(),
+            Plan::from_text(text).unwrap(),
+        );
+        assert_eq!(json.notes, text.notes);
+        assert_eq!(json.notes[0].value, "calls=2");
+    }
+
+    #[test]
+    fn json_planning_memory_is_what_the_text_writes() {
+        let both = r#"[{"Plan": {"Node Type": "Result"}, "Planning": {"Shared Hit Blocks": 12, "Memory Used": 12288, "Memory Allocated": 65536}}]"#;
+        let memory_only = r#"[{"Plan": {"Node Type": "Result"}, "Planning": {"Memory Used": 12288, "Memory Allocated": 65536}}]"#;
+        let head = "Result  (cost=0.00..1.00 rows=1 width=4)\nPlanning:\n";
+        let with_buffers =
+            format!("{head}  Buffers: shared hit=12\n  Memory: used=12kB  allocated=64kB\n");
+        let without = format!("{head}  Memory: used=12kB  allocated=64kB\n");
+        assert_eq!(
+            Plan::from_json(both).unwrap().notes,
+            Plan::from_text(&with_buffers).unwrap().notes
+        );
+        assert_eq!(
+            Plan::from_json(memory_only).unwrap().notes,
+            Plan::from_text(&without).unwrap().notes
+        );
+    }
+
+    #[test]
     fn worker_buffers_do_not_replace_the_nodes_own() {
         let head = "Parallel Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.1..1.0 rows=1 loops=3)
 ";
@@ -650,5 +857,122 @@ Execution Time: 1.0 ms
         ] {
             let _ = Plan::from_json(text);
         }
+    }
+
+    fn close(left: f64, right: f64) -> bool {
+        (left - right).abs() < 0.001
+    }
+
+    #[test]
+    fn each_node_has_its_own_time_less_its_childrens() {
+        let plan = Plan::from_text(ANALYZE).unwrap();
+        assert!(plan.timed);
+        let own: Vec<f64> = plan
+            .nodes
+            .iter()
+            .map(|node| node.self_ms.unwrap())
+            .collect();
+        for (got, want) in own
+            .iter()
+            .zip([3.014, 21.015, 64.013, 1187.304, 8.719, 0.141])
+        {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert!(close(plan.total, 1284.206), "{}", plan.total);
+        assert_eq!(plan.hottest, Some(3));
+        assert!(close(plan.share(3), 1187.304 / 1284.206));
+    }
+
+    #[test]
+    fn without_times_nodes_are_weighed_by_cost() {
+        let plan = Plan::from_text(ESTIMATE).unwrap();
+        assert!(!plan.timed);
+        let own: Vec<f64> = plan
+            .nodes
+            .iter()
+            .map(|node| node.self_cost.unwrap())
+            .collect();
+        for (got, want) in own.iter().zip([8.14, 2.60, 7.87, 48183.0, 0.0, 9.0]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert_eq!(plan.hottest, Some(3));
+        assert!(close(plan.weight(3), 48183.0));
+    }
+
+    #[test]
+    fn a_node_s_time_counts_its_loops_and_never_goes_below_zero() {
+        let plan = Plan::from_text(SUBPLANS).unwrap();
+        // Three loops of 36.207 ms, less a child that never ran.
+        assert!(close(plan.nodes[2].self_ms.unwrap(), 108.621));
+        // The workers' loops overlap the Gather's time: none of it left.
+        assert_eq!(plan.nodes[0].self_ms, Some(0.0));
+        assert_eq!(plan.nodes[3].self_ms, Some(0.0));
+    }
+
+    #[test]
+    fn an_estimate_is_far_off_ten_times_either_way() {
+        let plan = Plan::from_text(ANALYZE).unwrap();
+        let hash_join = plan.misestimate(2).unwrap();
+        assert!(close(hash_join, 18204.0 / 120.0), "{hash_join}");
+        assert!(plan.far_off(2));
+        assert!(close(plan.misestimate(0).unwrap(), 412.0 / 200.0));
+        assert!(!plan.far_off(0));
+        assert!(!plan.far_off(3));
+        // No actual rows, nothing to compare.
+        assert_eq!(Plan::from_text(ESTIMATE).unwrap().misestimate(2), None);
+    }
+
+    #[test]
+    fn a_light_branch_with_nothing_marked_starts_folded() {
+        for text in [ANALYZE, ESTIMATE] {
+            let plan = Plan::from_text(text).unwrap();
+            let folded: Vec<bool> = (0..plan.nodes.len())
+                .map(|node| plan.starts_folded(node))
+                .collect();
+            // The root never, the branch with the hottest node not, a leaf
+            // not: only the Hash, under 2% with nothing marked.
+            assert_eq!(folded, [false, false, false, false, true, false], "{text}");
+        }
+        assert_eq!(Plan::from_text(ANALYZE).unwrap().descendants(4), 1);
+        assert_eq!(Plan::from_text(ANALYZE).unwrap().descendants(0), 5);
+    }
+
+    #[test]
+    fn a_node_s_summary_is_its_target_or_its_key() {
+        let plan = Plan::from_text(ANALYZE).unwrap();
+        let summaries: Vec<String> = (0..plan.nodes.len())
+            .map(|node| plan.summary(node))
+            .collect();
+        assert_eq!(
+            summaries,
+            [
+                "(count(*)) DESC",
+                "by p.name",
+                "c.publisher_id = p.id",
+                "on book_covers c",
+                "",
+                "on publishers p",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_plan_with_nothing_to_weigh_still_measures() {
+        let plan = Plan::from_text("Result  (cost=0.00..0.00 rows=1 width=4)\n").unwrap();
+        assert_eq!(plan.total, 0.0);
+        assert_eq!(plan.hottest, None);
+        assert_eq!(plan.share(0), 0.0);
+        assert!(!plan.starts_folded(0));
+        let huge = "Result  (cost=0.00..1.00 rows=1e308 width=4) (actual time=0.0..1e308 rows=1 loops=1e308)\n";
+        if let Some(plan) = Plan::from_text(huge) {
+            assert!(plan.share(0).is_finite());
+        }
+    }
+
+    #[test]
+    fn a_plan_that_ran_is_analyzed() {
+        assert!(Plan::from_text(ANALYZE).unwrap().analyzed());
+        assert!(Plan::from_json(ANALYZE_JSON).unwrap().analyzed());
+        assert!(!Plan::from_text(ESTIMATE).unwrap().analyzed());
     }
 }

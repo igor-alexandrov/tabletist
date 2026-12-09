@@ -112,13 +112,18 @@ fn note(plan: &mut Plan, name: &str, value: String) {
 /// `Planning:` with its buffers, one line per trigger, `JIT:` with its
 /// lines, then any other key as JSON.
 fn notes(plan: &mut Plan, top: &Map<String, Value>) {
-    if let Some(line) = top
-        .get("Planning")
-        .and_then(Value::as_object)
-        .and_then(buffers_line)
-    {
-        note(plan, "Planning", String::new());
-        note(plan, "Buffers", line);
+    if let Some(planning) = top.get("Planning").and_then(Value::as_object) {
+        let buffers = buffers_line(planning);
+        let memory = memory_line(planning);
+        if buffers.is_some() || memory.is_some() {
+            note(plan, "Planning", String::new());
+        }
+        if let Some(line) = buffers {
+            note(plan, "Buffers", line);
+        }
+        if let Some(line) = memory {
+            note(plan, "Memory", line);
+        }
     }
     for trigger in top
         .get("Triggers")
@@ -135,9 +140,13 @@ fn notes(plan: &mut Plan, top: &Map<String, Value>) {
             (None, Some(name)) => format!("Trigger {name}"),
             (None, None) => continue,
         };
-        let time = trigger.get("Time").and_then(Value::as_f64).unwrap_or(0.0);
         let calls = trigger.get("Calls").and_then(Value::as_f64).unwrap_or(0.0);
-        note(plan, &name, format!("time={time:.3} calls={calls:.0}"));
+        // Under TIMING OFF a trigger has no time, and the text leaves it out.
+        let value = match trigger.get("Time").and_then(Value::as_f64) {
+            Some(time) => format!("time={time:.3} calls={calls:.0}"),
+            None => format!("calls={calls:.0}"),
+        };
+        note(plan, &name, value);
     }
     if let Some(jit) = top.get("JIT").and_then(Value::as_object) {
         jit_notes(plan, jit);
@@ -174,7 +183,7 @@ fn jit_notes(plan: &mut Plan, jit: &Map<String, Value>) {
             "Total",
         ] {
             let word = match timing.get(key) {
-                // PostgreSQL 15 and later: Generation has its Deform inside.
+                // Newer PostgreSQL: Generation has its Deform inside.
                 Some(Value::Object(group)) => {
                     let total = group.get("Total").and_then(|total| ms(key, total));
                     let deform = group.get("Deform").and_then(|deform| ms("Deform", deform));
@@ -306,13 +315,13 @@ fn operation(object: &Map<String, Value>) -> String {
 }
 
 /// An identifier as the text writes it: quoted unless it is lower case
-/// letters, digits, `_` and `$` not starting with a digit.
+/// letters, digits and `_` not starting with a digit (`$` is not plain).
 fn quoted(name: &str) -> String {
     let mut chars = name.chars();
     let plain = chars
         .next()
         .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '$');
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
     if plain {
         name.to_owned()
     } else {
@@ -383,6 +392,17 @@ fn shown(value: &Value) -> String {
         Value::Array(items) => items.iter().map(shown).collect::<Vec<_>>().join(", "),
         other => other.to_string(),
     }
+}
+
+/// The text's planning `Memory:` line (PostgreSQL 17+, `MEMORY`). The JSON
+/// counts bytes, the text kilobytes, rounded up.
+fn memory_line(object: &Map<String, Value>) -> Option<String> {
+    let kilobytes = |key: &str| object.get(key)?.as_u64().map(|bytes| bytes.div_ceil(1024));
+    Some(format!(
+        "used={}kB  allocated={}kB",
+        kilobytes("Memory Used")?,
+        kilobytes("Memory Allocated")?
+    ))
 }
 
 /// The text's `Buffers:` line: each group with the counts that are not 0.
