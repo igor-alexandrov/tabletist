@@ -49,6 +49,11 @@ reach the row panel's fields, or double-click the value there.
 Set NULL on a column that cannot be NULL does nothing, and the cell says
 why. Pressed on a field of the row panel, the field says it.
 
+With a rectangle of cells selected (:key[Shift] with the arrows, or a
+drag), Set NULL sets every cell of it whose column can be NULL, and
+leaves the others as they are. Undo, with the same cells still selected,
+puts them all back.
+
 :look[The Omarchy look uses vim keys for these. They are in [Keyboard shortcuts](/tabletist/keyboard-shortcuts/#editing-in-the-omarchy-look).]{all}:look[`x` sets the value to NULL and `D` to the column's DEFAULT, :key[Space] flips a boolean, `u` puts the cell back as it was, and :key[Ctrl+C] leaves the editor without the change. The rest are in [Keyboard shortcuts](/tabletist/keyboard-shortcuts/#editing-in-the-omarchy-look).]{omarchy}
 
 What you type is checked against the column's type before anything is
