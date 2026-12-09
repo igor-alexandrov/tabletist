@@ -66,7 +66,8 @@ pub use error::{Error, Named, PasswordCommandFailure, Result, SshStage, Unsaved}
 pub use lookup::{Lookup, LookupPage, LookupPart, LookupRow, Matched};
 pub use query::{Filter, FilterOp, Positions, RowPage, RowQuery, Sort, SortDir};
 pub use script::{
-    ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StatementResult, StopFlag,
+    ResultTable, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StatementResult, StopFlag,
+    TableOrigin,
 };
 pub use spec::{
     Browsing, ConnectSpec, Driver, KEY_PAGES, ParsedUrl, RedisSpec, RedisTls, Secrets, SshAuth,

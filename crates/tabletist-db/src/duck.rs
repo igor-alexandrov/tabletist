@@ -1389,6 +1389,7 @@ fn script(
                     columns,
                     rows,
                     truncated,
+                    tables: Vec::new(),
                 },
                 false,
             ),

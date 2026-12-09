@@ -369,6 +369,7 @@ fn answered(answer: &mut Heard, text: &str, limit: usize) -> Option<StatementOut
         columns,
         rows,
         truncated,
+        tables: Vec::new(),
     })
 }
 

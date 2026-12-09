@@ -1256,6 +1256,7 @@ async fn a_script_has_typed_columns_and_truncates_at_the_limit() {
         columns,
         rows,
         truncated,
+        ..
     } = &outcome.results[0].outcome
     else {
         panic!("rows");

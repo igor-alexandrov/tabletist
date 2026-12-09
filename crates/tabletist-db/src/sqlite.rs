@@ -546,6 +546,7 @@ fn statement(
         columns: column_metas(declared, &values),
         rows: values,
         truncated,
+        tables: Vec::new(),
     })
 }
 

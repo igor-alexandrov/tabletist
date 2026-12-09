@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crate::{ColumnMeta, Error, Result, Value};
+use crate::{ColumnMeta, Error, ObjectKind, ObjectRef, Result, Value};
 
 /// How a script's transaction is meant to end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -128,6 +128,29 @@ pub struct StatementResult {
     pub outcome: StatementOutcome,
 }
 
+/// The table a result column was read from, as the database said of the
+/// statement. What deleting a SQL editor's result's rows starts from: the
+/// statement's text names a table only as the session read the name then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TableOrigin {
+    /// PostgreSQL: the relation's OID (`RowDescription`).
+    Oid(u32),
+    /// MySQL, MariaDB and SQLite: the table by its database (or attached
+    /// database) and its name.
+    Named(ObjectRef),
+}
+
+/// The table a [`TableOrigin`] names, with its kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultTable {
+    pub object: ObjectRef,
+    pub kind: ObjectKind,
+    /// A table a save does not write: a PostgreSQL temporary table, a
+    /// MySQL `TEMPORARY` one (no catalog lists it), a table of a SQLite
+    /// database other than `main`.
+    pub apart: bool,
+}
+
 /// What one statement of a script did.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StatementOutcome {
@@ -136,6 +159,9 @@ pub enum StatementOutcome {
         columns: Vec<ColumnMeta>,
         rows: Vec<Vec<Value>>,
         truncated: bool,
+        /// Each column's table, where the database said: empty, or as long
+        /// as `columns`. Ask [`StatementOutcome::table_of`].
+        tables: Vec<Option<TableOrigin>>,
     },
     /// A statement without a result set, with the rows it affected when
     /// the database says (`None` when it has no meaningful count), and the
@@ -154,6 +180,26 @@ pub enum StatementOutcome {
     /// statements records the next statement as `Cancelled`). Its rows are
     /// dropped.
     Cancelled,
+}
+
+impl StatementOutcome {
+    /// The table the result column `column` was read from, where the
+    /// database said. `None` for an expression's column, for an outcome
+    /// that does not know, and for every outcome without rows.
+    pub fn table_of(&self, column: usize) -> Option<&TableOrigin> {
+        match self {
+            Self::Rows {
+                columns, tables, ..
+            } => {
+                debug_assert!(
+                    tables.is_empty() || tables.len() == columns.len(),
+                    "a result's tables are none, or one a column"
+                );
+                tables.get(column)?.as_ref()
+            }
+            Self::Done { .. } | Self::Error { .. } | Self::Cancelled => None,
+        }
+    }
 }
 
 /// Tells a running script or save to stop: checked between statements,
@@ -379,5 +425,42 @@ mod tests {
         assert!(!flag.stop());
         assert!(!clone.stop());
         assert!(flag.is_stopped());
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+    use crate::{ColumnMeta, ObjectRef, ValueKind};
+
+    fn column(name: &str) -> ColumnMeta {
+        ColumnMeta {
+            name: name.into(),
+            type_name: String::new(),
+            kind: ValueKind::Other,
+        }
+    }
+
+    #[test]
+    fn a_column_says_its_table_only_where_the_database_said_it() {
+        let users = TableOrigin::Named(ObjectRef::new("main", "users"));
+        let rows = StatementOutcome::Rows {
+            columns: vec![column("id"), column("next")],
+            rows: Vec::new(),
+            truncated: false,
+            tables: vec![Some(users.clone()), None],
+        };
+        assert_eq!(rows.table_of(0), Some(&users));
+        assert_eq!(rows.table_of(1), None);
+        assert_eq!(rows.table_of(2), None);
+        // An outcome that does not know says nothing of any column.
+        let unknown = StatementOutcome::Rows {
+            columns: vec![column("id")],
+            rows: Vec::new(),
+            truncated: false,
+            tables: Vec::new(),
+        };
+        assert_eq!(unknown.table_of(0), None);
+        assert_eq!(StatementOutcome::Cancelled.table_of(0), None);
     }
 }

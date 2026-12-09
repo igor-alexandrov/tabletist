@@ -568,6 +568,7 @@ fn no_entry_keeps_a_result_row() {
         }],
         rows: vec![vec![tabletist_db::Value::Text("Harbor Lights".into())]],
         truncated: false,
+        tables: Vec::new(),
     };
     harness.answer_sql(Ok(script_outcome(vec![row])), None);
     let written = last_written(&harness);

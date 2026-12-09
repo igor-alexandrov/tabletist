@@ -7205,6 +7205,7 @@ value_tags   = true
             columns: page.columns,
             rows: page.rows,
             truncated: false,
+            tables: Vec::new(),
         };
         harness.answer_sql(Ok(crate::testing::script_outcome(vec![second])), None);
         assert_eq!(sql_selection(&harness, tab, id), None);
@@ -7247,6 +7248,7 @@ value_tags   = true
             columns: page.columns,
             rows: page.rows,
             truncated: false,
+            tables: Vec::new(),
         };
         let id = with_sql_outcome(&mut harness, tab, outcome);
         harness.settle();
@@ -7290,6 +7292,7 @@ value_tags   = true
                 columns: page.columns,
                 rows: page.rows,
                 truncated: false,
+                tables: Vec::new(),
             },
         );
         harness.settle();
@@ -7313,6 +7316,7 @@ value_tags   = true
                     columns: page.columns,
                     rows: page.rows,
                     truncated: false,
+                    tables: Vec::new(),
                 },
             );
             harness.settle();
@@ -7343,6 +7347,7 @@ value_tags   = true
                 columns: page.columns,
                 rows: page.rows,
                 truncated: false,
+                tables: Vec::new(),
             },
         );
         // The boolean cell and the email cell, as the result on screen
@@ -7671,6 +7676,7 @@ value_tags   = true
                 columns: page.columns,
                 rows: page.rows,
                 truncated: false,
+                tables: Vec::new(),
             }
         };
         let show_all = |harness: &mut Harness| {
@@ -7748,6 +7754,7 @@ value_tags   = true
                 .map(|row| [row.clone(), row].concat())
                 .collect(),
             truncated: false,
+            tables: Vec::new(),
         };
         let named = |harness: &mut Harness, name: &str| {
             let tree = harness.settle();

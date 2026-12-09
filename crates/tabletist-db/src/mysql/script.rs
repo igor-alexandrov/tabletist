@@ -1230,6 +1230,7 @@ async fn run_statement(
         columns,
         rows,
         truncated,
+        tables: Vec::new(),
     })
 }
 

@@ -996,6 +996,7 @@ fn rows_outcome(
                 columns,
                 rows,
                 truncated,
+                tables: Vec::new(),
             }
         }
         Err(error) => StatementOutcome::Error {
@@ -1025,6 +1026,7 @@ fn plan_outcome(
             columns,
             rows,
             truncated: answered.len() > limit,
+            tables: Vec::new(),
         },
         Err(error) => StatementOutcome::Error {
             error,
@@ -2179,6 +2181,7 @@ mod tests {
             columns,
             rows,
             truncated: false,
+            ..
         } = outcome
         else {
             panic!("{outcome:?}");
