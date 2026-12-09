@@ -217,4 +217,8 @@ switch; Results sees its rows as a plan in the same way.
    it; its cost still is. A Nested Loop's inner side is taken away once
    per outer row (its cost × the outer side's estimated rows). Rationale:
    the code review of run 1 found each case marking the wrong node as
-   slowest; Igor took all three (2026-12-08).
+   slowest; Igor took all three (2026-12-08). Known limit: an InitPlan
+   attached at the top of a query level is run by whichever node first
+   reads its parameter (`$0`, or `(InitPlan 1).col1` from PostgreSQL 17),
+   so its time is counted twice in the total; finding that node is left
+   for later. An InitPlan under a Gather is exact: the Gather runs it.
