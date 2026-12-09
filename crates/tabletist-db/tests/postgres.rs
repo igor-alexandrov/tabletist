@@ -1294,7 +1294,8 @@ async fn text_and_json_plans_read_alike() {
             "SELECT * FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)",
             "",
             "",
-            &["Semi Join"],
+            // Or the planner makes the orders unique and joins them plainly.
+            &["Semi Join", "Aggregate", "Unique"],
         ),
         (
             "values",
