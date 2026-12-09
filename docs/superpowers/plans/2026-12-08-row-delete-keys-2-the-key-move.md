@@ -541,12 +541,12 @@ Expected: no hand-written hint that names ⌫ for Delete row or ⌘⌫ for Set N
 
 - [ ] **Step 3: Check it by hand, in both desktop looks**
 
-On a real backend with the Bookshop demo database (see the "Shots render headless" memory), in `customers`. Its `book_covers` has no `image_data`, and its `image` is binary, which Set NULL skips:
+On a real backend with the Bookshop demo database (see the "Shots render headless" memory), in `customers`. Its `book_covers` has no `image_data`, and its `image` is binary, which Set NULL skips. Use customers 1, 2 and 4, whose `phone` holds a value: 3 and 6 are NULL already, and give Set NULL nothing to change. The keys are the macOS look's; in the standard look ⌘ is Ctrl (Ctrl+Backspace, Ctrl+Z, Ctrl+D):
 - ⌫ on `phone` → NULL; on `name`, NOT NULL, the cell says why. ⌘⌫ → the row is marked, and ⌘⌫ again restores it.
-- A rectangle over `name` and `phone`, then ⌫ → NULLs in `phone` alone, then ⌘Z → back.
+- A rectangle over `name` and `phone` of customers 1 and 2, then ⌫ → NULLs in `phone` alone, then ⌘Z → back.
 - ⇧Space, then ⌫ → the toast.
 - In an open editor, ⌫ deletes a character and ⌘⌫ marks nothing.
-- The row panel's footer reads `… · ⌘D · ⌘⌫`.
+- The row panel's footer reads `… · ⌘D · ⌘⌫` on macOS, and `… · Ctrl+D · Ctrl+Backspace` on a line under the words in the standard look.
 
 Take no screenshots for GitHub.
 

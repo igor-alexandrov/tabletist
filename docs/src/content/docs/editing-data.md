@@ -51,13 +51,17 @@ why. Pressed on a field of the row panel, the field says it.
 
 With a rectangle of cells selected (:key[Shift] with the arrows, or a
 drag), Set NULL sets every cell of it that can be edited and whose column
-can be NULL, and leaves the others as they are.
+can be NULL, and leaves the others as they are. Pressed on a field of the
+row panel, Set NULL and Undo act on that field's cell alone, though a
+rectangle is still selected in the grid.
 
 :::caution
-Undo, with a rectangle still selected, takes back every pending change in
-it, not only the NULLs: each cell goes back to the value it loaded with,
-the cells Set NULL left alone too, and each marked row it crosses is
-restored. It does not ask first.
+Undo in the grid, with a rectangle still selected, takes back every
+pending change in it, not only the NULLs: each cell of a row that is not
+marked goes back to the value it loaded with, the cells Set NULL left
+alone too. A marked row it crosses is restored with the edits it had
+when it was marked, as [Delete a row](/tabletist/editing-data/#delete-a-row)
+says. It does not ask first.
 :::
 
 :look[The Omarchy look uses vim keys for these. They are in [Keyboard shortcuts](/tabletist/keyboard-shortcuts/#editing-in-the-omarchy-look).]{all}:look[`x` sets the value to NULL and `D` to the column's DEFAULT, :key[Space] flips a boolean, `u` puts the cell back as it was, and :key[Ctrl+C] leaves the editor without the change. The rest are in [Keyboard shortcuts](/tabletist/keyboard-shortcuts/#editing-in-the-omarchy-look).]{omarchy}
