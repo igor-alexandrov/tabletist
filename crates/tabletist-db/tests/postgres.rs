@@ -981,7 +981,9 @@ async fn a_cancel_lands_before_it_returns_over_tls() {
     a_cancel_lands_before_it_returns(TlsMode::Require).await;
 }
 
-use tabletist_db::{Dialect, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StopFlag};
+use tabletist_db::{
+    Dialect, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StopFlag, TableOrigin,
+};
 
 /// A writable session for arranging and probing, outside the adapter.
 async fn admin() -> tokio_postgres::Client {
@@ -4237,4 +4239,65 @@ async fn a_structure_lists_the_keys_that_point_at_its_table() {
     assert_eq!(orders.ref_columns, ["id"]);
     assert_eq!(orders.name.as_deref(), Some("orders_user_id_fkey"));
     assert_eq!(orders.acts(), Some(tabletist_db::Acts::Deletes));
+}
+
+/// The rows of the last statement of `outcome`.
+fn last_rows(outcome: &ScriptOutcome) -> &StatementOutcome {
+    &outcome.results.last().expect("a statement ran").outcome
+}
+
+#[tokio::test]
+async fn a_results_columns_say_the_table_they_were_read_from() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let outcome = run(
+        &connection,
+        "SELECT id, email AS mail, id + 1 AS next FROM users ORDER BY id",
+        10,
+    )
+    .await
+    .unwrap();
+    let rows = last_rows(&outcome);
+    let Some(TableOrigin::Oid(users)) = rows.table_of(0).cloned() else {
+        panic!("a column of users says its table: {rows:?}");
+    };
+    assert_eq!(
+        rows.table_of(1),
+        Some(&TableOrigin::Oid(users)),
+        "through an alias"
+    );
+    assert_eq!(rows.table_of(2), None, "an expression");
+    // A run that writes reads its rows another way (no cursor), and says
+    // the same.
+    let Some(writable) = connect_as(Access::Writable).await else {
+        return;
+    };
+    let outcome = write(&writable, "SELECT id FROM users", 10).await.unwrap();
+    assert_eq!(
+        last_rows(&outcome).table_of(0),
+        Some(&TableOrigin::Oid(users))
+    );
+}
+
+#[tokio::test]
+async fn a_table_found_through_the_runs_own_search_path_is_the_one_read() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    // The run's SET is rolled back with it: afterwards `invoices` names
+    // nothing. The OID still says which table was read.
+    let outcome = run(
+        &connection,
+        "SET search_path = billing; SELECT * FROM invoices",
+        10,
+    )
+    .await
+    .unwrap();
+    let Some(TableOrigin::Oid(_)) = last_rows(&outcome).table_of(0) else {
+        panic!(
+            "billing.invoices is named by its OID: {:?}",
+            last_rows(&outcome)
+        );
+    };
 }

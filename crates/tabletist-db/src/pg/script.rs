@@ -17,7 +17,7 @@ use crate::agent::{Limits, Param, Read, Sent, count_mismatch};
 use crate::script::{cannot_start, cleanup_failed, retry_cancelled, statement_failed};
 use crate::{
     ColumnMeta, Dialect, Error, Result, ScriptMode, ScriptOutcome, StatementOutcome,
-    StatementResult, StopFlag, Value,
+    StatementResult, StopFlag, TableOrigin, Value,
 };
 
 mod write;
@@ -980,10 +980,22 @@ fn flies(text: &str, mode: ScriptMode, params: Option<&[Param]>) -> bool {
         && cursor_statement(text)
 }
 
+/// Each result column's table, as the server said of the prepared
+/// statement (`RowDescription`'s table OID). None for an expression's
+/// column: tokio-postgres reads its 0 as `None`.
+fn table_origins(prepared: &tokio_postgres::Statement) -> Vec<Option<TableOrigin>> {
+    prepared
+        .columns()
+        .iter()
+        .map(|column| column.table_oid().map(TableOrigin::Oid))
+        .collect()
+}
+
 /// A row statement's outcome from the rows kept: at most `limit` of them,
 /// and `truncated` when one more was read.
 fn rows_outcome(
     columns: Vec<ColumnMeta>,
+    tables: Vec<Option<TableOrigin>>,
     kept: &[tokio_postgres::SimpleQueryRow],
     limit: usize,
 ) -> StatementOutcome {
@@ -996,7 +1008,7 @@ fn rows_outcome(
                 columns,
                 rows,
                 truncated,
-                tables: Vec::new(),
+                tables,
             }
         }
         Err(error) => StatementOutcome::Error {
@@ -1084,6 +1096,7 @@ async fn run_statement(
         Err(error) => return failed(error, Some(0)),
     };
     let columns = column_metas(&prepared);
+    let tables = table_origins(&prepared);
     if let Some(params) = params {
         // The server's own count, which is the one that holds. Nothing
         // ran: the transaction stays open.
@@ -1180,7 +1193,7 @@ async fn run_statement(
             }
         }
     }
-    Ok((rows_outcome(columns, &kept, limit), Tx::Open))
+    Ok((rows_outcome(columns, tables, &kept, limit), Tx::Open))
 }
 
 /// What came back from a row statement's flight (see [`cursor_flight`]).
@@ -1326,6 +1339,7 @@ fn cursor_outcome(
         Err(error) => return failed(error, Some(0)),
     };
     let columns = column_metas(&prepared);
+    let tables = table_origins(&prepared);
     // Its close goes out on its own, waited on by nobody.
     drop(prepared);
     // A statement without columns (`SELECT FROM shelves`) is done, as the
@@ -1347,7 +1361,7 @@ fn cursor_outcome(
             _ => None,
         })
         .collect();
-    Ok((rows_outcome(columns, &kept, limit), Tx::Open))
+    Ok((rows_outcome(columns, tables, &kept, limit), Tx::Open))
 }
 
 /// A flight's statement whose guard's swap failed with `error`: nothing of
