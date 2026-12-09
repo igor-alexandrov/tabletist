@@ -28,8 +28,8 @@ pub struct Plan {
     pub timed: bool,
     /// The weights of all nodes together. Set by `measure`.
     pub total: f64,
-    /// The node with the largest weight, when any weighs anything. Set by
-    /// `measure`.
+    /// The node with the largest weight, when any weighs anything; a tie
+    /// goes to the later node. Set by `measure`.
     pub hottest: Option<usize>,
 }
 
@@ -158,21 +158,72 @@ impl Plan {
             node.estimate
                 .and_then(|estimate| finite(estimate.total_cost))
         };
-        let measures: Vec<(Option<f64>, Option<f64>)> = self
-            .nodes
-            .iter()
-            .map(|node| {
-                let children = node.children.iter().map(|&child| &self.nodes[child]);
-                let less = |own: Option<f64>, of: &dyn Fn(&Node) -> Option<f64>| {
-                    let below: f64 = children.clone().filter_map(of).sum();
-                    own.and_then(|own| finite((own - below).max(0.0)))
+        let count = self.nodes.len();
+        // Wall time: under a Gather the loops are the leader's and each
+        // worker's, so time x loops is CPU time. The divisor is carried
+        // down to every node below, up to a nested Gather's own.
+        let mut divisor = vec![1.0_f64; count];
+        // Cost: an inner child of a Nested Loop is costed per run, and runs
+        // once per outer row; carried down its branch.
+        let mut runs = vec![1.0_f64; count];
+        // What a node's children are divided by, and what the inner one runs.
+        let mut edge_runs = vec![1.0_f64; count];
+        for at in 0..count {
+            let node = &self.nodes[at];
+            if let Some(parent) = node.parent {
+                let parent_node = &self.nodes[parent];
+                divisor[at] = if matches!(parent_node.operation.as_str(), "Gather" | "Gather Merge")
+                {
+                    let workers = |name: &str| {
+                        parent_node
+                            .property(name)
+                            .and_then(|value| value.trim().parse::<f64>().ok())
+                            .filter(|count| count.is_finite() && *count >= 0.0)
+                    };
+                    workers("Workers Launched")
+                        .or_else(|| workers("Workers Planned"))
+                        .unwrap_or(0.0)
+                        + 1.0
+                } else {
+                    divisor[parent]
                 };
+                if let Some(rows) = self.inner_runs(parent, at) {
+                    edge_runs[at] = rows;
+                }
+                runs[at] = finite(runs[parent] * edge_runs[at]).unwrap_or(runs[parent]);
+            }
+        }
+        let wall = |at: usize| spent(&self.nodes[at]).map(|ms| ms / divisor[at]);
+        let measures: Vec<(Option<f64>, Option<f64>)> = (0..count)
+            .map(|at| {
+                let node = &self.nodes[at];
+                let own_ms = wall(at);
+                // An InitPlan's or CTE's time is in the node that reads it.
+                let below_ms: f64 = node
+                    .children
+                    .iter()
+                    .filter(|&&child| {
+                        !self.nodes[child].label.as_deref().is_some_and(|label| {
+                            label.starts_with("InitPlan") || label.starts_with("CTE ")
+                        })
+                    })
+                    .filter_map(|&child| wall(child))
+                    .sum();
+                // A CTE Scan keeps what it did, not the CTE it reads.
+                let cte_ms = self.cte_read(at).and_then(wall).unwrap_or(0.0);
                 let self_ms = if node.never_executed {
                     Some(0.0)
                 } else {
-                    less(spent(node), &spent)
+                    own_ms.and_then(|own| finite((own - below_ms - cte_ms).max(0.0)))
                 };
-                (self_ms, less(cost(node), &cost))
+                let below_cost: f64 = node
+                    .children
+                    .iter()
+                    .filter_map(|&child| Some(cost(&self.nodes[child])? * edge_runs[child]))
+                    .sum();
+                let self_cost =
+                    cost(node).and_then(|own| finite((own - below_cost).max(0.0) * runs[at]));
+                (self_ms, self_cost)
             })
             .collect();
         for (node, (self_ms, self_cost)) in self.nodes.iter_mut().zip(measures) {
@@ -188,6 +239,36 @@ impl Plan {
             .filter(|&node| weights[node] > 0.0)
             .max_by(|&left, &right| weights[left].total_cmp(&weights[right]));
         self
+    }
+
+    /// How many times `child` runs under `parent` when `parent` is a Nested
+    /// Loop and `child` its inner side: the outer side's estimated rows.
+    fn inner_runs(&self, parent: usize, child: usize) -> Option<f64> {
+        let parent_node = &self.nodes[parent];
+        if !parent_node.operation.ends_with("Nested Loop") {
+            return None;
+        }
+        let mut sides = parent_node
+            .children
+            .iter()
+            .filter(|&&side| self.nodes[side].label.is_none());
+        let outer = *sides.next()?;
+        let inner = *sides.next()?;
+        let rows = self.nodes[outer].estimate?.rows;
+        (inner == child && rows.is_finite()).then(|| rows.max(1.0))
+    }
+
+    /// The node holding the CTE that `node` reads, when it is a CTE Scan.
+    fn cte_read(&self, node: usize) -> Option<usize> {
+        let node = &self.nodes[node];
+        if node.operation != "CTE Scan" {
+            return None;
+        }
+        let name = node.target.strip_prefix("on ")?.split(' ').next()?;
+        let label = format!("CTE {name}");
+        self.nodes
+            .iter()
+            .position(|other| other.label.as_deref() == Some(label.as_str()))
     }
 
     /// Whether the plan ran (`EXPLAIN ANALYZE`): its rows are found, not
@@ -238,11 +319,12 @@ impl Plan {
 
     /// The nodes under `node`, at any depth.
     pub fn descendants(&self, node: usize) -> usize {
-        self.nodes[node]
-            .children
+        // Pre-order: the branch ends at the next node as shallow or shallower.
+        let depth = self.nodes[node].depth;
+        self.nodes[node + 1..]
             .iter()
-            .map(|&child| 1 + self.descendants(child))
-            .sum()
+            .take_while(|other| other.depth > depth)
+            .count()
     }
 
     /// Whether `node`'s branch starts folded: a branch, not the root,
@@ -279,6 +361,7 @@ impl Plan {
             "Index Cond",
             "Sort Key",
             "Group Key",
+            "Cache Key",
         ];
         keys.iter()
             .find_map(|&name| {
@@ -902,11 +985,83 @@ Execution Time: 1.0 ms
     #[test]
     fn a_node_s_time_counts_its_loops_and_never_goes_below_zero() {
         let plan = Plan::from_text(SUBPLANS).unwrap();
-        // Three loops of 36.207 ms, less a child that never ran.
-        assert!(close(plan.nodes[2].self_ms.unwrap(), 108.621));
-        // The workers' loops overlap the Gather's time: none of it left.
-        assert_eq!(plan.nodes[0].self_ms, Some(0.0));
+        // Three loops of 36.207 ms across the leader and 2 workers: 36.207
+        // ms of wall time, none of it taken from a child that never ran.
+        assert!(close(plan.nodes[2].self_ms.unwrap(), 36.207));
+        // The Gather's 41.902 ms less its scan's 36.207 ms of wall time.
+        assert!(close(plan.nodes[0].self_ms.unwrap(), 5.695));
+        // The InitPlan's Result: 0.002 ms in 1 loop, over 3 for wall time.
+        assert!(close(plan.nodes[1].self_ms.unwrap(), 0.002 / 3.0));
         assert_eq!(plan.nodes[3].self_ms, Some(0.0));
+        assert_eq!(plan.hottest, Some(2));
+        assert!(close(plan.total, 41.9027));
+    }
+
+    const GATHERED: &str = "Sort  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..500.0 rows=1 loops=1)
+  ->  Gather  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..450.0 rows=1 loops=1)
+        Workers Planned: 3
+        Workers Launched: 2
+        ->  Parallel Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..390.0 rows=1 loops=3)
+";
+
+    #[test]
+    fn parallel_work_is_weighed_by_wall_time() {
+        let plan = Plan::from_text(GATHERED).unwrap();
+        let own: Vec<f64> = plan.nodes.iter().map(|n| n.self_ms.unwrap()).collect();
+        for (got, want) in own.iter().zip([50.0, 60.0, 390.0]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert_eq!(plan.hottest, Some(2));
+        assert!(close(plan.total, 500.0));
+        // Launched falls back to planned, then to 1.
+        let planned = GATHERED.replace("Workers Launched: 2\n", "");
+        let plan = Plan::from_text(&planned).unwrap();
+        assert!(close(plan.nodes[2].self_ms.unwrap(), 292.5));
+        let none = planned.replace("Workers Planned: 3\n", "");
+        let plan = Plan::from_text(&none).unwrap();
+        assert!(close(plan.nodes[2].self_ms.unwrap(), 1170.0));
+    }
+
+    #[test]
+    fn a_cte_s_time_counts_once_under_the_work_that_did_it() {
+        let text =
+            "Hash Join  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..110.0 rows=1 loops=1)
+  CTE x
+    ->  Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..100.0 rows=1 loops=1)
+  ->  CTE Scan on x  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..100.9 rows=1 loops=1)
+";
+        let plan = Plan::from_text(text).unwrap();
+        let own: Vec<f64> = plan.nodes.iter().map(|n| n.self_ms.unwrap()).collect();
+        // The join keeps what is not the scan's 100.9 ms; the CTE Scan
+        // keeps what it did itself, not the CTE's 100 ms, which stays with
+        // the Seq Scan that did the work. The total is the join's 110 ms.
+        for (got, want) in own.iter().zip([9.1, 100.0, 0.9]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert_eq!(plan.hottest, Some(1));
+        assert!(close(plan.total, 110.0), "{}", plan.total);
+    }
+
+    #[test]
+    fn a_nested_loop_s_inner_cost_counts_once_per_outer_row() {
+        let text = "Nested Loop  (cost=0.00..8460.00 rows=1000 width=4)
+  ->  Seq Scan on a  (cost=0.00..15.00 rows=1000 width=4)
+  ->  Index Scan using b_pkey on b  (cost=0.42..8.44 rows=1 width=4)
+";
+        let plan = Plan::from_text(text).unwrap();
+        let own: Vec<f64> = plan.nodes.iter().map(|n| n.self_cost.unwrap()).collect();
+        for (got, want) in own.iter().zip([5.0, 15.0, 8440.0]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert_eq!(plan.hottest, Some(2));
+    }
+
+    #[test]
+    fn a_memoize_summary_is_its_cache_key() {
+        let text = "Memoize  (cost=0.00..1.00 rows=1 width=4)
+  Cache Key: o.customer_id
+";
+        assert_eq!(Plan::from_text(text).unwrap().summary(0), "o.customer_id");
     }
 
     #[test]
@@ -964,9 +1119,12 @@ Execution Time: 1.0 ms
         assert_eq!(plan.share(0), 0.0);
         assert!(!plan.starts_folded(0));
         let huge = "Result  (cost=0.00..1.00 rows=1e308 width=4) (actual time=0.0..1e308 rows=1 loops=1e308)\n";
-        if let Some(plan) = Plan::from_text(huge) {
-            assert!(plan.share(0).is_finite());
-        }
+        let plan = Plan::from_text(huge).unwrap();
+        assert!(plan.share(0).is_finite());
+        // The time overflows, so it weighs nothing and the cost of 1 does.
+        assert!(!plan.timed);
+        assert_eq!(plan.hottest, Some(0));
+        assert!(close(plan.total, 1.0));
     }
 
     #[test]
