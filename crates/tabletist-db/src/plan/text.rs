@@ -9,17 +9,39 @@
 
 use super::{Actual, Buffers, Estimate, Node, Plan, Property};
 
-/// Reads a text plan. `None` when the text is not one: empty, or another
-/// format's (YAML, XML, JSON).
+/// Reads a text plan. `None` when the text is empty or in another EXPLAIN
+/// format (JSON, YAML, XML).
 pub(super) fn read(text: &str) -> Option<Plan> {
+    match read_with(text, true) {
+        // A quote that never closes: read the lines one by one instead.
+        Err(Unclosed) => read_with(text, false).ok().flatten(),
+        Ok(plan) => plan,
+    }
+}
+
+/// The text ended inside a string constant or a quoted identifier.
+struct Unclosed;
+
+fn read_with(text: &str, join: bool) -> Result<Option<Plan>, Unclosed> {
     let mut plan = Plan::default();
     // The nodes a line can still belong to, the deepest last, each with
     // the column its own lines start at.
     let mut open: Vec<(usize, usize)> = Vec::new();
     let mut label: Option<String> = None;
     let mut in_notes = false;
+    // The value a line continues, while it has an open string constant.
+    let mut quoting: Option<Quoted> = None;
     for line in text.lines() {
         let line = line.trim_end_matches('\r');
+        if let Some(at) = quoting {
+            let value = value_mut(&mut plan, at);
+            value.push('\n');
+            value.push_str(line);
+            if !is_open(value) {
+                quoting = None;
+            }
+            continue;
+        }
         if line.trim().is_empty() {
             continue;
         }
@@ -27,7 +49,7 @@ pub(super) fn read(text: &str) -> Option<Plan> {
         let rest = &line[indent..];
         if plan.nodes.is_empty() {
             if indent != 0 || !looks_like_text(rest) {
-                return None;
+                return Ok(None);
             }
             plan.nodes.push(node(rest, None, 0, None));
             open.push((0, 2));
@@ -35,15 +57,24 @@ pub(super) fn read(text: &str) -> Option<Plan> {
         }
         if in_notes || indent == 0 {
             in_notes = true;
+            let before = plan.notes.len();
             note(&mut plan, rest);
+            if join
+                && plan.notes.len() > before
+                && plan.notes.last().is_some_and(|last| is_open(&last.value))
+            {
+                quoting = Some(Quoted::Note(plan.notes.len() - 1));
+            }
             continue;
         }
         while open.last().is_some_and(|&(_, column)| column > indent) {
             open.pop();
         }
-        let &(owner, _) = open.last()?;
+        let Some(&(owner, _)) = open.last() else {
+            return Ok(None);
+        };
         if let Some(head) = rest.strip_prefix("->") {
-            let name = head.trim_start();
+            let name = head.trim_start_matches(' ');
             let name_column = indent + 2 + (head.len() - name.len());
             let depth = plan.nodes[owner].depth + 1;
             let index = plan.nodes.len();
@@ -54,13 +85,54 @@ pub(super) fn read(text: &str) -> Option<Plan> {
         } else if is_subplan(rest) {
             label = Some(rest.to_owned());
         } else {
+            label = None;
             property(&mut plan.nodes[owner], rest);
+            let last = plan.nodes[owner].properties.last();
+            if join && last.is_some_and(|last| is_open(&last.value)) {
+                quoting = Some(Quoted::Node(owner));
+            }
         }
     }
-    (!plan.nodes.is_empty()).then_some(plan)
+    if quoting.is_some() {
+        return Err(Unclosed);
+    }
+    Ok((!plan.nodes.is_empty()).then_some(plan))
 }
 
-/// Whether a first line can start a text plan: not another format's.
+/// Where a value with an open string constant lives.
+#[derive(Clone, Copy)]
+enum Quoted {
+    /// The last property of a node.
+    Node(usize),
+    /// A note, by index.
+    Note(usize),
+}
+
+fn value_mut(plan: &mut Plan, at: Quoted) -> &mut String {
+    let property = match at {
+        Quoted::Node(node) => plan.nodes[node].properties.last_mut(),
+        Quoted::Note(note) => plan.notes.get_mut(note),
+    };
+    // Set only after the property was pushed, and never removed.
+    &mut property.expect("a quoted property exists").value
+}
+
+/// Whether a value ends inside a string constant (`'…`) or a quoted
+/// identifier (`"…`). A doubled quote inside one is an escape and toggles
+/// twice.
+fn is_open(value: &str) -> bool {
+    let (mut in_single, mut in_double) = (false, false);
+    for c in value.chars() {
+        match c {
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            _ => {}
+        }
+    }
+    in_single || in_double
+}
+
+/// Whether a first line is not another EXPLAIN format's (JSON, YAML, XML).
 fn looks_like_text(first: &str) -> bool {
     !["[", "{", "<", "- "]
         .iter()

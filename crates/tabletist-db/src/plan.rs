@@ -131,7 +131,8 @@ impl Node {
 }
 
 impl Plan {
-    /// Reads a plan `EXPLAIN` wrote as text. `None` when `text` is not one.
+    /// Reads a plan `EXPLAIN` wrote as text. `None` when `text` is empty or
+    /// in another EXPLAIN format (JSON, YAML, XML).
     pub fn from_text(text: &str) -> Option<Plan> {
         text::read(text).map(Plan::measure)
     }
@@ -226,5 +227,65 @@ mod tests {
         assert!(plan.nodes.iter().all(|node| node.actual.is_none()));
         assert_eq!(plan.nodes[0].estimate.unwrap().total_cost, 48210.61);
         assert_eq!(plan.planning_ms, None);
+    }
+
+    #[test]
+    fn a_quoted_newline_stays_inside_its_property() {
+        for second in ["b'::text)", "      b'::text)"] {
+            let text = format!(
+                "Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)\n  Filter: (body = 'a\n{second}\n  ->  Hash  (cost=0.00..1.00 rows=1 width=4)\n"
+            );
+            let plan = Plan::from_text(&text).unwrap();
+            assert_eq!(plan.nodes.len(), 2);
+            assert_eq!(plan.nodes[1].operation, "Hash");
+            assert_eq!(
+                plan.nodes[0].property("Filter"),
+                Some(format!("(body = 'a\n{second}").as_str())
+            );
+            assert!(plan.notes.is_empty());
+        }
+    }
+
+    const TAIL: &str = "  ->  Hash  (cost=0.00..1.00 rows=1 width=4)\n        ->  Seq Scan on u  (cost=0.00..1.00 rows=1 width=4)\nPlanning Time: 0.1 ms\nExecution Time: 0.2 ms\n";
+
+    fn scan_with(filter: &str) -> Plan {
+        let head = "Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)\n";
+        Plan::from_text(&format!("{head}{filter}{TAIL}")).unwrap()
+    }
+
+    #[test]
+    fn an_apostrophe_in_a_quoted_identifier_closes_nothing() {
+        let plan = scan_with("  Filter: (\"it's\" > 0)\n");
+        assert_eq!(plan.nodes.len(), 3);
+        assert_eq!(plan.nodes[0].property("Filter"), Some("(\"it's\" > 0)"));
+        assert_eq!(
+            (plan.planning_ms, plan.execution_ms),
+            (Some(0.1), Some(0.2))
+        );
+    }
+
+    #[test]
+    fn an_escaped_quote_in_a_multi_line_constant_is_kept() {
+        let plan = scan_with("  Filter: (body = 'it''s\nb'::text)\n");
+        assert_eq!(plan.nodes.len(), 3);
+        assert_eq!(
+            plan.nodes[0].property("Filter"),
+            Some("(body = 'it''s\nb'::text)")
+        );
+        assert_eq!(
+            (plan.planning_ms, plan.execution_ms),
+            (Some(0.1), Some(0.2))
+        );
+    }
+
+    #[test]
+    fn a_quote_that_never_closes_falls_back_to_lines() {
+        let plan = scan_with("  Filter: (body = 'a)\n");
+        assert_eq!(plan.nodes.len(), 3);
+        assert_eq!(plan.nodes[0].property("Filter"), Some("(body = 'a)"));
+        assert_eq!(
+            (plan.planning_ms, plan.execution_ms),
+            (Some(0.1), Some(0.2))
+        );
     }
 }
