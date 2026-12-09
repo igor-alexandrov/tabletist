@@ -65,7 +65,8 @@ database said about the result's columns, and the text decides the rest.
 | Which runs | A read-only run, or a read-write run that committed. A read-write run that rolled back, committed in part or failed to commit can show rows that are not on the server. |
 | The table | From the driver: the key columns' origin, which each engine reports with the result at no extra cost (PostgreSQL's needs one catalog read to name it). The text is not trusted to name it. |
 | The key columns | From the text: each is a plain reference to the column, or comes from `*` / `t.*`, and its name is in the result once. |
-| Saving | One `ChangeSet` with `deletes` only, through the save a table's grid uses. Nothing changes in the write path of `tabletist-db`. |
+| Saving | One `ChangeSet` with `deletes` only, through the save a table's grid uses. Each delete carries the values the result showed in every column read from the table (`RowDelete::expected`); the save compares them with the row it locks, and a row that no longer holds them refuses the save (decided 2026-12-09, see "The value check"). |
+| Which runs, further | In a read-write run, the shown statement must be the run's last: a later statement can change what the keys on screen name. |
 | After a save | Deleted rows leave the result. Rows the save found gone leave it too. Table tabs of that table load again when next shown. |
 | Leaving with marked rows | A new run, closing the tab, switching it to Read-only, a reconnect: asked about as leaving a page with pending changes is. |
 | Inserting, duplicating, editing values | Out of scope. |
@@ -88,6 +89,36 @@ table.
 
 Rejected: following the connection alone, as a table's grid does. A
 Read-only tab would then write.
+
+## The value check
+
+Decided on 2026-12-09, after reviews built, on real servers, results that
+passed every check above and still showed keys naming other rows: a
+MySQL stored function that makes a `TEMPORARY` table the run then reads
+(the text names no temporary table, and the run's end drops it); and a
+read-write run whose later statement changes the keys (`SELECT * FROM t;
+UPDATE t SET id = ...`), or swaps the table (`RENAME TABLE`). Each check
+closes what it was built for, and the run can still do something none of
+them sees.
+
+So the checks above only decide whether a result may be offered for
+deleting, and the save decides each row: every `RowDelete` of a result
+carries `expected`, the result's values for every column the database
+said was read from the table (by its origin, not its name), and the save
+compares them with the row it reads and locks by its key, as decoded
+`Value`s (floats by their bits), the way it compares an edited row's
+changed columns. A row that differs refuses the whole save with nothing
+written, and says which rows: "N rows changed since the run. Run it
+again to delete them." A row already gone is reported gone, as today.
+
+The cost: a row someone changed since the run cannot be deleted from the
+result until it is run again. A table's grid sends no `expected`, and
+deletes as it does today.
+
+With the value check, a MySQL temporary table a stored function makes is
+not detected by its own check: a row read from it is refused by the save
+unless it holds exactly what the table's row with that key holds, and
+then deleting that row is what the user saw.
 
 ## Out of scope
 
@@ -135,8 +166,9 @@ every row says the same:
    it as they would the base table, and the run's end drops it (the
    session is reset), so the name would then find the base table and a
    delete would take its rows by keys read from the copy. A temporary
-   table lives only in the run that made it, so the run's own text is
-   enough to tell.
+   table lives only in the run that made it. A stored function can
+   make one too (`SELECT f()`), which the text does not show: the value
+   check catches what that leaves.
 9. **No key:** the table's own `NoKey` words.
 10. **The key is not shown as it is:** "This result doesn't show
     {table}'s key ({columns}) as it is stored, so a row can't be targeted
