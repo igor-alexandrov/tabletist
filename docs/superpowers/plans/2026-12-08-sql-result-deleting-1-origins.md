@@ -116,16 +116,14 @@ Add after `StatementResult`:
 /// statement's text names a table only as the session read the name then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TableOrigin {
-    /// PostgreSQL: the relation's OID (`RowDescription`), which
-    /// [`crate::Connection::result_table`] names.
+    /// PostgreSQL: the relation's OID (`RowDescription`).
     Oid(u32),
     /// MySQL, MariaDB and SQLite: the table by its database (or attached
     /// database) and its name.
     Named(ObjectRef),
 }
 
-/// The table a [`TableOrigin`] names, as [`crate::Connection::result_table`]
-/// finds it.
+/// The table a [`TableOrigin`] names, with its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultTable {
     pub object: ObjectRef,
@@ -1370,6 +1368,14 @@ Run: `cargo test --locked -p tabletist-db --test sqlite results_table_is_named`
 Expected: compile error, no method `result_table`.
 
 - [ ] **Step 3: Implement**
+
+With the method in place, link it from the docs Task 1 left as plain
+text (a link to it before it existed failed `cargo doc`): in
+`crates/tabletist-db/src/script.rs`, `TableOrigin::Oid`'s doc becomes
+"PostgreSQL: the relation's OID (`RowDescription`), which
+[`crate::Connection::result_table`] names." and `ResultTable`'s
+"The table a [`TableOrigin`] names, as
+[`crate::Connection::result_table`] finds it."
 
 `crates/tabletist-db/src/lib.rs`, after `describe`:
 
