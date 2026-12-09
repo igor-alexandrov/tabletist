@@ -267,6 +267,41 @@ fn rows_changed_since_they_were_read_stay_marked_and_are_counted() {
     );
 }
 
+/// Such a save's history entry is an error that says how many rows changed
+/// and that nothing was saved: two rows, then one.
+#[test]
+fn a_save_that_found_rows_changed_is_an_error_in_the_history() {
+    use crate::history::Outcome;
+    for (marked, message) in [
+        (
+            &[0, 1][..],
+            "2 rows changed since it was read; nothing was saved",
+        ),
+        (
+            &[0][..],
+            "a row changed since it was read; nothing was saved",
+        ),
+    ] {
+        let (mut harness, tab, id) = covers_in(Look::macos());
+        for &row in marked {
+            mark(&mut harness, tab, id, row);
+        }
+        harness.app.apply(Action::WriteEdits { tab, id });
+        harness.answer_written(Ok(tabletist_db::WriteOutcome::Changed {
+            deletes: (0..marked.len()).collect(),
+        }));
+        harness.settle();
+        let entry = harness
+            .history_written()
+            .pop()
+            .expect("the save was written to the history");
+        assert_eq!(
+            (entry.outcome, entry.message.as_deref(), entry.rows),
+            (Outcome::Error, Some(message), None)
+        );
+    }
+}
+
 /// Spec 1 and test 1, in the desktop looks: Backspace and Delete mark the
 /// row, again restore it, and the key that puts a cell back restores it
 /// too.
