@@ -632,6 +632,9 @@ grid; on a marked row, Undo there restores the whole row, with the edits
 it had.
 
 :::caution
+Set NULL on a cell that loaded as NULL puts it back as it loaded: an edit
+pending there goes, and Undo cannot bring it back.
+
 Undo in the grid, with a rectangle still selected, takes back every
 pending change in it, not only the NULLs: each cell of a row that is not
 marked goes back to the value it loaded with, the cells Set NULL left
