@@ -1104,11 +1104,26 @@ mod tests {
         assert!(!status(&session).contains(StatusFlags::SERVER_STATUS_IN_TRANS));
     }
 
+    /// The test makes its own table: a library test runs on a database no
+    /// integration test's fixture has been loaded into.
     #[tokio::test]
     async fn a_column_of_a_table_says_its_table() {
         let Some(url) = test_url() else {
             return;
         };
+        let mut admin = admin(&url).await;
+        admin
+            .query_drop(
+                "DROP TABLE IF EXISTS one_origin_probe; \
+                 CREATE TABLE one_origin_probe (id int PRIMARY KEY)",
+            )
+            .await
+            .unwrap();
+        let database: String = admin
+            .query_first("SELECT DATABASE()")
+            .await
+            .unwrap()
+            .unwrap();
         let conn = session(&url).await;
         let kind = SessionKind {
             access: Access::ReadOnly,
@@ -1117,20 +1132,28 @@ mod tests {
         let mut session = conn.conn.lock().await;
         let ran = run(
             &mut session,
-            "SELECT id FROM users",
+            "SELECT id FROM one_origin_probe",
             5,
             kind,
             &StopFlag::new(),
         )
         .await
         .unwrap();
+        drop(session);
+        admin
+            .query_drop("DROP TABLE one_origin_probe")
+            .await
+            .unwrap();
         let One::Ran(outcome, _) = ran else {
             panic!("it ran in the message: {ran:?}");
         };
         let rows = &outcome.results[0].outcome;
         assert_eq!(
             rows.table_of(0),
-            Some(&TableOrigin::Named(ObjectRef::new("tabletist", "users")))
+            Some(&TableOrigin::Named(ObjectRef::new(
+                database,
+                "one_origin_probe"
+            )))
         );
         assert_eq!(
             rows.origin_of(0).map(|origin| origin.column.clone()),
