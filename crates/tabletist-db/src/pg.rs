@@ -18,8 +18,8 @@ use crate::{
     Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta, ConnectSpec,
     Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED, Named,
     ObjectInfo, ObjectKind, ObjectRef, ReferencingKey, Result, ResultTable, RowPage, RowQuery,
-    ScriptMode, ScriptOutcome, Secrets, Sql, StopFlag, Structure, Value, ValueKind, WriteOutcome,
-    value_from_pg_text,
+    ScriptMode, ScriptOutcome, Secrets, Sql, StopFlag, Structure, TableOrigin, Value, ValueKind,
+    WriteOutcome, value_from_pg_text,
 };
 use tokio_postgres::error::SqlState;
 use tokio_postgres_rustls::MakeRustlsConnect;
@@ -714,6 +714,7 @@ impl Conn {
             columns.push((column::<i16>(&row, 0)?, column::<String>(&row, 1)?));
         }
         Ok(ResultTable {
+            origin: TableOrigin::Oid(oid),
             object: ObjectRef::new(schema, name),
             kind,
             apart: persistence == "t",

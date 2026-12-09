@@ -4354,6 +4354,7 @@ async fn a_results_table_is_named_by_its_oid() {
     assert_eq!(
         table,
         ResultTable {
+            origin: users.clone(),
             object: ObjectRef::new("public", "users"),
             kind: ObjectKind::Table,
             apart: false,
@@ -4448,4 +4449,89 @@ async fn a_result_that_is_not_a_table_or_view_is_refused() {
         .await
         .unwrap();
     assert!(result.is_err(), "a sequence is neither table nor view");
+}
+
+/// Whether the result of statement `shown` of `text`, run in `mode`, is
+/// offered for deleting, asked as the app asks: the run and the statement,
+/// the table the database names, its structure's key, and the key's
+/// columns.
+async fn deletable(
+    connection: &Connection,
+    text: &str,
+    mode: ScriptMode,
+    shown: usize,
+) -> Result<(), tabletist_db::sql::NotDeletable> {
+    let statements = script(text);
+    let outcome = within(connection.run_script(&statements, 100, mode, &StopFlag::new()))
+        .await
+        .unwrap();
+    let texts: Vec<&str> = statements
+        .iter()
+        .map(|statement| statement.text.as_str())
+        .collect();
+    let run = tabletist_db::sql::Run {
+        statements: &texts,
+        shown,
+        mode,
+        outcome: &outcome,
+    };
+    let (shape, origin) = tabletist_db::sql::shown_table(Dialect::Postgres, &run)?;
+    let named = connection.result_table(origin).await.unwrap();
+    let key = connection.describe(&named.object).await.unwrap().row_key();
+    tabletist_db::sql::shown_key(Dialect::Postgres, &shape, &run, &named, key.as_deref())
+}
+
+#[tokio::test]
+async fn a_results_rows_are_offered_for_deleting_only_where_it_shows_one_tables_key() {
+    use tabletist_db::sql::NotDeletable;
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let read = ScriptMode::ReadOnly;
+    assert_eq!(
+        deletable(&connection, "SELECT * FROM users WHERE id > 0", read, 0).await,
+        Ok(())
+    );
+    // The table the run's own search path found, by its OID.
+    assert_eq!(
+        deletable(
+            &connection,
+            "SET search_path = billing; SELECT * FROM invoices",
+            read,
+            1
+        )
+        .await,
+        Ok(())
+    );
+    assert_eq!(
+        deletable(
+            &connection,
+            "SELECT * FROM users a JOIN users b ON b.id = a.id",
+            read,
+            0
+        )
+        .await,
+        Err(NotDeletable::NotOneTable)
+    );
+    assert_eq!(
+        deletable(&connection, "SELECT * FROM active_users", read, 0).await,
+        Err(NotDeletable::NotATable)
+    );
+    assert_eq!(
+        deletable(&connection, "SELECT name AS id, email FROM users", read, 0).await,
+        Err(NotDeletable::KeyNotShown)
+    );
+    let Some(writable) = connect_as(Access::Writable).await else {
+        return;
+    };
+    assert_eq!(
+        deletable(
+            &writable,
+            "SELECT * FROM users WHERE id < 0; UPDATE users SET name = name WHERE id < 0",
+            ScriptMode::Write,
+            0
+        )
+        .await,
+        Err(NotDeletable::NotLast)
+    );
 }

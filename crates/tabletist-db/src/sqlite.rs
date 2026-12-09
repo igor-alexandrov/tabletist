@@ -1010,6 +1010,7 @@ impl Conn {
         self.run(move |connection| {
             if object.schema != "main" {
                 return Ok(ResultTable {
+                    origin: TableOrigin::Named(object.clone()),
                     object,
                     kind: ObjectKind::Table,
                     apart: true,
@@ -1046,6 +1047,7 @@ impl Conn {
                 )
                 .map_err(map_error)?;
             Ok(ResultTable {
+                origin: TableOrigin::Named(object.clone()),
                 object,
                 kind,
                 apart: shadowed,

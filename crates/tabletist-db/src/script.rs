@@ -167,6 +167,9 @@ pub enum ColumnOrigin {
 /// [`crate::Connection::result_table`] finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultTable {
+    /// The origin this table was found for, as it was asked: what a
+    /// column's origin is compared with ([`crate::sql::key_read`]).
+    pub origin: TableOrigin,
     pub object: ObjectRef,
     pub kind: ObjectKind,
     /// A table a save does not write: a PostgreSQL temporary table, a
@@ -180,7 +183,9 @@ pub struct ResultTable {
     /// MySQL and MariaDB: the session's database (`DATABASE()`), which a
     /// table the statement names without a database is in. The script
     /// guard refuses `USE`, so on the run's own session it is the one the
-    /// run had. `None` elsewhere.
+    /// run had: the caller asks on that session, never on another
+    /// connection, whose database may differ. `None` elsewhere, and on a
+    /// MySQL session without a database.
     pub session_schema: Option<String>,
 }
 

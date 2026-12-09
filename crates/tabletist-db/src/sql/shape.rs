@@ -31,7 +31,10 @@ use sqlparser::dialect::{
 use sqlparser::parser::Parser;
 
 use super::{Token, TokenKind, bare_word, runs_a_comment, tokenize, unquoted, word_of};
-use crate::{Dialect, ObjectRef};
+use crate::{
+    ColumnMeta, ColumnOrigin, Dialect, ObjectKind, Origin, ResultTable, ScriptEnd, ScriptMode,
+    ScriptOutcome, StatementOutcome, TableOrigin,
+};
 
 /// A name as the text wrote it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,14 +120,307 @@ fn makes(dialect: Dialect, item: &Item, key: &str) -> bool {
     is_key(column) && alias.as_ref().is_none_or(is_key)
 }
 
-/// Whether the text's table is `table`: the same name, and the same
-/// schema where the text gives one, compared as the database compares.
-pub fn reads_table(dialect: Dialect, shape: &OneTable, table: &ObjectRef) -> bool {
-    folded(dialect, &shape.name) == stored(dialect, &table.name)
-        && shape
-            .schema
-            .as_ref()
-            .is_none_or(|schema| folded(dialect, schema) == stored(dialect, &table.schema))
+/// Whether the text's table is `table`, the one the database said the
+/// result's columns were read from: the same name and the same schema.
+/// MySQL's and MariaDB's are compared exactly, as written: with
+/// `lower_case_table_names=0` a view `Users` and a table `users` are two
+/// objects, and a name written in another case than it is stored in is
+/// refused. PostgreSQL's and SQLite's are compared as each folds them.
+///
+/// Where the text gives a schema, it is compared with the table's. Where
+/// it gives none and the session has a database (MySQL and MariaDB), the
+/// table must be in that database: the name alone would let a view of the
+/// session's database pass for the table of another database that it
+/// reads. A MySQL `TEMPTABLE` view `other.users` over `base.users`, with
+/// the session in `other`, reports its columns as `base.users`'s, each
+/// under the view's own name, so `SELECT * FROM users` would show
+/// `base.users`'s `author_id` as its `id`. Where there is no session
+/// database (PostgreSQL, whose table is named by its OID, and SQLite,
+/// whose `main` is the only database a save writes), the name is enough.
+/// A MySQL session without a database resolves a name without one
+/// nowhere, so the text cannot have read a table by it: refused.
+pub fn reads_table(dialect: Dialect, shape: &OneTable, table: &ResultTable) -> bool {
+    let object = &table.object;
+    let schema = match (&shape.schema, &table.session_schema) {
+        (Some(written), _) => table_name(dialect, written) == stored_table(dialect, &object.schema),
+        (None, Some(session)) => {
+            stored_table(dialect, session) == stored_table(dialect, &object.schema)
+        }
+        (None, None) => match dialect {
+            Dialect::MySql => false,
+            Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => true,
+        },
+    };
+    table_name(dialect, &shape.name) == stored_table(dialect, &object.name) && schema
+}
+
+/// A written table or database name as [`reads_table`] compares it.
+///
+/// MySQL and MariaDB compare it exactly, as written, quoted or not. With
+/// `lower_case_table_names=0` (Linux's default) a view `Users` and a table
+/// `users` are two objects, and a `TEMPTABLE` view's columns are reported
+/// under the table it reads, each under the view's own name for it: a
+/// name folded to lower case would take `SELECT * FROM Users` for a read
+/// of `users`, and the view's `author_id AS id` for `users`'s key. The
+/// cost: on a server with `lower_case_table_names` 1 or 2, a name written
+/// in another case than it is stored in is refused. A column's name is
+/// not compared so: MySQL compares one without case on every platform.
+///
+/// PostgreSQL folds an unquoted name's ASCII letters, and SQLite compares
+/// a table's name without ASCII case, so two of its tables cannot differ
+/// only in case: both are compared as [`folded`] has it.
+fn table_name(dialect: Dialect, name: &Name) -> String {
+    match dialect {
+        Dialect::MySql => name.value.clone(),
+        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
+            folded(dialect, name)
+        }
+    }
+}
+
+/// A table or database name as the catalog stores it, made comparable
+/// with [`table_name`].
+fn stored_table(dialect: Dialect, name: &str) -> String {
+    match dialect {
+        Dialect::MySql => name.to_owned(),
+        Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
+            stored(dialect, name)
+        }
+    }
+}
+
+/// The one table every column of a result that has an origin was read
+/// from; `None` when no column has one, or two name different tables. A
+/// column without an origin (an expression) does not count.
+pub fn the_table(origins: &[Option<Origin>]) -> Option<&TableOrigin> {
+    let mut tables = origins.iter().flatten().map(|origin| &origin.table);
+    let first = tables.next()?;
+    tables.all(|table| table == first).then_some(first)
+}
+
+/// Whether the database says each of `key`'s columns (as the structure
+/// stores them) was read from itself: exactly one of `result`'s columns
+/// is named as the key column, and its origin is that column of `named`,
+/// the result's one table ([`the_table`]) as
+/// [`crate::Connection::result_table`] found it for its origin.
+///
+/// It is checked together with [`key_shown`], never instead of it: the
+/// text says how the key reaches the result, and this says what the
+/// database read it from, which the text cannot always tell.
+///
+/// - The column's origin must be the key column itself. On MySQL,
+///   `SELECT *, author_id AS id FROM inv` over a table whose `id` is
+///   `INVISIBLE` shows `author_id` as the only `id`: `*` leaves `id` out,
+///   so [`key_shown`] passes, and the origin names `author_id`.
+/// - A column without an origin refuses: SQLite gives none for a column
+///   of a `temp` view that renames a `main` table's columns.
+/// - A PostgreSQL origin is the column's number (`attnum`) in the
+///   relation the origin names, so it is read against that relation's
+///   live columns (`named.columns`). A system column's number is negative
+///   (`ctid`), and a dropped column's is not listed: neither is a key.
+/// - An outcome whose origins are not one for each column did not say,
+///   and refuses.
+///
+/// MySQL and SQLite compare a column's name without ASCII case, so a
+/// [`ColumnOrigin::Named`] is compared so; PostgreSQL gives a number.
+pub fn key_read(
+    dialect: Dialect,
+    key: &[String],
+    result: &[String],
+    origins: &[Option<Origin>],
+    named: &ResultTable,
+) -> bool {
+    !key.is_empty()
+        && origins.len() == result.len()
+        && key.iter().all(|key| {
+            let mut at = result
+                .iter()
+                .enumerate()
+                .filter(|(_, name)| *name == key)
+                .map(|(at, _)| at);
+            let (Some(at), None) = (at.next(), at.next()) else {
+                return false;
+            };
+            let Some(Some(origin)) = origins.get(at) else {
+                return false;
+            };
+            origin.table == named.origin
+                && match &origin.column {
+                    // MySQL, MariaDB and SQLite.
+                    ColumnOrigin::Named(name) => stored(dialect, name) == stored(dialect, key),
+                    // PostgreSQL gives only a number, of `named`'s relation.
+                    ColumnOrigin::Number(number) => {
+                        *number > 0
+                            && named
+                                .columns
+                                .iter()
+                                .any(|(listed, name)| listed == number && name == key)
+                    }
+                }
+        })
+}
+
+/// Why a result's rows are not offered for deleting. The checks only
+/// offer: the save compares each row it deletes with what the result
+/// showed (the spec's "The value check"), which catches what a run did
+/// that none of these sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotDeletable {
+    /// A [`ScriptMode::Write`] run that did not commit: the rows it showed
+    /// may be ones the database does not hold.
+    RolledBack,
+    /// A [`ScriptMode::Write`] run on MySQL or MariaDB. A function the run
+    /// calls (`SELECT mk()`) can make a `TEMPORARY` table named like a
+    /// base table, which the text never shows: the result is then the
+    /// temporary table's, and a key it shows can name a base table's row
+    /// that no condition of the statement chose. Both servers refuse
+    /// `CREATE TEMPORARY TABLE` in a read-only transaction, so only a
+    /// write run can, and a `SELECT` runs read-only even in a Read-write
+    /// tab: rerunning it alone shows rows that can be deleted.
+    WriteRun,
+    /// A [`ScriptMode::Write`] run with a statement after the shown one,
+    /// which can change what the keys name.
+    NotLast,
+    /// A statement of the run makes a temporary table or view
+    /// ([`makes_temporary_table`]).
+    MakesTemporary,
+    /// The statement is not one `SELECT` from one table ([`one_table`]),
+    /// its outcome has no rows, or its columns do not all name one table
+    /// ([`the_table`]).
+    NotOneTable,
+    /// The table read is a view or a materialized view.
+    NotATable,
+    /// The table read is one a save does not write
+    /// ([`ResultTable::apart`]).
+    Apart,
+    /// The table read is not the one the text names ([`reads_table`]): a
+    /// view resolved to its base table.
+    NotThisTable,
+    /// The table has no key a save can target a row by.
+    NoKey,
+    /// The result does not show the key as stored ([`key_shown`],
+    /// [`key_read`]).
+    KeyNotShown,
+}
+
+/// The run a result came from.
+#[derive(Debug, Clone, Copy)]
+pub struct Run<'a> {
+    /// The text of each of the run's statements, in order.
+    pub statements: &'a [&'a str],
+    /// The index of the statement whose result is shown, in `statements`
+    /// and in `outcome`'s results.
+    pub shown: usize,
+    pub mode: ScriptMode,
+    /// What the run did: its end, and the shown statement's result.
+    pub outcome: &'a ScriptOutcome,
+}
+
+/// The shown statement's columns and their origins; `None` for a `shown`
+/// out of range and for an outcome without rows.
+fn shown_rows<'a>(run: &Run<'a>) -> Option<(&'a [ColumnMeta], &'a [Option<Origin>])> {
+    match &run.outcome.results.get(run.shown)?.outcome {
+        StatementOutcome::Rows {
+            columns, origins, ..
+        } => Some((columns, origins)),
+        StatementOutcome::Done { .. }
+        | StatementOutcome::Error { .. }
+        | StatementOutcome::Cancelled => None,
+    }
+}
+
+/// Before the table is described: the shown statement's shape, and the
+/// table its result was read from, which
+/// [`crate::Connection::result_table`] then finds. In this order:
+///
+/// 1. A write run that did not commit: [`NotDeletable::RolledBack`].
+/// 2. A write run on MySQL or MariaDB: [`NotDeletable::WriteRun`].
+/// 3. A write run with a statement after the shown one:
+///    [`NotDeletable::NotLast`].
+/// 4. A statement of the run makes a temporary table:
+///    [`NotDeletable::MakesTemporary`].
+/// 5. Not one `SELECT` from one table, a `shown` the run has no result
+///    for, an outcome without rows, or columns that do not name one
+///    table: [`NotDeletable::NotOneTable`].
+pub fn shown_table<'a>(
+    dialect: Dialect,
+    run: &Run<'a>,
+) -> Result<(OneTable, &'a TableOrigin), NotDeletable> {
+    match run.mode {
+        ScriptMode::ReadOnly => {}
+        ScriptMode::Write => {
+            match run.outcome.end {
+                ScriptEnd::Committed => {}
+                ScriptEnd::RolledBack
+                | ScriptEnd::Partly { .. }
+                | ScriptEnd::CommitFailed { .. } => return Err(NotDeletable::RolledBack),
+            }
+            match dialect {
+                Dialect::MySql => return Err(NotDeletable::WriteRun),
+                Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {}
+            }
+            if run.shown + 1 != run.statements.len() {
+                return Err(NotDeletable::NotLast);
+            }
+        }
+    }
+    if run
+        .statements
+        .iter()
+        .any(|statement| makes_temporary_table(dialect, statement))
+    {
+        return Err(NotDeletable::MakesTemporary);
+    }
+    let shape = run
+        .statements
+        .get(run.shown)
+        .and_then(|statement| one_table(dialect, statement))
+        .ok_or(NotDeletable::NotOneTable)?;
+    let (_, origins) = shown_rows(run).ok_or(NotDeletable::NotOneTable)?;
+    let table = the_table(origins).ok_or(NotDeletable::NotOneTable)?;
+    Ok((shape, table))
+}
+
+/// After the table is described: whether the result shows `named`'s key
+/// as it is stored. `named` is what [`crate::Connection::result_table`]
+/// found for the table [`shown_table`] gave, asked on the run's own
+/// session, and `key` the key its structure has (`Structure::row_key`).
+/// In this order:
+///
+/// 1. A view or a materialized view: [`NotDeletable::NotATable`].
+/// 2. A table a save does not write: [`NotDeletable::Apart`].
+/// 3. Not the table the text names: [`NotDeletable::NotThisTable`].
+/// 4. No key, or an empty one: [`NotDeletable::NoKey`].
+/// 5. A `shown` the run has no rows for: [`NotDeletable::NotOneTable`].
+/// 6. The key not shown as stored, by the text or by what the database
+///    said each column was read from: [`NotDeletable::KeyNotShown`].
+pub fn shown_key(
+    dialect: Dialect,
+    shape: &OneTable,
+    run: &Run<'_>,
+    named: &ResultTable,
+    key: Option<&[String]>,
+) -> Result<(), NotDeletable> {
+    match named.kind {
+        ObjectKind::Table => {}
+        ObjectKind::View | ObjectKind::MaterializedView => return Err(NotDeletable::NotATable),
+    }
+    if named.apart {
+        return Err(NotDeletable::Apart);
+    }
+    if !reads_table(dialect, shape, named) {
+        return Err(NotDeletable::NotThisTable);
+    }
+    let key = key
+        .filter(|key| !key.is_empty())
+        .ok_or(NotDeletable::NoKey)?;
+    let (columns, origins) = shown_rows(run).ok_or(NotDeletable::NotOneTable)?;
+    let result: Vec<String> = columns.iter().map(|column| column.name.clone()).collect();
+    if key_shown(dialect, shape, key, &result) && key_read(dialect, key, &result, origins, named) {
+        Ok(())
+    } else {
+        Err(NotDeletable::KeyNotShown)
+    }
 }
 
 /// Whether `statement` makes a temporary table or view: its words include
@@ -479,7 +775,9 @@ fn select_of(dialect: Dialect, query: &Query) -> Option<OneTable> {
     // sqlparser reads PostgreSQL's `FROM ONLY books` as a table `ONLY`
     // aliased `books`. `ONLY` leaves out the rows of the table's children,
     // which a delete by key can take too; and `only` is reserved there, so
-    // no table is named so without quotes.
+    // no table is named so without quotes. Without `ONLY`, a parent's
+    // result shows its children's rows under their keys, which is safe
+    // only because the save refuses a key that finds more than one row.
     let only = table.quote_style.is_none() && table.value.eq_ignore_ascii_case("ONLY");
     match dialect {
         Dialect::Postgres if only => return None,
@@ -642,7 +940,8 @@ fn written(ident: &Ident) -> Name {
 /// case (and no other letter, in a UTF-8 database). SQLite compares a
 /// name without ASCII case. MySQL compares a column's name under a
 /// Unicode collation that ignores case and accents; this folds only ASCII
-/// letters, which only refuses more. A table's name is compared so too.
+/// letters, which only refuses more. A table's name is compared so on
+/// PostgreSQL and SQLite, and exactly on MySQL ([`table_name`]).
 fn fold(dialect: Dialect, ident: &Ident) -> String {
     folded(dialect, &written(ident))
 }
@@ -666,6 +965,24 @@ fn stored(dialect: Dialect, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ObjectKind, ObjectRef};
+
+    /// The table an origin names, as `Connection::result_table` finds it.
+    /// Named for its object, as MySQL and SQLite name it; a PostgreSQL
+    /// test sets its OID.
+    fn found(object: ObjectRef, session: Option<&str>, columns: &[(i16, &str)]) -> ResultTable {
+        ResultTable {
+            origin: TableOrigin::Named(object.clone()),
+            object,
+            kind: ObjectKind::Table,
+            apart: false,
+            columns: columns
+                .iter()
+                .map(|&(number, name)| (number, name.into()))
+                .collect(),
+            session_schema: session.map(Into::into),
+        }
+    }
 
     fn name(value: &str) -> Name {
         Name {
@@ -1172,7 +1489,7 @@ mod tests {
             &["äid"]
         ));
         assert!(shown(pg, "SELECT äID FROM ärzte", &["äid"], &["äid"]));
-        let ärzte = ObjectRef::new("public", "ärzte");
+        let ärzte = found(ObjectRef::new("public", "ärzte"), None, &[]);
         let shape = one_table(pg, "SELECT * FROM Ärzte").unwrap();
         assert!(!reads_table(pg, &shape, &ärzte));
     }
@@ -1209,7 +1526,7 @@ mod tests {
 
     #[test]
     fn the_table_the_text_names_is_compared_as_the_database_compares() {
-        let books = ObjectRef::new("public", "books");
+        let books = found(ObjectRef::new("public", "books"), None, &[]);
         let pg = |text| one_table(Dialect::Postgres, text).unwrap();
         assert!(reads_table(
             Dialect::Postgres,
@@ -1236,9 +1553,624 @@ mod tests {
             &pg("SELECT * FROM cheap_books"),
             &books
         ));
-        let main_books = ObjectRef::new("main", "books");
+        let main_books = found(ObjectRef::new("main", "books"), None, &[]);
         let lite = one_table(Dialect::Sqlite, "SELECT * FROM Books").unwrap();
         assert!(reads_table(Dialect::Sqlite, &lite, &main_books));
+    }
+
+    #[test]
+    fn a_table_named_without_a_schema_is_in_the_sessions_database() {
+        // A TEMPTABLE view `probe_other.users` over `probe_base.users`,
+        // with the session in `probe_other`: MySQL reports the view's
+        // columns as `probe_base.users`'s.
+        let my = Dialect::MySql;
+        let shape = one_table(my, "SELECT * FROM users").unwrap();
+        let base = ObjectRef::new("probe_base", "users");
+        assert!(!reads_table(
+            my,
+            &shape,
+            &found(base.clone(), Some("probe_other"), &[])
+        ));
+        assert!(reads_table(
+            my,
+            &shape,
+            &found(base.clone(), Some("probe_base"), &[])
+        ));
+        // A database whose name differs only in case is another one.
+        assert!(!reads_table(
+            my,
+            &shape,
+            &found(base.clone(), Some("Probe_Base"), &[])
+        ));
+        // A schema the text gives is compared, whatever the session's.
+        let named = one_table(my, "SELECT * FROM probe_base.users").unwrap();
+        assert!(reads_table(
+            my,
+            &named,
+            &found(base.clone(), Some("probe_other"), &[])
+        ));
+        let other = one_table(my, "SELECT * FROM probe_other.users").unwrap();
+        assert!(!reads_table(
+            my,
+            &other,
+            &found(base, Some("probe_base"), &[])
+        ));
+    }
+
+    #[test]
+    fn a_mysql_table_name_is_compared_exactly() {
+        // With `lower_case_table_names=0`, a view `Users` and a table
+        // `users` are two objects.
+        let my = Dialect::MySql;
+        let users = found(ObjectRef::new("tabletist", "users"), Some("tabletist"), &[]);
+        let reads = |text| reads_table(my, &one_table(my, text).unwrap(), &users);
+        assert!(reads("SELECT * FROM users"));
+        assert!(reads("SELECT * FROM `users`"));
+        assert!(!reads("SELECT * FROM Users"));
+        assert!(!reads("SELECT * FROM `Users`"));
+        assert!(reads("SELECT * FROM tabletist.users"));
+        assert!(!reads("SELECT * FROM Tabletist.users"));
+        let shouted = found(ObjectRef::new("tabletist", "users"), Some("TABLETIST"), &[]);
+        assert!(!reads_table(
+            my,
+            &one_table(my, "SELECT * FROM users").unwrap(),
+            &shouted
+        ));
+    }
+
+    fn named(table: &TableOrigin, column: &str) -> Option<Origin> {
+        Some(Origin {
+            table: table.clone(),
+            column: ColumnOrigin::Named(column.into()),
+        })
+    }
+
+    fn numbered(table: &TableOrigin, column: i16) -> Option<Origin> {
+        Some(Origin {
+            table: table.clone(),
+            column: ColumnOrigin::Number(column),
+        })
+    }
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|&name| name.into()).collect()
+    }
+
+    #[test]
+    fn a_column_aliased_as_an_invisible_key_is_not_read_from_it() {
+        // `id INT INVISIBLE PRIMARY KEY`: `*` leaves `id` out, so the only
+        // `id` is `author_id`. The text cannot tell; the origin does.
+        let my = Dialect::MySql;
+        let inv_ref = ObjectRef::new("shop", "inv");
+        let inv = TableOrigin::Named(inv_ref.clone());
+        let table = found(inv_ref, Some("shop"), &[]);
+        let shape = one_table(my, "SELECT *, author_id AS id FROM inv").unwrap();
+        let key = names(&["id"]);
+        let result = names(&["author_id", "title", "id"]);
+        let origins = [
+            named(&inv, "author_id"),
+            named(&inv, "title"),
+            named(&inv, "author_id"),
+        ];
+        assert!(key_shown(my, &shape, &key, &result));
+        assert!(!key_read(my, &key, &result, &origins, &table));
+        // Read from itself, it is.
+        let origins = [
+            named(&inv, "author_id"),
+            named(&inv, "title"),
+            named(&inv, "id"),
+        ];
+        assert!(key_read(my, &key, &result, &origins, &table));
+    }
+
+    #[test]
+    fn a_key_column_without_an_origin_is_not_read() {
+        // SQLite gives no origin for a `temp` view's renamed column.
+        let lite = Dialect::Sqlite;
+        let books_ref = ObjectRef::new("main", "books");
+        let books = TableOrigin::Named(books_ref.clone());
+        let table = found(books_ref, None, &[]);
+        let key = names(&["id"]);
+        let result = names(&["id", "title"]);
+        let origins = [None, named(&books, "title")];
+        assert!(!key_read(lite, &key, &result, &origins, &table));
+        // From another table.
+        let other = TableOrigin::Named(ObjectRef::new("main", "authors"));
+        let origins = [named(&other, "id"), named(&books, "title")];
+        assert!(!key_read(lite, &key, &result, &origins, &table));
+    }
+
+    #[test]
+    fn a_postgresql_key_is_read_by_its_number_in_the_same_relation() {
+        let pg = Dialect::Postgres;
+        let books = TableOrigin::Oid(16_384);
+        let table = ResultTable {
+            origin: books.clone(),
+            ..found(
+                ObjectRef::new("public", "books"),
+                None,
+                &[(1, "id"), (2, "email")],
+            )
+        };
+        let key = names(&["id"]);
+        let result = names(&["id"]);
+        let read = |number| key_read(pg, &key, &result, &[numbered(&books, number)], &table);
+        assert!(read(1));
+        // `email` shown under the name `id`.
+        assert!(!read(2));
+        // A system column (`ctid`).
+        assert!(!read(-1));
+        // A dropped column, which the live columns do not list.
+        assert!(!read(3));
+        // The same number of another relation.
+        let other = TableOrigin::Oid(16_390);
+        assert!(!key_read(pg, &key, &result, &[numbered(&other, 1)], &table));
+    }
+
+    #[test]
+    fn each_column_of_a_composite_key_is_read_from_itself() {
+        let pg = Dialect::Postgres;
+        let links = TableOrigin::Oid(16_400);
+        let table = ResultTable {
+            origin: links.clone(),
+            ..found(
+                ObjectRef::new("public", "book_authors"),
+                None,
+                &[(1, "book_id"), (2, "author_id"), (3, "role")],
+            )
+        };
+        let key = names(&["book_id", "author_id"]);
+        let result = names(&["book_id", "author_id", "role"]);
+        let origins = [
+            numbered(&links, 1),
+            numbered(&links, 2),
+            numbered(&links, 3),
+        ];
+        assert!(key_read(pg, &key, &result, &origins, &table));
+        let swapped = [
+            numbered(&links, 2),
+            numbered(&links, 1),
+            numbered(&links, 3),
+        ];
+        assert!(!key_read(pg, &key, &result, &swapped, &table));
+    }
+
+    #[test]
+    fn a_key_read_needs_one_origin_for_each_column_and_a_key() {
+        let my = Dialect::MySql;
+        let books_ref = ObjectRef::new("shop", "books");
+        let books = TableOrigin::Named(books_ref.clone());
+        let table = found(books_ref, Some("shop"), &[]);
+        let key = names(&["id"]);
+        let result = names(&["id", "title"]);
+        // An outcome that did not say for every column.
+        assert!(!key_read(my, &key, &result, &[named(&books, "id")], &table));
+        assert!(!key_read(my, &key, &result, &[], &table));
+        // No key at all.
+        let origins = [named(&books, "id"), named(&books, "title")];
+        assert!(!key_read(my, &[], &result, &origins, &table));
+        // The key's name twice in the result.
+        let twice = names(&["id", "id"]);
+        let origins = [named(&books, "id"), named(&books, "id")];
+        assert!(!key_read(my, &key, &twice, &origins, &table));
+    }
+
+    #[test]
+    fn a_named_origin_is_compared_without_ascii_case_on_mysql_and_sqlite() {
+        for dialect in [Dialect::MySql, Dialect::Sqlite] {
+            let books_ref = ObjectRef::new("main", "books");
+            let books = TableOrigin::Named(books_ref.clone());
+            let table = found(books_ref, None, &[]);
+            let key = names(&["id"]);
+            let result = names(&["id"]);
+            let origins = [named(&books, "ID")];
+            assert!(
+                key_read(dialect, &key, &result, &origins, &table),
+                "{dialect:?}"
+            );
+            // The result's own name is compared exactly, as `key_shown`
+            // compares it.
+            let shouted = names(&["ID"]);
+            assert!(
+                !key_read(dialect, &key, &shouted, &origins, &table),
+                "{dialect:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_table_is_the_one_every_column_with_an_origin_names() {
+        let books = TableOrigin::Oid(1);
+        let authors = TableOrigin::Oid(2);
+        assert_eq!(
+            the_table(&[numbered(&books, 1), numbered(&books, 2)]),
+            Some(&books)
+        );
+        // An expression has no origin, and does not count.
+        assert_eq!(the_table(&[None, numbered(&books, 1), None]), Some(&books));
+        assert_eq!(
+            the_table(&[numbered(&books, 1), numbered(&authors, 1)]),
+            None
+        );
+        assert_eq!(the_table(&[None, None]), None);
+        assert_eq!(the_table(&[]), None);
+    }
+
+    #[test]
+    fn an_expression_between_two_tables_columns_does_not_join_them() {
+        let books = TableOrigin::Oid(1);
+        let authors = TableOrigin::Oid(2);
+        assert_eq!(
+            the_table(&[numbered(&books, 1), None, numbered(&authors, 1)]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_mysql_name_without_a_database_on_a_session_without_one_is_no_table() {
+        let my = Dialect::MySql;
+        let users = found(ObjectRef::new("tabletist", "users"), None, &[]);
+        let bare = one_table(my, "SELECT * FROM users").unwrap();
+        assert!(!reads_table(my, &bare, &users));
+        let named = one_table(my, "SELECT * FROM tabletist.users").unwrap();
+        assert!(reads_table(my, &named, &users));
+    }
+
+    fn rows(columns: &[&str], origins: Vec<Option<Origin>>) -> StatementOutcome {
+        StatementOutcome::Rows {
+            columns: columns
+                .iter()
+                .map(|&name| crate::ColumnMeta {
+                    name: name.into(),
+                    type_name: String::new(),
+                    kind: crate::ValueKind::Other,
+                })
+                .collect(),
+            rows: Vec::new(),
+            truncated: false,
+            origins,
+        }
+    }
+
+    /// `users (id, email)` of the session's database `shop`, as MySQL
+    /// names it, read as `SELECT * FROM users` shows it.
+    fn users() -> (TableOrigin, ResultTable, StatementOutcome) {
+        let object = ObjectRef::new("shop", "users");
+        let origin = TableOrigin::Named(object.clone());
+        let table = found(object, Some("shop"), &[]);
+        let outcome = rows(
+            &["id", "email"],
+            vec![named(&origin, "id"), named(&origin, "email")],
+        );
+        (origin, table, outcome)
+    }
+
+    /// A run of `statements` that ended at `end`, whose statement `shown`
+    /// gave `outcome` and every other one nothing.
+    fn ran(
+        statements: &[&str],
+        shown: usize,
+        end: ScriptEnd,
+        outcome: &StatementOutcome,
+    ) -> ScriptOutcome {
+        let results = (0..statements.len())
+            .map(|at| crate::StatementResult {
+                elapsed: std::time::Duration::ZERO,
+                outcome: if at == shown {
+                    outcome.clone()
+                } else {
+                    StatementOutcome::Done {
+                        affected: None,
+                        warnings: 0,
+                    }
+                },
+            })
+            .collect();
+        ScriptOutcome {
+            results,
+            end,
+            ..ScriptOutcome::default()
+        }
+    }
+
+    fn table_of_run(
+        dialect: Dialect,
+        statements: &[&str],
+        shown: usize,
+        mode: ScriptMode,
+        end: ScriptEnd,
+        outcome: &StatementOutcome,
+    ) -> Result<TableOrigin, NotDeletable> {
+        let outcome = ran(statements, shown, end, outcome);
+        let run = Run {
+            statements,
+            shown,
+            mode,
+            outcome: &outcome,
+        };
+        shown_table(dialect, &run).map(|(_, table)| table.clone())
+    }
+
+    #[test]
+    fn the_run_and_the_statement_are_read_first_in_order() {
+        let (users, _, outcome) = users();
+        let select = "SELECT * FROM users";
+        let read = ScriptMode::ReadOnly;
+        let write = ScriptMode::Write;
+        let committed = || ScriptEnd::Committed;
+        let rolled_back = || ScriptEnd::RolledBack;
+        // PostgreSQL and SQLite read a write run's result; MySQL never.
+        for dialect in [Dialect::Postgres, Dialect::Sqlite, Dialect::MySql] {
+            assert_eq!(
+                table_of_run(dialect, &[select], 0, read, rolled_back(), &outcome),
+                Ok(users.clone()),
+                "{dialect:?}"
+            );
+            // A read-only run changes nothing after the shown statement.
+            assert_eq!(
+                table_of_run(
+                    dialect,
+                    &[select, "SELECT 1"],
+                    0,
+                    read,
+                    rolled_back(),
+                    &outcome
+                ),
+                Ok(users.clone()),
+                "{dialect:?}"
+            );
+            // A write run that did not commit, before all else.
+            for end in [
+                ScriptEnd::RolledBack,
+                ScriptEnd::Partly { committed: 1 },
+                ScriptEnd::CommitFailed {
+                    error: crate::Error::query("lost"),
+                    committed: 0,
+                },
+            ] {
+                assert_eq!(
+                    table_of_run(
+                        dialect,
+                        &[select, "CREATE TEMPORARY TABLE t (id int)"],
+                        0,
+                        write,
+                        end,
+                        &outcome
+                    ),
+                    Err(NotDeletable::RolledBack),
+                    "{dialect:?}"
+                );
+            }
+        }
+        for dialect in [Dialect::Postgres, Dialect::Sqlite] {
+            assert_eq!(
+                table_of_run(dialect, &[select], 0, write, committed(), &outcome),
+                Ok(users.clone()),
+                "{dialect:?}"
+            );
+        }
+        // A MySQL write run, before a later statement: a function it
+        // calls can make a temporary table the text never names.
+        let my = Dialect::MySql;
+        assert_eq!(
+            table_of_run(my, &[select], 0, write, committed(), &outcome),
+            Err(NotDeletable::WriteRun)
+        );
+        assert_eq!(
+            table_of_run(
+                my,
+                &["SELECT mk()", select],
+                1,
+                write,
+                committed(),
+                &outcome
+            ),
+            Err(NotDeletable::WriteRun)
+        );
+        assert_eq!(
+            table_of_run(
+                my,
+                &[select, "UPDATE users SET id = id + 1"],
+                0,
+                write,
+                committed(),
+                &outcome
+            ),
+            Err(NotDeletable::WriteRun)
+        );
+        // A later statement of a write run, before a temporary table.
+        let pg = Dialect::Postgres;
+        let update = "UPDATE users SET id = id + 1";
+        assert_eq!(
+            table_of_run(pg, &[select, update], 0, write, committed(), &outcome),
+            Err(NotDeletable::NotLast)
+        );
+        assert_eq!(
+            table_of_run(
+                pg,
+                &[select, "CREATE TEMPORARY TABLE t (id int)"],
+                0,
+                write,
+                committed(),
+                &outcome
+            ),
+            Err(NotDeletable::NotLast)
+        );
+        // A temporary table anywhere in the run, before the shape.
+        let temporary = "CREATE TEMPORARY TABLE users (id int)";
+        for (dialect, mode, end) in [(my, read, rolled_back()), (pg, write, committed())] {
+            assert_eq!(
+                table_of_run(
+                    dialect,
+                    &[temporary, select],
+                    1,
+                    mode,
+                    end.clone(),
+                    &outcome
+                ),
+                Err(NotDeletable::MakesTemporary),
+                "{dialect:?}"
+            );
+            assert_eq!(
+                table_of_run(
+                    dialect,
+                    &[temporary, "SELECT * FROM a JOIN b"],
+                    1,
+                    mode,
+                    end,
+                    &outcome
+                ),
+                Err(NotDeletable::MakesTemporary),
+                "{dialect:?}"
+            );
+        }
+        // The shape, then the outcome, then its one table.
+        let join = "SELECT * FROM users a JOIN users b ON b.id = a.id";
+        assert_eq!(
+            table_of_run(my, &[join], 0, read, rolled_back(), &outcome),
+            Err(NotDeletable::NotOneTable)
+        );
+        assert_eq!(
+            table_of_run(my, &[select], 1, read, rolled_back(), &outcome),
+            Err(NotDeletable::NotOneTable),
+            "no such statement"
+        );
+        // A run that has no result for the shown statement.
+        let short = ScriptOutcome::default();
+        let run = Run {
+            statements: &[select],
+            shown: 0,
+            mode: read,
+            outcome: &short,
+        };
+        assert_eq!(
+            shown_table(my, &run).map(|(_, table)| table.clone()),
+            Err(NotDeletable::NotOneTable)
+        );
+        let done = StatementOutcome::Done {
+            affected: None,
+            warnings: 0,
+        };
+        assert_eq!(
+            table_of_run(my, &[select], 0, read, rolled_back(), &done),
+            Err(NotDeletable::NotOneTable)
+        );
+        let none = rows(&["id", "email"], vec![None, None]);
+        assert_eq!(
+            table_of_run(my, &[select], 0, read, rolled_back(), &none),
+            Err(NotDeletable::NotOneTable)
+        );
+        let other = TableOrigin::Named(ObjectRef::new("shop", "authors"));
+        let two = rows(
+            &["id", "email"],
+            vec![named(&users, "id"), named(&other, "email")],
+        );
+        assert_eq!(
+            table_of_run(my, &[select], 0, read, rolled_back(), &two),
+            Err(NotDeletable::NotOneTable)
+        );
+    }
+
+    #[test]
+    fn the_table_and_its_key_are_read_next_in_order() {
+        let my = Dialect::MySql;
+        let (users, table, outcome) = users();
+        let select = "SELECT * FROM users";
+        let shape = one_table(my, select).unwrap();
+        let key = names(&["id"]);
+        let statements = [select];
+        let shown = ran(&statements, 0, ScriptEnd::RolledBack, &outcome);
+        let run = Run {
+            statements: &statements,
+            shown: 0,
+            mode: ScriptMode::ReadOnly,
+            outcome: &shown,
+        };
+        let check =
+            |table: &ResultTable, key: Option<&[String]>| shown_key(my, &shape, &run, table, key);
+        assert_eq!(check(&table, Some(&key)), Ok(()));
+        // A view, before all else.
+        let view = ResultTable {
+            kind: ObjectKind::View,
+            apart: true,
+            object: ObjectRef::new("shop", "active_users"),
+            ..table.clone()
+        };
+        assert_eq!(check(&view, None), Err(NotDeletable::NotATable));
+        let materialized = ResultTable {
+            kind: ObjectKind::MaterializedView,
+            ..table.clone()
+        };
+        assert_eq!(
+            check(&materialized, Some(&key)),
+            Err(NotDeletable::NotATable)
+        );
+        // Apart, before the name.
+        let apart = ResultTable {
+            apart: true,
+            object: ObjectRef::new("shop", "other"),
+            ..table.clone()
+        };
+        assert_eq!(check(&apart, None), Err(NotDeletable::Apart));
+        // Another table than the text names, before the key.
+        let elsewhere = ResultTable {
+            object: ObjectRef::new("base", "users"),
+            ..table.clone()
+        };
+        assert_eq!(check(&elsewhere, None), Err(NotDeletable::NotThisTable));
+        assert_eq!(check(&table, None), Err(NotDeletable::NoKey));
+        assert_eq!(check(&table, Some(&[])), Err(NotDeletable::NoKey));
+        // The key not shown, by the text or by its origin.
+        assert_eq!(
+            check(&table, Some(&names(&["email", "id"]))),
+            Ok(()),
+            "a composite key"
+        );
+        assert_eq!(
+            check(&table, Some(&names(&["uid"]))),
+            Err(NotDeletable::KeyNotShown)
+        );
+        let aliased = rows(
+            &["email", "id"],
+            vec![named(&users, "email"), named(&users, "author_id")],
+        );
+        let text = "SELECT *, author_id AS id FROM users";
+        let wildcard = one_table(my, text).unwrap();
+        let aliased = ran(&[text], 0, ScriptEnd::RolledBack, &aliased);
+        let aliased_run = Run {
+            statements: &[text],
+            shown: 0,
+            mode: ScriptMode::ReadOnly,
+            outcome: &aliased,
+        };
+        assert_eq!(
+            shown_key(my, &wildcard, &aliased_run, &table, Some(&key)),
+            Err(NotDeletable::KeyNotShown),
+            "read from another column"
+        );
+        // A run with no rows for the shown statement.
+        let done = ran(
+            &statements,
+            0,
+            ScriptEnd::RolledBack,
+            &StatementOutcome::Done {
+                affected: None,
+                warnings: 0,
+            },
+        );
+        let done_run = Run {
+            outcome: &done,
+            ..run
+        };
+        assert_eq!(
+            shown_key(my, &shape, &done_run, &table, Some(&key)),
+            Err(NotDeletable::NotOneTable)
+        );
+        let beyond = Run { shown: 1, ..run };
+        assert_eq!(
+            shown_key(my, &shape, &beyond, &table, Some(&key)),
+            Err(NotDeletable::NotOneTable)
+        );
     }
 
     #[test]

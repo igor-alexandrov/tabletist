@@ -1180,12 +1180,24 @@ impl Conn {
     }
 
     /// See [`crate::Connection::result_table`]. A `TEMPORARY` table is in
-    /// no catalog: a name the catalog does not list is taken for one.
+    /// no catalog: a name the catalog does not list is taken for one. A
+    /// name the catalog lists more than once (a server that compares
+    /// names without case, holding two that differ only in it) is an
+    /// error: which one the result was read from cannot be told.
     pub(crate) async fn result_table(&self, object: &ObjectRef) -> Result<ResultTable> {
         let types: Vec<(String,)> = self
             .catalog(TABLE_TYPE, (&object.schema, &object.name))
             .await?;
-        let (kind, apart) = match types.first().map(|(kind,)| kind.as_str()) {
+        let found = match types.as_slice() {
+            [] => None,
+            [(kind,)] => Some(kind.as_str()),
+            [_, _, ..] => {
+                return Err(Error::query(
+                    "The catalog lists more than one table under this result's table's name",
+                ));
+            }
+        };
+        let (kind, apart) = match found {
             // MariaDB's system-versioned tables are tables.
             Some("BASE TABLE" | "SYSTEM VERSIONED") => (ObjectKind::Table, false),
             Some("VIEW" | "SYSTEM VIEW") => (ObjectKind::View, false),
@@ -1198,6 +1210,7 @@ impl Conn {
         };
         let current: Vec<(Option<String>,)> = self.catalog("SELECT DATABASE()", ()).await?;
         Ok(ResultTable {
+            origin: TableOrigin::Named(object.clone()),
             object: object.clone(),
             kind,
             apart,

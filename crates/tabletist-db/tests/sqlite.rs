@@ -4036,6 +4036,7 @@ async fn a_results_table_is_named_with_its_kind() {
             .await
             .unwrap(),
         ResultTable {
+            origin: named("main", "users"),
             object: ObjectRef::new("main", "users"),
             kind: ObjectKind::Table,
             apart: false,
@@ -4097,4 +4098,89 @@ async fn a_shadow_is_found_without_regard_to_case() {
     .await
     .unwrap();
     assert!(view.result_table(&users).await.unwrap().apart);
+}
+
+/// Whether the result of statement `shown` of `text`, run in `mode`, is
+/// offered for deleting, asked as the app asks: the run and the statement,
+/// the table the database names, its structure's key, and the key's
+/// columns.
+async fn deletable(
+    connection: &Connection,
+    text: &str,
+    mode: ScriptMode,
+    shown: usize,
+) -> Result<(), tabletist_db::sql::NotDeletable> {
+    let statements = script(text);
+    let outcome = within(connection.run_script(&statements, 100, mode, &StopFlag::new()))
+        .await
+        .unwrap();
+    let texts: Vec<&str> = statements
+        .iter()
+        .map(|statement| statement.text.as_str())
+        .collect();
+    let run = tabletist_db::sql::Run {
+        statements: &texts,
+        shown,
+        mode,
+        outcome: &outcome,
+    };
+    let (shape, origin) = tabletist_db::sql::shown_table(Dialect::Sqlite, &run)?;
+    let named = connection.result_table(origin).await.unwrap();
+    let key = connection.describe(&named.object).await.unwrap().row_key();
+    tabletist_db::sql::shown_key(Dialect::Sqlite, &shape, &run, &named, key.as_deref())
+}
+
+#[tokio::test]
+async fn a_results_rows_are_offered_for_deleting_only_where_it_shows_one_tables_key() {
+    use tabletist_db::sql::NotDeletable;
+    let (connection, _dir) = fixture().await;
+    let read = ScriptMode::ReadOnly;
+    assert_eq!(
+        deletable(&connection, "SELECT * FROM users WHERE id > 0", read, 0).await,
+        Ok(())
+    );
+    assert_eq!(
+        deletable(
+            &connection,
+            "SELECT * FROM users a JOIN users b ON b.id = a.id",
+            read,
+            0
+        )
+        .await,
+        Err(NotDeletable::NotOneTable)
+    );
+    // SQLite names a view's columns after the table under it, so the
+    // table read is `users`, which the text does not name.
+    assert_eq!(
+        deletable(&connection, "SELECT * FROM active_users", read, 0).await,
+        Err(NotDeletable::NotThisTable)
+    );
+    assert_eq!(
+        deletable(&connection, "SELECT name AS id, email FROM users", read, 0).await,
+        Err(NotDeletable::KeyNotShown)
+    );
+    let (writable, _dir) = fixture_as(Access::Writable).await;
+    assert_eq!(
+        deletable(
+            &writable,
+            "SELECT * FROM users WHERE id < 0; UPDATE users SET name = name WHERE id < 0",
+            ScriptMode::Write,
+            0
+        )
+        .await,
+        Err(NotDeletable::NotLast)
+    );
+    // A temporary view an earlier run made, named like the table and
+    // showing another column as its key: SQLite gives its columns no
+    // origin, so they name no table.
+    write(
+        &writable,
+        "CREATE TEMP VIEW users AS SELECT email AS id, name FROM main.users",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        deletable(&writable, "SELECT * FROM users", read, 0).await,
+        Err(NotDeletable::NotOneTable)
+    );
 }

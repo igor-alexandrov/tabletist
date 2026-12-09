@@ -10,7 +10,10 @@ use crate::Dialect;
 
 pub mod format;
 mod shape;
-pub use shape::{Item, Name, OneTable, key_shown, makes_temporary_table, one_table, reads_table};
+pub use shape::{
+    Item, Name, NotDeletable, OneTable, Run, key_read, key_shown, makes_temporary_table, one_table,
+    reads_table, shown_key, shown_table, the_table,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenKind {

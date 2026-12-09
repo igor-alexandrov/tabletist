@@ -5211,3 +5211,233 @@ async fn a_results_table_is_named_with_its_kind() {
     assert!(connection.result_table(&temporary).await.unwrap().apart);
     assert!(connection.result_table(&TableOrigin::Oid(1)).await.is_err());
 }
+
+/// Whether the result of statement `shown` of `text`, run in `mode`, is
+/// offered for deleting, asked as the app asks: the run and the statement,
+/// the table the database names (on the run's own session), its
+/// structure's key, and the key's columns.
+async fn deletable(
+    connection: &Connection,
+    text: &str,
+    mode: ScriptMode,
+    shown: usize,
+) -> Result<(), tabletist_db::sql::NotDeletable> {
+    let statements = script(text);
+    let outcome = within(connection.run_script(&statements, 100, mode, &StopFlag::new()))
+        .await
+        .unwrap();
+    let texts: Vec<&str> = statements
+        .iter()
+        .map(|statement| statement.text.as_str())
+        .collect();
+    let run = tabletist_db::sql::Run {
+        statements: &texts,
+        shown,
+        mode,
+        outcome: &outcome,
+    };
+    let (shape, origin) = tabletist_db::sql::shown_table(Dialect::MySql, &run)?;
+    let named = connection.result_table(origin).await.unwrap();
+    let key = connection.describe(&named.object).await.unwrap().row_key();
+    tabletist_db::sql::shown_key(Dialect::MySql, &shape, &run, &named, key.as_deref())
+}
+
+#[tokio::test]
+async fn a_results_rows_are_offered_for_deleting_only_where_it_shows_one_tables_key() {
+    use tabletist_db::sql::NotDeletable;
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let read = ScriptMode::ReadOnly;
+    assert_eq!(
+        deletable(&connection, "SELECT * FROM users WHERE id > 0", read, 0).await,
+        Ok(())
+    );
+    assert_eq!(
+        deletable(
+            &connection,
+            "SELECT * FROM users a JOIN users b ON b.id = a.id",
+            read,
+            0
+        )
+        .await,
+        Err(NotDeletable::NotOneTable)
+    );
+    assert_eq!(
+        deletable(&connection, "SELECT * FROM active_users", read, 0).await,
+        Err(NotDeletable::NotATable)
+    );
+    assert_eq!(
+        deletable(&connection, "SELECT name AS id, email FROM users", read, 0).await,
+        Err(NotDeletable::KeyNotShown)
+    );
+    // The server refuses a temporary table in a read-only run; the run's
+    // text refuses it first.
+    assert_eq!(
+        deletable(
+            &connection,
+            "CREATE TEMPORARY TABLE deletable_scratch (id INT PRIMARY KEY); \
+             SELECT * FROM deletable_scratch",
+            read,
+            1
+        )
+        .await,
+        Err(NotDeletable::MakesTemporary)
+    );
+    // No result of a write run, even a plain SELECT alone.
+    let Some(writable) = connect_as(Access::Writable).await else {
+        return;
+    };
+    for (text, shown) in [
+        ("SELECT * FROM users WHERE id > 0", 0),
+        (
+            "SELECT * FROM users WHERE id < 0; UPDATE users SET name = name WHERE id < 0",
+            0,
+        ),
+    ] {
+        assert_eq!(
+            deletable(&writable, text, ScriptMode::Write, shown).await,
+            Err(NotDeletable::WriteRun),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        deletable(&writable, "SELECT * FROM users", read, 0).await,
+        Ok(()),
+        "read-only, on the same connection"
+    );
+}
+
+/// A function the run calls makes a `TEMPORARY` table named like a base
+/// table, which the run then reads: its keys name base rows that no
+/// condition chose. The text never names the temporary table, so no
+/// result of a write run is offered.
+#[tokio::test]
+async fn a_temporary_table_a_function_makes_refuses_the_write_run() {
+    let Some(writable) = connect_as(Access::Writable).await else {
+        return;
+    };
+    let mut admin = admin().await;
+    for statement in [
+        "DROP FUNCTION IF EXISTS mk_wr",
+        "DROP TABLE IF EXISTS users_wr",
+        "DROP TABLE IF EXISTS src_wr",
+        "CREATE TABLE users_wr (id INT PRIMARY KEY, title TEXT)",
+        "CREATE TABLE src_wr (id INT PRIMARY KEY, title TEXT)",
+        "INSERT INTO users_wr VALUES (1, 'kept'), (2, 'kept')",
+        "INSERT INTO src_wr VALUES (1, 'spam'), (2, 'spam')",
+        "CREATE FUNCTION mk_wr() RETURNS INT MODIFIES SQL DATA \
+         BEGIN \
+           CREATE TEMPORARY TABLE users_wr AS SELECT id, title FROM src_wr; \
+           RETURN 1; \
+         END",
+    ] {
+        admin.query_drop(statement).await.unwrap();
+    }
+    let text = "SELECT mk_wr(); SELECT id FROM users_wr WHERE title = 'spam'";
+    let outcome = run_as(&writable, text, ScriptMode::Write).await;
+    let refused = deletable(&writable, text, ScriptMode::Write, 1).await;
+    for statement in [
+        "DROP FUNCTION mk_wr",
+        "DROP TABLE users_wr",
+        "DROP TABLE src_wr",
+    ] {
+        admin.query_drop(statement).await.unwrap();
+    }
+    // The run read the temporary table: rows whose keys the base table
+    // holds under another title.
+    let StatementOutcome::Rows { rows, .. } = &outcome.results[1].outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(rows.len(), 2, "{outcome:?}");
+    assert_eq!(refused, Err(tabletist_db::sql::NotDeletable::WriteRun));
+}
+
+/// Runs `text` in `mode` with a fresh stop flag.
+async fn run_as(connection: &Connection, text: &str, mode: ScriptMode) -> ScriptOutcome {
+    within(connection.run_script(&script(text), 100, mode, &StopFlag::new()))
+        .await
+        .unwrap()
+}
+
+/// `*` leaves out an `INVISIBLE` key, so the only `id` is `author_id`:
+/// the text cannot tell, and the column's origin does.
+#[tokio::test]
+async fn a_column_aliased_as_an_invisible_key_is_not_offered_for_deleting() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let mut admin = admin().await;
+    admin
+        .query_drop("DROP TABLE IF EXISTS deletable_invisible")
+        .await
+        .unwrap();
+    admin
+        .query_drop(
+            "CREATE TABLE deletable_invisible \
+             (id INT INVISIBLE AUTO_INCREMENT PRIMARY KEY, author_id INT, title TEXT)",
+        )
+        .await
+        .unwrap();
+    let refused = deletable(
+        &connection,
+        "SELECT *, author_id AS id FROM deletable_invisible",
+        ScriptMode::ReadOnly,
+        0,
+    )
+    .await;
+    let shown = deletable(
+        &connection,
+        "SELECT *, id FROM deletable_invisible",
+        ScriptMode::ReadOnly,
+        0,
+    )
+    .await;
+    admin
+        .query_drop("DROP TABLE deletable_invisible")
+        .await
+        .unwrap();
+    assert_eq!(refused, Err(tabletist_db::sql::NotDeletable::KeyNotShown));
+    assert_eq!(shown, Ok(()), "the key itself, named");
+}
+
+/// A `TEMPTABLE` view of the session's database, named like a table of
+/// another database that it reads, showing another column as the key.
+/// MySQL reports the view's columns as that table's, under the view's
+/// names; MariaDB gives them no origin.
+#[tokio::test]
+async fn a_view_named_like_a_table_of_another_database_is_not_offered_for_deleting() {
+    use tabletist_db::sql::NotDeletable;
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let mut admin = admin().await;
+    for statement in [
+        "DROP VIEW IF EXISTS tabletist.deletable_shadowed",
+        "DROP TABLE IF EXISTS billing.deletable_shadowed",
+        "CREATE TABLE billing.deletable_shadowed (id INT PRIMARY KEY, author_id INT)",
+        "CREATE ALGORITHM=TEMPTABLE VIEW tabletist.deletable_shadowed AS \
+         SELECT author_id AS id FROM billing.deletable_shadowed",
+    ] {
+        admin.query_drop(statement).await.unwrap();
+    }
+    let refused = deletable(
+        &connection,
+        "SELECT * FROM deletable_shadowed",
+        ScriptMode::ReadOnly,
+        0,
+    )
+    .await;
+    for statement in [
+        "DROP VIEW tabletist.deletable_shadowed",
+        "DROP TABLE billing.deletable_shadowed",
+    ] {
+        admin.query_drop(statement).await.unwrap();
+    }
+    let expected = if on_mariadb(&connection).await {
+        NotDeletable::NotOneTable
+    } else {
+        NotDeletable::NotThisTable
+    };
+    assert_eq!(refused, Err(expected));
+}
