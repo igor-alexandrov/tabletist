@@ -83,8 +83,8 @@ as `Omarchy…`. What they show:
   width, and, when analyzed, actual time, rows and loops; its buffers and
   other lines (Filter, Rows Removed by Filter, Sort Method…) as labelled
   properties. The plan has planning and execution time. Derived here:
-  self time (a node's time × loops less its children's), self cost, the
-  hottest node, how far off an estimate is (actual rows per loop against
+  self time (a node's time × loops less its children's, with the three
+  corrections of decision 8), self cost, the hottest node, how far off an estimate is (actual rows per loop against
   the estimate, either way; 10× or more is marked), and which branches
   start folded. No I/O; tested against captured plans.
 - **The Explain statement:** the statement at the caret (as Run picks
@@ -209,3 +209,12 @@ switch; Results sees its rows as a plan in the same way.
    plan model; Raw always shows PostgreSQL's own words. Rationale: Igor's
    pick ("Text"): Raw matches the boards, and the copied plan pastes into
    the tools people use for plans.
+8. **Self time and cost follow how PostgreSQL counts, not the plain
+   subtraction.** Under a Gather or Gather Merge, a node's time × loops is
+   divided by Workers Launched + 1, so a parallel scan weighs its wall time
+   and not every worker's CPU time. An InitPlan's or CTE's time is not
+   taken from its parent, because the node that reads it already holds
+   it; its cost still is. A Nested Loop's inner side is taken away once
+   per outer row (its cost × the outer side's estimated rows). Rationale:
+   the code review of run 1 found each case marking the wrong node as
+   slowest; Igor took all three (2026-12-08).
