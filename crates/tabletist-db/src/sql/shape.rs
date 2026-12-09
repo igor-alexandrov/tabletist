@@ -30,7 +30,7 @@ use sqlparser::dialect::{
 };
 use sqlparser::parser::Parser;
 
-use super::{Token, TokenKind, bare_word, runs_a_comment, tokenize, unquoted, word_of};
+use super::{Token, TokenKind, bare_word, runs_a_comment, tokenize, word_of, word_text};
 use crate::{
     ColumnMeta, ColumnOrigin, Dialect, ObjectKind, Origin, ResultTable, ScriptEnd, ScriptMode,
     ScriptOutcome, StatementOutcome, TableOrigin,
@@ -364,7 +364,7 @@ pub fn shown_table<'a>(
                 Dialect::MySql => return Err(NotDeletable::WriteRun),
                 Dialect::Postgres | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {}
             }
-            if run.shown + 1 != run.statements.len() {
+            if run.shown.checked_add(1) != Some(run.statements.len()) {
                 return Err(NotDeletable::NotLast);
             }
         }
@@ -448,20 +448,34 @@ pub(crate) fn makes_temporary_table(dialect: Dialect, statement: &str) -> bool {
     if runs_a_comment(&tokens) {
         return true;
     }
-    let words: Vec<String> = tokens
+    // Read in place, never copied: the scan runs before the size cap, so
+    // a literal can be as long as the text.
+    let words: Vec<&str> = tokens
         .iter()
         .filter_map(|token| {
             let written = &statement[token.range.clone()];
             match token.kind {
-                TokenKind::String if written.starts_with(['\'', '"']) => {
-                    Some(unquoted(written).to_ascii_uppercase())
-                }
-                _ => word_of(statement, token),
+                TokenKind::String if written.starts_with(['\'', '"']) => string_word(written),
+                _ => word_text(statement, token),
             }
         })
         .collect();
-    let has = |wanted: &str| words.iter().any(|word| word == wanted);
+    let has = |wanted: &str| words.iter().any(|word| word.eq_ignore_ascii_case(wanted));
     has("CREATE") && (has("TEMPORARY") || has("TEMP"))
+}
+
+/// What a `'...'` or `"..."` string holds, where it could be a word
+/// [`makes_temporary_table`] looks for: none of them is longer than
+/// `TEMPORARY`, so a longer literal is none. A doubled quote inside is
+/// left as written, which spells none of them either.
+fn string_word(written: &str) -> Option<&str> {
+    if written.len() > "'TEMPORARY'".len() {
+        return None;
+    }
+    let mut chars = written.chars();
+    let open = chars.next()?;
+    let inner = chars.as_str();
+    Some(inner.strip_suffix(open).unwrap_or(inner))
 }
 
 /// The aggregates of PostgreSQL, MySQL, MariaDB and SQLite, lower-cased,
@@ -2091,6 +2105,12 @@ mod tests {
             ),
             Err(NotDeletable::NotLast)
         );
+        // A shown statement past every one the run has, as far as it can
+        // be, is not the last, and the count does not overflow.
+        assert_eq!(
+            table_of_run(pg, &[select], usize::MAX, write, committed(), &outcome),
+            Err(NotDeletable::NotLast)
+        );
         // A temporary table anywhere in the run, before the shape.
         let temporary = "CREATE TEMPORARY TABLE users (id int)";
         for (dialect, mode, end) in [(my, read, rolled_back()), (pg, write, committed())] {
@@ -2312,6 +2332,16 @@ mod tests {
             assert!(makes_temporary_table(Dialect::Sqlite, text), "{text}");
         }
         assert!(makes_temporary_table(my, "CREATE TABLE `temp` (id int)"));
+        // A string longer than any word looked for is none, read in place.
+        let long = format!(
+            "CREATE TABLE t AS SELECT '{}'",
+            "temporary ".repeat(100_000)
+        );
+        assert!(!makes_temporary_table(Dialect::Sqlite, &long));
+        assert!(makes_temporary_table(
+            Dialect::Sqlite,
+            &format!("{long}, 'Temporary'")
+        ));
         assert!(makes_temporary_table(
             Dialect::Postgres,
             r#"CREATE VIEW "temp" AS SELECT 1"#
