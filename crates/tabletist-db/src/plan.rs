@@ -386,4 +386,135 @@ mod tests {
             assert_eq!(Plan::from_text(text), None, "{text:?}");
         }
     }
+
+    pub(super) const ANALYZE_JSON: &str = include_str!("../fixtures/plans/analyze.json");
+
+    /// What both readers agree on: everything but the lines' wording.
+    fn shape(plan: &Plan) -> Vec<String> {
+        plan.nodes
+            .iter()
+            .map(|node| {
+                format!(
+                    "{} | {} | {:?} | {:?} | {:?} | {:?} | {:?} | {:?}",
+                    node.operation,
+                    node.target,
+                    node.label,
+                    node.estimate,
+                    node.actual,
+                    node.buffers,
+                    node.parent,
+                    node.children,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_json_plan_reads_as_the_text_plan_does() {
+        let json = Plan::from_json(ANALYZE_JSON).unwrap();
+        let text = Plan::from_text(ANALYZE).unwrap();
+        assert_eq!(shape(&json), shape(&text));
+        assert_eq!(json.planning_ms, text.planning_ms);
+        assert_eq!(json.execution_ms, text.execution_ms);
+        assert_eq!(
+            json.nodes[2].property("Hash Cond"),
+            Some("(c.publisher_id = p.id)")
+        );
+        assert_eq!(json.nodes[1].property("Group Key"), Some("p.name"));
+        assert_eq!(json.nodes[0].property("Sort Key"), Some("(count(*)) DESC"));
+        assert_eq!(
+            json.nodes[0].property("Buffers"),
+            Some("shared hit=12212 read=19190")
+        );
+        assert_eq!(
+            json.nodes[3].property("Rows Removed by Filter"),
+            Some("2381796")
+        );
+        // Lines PostgreSQL writes first come first, as in the text.
+        let lines: Vec<&str> = json.nodes[3]
+            .properties
+            .iter()
+            .map(|property| property.name.as_str())
+            .collect();
+        assert_eq!(&lines[..3], ["Filter", "Rows Removed by Filter", "Buffers"]);
+    }
+
+    #[test]
+    fn json_names_operations_as_the_text_does() {
+        let node = |fields: &str| {
+            let text = format!(
+                "[{{\"Plan\": {{{fields}, \"Startup Cost\": 0, \"Total Cost\": 1, \"Plan Rows\": 1, \"Plan Width\": 4}}}}]"
+            );
+            let plan = Plan::from_json(&text).unwrap();
+            let root = &plan.nodes[0];
+            format!("{} | {}", root.operation, root.target)
+        };
+        assert_eq!(
+            node(r#""Node Type": "Aggregate", "Strategy": "Sorted", "Partial Mode": "Finalize""#),
+            "Finalize GroupAggregate | "
+        );
+        assert_eq!(
+            node(r#""Node Type": "Hash Join", "Join Type": "Left""#),
+            "Hash Left Join | "
+        );
+        assert_eq!(
+            node(r#""Node Type": "Nested Loop", "Join Type": "Anti""#),
+            "Nested Loop Anti Join | "
+        );
+        assert_eq!(
+            node(
+                r#""Node Type": "Seq Scan", "Parallel Aware": true, "Relation Name": "orders", "Alias": "orders""#
+            ),
+            "Parallel Seq Scan | on orders"
+        );
+        assert_eq!(
+            node(
+                r#""Node Type": "Index Only Scan", "Scan Direction": "Backward", "Index Name": "orders_pkey", "Relation Name": "orders", "Alias": "o""#
+            ),
+            "Index Only Scan Backward | using orders_pkey on orders o"
+        );
+        assert_eq!(
+            node(
+                r#""Node Type": "ModifyTable", "Operation": "Update", "Relation Name": "orders", "Alias": "orders""#
+            ),
+            "Update | on orders"
+        );
+        assert_eq!(
+            node(r#""Node Type": "Subquery Scan", "Alias": "recent""#),
+            "Subquery Scan | on recent"
+        );
+        assert_eq!(
+            node(r#""Node Type": "CTE Scan", "CTE Name": "recent", "Alias": "r""#),
+            "CTE Scan | on recent r"
+        );
+    }
+
+    #[test]
+    fn a_json_node_that_never_ran_has_no_actual_numbers() {
+        let text = r#"[{"Plan": {"Node Type": "Result", "Startup Cost": 0, "Total Cost": 1, "Plan Rows": 1, "Plan Width": 4, "Actual Startup Time": 0.0, "Actual Total Time": 0.0, "Actual Rows": 0, "Actual Loops": 0, "Subplan Name": "SubPlan 1"}}]"#;
+        let plan = Plan::from_json(text).unwrap();
+        assert!(plan.nodes[0].never_executed);
+        assert_eq!(plan.nodes[0].actual, None);
+        assert_eq!(plan.nodes[0].label.as_deref(), Some("SubPlan 1"));
+    }
+
+    #[test]
+    fn json_that_is_no_plan_reads_as_none() {
+        for text in ["", "[]", "[{}]", "{\"Plan\": 3}", "not json"] {
+            assert_eq!(Plan::from_json(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn json_of_the_wrong_shape_never_panics() {
+        for text in [
+            r#"[{"Plan": {"Node Type": 5, "Plans": 3, "Actual Loops": "x", "Plan Width": "4", "Shared Hit Blocks": "7"}}]"#,
+            r#"[{"Plan": {"Plans": [1, null, {"Plans": [[]]}], "Subplan Name": 2}}]"#,
+            r#"[{"Plan": {}, "Planning Time": "fast", "Triggers": {"a": [1, {"b": null}]}}]"#,
+            r#"[[{"Plan": {}}]]"#,
+            "null",
+        ] {
+            let _ = Plan::from_json(text);
+        }
+    }
 }

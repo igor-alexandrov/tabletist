@@ -1,7 +1,304 @@
-//! PostgreSQL's JSON plan, as `EXPLAIN (FORMAT JSON)` writes it.
+//! PostgreSQL's JSON plan, as `EXPLAIN (FORMAT JSON)` writes it, read into
+//! the tree the text reader makes: the same operation names and targets,
+//! and the buffers as the text's `Buffers:` line.
 
-use super::Plan;
+use serde_json::{Map, Value};
 
-pub(super) fn read(_text: &str) -> Option<Plan> {
-    None
+use super::{Actual, Buffers, Estimate, Node, Plan, Property};
+
+/// The keys that make a node's name, numbers and children: not lines.
+const READ: &[&str] = &[
+    "Node Type",
+    "Strategy",
+    "Partial Mode",
+    "Operation",
+    "Join Type",
+    "Parallel Aware",
+    "Async Capable",
+    "Scan Direction",
+    "Relation Name",
+    "Alias",
+    "Schema",
+    "Index Name",
+    "CTE Name",
+    "Function Name",
+    "Subplan Name",
+    "Parent Relationship",
+    "Startup Cost",
+    "Total Cost",
+    "Plan Rows",
+    "Plan Width",
+    "Actual Startup Time",
+    "Actual Total Time",
+    "Actual Rows",
+    "Actual Loops",
+    "Plans",
+    "Shared Hit Blocks",
+    "Shared Read Blocks",
+    "Shared Dirtied Blocks",
+    "Shared Written Blocks",
+    "Local Hit Blocks",
+    "Local Read Blocks",
+    "Local Dirtied Blocks",
+    "Local Written Blocks",
+    "Temp Read Blocks",
+    "Temp Written Blocks",
+];
+
+/// Lines in the order the text writes them. serde_json sorts an object's
+/// keys, so the rest follow in that order.
+const FIRST: &[&str] = &[
+    "Output",
+    "Sort Key",
+    "Presorted Key",
+    "Group Key",
+    "Index Cond",
+    "Recheck Cond",
+    "Hash Cond",
+    "Merge Cond",
+    "Join Filter",
+    "Rows Removed by Join Filter",
+    "Filter",
+    "Rows Removed by Filter",
+    "Rows Removed by Index Recheck",
+    "Sort Method",
+    "Heap Fetches",
+    "Workers Planned",
+    "Workers Launched",
+];
+
+pub(super) fn read(text: &str) -> Option<Plan> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    let top = match &value {
+        Value::Array(items) => items.first()?.as_object()?,
+        Value::Object(object) => object,
+        _ => return None,
+    };
+    let root = top.get("Plan")?.as_object()?;
+    let mut plan = Plan::default();
+    add(&mut plan, root, None, 0);
+    let ms = |key: &str| top.get(key).and_then(Value::as_f64);
+    plan.planning_ms = ms("Planning Time");
+    plan.execution_ms = ms("Execution Time").or_else(|| ms("Total Runtime"));
+    for (name, value) in top {
+        let read = ["Plan", "Planning Time", "Execution Time", "Total Runtime"];
+        if read.contains(&name.as_str()) || value.as_array().is_some_and(Vec::is_empty) {
+            continue;
+        }
+        plan.notes.push(Property {
+            name: name.clone(),
+            value: shown(value),
+        });
+    }
+    Some(plan)
+}
+
+/// Adds `object` and its children, in pre-order.
+fn add(plan: &mut Plan, object: &Map<String, Value>, parent: Option<usize>, depth: usize) {
+    let index = plan.nodes.len();
+    plan.nodes.push(node(object, parent, depth));
+    if let Some(parent) = parent {
+        plan.nodes[parent].children.push(index);
+    }
+    let children = object.get("Plans").and_then(Value::as_array);
+    for child in children.into_iter().flatten().filter_map(Value::as_object) {
+        add(plan, child, Some(index), depth + 1);
+    }
+}
+
+fn node(object: &Map<String, Value>, parent: Option<usize>, depth: usize) -> Node {
+    let number = |key: &str| object.get(key).and_then(Value::as_f64);
+    let estimate = (|| {
+        Some(Estimate {
+            startup_cost: number("Startup Cost")?,
+            total_cost: number("Total Cost")?,
+            rows: number("Plan Rows")?,
+            width: object.get("Plan Width")?.as_u64()?,
+        })
+    })();
+    let loops = number("Actual Loops");
+    let never_executed = loops == Some(0.0);
+    let actual = loops.filter(|_| !never_executed).and_then(|loops| {
+        Some(Actual {
+            startup_ms: number("Actual Startup Time"),
+            total_ms: number("Actual Total Time"),
+            rows: number("Actual Rows")?,
+            loops,
+        })
+    });
+    let mut properties = lines(object);
+    let mut buffers = None;
+    if let Some(line) = buffers_line(object) {
+        let at = properties
+            .iter()
+            .position(|property| !FIRST.contains(&property.name.as_str()))
+            .unwrap_or(properties.len());
+        // As the text reader: no shared group, no buffers, but the line stays.
+        buffers = Buffers::from_text(&line);
+        properties.insert(
+            at,
+            Property {
+                name: "Buffers".to_owned(),
+                value: line,
+            },
+        );
+    }
+    Node {
+        operation: operation(object),
+        target: target(object),
+        label: object
+            .get("Subplan Name")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        estimate,
+        actual,
+        never_executed,
+        buffers,
+        properties,
+        parent,
+        depth,
+        ..Node::default()
+    }
+}
+
+fn text<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    object.get(key).and_then(Value::as_str)
+}
+
+/// The name the text gives the node: `HashAggregate` for a hashed
+/// Aggregate, `Hash Left Join`, `Parallel Seq Scan`, `Index Scan Backward`.
+fn operation(object: &Map<String, Value>) -> String {
+    let node_type = text(object, "Node Type").unwrap_or("Unknown");
+    let mut name = match node_type {
+        "Aggregate" => match text(object, "Strategy") {
+            Some("Sorted") => "GroupAggregate",
+            Some("Hashed") => "HashAggregate",
+            Some("Mixed") => "MixedAggregate",
+            _ => "Aggregate",
+        }
+        .to_owned(),
+        "SetOp" => match text(object, "Strategy") {
+            Some("Hashed") => "HashSetOp",
+            _ => "SetOp",
+        }
+        .to_owned(),
+        "ModifyTable" => text(object, "Operation").unwrap_or(node_type).to_owned(),
+        other => other.to_owned(),
+    };
+    if let Some(partial) = text(object, "Partial Mode").filter(|mode| *mode != "Simple") {
+        name = format!("{partial} {name}");
+    }
+    if let Some(join) = text(object, "Join Type").filter(|join| *join != "Inner") {
+        name = match name.strip_suffix(" Join") {
+            Some(stem) => format!("{stem} {join} Join"),
+            None => format!("{name} {join} Join"),
+        };
+    }
+    if object.get("Parallel Aware") == Some(&Value::Bool(true)) {
+        name = format!("Parallel {name}");
+    }
+    if object.get("Async Capable") == Some(&Value::Bool(true)) {
+        name = format!("Async {name}");
+    }
+    if text(object, "Scan Direction") == Some("Backward") {
+        name.push_str(" Backward");
+    }
+    name
+}
+
+/// "using orders_pkey on orders o", as the text writes what a node reads.
+fn target(object: &Map<String, Value>) -> String {
+    let index = text(object, "Index Name").map(|index| format!("using {index}"));
+    let alias = text(object, "Alias");
+    let named = text(object, "Relation Name")
+        .or_else(|| text(object, "CTE Name"))
+        .or_else(|| text(object, "Function Name"));
+    let on = match (named, alias) {
+        (Some(named), Some(alias)) if alias != named => Some(format!("on {named} {alias}")),
+        (Some(named), _) => Some(format!("on {named}")),
+        (None, Some(alias)) => Some(format!("on {alias}")),
+        (None, None) => None,
+    };
+    [index, on]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The node's other keys as lines: those the text writes first in its
+/// order, then the rest.
+fn lines(object: &Map<String, Value>) -> Vec<Property> {
+    let line = |name: &str, value: &Value| Property {
+        name: name.to_owned(),
+        value: shown(value),
+    };
+    let first = FIRST
+        .iter()
+        .filter_map(|name| Some(line(name, object.get(*name)?)));
+    let rest = object
+        .iter()
+        .filter(|(name, _)| !READ.contains(&name.as_str()) && !FIRST.contains(&name.as_str()))
+        .map(|(name, value)| line(name, value));
+    first.chain(rest).collect()
+}
+
+/// A value as a line shows it: a list as its items with commas.
+fn shown(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Array(items) => items.iter().map(shown).collect::<Vec<_>>().join(", "),
+        other => other.to_string(),
+    }
+}
+
+/// The text's `Buffers:` line: each group with the counts that are not 0.
+fn buffers_line(object: &Map<String, Value>) -> Option<String> {
+    let groups = [
+        (
+            "shared",
+            [
+                "Shared Hit Blocks",
+                "Shared Read Blocks",
+                "Shared Dirtied Blocks",
+                "Shared Written Blocks",
+            ],
+        ),
+        (
+            "local",
+            [
+                "Local Hit Blocks",
+                "Local Read Blocks",
+                "Local Dirtied Blocks",
+                "Local Written Blocks",
+            ],
+        ),
+    ];
+    let mut written: Vec<String> = Vec::new();
+    for (group, keys) in groups {
+        let counts = ["hit", "read", "dirtied", "written"].iter().zip(keys);
+        let words: Vec<String> = counts
+            .filter_map(|(word, key)| {
+                let count = object.get(key)?.as_u64()?;
+                (count > 0).then(|| format!("{word}={count}"))
+            })
+            .collect();
+        if !words.is_empty() {
+            written.push(format!("{group} {}", words.join(" ")));
+        }
+    }
+    let temp: Vec<String> = [
+        ("read", "Temp Read Blocks"),
+        ("written", "Temp Written Blocks"),
+    ]
+    .iter()
+    .filter_map(|(word, key)| {
+        let count = object.get(*key)?.as_u64()?;
+        (count > 0).then(|| format!("{word}={count}"))
+    })
+    .collect();
+    if !temp.is_empty() {
+        written.push(format!("temp {}", temp.join(" ")));
+    }
+    (!written.is_empty()).then(|| written.join(", "))
 }
