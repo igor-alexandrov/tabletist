@@ -159,7 +159,7 @@ pub enum ColumnOrigin {
     /// MySQL and MariaDB name a derived table's or a CTE's column by its
     /// alias, under the table it reads, and a view's by the view's own
     /// column. The origin proves the column only for a statement that reads
-    /// one named table ([`crate::sql::one_table`]).
+    /// one named table ([`crate::sql::shown_table`]).
     Named(String),
 }
 
@@ -168,7 +168,7 @@ pub enum ColumnOrigin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultTable {
     /// The origin this table was found for, as it was asked: what a
-    /// column's origin is compared with ([`crate::sql::key_read`]).
+    /// column's origin is compared with ([`crate::sql::shown_key`]).
     pub origin: TableOrigin,
     pub object: ObjectRef,
     pub kind: ObjectKind,

@@ -4465,12 +4465,8 @@ async fn deletable(
     let outcome = within(connection.run_script(&statements, 100, mode, &StopFlag::new()))
         .await
         .unwrap();
-    let texts: Vec<&str> = statements
-        .iter()
-        .map(|statement| statement.text.as_str())
-        .collect();
     let run = tabletist_db::sql::Run {
-        statements: &texts,
+        statements: &statements,
         shown,
         mode,
         outcome: &outcome,

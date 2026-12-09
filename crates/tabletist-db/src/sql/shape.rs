@@ -38,7 +38,7 @@ use crate::{
 
 /// A name as the text wrote it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Name {
+pub(crate) struct Name {
     pub value: String,
     /// In quotes, which keep its letters as they are.
     pub quoted: bool,
@@ -46,7 +46,7 @@ pub struct Name {
 
 /// One item of the select list.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Item {
+pub(crate) enum Item {
     /// `*`, or `<table>.*` of the one table, with nothing after it.
     Wildcard,
     /// A plain reference to a column of the table, alone or qualified by
@@ -59,10 +59,10 @@ pub enum Item {
 /// A `SELECT` from one table, as its text says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OneTable {
-    pub schema: Option<Name>,
-    pub name: Name,
-    pub alias: Option<Name>,
-    pub items: Vec<Item>,
+    pub(crate) schema: Option<Name>,
+    pub(crate) name: Name,
+    pub(crate) alias: Option<Name>,
+    pub(crate) items: Vec<Item>,
 }
 
 /// The longest text read for its shape, in bytes: as an agent's.
@@ -71,7 +71,7 @@ const MAX_BYTES: usize = crate::agent::MAX_SQL_BYTES;
 /// The one table `statement` reads, and its select list, where the text
 /// is one plain `SELECT` from one named table with no join; `None` for
 /// every other text, and for text sqlparser does not read.
-pub fn one_table(dialect: Dialect, statement: &str) -> Option<OneTable> {
+pub(crate) fn one_table(dialect: Dialect, statement: &str) -> Option<OneTable> {
     if statement.len() > MAX_BYTES {
         return None;
     }
@@ -96,7 +96,12 @@ pub fn one_table(dialect: Dialect, statement: &str) -> Option<OneTable> {
 /// for that column to be anything else: an expression named like the key
 /// is an [`Item::Other`], so either the key's own reference is there too
 /// and the name is in the result twice, or nothing makes the key.
-pub fn key_shown(dialect: Dialect, shape: &OneTable, key: &[String], result: &[String]) -> bool {
+pub(crate) fn key_shown(
+    dialect: Dialect,
+    shape: &OneTable,
+    key: &[String],
+    result: &[String],
+) -> bool {
     !key.is_empty()
         && key.iter().all(|key| {
             let once = result.iter().filter(|name| *name == key).count() == 1;
@@ -139,7 +144,7 @@ fn makes(dialect: Dialect, item: &Item, key: &str) -> bool {
 /// whose `main` is the only database a save writes), the name is enough.
 /// A MySQL session without a database resolves a name without one
 /// nowhere, so the text cannot have read a table by it: refused.
-pub fn reads_table(dialect: Dialect, shape: &OneTable, table: &ResultTable) -> bool {
+pub(crate) fn reads_table(dialect: Dialect, shape: &OneTable, table: &ResultTable) -> bool {
     let object = &table.object;
     let schema = match (&shape.schema, &table.session_schema) {
         (Some(written), _) => table_name(dialect, written) == stored_table(dialect, &object.schema),
@@ -192,7 +197,7 @@ fn stored_table(dialect: Dialect, name: &str) -> String {
 /// The one table every column of a result that has an origin was read
 /// from; `None` when no column has one, or two name different tables. A
 /// column without an origin (an expression) does not count.
-pub fn the_table(origins: &[Option<Origin>]) -> Option<&TableOrigin> {
+pub(crate) fn the_table(origins: &[Option<Origin>]) -> Option<&TableOrigin> {
     let mut tables = origins.iter().flatten().map(|origin| &origin.table);
     let first = tables.next()?;
     tables.all(|table| table == first).then_some(first)
@@ -223,7 +228,7 @@ pub fn the_table(origins: &[Option<Origin>]) -> Option<&TableOrigin> {
 ///
 /// MySQL and SQLite compare a column's name without ASCII case, so a
 /// [`ColumnOrigin::Named`] is compared so; PostgreSQL gives a number.
-pub fn key_read(
+pub(crate) fn key_read(
     dialect: Dialect,
     key: &[String],
     result: &[String],
@@ -282,32 +287,32 @@ pub enum NotDeletable {
     /// which can change what the keys name.
     NotLast,
     /// A statement of the run makes a temporary table or view
-    /// ([`makes_temporary_table`]).
+    /// (a `CREATE` with `TEMPORARY` or `TEMP`, or a MySQL executable
+    /// comment).
     MakesTemporary,
-    /// The statement is not one `SELECT` from one table ([`one_table`]),
-    /// its outcome has no rows, or its columns do not all name one table
-    /// ([`the_table`]).
+    /// The statement is not one `SELECT` from one table, its outcome has
+    /// no rows, or its columns do not all name one table.
     NotOneTable,
     /// The table read is a view or a materialized view.
     NotATable,
     /// The table read is one a save does not write
     /// ([`ResultTable::apart`]).
     Apart,
-    /// The table read is not the one the text names ([`reads_table`]): a
-    /// view resolved to its base table.
+    /// The table read is not the one the text names: a view resolved to
+    /// its base table.
     NotThisTable,
     /// The table has no key a save can target a row by.
     NoKey,
-    /// The result does not show the key as stored ([`key_shown`],
-    /// [`key_read`]).
+    /// The result does not show the key as stored, by its text or by the
+    /// origins of its columns.
     KeyNotShown,
 }
 
 /// The run a result came from.
 #[derive(Debug, Clone, Copy)]
 pub struct Run<'a> {
-    /// The text of each of the run's statements, in order.
-    pub statements: &'a [&'a str],
+    /// The run's statements, in order.
+    pub statements: &'a [crate::sql::Statement],
     /// The index of the statement whose result is shown, in `statements`
     /// and in `outcome`'s results.
     pub shown: usize,
@@ -367,14 +372,14 @@ pub fn shown_table<'a>(
     if run
         .statements
         .iter()
-        .any(|statement| makes_temporary_table(dialect, statement))
+        .any(|statement| makes_temporary_table(dialect, &statement.text))
     {
         return Err(NotDeletable::MakesTemporary);
     }
     let shape = run
         .statements
         .get(run.shown)
-        .and_then(|statement| one_table(dialect, statement))
+        .and_then(|statement| one_table(dialect, &statement.text))
         .ok_or(NotDeletable::NotOneTable)?;
     let (_, origins) = shown_rows(run).ok_or(NotDeletable::NotOneTable)?;
     let table = the_table(origins).ok_or(NotDeletable::NotOneTable)?;
@@ -438,7 +443,7 @@ pub fn shown_key(
 ///   under whatever name the view gives them.
 ///
 /// A MySQL executable comment counts, since it can hold one.
-pub fn makes_temporary_table(dialect: Dialect, statement: &str) -> bool {
+pub(crate) fn makes_temporary_table(dialect: Dialect, statement: &str) -> bool {
     let tokens = tokenize(dialect, statement);
     if runs_a_comment(&tokens) {
         return true;
@@ -1845,6 +1850,21 @@ mod tests {
         (origin, table, outcome)
     }
 
+    /// The statements of a run, each with the text it is given.
+    fn parts(texts: &[&str]) -> Vec<crate::sql::Statement> {
+        texts
+            .iter()
+            .map(|text| crate::sql::Statement {
+                range: 0..text.len(),
+                end: text.len(),
+                start_line: 1,
+                start_column: 0,
+                first_line: 1,
+                text: (*text).to_owned(),
+            })
+            .collect()
+    }
+
     /// A run of `statements` that ended at `end`, whose statement `shown`
     /// gave `outcome` and every other one nothing.
     fn ran(
@@ -1883,7 +1903,7 @@ mod tests {
     ) -> Result<TableOrigin, NotDeletable> {
         let outcome = ran(statements, shown, end, outcome);
         let run = Run {
-            statements,
+            statements: &parts(statements),
             shown,
             mode,
             outcome: &outcome,
@@ -2038,7 +2058,7 @@ mod tests {
         // A run that has no result for the shown statement.
         let short = ScriptOutcome::default();
         let run = Run {
-            statements: &[select],
+            statements: &parts(&[select]),
             shown: 0,
             mode: read,
             outcome: &short,
@@ -2079,9 +2099,10 @@ mod tests {
         let shape = one_table(my, select).unwrap();
         let key = names(&["id"]);
         let statements = [select];
+        let parted = parts(&statements);
         let shown = ran(&statements, 0, ScriptEnd::RolledBack, &outcome);
         let run = Run {
-            statements: &statements,
+            statements: &parted,
             shown: 0,
             mode: ScriptMode::ReadOnly,
             outcome: &shown,
@@ -2138,7 +2159,7 @@ mod tests {
         let wildcard = one_table(my, text).unwrap();
         let aliased = ran(&[text], 0, ScriptEnd::RolledBack, &aliased);
         let aliased_run = Run {
-            statements: &[text],
+            statements: &parts(&[text]),
             shown: 0,
             mode: ScriptMode::ReadOnly,
             outcome: &aliased,

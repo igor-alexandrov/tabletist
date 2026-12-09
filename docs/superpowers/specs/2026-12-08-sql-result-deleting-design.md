@@ -202,7 +202,7 @@ result until it is run again.
 ### What slice 2 sends and says
 
 - **`expected`** holds every result column whose origin is the result's
-  table (`sql::the_table`), not only the key's: PostgreSQL's found by
+  table (`the_table`), not only the key's: PostgreSQL's found by
   its number through `ResultTable::columns`, the others' by the origin's
   column name, each named as the structure names it. A column the result
   shows twice (`SELECT *, title`) is sent once. A column without an
@@ -280,13 +280,13 @@ session; then the table and its key (`sql::shown_key`, once
    later statement of this run may have changed these rows. Run the
    SELECT on its own to delete its rows." (`Lock::NotLast`).
 7. **`MakesTemporary`:** a statement of the run makes a temporary table
-   or view (`sql::makes_temporary_table`): "This run makes a temporary
+   or view (`makes_temporary_table`): "This run makes a temporary
    table, which can stand in for the table the SELECT names. Run the
    SELECT on its own to delete its rows." (`Lock::MakesTemporary`).
 8. **`NotOneTable`:** the text is not one `SELECT` from one table
-   (`sql::one_table` answers `None`), the shown statement has no rows, or
+   (`one_table` answers `None`), the shown statement has no rows, or
    no column has an origin, or two name different tables
-   (`sql::the_table`): "Only rows of a SELECT from one table can be
+   (`the_table`): "Only rows of a SELECT from one table can be
    deleted." (`Lock::NotOneTable`). A column with no origin (an
    expression) does not count. A SQLite column of a table a `temp` object
    shadows, a MariaDB column without a schema and every column of an
@@ -309,14 +309,14 @@ session; then the table and its key (`sql::shown_key`, once
     a temporary or attached table, or of a table a temporary one hides,
     can't be deleted from a result" (`Lock::Apart`).
 14. **`NotThisTable`:** the table read is not the one the text names
-    (`sql::reads_table`): a view resolved to its base table, a MySQL name
+    (`reads_table`): a view resolved to its base table, a MySQL name
     written in another case than it is stored in, a table named without a
     database outside the session's: "This result's rows come from
     {table}, which the SELECT doesn't name as it is stored. Select from
     {table} itself to delete its rows." (`Lock::NotThisTable`).
 15. **`NoKey`:** the table's own `NoKey` words (`Lock::NoKey`).
 16. **`KeyNotShown`:** the key is not shown as it is stored, by the text
-    (`sql::key_shown`) or by its origins (`sql::key_read`): "This result
+    (`key_shown`) or by its origins (`key_read`): "This result
     doesn't show {table}'s key ({columns}) as it is stored, so a row
     can't be targeted safely. Add it to the SELECT." The columns are
     listed with the locale's list separator (`Lock::KeyNotShown`).
@@ -333,10 +333,15 @@ marked, which the same key restores.
 
 ### The statement's shape (`tabletist-db`)
 
-`crates/tabletist-db/src/sql/shape.rs`, beside `sql::kind`:
+`crates/tabletist-db/src/sql/shape.rs`, beside `sql::kind`. The app calls
+only the two gates, `sql::shown_table` and `sql::shown_key` (below), with
+a `Run`, so the order of the checks is never spread across callers. The
+rest of this section, `Name`, `Item`, the fields of `OneTable` and the
+functions that read the text and the origins, is internal to the crate
+(`pub(crate)`), and is described here for what each check decides:
 
-    pub struct Name { pub value: String, pub quoted: bool }
-    pub enum Item {
+    pub(crate) struct Name { pub value: String, pub quoted: bool }
+    pub(crate) enum Item {
         /// `*`, or `<table>.*` of the one table, with nothing after it.
         Wildcard,
         /// A plain reference to a column of the table, with its alias.
@@ -344,13 +349,13 @@ marked, which the same key restores.
         /// Anything else: an expression, a subquery, a function, a cast.
         Other,
     }
-    pub struct OneTable {
-        pub schema: Option<Name>,
-        pub name: Name,
-        pub alias: Option<Name>,
-        pub items: Vec<Item>,
+    pub struct OneTable {   // opaque to the app: its fields are pub(crate)
+        schema: Option<Name>,
+        name: Name,
+        alias: Option<Name>,
+        items: Vec<Item>,
     }
-    sql::one_table(dialect, statement) -> Option<OneTable>
+    one_table(dialect, statement) -> Option<OneTable>
 
 It reads the shown statement's text with `sqlparser` in the connection's
 dialect, on the agents' deep stack, and answers `None` unless:
@@ -395,7 +400,7 @@ The tokens are read as the session lexes the text: MySQL without
 connects and the script guard keeps a script from changing them, so a
 string or a name ends here where it ends on the server.
 
-**The key in the text** (`sql::key_shown`), against the table's key and
+**The key in the text** (`key_shown`), against the table's key and
 the result's column names as the driver returned them:
 
 - each key column's name is the name of exactly one result column;
@@ -410,7 +415,7 @@ or it is not there and nothing makes the key. The result's names are
 compared with the key's exactly, as the driver and the structure spell
 them; a select item's name is compared as the dialect folds it.
 
-**The key in the origins** (`sql::key_read`), checked with `key_shown`,
+**The key in the origins** (`key_read`), checked with `key_shown`,
 never instead of it: the one result column named as each key column has
 an origin, its table is the origin `ResultTable` was found for, and its
 column is the key column itself. A MySQL or SQLite origin names the
@@ -420,7 +425,7 @@ system column (a negative number), a dropped column, or another
 relation's number refuses. An outcome whose origins are not one a column
 refuses.
 
-**The table in the text** (`sql::reads_table`): the table found has the
+**The table in the text** (`reads_table`): the table found has the
 name the text gives, and the schema the text gives where it gives one.
 PostgreSQL's and SQLite's names are compared as each folds them. MySQL's
 and MariaDB's are compared exactly, as written: with
@@ -430,14 +435,14 @@ it is stored in is refused. Where the text gives no database on MySQL or
 MariaDB, the table must be in the session's (`session_schema`); a session
 without one refuses.
 
-**`sql::makes_temporary_table`**: the statement's words include `CREATE`,
+**`makes_temporary_table`**: the statement's words include `CREATE`,
 and `TEMPORARY` or `TEMP` in any quoting or as a string (SQLite makes a
 temporary view of `CREATE VIEW "temp".books`), or it holds a MySQL
 executable comment. Either object shadows one of the same name for the
 rest of the run, under the names of the table beneath it.
 
 **`sql::shown_table`** and **`sql::shown_key`** take a `Run` (the run's
-statements, the shown one's index, its `ScriptMode` and its
+`sql::Statement`s, as the app keeps them, the shown one's index, its `ScriptMode` and its
 `ScriptOutcome`) and answer the reasons 4 to 8 and 12 to 16 above, in
 that order, as a `NotDeletable`.
 
@@ -544,7 +549,7 @@ yet.
     pub target: Option<ResultTarget>,
 
     pub struct ResultTarget {
-        /// What the text said (`sql::one_table`), kept for `shown_key`.
+        /// What the text said (`one_table`), kept for `shown_key`.
         pub shape: OneTable,
         /// The table `sql::shown_table` gave, asked for.
         pub origin: TableOrigin,
@@ -743,7 +748,7 @@ scene in `src/shots/mock/website.rs`), seen by Igor before a push.
 Each its own plan and pull request, each passing every check:
 
 1. **Built.** `tabletist-db` and the backend: origins for every driver,
-   `sql::one_table` and the checks of `sql/shape.rs`,
+   `one_table` and the checks of `sql/shape.rs`,
    `Connection::result_table`, the value check, and
    `DescribeResultTable`. Nothing visible. The plan
    (`docs/superpowers/plans/2026-12-08-sql-result-deleting-1-origins.md`)
