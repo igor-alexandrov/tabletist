@@ -148,3 +148,57 @@ fn a_marked_row_in_the_rectangle_stays_marked() {
     assert_eq!(pending(&harness, tab, id), [((0, 2), true), ((2, 2), true)]);
     assert!(object(&harness, tab, id).edits.deleted.contains_key(&1));
 }
+
+#[test]
+fn undo_on_the_rectangle_takes_the_whole_null_back() {
+    let mut harness = Harness::new();
+    let (tab, id) = users(&mut harness);
+    rectangle(&mut harness, tab, id, at(0, 1), at(2, 2));
+    harness.app.apply(Action::SetNull { tab, id });
+    assert_eq!(pending(&harness, tab, id).len(), 3);
+    harness.app.apply(Action::RevertCell {
+        tab,
+        id,
+        cell: None,
+    });
+    assert!(pending(&harness, tab, id).is_empty());
+}
+
+#[test]
+fn undo_with_no_range_reverts_the_cursor_cell_alone() {
+    let mut harness = Harness::new();
+    let (tab, id) = users(&mut harness);
+    rectangle(&mut harness, tab, id, at(0, 2), at(2, 2));
+    harness.app.apply(Action::SetNull { tab, id });
+    harness.app.apply(Action::SelectCell {
+        tab,
+        id,
+        cell: at(1, 2),
+    });
+    harness.app.apply(Action::RevertCell {
+        tab,
+        id,
+        cell: None,
+    });
+    assert_eq!(pending(&harness, tab, id), [((0, 2), true), ((2, 2), true)]);
+}
+
+#[test]
+fn undo_on_the_rectangle_restores_a_marked_row_once() {
+    let mut harness = Harness::new();
+    let (tab, id) = users(&mut harness);
+    harness.app.apply(Action::SelectCell {
+        tab,
+        id,
+        cell: at(1, 2),
+    });
+    harness.app.apply(Action::DeleteRow { tab, id });
+    // Two columns of the marked row are in the rectangle.
+    rectangle(&mut harness, tab, id, at(0, 1), at(2, 2));
+    harness.app.apply(Action::RevertCell {
+        tab,
+        id,
+        cell: None,
+    });
+    assert!(object(&harness, tab, id).edits.deleted.is_empty());
+}

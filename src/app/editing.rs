@@ -1758,6 +1758,38 @@ impl App {
         object.fields = None;
     }
 
+    /// Undo one cell: the cell `cell` names, or with none the selection's,
+    /// every cell of a rectangle or the cursor's. A cell of a row marked
+    /// for deletion takes the mark back instead, once for the row: its
+    /// cells are not the set's until it is restored. Nothing under a
+    /// save, whose answer is put into this set, or with an editor open.
+    pub(super) fn revert_cells(&mut self, tab: ConnTabId, id: TabId, cell: Option<CellPos>) {
+        let Some(object) = self.object_tab_mut(tab, id) else {
+            return;
+        };
+        if object.edits.editor.is_some() || object.edits.saving.is_some() {
+            return;
+        }
+        let cells = match cell {
+            Some(cell) => vec![cell],
+            None => object.block_cells(),
+        };
+        let mut marked: Vec<usize> = Vec::new();
+        for cell in cells {
+            if object.edits.deleted.contains_key(&cell.row) {
+                if !marked.contains(&cell.row) {
+                    marked.push(cell.row);
+                }
+            } else {
+                object.edits.revert((cell.row, cell.col));
+                object.fields = None;
+            }
+        }
+        for row in marked {
+            self.restore(tab, id, row);
+        }
+    }
+
     /// Gives the selected cell its column's default, where the column has
     /// one. In a new row that is the cell with nothing set in it.
     pub(super) fn set_default(&mut self, tab: ConnTabId, id: TabId) {
