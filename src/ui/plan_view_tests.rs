@@ -1,0 +1,204 @@
+//! The plan view in Results: a typed EXPLAIN's plan as a tree.
+
+use egui::accesskit::Role;
+use egui::{Key, Modifiers};
+use tabletist_core::plan_view::PlanKey;
+use tabletist_db::{ColumnMeta, Driver, StatementOutcome, Value, ValueKind};
+
+use crate::model::{Action, ConnTabId, SqlTab};
+use crate::testing::{Harness, labels, node, script_outcome};
+use crate::theme::Look;
+
+const ANALYZE: &str = include_str!("../../crates/tabletist-db/fixtures/plans/analyze.txt");
+const ESTIMATE: &str = include_str!("../../crates/tabletist-db/fixtures/plans/estimate.txt");
+
+fn plan_rows(text: &str, truncated: bool) -> StatementOutcome {
+    StatementOutcome::Rows {
+        columns: vec![ColumnMeta {
+            name: "QUERY PLAN".to_owned(),
+            type_name: "text".to_owned(),
+            kind: ValueKind::Text,
+        }],
+        rows: text
+            .lines()
+            .map(|line| vec![Value::Text(line.into())])
+            .collect(),
+        truncated,
+    }
+}
+
+/// A SQL editor on PostgreSQL in `look` that ran a typed EXPLAIN and got
+/// `plan`, with Results holding the keys.
+fn ran(look: Look, plan: StatementOutcome) -> (Harness, ConnTabId) {
+    let mut harness = Harness::new();
+    harness.set_look(look);
+    let tab = harness.connect_fake();
+    // Only PostgreSQL's plans are read.
+    harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+    harness.press(Key::T, Modifiers::COMMAND);
+    harness.frame(vec![egui::Event::Paste("EXPLAIN ANALYZE SELECT 1".into())]);
+    harness.settle();
+    harness.press(Key::Enter, Modifiers::COMMAND);
+    harness.answer_sql(Ok(script_outcome(vec![plan])), None);
+    harness.app.apply(Action::GridKeys(tab));
+    harness.settle();
+    (harness, tab)
+}
+
+fn sql(harness: &Harness, tab: ConnTabId) -> &SqlTab {
+    harness
+        .app
+        .workspace(tab)
+        .unwrap()
+        .active_sql_tab()
+        .unwrap()
+}
+
+/// Whether `text` is drawn: painted as one run of text, or a label node.
+fn shows(harness: &mut Harness, text: &str) -> bool {
+    let tree = harness.settle();
+    let painted = harness.painted.iter().any(|(painted, _)| painted == text);
+    painted || node(&tree, text, Role::Label).is_some()
+}
+
+/// Types `text` as the terminal look's letters, one frame for each.
+fn type_text(harness: &mut Harness, text: &str) {
+    for character in text.chars() {
+        harness.frame(vec![egui::Event::Text(character.to_string())]);
+    }
+    harness.settle();
+}
+
+#[test]
+fn a_plan_draws_as_a_tree_in_place_of_the_grid() {
+    for look in Look::ALL {
+        let (mut harness, _tab) = ran(look, plan_rows(ANALYZE, false));
+        let said = |text: &str| {
+            if look.terminal {
+                text.to_lowercase()
+            } else {
+                text.to_owned()
+            }
+        };
+        for text in [
+            "Seq Scan".to_owned(),
+            "on book_covers c".to_owned(),
+            "Hash Join".to_owned(),
+            said("Plan · Statement at line 1 · 14 ms"),
+            "92% of time".to_owned(),
+            "152× off".to_owned(),
+            "1,187 ms".to_owned(),
+            said("1 fast operation inside"),
+        ] {
+            assert!(
+                shows(&mut harness, &text),
+                "{text} in {}: {:?}",
+                look.name,
+                labels(&harness.settle())
+            );
+        }
+        // The folded Hash's child is not drawn; no grid row is.
+        assert!(!shows(&mut harness, "on publishers p"), "{}", look.name);
+        // A grid row number is a button: `has` reads every node's name.
+        assert!(!harness.has("Row 1"), "{}", look.name);
+    }
+}
+
+#[test]
+fn a_plain_explain_is_weighed_by_cost() {
+    for look in Look::ALL {
+        let (mut harness, _tab) = ran(look, plan_rows(ESTIMATE, false));
+        let said = |text: &str| {
+            if look.terminal {
+                text.to_lowercase()
+            } else {
+                text.to_owned()
+            }
+        };
+        for text in [
+            said("Total cost"),
+            said("Estimates only: nothing ran."),
+            "99.9% of cost".to_owned(),
+            said("1 cheap operation inside"),
+        ] {
+            assert!(shows(&mut harness, &text), "{text} in {}", look.name);
+        }
+    }
+}
+
+#[test]
+fn the_keys_walk_fold_and_open_the_tree() {
+    let (mut harness, tab) = ran(Look::macos(), plan_rows(ANALYZE, false));
+    for _ in 0..4 {
+        harness.press(Key::ArrowDown, Modifiers::NONE);
+    }
+    assert_eq!(sql(&harness, tab).plan_view.cursor, 4);
+    harness.press(Key::ArrowRight, Modifiers::NONE);
+    assert!(shows(&mut harness, "on publishers p"), "→ opens the Hash");
+    harness.press(Key::ArrowLeft, Modifiers::NONE);
+    assert!(!shows(&mut harness, "on publishers p"), "← folds it");
+    harness.press(Key::ArrowUp, Modifiers::NONE);
+    harness.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(sql(&harness, tab).plan_view.details, Some(3));
+    assert!(shows(&mut harness, "Rows Removed by Filter"));
+}
+
+#[test]
+fn the_omarchy_letters_walk_the_tree() {
+    let (mut harness, tab) = ran(Look::omarchy(), plan_rows(ANALYZE, false));
+    type_text(&mut harness, "G");
+    assert_eq!(sql(&harness, tab).plan_view.cursor, 4);
+    type_text(&mut harness, "l");
+    assert!(shows(&mut harness, "on publishers p"));
+    type_text(&mut harness, "gg");
+    assert_eq!(sql(&harness, tab).plan_view.cursor, 0);
+    type_text(&mut harness, "jjj");
+    assert_eq!(sql(&harness, tab).plan_view.cursor, 3);
+    type_text(&mut harness, "r");
+    assert!(sql(&harness, tab).plan_view.raw);
+    type_text(&mut harness, "t");
+    assert!(!sql(&harness, tab).plan_view.raw);
+}
+
+#[test]
+fn raw_shows_postgres_s_text_and_copy_takes_all_of_it() {
+    for look in Look::ALL {
+        let (mut harness, tab) = ran(look, plan_rows(ANALYZE, false));
+        let id = sql(&harness, tab).id;
+        harness.app.apply(Action::PlanKey {
+            tab,
+            id,
+            key: PlanKey::Raw,
+        });
+        harness.settle();
+        let drawn = harness
+            .painted
+            .iter()
+            .any(|(painted, _)| painted.contains("Planning Time: 3.104 ms"));
+        assert!(drawn, "{}", look.name);
+        harness.copied = None;
+        if look.terminal {
+            type_text(&mut harness, "yy");
+        } else {
+            // ⌘C comes as the window's copy event.
+            harness.copy(false);
+        }
+        assert_eq!(
+            harness.copied.as_deref(),
+            Some(ANALYZE.trim_end()),
+            "{}",
+            look.name
+        );
+    }
+}
+
+#[test]
+fn a_cut_plan_shows_its_rows_and_says_why() {
+    let (mut harness, _tab) = ran(Look::macos(), plan_rows(ANALYZE, true));
+    assert!(harness.has("Row 1"));
+    assert!(
+        harness.has("Plan cut at 24 lines. Show all reads it as a tree."),
+        "{:?}",
+        labels(&harness.settle())
+    );
+}

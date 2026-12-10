@@ -147,6 +147,9 @@ pub mod password_prompt;
 pub mod path_list;
 pub mod pending_bar;
 pub mod picker;
+pub mod plan_view;
+#[cfg(test)]
+mod plan_view_tests;
 #[cfg(test)]
 mod preview_settings_tests;
 pub mod quick_open;
