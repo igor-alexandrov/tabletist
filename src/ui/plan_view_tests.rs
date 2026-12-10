@@ -496,3 +496,67 @@ fn enter_opens_details_and_not_the_row_panel() {
         );
     }
 }
+
+#[test]
+fn ctrl_j_takes_the_keys_from_the_script_to_the_plan_and_ctrl_k_back() {
+    let (mut harness, tab) = explained(Harness::new(), Look::omarchy(), plan_rows(ANALYZE, false));
+    assert!(harness.ctx.text_edit_focused(), "the script has the keys");
+    harness.press(Key::J, Modifiers::CTRL);
+    harness.settle();
+    assert!(!harness.ctx.text_edit_focused(), "the script let them go");
+    let pane = harness.app.workspace(tab).unwrap().pane;
+    assert_eq!(pane, crate::model::Pane::Grid);
+    type_text(&mut harness, "j");
+    assert_eq!(sql(&harness, tab).plan_view.cursor, 1);
+    harness.press(Key::K, Modifiers::CTRL);
+    harness.settle();
+    assert!(harness.ctx.text_edit_focused(), "back in the script");
+}
+
+#[test]
+fn a_click_on_a_line_takes_the_keys_from_the_script() {
+    for look in Look::ALL {
+        let (mut harness, tab) = explained(Harness::new(), look, plan_rows(ANALYZE, false));
+        assert!(harness.ctx.text_edit_focused(), "{}", look.name);
+        harness.click("Hash Join");
+        assert!(!harness.ctx.text_edit_focused(), "{}", look.name);
+        harness.press(Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(sql(&harness, tab).plan_view.cursor, 3, "{}", look.name);
+    }
+}
+
+/// What the terminal look's status line paints, left to right.
+fn status_line(harness: &Harness) -> Vec<String> {
+    let top = harness.size.y - crate::ui::workspace::STATUS_LINE;
+    let mut on: Vec<&(String, egui::Rect)> = harness
+        .text_rects
+        .iter()
+        .filter(|(_, rect)| rect.top() >= top)
+        .collect();
+    on.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+    on.into_iter().map(|(text, _)| text.clone()).collect()
+}
+
+#[test]
+fn the_terminal_status_line_has_a_plan_mode_of_its_own() {
+    let (mut harness, _tab) = explained(Harness::new(), Look::omarchy(), plan_rows(ANALYZE, false));
+    // The script's line offers the way down to the plan.
+    let line = status_line(&harness);
+    assert!(line.iter().any(|on| on == "ctrl+j results"), "{line:?}");
+    assert!(!line.iter().any(|on| on == "PLAN"), "{line:?}");
+    harness.press(Key::J, Modifiers::CTRL);
+    harness.settle();
+    let tree = [
+        "PLAN",
+        "enter details",
+        "r raw",
+        "yy copy plan",
+        "ctrl+k editor",
+    ];
+    let line = status_line(&harness);
+    assert!(line.starts_with(&tree.map(String::from)), "{line:?}");
+    type_text(&mut harness, "r");
+    let raw = ["PLAN", "t tree", "yy copy plan", "ctrl+k editor"];
+    let line = status_line(&harness);
+    assert!(line.starts_with(&raw.map(String::from)), "{line:?}");
+}

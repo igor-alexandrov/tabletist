@@ -3396,7 +3396,19 @@ fn status_line(
     let results_shown = workspace
         .active_sql_tab()
         .is_some_and(crate::ui::keys::shows_grid);
+    // Or a plan in the rows' place, and whether its tree shows: its own
+    // mode and keys while it has them.
+    let plan_shown = workspace
+        .active_sql_tab()
+        .and_then(crate::ui::keys::shows_plan);
     let (results_key, editor_key) = (key(Command::FocusResults), key(Command::PaneUp));
+    let plan_keys = [
+        Command::OpenPlanDetails,
+        Command::ShowPlanRaw,
+        Command::ShowPlanTree,
+        Command::CopyPlan,
+    ]
+    .map(key);
     egui::Panel::bottom(egui::Id::unique(("status-line", tab.0)))
         .exact_size(STATUS_LINE)
         .resizable(false)
@@ -3496,7 +3508,32 @@ fn status_line(
             // to the script, its copy in a format, and its export (spec
             // 4), the first to give way.
             let result_keys = !ui.ctx().text_edit_focused() && results_shown;
-            let mut editor_hints: Vec<widgets::Hint<'_>> = if result_keys {
+            // A plan has them in the rows' place: the tree's details or
+            // the text's way back to it, the switch, the copy, and the way
+            // up to the script.
+            let plan_mode = plan_shown.filter(|_| !ui.ctx().text_edit_focused());
+            let plan_words = [
+                msgid("details"),
+                msgid("raw"),
+                msgid("tree"),
+                msgid("copy plan"),
+            ]
+            .map(|word| word.say(locale));
+            let mut editor_hints: Vec<widgets::Hint<'_>> = if let Some(tree) = plan_mode {
+                let mut hints: Vec<widgets::Hint<'_>> = if tree {
+                    vec![
+                        (&plan_keys[0], &*plan_words[0], true),
+                        (&plan_keys[1], &*plan_words[1], true),
+                    ]
+                } else {
+                    vec![(&plan_keys[2], &*plan_words[2], true)]
+                };
+                hints.extend([
+                    (&plan_keys[3], &*plan_words[3], true),
+                    (&editor_key, &*words[7], true),
+                ]);
+                hints
+            } else if result_keys {
                 vec![
                     (&rows_key, &*row_word, true),
                     (&cols_key, &*col_word, true),
@@ -3513,15 +3550,21 @@ fn status_line(
                     (&leave_key, &*words[3], true),
                 ]
             };
-            if result_keys {
-                editor_hints.extend(panes_hint);
-                editor_hints.push((&export_key, &*export_result_word, true));
-            } else {
-                // The script's: down to the results, where they show rows.
-                if results_shown {
-                    editor_hints.push((&results_key, &*words[6], true));
+            match (plan_mode, result_keys) {
+                // A plan's are as the board has them: no more.
+                (Some(_), _) => {}
+                (None, true) => {
+                    editor_hints.extend(panes_hint);
+                    editor_hints.push((&export_key, &*export_result_word, true));
                 }
-                editor_hints.push((&sidebar_key, &*words[4], true));
+                (None, false) => {
+                    // The script's: down to the results, where they show
+                    // rows or a plan.
+                    if results_shown || plan_shown.is_some() {
+                        editor_hints.push((&results_key, &*words[6], true));
+                    }
+                    editor_hints.push((&sidebar_key, &*words[4], true));
+                }
             }
             // An open completion list: its key leads.
             if completing {
@@ -3783,6 +3826,11 @@ fn status_line(
                     };
                     let label = label.say(locale);
                     let text = Text::one(&look, TextRole::OModeLine, &label, color);
+                    left += widgets::paint_label(ui, left, y, text) + gap;
+                } else if plan_mode.is_some() {
+                    // A plan has the keys: its mode names it.
+                    let label = msgid("PLAN").say(locale);
+                    let text = Text::one(&look, TextRole::OModeLine, &label, palette.accent);
                     left += widgets::paint_label(ui, left, y, text) + gap;
                 }
                 // A visual selection of the result: its mode, its size and

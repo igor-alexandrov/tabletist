@@ -13,7 +13,7 @@ use crate::model::{Action, ConnTabId, TabId};
 use crate::style::Icon;
 use crate::theme::{Look, Palette};
 use crate::typography::{Laid, Text, TextRole};
-use crate::ui::widgets;
+use crate::ui::{focus, widgets};
 
 /// The plan to draw and where it belongs.
 pub struct Shown<'a> {
@@ -134,10 +134,29 @@ pub fn show(
     paint: Paint<'_>,
     actions: &mut Vec<Action>,
 ) {
+    // The view stands where the rows would: their region, for F6 and the
+    // script's ctrl+j, and one stop for the keyboard there. With it on the
+    // stop the keys are the view's, as they are the grid's on its own.
+    focus::region(ui, focus::Region::Grid, rect);
+    let stop_id = egui::Id::unique(("plan-view", shown.tab.0, shown.id.0));
+    let stop = ui.interact(rect, stop_id, Sense::FOCUSABLE);
+    focus::pane(ui, &stop);
+    focus::hint(ui, &stop, rect, focus::Ring::Inset { radius: 0 });
+    focus::claim(ui, focus::Region::Grid, &stop);
     if shown.view.raw {
         raw(ui, rect, shown, paint);
     } else {
+        let before = actions.len();
         tree(ui, rect, shown, paint, actions);
+        // A click on a line gives the stop the keyboard, as a click on a
+        // cell gives it the grid: the script's field lets it go, and the
+        // key up goes back to the script from here.
+        let clicked = actions[before..]
+            .iter()
+            .any(|action| matches!(action, Action::GridKeys(_)));
+        if clicked {
+            stop.request_focus();
+        }
     }
 }
 
