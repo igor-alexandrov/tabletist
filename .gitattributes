@@ -6,3 +6,6 @@ crates/tabletist-db/tests/ddl/*.sql text eol=lf
 
 # Expected texts of the export writers, byte for byte: CRLF and the BOM stay.
 crates/tabletist-core/src/export/golden/** -text
+
+# Plans the plan tests read: their columns are their structure, LF on every checkout.
+crates/tabletist-db/fixtures/plans/* text eol=lf

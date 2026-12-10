@@ -27,6 +27,7 @@ pub mod fixtures;
 mod lookup;
 mod mysql;
 mod pg;
+pub mod plan;
 mod query;
 pub mod redis;
 mod reserved;

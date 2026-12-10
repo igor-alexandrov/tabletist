@@ -1,0 +1,1580 @@
+//! A query plan as PostgreSQL writes it, read from `EXPLAIN`'s text or
+//! JSON into one tree, with the numbers the plan view shows: each node's
+//! own time or cost, the node that takes most of it, and estimates that
+//! are far off.
+
+mod json;
+mod text;
+
+use crate::{ColumnMeta, Dialect, Value};
+
+/// How far off an estimate must be, either way, to be marked.
+pub const FAR_OFF: f64 = 10.0;
+
+/// A branch under this share of the plan's weight starts folded.
+const FOLD_BELOW: f64 = 0.02;
+
+/// One plan.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Plan {
+    /// Every node in pre-order: the root first, each node before its
+    /// children, each child after its elder siblings' whole branches.
+    pub nodes: Vec<Node>,
+    pub planning_ms: Option<f64>,
+    pub execution_ms: Option<f64>,
+    /// The plan's lines other than its two times (triggers, JIT, the
+    /// planner's buffers), as written.
+    pub notes: Vec<Property>,
+    /// Whether nodes are weighed by time (`ANALYZE` with timing) or by
+    /// cost. Set by `measure`.
+    pub timed: bool,
+    /// The weights of all nodes together. Set by `measure`.
+    pub total: f64,
+    /// The node with the largest weight, when any weighs anything; a tie
+    /// goes to the later node. Set by `measure`.
+    pub hottest: Option<usize>,
+}
+
+/// One operation of a plan.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Node {
+    /// "Seq Scan", "Hash Left Join", "HashAggregate".
+    pub operation: String,
+    /// What it works on: "on book_covers c", "using covers_kind_idx on
+    /// book_covers c". Empty when nothing.
+    pub target: String,
+    /// The subplan the node heads: "InitPlan 1 (returns $0)", "SubPlan 2",
+    /// "CTE recent".
+    pub label: Option<String>,
+    pub estimate: Option<Estimate>,
+    pub actual: Option<Actual>,
+    /// Analyzed, and this node never ran.
+    pub never_executed: bool,
+    pub buffers: Option<Buffers>,
+    /// Its other lines in the order written: Filter, Sort Key, Buffers…
+    pub properties: Vec<Property>,
+    pub parent: Option<usize>,
+    pub children: Vec<usize>,
+    /// 0 for the root.
+    pub depth: usize,
+    /// Its time over all its loops less its children's, never below 0.
+    /// Set by `measure`.
+    pub self_ms: Option<f64>,
+    /// Its total cost less its children's, never below 0. Set by
+    /// `measure`.
+    pub self_cost: Option<f64>,
+}
+
+/// The planner's numbers for a node.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Estimate {
+    pub startup_cost: f64,
+    pub total_cost: f64,
+    /// Per loop.
+    pub rows: f64,
+    pub width: u64,
+}
+
+/// What a node did when it ran.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Actual {
+    /// `None` under `TIMING OFF`.
+    pub startup_ms: Option<f64>,
+    /// Per loop; `None` under `TIMING OFF`.
+    pub total_ms: Option<f64>,
+    /// Per loop.
+    pub rows: f64,
+    pub loops: f64,
+}
+
+impl Actual {
+    /// Its time over all its loops.
+    pub fn spent_ms(self) -> Option<f64> {
+        Some(self.total_ms? * self.loops)
+    }
+}
+
+/// The shared buffers a node (with its children) touched.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Buffers {
+    pub shared_hit: u64,
+    pub shared_read: u64,
+}
+
+impl Buffers {
+    /// From a text plan's `Buffers:` line: `shared hit=12212 read=19190,
+    /// temp read=10 written=10`. `None` without a shared group.
+    pub(crate) fn from_text(value: &str) -> Option<Buffers> {
+        let shared = value
+            .split(", ")
+            .find_map(|group| group.strip_prefix("shared "))?;
+        let mut buffers = Buffers::default();
+        for (key, count) in shared.split(' ').filter_map(|pair| pair.split_once('=')) {
+            let count = count.parse().ok()?;
+            match key {
+                "hit" => buffers.shared_hit = count,
+                "read" => buffers.shared_read = count,
+                _ => {}
+            }
+        }
+        Some(buffers)
+    }
+}
+
+/// One line of a node or of the plan: `Filter: (kind = 'ebook'::text)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Property {
+    pub name: String,
+    pub value: String,
+}
+
+impl Node {
+    /// The value of its line `name`, as written.
+    pub fn property(&self, name: &str) -> Option<&str> {
+        self.properties
+            .iter()
+            .find(|property| property.name == name)
+            .map(|property| property.value.as_str())
+    }
+}
+
+impl Plan {
+    /// Reads a plan `EXPLAIN` wrote as text. `None` when `text` is empty or
+    /// in another EXPLAIN format (JSON, YAML, XML).
+    pub fn from_text(text: &str) -> Option<Plan> {
+        text::read(text).map(Plan::measure)
+    }
+
+    /// Reads a plan `EXPLAIN (FORMAT JSON)` wrote. `None` when `text` is
+    /// not one.
+    pub fn from_json(text: &str) -> Option<Plan> {
+        json::read(text).map(Plan::measure)
+    }
+
+    /// Works out the measures the fields above say `measure` sets.
+    fn measure(mut self) -> Plan {
+        // A number that is not finite (a loop count gone wild) weighs nothing.
+        let finite = |number: f64| Some(number).filter(|number| number.is_finite());
+        let spent = |node: &Node| node.actual.and_then(Actual::spent_ms).and_then(finite);
+        let cost = |node: &Node| {
+            node.estimate
+                .and_then(|estimate| finite(estimate.total_cost))
+        };
+        let count = self.nodes.len();
+        // Wall time: under a Gather the loops are the leader's and each
+        // worker's, so time x loops is CPU time. The divisor is carried
+        // down to every node below, up to a nested Gather's own.
+        let mut divisor = vec![1.0_f64; count];
+        // Cost: an inner child of a Nested Loop is costed per run, and runs
+        // up to once per outer row; carried down its branch, but not below
+        // a Materialize, which runs its child once.
+        let mut runs = vec![1.0_f64; count];
+        // How many times each node runs under its parent: the runs of a
+        // Nested Loop's inner side, else 1.
+        let mut edge_runs = vec![1.0_f64; count];
+        for at in 0..count {
+            let node = &self.nodes[at];
+            if let Some(parent) = node.parent {
+                let parent_node = &self.nodes[parent];
+                divisor[at] = if !is_gather(parent_node) || node.label.is_some() {
+                    // A Gather's own labelled children (its InitPlans) run
+                    // in the leader alone.
+                    divisor[parent]
+                } else {
+                    self.gather_divisor(parent)
+                };
+                if let Some(rows) = self.inner_runs(parent, at) {
+                    edge_runs[at] = rows;
+                }
+                runs[at] = if parent_node.operation == "Materialize" {
+                    1.0
+                } else {
+                    finite(runs[parent] * edge_runs[at]).unwrap_or(runs[parent])
+                };
+            }
+        }
+        let wall = |at: usize| spent(&self.nodes[at]).map(|ms| ms / divisor[at]);
+        let mut cte_left: Vec<Option<f64>> = vec![None; count];
+        let mut measures: Vec<(Option<f64>, Option<f64>)> = Vec::with_capacity(count);
+        for (at, node) in self.nodes.iter().enumerate() {
+            let own_ms = wall(at);
+            // An InitPlan's or CTE's time is in the node that reads it,
+            // except a Gather's InitPlans, which the Gather itself runs.
+            let below_ms: f64 = node
+                .children
+                .iter()
+                .filter(|&&child| {
+                    let label = self.nodes[child].label.as_deref().unwrap_or("");
+                    !(label.starts_with("CTE ")
+                        || (label.starts_with("InitPlan") && !is_gather(node)))
+                })
+                .filter_map(|&child| wall(child))
+                .sum();
+            let before_cte = own_ms.map(|own| (own - below_ms).max(0.0));
+            // A CTE Scan keeps what it did, not the CTE it reads: the
+            // CTE's time is shared out over its readers, first come first.
+            let cte_ms = match (self.cte_read(at), before_cte) {
+                (Some(cte), Some(before)) => {
+                    let left = cte_left[cte].get_or_insert_with(|| wall(cte).unwrap_or(0.0));
+                    let taken = before.min(*left);
+                    *left -= taken;
+                    taken
+                }
+                _ => 0.0,
+            };
+            let self_ms = if node.never_executed {
+                Some(0.0)
+            } else {
+                before_cte.and_then(|own| finite((own - cte_ms).max(0.0)))
+            };
+            let below_cost: f64 = node
+                .children
+                .iter()
+                .filter_map(|&child| Some(cost(&self.nodes[child])? * edge_runs[child]))
+                .sum();
+            let self_cost =
+                cost(node).and_then(|own| finite((own - below_cost).max(0.0) * runs[at]));
+            measures.push((self_ms, self_cost));
+        }
+        for (node, (self_ms, self_cost)) in self.nodes.iter_mut().zip(measures) {
+            node.self_ms = self_ms;
+            node.self_cost = self_cost;
+        }
+        self.timed = self.nodes.iter().any(|node| spent(node).is_some());
+        let weights: Vec<f64> = (0..self.nodes.len())
+            .map(|node| self.weight(node))
+            .collect();
+        self.total = finite(weights.iter().sum()).unwrap_or(0.0);
+        self.hottest = (0..weights.len())
+            .filter(|&node| weights[node] > 0.0)
+            .max_by(|&left, &right| weights[left].total_cmp(&weights[right]));
+        self
+    }
+
+    /// How many times `child` runs under `parent` when `parent` is a Nested
+    /// Loop (of any join type) and `child` its inner side: once per outer
+    /// row at most (not for a Materialize), and no more than the loop's own cost allows
+    /// (`loop - outer` over the inner's cost), which covers a Memoize.
+    fn inner_runs(&self, parent: usize, child: usize) -> Option<f64> {
+        let parent_node = &self.nodes[parent];
+        if !parent_node.operation.starts_with("Nested Loop") {
+            return None;
+        }
+        let mut sides = parent_node
+            .children
+            .iter()
+            .filter(|&&side| self.nodes[side].label.is_none());
+        let outer = &self.nodes[*sides.next()?];
+        let inner = *sides.next()?;
+        // A Materialize is cheap to rescan: most of the loop's cost is the
+        // loop's own work of comparing, so its side is not scaled.
+        if inner != child || self.nodes[inner].operation == "Materialize" {
+            return None;
+        }
+        let rows = outer.estimate?.rows;
+        if !rows.is_finite() {
+            return None;
+        }
+        let rows = rows.max(1.0);
+        let costs = (
+            parent_node.estimate?.total_cost,
+            outer.estimate?.total_cost,
+            self.nodes[inner].estimate?.total_cost,
+        );
+        let allowed = match costs {
+            (total, outer, inner) if inner > 0.0 && total.is_finite() && outer.is_finite() => {
+                (total - outer) / inner
+            }
+            _ => rows,
+        };
+        Some(rows.min(allowed.max(1.0)))
+    }
+
+    /// What a Gather's workers' children divide their time by: the loops
+    /// the first of them ran per run of the Gather, else the workers launched
+    /// (or planned) and the leader.
+    fn gather_divisor(&self, gather: usize) -> f64 {
+        let node = &self.nodes[gather];
+        let loops = node
+            .children
+            .iter()
+            .find(|&&child| self.nodes[child].label.is_none())
+            .and_then(|&child| self.nodes[child].actual)
+            // A rescanned Gather: its child's loops are those of every run.
+            .map(|actual| actual.loops / node.actual.map_or(1.0, |own| own.loops.max(1.0)))
+            .filter(|loops| loops.is_finite() && *loops >= 1.0);
+        let workers = |name: &str| {
+            node.property(name)
+                .and_then(|value| value.trim().parse::<f64>().ok())
+                .filter(|count| count.is_finite() && *count >= 0.0)
+        };
+        loops.unwrap_or_else(|| {
+            workers("Workers Launched")
+                .or_else(|| workers("Workers Planned"))
+                .unwrap_or(0.0)
+                + 1.0
+        })
+    }
+
+    /// The node holding the CTE that `node` reads, when it is a CTE Scan.
+    fn cte_read(&self, at: usize) -> Option<usize> {
+        let node = &self.nodes[at];
+        if node.operation != "CTE Scan" {
+            return None;
+        }
+        let target = node.target.strip_prefix("on ")?;
+        let name = match target.strip_prefix('"') {
+            // Quoted: up to the closing quote, `""` standing for `"`.
+            Some(quoted) => {
+                let mut name = String::new();
+                let mut chars = quoted.chars().peekable();
+                while let Some(character) = chars.next() {
+                    match (character, chars.peek()) {
+                        ('"', Some('"')) => {
+                            name.push('"');
+                            chars.next();
+                        }
+                        ('"', _) => break,
+                        _ => name.push(character),
+                    }
+                }
+                name
+            }
+            None => target.split(' ').next()?.to_owned(),
+        };
+        // The CTE hangs under the query level that defines it: the scan
+        // itself or one of the nodes above it. The nearest is the one the
+        // scan reads, when two levels each define a CTE of that name, but
+        // never the branch the search came up from: a CTE that reads a
+        // CTE of its own name reads the outer one.
+        let label = format!("CTE {name}");
+        let (mut level, mut from) = (Some(at), None);
+        while let Some(holder) = level {
+            let found = self.nodes[holder].children.iter().copied().find(|&child| {
+                Some(child) != from && self.nodes[child].label.as_deref() == Some(label.as_str())
+            });
+            if found.is_some() {
+                return found;
+            }
+            (level, from) = (self.nodes[holder].parent, Some(holder));
+        }
+        None
+    }
+
+    /// Whether the plan ran (`EXPLAIN ANALYZE`): its rows are found, not
+    /// guessed.
+    pub fn analyzed(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|node| node.actual.is_some() || node.never_executed)
+    }
+
+    /// What `node` is weighed by: its own time when the plan has times,
+    /// else its own cost.
+    pub fn weight(&self, node: usize) -> f64 {
+        let node = &self.nodes[node];
+        if self.timed {
+            node.self_ms
+        } else {
+            node.self_cost
+        }
+        .unwrap_or(0.0)
+    }
+
+    /// `node`'s share of the plan's weight, 0 to 1.
+    pub fn share(&self, node: usize) -> f64 {
+        if self.total > 0.0 {
+            (self.weight(node) / self.total).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// How many times off the row estimate was, either way: 151.7 for 120
+    /// guessed and 18,204 found. Both per loop. `None` until a node ran.
+    pub fn misestimate(&self, node: usize) -> Option<f64> {
+        let node = &self.nodes[node];
+        let (estimate, actual) = (node.estimate?, node.actual?);
+        if actual.loops <= 0.0 {
+            return None;
+        }
+        let (found, guessed) = (actual.rows.max(1.0), estimate.rows.max(1.0));
+        Some((found / guessed).max(guessed / found)).filter(|times| times.is_finite())
+    }
+
+    /// Whether `node`'s estimate is marked: [`FAR_OFF`] times or more.
+    pub fn far_off(&self, node: usize) -> bool {
+        self.misestimate(node).is_some_and(|times| times >= FAR_OFF)
+    }
+
+    /// The nodes under `node`, at any depth.
+    pub fn descendants(&self, node: usize) -> usize {
+        // Pre-order: the branch ends at the next node as shallow or shallower.
+        let depth = self.nodes[node].depth;
+        self.nodes[node + 1..]
+            .iter()
+            .take_while(|other| other.depth > depth)
+            .count()
+    }
+
+    /// Whether `node`'s branch starts folded: a branch, not the root,
+    /// under 2% of the plan's weight all together, with no
+    /// node in it marked (the hottest, or an estimate far off).
+    pub fn starts_folded(&self, node: usize) -> bool {
+        let first = &self.nodes[node];
+        if first.parent.is_none() || first.children.is_empty() || self.total <= 0.0 {
+            return false;
+        }
+        let mut branch = vec![node];
+        let mut weight = 0.0;
+        while let Some(at) = branch.pop() {
+            if Some(at) == self.hottest || self.far_off(at) {
+                return false;
+            }
+            weight += self.weight(at);
+            branch.extend(&self.nodes[at].children);
+        }
+        weight / self.total < FOLD_BELOW
+    }
+
+    /// The words after a node's operation: what it reads, else its key or
+    /// condition. Empty when it has none.
+    pub fn summary(&self, node: usize) -> String {
+        let node = &self.nodes[node];
+        if !node.target.is_empty() {
+            return node.target.clone();
+        }
+        let keys = [
+            "Hash Cond",
+            "Merge Cond",
+            "Join Filter",
+            "Index Cond",
+            "Sort Key",
+            "Group Key",
+            "Cache Key",
+        ];
+        keys.iter()
+            .find_map(|&name| {
+                let value = node.property(name)?;
+                Some(match name {
+                    "Group Key" => format!("by {value}"),
+                    _ => unwrapped(value).to_owned(),
+                })
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// Whether `node` is a Gather or a Gather Merge.
+fn is_gather(node: &Node) -> bool {
+    matches!(node.operation.as_str(), "Gather" | "Gather Merge")
+}
+
+/// `value` without one pair of parentheses round all of it:
+/// `(c.publisher_id = p.id)`, but not `(count(*)) DESC`.
+fn unwrapped(value: &str) -> &str {
+    let Some(inner) = value
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return value;
+    };
+    let mut depth = 0_i32;
+    for character in inner.chars() {
+        depth += match character {
+            '(' => 1,
+            ')' => -1,
+            _ => 0,
+        };
+        if depth < 0 {
+            return value;
+        }
+    }
+    inner
+}
+
+/// What a statement's rows are to Results.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum ResultPlan {
+    /// Not a plan: the grid shows them.
+    #[default]
+    None,
+    /// A plan, and its text as PostgreSQL wrote it (the JSON as it came).
+    Plan { plan: Plan, text: String },
+    /// A text plan the row limit cut: the grid shows it, and says so.
+    Cut,
+}
+
+/// Reads a statement's rows, from a database of `dialect`, as a plan.
+/// PostgreSQL answers `EXPLAIN` in one column named `QUERY PLAN`: a row
+/// per line of text, or one cell of JSON. Other engines' plans are not
+/// read, even under a column of that name.
+pub fn read_result(
+    dialect: Dialect,
+    columns: &[ColumnMeta],
+    rows: &[Vec<Value>],
+    truncated: bool,
+) -> ResultPlan {
+    match dialect {
+        Dialect::Postgres => {}
+        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
+            return ResultPlan::None;
+        }
+    }
+    let [column] = columns else {
+        return ResultPlan::None;
+    };
+    if column.name != "QUERY PLAN" || rows.is_empty() {
+        return ResultPlan::None;
+    }
+    if truncated {
+        return ResultPlan::Cut;
+    }
+    let mut lines = Vec::with_capacity(rows.len());
+    for row in rows {
+        match row.first() {
+            Some(Value::Text(line)) => lines.push(&**line),
+            _ => return ResultPlan::None,
+        }
+    }
+    let text = lines.join("\n");
+    let plan = if text.trim_start().starts_with('[') {
+        Plan::from_json(&text)
+    } else {
+        Plan::from_text(&text)
+    };
+    match plan {
+        Some(plan) => ResultPlan::Plan { plan, text },
+        None => ResultPlan::None,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::ValueKind;
+
+    pub(super) const ANALYZE: &str = include_str!("../fixtures/plans/analyze.txt");
+    pub(super) const ESTIMATE: &str = include_str!("../fixtures/plans/estimate.txt");
+
+    fn names(plan: &Plan) -> Vec<(&str, &str, usize, Option<usize>)> {
+        plan.nodes
+            .iter()
+            .map(|node| {
+                let (operation, target) = (node.operation.as_str(), node.target.as_str());
+                (operation, target, node.depth, node.parent)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_text_plan_reads_as_its_tree() {
+        let plan = Plan::from_text(ANALYZE).unwrap();
+        assert_eq!(
+            names(&plan),
+            [
+                ("Sort", "", 0, None),
+                ("HashAggregate", "", 1, Some(0)),
+                ("Hash Join", "", 2, Some(1)),
+                ("Seq Scan", "on book_covers c", 3, Some(2)),
+                ("Hash", "", 3, Some(2)),
+                ("Seq Scan", "on publishers p", 4, Some(4)),
+            ]
+        );
+        assert_eq!(plan.nodes[2].children, [3, 4]);
+        assert_eq!(
+            plan.nodes[3].estimate,
+            Some(Estimate {
+                startup_cost: 0.0,
+                total_cost: 48183.0,
+                rows: 17900.0,
+                width: 8,
+            })
+        );
+        assert_eq!(
+            plan.nodes[3].actual,
+            Some(Actual {
+                startup_ms: Some(0.019),
+                total_ms: Some(1187.304),
+                rows: 18204.0,
+                loops: 1.0,
+            })
+        );
+        assert_eq!(
+            plan.nodes[3].property("Rows Removed by Filter"),
+            Some("2381796")
+        );
+        assert_eq!(
+            plan.nodes[0].property("Sort Method"),
+            Some("quicksort  Memory: 49kB")
+        );
+        assert_eq!(
+            plan.nodes[0].buffers,
+            Some(Buffers {
+                shared_hit: 12212,
+                shared_read: 19190,
+            })
+        );
+        assert_eq!(plan.planning_ms, Some(3.104));
+        assert_eq!(plan.execution_ms, Some(1284.402));
+        assert_eq!(
+            plan.notes,
+            [
+                Property {
+                    name: "Planning".to_owned(),
+                    value: String::new()
+                },
+                Property {
+                    name: "Buffers".to_owned(),
+                    value: "shared hit=12".to_owned()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn an_estimate_has_no_actual_numbers() {
+        let plan = Plan::from_text(ESTIMATE).unwrap();
+        assert_eq!(plan.nodes.len(), 6);
+        assert!(plan.nodes.iter().all(|node| node.actual.is_none()));
+        assert_eq!(plan.nodes[0].estimate.unwrap().total_cost, 48210.61);
+        assert_eq!(plan.planning_ms, None);
+    }
+
+    #[test]
+    fn a_quoted_newline_stays_inside_its_property() {
+        for second in ["b'::text)", "      b'::text)"] {
+            let text = format!(
+                "Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)\n  Filter: (body = 'a\n{second}\n  ->  Hash  (cost=0.00..1.00 rows=1 width=4)\n"
+            );
+            let plan = Plan::from_text(&text).unwrap();
+            assert_eq!(plan.nodes.len(), 2);
+            assert_eq!(plan.nodes[1].operation, "Hash");
+            assert_eq!(
+                plan.nodes[0].property("Filter"),
+                Some(format!("(body = 'a\n{second}").as_str())
+            );
+            assert!(plan.notes.is_empty());
+        }
+    }
+
+    const TAIL: &str = "  ->  Hash  (cost=0.00..1.00 rows=1 width=4)\n        ->  Seq Scan on u  (cost=0.00..1.00 rows=1 width=4)\nPlanning Time: 0.1 ms\nExecution Time: 0.2 ms\n";
+
+    fn scan_with(filter: &str) -> Plan {
+        let head = "Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)\n";
+        Plan::from_text(&format!("{head}{filter}{TAIL}")).unwrap()
+    }
+
+    #[test]
+    fn an_apostrophe_in_a_quoted_identifier_closes_nothing() {
+        let plan = scan_with("  Filter: (\"it's\" > 0)\n");
+        assert_eq!(plan.nodes.len(), 3);
+        assert_eq!(plan.nodes[0].property("Filter"), Some("(\"it's\" > 0)"));
+        assert_eq!(
+            (plan.planning_ms, plan.execution_ms),
+            (Some(0.1), Some(0.2))
+        );
+    }
+
+    #[test]
+    fn a_marker_inside_a_quoted_alias_is_part_of_the_name() {
+        let plan = Plan::from_text(
+            "Seq Scan on t \"a (never executed)\"  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..2.0 rows=1 loops=1)\n",
+        )
+        .unwrap();
+        let node = &plan.nodes[0];
+        assert_eq!(node.target, "on t \"a (never executed)\"");
+        assert!(!node.never_executed);
+        assert!(close(node.self_ms.unwrap(), 2.0));
+    }
+
+    #[test]
+    fn a_cte_name_with_a_colon_still_labels_its_subplan() {
+        let plan = Plan::from_text(
+            "CTE Scan on \"a:b\"  (cost=0.00..1.00 rows=1 width=4)
+  CTE a:b
+    ->  Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)
+",
+        )
+        .unwrap();
+        assert_eq!(plan.nodes.len(), 2);
+        assert_eq!(plan.nodes[1].label.as_deref(), Some("CTE a:b"));
+        assert!(plan.nodes[0].properties.is_empty());
+    }
+
+    #[test]
+    fn an_escaped_quote_in_a_multi_line_constant_is_kept() {
+        let plan = scan_with("  Filter: (body = 'it''s\nb'::text)\n");
+        assert_eq!(plan.nodes.len(), 3);
+        assert_eq!(
+            plan.nodes[0].property("Filter"),
+            Some("(body = 'it''s\nb'::text)")
+        );
+        assert_eq!(
+            (plan.planning_ms, plan.execution_ms),
+            (Some(0.1), Some(0.2))
+        );
+    }
+
+    #[test]
+    fn a_quote_that_never_closes_falls_back_to_lines() {
+        let plan = scan_with("  Filter: (body = 'a)\n");
+        assert_eq!(plan.nodes.len(), 3);
+        assert_eq!(plan.nodes[0].property("Filter"), Some("(body = 'a)"));
+        assert_eq!(
+            (plan.planning_ms, plan.execution_ms),
+            (Some(0.1), Some(0.2))
+        );
+    }
+
+    pub(super) const SUBPLANS: &str = include_str!("../fixtures/plans/subplans.txt");
+
+    #[test]
+    fn subplans_head_their_nodes_and_the_plans_lines_are_notes() {
+        let plan = Plan::from_text(SUBPLANS).unwrap();
+        assert_eq!(
+            names(&plan),
+            [
+                ("Gather", "", 0, None),
+                ("Result", "", 1, Some(0)),
+                ("Parallel Seq Scan", "on orders o", 1, Some(0)),
+                (
+                    "Index Scan",
+                    "using customers_pkey on customers c",
+                    2,
+                    Some(2)
+                ),
+            ]
+        );
+        assert_eq!(
+            plan.nodes[1].label.as_deref(),
+            Some("InitPlan 1 (returns $0)")
+        );
+        assert_eq!(plan.nodes[3].label.as_deref(), Some("SubPlan 2"));
+        assert_eq!(plan.nodes[2].label, None);
+        assert!(plan.nodes[3].never_executed);
+        assert_eq!(plan.nodes[3].actual, None);
+        assert_eq!(
+            plan.nodes[3].property("Index Cond"),
+            Some("(id = o.customer_id)")
+        );
+        assert_eq!(plan.nodes[2].actual.unwrap().loops, 3.0);
+        assert_eq!(
+            plan.nodes[2].property("Worker 0"),
+            Some(" actual time=30.101..30.101 rows=0 loops=1")
+        );
+        assert_eq!(plan.nodes[0].property("Workers Launched"), Some("2"));
+        assert_eq!(plan.planning_ms, Some(0.21));
+        assert_eq!(plan.execution_ms, Some(42.007));
+        let notes: Vec<&str> = plan.notes.iter().map(|note| note.name.as_str()).collect();
+        assert_eq!(
+            notes,
+            [
+                "Trigger for constraint orders_customer_fk",
+                "JIT",
+                "Functions",
+                "Options"
+            ]
+        );
+    }
+
+    #[test]
+    fn costs_off_and_timing_off_leave_their_numbers_out() {
+        let text = "Sort (actual rows=412 loops=1)\n  Sort Key: (count(*)) DESC\n  ->  HashAggregate (actual rows=412 loops=1)\n        Group Key: p.name\n";
+        let plan = Plan::from_text(text).unwrap();
+        assert_eq!(plan.nodes.len(), 2);
+        assert_eq!(plan.nodes[0].operation, "Sort");
+        assert_eq!(plan.nodes[0].estimate, None);
+        assert_eq!(
+            plan.nodes[1].actual,
+            Some(Actual {
+                startup_ms: None,
+                total_ms: None,
+                rows: 412.0,
+                loops: 1.0,
+            })
+        );
+        assert_eq!(plan.nodes[1].property("Group Key"), Some("p.name"));
+    }
+
+    #[test]
+    fn rows_with_decimals_read() {
+        // PostgreSQL 18 writes a node's actual rows with two decimals.
+        let text = "Seq Scan on book_covers c  (cost=0.00..48183.00 rows=17900 width=8) (actual time=0.019..1187.304 rows=18204.00 loops=1)\n";
+        let plan = Plan::from_text(text).unwrap();
+        assert_eq!(plan.nodes[0].actual.unwrap().rows, 18204.0);
+    }
+
+    #[test]
+    fn a_line_ending_in_a_carriage_return_reads_as_one_without() {
+        let plan = Plan::from_text(&ANALYZE.replace('\n', "\r\n")).unwrap();
+        assert_eq!(plan, Plan::from_text(ANALYZE).unwrap());
+    }
+
+    #[test]
+    fn other_formats_are_no_text_plan() {
+        for text in [
+            "",
+            "   ",
+            "- Plan: \n    Node Type: \"Sort\"",
+            "<explain xmlns=\"http://www.postgresql.org/2009/explain\">",
+            "[\n  {\n    \"Plan\": {}\n  }\n]",
+            "  ->  Hash  (cost=9.00..9.00 rows=412 width=40)",
+        ] {
+            assert_eq!(Plan::from_text(text), None, "{text:?}");
+        }
+    }
+
+    pub(super) const ANALYZE_JSON: &str = include_str!("../fixtures/plans/analyze.json");
+
+    /// What both readers agree on: everything but the lines' wording.
+    fn shape(plan: &Plan) -> Vec<String> {
+        plan.nodes
+            .iter()
+            .map(|node| {
+                format!(
+                    "{} | {} | {:?} | {:?} | {:?} | {:?} | {:?} | {:?}",
+                    node.operation,
+                    node.target,
+                    node.label,
+                    node.estimate,
+                    node.actual,
+                    node.buffers,
+                    node.parent,
+                    node.children,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_json_plan_reads_as_the_text_plan_does() {
+        let json = Plan::from_json(ANALYZE_JSON).unwrap();
+        let text = Plan::from_text(ANALYZE).unwrap();
+        assert_eq!(shape(&json), shape(&text));
+        assert_eq!(json.planning_ms, text.planning_ms);
+        assert_eq!(json.execution_ms, text.execution_ms);
+        assert_eq!(json.notes, text.notes);
+        assert_eq!(
+            json.nodes[2].property("Hash Cond"),
+            Some("(c.publisher_id = p.id)")
+        );
+        assert_eq!(json.nodes[1].property("Group Key"), Some("p.name"));
+        assert_eq!(json.nodes[0].property("Sort Key"), Some("(count(*)) DESC"));
+        assert_eq!(
+            json.nodes[0].property("Buffers"),
+            Some("shared hit=12212 read=19190")
+        );
+        assert_eq!(
+            json.nodes[3].property("Rows Removed by Filter"),
+            Some("2381796")
+        );
+        // Lines PostgreSQL writes first come first, as in the text.
+        let lines: Vec<&str> = json.nodes[3]
+            .properties
+            .iter()
+            .map(|property| property.name.as_str())
+            .collect();
+        assert_eq!(&lines[..3], ["Filter", "Rows Removed by Filter", "Buffers"]);
+    }
+
+    #[test]
+    fn json_names_operations_as_the_text_does() {
+        let node = |fields: &str| {
+            let text = format!(
+                "[{{\"Plan\": {{{fields}, \"Startup Cost\": 0, \"Total Cost\": 1, \"Plan Rows\": 1, \"Plan Width\": 4}}}}]"
+            );
+            let plan = Plan::from_json(&text).unwrap();
+            let root = &plan.nodes[0];
+            format!("{} | {}", root.operation, root.target)
+        };
+        assert_eq!(
+            node(r#""Node Type": "Aggregate", "Strategy": "Sorted", "Partial Mode": "Finalize""#),
+            "Finalize GroupAggregate | "
+        );
+        assert_eq!(
+            node(r#""Node Type": "Hash Join", "Join Type": "Left""#),
+            "Hash Left Join | "
+        );
+        assert_eq!(
+            node(r#""Node Type": "Nested Loop", "Join Type": "Anti""#),
+            "Nested Loop Anti Join | "
+        );
+        assert_eq!(
+            node(
+                r#""Node Type": "Seq Scan", "Parallel Aware": true, "Relation Name": "orders", "Alias": "orders""#
+            ),
+            "Parallel Seq Scan | on orders"
+        );
+        assert_eq!(
+            node(
+                r#""Node Type": "Index Only Scan", "Scan Direction": "Backward", "Index Name": "orders_pkey", "Relation Name": "orders", "Alias": "o""#
+            ),
+            "Index Only Scan Backward | using orders_pkey on orders o"
+        );
+        assert_eq!(
+            node(
+                r#""Node Type": "ModifyTable", "Operation": "Update", "Relation Name": "orders", "Alias": "orders""#
+            ),
+            "Update | on orders"
+        );
+        assert_eq!(
+            node(r#""Node Type": "Subquery Scan", "Alias": "recent""#),
+            "Subquery Scan | on recent"
+        );
+        assert_eq!(
+            node(r#""Node Type": "SetOp", "Strategy": "Hashed", "Command": "Except All""#),
+            "HashSetOp Except All | "
+        );
+        // A keyword is quoted as the text quotes it; a plain name is not.
+        assert_eq!(
+            node(r#""Node Type": "Seq Scan", "Relation Name": "orders", "Alias": "select""#),
+            "Seq Scan | on orders \"select\""
+        );
+        assert_eq!(
+            node(r#""Node Type": "Seq Scan", "Relation Name": "users", "Alias": "name""#),
+            "Seq Scan | on users name"
+        );
+        assert_eq!(
+            node(r#""Node Type": "CTE Scan", "CTE Name": "recent", "Alias": "r""#),
+            "CTE Scan | on recent r"
+        );
+        assert_eq!(
+            node(r#""Node Type": "Bitmap Index Scan", "Index Name": "orders_customer_idx""#),
+            "Bitmap Index Scan | on orders_customer_idx"
+        );
+        assert_eq!(
+            node(
+                r#""Node Type": "Seq Scan", "Schema": "public", "Relation Name": "orders", "Alias": "o""#
+            ),
+            "Seq Scan | on public.orders o"
+        );
+        assert_eq!(
+            node(
+                r#""Node Type": "Seq Scan", "Schema": "public", "Relation Name": "orders", "Alias": "orders""#
+            ),
+            "Seq Scan | on public.orders"
+        );
+        assert_eq!(
+            node(
+                r#""Node Type": "Function Scan", "Schema": "pg_catalog", "Function Name": "generate_series", "Alias": "g""#
+            ),
+            "Function Scan | on pg_catalog.generate_series g"
+        );
+        assert_eq!(
+            node(r#""Node Type": "Values Scan", "Alias": "*VALUES*""#),
+            r#"Values Scan | on "*VALUES*""#
+        );
+        assert_eq!(
+            node(r#""Node Type": "Subquery Scan", "Alias": "*SELECT* 1""#),
+            r#"Subquery Scan | on "*SELECT* 1""#
+        );
+        assert_eq!(
+            node(r#""Node Type": "Seq Scan", "Relation Name": "Or\"ders", "Alias": "x""#),
+            r#"Seq Scan | on "Or""ders" x"#
+        );
+        assert_eq!(
+            node(r#""Node Type": "Foreign Scan", "Parallel Aware": true, "Async Capable": true"#),
+            "Parallel Async Foreign Scan | "
+        );
+    }
+
+    #[test]
+    fn json_leaves_out_flags_the_text_writes_only_when_true() {
+        let text = r#"[{"Plan": {"Node Type": "Hash Join", "Inner Unique": false, "Single Copy": false, "Disabled": false, "Startup Cost": 0, "Total Cost": 1, "Plan Rows": 1, "Plan Width": 4}}]"#;
+        assert!(
+            Plan::from_json(text).unwrap().nodes[0]
+                .properties
+                .is_empty()
+        );
+        let text = text.replace("false", "true");
+        let plan = Plan::from_json(&text).unwrap();
+        assert_eq!(plan.nodes[0].properties.len(), 3);
+    }
+
+    #[test]
+    fn json_notes_are_what_the_text_writes() {
+        let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "t", "Alias": "t", "Startup Cost": 0.0, "Total Cost": 1.0, "Plan Rows": 1, "Plan Width": 4},
+            "Planning": {"Shared Hit Blocks": 0, "Shared Read Blocks": 0, "Local Hit Blocks": 0, "Temp Read Blocks": 0},
+            "Planning Time": 0.1,
+            "Triggers": [
+              {"Trigger Name": "RI_ConstraintTrigger_c_1", "Constraint Name": "orders_customer_fk", "Relation": "orders", "Time": 0.412, "Calls": 1},
+              {"Trigger Name": "audit_trg", "Relation": "orders", "Time": 0.1, "Calls": 2}
+            ],
+            "JIT": {"Functions": 4, "Options": {"Inlining": false, "Optimization": false, "Expressions": true, "Deforming": true},
+              "Timing": {"Generation": {"Deform": 0.1, "Total": 0.5}, "Inlining": 0.0, "Optimization": 0.4, "Emission": 3.2, "Total": 4.1}},
+            "Execution Time": 1.0}]"#;
+        let text = "Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)
+Planning Time: 0.1 ms
+Trigger for constraint orders_customer_fk: time=0.412 calls=1
+Trigger audit_trg: time=0.100 calls=2
+JIT:
+  Functions: 4
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+  Timing: Generation 0.500 ms (Deform 0.100 ms), Inlining 0.000 ms, Optimization 0.400 ms, Emission 3.200 ms, Total 4.100 ms
+Execution Time: 1.0 ms
+";
+        let (json, text) = (
+            Plan::from_json(json).unwrap(),
+            Plan::from_text(text).unwrap(),
+        );
+        assert_eq!(json.notes, text.notes);
+        assert_eq!(json.notes.len(), 6);
+        // A key the reader does not know stays as JSON.
+        let other = r#"[{"Plan": {"Node Type": "Result"}, "Mystery": {"a": 1}}]"#;
+        let plan = Plan::from_json(other).unwrap();
+        assert_eq!(plan.notes[0].name, "Mystery");
+    }
+
+    #[test]
+    fn json_quotes_identifiers_as_postgresql_does() {
+        let text =
+            r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "a$b", "Alias": "a$b"}}]"#;
+        let plan = Plan::from_json(text).unwrap();
+        assert_eq!(plan.nodes[0].target, "on \"a$b\"");
+        let text =
+            r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "ab_1", "Alias": "ab_1"}}]"#;
+        assert_eq!(Plan::from_json(text).unwrap().nodes[0].target, "on ab_1");
+    }
+
+    #[test]
+    fn json_triggers_without_timing_write_only_their_calls() {
+        let json = r#"[{"Plan": {"Node Type": "Result"}, "Triggers": [{"Trigger Name": "audit_trg", "Relation": "orders", "Calls": 2}]}]"#;
+        let text = "Result  (cost=0.00..1.00 rows=1 width=4)\nTrigger audit_trg: calls=2\n";
+        let (json, text) = (
+            Plan::from_json(json).unwrap(),
+            Plan::from_text(text).unwrap(),
+        );
+        assert_eq!(json.notes, text.notes);
+        assert_eq!(json.notes[0].value, "calls=2");
+    }
+
+    #[test]
+    fn json_planning_memory_is_what_the_text_writes() {
+        let both = r#"[{"Plan": {"Node Type": "Result"}, "Planning": {"Shared Hit Blocks": 12, "Memory Used": 12288, "Memory Allocated": 65536}}]"#;
+        let memory_only = r#"[{"Plan": {"Node Type": "Result"}, "Planning": {"Memory Used": 12288, "Memory Allocated": 65536}}]"#;
+        let head = "Result  (cost=0.00..1.00 rows=1 width=4)\nPlanning:\n";
+        let with_buffers =
+            format!("{head}  Buffers: shared hit=12\n  Memory: used=12kB  allocated=64kB\n");
+        let without = format!("{head}  Memory: used=12kB  allocated=64kB\n");
+        assert_eq!(
+            Plan::from_json(both).unwrap().notes,
+            Plan::from_text(&with_buffers).unwrap().notes
+        );
+        assert_eq!(
+            Plan::from_json(memory_only).unwrap().notes,
+            Plan::from_text(&without).unwrap().notes
+        );
+    }
+
+    #[test]
+    fn worker_buffers_do_not_replace_the_nodes_own() {
+        let head = "Parallel Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.1..1.0 rows=1 loops=3)
+";
+        let own = "  Buffers: shared hit=300
+";
+        let workers = "  Worker 0:  actual time=0.1..0.9 rows=1 loops=1
+    Buffers: shared hit=100
+  Worker 1:  actual time=0.1..0.9 rows=1 loops=1
+    Buffers: shared hit=100
+";
+        for body in [format!("{own}{workers}"), format!("{workers}{own}")] {
+            let plan = Plan::from_text(&format!("{head}{body}")).unwrap();
+            let node = &plan.nodes[0];
+            assert_eq!(
+                node.buffers,
+                Some(Buffers {
+                    shared_hit: 300,
+                    shared_read: 0
+                })
+            );
+            // The workers' lines stay among the node's lines, as written.
+            let names: Vec<&str> = node.properties.iter().map(|p| p.name.as_str()).collect();
+            assert_eq!(names.len(), 5, "{names:?}");
+            assert_eq!(names.iter().filter(|name| **name == "Buffers").count(), 3);
+        }
+    }
+
+    #[test]
+    fn a_json_node_that_never_ran_has_no_actual_numbers() {
+        let text = r#"[{"Plan": {"Node Type": "Result", "Startup Cost": 0, "Total Cost": 1, "Plan Rows": 1, "Plan Width": 4, "Actual Startup Time": 0.0, "Actual Total Time": 0.0, "Actual Rows": 0, "Actual Loops": 0, "Subplan Name": "SubPlan 1"}}]"#;
+        let plan = Plan::from_json(text).unwrap();
+        assert!(plan.nodes[0].never_executed);
+        assert_eq!(plan.nodes[0].actual, None);
+        assert_eq!(plan.nodes[0].label.as_deref(), Some("SubPlan 1"));
+    }
+
+    #[test]
+    fn json_that_is_no_plan_reads_as_none() {
+        for text in [
+            "",
+            "[]",
+            "[{}]",
+            "{\"Plan\": 3}",
+            "not json",
+            "[{\"Plan\": {}}]",
+            "[{\"Plan\": {\"Node Type\": 3}}]",
+        ] {
+            assert_eq!(Plan::from_json(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn json_of_the_wrong_shape_never_panics() {
+        for text in [
+            r#"[{"Plan": {"Node Type": 5, "Plans": 3, "Actual Loops": "x", "Plan Width": "4", "Shared Hit Blocks": "7"}}]"#,
+            r#"[{"Plan": {"Plans": [1, null, {"Plans": [[]]}], "Subplan Name": 2}}]"#,
+            r#"[{"Plan": {}, "Planning Time": "fast", "Triggers": {"a": [1, {"b": null}]}}]"#,
+            r#"[[{"Plan": {}}]]"#,
+            "null",
+        ] {
+            let _ = Plan::from_json(text);
+        }
+    }
+
+    fn close(left: f64, right: f64) -> bool {
+        (left - right).abs() < 0.001
+    }
+
+    #[test]
+    fn each_node_has_its_own_time_less_its_childrens() {
+        let plan = Plan::from_text(ANALYZE).unwrap();
+        assert!(plan.timed);
+        let own: Vec<f64> = plan
+            .nodes
+            .iter()
+            .map(|node| node.self_ms.unwrap())
+            .collect();
+        for (got, want) in own
+            .iter()
+            .zip([3.014, 21.015, 64.013, 1187.304, 8.719, 0.141])
+        {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert!(close(plan.total, 1284.206), "{}", plan.total);
+        assert_eq!(plan.hottest, Some(3));
+        assert!(close(plan.share(3), 1187.304 / 1284.206));
+    }
+
+    #[test]
+    fn without_times_nodes_are_weighed_by_cost() {
+        let plan = Plan::from_text(ESTIMATE).unwrap();
+        assert!(!plan.timed);
+        let own: Vec<f64> = plan
+            .nodes
+            .iter()
+            .map(|node| node.self_cost.unwrap())
+            .collect();
+        for (got, want) in own.iter().zip([8.14, 2.60, 7.87, 48183.0, 0.0, 9.0]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert_eq!(plan.hottest, Some(3));
+        assert!(close(plan.weight(3), 48183.0));
+    }
+
+    #[test]
+    fn a_node_s_time_counts_its_loops_and_never_goes_below_zero() {
+        let plan = Plan::from_text(SUBPLANS).unwrap();
+        // Three loops of 36.207 ms across the leader and 2 workers: 36.207
+        // ms of wall time, none of it taken from a child that never ran.
+        assert!(close(plan.nodes[2].self_ms.unwrap(), 36.207));
+        // The Gather's 41.902 ms less its scan's 36.207 ms of wall time and
+        // the InitPlan's 0.002 ms, which only the leader ran.
+        assert!(close(plan.nodes[0].self_ms.unwrap(), 5.693));
+        assert!(close(plan.nodes[1].self_ms.unwrap(), 0.002));
+        assert_eq!(plan.nodes[3].self_ms, Some(0.0));
+        assert_eq!(plan.hottest, Some(2));
+        assert!(close(plan.total, 41.902));
+    }
+
+    const GATHERED: &str = "Sort  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..500.0 rows=1 loops=1)
+  ->  Gather  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..450.0 rows=1 loops=1)
+        Workers Planned: 3
+        Workers Launched: 2
+        ->  Parallel Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..390.0 rows=1 loops=3)
+";
+
+    #[test]
+    fn parallel_work_is_weighed_by_wall_time() {
+        let plan = Plan::from_text(GATHERED).unwrap();
+        let own: Vec<f64> = plan.nodes.iter().map(|n| n.self_ms.unwrap()).collect();
+        for (got, want) in own.iter().zip([50.0, 60.0, 390.0]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert_eq!(plan.hottest, Some(2));
+        assert!(close(plan.total, 500.0));
+    }
+
+    #[test]
+    fn a_gather_s_divisor_is_the_loops_that_ran() {
+        // The leader sat out: 2 loops, not Launched + 1.
+        let text = GATHERED.replace("loops=3", "loops=2");
+        let plan = Plan::from_text(&text).unwrap();
+        assert!(close(plan.nodes[2].self_ms.unwrap(), 390.0));
+        // With no loops to read (the first child never ran), Launched + 1,
+        // then Planned + 1, then 1.
+        let head =
+            "Gather  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..450.0 rows=1 loops=1)\n";
+        let tail = "        ->  Seq Scan on u  (cost=0.00..1.00 rows=1 width=4) (never executed)\n        ->  Parallel Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..390.0 rows=1 loops=3)\n";
+        for (workers, want) in [
+            ("  Workers Planned: 3\n  Workers Launched: 1\n", 585.0),
+            ("  Workers Planned: 3\n", 292.5),
+            ("", 1170.0),
+        ] {
+            let plan = Plan::from_text(&format!("{head}{workers}{tail}")).unwrap();
+            assert!(close(plan.nodes[2].self_ms.unwrap(), want), "{workers}");
+        }
+    }
+
+    #[test]
+    fn a_rescanned_gather_divides_by_the_workers_per_run() {
+        // The Gather ran twice, its scan 6 loops in all: 3 per run.
+        let text = "Gather  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..450.0 rows=1 loops=2)
+  Workers Launched: 2
+  ->  Parallel Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..390.0 rows=1 loops=6)
+";
+        let plan = Plan::from_text(text).unwrap();
+        assert!(close(plan.nodes[1].self_ms.unwrap(), 780.0));
+        assert!(close(plan.nodes[0].self_ms.unwrap(), 120.0));
+    }
+
+    #[test]
+    fn an_initplan_under_a_gather_ran_in_the_leader_alone() {
+        let text = "Gather Merge  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..1500.0 rows=1 loops=1)
+  Workers Planned: 2
+  Workers Launched: 2
+  InitPlan 1 (returns $0)
+    ->  Seq Scan on big  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..900.0 rows=1 loops=1)
+  ->  Parallel Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..150.0 rows=1 loops=3)
+";
+        let plan = Plan::from_text(text).unwrap();
+        let own: Vec<f64> = plan.nodes.iter().map(|n| n.self_ms.unwrap()).collect();
+        for (got, want) in own.iter().zip([450.0, 900.0, 150.0]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert!(close(plan.total, 1500.0));
+        assert_eq!(plan.hottest, Some(1));
+    }
+
+    #[test]
+    fn a_cte_s_time_counts_once_under_the_work_that_did_it() {
+        let text =
+            "Hash Join  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..110.0 rows=1 loops=1)
+  CTE x
+    ->  Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..100.0 rows=1 loops=1)
+  ->  CTE Scan on x  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..100.9 rows=1 loops=1)
+";
+        let plan = Plan::from_text(text).unwrap();
+        let own: Vec<f64> = plan.nodes.iter().map(|n| n.self_ms.unwrap()).collect();
+        // The join keeps what is not the scan's 100.9 ms; the CTE Scan
+        // keeps what it did itself, not the CTE's 100 ms, which stays with
+        // the Seq Scan that did the work. The total is the join's 110 ms.
+        for (got, want) in own.iter().zip([9.1, 100.0, 0.9]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert_eq!(plan.hottest, Some(1));
+        assert!(close(plan.total, 110.0), "{}", plan.total);
+    }
+
+    #[test]
+    fn a_nested_loop_s_inner_cost_counts_once_per_outer_row() {
+        let text = "Nested Loop  (cost=0.00..8460.00 rows=1000 width=4)
+  ->  Seq Scan on a  (cost=0.00..15.00 rows=1000 width=4)
+  ->  Index Scan using b_pkey on b  (cost=0.42..8.44 rows=1 width=4)
+";
+        let plan = Plan::from_text(text).unwrap();
+        let own: Vec<f64> = plan.nodes.iter().map(|n| n.self_cost.unwrap()).collect();
+        for (got, want) in own.iter().zip([5.0, 15.0, 8440.0]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert_eq!(plan.hottest, Some(2));
+    }
+
+    #[test]
+    fn a_quoted_cte_name_is_found() {
+        let text = "Hash Join  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..110.0 rows=1 loops=1)
+  CTE My\"Cte
+    ->  Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..100.0 rows=1 loops=1)
+  ->  CTE Scan on \"My\"\"Cte\" c  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..100.9 rows=1 loops=1)
+";
+        let plan = Plan::from_text(text).unwrap();
+        assert!(close(plan.nodes[2].self_ms.unwrap(), 0.9));
+        assert_eq!(plan.hottest, Some(1));
+    }
+
+    #[test]
+    fn a_cte_s_time_is_shared_out_over_its_readers() {
+        let text =
+            "Hash Join  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..111.0 rows=1 loops=1)
+  CTE x
+    ->  Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..100.0 rows=1 loops=1)
+  ->  CTE Scan on x a  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..100.9 rows=1 loops=1)
+  ->  CTE Scan on x b  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..0.5 rows=1 loops=1)
+";
+        let plan = Plan::from_text(text).unwrap();
+        let own: Vec<f64> = plan.nodes.iter().map(|n| n.self_ms.unwrap()).collect();
+        for (got, want) in own.iter().zip([9.6, 100.0, 0.9, 0.5]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert!(close(plan.total, 111.0), "{}", plan.total);
+    }
+
+    fn self_costs(plan: &Plan) -> Vec<f64> {
+        plan.nodes
+            .iter()
+            .map(|node| node.self_cost.unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_semi_or_left_nested_loop_scales_its_inner_side_too() {
+        for join in ["Semi", "Left", "Anti"] {
+            let text = format!(
+                "Nested Loop {join} Join  (cost=0.00..8460.00 rows=1000 width=4)
+  ->  Seq Scan on a  (cost=0.00..15.00 rows=1000 width=4)
+  ->  Index Scan using b_pkey on b  (cost=0.42..8.44 rows=1 width=4)
+"
+            );
+            let plan = Plan::from_text(&text).unwrap();
+            let own = self_costs(&plan);
+            for (got, want) in own.iter().zip([5.0, 15.0, 8440.0]) {
+                assert!(close(*got, want), "{join} {own:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_materialized_inner_side_runs_its_child_once() {
+        let text = "Nested Loop  (cost=0.00..15287.50 rows=1000 width=4)
+  ->  Seq Scan on a  (cost=0.00..15.00 rows=1000 width=4)
+  ->  Materialize  (cost=0.00..20.00 rows=1000 width=4)
+        ->  Seq Scan on b  (cost=0.00..15.00 rows=1000 width=4)
+";
+        let plan = Plan::from_text(text).unwrap();
+        let own = self_costs(&plan);
+        // A materialized side is not scaled: the loop's own work is the rest.
+        for (got, want) in own.iter().zip([15252.5, 15.0, 5.0, 15.0]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert!(close(own.iter().sum::<f64>(), 15287.5));
+        assert_eq!(plan.hottest, Some(0));
+    }
+
+    #[test]
+    fn a_cheap_to_rescan_inner_side_is_capped_by_the_loops_own_cost() {
+        let text = "Nested Loop  (cost=0.00..42.77 rows=1000 width=4)
+  ->  Seq Scan on a  (cost=0.00..15.00 rows=1000 width=4)
+  ->  Memoize  (cost=0.00..0.32 rows=1 width=4)
+        Cache Key: a.id
+        ->  Index Scan using b_pkey on b  (cost=0.00..0.30 rows=1 width=4)
+";
+        let plan = Plan::from_text(text).unwrap();
+        let own = self_costs(&plan);
+        assert!(own.iter().all(|cost| *cost <= 42.77 + 0.001), "{own:?}");
+        assert!(own.iter().sum::<f64>() <= 42.77 + 0.001, "{own:?}");
+    }
+
+    #[test]
+    fn a_memoize_summary_is_its_cache_key() {
+        let text = "Memoize  (cost=0.00..1.00 rows=1 width=4)
+  Cache Key: o.customer_id
+";
+        assert_eq!(Plan::from_text(text).unwrap().summary(0), "o.customer_id");
+    }
+
+    #[test]
+    fn an_estimate_is_far_off_ten_times_either_way() {
+        let plan = Plan::from_text(ANALYZE).unwrap();
+        let hash_join = plan.misestimate(2).unwrap();
+        assert!(close(hash_join, 18204.0 / 120.0), "{hash_join}");
+        assert!(plan.far_off(2));
+        assert!(close(plan.misestimate(0).unwrap(), 412.0 / 200.0));
+        assert!(!plan.far_off(0));
+        assert!(!plan.far_off(3));
+        // No actual rows, nothing to compare.
+        assert_eq!(Plan::from_text(ESTIMATE).unwrap().misestimate(2), None);
+    }
+
+    #[test]
+    fn a_light_branch_with_nothing_marked_starts_folded() {
+        for text in [ANALYZE, ESTIMATE] {
+            let plan = Plan::from_text(text).unwrap();
+            let folded: Vec<bool> = (0..plan.nodes.len())
+                .map(|node| plan.starts_folded(node))
+                .collect();
+            // The root never, the branch with the hottest node not, a leaf
+            // not: only the Hash, under 2% with nothing marked.
+            assert_eq!(folded, [false, false, false, false, true, false], "{text}");
+        }
+        assert_eq!(Plan::from_text(ANALYZE).unwrap().descendants(4), 1);
+        assert_eq!(Plan::from_text(ANALYZE).unwrap().descendants(0), 5);
+    }
+
+    #[test]
+    fn a_node_s_summary_is_its_target_or_its_key() {
+        let plan = Plan::from_text(ANALYZE).unwrap();
+        let summaries: Vec<String> = (0..plan.nodes.len())
+            .map(|node| plan.summary(node))
+            .collect();
+        assert_eq!(
+            summaries,
+            [
+                "(count(*)) DESC",
+                "by p.name",
+                "c.publisher_id = p.id",
+                "on book_covers c",
+                "",
+                "on publishers p",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_plan_with_nothing_to_weigh_still_measures() {
+        let plan = Plan::from_text("Result  (cost=0.00..0.00 rows=1 width=4)\n").unwrap();
+        assert_eq!(plan.total, 0.0);
+        assert_eq!(plan.hottest, None);
+        assert_eq!(plan.share(0), 0.0);
+        assert!(!plan.starts_folded(0));
+        let huge = "Result  (cost=0.00..1.00 rows=1e308 width=4) (actual time=0.0..1e308 rows=1 loops=1e308)\n";
+        let plan = Plan::from_text(huge).unwrap();
+        assert!(plan.share(0).is_finite());
+        // The time overflows, so it weighs nothing and the cost of 1 does.
+        assert!(!plan.timed);
+        assert_eq!(plan.hottest, Some(0));
+        assert!(close(plan.total, 1.0));
+    }
+
+    #[test]
+    fn a_plan_that_ran_is_analyzed() {
+        assert!(Plan::from_text(ANALYZE).unwrap().analyzed());
+        assert!(Plan::from_json(ANALYZE_JSON).unwrap().analyzed());
+        assert!(!Plan::from_text(ESTIMATE).unwrap().analyzed());
+    }
+
+    fn plan_rows(text: &str) -> (Vec<ColumnMeta>, Vec<Vec<Value>>) {
+        let column = ColumnMeta {
+            name: "QUERY PLAN".to_owned(),
+            type_name: "text".to_owned(),
+            kind: ValueKind::Text,
+        };
+        let rows = text
+            .lines()
+            .map(|line| vec![Value::Text(line.into())])
+            .collect();
+        (vec![column], rows)
+    }
+
+    #[test]
+    fn rows_in_one_query_plan_column_are_a_plan() {
+        let (columns, rows) = plan_rows(ANALYZE);
+        let ResultPlan::Plan { plan, text } =
+            read_result(Dialect::Postgres, &columns, &rows, false)
+        else {
+            panic!("no plan");
+        };
+        assert_eq!(plan.nodes.len(), 6);
+        assert_eq!(text, ANALYZE.trim_end());
+        // FORMAT JSON: one cell.
+        let json = vec![vec![Value::Text(ANALYZE_JSON.into())]];
+        let ResultPlan::Plan { plan, .. } = read_result(Dialect::Postgres, &columns, &json, false)
+        else {
+            panic!("no plan");
+        };
+        assert_eq!(plan.nodes.len(), 6);
+    }
+
+    #[test]
+    fn only_postgresql_rows_are_read_as_a_plan() {
+        // `SELECT 'Seq Scan on t' AS "QUERY PLAN"` names its column so too.
+        let (columns, rows) = plan_rows(ANALYZE);
+        for dialect in [
+            Dialect::MySql,
+            Dialect::Sqlite,
+            Dialect::BigQuery,
+            Dialect::DuckDb,
+        ] {
+            assert_eq!(
+                read_result(dialect, &columns, &rows, false),
+                ResultPlan::None,
+                "{dialect:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cte_is_found_in_the_query_level_that_defines_it() {
+        // Each operand of the UNION ALL defines its own x: each scan reads
+        // its own, and each CTE's time is taken off its own reader.
+        let text = "Append  (cost=0.00..2.00 rows=2 width=4) (actual time=0.0..60.0 rows=2 loops=1)
+  ->  CTE Scan on x  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..10.5 rows=1 loops=1)
+        CTE x
+          ->  Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..10.0 rows=1 loops=1)
+  ->  CTE Scan on x x_1  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..49.0 rows=1 loops=1)
+        CTE x
+          ->  Seq Scan on u  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..48.0 rows=1 loops=1)
+";
+        let plan = Plan::from_text(text).unwrap();
+        let own: Vec<f64> = plan.nodes.iter().map(|n| n.self_ms.unwrap()).collect();
+        for (got, want) in own.iter().zip([0.5, 0.5, 10.0, 1.0, 48.0]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert_eq!(plan.hottest, Some(4));
+    }
+
+    #[test]
+    fn a_cte_that_reads_its_own_name_reads_the_outer_one() {
+        // WITH x AS MATERIALIZED (…) SELECT … FROM (WITH x AS MATERIALIZED
+        // (SELECT * FROM x) SELECT * FROM x) s: the inner x reads the outer.
+        let text = "Subquery Scan on s  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..30.0 rows=1 loops=1)
+  CTE x
+    ->  Function Scan on generate_series g  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..10.0 rows=1 loops=1)
+  ->  CTE Scan on x  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..29.0 rows=1 loops=1)
+        CTE x
+          ->  CTE Scan on x x_1  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..25.0 rows=1 loops=1)
+";
+        let plan = Plan::from_text(text).unwrap();
+        let own: Vec<f64> = plan.nodes.iter().map(|n| n.self_ms.unwrap()).collect();
+        // The inner CTE's scan takes off the outer CTE's 10 ms, not its own
+        // 25: what is left, 15 ms, is the work it did.
+        for (got, want) in own.iter().zip([1.0, 10.0, 4.0, 15.0]) {
+            assert!(close(*got, want), "{own:?}");
+        }
+        assert_eq!(plan.hottest, Some(3));
+    }
+
+    #[test]
+    fn a_cut_plan_and_other_rows_are_not_read() {
+        let (columns, rows) = plan_rows(ANALYZE);
+        assert_eq!(
+            read_result(Dialect::Postgres, &columns, &rows, true),
+            ResultPlan::Cut
+        );
+        let mut other = columns.clone();
+        other[0].name = "plan".to_owned();
+        assert_eq!(
+            read_result(Dialect::Postgres, &other, &rows, false),
+            ResultPlan::None
+        );
+        let two = [columns.clone(), columns.clone()].concat();
+        assert_eq!(
+            read_result(Dialect::Postgres, &two, &rows, false),
+            ResultPlan::None
+        );
+        assert_eq!(
+            read_result(Dialect::Postgres, &columns, &[], false),
+            ResultPlan::None
+        );
+        let yaml = plan_rows("- Plan: \n    Node Type: \"Sort\"").1;
+        assert_eq!(
+            read_result(Dialect::Postgres, &columns, &yaml, false),
+            ResultPlan::None
+        );
+        let null = vec![vec![Value::Null]];
+        assert_eq!(
+            read_result(Dialect::Postgres, &columns, &null, false),
+            ResultPlan::None
+        );
+    }
+}

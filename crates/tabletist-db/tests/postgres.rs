@@ -4,6 +4,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use tabletist_db::plan::{Plan, ResultPlan, read_result};
 use tabletist_db::{
     Access, ConnectSpec, Connection, Driver, Error, HostKeys, ObjectKind, Secrets, TlsMode,
 };
@@ -1196,6 +1197,195 @@ async fn a_writable_session_keeps_the_servers_default_and_a_script_still_runs_re
         assert_eq!(shown(0), Value::Text(default.into()), "{access:?}");
         // The script's own transaction is read-only whatever the session.
         assert_eq!(shown(1), Value::Text("on".into()), "{access:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_typed_explain_reads_as_a_plan_in_text_and_in_json() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let query = "SELECT bucket, count(*) FROM big GROUP BY bucket ORDER BY 2 DESC";
+    for (options, analyzed) in [
+        ("", false),
+        ("(ANALYZE, BUFFERS) ", true),
+        ("(ANALYZE, BUFFERS, FORMAT JSON) ", true),
+        ("(ANALYZE, COSTS OFF, TIMING OFF) ", true),
+    ] {
+        let text = format!("EXPLAIN {options}{query}");
+        let plan = explained(&connection, &text).await;
+        assert_eq!(plan.analyzed(), analyzed, "{text}");
+        assert_eq!(plan.nodes[0].parent, None, "{text}");
+        assert!(plan.nodes.len() >= 2, "{text}: {:?}", plan.nodes);
+        if analyzed {
+            assert!(plan.execution_ms.is_some(), "{text}");
+        }
+        if options.contains("BUFFERS") {
+            assert!(
+                plan.nodes.iter().any(|node| node.buffers.is_some()),
+                "{text}"
+            );
+        }
+    }
+}
+
+/// Runs `text` (setup statements, then an EXPLAIN last) and reads the last
+/// statement's rows as a plan.
+async fn explained(connection: &Connection, text: &str) -> Plan {
+    let outcome = run(connection, text, 1000).await.unwrap();
+    let last = outcome.results.last().unwrap();
+    let StatementOutcome::Rows {
+        columns,
+        rows,
+        truncated,
+    } = &last.outcome
+    else {
+        panic!("{text}: {:?}", last.outcome);
+    };
+    match read_result(tabletist_db::Dialect::Postgres, columns, rows, *truncated) {
+        ResultPlan::Plan { plan, .. } => plan,
+        _ => panic!("{text}: no plan in {rows:?}"),
+    }
+}
+
+/// Every node's operation, target and depth, in order.
+fn shape(plan: &Plan) -> Vec<(&str, &str, usize)> {
+    plan.nodes
+        .iter()
+        .map(|node| (&*node.operation, &*node.target, node.depth))
+        .collect()
+}
+
+#[tokio::test]
+async fn text_and_json_plans_read_alike() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    // A fixed planner, so the two runs of a query choose the same plan:
+    // no workers, and for the bitmap scan no other way in. Each run is its
+    // own transaction, so a SET LOCAL ends with it.
+    let fixed = "SET LOCAL max_parallel_workers_per_gather = 0; ";
+    let bitmap = "SET LOCAL enable_seqscan = off; SET LOCAL enable_indexscan = off; ";
+    let shapes: [(&str, &str, &str, &str, &[&str]); 11] = [
+        (
+            "bitmap",
+            "SELECT * FROM big WHERE id < 50",
+            bitmap,
+            "",
+            &["Bitmap Index Scan"],
+        ),
+        (
+            "join",
+            "SELECT u.name, o.total FROM users u JOIN orders o ON o.user_id = u.id",
+            "",
+            "",
+            &["Join", "Nested Loop"],
+        ),
+        (
+            "left join",
+            "SELECT u.name, o.total FROM users u LEFT JOIN orders o ON o.user_id = u.id",
+            "",
+            "",
+            // Or the planner hashes the users and joins the other way.
+            &["Left Join", "Right Join"],
+        ),
+        (
+            "exists",
+            "SELECT * FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)",
+            "",
+            "",
+            // Or the planner makes the orders unique and joins them plainly.
+            &["Semi Join", "Aggregate", "Unique"],
+        ),
+        (
+            "values",
+            "SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS v (n, s)",
+            "",
+            "",
+            &["Values Scan"],
+        ),
+        (
+            "union all",
+            "SELECT id FROM users UNION ALL SELECT id FROM orders",
+            "",
+            "",
+            &["Append"],
+        ),
+        (
+            "cte",
+            "WITH c AS MATERIALIZED (SELECT bucket, count(*) AS n FROM big GROUP BY bucket) \
+             SELECT * FROM c WHERE n > 0",
+            "",
+            "",
+            &["CTE Scan"],
+        ),
+        (
+            "aggregate",
+            "SELECT bucket, count(*) FROM big GROUP BY bucket",
+            "",
+            "",
+            &["HashAggregate", "GroupAggregate"],
+        ),
+        (
+            "except",
+            "SELECT id FROM users EXCEPT SELECT user_id FROM orders",
+            "",
+            "",
+            &["SetOp Except"],
+        ),
+        (
+            "keyword aliases",
+            "SELECT \"user\".name FROM users AS \"user\" \
+             JOIN orders AS \"order\" ON \"order\".user_id = \"user\".id",
+            "",
+            "",
+            &["Join", "Nested Loop"],
+        ),
+        (
+            "verbose join",
+            "SELECT i.amount, u.name FROM billing.invoices i JOIN users u ON u.id = i.user_id",
+            "",
+            ", VERBOSE",
+            &["Join", "Nested Loop"],
+        ),
+    ];
+    for (name, query, setup, verbose, wanted) in shapes {
+        let text = format!("{fixed}{setup}EXPLAIN (ANALYZE, BUFFERS{verbose}) {query}");
+        let json =
+            format!("{fixed}{setup}EXPLAIN (ANALYZE, BUFFERS{verbose}, FORMAT JSON) {query}");
+        let (from_text, from_json) = (
+            explained(&connection, &text).await,
+            explained(&connection, &json).await,
+        );
+        assert_eq!(shape(&from_text), shape(&from_json), "{name}");
+        // The query got the plan it is named for.
+        assert!(
+            from_text.nodes.iter().any(|node| wanted
+                .iter()
+                .any(|operation| node.operation.contains(operation))),
+            "{name}: {:?}",
+            shape(&from_text)
+        );
+        if verbose.is_empty() {
+            continue;
+        }
+        // VERBOSE writes the schema in front of every relation.
+        assert!(
+            from_text
+                .nodes
+                .iter()
+                .any(|node| node.target.contains("public.users")),
+            "{name}: {:?}",
+            shape(&from_text)
+        );
+        assert!(
+            from_json
+                .nodes
+                .iter()
+                .any(|node| node.target.contains("billing.invoices")),
+            "{name}: {:?}",
+            shape(&from_json)
+        );
     }
 }
 
