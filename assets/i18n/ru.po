@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-10 09:21-0500\n"
+"POT-Creation-Date: 2026-12-10 09:41-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -11469,13 +11469,19 @@ msgstr "Сначала выберите ячейку в строках"
 
 #: src/ui/sql_results.rs
 #, rust-format
-msgid "Plan cut at {rows} lines."
-msgstr "План обрезан, строк: {rows}."
+msgid "Plan cut at {n} line."
+msgid_plural "Plan cut at {n} lines."
+msgstr[0] "План обрезан, строк: {n}."
+msgstr[1] "План обрезан, строк: {n}."
+msgstr[2] "План обрезан, строк: {n}."
 
 #: src/ui/sql_results.rs
 #, rust-format
-msgid "Plan cut at {rows} lines. Show all reads it as a tree."
-msgstr "План обрезан, строк: {rows}. «Показать все» покажет его деревом."
+msgid "Plan cut at {n} line. Show all reads it as a tree."
+msgid_plural "Plan cut at {n} lines. Show all reads it as a tree."
+msgstr[0] "План обрезан, строк: {n}. «Показать все» покажет его деревом."
+msgstr[1] "План обрезан, строк: {n}. «Показать все» покажет его деревом."
+msgstr[2] "План обрезан, строк: {n}. «Показать все» покажет его деревом."
 
 #: src/ui/sql_results.rs
 #, rust-format

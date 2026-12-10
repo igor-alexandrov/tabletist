@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-10 09:21-0500\n"
+"POT-Creation-Date: 2026-12-10 09:41-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -11343,13 +11343,17 @@ msgstr "Escolha antes uma célula das linhas"
 
 #: src/ui/sql_results.rs
 #, rust-format
-msgid "Plan cut at {rows} lines."
-msgstr "Plano truncado em {rows} linhas."
+msgid "Plan cut at {n} line."
+msgid_plural "Plan cut at {n} lines."
+msgstr[0] "Plano truncado em {n} linha."
+msgstr[1] "Plano truncado em {n} linhas."
 
 #: src/ui/sql_results.rs
 #, rust-format
-msgid "Plan cut at {rows} lines. Show all reads it as a tree."
-msgstr "Plano truncado em {rows} linhas. \"Mostrar tudo\" o exibe como árvore."
+msgid "Plan cut at {n} line. Show all reads it as a tree."
+msgid_plural "Plan cut at {n} lines. Show all reads it as a tree."
+msgstr[0] "Plano truncado em {n} linha. \"Mostrar tudo\" o exibe como árvore."
+msgstr[1] "Plano truncado em {n} linhas. \"Mostrar tudo\" o exibe como árvore."
 
 #: src/ui/sql_results.rs
 #, rust-format

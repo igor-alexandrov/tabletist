@@ -448,7 +448,7 @@ fn header(
         (None, None) => 0.0,
     };
     let right = match look.terminal {
-        true if place.sql.shown_plan().is_some() && place.sql.pane == ResultPane::Results => {
+        true if crate::ui::keys::shows_plan(place.sql).is_some() => {
             plan_switch_terminal(ui, (start + words, right, center), place, env, actions)
         }
         true => right,
@@ -506,7 +506,8 @@ fn bar_buttons(
     let sql = place.sql;
     // While a plan shows, Copy plan takes Copy as's place: the tree has no
     // cells to pick.
-    let plan = sql.shown_plan().filter(|_| sql.pane == ResultPane::Results);
+    // What the keys read as a plan shown, so the bar and the keys agree.
+    let plan = crate::ui::keys::shows_plan(sql).and_then(|_| sql.shown_plan());
     let copy_label = match plan {
         Some(_) => gettext(locale, "Copy plan"),
         None => gettext(locale, "Copy as"),
@@ -2409,16 +2410,26 @@ fn results(ui: &mut Ui, run: &SqlRun, place: &Place<'_>, env: &Env<'_>, actions:
         // A cut plan promises Show all reads it as a tree only where the
         // strip offers Show all.
         let said = env.said(|words| {
+            let count = rows.len() as u64;
+            let lines = crate::i18n::number(words.locale, count);
+            // Each pair written in its own ngettext call, so both are
+            // extracted.
             if sql.plan_cut() && place.links.show_all {
-                words.fill(
-                    msgid("Plan cut at {rows} lines. Show all reads it as a tree."),
-                    &[("{rows}", &crate::i18n::number(words.locale, rows.len()))],
-                )
+                let phrase = ngettext(
+                    words.locale,
+                    "Plan cut at {n} line. Show all reads it as a tree.",
+                    "Plan cut at {n} lines. Show all reads it as a tree.",
+                    count,
+                );
+                words.counted(phrase, &lines)
             } else if sql.plan_cut() {
-                words.fill(
-                    msgid("Plan cut at {rows} lines."),
-                    &[("{rows}", &crate::i18n::number(words.locale, rows.len()))],
-                )
+                let phrase = ngettext(
+                    words.locale,
+                    "Plan cut at {n} line.",
+                    "Plan cut at {n} lines.",
+                    count,
+                );
+                words.counted(phrase, &lines)
             } else {
                 words.fill(
                     msgid("Limited to {rows}"),

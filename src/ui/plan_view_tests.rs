@@ -746,3 +746,42 @@ fn a_click_on_the_raw_text_takes_the_keys_from_the_script() {
         assert!(!sql(&harness, tab).plan_view.raw, "{}", look.name);
     }
 }
+
+/// What has the keyboard, as a screen reader has it: its name and role.
+fn focused(harness: &mut Harness) -> (String, Role) {
+    let tree = harness.settle();
+    let role = tree
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == tree.focus)
+        .map_or(Role::Unknown, |(_, node)| node.role());
+    (super::tests::focused_name(&tree), role)
+}
+
+#[test]
+fn tab_passes_the_plan_s_lines_by() {
+    for look in Look::ALL {
+        let (mut harness, tab) = ran(look, plan_rows(ANALYZE, false));
+        harness.click("Hash Join");
+        let stop = ("Plan".to_owned(), Role::Group);
+        assert_eq!(focused(&mut harness), stop, "{}", look.name);
+        // The plan is one stop, as the Structure view is: Tab leaves it
+        // for the next stop, and lands on none of its lines.
+        harness.press(Key::Tab, Modifiers::NONE);
+        let next = focused(&mut harness);
+        assert_ne!(next, stop, "{}", look.name);
+        assert_ne!(next.1, Role::TreeItem, "{}: {next:?}", look.name);
+        // Shift+Tab comes back to it, and the arrows walk the plan again.
+        harness.press(Key::Tab, Modifiers::SHIFT);
+        assert_eq!(focused(&mut harness), stop, "{}", look.name);
+        harness.press(Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(sql(&harness, tab).plan_view.cursor, 3, "{}", look.name);
+        // And from the stop before it, Tab lands on the plan, not a line.
+        harness.press(Key::Tab, Modifiers::SHIFT);
+        assert_ne!(focused(&mut harness), stop, "{}", look.name);
+        harness.press(Key::Tab, Modifiers::NONE);
+        assert_eq!(focused(&mut harness), stop, "{}", look.name);
+        harness.press(Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(sql(&harness, tab).plan_view.cursor, 4, "{}", look.name);
+    }
+}

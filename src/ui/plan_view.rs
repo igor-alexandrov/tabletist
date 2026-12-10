@@ -653,8 +653,9 @@ fn tree(
             let item = &plan.nodes[node];
             let details = (view.details == Some(node)).then(|| Details::lay(ui, item, paint));
             let height = line_height + details.as_ref().map_or(0.0, Details::height);
+            // A click, and no Tab stop: the view is one stop, its own.
             let (line, response) =
-                ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+                ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::CLICK);
             let row = Rect::from_min_size(line.min, vec2(line.width(), line_height));
             let selected = view.cursor == node;
             // The macOS details stand on a lighter tint than the line
@@ -1051,9 +1052,8 @@ impl Details {
     }
 }
 
-/// The plan's text as PostgreSQL wrote it, to read and select.
-/// Draws the plan's text. Returns whether it was clicked or a drag
-/// started on it.
+/// Draws the plan's text as PostgreSQL wrote it, to read and select.
+/// Returns whether it was clicked or a drag started on it.
 fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
     let Paint {
         look,
@@ -1231,8 +1231,7 @@ fn view_label(paint: Paint<'_>) -> Option<Text> {
 
 /// The Tree | Raw control, its right end at `right`, centred on `center`,
 /// with Raw chosen where `raw`, and on macOS "View" before it. Returns its
-/// left end and what a click on
-/// it asks for.
+/// left end and what a click on it asks for.
 pub fn switch(
     ui: &mut Ui,
     (right, center): (f32, f32),

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-10 09:21-0500\n"
+"POT-Creation-Date: 2026-12-10 09:41-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -11138,13 +11138,17 @@ msgstr ""
 
 #: src/ui/sql_results.rs
 #, rust-format
-msgid "Plan cut at {rows} lines. Show all reads it as a tree."
-msgstr ""
+msgid "Plan cut at {n} line. Show all reads it as a tree."
+msgid_plural "Plan cut at {n} lines. Show all reads it as a tree."
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/ui/sql_results.rs
 #, rust-format
-msgid "Plan cut at {rows} lines."
-msgstr ""
+msgid "Plan cut at {n} line."
+msgid_plural "Plan cut at {n} lines."
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/ui/sql_results.rs
 #, rust-format

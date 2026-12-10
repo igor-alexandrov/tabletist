@@ -753,23 +753,20 @@ pub fn stopped_before_it_began() -> tabletist_db::ScriptOutcome {
     }
 }
 
-/// Types `text` into `sql`, runs all of it (split as SQLite does) and
-/// finishes the run with `outcomes`, without an app.
+/// Types `text` into `sql`, runs all of it on PostgreSQL (split as it
+/// does, a plan read as its) and finishes the run with `outcomes`, without
+/// an app.
 pub fn run_script(
     sql: &mut crate::model::SqlTab,
     text: &str,
     outcomes: Vec<tabletist_db::StatementOutcome>,
 ) {
+    let dialect = tabletist_db::Dialect::Postgres;
     sql.text = text.into();
     let request = RequestId(sql.run.loaded.map_or(9, |last| last.0 + 1));
-    let statements = tabletist_db::sql::statements(tabletist_db::Dialect::Sqlite, text);
+    let statements = tabletist_db::sql::statements(dialect, text);
     let _ = sql.start_run(request, statements, tabletist_db::ScriptMode::ReadOnly);
-    assert!(sql.finish_run(
-        request,
-        Ok(script_outcome(outcomes)),
-        None,
-        tabletist_db::Dialect::Postgres
-    ));
+    assert!(sql.finish_run(request, Ok(script_outcome(outcomes)), None, dialect));
 }
 
 /// The Omarchy template rendered for Tokyo Night.
