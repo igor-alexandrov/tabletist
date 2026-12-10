@@ -7455,6 +7455,16 @@ value_tags   = true
         harness.settle();
     }
 
+    /// Types `text` a key at a time, as digits and letters come: each
+    /// key goes down with what it types.
+    pub(crate) fn type_keys(harness: &mut Harness, text: &str) {
+        for char in text.chars() {
+            let name = char.to_uppercase().to_string();
+            let key = Key::from_name(&name).expect("a key of that name");
+            type_key(harness, key, &char.to_string());
+        }
+    }
+
     #[test]
     fn the_terminal_keys_of_the_row_panel_work_on_a_result_row() {
         let mut harness = Harness::new();

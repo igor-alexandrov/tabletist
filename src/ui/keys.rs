@@ -515,12 +515,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             .is_some_and(shows_grid)
     });
     // A SQL editor's row panel is its selected row's: with none selected
-    // the panel's keys have nothing to show or hide. Nor with a plan in
-    // the rows' place: a row selected before it is no row on screen.
+    // the panel's keys have nothing to show or hide, nor under a plan.
     let sql_row = sql.is_some_and(|(tab, id)| {
         app.workspace(tab)
             .and_then(|workspace| workspace.sql_tab(id))
-            .is_some_and(|sql| shows_grid(sql) && sql.selected_row().is_some())
+            .is_some_and(|sql| sql.selected_row().is_some())
     });
     // Space and Enter press a focused button, and the arrows move focus
     // from it; with the keyboard on the tree, on a grid or nowhere they act
@@ -1506,13 +1505,13 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             .count
                 > 0
         });
-        let text = app
-            .workspace(tab)
-            .and_then(|workspace| workspace.sql_tab(id))
-            .and_then(|sql| sql.shown_plan())
-            .map(|(_, text)| text.to_owned());
-        if asked_copy && let Some(text) = text {
-            ctx.copy_text(text);
+        if asked_copy
+            && let Some((_, text)) = app
+                .workspace(tab)
+                .and_then(|workspace| workspace.sql_tab(id))
+                .and_then(crate::model::SqlTab::shown_plan)
+        {
+            ctx.copy_text(text.to_owned());
         }
     }
     if !editing && any_grid && !label_text {
@@ -3164,11 +3163,10 @@ fn letters(
         .active_sql_tab()
         .filter(|sql| shows_grid(sql))
         .map(|sql| sql.id);
-    // And, with a row of it selected, the keys of the row panel: not
-    // under a plan, which stands where the rows would.
+    // And, with a row of it selected, the keys of the row panel.
     let sql_row = workspace
         .active_sql_tab()
-        .filter(|sql| shows_grid(sql) && sql.selected_row().is_some())
+        .filter(|sql| sql.selected_row().is_some())
         .map(|sql| sql.id);
     // The table on screen while its Review SQL is open, in either of its
     // views: the panel stands under both.
@@ -3327,16 +3325,13 @@ fn letters(
         .zip(active)
         .map(|(col, id)| crate::ui::row_panel::field_stop(tab, id, col));
     let in_json = json.is_some_and(|stop| crate::ui::json_view::has_keys(ctx, stop));
-    // A SQL editor's plan in the rows' place, while the keys are not the
-    // tree's: whether its tree shows, its tab, and its text for the copy.
+    // A SQL editor's plan in the rows' place, while the keys are neither
+    // the tree's nor a button's: whether its tree shows, and its tab.
     let plan_sql = workspace
         .active_sql_tab()
-        .filter(|sql| !tree && shows_plan(sql).is_some());
+        .filter(|sql| !tree && !focused && shows_plan(sql).is_some());
     let plan_shows = plan_sql.and_then(shows_plan);
     let plan_tab = plan_sql.map(|sql| sql.id);
-    let plan_text = plan_sql
-        .and_then(crate::model::SqlTab::shown_plan)
-        .map(|(_, text)| text.to_owned());
     let holds = |when: crate::keymap::When| match when {
         crate::keymap::When::JsonTree => in_json,
         // The DDL view shows no row panel: its brackets are its own
@@ -3594,8 +3589,11 @@ fn letters(
                     .unwrap_or(false);
                 if selected {
                     ctx.input_mut(|input| input.events.push(egui::Event::Copy));
-                } else if let Some(text) = plan_text.clone() {
-                    ctx.copy_text(text);
+                } else if let Some((_, text)) = workspace
+                    .sql_tab(id)
+                    .and_then(crate::model::SqlTab::shown_plan)
+                {
+                    ctx.copy_text(text.to_owned());
                 }
                 continue;
             }

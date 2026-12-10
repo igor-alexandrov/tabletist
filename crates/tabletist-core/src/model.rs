@@ -7096,10 +7096,11 @@ impl SqlTab {
 
     /// The selected row of the result, while the Results pane shows it:
     /// the row the row panel is for. None under the Messages pane, which
-    /// shows no rows.
+    /// shows no rows, and under a plan's view, which stands in their place.
     pub fn selected_row(&self) -> Option<usize> {
         let row = self.selection?.row;
-        (self.pane == ResultPane::Results && row < self.dims().0).then_some(row)
+        let rows = self.pane == ResultPane::Results && self.shown_plan().is_none();
+        (rows && row < self.dims().0).then_some(row)
     }
 
     /// The row panel's text for the selected row, if it is up to date.

@@ -139,24 +139,33 @@ pub fn show(
     // stop the keys are the view's, as they are the grid's on its own.
     focus::region(ui, focus::Region::Grid, rect);
     let stop_id = egui::Id::unique(("plan-view", shown.tab.0, shown.id.0));
-    let stop = ui.interact(rect, stop_id, Sense::FOCUSABLE);
+    let stop = ui.interact(rect, stop_id, Sense::focusable_noninteractive());
+    // Named for a screen reader, as the Structure view's stop is.
+    // Translators: what a screen reader calls the view of a query plan
+    // shown in Results.
+    let named = gettext(paint.locale, "Plan");
+    stop.widget_info(|| WidgetInfo::labeled(egui::Role::Unknown, true, &named));
+    ui.ctx().accesskit_node_builder(stop.id, |node| {
+        node.set_role(egui::accesskit::Role::Group);
+    });
     focus::pane(ui, &stop);
     focus::hint(ui, &stop, rect, focus::Ring::Inset { radius: 0 });
     focus::claim(ui, focus::Region::Grid, &stop);
-    if shown.view.raw {
-        raw(ui, rect, shown, paint);
+    // A click in either view gives the stop the keyboard, as a click on a
+    // cell gives it the grid: the script's field lets it go, and the key
+    // up goes back to the script from here.
+    let clicked = if shown.view.raw {
+        raw(ui, rect, shown, paint)
     } else {
-        let before = actions.len();
-        tree(ui, rect, shown, paint, actions);
-        // A click on a line gives the stop the keyboard, as a click on a
-        // cell gives it the grid: the script's field lets it go, and the
-        // key up goes back to the script from here.
-        let clicked = actions[before..]
-            .iter()
-            .any(|action| matches!(action, Action::GridKeys(_)));
-        if clicked {
-            stop.request_focus();
-        }
+        tree(ui, rect, shown, paint, actions)
+    };
+    if clicked {
+        stop.request_focus();
+    }
+    // However the keyboard came (a click, F6, Tab, the pane keys), the
+    // keys are Results' with it.
+    if clicked || stop.gained_focus() {
+        actions.push(Action::GridKeys(shown.tab));
     }
 }
 
@@ -461,7 +470,14 @@ fn tree_memory(tab: ConnTabId, id: TabId) -> egui::Id {
     egui::Id::unique(("plan-tree", tab.0, id.0))
 }
 
-fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &mut Vec<Action>) {
+/// Draws the plan's tree. Returns whether a line was clicked.
+fn tree(
+    ui: &mut Ui,
+    rect: Rect,
+    shown: &Shown<'_>,
+    paint: Paint<'_>,
+    actions: &mut Vec<Action>,
+) -> bool {
     let Paint {
         look,
         palette,
@@ -629,6 +645,7 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
         columns,
         paint,
     };
+    let mut clicked = false;
     area.show(&mut child, |ui| {
         // The lines meet: no gap between one's fill and the next.
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -694,15 +711,14 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
                     PlanKey::At(node)
                 };
                 actions.push(Action::PlanKey { tab, id, key });
-                // A click gives Results the keys, as a click in the
-                // DDL view does: the arrows walk the tree.
-                actions.push(Action::GridKeys(tab));
+                clicked = true;
             }
             if !look.terminal {
                 widgets::hline(ui, line.x_range(), line.bottom() - 0.5, palette.outline);
             }
         }
     });
+    clicked
 }
 
 /// Draws one node's line. Returns its twisty's rect, for a click: a
@@ -1036,7 +1052,9 @@ impl Details {
 }
 
 /// The plan's text as PostgreSQL wrote it, to read and select.
-fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) {
+/// Draws the plan's text. Returns whether it was clicked or a drag
+/// started on it.
+fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
     let Paint {
         look,
         palette,
@@ -1070,16 +1088,19 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) {
     if before != Some(shown.run) {
         area = area.scroll_offset(vec2(0.0, 0.0));
     }
-    area.show(&mut child, |ui| {
-        // A label that can be selected, as the JSON view's lines are:
-        // not a field, so the keys stay the plan view's. Laid out
-        // unwrapped, as PostgreSQL wrote it.
-        // In lines as close as the board's: the editor's code role sets
-        // them further apart.
-        let role = TextRole::pick(look, TextRole::InspectorValue, TextRole::OBody);
-        let laid = paint.text(role, shown.text, palette.text).layout(ui.ctx());
-        ui.add(egui::Label::new(laid.galley).selectable(true));
-    });
+    let clicked = area
+        .show(&mut child, |ui| {
+            // A label that can be selected, as the JSON view's lines are:
+            // not a field, so the keys stay the plan view's. Laid out
+            // unwrapped, as PostgreSQL wrote it.
+            // In lines as close as the board's: the editor's code role sets
+            // them further apart.
+            let role = TextRole::pick(look, TextRole::InspectorValue, TextRole::OBody);
+            let laid = paint.text(role, shown.text, palette.text).layout(ui.ctx());
+            let text = ui.add(egui::Label::new(laid.galley).selectable(true));
+            text.clicked() || text.drag_started()
+        })
+        .inner;
     if let Some(footer) = footer {
         let note = gettext(
             locale,
@@ -1096,6 +1117,7 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) {
         ];
         foot(ui, footer, &note, &hints, paint);
     }
+    clicked
 }
 
 /// A footer: `note` at the left, giving way to `hints` at the right.

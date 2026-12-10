@@ -8,6 +8,7 @@ use tabletist_db::{ColumnMeta, Driver, StatementOutcome, Value, ValueKind};
 use crate::model::{Action, ConnTabId, SqlTab};
 use crate::testing::{Harness, labels, node, script_outcome};
 use crate::theme::Look;
+use crate::ui::tests::type_keys;
 
 const ANALYZE: &str = include_str!("../../crates/tabletist-db/fixtures/plans/analyze.txt");
 const ESTIMATE: &str = include_str!("../../crates/tabletist-db/fixtures/plans/estimate.txt");
@@ -73,16 +74,6 @@ fn shows(harness: &mut Harness, text: &str) -> bool {
     let tree = harness.settle();
     let painted = harness.painted.iter().any(|(painted, _)| painted == text);
     painted || node(&tree, text, Role::Label).is_some()
-}
-
-/// Types `text` as the terminal look's letters, one frame for each: the
-/// letter's key goes down with what it types, as a keyboard sends them.
-fn type_text(harness: &mut Harness, text: &str) {
-    for character in text.chars() {
-        let name = character.to_uppercase().to_string();
-        let key = Key::from_name(&name).expect("a key of that name");
-        crate::ui::tests::type_key(harness, key, &character.to_string());
-    }
 }
 
 #[test]
@@ -166,25 +157,25 @@ fn the_keys_walk_fold_and_open_the_tree() {
 #[test]
 fn the_omarchy_letters_walk_the_tree() {
     let (mut harness, tab) = ran(Look::omarchy(), plan_rows(ANALYZE, false));
-    type_text(&mut harness, "G");
+    type_keys(&mut harness, "G");
     assert_eq!(sql(&harness, tab).plan_view.cursor, 4);
-    type_text(&mut harness, "l");
+    type_keys(&mut harness, "l");
     assert!(shows(&mut harness, "on publishers p"));
-    type_text(&mut harness, "gg");
+    type_keys(&mut harness, "gg");
     assert_eq!(sql(&harness, tab).plan_view.cursor, 0);
-    type_text(&mut harness, "jjj");
+    type_keys(&mut harness, "jjj");
     assert_eq!(sql(&harness, tab).plan_view.cursor, 3);
     // `za` folds the Hash Join under the cursor, and opens it again.
     assert!(shows(&mut harness, "Seq Scan"));
-    type_text(&mut harness, "kza");
+    type_keys(&mut harness, "kza");
     assert!(!shows(&mut harness, "on book_covers c"), "za folds it");
-    type_text(&mut harness, "za");
+    type_keys(&mut harness, "za");
     assert!(shows(&mut harness, "on book_covers c"), "za opens it");
-    type_text(&mut harness, "h");
+    type_keys(&mut harness, "h");
     assert!(!shows(&mut harness, "on book_covers c"), "h folds it");
-    type_text(&mut harness, "r");
+    type_keys(&mut harness, "r");
     assert!(sql(&harness, tab).plan_view.raw);
-    type_text(&mut harness, "t");
+    type_keys(&mut harness, "t");
     assert!(!sql(&harness, tab).plan_view.raw);
 }
 
@@ -206,7 +197,7 @@ fn raw_shows_postgres_s_text_and_copy_takes_all_of_it() {
         assert!(drawn, "{}", look.name);
         harness.copied = None;
         if look.terminal {
-            type_text(&mut harness, "yy");
+            type_keys(&mut harness, "yy");
         } else {
             // ⌘C comes as the window's copy event.
             harness.copy(false);
@@ -506,7 +497,7 @@ fn ctrl_j_takes_the_keys_from_the_script_to_the_plan_and_ctrl_k_back() {
     assert!(!harness.ctx.text_edit_focused(), "the script let them go");
     let pane = harness.app.workspace(tab).unwrap().pane;
     assert_eq!(pane, crate::model::Pane::Grid);
-    type_text(&mut harness, "j");
+    type_keys(&mut harness, "j");
     assert_eq!(sql(&harness, tab).plan_view.cursor, 1);
     harness.press(Key::K, Modifiers::CTRL);
     harness.settle();
@@ -555,7 +546,7 @@ fn the_terminal_status_line_has_a_plan_mode_of_its_own() {
     ];
     let line = status_line(&harness);
     assert!(line.starts_with(&tree.map(String::from)), "{line:?}");
-    type_text(&mut harness, "r");
+    type_keys(&mut harness, "r");
     let raw = ["PLAN", "t tree", "yy copy plan", "ctrl+k editor"];
     let line = status_line(&harness);
     assert!(line.starts_with(&raw.map(String::from)), "{line:?}");
@@ -581,7 +572,11 @@ fn a_row_selected_before_the_plan_opens_no_row_panel() {
         workspace.row_panel = false;
         let selection = Some(crate::model::CellPos { row: 0, col: 0 });
         workspace.sql_tab_mut(id).unwrap().selection = selection;
-        assert!(sql(&harness, tab).selected_row().is_some());
+        assert!(sql(&harness, tab).selection.is_some());
+        assert!(
+            sql(&harness, tab).selected_row().is_none(),
+            "no row under a plan"
+        );
         let panel = |harness: &Harness| harness.app.workspace(tab).unwrap().row_panel;
         harness.press(Key::Enter, Modifiers::NONE);
         assert_eq!(
@@ -606,15 +601,12 @@ fn a_row_selected_before_the_plan_opens_no_row_panel() {
     }
 }
 
-#[test]
-fn yy_copies_the_raw_text_selected_as_the_copy_chord_does() {
-    let (mut harness, tab) = ran(Look::omarchy(), plan_rows(ANALYZE, false));
-    type_text(&mut harness, "r");
-    assert!(sql(&harness, tab).plan_view.raw);
+/// Drags along the first line of the raw view's text: part of it is
+/// selected.
+fn select_raw_part(harness: &mut Harness) {
     let text = harness
         .painted_rect(ANALYZE.trim_end())
         .expect("the plan's text");
-    // A drag along its first line selects part of it.
     let from = egui::pos2(text.left() + 2.0, text.top() + 6.0);
     let to = egui::pos2(text.left() + 60.0, text.top() + 6.0);
     let button = |pos, pressed| egui::Event::PointerButton {
@@ -628,9 +620,129 @@ fn yy_copies_the_raw_text_selected_as_the_copy_chord_does() {
     harness.frame(vec![egui::Event::PointerMoved(to)]);
     harness.frame(vec![button(to, false)]);
     harness.settle();
+}
+
+/// Whether `copied` is part of the plan's first line, not all of it.
+fn a_part(copied: Option<&str>) -> bool {
+    copied.is_some_and(|copied| {
+        !copied.is_empty() && copied.len() < 40 && ANALYZE.starts_with(copied)
+    })
+}
+
+#[test]
+fn yy_copies_the_raw_text_selected_as_the_copy_chord_does() {
+    let (mut harness, tab) = ran(Look::omarchy(), plan_rows(ANALYZE, false));
+    type_keys(&mut harness, "r");
+    assert!(sql(&harness, tab).plan_view.raw);
+    select_raw_part(&mut harness);
     harness.copied = None;
-    type_text(&mut harness, "yy");
-    let copied = harness.copied.clone().expect("a copy");
-    assert!(!copied.is_empty() && copied.len() < 40, "{copied:?}");
-    assert!(ANALYZE.starts_with(&copied), "{copied:?}");
+    type_keys(&mut harness, "yy");
+    assert!(a_part(harness.copied.as_deref()), "{:?}", harness.copied);
+}
+
+#[test]
+fn command_c_copies_the_raw_text_selected() {
+    let (mut harness, tab) = ran(Look::macos(), plan_rows(ANALYZE, false));
+    harness.press(Key::Num2, CONTROL_CMD);
+    assert!(sql(&harness, tab).plan_view.raw);
+    select_raw_part(&mut harness);
+    harness.copied = None;
+    harness.copy(false);
+    assert!(a_part(harness.copied.as_deref()), "{:?}", harness.copied);
+}
+
+#[test]
+fn command_c_in_the_tree_copies_the_whole_plan() {
+    let (mut harness, tab) = ran(Look::macos(), plan_rows(ANALYZE, false));
+    assert!(!sql(&harness, tab).plan_view.raw);
+    harness.copied = None;
+    harness.copy(false);
+    assert_eq!(harness.copied.as_deref(), Some(ANALYZE.trim_end()));
+}
+
+/// ⌃⌘ as a Mac reports it: Control, and the command key by both names.
+const CONTROL_CMD: Modifiers = Modifiers {
+    alt: false,
+    ctrl: true,
+    shift: false,
+    mac_cmd: true,
+    command: true,
+};
+
+#[test]
+fn the_view_chords_switch_tree_and_raw() {
+    // ⌃⌘ on macOS; Alt on Windows, where Ctrl with a digit goes to a
+    // connection's window.
+    for (look, held) in [
+        (Look::macos(), CONTROL_CMD),
+        (Look::standard(), Modifiers::ALT),
+    ] {
+        let (mut harness, tab) = ran(look, plan_rows(ANALYZE, false));
+        harness.press(Key::Num2, held);
+        assert!(sql(&harness, tab).plan_view.raw, "{}", look.name);
+        harness.press(Key::Num1, held);
+        assert!(!sql(&harness, tab).plan_view.raw, "{}", look.name);
+    }
+}
+
+#[test]
+fn the_pane_keys_give_the_plan_the_keys() {
+    let (mut harness, tab) = ran(Look::omarchy(), plan_rows(ANALYZE, false));
+    let pane = |harness: &Harness| harness.app.workspace(tab).unwrap().pane;
+    harness.press(Key::H, Modifiers::CTRL);
+    assert_eq!(pane(&harness), crate::model::Pane::Tree);
+    harness.press(Key::L, Modifiers::CTRL);
+    assert_eq!(pane(&harness), crate::model::Pane::Grid);
+    type_keys(&mut harness, "j");
+    assert_eq!(sql(&harness, tab).plan_view.cursor, 1);
+}
+
+#[test]
+fn f6_gives_the_plan_the_keys() {
+    let (mut harness, tab) = ran(Look::macos(), plan_rows(ANALYZE, false));
+    let pane = |harness: &Harness| harness.app.workspace(tab).unwrap().pane;
+    harness.app.apply(Action::GiveTreeKeys(tab));
+    harness.settle();
+    assert_eq!(pane(&harness), crate::model::Pane::Tree);
+    let mut presses = 0;
+    // The script is a stop of its own on the way, and takes the keys as
+    // a field does.
+    while pane(&harness) != crate::model::Pane::Grid || harness.ctx.text_edit_focused() {
+        assert!(presses < 12, "F6 never reached the plan");
+        harness.press(Key::F6, Modifiers::NONE);
+        presses += 1;
+    }
+    harness.press(Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(sql(&harness, tab).plan_view.cursor, 1);
+}
+
+#[test]
+fn a_click_on_the_raw_text_takes_the_keys_from_the_script() {
+    for look in Look::ALL {
+        let (mut harness, tab) = explained(Harness::new(), look, plan_rows(ANALYZE, false));
+        let id = sql(&harness, tab).id;
+        harness.app.apply(Action::PlanKey {
+            tab,
+            id,
+            key: PlanKey::Raw,
+        });
+        harness.settle();
+        assert!(harness.ctx.text_edit_focused(), "{}", look.name);
+        let text = harness
+            .painted_rect(ANALYZE.trim_end())
+            .expect("the plan's text");
+        click_at(&mut harness, text.left_top() + egui::vec2(20.0, 6.0));
+        assert!(!harness.ctx.text_edit_focused(), "{}", look.name);
+        let pane = harness.app.workspace(tab).unwrap().pane;
+        assert_eq!(pane, crate::model::Pane::Grid, "{}", look.name);
+        // The view's own keys work from there: back to the tree.
+        if look.terminal {
+            type_keys(&mut harness, "t");
+        } else if look.name == Look::macos().name {
+            harness.press(Key::Num1, CONTROL_CMD);
+        } else {
+            harness.press(Key::Num1, Modifiers::ALT);
+        }
+        assert!(!sql(&harness, tab).plan_view.raw, "{}", look.name);
+    }
 }

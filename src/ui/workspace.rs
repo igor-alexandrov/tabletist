@@ -3402,13 +3402,6 @@ fn status_line(
         .active_sql_tab()
         .and_then(crate::ui::keys::shows_plan);
     let (results_key, editor_key) = (key(Command::FocusResults), key(Command::PaneUp));
-    let plan_keys = [
-        Command::OpenPlanDetails,
-        Command::ShowPlanRaw,
-        Command::ShowPlanTree,
-        Command::CopyPlan,
-    ]
-    .map(key);
     egui::Panel::bottom(egui::Id::unique(("status-line", tab.0)))
         .exact_size(STATUS_LINE)
         .resizable(false)
@@ -3512,27 +3505,49 @@ fn status_line(
             // the text's way back to it, the switch, the copy, and the way
             // up to the script.
             let plan_mode = plan_shown.filter(|_| !ui.ctx().text_edit_focused());
-            let plan_words = [
-                msgid("details"),
-                msgid("raw"),
-                msgid("tree"),
+            let copy_plan = (
+                Command::CopyPlan,
+                // Translators: a key hint, what `yy` does to a plan
+                // shown in Results: copies all of its text.
                 msgid("copy plan"),
-            ]
-            .map(|word| word.say(locale));
-            let mut editor_hints: Vec<widgets::Hint<'_>> = if let Some(tree) = plan_mode {
-                let mut hints: Vec<widgets::Hint<'_>> = if tree {
-                    vec![
-                        (&plan_keys[0], &*plan_words[0], true),
-                        (&plan_keys[1], &*plan_words[1], true),
-                    ]
-                } else {
-                    vec![(&plan_keys[2], &*plan_words[2], true)]
-                };
-                hints.extend([
-                    (&plan_keys[3], &*plan_words[3], true),
-                    (&editor_key, &*words[7], true),
-                ]);
-                hints
+            );
+            let plan_pairs: Vec<(Command, Msgid)> = match plan_mode {
+                Some(true) => vec![
+                    (
+                        Command::OpenPlanDetails,
+                        // Translators: a key hint, what Enter does on a
+                        // plan's node: opens its details.
+                        msgid("details"),
+                    ),
+                    (
+                        Command::ShowPlanRaw,
+                        // Translators: a key hint: shows the plan as the
+                        // text PostgreSQL wrote, not as a tree.
+                        msgid("raw"),
+                    ),
+                    copy_plan,
+                ],
+                Some(false) => vec![
+                    (
+                        Command::ShowPlanTree,
+                        // Translators: a key hint: shows the plan as a
+                        // tree again, not as its text.
+                        msgid("tree"),
+                    ),
+                    copy_plan,
+                ],
+                None => Vec::new(),
+            };
+            let plan_hints: Vec<(crate::keymap::Written, std::borrow::Cow<'_, str>)> = plan_pairs
+                .into_iter()
+                .map(|(command, word)| (key(command), word.say(locale)))
+                .collect();
+            let mut editor_hints: Vec<widgets::Hint<'_>> = if plan_mode.is_some() {
+                plan_hints
+                    .iter()
+                    .map(|(key, word)| -> widgets::Hint<'_> { (key, &**word, true) })
+                    .chain([(&editor_key, &*words[7], true)])
+                    .collect()
             } else if result_keys {
                 vec![
                     (&rows_key, &*row_word, true),
@@ -3829,6 +3844,9 @@ fn status_line(
                     left += widgets::paint_label(ui, left, y, text) + gap;
                 } else if plan_mode.is_some() {
                     // A plan has the keys: its mode names it.
+                    // Translators: the terminal status line's mode while a
+                    // plan in Results has the keys, in capitals as vim's
+                    // modes are.
                     let label = msgid("PLAN").say(locale);
                     let text = Text::one(&look, TextRole::OModeLine, &label, palette.accent);
                     left += widgets::paint_label(ui, left, y, text) + gap;
