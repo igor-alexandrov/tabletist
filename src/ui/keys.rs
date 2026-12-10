@@ -515,11 +515,12 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             .is_some_and(shows_grid)
     });
     // A SQL editor's row panel is its selected row's: with none selected
-    // the panel's keys have nothing to show or hide.
+    // the panel's keys have nothing to show or hide. Nor with a plan in
+    // the rows' place: a row selected before it is no row on screen.
     let sql_row = sql.is_some_and(|(tab, id)| {
         app.workspace(tab)
             .and_then(|workspace| workspace.sql_tab(id))
-            .is_some_and(|sql| sql.selected_row().is_some())
+            .is_some_and(|sql| shows_grid(sql) && sql.selected_row().is_some())
     });
     // Space and Enter press a focused button, and the arrows move focus
     // from it; with the keyboard on the tree, on a grid or nowhere they act
@@ -3163,10 +3164,11 @@ fn letters(
         .active_sql_tab()
         .filter(|sql| shows_grid(sql))
         .map(|sql| sql.id);
-    // And, with a row of it selected, the keys of the row panel.
+    // And, with a row of it selected, the keys of the row panel: not
+    // under a plan, which stands where the rows would.
     let sql_row = workspace
         .active_sql_tab()
-        .filter(|sql| sql.selected_row().is_some())
+        .filter(|sql| shows_grid(sql) && sql.selected_row().is_some())
         .map(|sql| sql.id);
     // The table on screen while its Review SQL is open, in either of its
     // views: the panel stands under both.
@@ -3582,7 +3584,17 @@ fn letters(
         // A plan's letters, while its view shows: before the rows'.
         if let (Some(id), Some(command)) = (plan_tab, command) {
             if command == Command::CopyPlan {
-                if let Some(text) = plan_text.clone() {
+                // Text selected in the raw view is what is copied, as
+                // the window's copy copies it: egui copies a label's
+                // selection on the copy event this frame then brings.
+                let selected = ctx
+                    .with_plugin(|labels: &mut egui::text_selection::LabelSelectionState| {
+                        labels.has_selection()
+                    })
+                    .unwrap_or(false);
+                if selected {
+                    ctx.input_mut(|input| input.events.push(egui::Event::Copy));
+                } else if let Some(text) = plan_text.clone() {
                     ctx.copy_text(text);
                 }
                 continue;

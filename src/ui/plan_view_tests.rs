@@ -560,3 +560,77 @@ fn the_terminal_status_line_has_a_plan_mode_of_its_own() {
     let line = status_line(&harness);
     assert!(line.starts_with(&raw.map(String::from)), "{line:?}");
 }
+
+#[test]
+fn a_plan_with_the_keys_is_named_results() {
+    let (mut harness, tab) = ran(Look::macos(), plan_rows(ANALYZE, false));
+    harness.settle();
+    let workspace = harness.app.workspace(tab).unwrap();
+    let named = crate::ui::pane_hints::Named::of(&harness.ctx, tab, workspace);
+    assert_eq!(named, Some(crate::ui::pane_hints::Named::Results));
+    let pill = crate::ui::keyboard_pane_tests::pill(&harness);
+    assert_eq!(pill.as_deref(), Some("Results"));
+}
+
+#[test]
+fn a_row_selected_before_the_plan_opens_no_row_panel() {
+    for look in Look::ALL {
+        let (mut harness, tab) = ran(look, plan_rows(ANALYZE, false));
+        let id = sql(&harness, tab).id;
+        let workspace = harness.app.workspace_mut(tab).unwrap();
+        workspace.row_panel = false;
+        let selection = Some(crate::model::CellPos { row: 0, col: 0 });
+        workspace.sql_tab_mut(id).unwrap().selection = selection;
+        assert!(sql(&harness, tab).selected_row().is_some());
+        let panel = |harness: &Harness| harness.app.workspace(tab).unwrap().row_panel;
+        harness.press(Key::Enter, Modifiers::NONE);
+        assert_eq!(
+            sql(&harness, tab).plan_view.details,
+            Some(0),
+            "{}",
+            look.name
+        );
+        assert!(
+            !panel(&harness),
+            "{}: Enter leaves the panel shut",
+            look.name
+        );
+        // Nor does the chord that shows the panel find a row to show.
+        let held = if look.terminal {
+            Modifiers::CTRL | Modifiers::SHIFT
+        } else {
+            Modifiers::COMMAND | Modifiers::SHIFT
+        };
+        harness.press(Key::R, held);
+        assert!(!panel(&harness), "{}: the chord leaves it shut", look.name);
+    }
+}
+
+#[test]
+fn yy_copies_the_raw_text_selected_as_the_copy_chord_does() {
+    let (mut harness, tab) = ran(Look::omarchy(), plan_rows(ANALYZE, false));
+    type_text(&mut harness, "r");
+    assert!(sql(&harness, tab).plan_view.raw);
+    let text = harness
+        .painted_rect(ANALYZE.trim_end())
+        .expect("the plan's text");
+    // A drag along its first line selects part of it.
+    let from = egui::pos2(text.left() + 2.0, text.top() + 6.0);
+    let to = egui::pos2(text.left() + 60.0, text.top() + 6.0);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.frame(vec![egui::Event::PointerMoved(from)]);
+    harness.frame(vec![button(from, true)]);
+    harness.frame(vec![egui::Event::PointerMoved(to)]);
+    harness.frame(vec![button(to, false)]);
+    harness.settle();
+    harness.copied = None;
+    type_text(&mut harness, "yy");
+    let copied = harness.copied.clone().expect("a copy");
+    assert!(!copied.is_empty() && copied.len() < 40, "{copied:?}");
+    assert!(ANALYZE.starts_with(&copied), "{copied:?}");
+}
