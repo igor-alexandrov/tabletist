@@ -1661,7 +1661,9 @@ CodeRabbit's review after the rebase onto main added: a response head is
 read to 64 KiB at most; a statement whose future is dropped mid-run is
 stopped (`KILL QUERY … SYNC`, until the server says it ended) before the
 session takes the next, and when that cannot be confirmed in 5 seconds
-the next statement tries again and fails rather than run beside it; and
+the next statement tries again and fails rather than run beside it, and
+every statement sets `cancel_http_readonly_queries_on_client_close` for
+one the server had not registered when the kill came; and
 the empty line before totals and extremes ends the rows where no row can
 be empty. The `kill_status` the stop reads is checked against the mock
 only: `a_statement_dropped_mid_run_has_stopped_when_the_next_runs` checks
