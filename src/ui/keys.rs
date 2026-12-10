@@ -4,6 +4,7 @@
 //! the command does. It names no key of its own.
 
 use egui::{Key, Modifiers};
+use tabletist_core::plan_view::PlanKey;
 
 use crate::app::App;
 use crate::keymap::{Command, Keymap, Layout, Mods, Scope, Spelled, Stroke, Typed, Written};
@@ -549,6 +550,12 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             .is_some_and(|object| object.view == crate::model::ObjectView::Ddl)
     });
     let ddl = ddl_tab.is_some();
+    // A SQL editor's Results that show a plan in the rows' place, and
+    // whether its tree shows: its view has the keys the rows would.
+    let plan = sql.and_then(|(tab, id)| {
+        let tree = shows_plan(app.workspace(tab)?.sql_tab(id)?)?;
+        Some((tab, id, tree))
+    });
     // A Redis connection's window: its keys are its own, and no table's
     // or tree's.
     let redis_window = app
@@ -559,8 +566,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     let tree_arrows = !editing
         && !redis_window
         && app.workspace(active).is_some_and(|workspace| {
-            let nowhere_else =
-                !any_grid && structure.is_none() && !ddl && !workspace.history_in_front();
+            let nowhere_else = !any_grid
+                && structure.is_none()
+                && !ddl
+                && plan.is_none()
+                && !workspace.history_in_front();
             workspace.pane == crate::model::Pane::Tree || nowhere_else
         });
     // That view has the keys: the tree does not, nor a field, a button or
@@ -571,6 +581,14 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // with a cursor, not a field.
     let on_ddl = ddl_tab.filter(|_| {
         app.look.terminal && !editing && !tree_arrows && !focused && app.dialog.is_none()
+    });
+    // A plan in Results has the keys where its rows would: its view's own
+    // keys, by the same rule as the grid's.
+    let on_plan = plan.filter(|&(tab, _, _)| {
+        let results_keys = app
+            .workspace(tab)
+            .is_some_and(|workspace| workspace.pane == crate::model::Pane::Grid);
+        results_keys && !editing && !tree_arrows && !focused && app.dialog.is_none()
     });
     // The SQL editor on screen, while it has the keyboard: the completion
     // list's keys are its keys, and no other pane's. (A text field then
@@ -674,7 +692,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         &[Scope::Agents]
     } else if history {
         &[Scope::History]
-    } else if sql.is_some() && sql_grid {
+    } else if sql.is_some() && (sql_grid || plan.is_some()) {
         &[Scope::Results, Scope::SqlEditor]
     } else if sql.is_some() {
         &[Scope::SqlEditor]
@@ -1081,6 +1099,40 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 actions.push(Action::UseAsLabel { tab, id, line });
             }
         }
+        // The plan's view: the tree's cursor, folds and details by their
+        // chords, and the view's switch on either view. (Its letters are
+        // read with the letters.)
+        if let Some((tab, id, tree)) = on_plan {
+            let scope = Scope::Results;
+            let mut push = |key| actions.push(Action::PlanKey { tab, id, key });
+            if tree {
+                let moves = [Command::MoveInPlan, Command::StepInPlan];
+                for keys in moves
+                    .into_iter()
+                    .flat_map(|command| keymap.chords_now(layout, command, scope, normal))
+                {
+                    let key = match keys {
+                        "up" => PlanKey::Up,
+                        "down" => PlanKey::Down,
+                        "left" => PlanKey::Left,
+                        "right" => PlanKey::Right,
+                        _ => continue,
+                    };
+                    for _ in 0..presses(input, layout, keys).count {
+                        push(key);
+                    }
+                }
+                if on(input, Command::OpenPlanDetails, scope).fresh {
+                    push(PlanKey::Details);
+                }
+            }
+            if on(input, Command::ShowPlanTree, scope).fresh {
+                push(PlanKey::Tree);
+            }
+            if on(input, Command::ShowPlanRaw, scope).fresh {
+                push(PlanKey::Raw);
+            }
+        }
         // The terminal look's DDL view: its cursor by the arrows (its
         // letters are read with the letters), and Esc ends the selection.
         if let Some((tab, id)) = on_ddl {
@@ -1438,6 +1490,30 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             labels.has_selection()
         })
         .unwrap_or(false);
+    // A plan's copy: all of its text, from either view. Text selected in
+    // its raw view is copied as a label's, by egui.
+    if let Some((tab, id, _)) = on_plan.filter(|_| !label_text) {
+        let asked_copy = ctx.input_mut(|input| {
+            asked(
+                input,
+                &app.keymap,
+                layout,
+                Command::CopyPlan,
+                Scope::Results,
+                normal,
+            )
+            .count
+                > 0
+        });
+        let text = app
+            .workspace(tab)
+            .and_then(|workspace| workspace.sql_tab(id))
+            .and_then(|sql| sql.shown_plan())
+            .map(|(_, text)| text.to_owned());
+        if asked_copy && let Some(text) = text {
+            ctx.copy_text(text);
+        }
+    }
     if !editing && any_grid && !label_text {
         // The row's chord first: with Shift exact neither is the other's.
         // They come as the window's copy, which `presses` reads. A look
@@ -2596,9 +2672,19 @@ fn agents_here(app: &App, tab: ConnTabId) -> bool {
 }
 
 /// Whether `sql` shows a result grid for the keys to move in: its last
-/// run's rows, unless the Messages pane covers them.
+/// run's rows, unless the Messages pane covers them or a plan's view
+/// stands in their place.
 pub(crate) fn shows_grid(sql: &crate::model::SqlTab) -> bool {
-    sql.pane == crate::model::ResultPane::Results && sql.dims().0 > 0
+    sql.pane == crate::model::ResultPane::Results && sql.dims().0 > 0 && sql.shown_plan().is_none()
+}
+
+/// Whether `sql`'s Results show a plan, and if so whether its tree (not
+/// its text) shows.
+pub(crate) fn shows_plan(sql: &crate::model::SqlTab) -> Option<bool> {
+    (sql.pane == crate::model::ResultPane::Results)
+        .then(|| sql.shown_plan())
+        .flatten()
+        .map(|_| !sql.plan_view.raw)
 }
 
 /// Ends the wait of a key of several (`cc`, `gd`, `yy p`): the character
@@ -3239,6 +3325,16 @@ fn letters(
         .zip(active)
         .map(|(col, id)| crate::ui::row_panel::field_stop(tab, id, col));
     let in_json = json.is_some_and(|stop| crate::ui::json_view::has_keys(ctx, stop));
+    // A SQL editor's plan in the rows' place, while the keys are not the
+    // tree's: whether its tree shows, its tab, and its text for the copy.
+    let plan_sql = workspace
+        .active_sql_tab()
+        .filter(|sql| !tree && shows_plan(sql).is_some());
+    let plan_shows = plan_sql.and_then(shows_plan);
+    let plan_tab = plan_sql.map(|sql| sql.id);
+    let plan_text = plan_sql
+        .and_then(crate::model::SqlTab::shown_plan)
+        .map(|(_, text)| text.to_owned());
     let holds = |when: crate::keymap::When| match when {
         crate::keymap::When::JsonTree => in_json,
         // The DDL view shows no row panel: its brackets are its own
@@ -3257,6 +3353,9 @@ fn letters(
         // come before the rows' there.
         crate::keymap::When::Structure => structure_shows,
         crate::keymap::When::Ddl => ddl_shows,
+        // So does a plan's view in a result's.
+        crate::keymap::When::Plan => plan_shows.is_some(),
+        crate::keymap::When::PlanTree => plan_shows == Some(true),
         crate::keymap::When::AgentsLog => {
             agents_view(workspace) == Some(crate::model::AgentsView::Log)
         }
@@ -3480,6 +3579,19 @@ fn letters(
         take_char(ctx, char);
         waiting.clear();
         let command = command.filter(|command| !(visual && held_back(*command)));
+        // A plan's letters, while its view shows: before the rows'.
+        if let (Some(id), Some(command)) = (plan_tab, command) {
+            if command == Command::CopyPlan {
+                if let Some(text) = plan_text.clone() {
+                    ctx.copy_text(text);
+                }
+                continue;
+            }
+            if let Some(key) = plan_letter(command, char) {
+                actions.push(Action::PlanKey { tab, id, key });
+                continue;
+            }
+        }
         match (command, active) {
             // Export: the table under the tree's cursor, the row panel's
             // row (spec 4, S8), or the rows' (a table's or a result's).
@@ -4029,6 +4141,25 @@ fn letters(
         }
     }
     ctx.data_mut(|data| data.insert_temp(typed_id(), waiting));
+}
+
+/// The plan view's letter `command` as the key it is to the view.
+/// `character` is the letter that ended the command (`g` for `gg`).
+fn plan_letter(command: Command, character: char) -> Option<PlanKey> {
+    Some(match command {
+        Command::MoveInPlan => match character {
+            'k' => PlanKey::Up,
+            'g' => PlanKey::First,
+            'G' => PlanKey::Last,
+            _ => PlanKey::Down,
+        },
+        Command::StepInPlan if character == 'h' => PlanKey::Left,
+        Command::StepInPlan => PlanKey::Right,
+        Command::FoldPlanNode => PlanKey::Fold,
+        Command::ShowPlanTree => PlanKey::Tree,
+        Command::ShowPlanRaw => PlanKey::Raw,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

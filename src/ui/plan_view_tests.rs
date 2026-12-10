@@ -34,7 +34,18 @@ fn ran(look: Look, plan: StatementOutcome) -> (Harness, ConnTabId) {
 }
 
 /// [`ran`] in the window of `harness`.
-fn ran_in(mut harness: Harness, look: Look, plan: StatementOutcome) -> (Harness, ConnTabId) {
+fn ran_in(harness: Harness, look: Look, plan: StatementOutcome) -> (Harness, ConnTabId) {
+    let (mut harness, tab) = explained(harness, look, plan);
+    // The script lets the keyboard go, and Results take it.
+    harness.leave_editor();
+    harness.app.apply(Action::GridKeys(tab));
+    harness.settle();
+    (harness, tab)
+}
+
+/// A SQL editor on PostgreSQL in `look`, in the window of `harness`, that
+/// ran a typed EXPLAIN and got `plan`: the script keeps the keyboard.
+fn explained(mut harness: Harness, look: Look, plan: StatementOutcome) -> (Harness, ConnTabId) {
     harness.set_look(look);
     let tab = harness.connect_fake();
     // Only PostgreSQL's plans are read.
@@ -44,7 +55,6 @@ fn ran_in(mut harness: Harness, look: Look, plan: StatementOutcome) -> (Harness,
     harness.settle();
     harness.press(Key::Enter, Modifiers::COMMAND);
     harness.answer_sql(Ok(script_outcome(vec![plan])), None);
-    harness.app.apply(Action::GridKeys(tab));
     harness.settle();
     (harness, tab)
 }
@@ -65,12 +75,14 @@ fn shows(harness: &mut Harness, text: &str) -> bool {
     painted || node(&tree, text, Role::Label).is_some()
 }
 
-/// Types `text` as the terminal look's letters, one frame for each.
+/// Types `text` as the terminal look's letters, one frame for each: the
+/// letter's key goes down with what it types, as a keyboard sends them.
 fn type_text(harness: &mut Harness, text: &str) {
     for character in text.chars() {
-        harness.frame(vec![egui::Event::Text(character.to_string())]);
+        let name = character.to_uppercase().to_string();
+        let key = Key::from_name(&name).expect("a key of that name");
+        crate::ui::tests::type_key(harness, key, &character.to_string());
     }
-    harness.settle();
 }
 
 #[test]
@@ -162,6 +174,14 @@ fn the_omarchy_letters_walk_the_tree() {
     assert_eq!(sql(&harness, tab).plan_view.cursor, 0);
     type_text(&mut harness, "jjj");
     assert_eq!(sql(&harness, tab).plan_view.cursor, 3);
+    // `za` folds the Hash Join under the cursor, and opens it again.
+    assert!(shows(&mut harness, "Seq Scan"));
+    type_text(&mut harness, "kza");
+    assert!(!shows(&mut harness, "on book_covers c"), "za folds it");
+    type_text(&mut harness, "za");
+    assert!(shows(&mut harness, "on book_covers c"), "za opens it");
+    type_text(&mut harness, "h");
+    assert!(!shows(&mut harness, "on book_covers c"), "h folds it");
     type_text(&mut harness, "r");
     assert!(sql(&harness, tab).plan_view.raw);
     type_text(&mut harness, "t");
@@ -451,4 +471,28 @@ fn the_terminal_status_line_says_plan() {
             .map(|(text, _)| text)
             .collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn enter_opens_details_and_not_the_row_panel() {
+    for look in Look::ALL {
+        let (mut harness, tab) = ran(look, plan_rows(ANALYZE, false));
+        let panel = |harness: &Harness| harness.app.workspace(tab).unwrap().row_panel;
+        let before = panel(&harness);
+        harness.press(Key::Enter, Modifiers::NONE);
+        assert_eq!(
+            sql(&harness, tab).plan_view.details,
+            Some(0),
+            "{}",
+            look.name
+        );
+        assert_eq!(panel(&harness), before, "{}", look.name);
+        let tree = harness.settle();
+        assert!(
+            node(&tree, "Row panel", Role::Group).is_none(),
+            "{}: {:?}",
+            look.name,
+            labels(&tree)
+        );
+    }
 }

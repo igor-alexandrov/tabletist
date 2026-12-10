@@ -2005,9 +2005,15 @@ impl App {
         let ddl = workspace
             .active_object_tab()
             .is_some_and(|object| object.view == crate::model::ObjectView::Ddl);
+        // So do a plan's, while Results show it in the rows' place.
+        let plan = workspace
+            .active_sql_tab()
+            .and_then(crate::ui::keys::shows_plan);
         let holds = |when: crate::keymap::When| match when {
             crate::keymap::When::Structure => structure,
             crate::keymap::When::Ddl => ddl,
+            crate::keymap::When::Plan => plan.is_some(),
+            crate::keymap::When::PlanTree => plan == Some(true),
             _ => false,
         };
         // The prompt is Omarchy's, in whatever look it is driven.
