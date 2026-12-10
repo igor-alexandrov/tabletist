@@ -2115,6 +2115,14 @@ impl App {
             Action::MoveStructureCursor { tab, id, by } => {
                 self.move_structure_cursor(tab, id, by);
             }
+            Action::PlanKey { tab, id, key } => {
+                if let Some(sql) = self.sql_tab_mut(tab, id)
+                    && let Some(run) = sql.run.value.as_ref()
+                    && let tabletist_db::plan::ResultPlan::Plan { plan, .. } = &run.plan
+                {
+                    sql.plan_view.apply(plan, key);
+                }
+            }
             Action::SetStructureCursor { tab, id, line } => {
                 self.set_structure_cursor(tab, id, line);
             }
@@ -5919,7 +5927,7 @@ impl App {
                     .as_ref()
                     .is_some_and(|run| changed_catalog(dialect, &run.statements, &result));
                 let messages = opens_messages(&result, cancel);
-                if sql.finish_run(request, result, cancel) {
+                if sql.finish_run(request, result, cancel, dialect) {
                     sql.set_cursor(None, Reach::End);
                     sql.pane = if messages {
                         ResultPane::Messages
