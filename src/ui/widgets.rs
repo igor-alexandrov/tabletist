@@ -1182,6 +1182,48 @@ pub fn segmented(
     .inner
 }
 
+/// The words' role in a [`segmented`] control.
+fn segment_role(look: &Look) -> TextRole {
+    TextRole::pick(look, TextRole::FieldLabel, TextRole::OCaption)
+}
+
+/// How far a [`segmented`] control's track stands out round its segments.
+fn segment_pad(look: &Look) -> f32 {
+    if look.terminal { 1.0 } else { 2.0 }
+}
+
+/// Each segment's width: terminal text segments fit their words, 6 each
+/// side; macOS segments and icons sit in fixed cells of `segment`.
+fn segment_widths(ui: &Ui, segments: &[Segment<'_>], segment: egui::Vec2, look: &Look) -> Vec<f32> {
+    segments
+        .iter()
+        .map(|part| match part {
+            Segment::Text(text) | Segment::Named { text, .. } if look.terminal => {
+                measure(
+                    ui,
+                    Text::one(look, segment_role(look), text, Color32::PLACEHOLDER),
+                ) + 12.0
+            }
+            _ => segment.x,
+        })
+        .collect()
+}
+
+/// The size a [`segmented`] control of `segments` takes, its track and all.
+pub fn segmented_size(
+    ui: &Ui,
+    segments: &[Segment<'_>],
+    segment: egui::Vec2,
+    look: &Look,
+) -> egui::Vec2 {
+    let pad = segment_pad(look);
+    let widths = segment_widths(ui, segments, segment, look);
+    vec2(
+        widths.iter().sum::<f32>() + 2.0 * pad,
+        segment.y + 2.0 * pad,
+    )
+}
+
 fn segments_in(
     ui: &mut Ui,
     segments: &[Segment<'_>],
@@ -1191,24 +1233,10 @@ fn segments_in(
     look: &Look,
     palette: &Palette,
 ) -> Option<usize> {
-    let role = TextRole::pick(look, TextRole::FieldLabel, TextRole::OCaption);
-    let label = |text: &str, color| Text::one(look, role, text, color);
-    // Terminal text segments fit their words, 6 each side; macOS icons sit
-    // in fixed cells.
-    let widths: Vec<f32> = segments
-        .iter()
-        .map(|part| match part {
-            Segment::Text(text) | Segment::Named { text, .. } if look.terminal => {
-                measure(ui, label(text, Color32::PLACEHOLDER)) + 12.0
-            }
-            _ => segment.x,
-        })
-        .collect();
-    let pad = if look.terminal { 1.0 } else { 2.0 };
-    let size = vec2(
-        widths.iter().sum::<f32>() + 2.0 * pad,
-        segment.y + 2.0 * pad,
-    );
+    let label = |text: &str, color| Text::one(look, segment_role(look), text, color);
+    let widths = segment_widths(ui, segments, segment, look);
+    let pad = segment_pad(look);
+    let size = segmented_size(ui, segments, segment, look);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter().clone();
     if look.terminal {

@@ -7,7 +7,6 @@
 use std::time::Duration;
 
 use egui::{CornerRadius, Id, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
-use tabletist_core::plan_view::PlanKey;
 use tabletist_db::{Driver, Error, ScriptEnd, ScriptMode, StatementOutcome, ValueKind};
 
 use crate::backend::{CancelReason, RequestId};
@@ -598,56 +597,42 @@ fn bar_buttons(
             None => {}
         }
     }
-    // The plan's Tree | Raw, left of Copy plan.
+    // The plan's Tree | Raw, left of Copy plan, where it has the room.
     let mut left = left;
     if plan.is_some() {
-        let tree = gettext(locale, "Tree");
-        let raw = gettext(locale, "Raw");
-        let segments = [widgets::Segment::Text(&tree), widgets::Segment::Text(&raw)];
-        let size = vec2(56.0, 24.0);
-        // `segmented` pads its track by 2 on every side.
-        let (width, height) = (size.x * 2.0 + 4.0, size.y + 4.0);
-        let at = Rect::from_min_size(
-            pos2(left - 12.0 - width, center - height / 2.0),
-            vec2(width, height),
-        );
-        let name = gettext(locale, "Plan view");
-        let group = widgets::Group {
-            name: &name,
-            description: None,
-        };
-        let chosen = usize::from(sql.plan_view.raw);
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
-        if let Some(index) = widgets::segmented(
-            &mut child,
-            &segments,
-            chosen,
-            size,
-            Some(group),
-            look,
-            palette,
-        ) {
-            let key = if index == 0 {
-                PlanKey::Tree
-            } else {
-                PlanKey::Raw
-            };
-            actions.push(Action::PlanKey {
-                tab: place.tab,
-                id: sql.id,
-                key,
-            });
+        let paint = plan_paint(env);
+        let width = crate::ui::plan_view::switch_width(ui, paint);
+        if left - 12.0 - width >= start {
+            let (at, key) =
+                crate::ui::plan_view::switch(ui, (left - 12.0, center), sql.plan_view.raw, paint);
+            if let Some(key) = key {
+                actions.push(Action::PlanKey {
+                    tab: place.tab,
+                    id: sql.id,
+                    key,
+                });
+            }
+            left = at;
         }
-        left = at.left();
     }
     left - 12.0
 }
 
-/// The terminal look's Tree | Raw and its keys, at the bar's right.
-/// Returns where the bar's words must end.
+/// What the plan view draws with, from the panes' own.
+fn plan_paint<'a>(env: &Env<'a>) -> crate::ui::plan_view::Paint<'a> {
+    crate::ui::plan_view::Paint {
+        look: env.look,
+        palette: env.palette,
+        locale: env.locale,
+    }
+}
+
+/// The terminal look's Tree | Raw and its keys, at the bar's right, from
+/// where the bar's words end (`start`): the keys give way first, then the
+/// control. Returns where the words must end.
 fn plan_switch_terminal(
     ui: &mut Ui,
-    (_start, right, center): (f32, f32, f32),
+    (start, right, center): (f32, f32, f32),
     place: &Place<'_>,
     env: &Env<'_>,
     actions: &mut Vec<Action>,
@@ -659,6 +644,7 @@ fn plan_switch_terminal(
         ..
     } = *env;
     let sql = place.sql;
+    let paint = plan_paint(env);
     let keys = |command| crate::ui::keys::written(ui.ctx(), look, command);
     let hint = format!(
         "{} {} · {} {} · {} {}",
@@ -670,56 +656,31 @@ fn plan_switch_terminal(
         gettext(locale, "copy plan").to_lowercase(),
     );
     let role = widgets::secondary(look);
-    let width = widgets::paint_text_right(
-        ui,
-        right,
-        center,
-        Text::one(look, role, &hint, palette.secondary),
-    );
-    let tree = gettext(locale, "Tree").to_lowercase();
-    let raw = gettext(locale, "Raw").to_lowercase();
-    let segments = [widgets::Segment::Text(&tree), widgets::Segment::Text(&raw)];
-    let size = vec2(48.0, 20.0);
-    // The terminal's segments fit their words, 6 each side, in a track
-    // padded by 1: measured as `segmented` measures them.
-    let segment_role = TextRole::OCaption;
-    let track = [&tree, &raw]
-        .iter()
-        .map(|word| segment_role.width(ui.ctx(), look.faces, word) + 12.0)
-        .sum::<f32>()
-        + 2.0;
-    let at = Rect::from_min_size(
-        pos2(right - width - 16.0 - track, center - (size.y + 2.0) / 2.0),
-        vec2(track, size.y + 2.0),
-    );
-    let name = gettext(locale, "Plan view");
-    let group = widgets::Group {
-        name: &name,
-        description: None,
+    let hint_width = role.width(ui.ctx(), look.faces, &hint);
+    let switch_width = crate::ui::plan_view::switch_width(ui, paint);
+    let switch_right = if right - hint_width - 16.0 - switch_width >= start {
+        widgets::paint_text_right(
+            ui,
+            right,
+            center,
+            Text::one(look, role, &hint, palette.secondary),
+        );
+        right - hint_width - 16.0
+    } else if right - switch_width >= start {
+        right
+    } else {
+        return right;
     };
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
-    let chosen = usize::from(sql.plan_view.raw);
-    if let Some(index) = widgets::segmented(
-        &mut child,
-        &segments,
-        chosen,
-        size,
-        Some(group),
-        look,
-        palette,
-    ) {
-        let key = if index == 0 {
-            PlanKey::Tree
-        } else {
-            PlanKey::Raw
-        };
+    let (left, key) =
+        crate::ui::plan_view::switch(ui, (switch_right, center), sql.plan_view.raw, paint);
+    if let Some(key) = key {
         actions.push(Action::PlanKey {
             tab: place.tab,
             id: sql.id,
             key,
         });
     }
-    at.left() - 16.0
+    left - 16.0
 }
 
 /// The Results and Messages tabs from `left`, centred on `center`: a click
@@ -2285,6 +2246,7 @@ fn results(ui: &mut Ui, run: &SqlRun, place: &Place<'_>, env: &Env<'_>, actions:
         let shown = crate::ui::plan_view::Shown {
             tab,
             id: sql.id,
+            run: sql.run.loaded.map(|run| run.0),
             plan,
             text,
             view: &sql.plan_view,
@@ -2459,12 +2421,12 @@ fn results(ui: &mut Ui, run: &SqlRun, place: &Place<'_>, env: &Env<'_>, actions:
             if sql.plan_cut() && place.links.show_all {
                 words.fill(
                     msgid("Plan cut at {rows} lines. Show all reads it as a tree."),
-                    &[("{rows}", &rows.len().to_string())],
+                    &[("{rows}", &crate::i18n::number(words.locale, rows.len()))],
                 )
             } else if sql.plan_cut() {
                 words.fill(
                     msgid("Plan cut at {rows} lines."),
-                    &[("{rows}", &rows.len().to_string())],
+                    &[("{rows}", &crate::i18n::number(words.locale, rows.len()))],
                 )
             } else {
                 words.fill(

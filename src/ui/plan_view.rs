@@ -3,21 +3,23 @@
 //! the estimates far off marked, branches folding; or its text as
 //! PostgreSQL wrote it.
 
-use egui::{Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
+use egui::{Color32, CornerRadius, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
 use tabletist_core::plan_view::{PlanKey, PlanView};
-use tabletist_db::plan::Plan;
+use tabletist_db::plan::{Node, Plan};
 
-use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, numbers};
+use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, numbers, pgettext};
 use crate::keymap::Command;
 use crate::model::{Action, ConnTabId, TabId};
 use crate::theme::{Look, Palette};
-use crate::typography::{Text, TextRole};
+use crate::typography::{Laid, Text, TextRole};
 use crate::ui::widgets;
 
 /// The plan to draw and where it belongs.
 pub struct Shown<'a> {
     pub tab: ConnTabId,
     pub id: TabId,
+    /// The run the plan came from: a new run's plan starts at its top.
+    pub run: Option<u64>,
     pub plan: &'a Plan,
     pub text: &'a str,
     pub view: &'a PlanView,
@@ -73,11 +75,52 @@ fn heights(look: &Look) -> (f32, f32, f32, f32) {
 }
 
 /// The widths of the number columns: (value, bar, rows, estimate).
-fn columns(look: &Look) -> (f32, f32, f32, f32) {
+fn widths(look: &Look) -> (f32, f32, f32, f32) {
     if look.terminal {
         (100.0, 140.0, 90.0, 90.0)
     } else {
         (84.0, 120.0, 72.0, 72.0)
+    }
+}
+
+/// The narrowest the names may get before the share bars give way.
+const NAMES_AT_LEAST: f32 = 320.0;
+
+/// Where a line's parts end, left to right.
+#[derive(Clone, Copy)]
+struct Columns {
+    /// Where the twisty, the operation, what it works on and its marks
+    /// must end.
+    names: f32,
+    value: f32,
+    /// The share bar's right end and width; none where the pane is too
+    /// narrow for it.
+    bar: Option<(f32, f32)>,
+    rows: f32,
+    estimate: f32,
+}
+
+impl Columns {
+    /// The columns of a line from `left` to `right`.
+    fn of(look: &Look, left: f32, right: f32) -> Self {
+        let (value_width, bar_width, rows_width, estimate_width) = widths(look);
+        let estimate = right;
+        let rows = estimate - estimate_width;
+        let bar_right = rows - rows_width;
+        let barred = bar_right - bar_width - 12.0;
+        // The names come first: the bars go before they get too narrow.
+        let (value, bar) = if barred - value_width - 8.0 - left >= NAMES_AT_LEAST {
+            (barred, Some((bar_right, bar_width)))
+        } else {
+            (bar_right, None)
+        };
+        Self {
+            names: value - value_width - 8.0,
+            value,
+            bar,
+            rows,
+            estimate,
+        }
     }
 }
 
@@ -98,10 +141,14 @@ pub fn show(
 
 /// Milliseconds as the view writes them: 1,187 ms, 8.7 ms, 0.14 ms.
 pub fn ms(locale: Locale, value: f64) -> String {
-    format!("{} ms", decimal(locale, value))
+    fill(
+        // The unit as the rest of the app writes a duration.
+        &pgettext(locale, "duration", "{n} ms"),
+        &[("{n}", &decimal(locale, value))],
+    )
 }
 
-/// 1,187; 8.7; 0.14; 0.
+/// 1,187; 8.7; 0.14; 0, in the language's marks.
 fn decimal(locale: Locale, value: f64) -> String {
     let text = if value >= 10.0 {
         format!("{value:.0}")
@@ -116,15 +163,17 @@ fn decimal(locale: Locale, value: f64) -> String {
     numbers::group_number(locale, &text).into_owned()
 }
 
-/// 92%, 99.9%, 0.7%.
-fn percent(share: f64) -> String {
+/// 92%, 99.9%, 0.7%, in the language's decimal mark.
+fn percent(locale: Locale, share: f64) -> String {
     let value = share * 100.0;
-    if (1.0..99.0).contains(&value) {
-        format!("{value:.0}%")
+    let text = if (1.0..99.0).contains(&value) {
+        format!("{value:.0}")
     } else {
         let text = format!("{value:.1}");
-        format!("{}%", text.strip_suffix(".0").unwrap_or(&text))
-    }
+        text.strip_suffix(".0").map(str::to_owned).unwrap_or(text)
+    };
+    let point = numbers::marks(locale).1;
+    format!("{}%", text.replace('.', &point.to_string()))
 }
 
 fn rows_text(locale: Locale, rows: f64) -> String {
@@ -133,7 +182,7 @@ fn rows_text(locale: Locale, rows: f64) -> String {
 
 /// The strip over the tree: what the run took (or the planner guessed),
 /// and one bar of where the time (or the cost) goes.
-fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, paint: Paint<'_>) {
+fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_>) {
     let Paint {
         look,
         palette,
@@ -146,7 +195,7 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, paint: Paint<'_>) {
         return;
     };
     let mut stats: Vec<(String, String)> = Vec::new();
-    if plan.analyzed() {
+    if analyzed {
         if let Some(execution) = plan
             .execution_ms
             .or_else(|| root.actual.and_then(|actual| actual.total_ms))
@@ -177,7 +226,7 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, paint: Paint<'_>) {
             };
             let from_disk = fill(
                 &gettext(locale, "{percent} from disk"),
-                &[("{percent}", &percent(disk))],
+                &[("{percent}", &percent(locale, disk))],
             );
             stats.push((
                 gettext(locale, "Buffers").to_string(),
@@ -229,7 +278,7 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, paint: Paint<'_>) {
             x += width.max(label_width) + 32.0;
         }
     }
-    if !plan.analyzed() {
+    if !analyzed {
         let note = gettext(locale, "Estimates only: nothing ran.").to_string();
         x += widgets::paint_text(
             ui,
@@ -296,8 +345,22 @@ fn mark_color(plan: &Plan, node: usize, palette: &Palette) -> Color32 {
     }
 }
 
-/// Where a line's numbers end: (value, bar, bar width, rows, estimate).
-type Columns = (f32, f32, f32, f32, f32);
+/// What every line of the tree is drawn with.
+#[derive(Clone, Copy)]
+struct Lines<'a> {
+    plan: &'a Plan,
+    view: &'a PlanView,
+    /// [`Plan::analyzed`], read once a frame: it reads every node.
+    analyzed: bool,
+    columns: Columns,
+    paint: Paint<'a>,
+}
+
+/// Where egui's memory keeps the run and the cursor the tree of the
+/// editor `id` was last drawn with.
+fn tree_memory(tab: ConnTabId, id: TabId) -> egui::Id {
+    egui::Id::unique(("plan-tree", tab.0, id.0))
+}
 
 fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &mut Vec<Action>) {
     let Paint {
@@ -308,17 +371,19 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
     let Shown {
         tab,
         id,
+        run,
         plan,
         view,
         ..
     } = *shown;
+    let analyzed = plan.analyzed();
     let (summary_height, header_height, line_height, footer_height) = heights(look);
-    let (_, bar_width, rows_width, estimate_width) = columns(look);
     let side = 16.0;
     summary(
         ui,
         Rect::from_min_size(rect.min, vec2(rect.width(), summary_height)),
         plan,
+        analyzed,
         paint,
     );
     // The header.
@@ -326,13 +391,9 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
         pos2(rect.left(), rect.top() + summary_height),
         vec2(rect.width(), header_height),
     );
-    let right = header.right() - side;
-    let estimate_right = right;
-    let rows_right = estimate_right - estimate_width;
-    let bar_right = rows_right - rows_width;
-    let value_right = bar_right - bar_width - 12.0;
+    let columns = Columns::of(look, header.left(), header.right() - side);
     let center = header.center().y;
-    let (value_name, rows_name, estimate_name) = match (plan.timed, plan.analyzed()) {
+    let (value_name, rows_name, estimate_name) = match (plan.timed, analyzed) {
         (true, _) => (msgid("Time (self)"), msgid("Rows"), msgid("Estimate")),
         (false, true) => (msgid("Cost (self)"), msgid("Rows"), msgid("Estimate")),
         (false, false) => (msgid("Cost (self)"), msgid("Rows (est.)"), msgid("Width")),
@@ -347,9 +408,9 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
         )
     };
     widgets::paint_text(ui, header.left() + side, center, head(msgid("Operation")));
-    widgets::paint_text_right(ui, value_right, center, head(value_name));
-    widgets::paint_text_right(ui, rows_right, center, head(rows_name));
-    widgets::paint_text_right(ui, estimate_right, center, head(estimate_name));
+    widgets::paint_text_right(ui, columns.value, center, head(value_name));
+    widgets::paint_text_right(ui, columns.rows, center, head(rows_name));
+    widgets::paint_text_right(ui, columns.estimate, center, head(estimate_name));
     widgets::hline(ui, header.x_range(), header.bottom() - 0.5, palette.outline);
     // The footer.
     let footer = Rect::from_min_max(pos2(rect.left(), rect.bottom() - footer_height), rect.max);
@@ -419,93 +480,107 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
     );
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt("plan-tree").max_rect(body));
     child.set_clip_rect(body.intersect(ui.clip_rect()));
-    let cursor_moved = {
-        let memory = egui::Id::unique(("plan-cursor", tab.0, id.0));
-        let before = child.ctx().data(|data| data.get_temp::<usize>(memory));
-        child
-            .ctx()
-            .data_mut(|data| data.insert_temp(memory, view.cursor));
-        before != Some(view.cursor)
-    };
-    egui::ScrollArea::vertical()
+    // A new run's plan starts at its top; a cursor that moved is brought
+    // into view.
+    let memory = tree_memory(tab, id);
+    let before = child
+        .ctx()
+        .data(|data| data.get_temp::<(Option<u64>, usize)>(memory));
+    child
+        .ctx()
+        .data_mut(|data| data.insert_temp(memory, (run, view.cursor)));
+    let fresh = before.map(|(ran, _)| ran) != Some(run);
+    let cursor_moved = fresh || before.map(|(_, cursor)| cursor) != Some(view.cursor);
+    let mut area = egui::ScrollArea::vertical()
         .id_salt(("plan-lines", tab.0, id.0))
-        .auto_shrink([false, false])
-        .show(&mut child, |ui| {
-            // The lines meet: no gap between one's fill and the next.
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for node in view.visible(plan) {
-                let details = view.details == Some(node);
-                let height = line_height
-                    + if details {
-                        detail_height(plan, node, look)
-                    } else {
-                        0.0
-                    };
-                let (line, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-                let row = Rect::from_min_size(line.min, vec2(line.width(), line_height));
-                let selected = view.cursor == node;
-                if selected {
-                    ui.painter()
-                        .rect_filled(line, CornerRadius::ZERO, palette.selection);
-                    let edge = Rect::from_min_size(
-                        line.min,
-                        vec2(if look.terminal { 2.0 } else { 3.0 }, line.height()),
-                    );
-                    ui.painter()
-                        .rect_filled(edge, CornerRadius::ZERO, palette.accent);
-                    if cursor_moved {
-                        ui.scroll_to_rect(line, None);
-                    }
-                }
-                let columns = (
-                    value_right,
-                    bar_right,
-                    bar_width,
-                    rows_right,
-                    estimate_right,
+        .auto_shrink([false, false]);
+    if fresh {
+        area = area.vertical_scroll_offset(0.0);
+    }
+    let lines = Lines {
+        plan,
+        view,
+        analyzed,
+        columns,
+        paint,
+    };
+    area.show(&mut child, |ui| {
+        // The lines meet: no gap between one's fill and the next.
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for node in view.visible(plan) {
+            let item = &plan.nodes[node];
+            let details = (view.details == Some(node)).then(|| Details::lay(ui, item, paint));
+            let height = line_height + details.as_ref().map_or(0.0, Details::height);
+            let (line, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+            let row = Rect::from_min_size(line.min, vec2(line.width(), line_height));
+            let selected = view.cursor == node;
+            if selected {
+                ui.painter()
+                    .rect_filled(line, CornerRadius::ZERO, palette.selection);
+                let edge = Rect::from_min_size(
+                    line.min,
+                    vec2(if look.terminal { 2.0 } else { 3.0 }, line.height()),
                 );
-                let twisty = draw_line(ui, row, plan, node, view, paint, columns);
-                if details {
-                    draw_details(
-                        ui,
-                        Rect::from_min_max(pos2(line.left(), row.bottom()), line.max),
-                        plan,
-                        node,
-                        paint,
-                    );
-                }
-                if response.clicked() {
-                    let on_twisty = response
-                        .interact_pointer_pos()
-                        .is_some_and(|at| twisty.contains(at));
-                    let key = if on_twisty {
-                        PlanKey::Twisty(node)
-                    } else {
-                        PlanKey::At(node)
-                    };
-                    actions.push(Action::PlanKey { tab, id, key });
-                    // A click gives Results the keys, as a click in the
-                    // DDL view does: the arrows walk the tree.
-                    actions.push(Action::GridKeys(tab));
-                }
-                if !look.terminal {
-                    widgets::hline(ui, line.x_range(), line.bottom() - 0.5, palette.outline);
+                ui.painter()
+                    .rect_filled(edge, CornerRadius::ZERO, palette.accent);
+                if cursor_moved {
+                    ui.scroll_to_rect(line, None);
                 }
             }
-        });
+            let twisty = draw_line(ui, row, node, &lines);
+            if let Some(details) = details {
+                let under = Rect::from_min_max(pos2(line.left(), row.bottom()), line.max);
+                details.paint(ui, under, item, look);
+            }
+            // A screen reader reads each line as an item of a tree.
+            let folded = view.is_folded(plan, node);
+            response.widget_info(|| {
+                WidgetInfo::selected(egui::Role::TreeItem, true, selected, &item.operation)
+            });
+            ui.ctx().accesskit_node_builder(response.id, |builder| {
+                builder.set_level(item.depth + 1);
+                if !item.children.is_empty() {
+                    builder.set_expanded(!folded);
+                }
+                let summary = plan.summary(node);
+                if !summary.is_empty() {
+                    builder.set_description(summary);
+                }
+            });
+            if response.clicked() {
+                let on_twisty = twisty.is_some_and(|twisty| {
+                    response
+                        .interact_pointer_pos()
+                        .is_some_and(|at| twisty.contains(at))
+                });
+                let key = if on_twisty {
+                    PlanKey::Twisty(node)
+                } else {
+                    PlanKey::At(node)
+                };
+                actions.push(Action::PlanKey { tab, id, key });
+                // A click gives Results the keys, as a click in the
+                // DDL view does: the arrows walk the tree.
+                actions.push(Action::GridKeys(tab));
+            }
+            if !look.terminal {
+                widgets::hline(ui, line.x_range(), line.bottom() - 0.5, palette.outline);
+            }
+        }
+    });
 }
 
-/// Draws one node's line. Returns its twisty's rect, for a click.
-fn draw_line(
-    ui: &mut Ui,
-    row: Rect,
-    plan: &Plan,
-    node: usize,
-    view: &PlanView,
-    paint: Paint<'_>,
-    (value_right, bar_right, bar_width, rows_right, estimate_right): Columns,
-) -> Rect {
+/// Draws one node's line. Returns its twisty's rect, for a click: a
+/// branch's only, as a leaf has nothing to fold.
+fn draw_line(ui: &mut Ui, row: Rect, node: usize, lines: &Lines<'_>) -> Option<Rect> {
+    let Lines {
+        plan,
+        view,
+        analyzed,
+        columns,
+        paint,
+    } = *lines;
     let Paint {
         look,
         palette,
@@ -515,41 +590,35 @@ fn draw_line(
     let center = row.center().y;
     let indent = if look.terminal { 20.0 } else { 18.0 };
     let mut x = row.left() + 16.0 + item.depth as f32 * indent;
+    let branch = !item.children.is_empty();
     let folded = view.is_folded(plan, node);
-    let twisty_text = match (item.children.is_empty(), folded) {
-        (true, _) => {
+    // The names stop where the numbers start.
+    let names = Rect::from_min_max(row.min, pos2(columns.names, row.max.y));
+    let painter = ui.painter().with_clip_rect(names.intersect(ui.clip_rect()));
+    let paint_left = |text: Text, x: f32| text.layout(ui.ctx()).paint_left(&painter, x, center);
+    let twisty_text = match (branch, folded) {
+        (false, _) => {
             if look.terminal {
                 "·"
             } else {
                 ""
             }
         }
-        (false, true) => "▸",
-        (false, false) => "▾",
+        (true, true) => "▸",
+        (true, false) => "▾",
     };
-    let twisty = Rect::from_min_size(pos2(x - 2.0, row.top()), vec2(16.0, row.height()));
-    widgets::paint_text(
-        ui,
-        x,
-        center,
+    let twisty =
+        branch.then(|| Rect::from_min_size(pos2(x - 2.0, row.top()), vec2(16.0, row.height())));
+    paint_left(
         paint.text(paint.secondary(), twisty_text, palette.secondary),
+        x,
     );
     x += 16.0;
     if let Some(label) = &item.label {
-        x += widgets::paint_text(
-            ui,
-            x,
-            center,
-            paint.text(paint.secondary(), label, palette.secondary),
-        ) + 6.0;
+        x += paint_left(paint.text(paint.secondary(), label, palette.secondary), x) + 6.0;
     }
-    x += widgets::paint_text(
-        ui,
-        x,
-        center,
-        paint.text(paint.strong(), &item.operation, palette.text),
-    ) + 6.0;
-    let sub = if folded && !item.children.is_empty() {
+    x += paint_left(paint.text(paint.strong(), &item.operation, palette.text), x) + 6.0;
+    let sub = if folded && branch {
         let count = plan.descendants(node);
         // Each pair written in its own ngettext call, so both are extracted.
         let inside = if plan.timed {
@@ -574,14 +643,8 @@ fn draw_line(
     } else {
         plan.summary(node)
     };
-    let clip = Rect::from_min_max(row.min, pos2(value_right - 120.0, row.max.y));
-    let painter = ui.painter().with_clip_rect(clip.intersect(ui.clip_rect()));
-    let laid = paint
-        .text(paint.secondary(), &sub, palette.secondary)
-        .layout(ui.ctx());
-    let sub_width = laid.paint_left(&painter, x, center);
-    x += sub_width + 8.0;
-    // The marks.
+    // The marks: they keep their room, and what the node works on is cut
+    // to what is left.
     let mut marks: Vec<(String, Color32)> = Vec::new();
     if plan.hottest == Some(node) {
         let of = if plan.timed {
@@ -592,7 +655,7 @@ fn draw_line(
         marks.push((
             fill(
                 &of.say(locale),
-                &[("{percent}", &percent(plan.share(node)))],
+                &[("{percent}", &percent(locale, plan.share(node)))],
             ),
             palette.danger,
         ));
@@ -606,33 +669,49 @@ fn draw_line(
         );
         marks.push((off, palette.warning));
     }
-    for (mark, color) in marks {
-        let text = if look.terminal {
-            format!("[{mark}]")
-        } else {
-            mark.clone()
-        };
-        let laid = paint.text(paint.secondary(), &text, color).layout(ui.ctx());
+    let (chip_side, mark_gap) = if look.terminal {
+        (0.0, 8.0)
+    } else {
+        (6.0, 14.0)
+    };
+    let marks: Vec<(String, Laid, Color32)> = marks
+        .into_iter()
+        .map(|(mark, color)| {
+            let text = if look.terminal {
+                format!("[{mark}]")
+            } else {
+                mark.clone()
+            };
+            let laid = paint.text(paint.secondary(), &text, color).layout(ui.ctx());
+            (mark, laid, color)
+        })
+        .collect();
+    let marks_width: f32 = marks
+        .iter()
+        .map(|(_, laid, _)| laid.width() + chip_side + mark_gap)
+        .sum();
+    let role = paint.secondary();
+    let room = (columns.names - x - marks_width).max(0.0);
+    let sub = crate::ui::grid::ellipsize(&sub, room, false, |text| {
+        role.width(ui.ctx(), look.faces, text)
+    });
+    if !sub.is_empty() {
+        x += paint_left(paint.text(role, &sub, palette.secondary), x) + 8.0;
+    }
+    for (mark, laid, color) in marks {
         if !look.terminal {
             let chip = Rect::from_center_size(
-                pos2(x + laid.width() / 2.0, center),
-                vec2(laid.width() + 12.0, 18.0),
+                pos2(x + chip_side + laid.width() / 2.0, center),
+                vec2(laid.width() + 2.0 * chip_side, 18.0),
             );
-            painter.rect_filled(
-                chip.translate(vec2(6.0, 0.0)),
-                CornerRadius::same(8),
-                color.gamma_multiply(0.15),
-            );
-            x += 6.0;
+            painter.rect_filled(chip, CornerRadius::same(8), color.gamma_multiply(0.15));
         }
+        x += chip_side;
         let width = laid.paint_left(&painter, x, center);
         // The mark's words, without the terminal's brackets.
-        widgets::announce(
-            ui,
-            Rect::from_center_size(pos2(x + width / 2.0, center), vec2(width.max(1.0), 16.0)),
-            &mark,
-        );
-        x += width + if look.terminal { 8.0 } else { 14.0 };
+        let at = Rect::from_center_size(pos2(x + width / 2.0, center), vec2(width.max(1.0), 16.0));
+        widgets::announce(ui, at.intersect(names), &mark);
+        x += width + mark_gap;
     }
     // The numbers.
     let hot = plan.hottest == Some(node);
@@ -645,46 +724,29 @@ fn draw_line(
     let value_color = if hot { palette.danger } else { palette.text };
     widgets::paint_text_right(
         ui,
-        value_right,
+        columns.value,
         center,
         paint.text(value_role, value.as_deref().unwrap_or(""), value_color),
     );
-    let bar = Rect::from_min_max(
-        pos2(bar_right - bar_width, center - 4.0),
-        pos2(bar_right, center + 4.0),
-    );
-    let round = CornerRadius::same(if look.terminal { 0 } else { 4 });
-    ui.painter().rect_filled(bar, round, palette.outline);
-    let share = plan.share(node) as f32;
-    if share > 0.0 {
-        let fill_rect =
-            Rect::from_min_size(bar.min, vec2((bar.width() * share).max(2.0), bar.height()));
-        ui.painter()
-            .rect_filled(fill_rect, round, mark_color(plan, node, palette));
-    }
-    let (rows, estimate) = match (item.actual, item.estimate) {
-        (Some(actual), estimate) => {
-            let mut rows = rows_text(locale, actual.rows);
-            if actual.loops > 1.0 {
-                rows = format!("{rows} × {}", numbers::number(locale, actual.loops as u64));
-            }
-            (
-                rows,
-                estimate.map(|estimate| rows_text(locale, estimate.rows)),
-            )
+    if let Some((bar_right, bar_width)) = columns.bar {
+        let bar = Rect::from_min_max(
+            pos2(bar_right - bar_width, center - 4.0),
+            pos2(bar_right, center + 4.0),
+        );
+        let round = CornerRadius::same(if look.terminal { 0 } else { 4 });
+        ui.painter().rect_filled(bar, round, palette.outline);
+        let share = plan.share(node) as f32;
+        if share > 0.0 {
+            let fill_rect =
+                Rect::from_min_size(bar.min, vec2((bar.width() * share).max(2.0), bar.height()));
+            ui.painter()
+                .rect_filled(fill_rect, round, mark_color(plan, node, palette));
         }
-        (None, Some(estimate)) if !plan.analyzed() => (
-            rows_text(locale, estimate.rows),
-            Some(numbers::number(locale, estimate.width)),
-        ),
-        (None, estimate) => (
-            String::new(),
-            estimate.map(|estimate| rows_text(locale, estimate.rows)),
-        ),
-    };
+    }
+    let (rows, estimate) = numbers_of(item, analyzed, locale);
     widgets::paint_text_right(
         ui,
-        rows_right,
+        columns.rows,
         center,
         paint.text(paint.mono(), &rows, palette.text),
     );
@@ -695,7 +757,7 @@ fn draw_line(
     };
     widgets::paint_text_right(
         ui,
-        estimate_right,
+        columns.estimate,
         center,
         paint.text(
             paint.mono(),
@@ -703,39 +765,106 @@ fn draw_line(
             estimate_color,
         ),
     );
-    widgets::announce(ui, row, &item.operation);
     twisty
 }
 
-/// How tall a node's details are: a line for each of its lines.
-fn detail_height(plan: &Plan, node: usize, look: &Look) -> f32 {
-    let line = if look.terminal { 20.0 } else { 18.0 };
-    plan.nodes[node].properties.len() as f32 * line + 12.0
+/// A line's rows and what the planner guessed: its rows when it ran, or
+/// its width when nothing ran.
+fn numbers_of(item: &Node, analyzed: bool, locale: Locale) -> (String, Option<String>) {
+    match (item.actual, item.estimate) {
+        (Some(actual), estimate) => {
+            let mut rows = rows_text(locale, actual.rows);
+            if actual.loops > 1.0 {
+                rows = format!("{rows} × {}", numbers::number(locale, actual.loops as u64));
+            }
+            (
+                rows,
+                estimate.map(|estimate| rows_text(locale, estimate.rows)),
+            )
+        }
+        (None, Some(estimate)) if !analyzed => (
+            rows_text(locale, estimate.rows),
+            Some(numbers::number(locale, estimate.width)),
+        ),
+        (None, estimate) => (
+            String::new(),
+            estimate.map(|estimate| rows_text(locale, estimate.rows)),
+        ),
+    }
 }
 
-/// A node's lines under its own: each name, then its value as written.
-fn draw_details(ui: &mut Ui, rect: Rect, plan: &Plan, node: usize, paint: Paint<'_>) {
-    let Paint { look, palette, .. } = paint;
-    let item = &plan.nodes[node];
-    let line = if look.terminal { 20.0 } else { 18.0 };
-    let indent = if look.terminal { 20.0 } else { 18.0 };
-    let left = rect.left() + 16.0 + item.depth as f32 * indent + 36.0;
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    for (index, property) in item.properties.iter().enumerate() {
-        let center = rect.top() + 6.0 + line * (index as f32 + 0.5);
-        let name = paint
-            .text(paint.secondary(), &property.name, palette.secondary)
-            .layout(ui.ctx());
-        name.paint_left(&painter, left, center);
-        let value = paint
-            .text(paint.mono(), &property.value, palette.text)
-            .layout(ui.ctx());
-        value.paint_left(&painter, left + 200.0, center);
-        widgets::announce(
-            ui,
-            Rect::from_center_size(pos2(left + 100.0, center), vec2(200.0, line)),
-            &property.name,
-        );
+/// A node's lines under its own, laid out: each name, then its value as
+/// written, which may run over more than one line.
+struct Details {
+    /// How far right of the names the values start.
+    values_at: f32,
+    /// The height of a one-line value.
+    line: f32,
+    lines: Vec<(Laid, Laid, f32)>,
+}
+
+impl Details {
+    fn lay(ui: &Ui, item: &Node, paint: Paint<'_>) -> Self {
+        let Paint { look, palette, .. } = paint;
+        let line = if look.terminal { 20.0 } else { 18.0 };
+        let lines: Vec<(Laid, Laid, f32)> = item
+            .properties
+            .iter()
+            .map(|property| {
+                let name = paint
+                    .text(paint.secondary(), &property.name, palette.secondary)
+                    .layout(ui.ctx());
+                let value = paint
+                    .text(paint.mono(), &property.value, palette.text)
+                    .layout(ui.ctx());
+                let height = value.height().max(line);
+                (name, value, height)
+            })
+            .collect();
+        let widest = lines
+            .iter()
+            .map(|(name, _, _)| name.width())
+            .fold(0.0_f32, f32::max);
+        // The board's values stand about 172 right of the names.
+        let least = if look.terminal { 212.0 } else { 172.0 };
+        Self {
+            values_at: (widest + 32.0).max(least),
+            line,
+            lines,
+        }
+    }
+
+    fn height(&self) -> f32 {
+        self.lines.iter().map(|(_, _, height)| height).sum::<f32>() + 12.0
+    }
+
+    fn paint(self, ui: &Ui, rect: Rect, item: &Node, look: &Look) {
+        let indent = if look.terminal { 20.0 } else { 18.0 };
+        let left = rect.left() + 16.0 + item.depth as f32 * indent + 36.0;
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        let mut top = rect.top() + 6.0;
+        for (name, value, height) in self.lines {
+            // The name stands level with the value's first line.
+            let center = top + self.line / 2.0;
+            let text = name.galley.text().to_owned();
+            name.paint_left(&painter, left, center);
+            let x = left + self.values_at;
+            match value.galley.rows.as_slice() {
+                [_] => {
+                    value.paint_left(&painter, x, center);
+                }
+                rows => {
+                    let first = rows.first().map_or(self.line, |row| row.size.y);
+                    value.paint(&painter, pos2(x, center - first / 2.0));
+                }
+            }
+            widgets::announce(
+                ui,
+                Rect::from_min_size(pos2(left, top), vec2(self.values_at, height)),
+                &text,
+            );
+            top += height;
+        }
     }
 }
 
@@ -755,17 +884,25 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) {
             .max_rect(body.shrink2(vec2(16.0, 10.0))),
     );
     child.set_clip_rect(body.intersect(ui.clip_rect()));
-    egui::ScrollArea::both()
+    // A new run's text starts at its top.
+    let memory = egui::Id::unique(("plan-raw", shown.tab.0, shown.id.0));
+    let before = ui.data(|data| data.get_temp::<Option<u64>>(memory));
+    ui.data_mut(|data| data.insert_temp(memory, shown.run));
+    let mut area = egui::ScrollArea::both()
         .id_salt(("plan-raw", shown.tab.0, shown.id.0))
-        .auto_shrink([false, false])
-        .show(&mut child, |ui| {
-            // A label that can be selected, as the JSON view's lines are:
-            // not a field, so the keys stay the plan view's.
-            let laid = paint
-                .text(paint.mono(), shown.text, palette.text)
-                .layout(ui.ctx());
-            ui.add(egui::Label::new(laid.galley).selectable(true).extend());
-        });
+        .auto_shrink([false, false]);
+    if before != Some(shown.run) {
+        area = area.scroll_offset(vec2(0.0, 0.0));
+    }
+    area.show(&mut child, |ui| {
+        // A label that can be selected, as the JSON view's lines are:
+        // not a field, so the keys stay the plan view's. Laid out
+        // unwrapped, as PostgreSQL wrote it.
+        let laid = paint
+            .text(paint.mono(), shown.text, palette.text)
+            .layout(ui.ctx());
+        ui.add(egui::Label::new(laid.galley).selectable(true));
+    });
     widgets::hline(ui, footer.x_range(), footer.top() + 0.5, palette.outline);
     let note = gettext(
         locale,
@@ -781,4 +918,75 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) {
             palette.secondary,
         ),
     );
+}
+
+/// The Tree | Raw control's words, as the look writes them.
+fn switch_words(paint: Paint<'_>) -> (String, String) {
+    (
+        paint.said(gettext(paint.locale, "Tree").into_owned()),
+        paint.said(gettext(paint.locale, "Raw").into_owned()),
+    )
+}
+
+/// One segment's cell in the Tree | Raw control.
+fn switch_segment(look: &Look) -> egui::Vec2 {
+    if look.terminal {
+        vec2(48.0, 20.0)
+    } else {
+        vec2(56.0, 24.0)
+    }
+}
+
+/// How wide the Tree | Raw control is.
+pub fn switch_width(ui: &Ui, paint: Paint<'_>) -> f32 {
+    let (tree, raw) = switch_words(paint);
+    let segments = [widgets::Segment::Text(&tree), widgets::Segment::Text(&raw)];
+    widgets::segmented_size(ui, &segments, switch_segment(paint.look), paint.look).x
+}
+
+/// The Tree | Raw control, its right end at `right`, centred on `center`,
+/// with Raw chosen where `raw`. Returns its left end and what a click on
+/// it asks for.
+pub fn switch(
+    ui: &mut Ui,
+    (right, center): (f32, f32),
+    raw: bool,
+    paint: Paint<'_>,
+) -> (f32, Option<PlanKey>) {
+    let Paint {
+        look,
+        palette,
+        locale,
+    } = paint;
+    let (tree, raw_word) = switch_words(paint);
+    let segments = [
+        widgets::Segment::Text(&tree),
+        widgets::Segment::Text(&raw_word),
+    ];
+    let segment = switch_segment(look);
+    let size = widgets::segmented_size(ui, &segments, segment, look);
+    let at = Rect::from_min_size(pos2(right - size.x, center - size.y / 2.0), size);
+    let name = gettext(locale, "Plan view");
+    let group = widgets::Group {
+        name: &name,
+        description: None,
+    };
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt("plan-switch").max_rect(at));
+    let chosen = widgets::segmented(
+        &mut child,
+        &segments,
+        usize::from(raw),
+        segment,
+        Some(group),
+        look,
+        palette,
+    );
+    let key = chosen.map(|index| {
+        if index == 0 {
+            PlanKey::Tree
+        } else {
+            PlanKey::Raw
+        }
+    });
+    (at.left(), key)
 }

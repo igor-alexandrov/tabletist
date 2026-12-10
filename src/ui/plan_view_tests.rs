@@ -30,7 +30,11 @@ fn plan_rows(text: &str, truncated: bool) -> StatementOutcome {
 /// A SQL editor on PostgreSQL in `look` that ran a typed EXPLAIN and got
 /// `plan`, with Results holding the keys.
 fn ran(look: Look, plan: StatementOutcome) -> (Harness, ConnTabId) {
-    let mut harness = Harness::new();
+    ran_in(Harness::new(), look, plan)
+}
+
+/// [`ran`] in the window of `harness`.
+fn ran_in(mut harness: Harness, look: Look, plan: StatementOutcome) -> (Harness, ConnTabId) {
     harness.set_look(look);
     let tab = harness.connect_fake();
     // Only PostgreSQL's plans are read.
@@ -201,4 +205,115 @@ fn a_cut_plan_shows_its_rows_and_says_why() {
         "{:?}",
         labels(&harness.settle())
     );
+}
+
+/// Clicks the pointer at `at`.
+fn click_at(harness: &mut Harness, at: egui::Pos2) {
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.frame(vec![egui::Event::PointerMoved(at)]);
+    harness.frame(vec![press(true)]);
+    harness.frame(vec![press(false)]);
+    harness.settle();
+}
+
+#[test]
+fn a_narrow_pane_keeps_the_marks() {
+    for look in Look::ALL {
+        let narrow = Harness::with_size(egui::vec2(900.0, 800.0));
+        let (mut harness, _tab) = ran_in(narrow, look, plan_rows(ANALYZE, false));
+        assert!(shows(&mut harness, "1,187 ms"), "{}", look.name);
+        for mark in ["92% of time", "152× off"] {
+            let tree = harness.settle();
+            assert!(
+                node(&tree, mark, Role::Label).is_some(),
+                "{mark} in {}: {:?}",
+                look.name,
+                labels(&tree)
+            );
+            // And painted whole, not cut off by the numbers.
+            let painted = if look.terminal {
+                format!("[{mark}]")
+            } else {
+                mark.to_owned()
+            };
+            let whole = harness
+                .clipped_text
+                .iter()
+                .any(|(text, rect, clip)| *text == painted && clip.contains_rect(*rect));
+            assert!(whole, "{mark} in {}", look.name);
+        }
+    }
+}
+
+#[test]
+fn a_click_on_a_line_moves_the_cursor_there() {
+    for look in Look::ALL {
+        let (mut harness, tab) = ran(look, plan_rows(ANALYZE, false));
+        harness.click("Hash Join");
+        assert_eq!(sql(&harness, tab).plan_view.cursor, 2, "{}", look.name);
+        assert!(
+            !shows(&mut harness, "on publishers p"),
+            "a click on the line folds nothing"
+        );
+    }
+}
+
+#[test]
+fn a_click_on_a_branch_s_twisty_opens_and_folds_it() {
+    let (mut harness, tab) = ran(Look::omarchy(), plan_rows(ANALYZE, false));
+    harness.settle();
+    let folded = harness.painted_rect("▸").expect("the Hash's twisty");
+    click_at(&mut harness, folded.center());
+    assert_eq!(sql(&harness, tab).plan_view.cursor, 4);
+    assert!(shows(&mut harness, "on publishers p"), "the click opens it");
+    click_at(&mut harness, folded.center());
+    assert!(
+        !shows(&mut harness, "on publishers p"),
+        "and folds it again"
+    );
+}
+
+#[test]
+fn copy_plan_copies_all_of_postgres_s_text() {
+    let (mut harness, _tab) = ran(Look::macos(), plan_rows(ANALYZE, false));
+    harness.copied = None;
+    harness.click("Copy plan");
+    assert_eq!(harness.copied.as_deref(), Some(ANALYZE.trim_end()));
+}
+
+#[test]
+fn the_tree_and_raw_control_shows_the_text() {
+    for look in Look::ALL {
+        let (mut harness, tab) = ran(look, plan_rows(ANALYZE, false));
+        let raw = if look.terminal { "raw" } else { "Raw" };
+        let tree = harness.settle();
+        let segment = node(&tree, raw, Role::RadioButton)
+            .unwrap_or_else(|| panic!("{raw} in {}: {:?}", look.name, labels(&tree)));
+        harness.frame(vec![egui::Event::AccessKitActionRequest(
+            egui::accesskit::ActionRequest {
+                target_tree: egui::accesskit::TreeId::ROOT,
+                target_node: segment,
+                action: egui::accesskit::Action::Click,
+                data: None,
+            },
+        )]);
+        harness.settle();
+        assert!(sql(&harness, tab).plan_view.raw, "{}", look.name);
+        let drawn = harness
+            .painted
+            .iter()
+            .any(|(painted, _)| painted.contains("Planning Time: 3.104 ms"));
+        assert!(drawn, "{}", look.name);
+    }
+}
+
+#[test]
+fn the_terminal_bar_says_the_plan_s_keys() {
+    let (mut harness, _tab) = ran(Look::omarchy(), plan_rows(ANALYZE, false));
+    assert!(shows(&mut harness, "t tree · r raw · yy copy plan"));
 }
