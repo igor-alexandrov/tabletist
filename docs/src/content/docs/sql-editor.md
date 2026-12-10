@@ -101,6 +101,16 @@ changed and how long it took, or the database's error with the
 statement's line, and the column too when the database names the place. A read-write run ends with whether it was committed or rolled
 back.
 
+## Plans
+
+Run an `EXPLAIN` on PostgreSQL and Results shows the plan as a tree in place of its rows. Each line is one operation, with the time it took itself, its children's left out and its loops counted. With plain `EXPLAIN`, nothing runs, and each line shows its cost instead.
+
+The operation that takes the most is marked in red with its share ("92% of time"). An estimate that is ten times off or more, either way, is marked in yellow ("152× off"). Branches that take little start folded.
+
+:look[Use :key[Up] and :key[Down] to move, :key[Left] and :key[Right] to fold and open, and :key[Return] to see an operation's details. **Tree** (:key[Ctrl+Cmd+1]) and **Raw** (:key[Ctrl+Cmd+2]) switch between the tree and the plan as PostgreSQL wrote it, and **Copy plan** (:key[Mod+C]) copies all of it, or only the selected text in Raw.]{mac}:look[Use :key[Up] and :key[Down] to move, :key[Left] and :key[Right] to fold and open, and :key[Enter] to see an operation's details. **Tree** (:key[Alt+1]) and **Raw** (:key[Alt+2]) switch between the tree and the plan as PostgreSQL wrote it, and **Copy plan** (:key[Ctrl+C]) copies all of it, or only the selected text in Raw.]{win linux}:look[With the keyboard on the results (:key[Ctrl+J]; :key[Ctrl+K] goes back to the script), the status line says PLAN. `j`/`k` move, `h`/`l` fold and open, `za` folds, `gg` and `G` go to the first and last line, and `enter` shows an operation's details. `t` shows the tree, `r` the plan as PostgreSQL wrote it, and `yy` copies the plan.]{omarchy}
+
+Text plans and `FORMAT JSON` plans both show as a tree. A text plan longer than the row limit shows as rows, with a note; where **Show all** is offered (a run that only read), it reads the plan as a tree. Only PostgreSQL results are read as plans.
+
 ## Format
 
 **Format**:look[ (Cmd/Ctrl+Shift+F; in the Omarchy look `=` with the keyboard out of the text, and with [vim keys](#vim) `==` and `gg=G`)]{all}:look[ (:key[Mod+Shift+F])]{mac win linux}:look[ (`=` with the keyboard out of the text, and with [vim keys](#vim) `==` and `gg=G`)]{omarchy} lays
