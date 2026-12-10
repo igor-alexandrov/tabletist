@@ -255,7 +255,10 @@ probe table, so a server that changes one fails a test.
   statement. The outcome ends `ScriptEnd::RolledBack`: nothing the run
   did remains, as on every read-only run.
 - Cancel: `KILL QUERY WHERE query_id = '…' ASYNC` on the pool's second
-  connection; `StopFlag` is read between statements. A killed statement
+  connection; `StopFlag` is read between statements. Every statement
+  sets `cancel_http_readonly_queries_on_client_close`, so one whose
+  connection closes before the server registered it (where a kill finds
+  nothing) is cancelled by the server. A killed statement
   ends with code 394, `Error::Cancelled`.
 - `reserved.rs` and `sql::keywords` gain ClickHouse's keywords, which
   highlighting and completion read. The formatter keeps every word's
