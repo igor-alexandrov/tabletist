@@ -88,7 +88,7 @@ fn a_plan_draws_as_a_tree_in_place_of_the_grid() {
             "Seq Scan".to_owned(),
             "on book_covers c".to_owned(),
             "Hash Join".to_owned(),
-            said("Plan · Statement at line 1 · 14 ms"),
+            said("Plan · statement at line 1 · 14 ms"),
             "92% of time".to_owned(),
             "152× off".to_owned(),
             "1,187 ms".to_owned(),
@@ -121,7 +121,11 @@ fn a_plain_explain_is_weighed_by_cost() {
         };
         for text in [
             said("Total cost"),
-            said("Estimates only: nothing ran."),
+            if look.terminal {
+                "estimates only, nothing ran · explain analyze measures".to_owned()
+            } else {
+                "Estimates only: nothing ran.".to_owned()
+            },
             "99.9% of cost".to_owned(),
             said("1 cheap operation inside"),
         ] {
@@ -316,4 +320,19 @@ fn the_tree_and_raw_control_shows_the_text() {
 fn the_terminal_bar_says_the_plan_s_keys() {
     let (mut harness, _tab) = ran(Look::omarchy(), plan_rows(ANALYZE, false));
     assert!(shows(&mut harness, "t tree · r raw · yy copy plan"));
+}
+
+#[test]
+fn the_status_line_says_a_plan_not_its_lines() {
+    let (mut harness, _tab) = ran(Look::macos(), plan_rows(ANALYZE, false));
+    assert!(
+        harness.has("Plan · 14 ms"),
+        "{:?}",
+        labels(&harness.settle())
+    );
+    assert!(!harness.has("24 rows · 14 ms"));
+    assert!(
+        !shows(&mut harness, "Results 24"),
+        "no count beside Results"
+    );
 }

@@ -347,24 +347,25 @@ fn head(sql: &SqlTab, state: &State<'_>, env: &Env<'_>) -> Head {
     };
     let running = sql.running_for();
     Head {
-        count: result.and_then(|(_, result)| match &result.outcome {
-            StatementOutcome::Rows { rows, .. } => Some(rows.len()),
-            _ => None,
-        }),
+        // A plan's lines are no rows to count.
+        count: result
+            .filter(|_| sql.shown_plan().is_none())
+            .and_then(|(_, result)| match &result.outcome {
+                StatementOutcome::Rows { rows, .. } => Some(rows.len()),
+                _ => None,
+            }),
         info: result.map(|(statement, result)| {
             env.said(|words| {
-                let line = format!(
+                let at = if sql.shown_plan().is_some() {
+                    msgid("Plan · statement at line {line}")
+                } else {
+                    msgid("Statement at line {line}")
+                };
+                format!(
                     "{} · {}",
-                    words.fill(
-                        msgid("Statement at line {line}"),
-                        &[("{line}", &statement.first_line.to_string())],
-                    ),
+                    words.fill(at, &[("{line}", &statement.first_line.to_string())]),
                     format::elapsed(words.locale, result.elapsed)
-                );
-                match sql.shown_plan() {
-                    Some(_) => format!("{} · {line}", words.say(msgid("Plan"))),
-                    None => line,
-                }
+                )
             })
         }),
         running,
@@ -637,34 +638,24 @@ fn plan_switch_terminal(
     env: &Env<'_>,
     actions: &mut Vec<Action>,
 ) -> f32 {
-    let Env {
-        look,
-        palette,
-        locale,
-        ..
-    } = *env;
+    let look = env.look;
     let sql = place.sql;
     let paint = plan_paint(env);
-    let keys = |command| crate::ui::keys::written(ui.ctx(), look, command);
-    let hint = format!(
-        "{} {} · {} {} · {} {}",
-        keys(crate::keymap::Command::ShowPlanTree).as_str(),
-        gettext(locale, "tree").to_lowercase(),
-        keys(crate::keymap::Command::ShowPlanRaw).as_str(),
-        gettext(locale, "raw").to_lowercase(),
-        keys(crate::keymap::Command::CopyPlan).as_str(),
-        gettext(locale, "copy plan").to_lowercase(),
-    );
-    let role = widgets::secondary(look);
-    let hint_width = role.width(ui.ctx(), look.faces, &hint);
+    let keys = |command| {
+        crate::ui::keys::written(ui.ctx(), look, command)
+            .as_str()
+            .to_owned()
+    };
+    let hints = [
+        (keys(crate::keymap::Command::ShowPlanTree), msgid("tree")),
+        (keys(crate::keymap::Command::ShowPlanRaw), msgid("raw")),
+        (keys(crate::keymap::Command::CopyPlan), msgid("copy plan")),
+    ];
+    let hint = crate::ui::plan_view::hint_line(&hints, paint).layout(ui.ctx());
+    let hint_width = hint.width();
     let switch_width = crate::ui::plan_view::switch_width(ui, paint);
     let switch_right = if right - hint_width - 16.0 - switch_width >= start {
-        widgets::paint_text_right(
-            ui,
-            right,
-            center,
-            Text::one(look, role, &hint, palette.secondary),
-        );
+        hint.paint_right(ui.painter(), right, center);
         right - hint_width - 16.0
     } else if right - switch_width >= start {
         right

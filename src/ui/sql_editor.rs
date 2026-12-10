@@ -1179,10 +1179,11 @@ fn ran(sql: &SqlTab) -> bool {
             .is_some_and(|run| !run.outcome.results.is_empty())
 }
 
-/// "5 rows · 14 ms" for the result that shows. With none to show, in a run
-/// sent to write, what its last statement changed: "12 rows affected ·
-/// 14 ms".
-fn run_summary(sql: &SqlTab, locale: Locale) -> Option<String> {
+/// "5 rows · 14 ms" for the result that shows, or "Plan · 14 ms" where it
+/// is a plan (in lower case where `lower`, as the terminal writes it). With
+/// none to show, in a run sent to write, what its last statement changed:
+/// "12 rows affected · 14 ms".
+fn run_summary(sql: &SqlTab, locale: Locale, lower: bool) -> Option<String> {
     use tabletist_db::StatementOutcome;
     if !ran(sql) {
         return None;
@@ -1200,6 +1201,12 @@ fn run_summary(sql: &SqlTab, locale: Locale) -> Option<String> {
         let StatementOutcome::Rows { rows, .. } = &result.outcome else {
             return None;
         };
+        // A plan's lines are no rows to count: it is said as a plan.
+        if sql.shown_plan().is_some() {
+            let took = format::elapsed(locale, result.elapsed);
+            let plan = crate::i18n::fill(&gettext(locale, "Plan · {took}"), &[("{took}", &took)]);
+            return Some(if lower { plan.to_lowercase() } else { plan });
+        }
         let count = rows.len() as u64;
         let phrase = ngettext(locale, "{n} row · {took}", "{n} rows · {took}", count);
         return Some(counted(count, phrase, result.elapsed));
@@ -1287,7 +1294,7 @@ fn footer(
     let cursor = gettext(locale, "Ln {line}, Col {column}")
         .replace("{line}", &line.to_string())
         .replace("{column}", &column.to_string());
-    let summary = run_summary(sql, locale);
+    let summary = run_summary(sql, locale, false);
     let note = end_note(sql, locale);
     let version = workspace.server_version.value.clone();
     // Vim's mode leads, where the editor has the keyboard.
@@ -1393,7 +1400,7 @@ pub fn status_summary(workspace: &Workspace, locale: Locale) -> Option<String> {
             .replace("{line}", &line.to_string())
             .replace("{column}", &column.to_string()),
     ];
-    parts.extend(run_summary(sql, locale));
+    parts.extend(run_summary(sql, locale, true));
     if let Some(run) = sql.last_run().filter(|_| ran(sql)) {
         parts.push(end_words(run).say(locale).into_owned());
     }

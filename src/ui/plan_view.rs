@@ -10,6 +10,7 @@ use tabletist_db::plan::{Node, Plan};
 use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, numbers, pgettext};
 use crate::keymap::Command;
 use crate::model::{Action, ConnTabId, TabId};
+use crate::style::Icon;
 use crate::theme::{Look, Palette};
 use crate::typography::{Laid, Text, TextRole};
 use crate::ui::widgets;
@@ -52,8 +53,9 @@ impl Paint<'_> {
         widgets::secondary(self.look)
     }
 
+    /// Operation names and the summary's figures: bold in the terminal.
     fn strong(&self) -> TextRole {
-        TextRole::pick(self.look, TextRole::UiBodyStrong, TextRole::OBody)
+        TextRole::pick(self.look, TextRole::UiBodyStrong, TextRole::OGroup)
     }
 
     fn mono(&self) -> TextRole {
@@ -180,6 +182,14 @@ fn rows_text(locale: Locale, rows: f64) -> String {
     numbers::number(locale, rows.round().max(0.0) as u64)
 }
 
+/// One figure of the summary: its name, its value, and what follows the
+/// value in a quieter colour.
+struct Stat {
+    label: String,
+    value: String,
+    after: Option<String>,
+}
+
 /// The strip over the tree: what the run took (or the planner guessed),
 /// and one bar of where the time (or the cost) goes.
 fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_>) {
@@ -188,34 +198,41 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         palette,
         locale,
     } = paint;
+    let background = if look.terminal {
+        palette.panel
+    } else {
+        palette.window
+    };
     ui.painter()
-        .rect_filled(rect, CornerRadius::ZERO, palette.panel);
+        .rect_filled(rect, CornerRadius::ZERO, background);
     widgets::hline(ui, rect.x_range(), rect.bottom() - 0.5, palette.outline);
     let Some(root) = plan.nodes.first() else {
         return;
     };
-    let mut stats: Vec<(String, String)> = Vec::new();
+    let stat = |label: Msgid, value: String| Stat {
+        label: paint.said(label.say(locale).into_owned()),
+        value,
+        after: None,
+    };
+    let mut stats: Vec<Stat> = Vec::new();
     if analyzed {
         if let Some(execution) = plan
             .execution_ms
             .or_else(|| root.actual.and_then(|actual| actual.total_ms))
         {
-            stats.push((
-                gettext(locale, "Execution").to_string(),
-                ms(locale, execution),
-            ));
+            stats.push(stat(msgid("Execution"), ms(locale, execution)));
         }
         if let Some(planning) = plan.planning_ms {
-            stats.push((
-                gettext(locale, "Planning").to_string(),
-                ms(locale, planning),
-            ));
+            stats.push(stat(msgid("Planning"), ms(locale, planning)));
         }
         if let Some(actual) = root.actual {
-            stats.push((
-                gettext(locale, "Rows returned").to_string(),
-                rows_text(locale, actual.rows * actual.loops),
-            ));
+            // The terminal's board says it in one word.
+            let label = if look.terminal {
+                msgid("Rows")
+            } else {
+                msgid("Rows returned")
+            };
+            stats.push(stat(label, rows_text(locale, actual.rows * actual.loops)));
         }
         if let Some(buffers) = root.buffers {
             let all = buffers.shared_hit + buffers.shared_read;
@@ -228,85 +245,140 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
                 &gettext(locale, "{percent} from disk"),
                 &[("{percent}", &percent(locale, disk))],
             );
-            stats.push((
-                gettext(locale, "Buffers").to_string(),
-                format!("{} · {from_disk}", numbers::number(locale, all)),
-            ));
+            stats.push(Stat {
+                after: Some(format!(" · {}", paint.said(from_disk))),
+                ..stat(msgid("Buffers"), numbers::number(locale, all))
+            });
         }
     } else if let Some(estimate) = root.estimate {
-        stats.push((
-            gettext(locale, "Total cost").to_string(),
+        stats.push(stat(
+            msgid("Total cost"),
             decimal(locale, estimate.total_cost),
         ));
-        stats.push((
-            gettext(locale, "Estimated rows").to_string(),
+        stats.push(stat(
+            msgid("Estimated rows"),
             rows_text(locale, estimate.rows),
         ));
     }
     let side = 16.0;
     let mut x = rect.left() + side;
     let center = rect.center().y;
-    for (label, value) in &stats {
+    let (above, below) = (center - 9.0, center + 9.0);
+    let divider = |ui: &Ui, x: f32| {
+        widgets::vline(
+            ui,
+            x,
+            egui::Rangef::new(rect.top() + 8.0, rect.bottom() - 8.0),
+            palette.outline,
+        );
+    };
+    // The macOS look's figures are larger than its words.
+    let figure = TextRole::pick(look, TextRole::StateTitle, TextRole::OGroup);
+    for stat in &stats {
         if look.terminal {
-            let label = paint.said(label.as_str());
             x += widgets::paint_text(
                 ui,
                 x,
                 center,
-                paint.text(paint.secondary(), &label, palette.secondary),
+                paint.text(paint.secondary(), &stat.label, palette.text),
             ) + 6.0;
-            x += widgets::paint_text(
-                ui,
-                x,
-                center,
-                paint.text(paint.strong(), value, palette.text),
-            ) + 24.0;
+            x += widgets::paint_text(ui, x, center, paint.text(figure, &stat.value, palette.text));
+            if let Some(after) = &stat.after {
+                x += widgets::paint_text(
+                    ui,
+                    x,
+                    center,
+                    paint.text(paint.secondary(), after, palette.dim),
+                );
+            }
+            x += 24.0;
         } else {
-            widgets::paint_text(
+            let label = widgets::paint_text(
                 ui,
                 x,
-                center - 9.0,
-                paint.text(paint.secondary(), label, palette.secondary),
+                above,
+                paint.text(paint.secondary(), &stat.label, palette.secondary),
             );
-            let width = widgets::paint_text(
-                ui,
-                x,
-                center + 9.0,
-                paint.text(paint.strong(), value, palette.text),
-            );
-            let label_width = paint.secondary().width(ui.ctx(), look.faces, label);
-            x += width.max(label_width) + 32.0;
+            let mut width =
+                widgets::paint_text(ui, x, below, paint.text(figure, &stat.value, palette.text));
+            if let Some(after) = &stat.after {
+                width += widgets::paint_text(
+                    ui,
+                    x + width,
+                    below,
+                    paint.text(paint.secondary(), after, palette.secondary),
+                );
+            }
+            x += width.max(label) + 16.0;
+            divider(ui, x);
+            x += 16.0;
         }
     }
     if !analyzed {
-        let note = gettext(locale, "Estimates only: nothing ran.").to_string();
-        x += widgets::paint_text(
-            ui,
-            x,
-            center,
-            paint.text(paint.secondary(), &paint.said(note), palette.secondary),
-        ) + 24.0;
+        // That nothing ran, and how to run it.
+        let (first, second) = if look.terminal {
+            (
+                gettext(locale, "Estimates only, nothing ran"),
+                gettext(locale, "EXPLAIN ANALYZE measures"),
+            )
+        } else {
+            (
+                gettext(locale, "Estimates only: nothing ran."),
+                gettext(
+                    locale,
+                    "EXPLAIN ANALYZE runs it and measures time and rows.",
+                ),
+            )
+        };
+        if look.terminal {
+            let note = paint.said(format!("{first} · {second}"));
+            x += widgets::paint_text(
+                ui,
+                x,
+                center,
+                paint.text(paint.secondary(), &note, palette.secondary),
+            ) + 24.0;
+        } else {
+            let first = widgets::paint_text(
+                ui,
+                x,
+                above,
+                paint.text(paint.secondary(), &first, palette.text),
+            );
+            let second = widgets::paint_text(
+                ui,
+                x,
+                below,
+                paint.text(paint.secondary(), &second, palette.secondary),
+            );
+            x += first.max(second) + 16.0;
+            divider(ui, x);
+            x += 16.0;
+        }
     }
     // Where the time (or the cost) goes: each node a part of one bar, the
-    // heaviest first.
-    let label = if plan.timed {
-        gettext(locale, "Where the time goes")
-    } else {
-        gettext(locale, "Where the cost goes")
+    // heaviest first. Over the bar on macOS, before it in the terminal.
+    let label = match (look.terminal, plan.timed) {
+        (true, true) => msgid("Time"),
+        (true, false) => msgid("Cost"),
+        (false, true) => msgid("Where the time goes"),
+        (false, false) => msgid("Where the cost goes"),
     };
-    x += widgets::paint_text(
-        ui,
-        x,
-        center,
-        paint.text(
-            paint.secondary(),
-            &paint.said(label.to_string()),
-            palette.secondary,
-        ),
-    ) + 12.0;
+    let label = paint.text(
+        paint.secondary(),
+        &paint.said(label.say(locale).into_owned()),
+        palette.secondary,
+    );
+    let bar_center = if look.terminal {
+        x += widgets::paint_text(ui, x, center, label) + 12.0;
+        center
+    } else {
+        widgets::paint_text(ui, x, above, label);
+        below
+    };
     let bar = Rect::from_min_max(
-        pos2(x, center - 5.0),
-        pos2(rect.right() - side, center + 5.0),
+        pos2(x, bar_center - 5.0),
+        pos2(rect.right() - side, bar_center + 5.0),
     );
     if bar.width() <= 0.0 {
         return;
@@ -323,25 +395,30 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
     let mut left = bar.left();
     for node in order {
         let width = (plan.share(node) as f32) * bar.width();
-        let color = mark_color(plan, node, palette);
         let part = Rect::from_min_max(
             pos2(left, bar.top()),
             pos2((left + width).min(bar.right()), bar.bottom()),
         );
-        ui.painter().rect_filled(part, CornerRadius::ZERO, color);
+        ui.painter()
+            .rect_filled(part, CornerRadius::ZERO, bar_color(plan, node, paint));
         left += width;
     }
 }
 
 /// A node's colour on the bars: the hottest red, a far-off estimate
-/// yellow, the rest faint.
-fn mark_color(plan: &Plan, node: usize, palette: &Palette) -> Color32 {
+/// yellow, the rest a light grey (in the terminal, its faint colour).
+fn bar_color(plan: &Plan, node: usize, paint: Paint<'_>) -> Color32 {
+    let palette = paint.palette;
     if plan.hottest == Some(node) {
         palette.danger
     } else if plan.far_off(node) {
         palette.warning
-    } else {
+    } else if paint.look.terminal {
         palette.faint
+    } else {
+        // The board's rest is lighter than the faint text colour; the
+        // palette has no fill of its own for it.
+        palette.faint.lerp_to_gamma(palette.window, 0.55)
     }
 }
 
@@ -391,12 +468,23 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
         pos2(rect.left(), rect.top() + summary_height),
         vec2(rect.width(), header_height),
     );
+    // On the sunken colour in the macOS look, under the summary's white.
+    if !look.terminal {
+        ui.painter()
+            .rect_filled(header, CornerRadius::ZERO, palette.panel);
+    }
     let columns = Columns::of(look, header.left(), header.right() - side);
     let center = header.center().y;
-    let (value_name, rows_name, estimate_name) = match (plan.timed, analyzed) {
-        (true, _) => (msgid("Time (self)"), msgid("Rows"), msgid("Estimate")),
-        (false, true) => (msgid("Cost (self)"), msgid("Rows"), msgid("Estimate")),
-        (false, false) => (msgid("Cost (self)"), msgid("Rows (est.)"), msgid("Width")),
+    let value_name = match (look.terminal, plan.timed) {
+        (true, true) => msgid("Self time"),
+        (true, false) => msgid("Self cost"),
+        (false, true) => msgid("Time (self)"),
+        (false, false) => msgid("Cost (self)"),
+    };
+    let (rows_name, estimate_name) = if analyzed {
+        (msgid("Rows"), msgid("Estimate"))
+    } else {
+        (msgid("Rows (est.)"), msgid("Width"))
     };
     // A word picked at run time is marked with `msgid` where it is
     // written, so `assets/i18n/update.sh` extracts it.
@@ -412,67 +500,64 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
     widgets::paint_text_right(ui, columns.rows, center, head(rows_name));
     widgets::paint_text_right(ui, columns.estimate, center, head(estimate_name));
     widgets::hline(ui, header.x_range(), header.bottom() - 0.5, palette.outline);
-    // The footer.
+    // The footer: what the numbers are, and the keys.
     let footer = Rect::from_min_max(pos2(rect.left(), rect.bottom() - footer_height), rect.max);
-    widgets::hline(ui, footer.x_range(), footer.top() + 0.5, palette.outline);
-    let foot = if plan.timed {
-        gettext(
-            locale,
-            "Time is per operation, children excluded, loops counted. Fast branches start folded.",
+    // Two sentences on macOS, two parts of one line in the terminal.
+    let (first, second) = if plan.timed {
+        (
+            gettext(
+                locale,
+                "Time is per operation, children excluded, loops counted",
+            ),
+            gettext(locale, "Fast branches start folded"),
         )
     } else {
-        gettext(
-            locale,
-            "Cost is the planner's estimate in its own units, children excluded. Cheap branches start folded.",
+        (
+            gettext(
+                locale,
+                "Cost is the planner's estimate in its own units, children excluded",
+            ),
+            gettext(locale, "Cheap branches start folded"),
         )
     };
-    let hints = [
-        (Command::MoveInPlan, msgid("move")),
-        (Command::StepInPlan, msgid("fold, open")),
-        (Command::OpenPlanDetails, msgid("details")),
-        (Command::CopyPlan, msgid("copy plan")),
-        (Command::ShowPlanRaw, msgid("raw")),
-    ];
-    let mut x = footer.right() - side;
-    for (command, word) in hints.iter().rev() {
-        // Both keys of a pair, as the boards write them: ↑ ↓, ← →. The
-        // terminal look's keymap writes its pairs as one (j/k).
-        let keys = match command {
-            Command::MoveInPlan | Command::StepInPlan => {
-                crate::ui::keys::written_all(ui.ctx(), look, *command).replace(", ", " ")
-            }
-            _ => crate::ui::keys::written(ui.ctx(), look, *command)
-                .as_str()
-                .to_owned(),
-        };
-        let word = paint.said(word.say(locale).to_string());
-        x -= widgets::paint_text_right(
-            ui,
-            x,
-            footer.center().y,
-            paint.text(paint.secondary(), &word, palette.secondary),
-        ) + 4.0;
-        x -= widgets::paint_text_right(
-            ui,
-            x,
-            footer.center().y,
-            paint.text(paint.body(), &keys, palette.text),
-        ) + 16.0;
-    }
-    // The words give way to the keys.
-    let room = Rect::from_min_max(footer.min, pos2(x, footer.max.y));
-    let laid = paint
-        .text(
-            paint.secondary(),
-            &paint.said(foot.to_string()),
-            palette.secondary,
-        )
-        .layout(ui.ctx());
-    laid.paint_left(
-        &ui.painter().with_clip_rect(room.intersect(ui.clip_rect())),
-        footer.left() + side,
-        footer.center().y,
-    );
+    let note = if look.terminal {
+        paint.said(format!("{first} · {second}"))
+    } else {
+        format!("{first}. {second}.")
+    };
+    let keys = |command| {
+        crate::ui::keys::written(ui.ctx(), look, command)
+            .as_str()
+            .to_owned()
+    };
+    // Both keys of a pair: ↑ ↓, ← →; the terminal's keymap writes its
+    // pairs as one (j/k).
+    let pair = |command| crate::ui::keys::written_all(ui.ctx(), look, command).replace(", ", " ");
+    let hints: Vec<(String, Msgid)> = if look.terminal {
+        let layout = crate::keymap::Layout::of(look);
+        let ends = format!(
+            "{}/{}",
+            crate::keymap::written(layout, "gg"),
+            crate::keymap::written(layout, "G")
+        );
+        vec![
+            (pair(Command::MoveInPlan), msgid("move")),
+            (pair(Command::StepInPlan), msgid("fold, open")),
+            (keys(Command::FoldPlanNode), msgid("fold")),
+            (keys(Command::OpenPlanDetails), msgid("details")),
+            (ends, msgid("first, last")),
+            (keys(Command::CopyPlan), msgid("copy plan")),
+        ]
+    } else {
+        vec![
+            (pair(Command::MoveInPlan), msgid("move")),
+            (pair(Command::StepInPlan), msgid("fold, open")),
+            (keys(Command::OpenPlanDetails), msgid("details")),
+            (keys(Command::CopyPlan), msgid("copy plan")),
+            (keys(Command::ShowPlanRaw), msgid("raw")),
+        ]
+    };
+    foot(ui, footer, &note, &hints, paint);
     // The lines, in a scroll area between the header and the footer.
     let body = Rect::from_min_max(
         pos2(rect.left(), header.bottom()),
@@ -515,9 +600,17 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
                 ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
             let row = Rect::from_min_size(line.min, vec2(line.width(), line_height));
             let selected = view.cursor == node;
-            if selected {
+            // The macOS details stand on a lighter tint than the line
+            // over them; the terminal's line and details are one block.
+            let under = Rect::from_min_max(pos2(line.left(), row.bottom()), line.max);
+            if details.is_some() && !look.terminal {
                 ui.painter()
-                    .rect_filled(line, CornerRadius::ZERO, palette.selection);
+                    .rect_filled(under, CornerRadius::ZERO, palette.accent_faint);
+            }
+            if selected {
+                let tinted = if look.terminal { line } else { row };
+                ui.painter()
+                    .rect_filled(tinted, CornerRadius::ZERO, palette.selection);
                 let edge = Rect::from_min_size(
                     line.min,
                     vec2(if look.terminal { 2.0 } else { 3.0 }, line.height()),
@@ -530,7 +623,6 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
             }
             let twisty = draw_line(ui, row, node, &lines);
             if let Some(details) = details {
-                let under = Rect::from_min_max(pos2(line.left(), row.bottom()), line.max);
                 details.paint(ui, under, item, look);
             }
             // A screen reader reads each line as an item of a tree.
@@ -596,23 +688,27 @@ fn draw_line(ui: &mut Ui, row: Rect, node: usize, lines: &Lines<'_>) -> Option<R
     let names = Rect::from_min_max(row.min, pos2(columns.names, row.max.y));
     let painter = ui.painter().with_clip_rect(names.intersect(ui.clip_rect()));
     let paint_left = |text: Text, x: f32| text.layout(ui.ctx()).paint_left(&painter, x, center);
-    let twisty_text = match (branch, folded) {
-        (false, _) => {
-            if look.terminal {
-                "·"
-            } else {
-                ""
-            }
-        }
-        (true, true) => "▸",
-        (true, false) => "▾",
-    };
     let twisty =
         branch.then(|| Rect::from_min_size(pos2(x - 2.0, row.top()), vec2(16.0, row.height())));
-    paint_left(
-        paint.text(paint.secondary(), twisty_text, palette.secondary),
-        x,
-    );
+    if look.terminal {
+        let mark = match (branch, folded) {
+            (false, _) => "·",
+            (true, true) => "▸",
+            (true, false) => "▾",
+        };
+        paint_left(paint.text(paint.secondary(), mark, palette.secondary), x);
+    } else if branch {
+        // The macOS sans has no ▾ and ▸: the chevrons the sidebar uses.
+        let icon = if folded {
+            Icon::ChevronRight
+        } else {
+            Icon::ChevronDown
+        };
+        icon.image(palette.dim, 12.0).paint_at(
+            ui,
+            Rect::from_center_size(pos2(x + 6.0, center), vec2(12.0, 12.0)),
+        );
+    }
     x += 16.0;
     if let Some(label) = &item.label {
         x += paint_left(paint.text(paint.secondary(), label, palette.secondary), x) + 6.0;
@@ -740,7 +836,7 @@ fn draw_line(ui: &mut Ui, row: Rect, node: usize, lines: &Lines<'_>) -> Option<R
             let fill_rect =
                 Rect::from_min_size(bar.min, vec2((bar.width() * share).max(2.0), bar.height()));
             ui.painter()
-                .rect_filled(fill_rect, round, mark_color(plan, node, palette));
+                .rect_filled(fill_rect, round, bar_color(plan, node, paint));
         }
     }
     let (rows, estimate) = numbers_of(item, analyzed, locale);
@@ -793,6 +889,21 @@ fn numbers_of(item: &Node, analyzed: bool, locale: Locale) -> (String, Option<St
     }
 }
 
+/// How a details line's value is written: an expression (a filter, a
+/// condition, a key, an output list) in mono, as PostgreSQL wrote it;
+/// any other in the macOS look's semibold sans. All mono in the terminal.
+fn value_role(look: &Look, name: &str) -> TextRole {
+    let expression = name.ends_with("Cond")
+        || name.ends_with("Key")
+        || name.ends_with("Output")
+        || (name.ends_with("Filter") && !name.starts_with("Rows Removed"));
+    match (look.terminal, expression) {
+        (true, _) => TextRole::OBody,
+        (false, true) => TextRole::InspectorValue,
+        (false, false) => TextRole::UiBodySemibold,
+    }
+}
+
 /// A node's lines under its own, laid out: each name, then its value as
 /// written, which may run over more than one line.
 struct Details {
@@ -815,7 +926,11 @@ impl Details {
                     .text(paint.secondary(), &property.name, palette.secondary)
                     .layout(ui.ctx());
                 let value = paint
-                    .text(paint.mono(), &property.value, palette.text)
+                    .text(
+                        value_role(look, &property.name),
+                        &property.value,
+                        palette.text,
+                    )
                     .layout(ui.ctx());
                 let height = value.height().max(line);
                 (name, value, height)
@@ -875,9 +990,18 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) {
         palette,
         locale,
     } = paint;
+    // The terminal's raw text runs to the pane's foot; macOS keeps a
+    // footer of what it is and its keys.
     let (_, _, _, footer_height) = heights(look);
-    let footer = Rect::from_min_max(pos2(rect.left(), rect.bottom() - footer_height), rect.max);
-    let body = Rect::from_min_max(rect.min, pos2(rect.right(), footer.top()));
+    let footer = (!look.terminal)
+        .then(|| Rect::from_min_max(pos2(rect.left(), rect.bottom() - footer_height), rect.max));
+    let body = Rect::from_min_max(
+        rect.min,
+        pos2(
+            rect.right(),
+            footer.map_or(rect.bottom(), |footer| footer.top()),
+        ),
+    );
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .id_salt("plan-raw")
@@ -898,26 +1022,95 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) {
         // A label that can be selected, as the JSON view's lines are:
         // not a field, so the keys stay the plan view's. Laid out
         // unwrapped, as PostgreSQL wrote it.
-        let laid = paint
-            .text(paint.mono(), shown.text, palette.text)
-            .layout(ui.ctx());
+        // In lines as close as the board's: the editor's code role sets
+        // them further apart.
+        let role = TextRole::pick(look, TextRole::InspectorValue, TextRole::OBody);
+        let laid = paint.text(role, shown.text, palette.text).layout(ui.ctx());
         ui.add(egui::Label::new(laid.galley).selectable(true));
     });
-    widgets::hline(ui, footer.x_range(), footer.top() + 0.5, palette.outline);
-    let note = gettext(
+    if let Some(footer) = footer {
+        let note = gettext(
+            locale,
+            "The plan as PostgreSQL wrote it. Select to copy part of it.",
+        );
+        let keys = |command| {
+            crate::ui::keys::written(ui.ctx(), look, command)
+                .as_str()
+                .to_owned()
+        };
+        let hints = [
+            (keys(Command::CopyPlan), msgid("copy plan")),
+            (keys(Command::ShowPlanTree), msgid("tree")),
+        ];
+        foot(ui, footer, &note, &hints, paint);
+    }
+}
+
+/// A footer: `note` at the left, giving way to `hints` at the right.
+fn foot(ui: &Ui, footer: Rect, note: &str, hints: &[(String, Msgid)], paint: Paint<'_>) {
+    let Paint {
+        look,
+        palette,
         locale,
-        "The plan as PostgreSQL wrote it. Select to copy part of it.",
+    } = paint;
+    let side = 16.0;
+    widgets::hline(ui, footer.x_range(), footer.top() + 0.5, palette.outline);
+    let center = footer.center().y;
+    let right = footer.right() - side;
+    let left = if look.terminal {
+        right - widgets::paint_text_right(ui, right, center, hint_line(hints, paint))
+    } else {
+        // No keycap widget: each key in ink, what it does after it.
+        let mut x = right;
+        for (keys, word) in hints.iter().rev() {
+            let word = word.say(locale);
+            x -= widgets::paint_text_right(
+                ui,
+                x,
+                center,
+                paint.text(paint.secondary(), &word, palette.secondary),
+            ) + 4.0;
+            x -= widgets::paint_text_right(
+                ui,
+                x,
+                center,
+                paint.text(paint.body(), keys, palette.text),
+            );
+            x -= 16.0;
+        }
+        x + 16.0
+    };
+    // The words give way to the keys.
+    let room = Rect::from_min_max(footer.min, pos2(left - 16.0, footer.max.y));
+    let laid = paint
+        .text(paint.secondary(), note, palette.secondary)
+        .layout(ui.ctx());
+    laid.paint_left(
+        &ui.painter().with_clip_rect(room.intersect(ui.clip_rect())),
+        footer.left() + side,
+        center,
     );
-    widgets::paint_text(
-        ui,
-        footer.left() + 16.0,
-        footer.center().y,
-        paint.text(
-            paint.secondary(),
-            &paint.said(note.to_string()),
-            palette.secondary,
-        ),
-    );
+}
+
+/// Keys and what they do as the terminal look writes them in a bar:
+/// "t tree · r raw · yy copy plan", the keys in ink and the words dim.
+pub fn hint_line(hints: &[(String, Msgid)], paint: Paint<'_>) -> Text {
+    let Paint {
+        palette, locale, ..
+    } = paint;
+    let role = paint.secondary();
+    let mut text = Text::new(paint.look);
+    for (index, (keys, word)) in hints.iter().enumerate() {
+        if index > 0 {
+            text = text.add(role, " · ", palette.dim);
+        }
+        let word = paint.said(word.say(locale).into_owned());
+        text = text
+            .add(role, keys, palette.text)
+            .space(role, " ")
+            .add(role, &word, palette.dim);
+    }
+    text
 }
 
 /// The Tree | Raw control's words, as the look writes them.
@@ -937,15 +1130,34 @@ fn switch_segment(look: &Look) -> egui::Vec2 {
     }
 }
 
-/// How wide the Tree | Raw control is.
+/// How wide the Tree | Raw control is, with what stands before it.
 pub fn switch_width(ui: &Ui, paint: Paint<'_>) -> f32 {
     let (tree, raw) = switch_words(paint);
     let segments = [widgets::Segment::Text(&tree), widgets::Segment::Text(&raw)];
-    widgets::segmented_size(ui, &segments, switch_segment(paint.look), paint.look).x
+    let control = widgets::segmented_size(ui, &segments, switch_segment(paint.look), paint.look).x;
+    match view_label(paint) {
+        Some(label) => control + VIEW_GAP + widgets::measure(ui, label),
+        None => control,
+    }
+}
+
+/// Between the macOS look's "View" and its control.
+const VIEW_GAP: f32 = 8.0;
+
+/// The macOS look's "View" before the control; the terminal has none.
+fn view_label(paint: Paint<'_>) -> Option<Text> {
+    (!paint.look.terminal).then(|| {
+        paint.text(
+            paint.secondary(),
+            &gettext(paint.locale, "View"),
+            paint.palette.secondary,
+        )
+    })
 }
 
 /// The Tree | Raw control, its right end at `right`, centred on `center`,
-/// with Raw chosen where `raw`. Returns its left end and what a click on
+/// with Raw chosen where `raw`, and on macOS "View" before it. Returns its
+/// left end and what a click on
 /// it asks for.
 pub fn switch(
     ui: &mut Ui,
@@ -988,5 +1200,12 @@ pub fn switch(
             PlanKey::Raw
         }
     });
-    (at.left(), key)
+    let left = match view_label(paint) {
+        Some(label) => {
+            let right = at.left() - VIEW_GAP;
+            right - widgets::paint_text_right(ui, right, center, label)
+        }
+        None => at.left(),
+    };
+    (left, key)
 }
