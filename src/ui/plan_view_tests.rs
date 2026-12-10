@@ -27,6 +27,7 @@ fn plan_rows(text: &str, truncated: bool) -> StatementOutcome {
             .map(|line| vec![Value::Text(line.into())])
             .collect(),
         truncated,
+        origins: Vec::new(),
     }
 }
 

@@ -214,6 +214,16 @@ pub(super) fn saved(
                 }
             ));
         }
+        Ok(WriteOutcome::Changed { deletes }) => {
+            entry.outcome = Outcome::Error;
+            entry.message = Some(format!(
+                "{} changed since it was read; nothing was saved",
+                match deletes.len() {
+                    1 => "a row".to_owned(),
+                    rows => format!("{rows} rows"),
+                }
+            ));
+        }
         Ok(
             WriteOutcome::Failed { error, .. }
             | WriteOutcome::FailedInsert { error, .. }

@@ -512,7 +512,7 @@ pub fn check_read(dialect: Dialect, sql: &str, params: &[Param]) -> Result<Read,
 /// that cannot be started refuses the statement. So does a check that
 /// panicked, in a build that unwinds: the app's release build aborts on a
 /// panic, here as anywhere, so nothing in the check may rely on this.
-fn on_a_deep_stack<T: Send>(check: impl FnOnce() -> T + Send) -> Result<T, Refusal> {
+pub(crate) fn on_a_deep_stack<T: Send>(check: impl FnOnce() -> T + Send) -> Result<T, Refusal> {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name("tabletist-agent-check".into())

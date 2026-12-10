@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-10 14:29-0500\n"
+"POT-Creation-Date: 2026-12-10 15:44-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -7979,6 +7979,17 @@ msgid_plural "{n} more rows too."
 msgstr[0] "И ещё {n} строка."
 msgstr[1] "И ещё {n} строки."
 msgstr[2] "И ещё {n} строк."
+
+#: src/ui/pending_bar.rs
+#, rust-format
+msgid "{n} row changed since it was read. Nothing was written."
+msgid_plural "{n} rows changed since they were read. Nothing was written."
+msgstr[0] ""
+"{n} строка изменилась с тех пор, как была прочитана. Ничего не записано."
+msgstr[1] ""
+"{n} строки изменились с тех пор, как были прочитаны. Ничего не записано."
+msgstr[2] ""
+"{n} строк изменились с тех пор, как были прочитаны. Ничего не записано."
 
 #: src/ui/pending_bar.rs
 #, rust-format

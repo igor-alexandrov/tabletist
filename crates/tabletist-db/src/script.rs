@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crate::{ColumnMeta, Error, Result, Value};
+use crate::{ColumnMeta, Error, ObjectKind, ObjectRef, Result, Value};
 
 /// How a script's transaction is meant to end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -128,6 +128,67 @@ pub struct StatementResult {
     pub outcome: StatementOutcome,
 }
 
+/// The table a result column was read from, as the database said of the
+/// statement. What deleting a SQL editor's result's rows starts from: the
+/// statement's text names a table only as the session read the name then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TableOrigin {
+    /// PostgreSQL: the relation's OID (`RowDescription`), which
+    /// [`crate::Connection::result_table`] names.
+    Oid(u32),
+    /// MySQL, MariaDB and SQLite: the table by its database (or attached
+    /// database) and its name.
+    Named(ObjectRef),
+}
+
+/// Where a result column was read from, as the database said: its table
+/// and the table's column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    pub table: TableOrigin,
+    pub column: ColumnOrigin,
+}
+
+/// The table's column a result column was read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ColumnOrigin {
+    /// PostgreSQL: the column's number in its table (`attnum`).
+    Number(i16),
+    /// MySQL, MariaDB and SQLite: the column's own name, through an alias.
+    ///
+    /// MySQL and MariaDB name a derived table's or a CTE's column by its
+    /// alias, under the table it reads, and a view's by the view's own
+    /// column. The origin proves the column only for a statement that reads
+    /// one named table ([`crate::sql::shown_table`]).
+    Named(String),
+}
+
+/// The table a [`TableOrigin`] names, with its kind, as
+/// [`crate::Connection::result_table`] finds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultTable {
+    /// The origin this table was found for, as it was asked: what a
+    /// column's origin is compared with ([`crate::sql::shown_key`]).
+    pub origin: TableOrigin,
+    pub object: ObjectRef,
+    pub kind: ObjectKind,
+    /// A table a save does not write: a PostgreSQL temporary table, a
+    /// MySQL `TEMPORARY` one (no catalog lists it), a table of a SQLite
+    /// database other than `main`, and a SQLite `main` table that a `temp`
+    /// table or view of the same name shadows.
+    pub apart: bool,
+    /// PostgreSQL: the relation's columns by number (`attnum`, from 1, not
+    /// dropped), to read a [`ColumnOrigin::Number`] by. Empty elsewhere.
+    pub columns: Vec<(i16, String)>,
+    /// MySQL and MariaDB: the session's database (`DATABASE()`), which a
+    /// table the statement names without a database is in. The script
+    /// guard refuses `USE`, so on the run's own session it is the one the
+    /// run had: the caller asks on that session, never on another
+    /// connection, whose database may differ. `None` elsewhere, and on a
+    /// MySQL session without a database.
+    pub session_schema: Option<String>,
+}
+
 /// What one statement of a script did.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StatementOutcome {
@@ -136,6 +197,9 @@ pub enum StatementOutcome {
         columns: Vec<ColumnMeta>,
         rows: Vec<Vec<Value>>,
         truncated: bool,
+        /// Where each column was read from, where the database said: empty,
+        /// or as long as `columns`. Ask [`StatementOutcome::origin_of`].
+        origins: Vec<Option<Origin>>,
     },
     /// A statement without a result set, with the rows it affected when
     /// the database says (`None` when it has no meaningful count), and the
@@ -154,6 +218,32 @@ pub enum StatementOutcome {
     /// statements records the next statement as `Cancelled`). Its rows are
     /// dropped.
     Cancelled,
+}
+
+impl StatementOutcome {
+    /// Where the result column `column` was read from, where the database
+    /// said. `None` for an expression's column, for an outcome that does
+    /// not know, and for every outcome without rows.
+    pub fn origin_of(&self, column: usize) -> Option<&Origin> {
+        match self {
+            Self::Rows {
+                columns, origins, ..
+            } => {
+                debug_assert!(
+                    origins.is_empty() || origins.len() == columns.len(),
+                    "a result's origins are none, or one a column"
+                );
+                origins.get(column)?.as_ref()
+            }
+            Self::Done { .. } | Self::Error { .. } | Self::Cancelled => None,
+        }
+    }
+
+    /// The table the result column `column` was read from, where the
+    /// database said.
+    pub fn table_of(&self, column: usize) -> Option<&TableOrigin> {
+        self.origin_of(column).map(|origin| &origin.table)
+    }
 }
 
 /// Tells a running script or save to stop: checked between statements,
@@ -379,5 +469,51 @@ mod tests {
         assert!(!flag.stop());
         assert!(!clone.stop());
         assert!(flag.is_stopped());
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+    use crate::{ColumnMeta, ObjectRef, ValueKind};
+
+    fn column(name: &str) -> ColumnMeta {
+        ColumnMeta {
+            name: name.into(),
+            type_name: String::new(),
+            kind: ValueKind::Other,
+        }
+    }
+
+    #[test]
+    fn a_column_says_where_it_was_read_from_only_where_the_database_said_it() {
+        let users = TableOrigin::Named(ObjectRef::new("main", "users"));
+        let origin = Origin {
+            table: users.clone(),
+            column: ColumnOrigin::Named("email".into()),
+        };
+        let rows = StatementOutcome::Rows {
+            columns: vec![column("id"), column("next")],
+            rows: Vec::new(),
+            truncated: false,
+            origins: vec![Some(origin.clone()), None],
+        };
+        assert_eq!(rows.origin_of(0), Some(&origin));
+        assert_eq!(rows.table_of(0), Some(&users));
+        assert_eq!(rows.origin_of(1), None);
+        assert_eq!(rows.table_of(1), None);
+        assert_eq!(rows.origin_of(2), None);
+        assert_eq!(rows.table_of(2), None);
+        // An outcome that does not know says nothing of any column.
+        let unknown = StatementOutcome::Rows {
+            columns: vec![column("id")],
+            rows: Vec::new(),
+            truncated: false,
+            origins: Vec::new(),
+        };
+        assert_eq!(unknown.origin_of(0), None);
+        assert_eq!(unknown.table_of(0), None);
+        assert_eq!(StatementOutcome::Cancelled.origin_of(0), None);
+        assert_eq!(StatementOutcome::Cancelled.table_of(0), None);
     }
 }

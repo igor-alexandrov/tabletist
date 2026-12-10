@@ -5944,6 +5944,9 @@ impl App {
                     self.refresh_tree(tab);
                 }
             }
+            // The deleting slice sends `DescribeResultTable` after a run and
+            // reads this answer; nothing sends it yet.
+            Event::ResultTable { .. } => {}
         }
     }
 

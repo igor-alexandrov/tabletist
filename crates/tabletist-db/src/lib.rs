@@ -67,7 +67,8 @@ pub use error::{Error, Named, PasswordCommandFailure, Result, SshStage, Unsaved}
 pub use lookup::{Lookup, LookupPage, LookupPart, LookupRow, Matched};
 pub use query::{Filter, FilterOp, Positions, RowPage, RowQuery, Sort, SortDir};
 pub use script::{
-    ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StatementResult, StopFlag,
+    ColumnOrigin, Origin, ResultTable, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome,
+    StatementResult, StopFlag, TableOrigin,
 };
 pub use spec::{
     Browsing, ConnectSpec, Driver, KEY_PAGES, ParsedUrl, RedisSpec, RedisTls, Secrets, SshAuth,
@@ -501,6 +502,30 @@ impl Connection {
             Inner::BigQuery(conn) => conn.list_tree(schema).await,
             Inner::Redis(conn) => conn.list_tree(schema).await,
             Inner::Files(conn) => conn.list_tree(schema).await,
+        }
+    }
+
+    /// The table `origin` names, with its kind, and whether a save would
+    /// write it ([`ResultTable::apart`]): what deleting a SQL editor's
+    /// result's rows needs before it describes the table. An error for an
+    /// origin of another engine's kind, for a table that is gone, and for
+    /// a PostgreSQL relation that is no table or view (a foreign table).
+    pub async fn result_table(&self, origin: &TableOrigin) -> Result<ResultTable> {
+        match (&self.inner, origin) {
+            (Inner::Postgres(conn), TableOrigin::Oid(oid)) => conn.result_table(*oid).await,
+            (Inner::MySql(conn), TableOrigin::Named(object)) => conn.result_table(object).await,
+            (Inner::Sqlite(conn), TableOrigin::Named(object)) => conn.result_table(object).await,
+            (
+                Inner::Postgres(_)
+                | Inner::MySql(_)
+                | Inner::Sqlite(_)
+                | Inner::BigQuery(_)
+                | Inner::Redis(_)
+                | Inner::Files(_),
+                _,
+            ) => Err(Error::query(
+                "This connection does not name a result's table",
+            )),
         }
     }
 

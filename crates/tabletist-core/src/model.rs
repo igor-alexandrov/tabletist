@@ -6376,6 +6376,7 @@ impl SqlRun {
                     columns,
                     rows,
                     truncated,
+                    ..
                 } => Some(tabletist_db::plan::read_result(
                     dialect, columns, rows, *truncated,
                 )),
@@ -6958,6 +6959,7 @@ impl SqlTab {
                 columns,
                 rows,
                 truncated,
+                ..
             } => Some((columns, rows, *truncated)),
             _ => None,
         }
@@ -7796,6 +7798,7 @@ mod tests {
             columns: vec![column],
             rows,
             truncated: false,
+            origins: Vec::new(),
         }]);
         assert!(sql.finish_run(request, Ok(outcome), None, tabletist_db::Dialect::Postgres));
         let (plan, shown) = sql.shown_plan().unwrap();
@@ -7830,6 +7833,7 @@ mod tests {
             columns: vec![column],
             rows,
             truncated: true,
+            origins: Vec::new(),
         }]);
         assert!(sql.finish_run(request, Ok(outcome), None, tabletist_db::Dialect::Postgres));
         assert!(sql.shown_plan().is_none());

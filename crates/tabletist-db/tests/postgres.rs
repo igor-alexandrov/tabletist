@@ -982,7 +982,10 @@ async fn a_cancel_lands_before_it_returns_over_tls() {
     a_cancel_lands_before_it_returns(TlsMode::Require).await;
 }
 
-use tabletist_db::{Dialect, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StopFlag};
+use tabletist_db::{
+    ColumnOrigin, Dialect, ResultTable, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome,
+    StopFlag, TableOrigin,
+};
 
 /// A writable session for arranging and probing, outside the adapter.
 async fn admin() -> tokio_postgres::Client {
@@ -1238,6 +1241,7 @@ async fn explained(connection: &Connection, text: &str) -> Plan {
         columns,
         rows,
         truncated,
+        ..
     } = &last.outcome
     else {
         panic!("{text}: {:?}", last.outcome);
@@ -1401,6 +1405,7 @@ async fn a_script_has_typed_columns_and_truncates_at_the_limit() {
         columns,
         rows,
         truncated,
+        ..
     } = &outcome.results[0].outcome
     else {
         panic!("rows");
@@ -4426,4 +4431,294 @@ async fn a_structure_lists_the_keys_that_point_at_its_table() {
     assert_eq!(orders.ref_columns, ["id"]);
     assert_eq!(orders.name.as_deref(), Some("orders_user_id_fkey"));
     assert_eq!(orders.acts(), Some(tabletist_db::Acts::Deletes));
+}
+
+/// The rows of the last statement of `outcome`.
+fn last_rows(outcome: &ScriptOutcome) -> &StatementOutcome {
+    &outcome.results.last().expect("a statement ran").outcome
+}
+
+#[tokio::test]
+async fn a_results_columns_say_the_table_they_were_read_from() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let outcome = run(
+        &connection,
+        "SELECT id, email AS mail, id + 1 AS next FROM users ORDER BY id",
+        10,
+    )
+    .await
+    .unwrap();
+    let rows = last_rows(&outcome);
+    let Some(TableOrigin::Oid(users)) = rows.table_of(0).cloned() else {
+        panic!("a column of users says its table: {rows:?}");
+    };
+    assert_eq!(
+        rows.table_of(1),
+        Some(&TableOrigin::Oid(users)),
+        "through an alias"
+    );
+    assert_eq!(rows.table_of(2), None, "an expression");
+    // The column's number in `users` (`id`, then `email`), through an alias.
+    assert_eq!(
+        rows.origin_of(0).map(|origin| &origin.column),
+        Some(&ColumnOrigin::Number(1))
+    );
+    assert_eq!(
+        rows.origin_of(1).map(|origin| &origin.column),
+        Some(&ColumnOrigin::Number(2)),
+        "through an alias"
+    );
+    assert_eq!(rows.origin_of(2), None, "an expression");
+    // The column shown as `id` is read from `email`: the table alone looks
+    // right, the column says otherwise.
+    let outcome = run(&connection, "SELECT email AS id FROM users", 10)
+        .await
+        .unwrap();
+    let rows = last_rows(&outcome);
+    assert_eq!(rows.table_of(0), Some(&TableOrigin::Oid(users)));
+    assert_eq!(
+        rows.origin_of(0).map(|origin| &origin.column),
+        Some(&ColumnOrigin::Number(2)),
+        "a column shown under another's name"
+    );
+    // A run that writes reads its rows another way (no cursor), and says
+    // the same.
+    let Some(writable) = connect_as(Access::Writable).await else {
+        return;
+    };
+    let outcome = write(&writable, "SELECT id FROM users", 10).await.unwrap();
+    assert_eq!(
+        last_rows(&outcome).table_of(0),
+        Some(&TableOrigin::Oid(users))
+    );
+    assert_eq!(
+        last_rows(&outcome)
+            .origin_of(0)
+            .map(|origin| &origin.column),
+        Some(&ColumnOrigin::Number(1))
+    );
+}
+
+#[tokio::test]
+async fn a_table_found_through_the_runs_own_search_path_is_the_one_read() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    // The run's SET is rolled back with it: afterwards `invoices` names
+    // nothing. The OID still says which table was read.
+    let outcome = run(
+        &connection,
+        "SET search_path = billing; SELECT * FROM invoices",
+        10,
+    )
+    .await
+    .unwrap();
+    let Some(TableOrigin::Oid(_)) = last_rows(&outcome).table_of(0) else {
+        panic!(
+            "billing.invoices is named by its OID: {:?}",
+            last_rows(&outcome)
+        );
+    };
+}
+
+/// The table the first column of `text`'s last statement was read from.
+async fn first_origin(connection: &Connection, text: &str) -> TableOrigin {
+    let outcome = run(connection, text, 10).await.unwrap();
+    last_rows(&outcome)
+        .table_of(0)
+        .cloned()
+        .expect("a column of a relation")
+}
+
+#[tokio::test]
+async fn a_results_table_is_named_by_its_oid() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let origin = |text| first_origin(&connection, text);
+    let users = origin("SELECT id FROM users").await;
+    let mut table = connection.result_table(&users).await.unwrap();
+    assert_eq!(&table.columns[..2], [(1, "id".into()), (2, "email".into())]);
+    table.columns.clear();
+    assert_eq!(
+        table,
+        ResultTable {
+            origin: users.clone(),
+            object: ObjectRef::new("public", "users"),
+            kind: ObjectKind::Table,
+            apart: false,
+            columns: Vec::new(),
+            session_schema: None,
+        }
+    );
+    let invoices = origin("SET search_path = billing; SELECT * FROM invoices").await;
+    assert_eq!(
+        connection.result_table(&invoices).await.unwrap().object,
+        ObjectRef::new("billing", "invoices"),
+        "the table the run read, not the one the name finds now"
+    );
+    let view = origin("SELECT id FROM active_users").await;
+    assert_eq!(
+        connection.result_table(&view).await.unwrap().kind,
+        ObjectKind::View
+    );
+    let counts = origin("SELECT n FROM user_counts").await;
+    assert_eq!(
+        connection.result_table(&counts).await.unwrap().kind,
+        ObjectKind::MaterializedView
+    );
+    assert!(connection.result_table(&TableOrigin::Oid(0)).await.is_err());
+    let named = TableOrigin::Named(ObjectRef::new("public", "users"));
+    assert!(connection.result_table(&named).await.is_err());
+}
+
+#[tokio::test]
+async fn a_results_table_does_not_list_a_dropped_column() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let admin = admin().await;
+    admin
+        .batch_execute(
+            "DROP TABLE IF EXISTS result_columns_scratch;
+             CREATE TABLE result_columns_scratch (a int, b int, c int);
+             ALTER TABLE result_columns_scratch DROP COLUMN b",
+        )
+        .await
+        .unwrap();
+    let scratch = first_origin(&connection, "SELECT a FROM result_columns_scratch").await;
+    let table = connection.result_table(&scratch).await.unwrap();
+    admin
+        .batch_execute("DROP TABLE result_columns_scratch")
+        .await
+        .unwrap();
+    assert_eq!(table.columns, [(1, "a".into()), (3, "c".into())]);
+}
+
+#[tokio::test]
+async fn a_temporary_tables_result_is_apart() {
+    let Some(connection) = connect_as(Access::Writable).await else {
+        return;
+    };
+    let outcome = write(
+        &connection,
+        "CREATE TEMP TABLE scratch_t (id int); SELECT id FROM scratch_t",
+        10,
+    )
+    .await
+    .unwrap();
+    let Some(origin) = last_rows(&outcome).table_of(0).cloned() else {
+        panic!("a column of a relation: {:?}", last_rows(&outcome));
+    };
+    // The run's end does not drop a temporary table, which belongs to the
+    // session, so a later look on the same connection finds it and sets it
+    // apart.
+    let table = connection.result_table(&origin).await.unwrap();
+    assert!(table.apart, "a temporary table is apart");
+    assert_eq!(table.object.name, "scratch_t");
+}
+
+#[tokio::test]
+async fn a_result_that_is_not_a_table_or_view_is_refused() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let admin = admin().await;
+    admin
+        .batch_execute(
+            "DROP SEQUENCE IF EXISTS result_seq_scratch;
+             CREATE SEQUENCE result_seq_scratch",
+        )
+        .await
+        .unwrap();
+    let origin = first_origin(&connection, "SELECT last_value FROM result_seq_scratch").await;
+    let result = connection.result_table(&origin).await;
+    admin
+        .batch_execute("DROP SEQUENCE result_seq_scratch")
+        .await
+        .unwrap();
+    assert!(result.is_err(), "a sequence is neither table nor view");
+}
+
+/// Whether the result of statement `shown` of `text`, run in `mode`, is
+/// offered for deleting, asked as the app asks: the run and the statement,
+/// the table the database names, its structure's key, and the key's
+/// columns.
+async fn deletable(
+    connection: &Connection,
+    text: &str,
+    mode: ScriptMode,
+    shown: usize,
+) -> Result<(), tabletist_db::sql::NotDeletable> {
+    let statements = script(text);
+    let outcome = within(connection.run_script(&statements, 100, mode, &StopFlag::new()))
+        .await
+        .unwrap();
+    let run = tabletist_db::sql::Run {
+        statements: &statements,
+        shown,
+        mode,
+        outcome: &outcome,
+    };
+    let (shape, origin) = tabletist_db::sql::shown_table(Dialect::Postgres, &run)?;
+    let named = connection.result_table(origin).await.unwrap();
+    let key = connection.describe(&named.object).await.unwrap().row_key();
+    tabletist_db::sql::shown_key(Dialect::Postgres, &shape, &run, &named, key.as_deref())
+}
+
+#[tokio::test]
+async fn a_results_rows_are_offered_for_deleting_only_where_it_shows_one_tables_key() {
+    use tabletist_db::sql::NotDeletable;
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let read = ScriptMode::ReadOnly;
+    assert_eq!(
+        deletable(&connection, "SELECT * FROM users WHERE id > 0", read, 0).await,
+        Ok(())
+    );
+    // The table the run's own search path found, by its OID.
+    assert_eq!(
+        deletable(
+            &connection,
+            "SET search_path = billing; SELECT * FROM invoices",
+            read,
+            1
+        )
+        .await,
+        Ok(())
+    );
+    assert_eq!(
+        deletable(
+            &connection,
+            "SELECT * FROM users a JOIN users b ON b.id = a.id",
+            read,
+            0
+        )
+        .await,
+        Err(NotDeletable::NotOneTable)
+    );
+    assert_eq!(
+        deletable(&connection, "SELECT * FROM active_users", read, 0).await,
+        Err(NotDeletable::NotATable)
+    );
+    assert_eq!(
+        deletable(&connection, "SELECT name AS id, email FROM users", read, 0).await,
+        Err(NotDeletable::KeyNotShown)
+    );
+    let Some(writable) = connect_as(Access::Writable).await else {
+        return;
+    };
+    assert_eq!(
+        deletable(
+            &writable,
+            "SELECT * FROM users WHERE id < 0; UPDATE users SET name = name WHERE id < 0",
+            ScriptMode::Write,
+            0
+        )
+        .await,
+        Err(NotDeletable::NotLast)
+    );
 }

@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use tabletist_db::{
     Access, CancelHandle, ChangeSet, ConnectSpec, Connection, Driver, Error, HostKeys, ObjectInfo,
-    ObjectRef, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets, StopFlag, Structure,
-    WriteOutcome,
+    ObjectKind, ObjectRef, ResultTable, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets,
+    StopFlag, Structure, TableOrigin, WriteOutcome,
 };
 use tokio::sync::mpsc as tokio_mpsc;
 
@@ -138,6 +138,17 @@ pub enum Command {
         session: SessionId,
         request: RequestId,
         object: ObjectRef,
+    },
+    /// Name the table a SQL editor's result was read from, and describe
+    /// it where a save would write it (see `Connection::result_table`):
+    /// what deleting the result's rows needs. A read, queued and
+    /// cancelled as a `Describe` is. It must be sent on the session the
+    /// run used, because the session's schema and PostgreSQL's OIDs mean
+    /// something only there.
+    DescribeResultTable {
+        session: SessionId,
+        request: RequestId,
+        table: TableOrigin,
     },
     /// Read the definition of a table or view for the DDL view (see
     /// `Connection::ddl`): the app's own read of the catalog, never a run
@@ -457,6 +468,15 @@ pub enum Event {
         session: SessionId,
         request: RequestId,
         result: Result<Structure, Error>,
+    },
+    /// The answer to a `DescribeResultTable`: the table, and its
+    /// structure where it is a table a save writes (no view, nothing
+    /// apart). Boxed, so that this variant does not make every `Event`
+    /// larger than a `Structure`.
+    ResultTable {
+        session: SessionId,
+        request: RequestId,
+        result: Result<Box<(ResultTable, Option<Structure>)>, Error>,
     },
     Ddl {
         session: SessionId,
@@ -2888,6 +2908,7 @@ fn session_of(command: &Command) -> SessionId {
         | Command::ListObjects { session, .. }
         | Command::ListTree { session, .. }
         | Command::Describe { session, .. }
+        | Command::DescribeResultTable { session, .. }
         | Command::ReadDdl { session, .. }
         | Command::FetchRows { session, .. }
         | Command::Open { session, .. }
@@ -2964,6 +2985,7 @@ fn requests_of(command: &Command) -> Vec<RequestId> {
         Command::ListSchemas { request, .. }
         | Command::ListObjects { request, .. }
         | Command::Describe { request, .. }
+        | Command::DescribeResultTable { request, .. }
         | Command::ReadDdl { request, .. }
         | Command::FetchRows { request, .. }
         | Command::CountRows { request, .. }
@@ -3043,6 +3065,13 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
         Command::Describe {
             session, request, ..
         } => Event::Structure {
+            session,
+            request,
+            result: Err(error),
+        },
+        Command::DescribeResultTable {
+            session, request, ..
+        } => Event::ResultTable {
             session,
             request,
             result: Err(error),
@@ -3324,6 +3353,7 @@ async fn run_session(
                     command,
                     Command::FetchRows { .. }
                         | Command::Describe { .. }
+                        | Command::DescribeResultTable { .. }
                         | Command::Open { .. }
                         | Command::ReadDdl { .. }
                         | Command::Lookup { .. }
@@ -3401,6 +3431,20 @@ async fn run_session(
                 let result = connection.describe(object).await;
                 let lost = lost_error(&result);
                 outbox.emit(Event::Structure {
+                    session: *session,
+                    request: *request,
+                    result,
+                });
+                lost
+            }
+            Command::DescribeResultTable {
+                session,
+                request,
+                table,
+            } => {
+                let result = describe_result_table(&connection, table).await;
+                let lost = lost_error(&result);
+                outbox.emit(Event::ResultTable {
                     session: *session,
                     request: *request,
                     result,
@@ -3835,6 +3879,23 @@ fn is_cancelled<T>(result: &Result<T, Error>) -> bool {
 /// `other`, the other part, whose run it shared.
 fn runs_again(stopped: bool, own: RequestId, other: RequestId, cancelled: &[RequestId]) -> bool {
     stopped && !cancelled.contains(&own) && cancelled.contains(&other)
+}
+
+/// The table `origin` names, described where a save would write it.
+async fn describe_result_table(
+    connection: &Connection,
+    origin: &TableOrigin,
+) -> Result<Box<(ResultTable, Option<Structure>)>, Error> {
+    let table = connection.result_table(origin).await?;
+    let written = match table.kind {
+        ObjectKind::Table => !table.apart,
+        ObjectKind::View | ObjectKind::MaterializedView => false,
+    };
+    if !written {
+        return Ok(Box::new((table, None)));
+    }
+    let structure = connection.describe(&table.object).await?;
+    Ok(Box::new((table, Some(structure))))
 }
 
 /// Readies the session to run `request` alone after the `Open` or the
@@ -4689,6 +4750,52 @@ mod tests {
         let (dir, spec) = fixture();
         let (backend, session) = connected(spec);
         (dir, backend, session)
+    }
+
+    /// Asks the session to name and describe the table `schema.name`.
+    fn describe_result_table(
+        backend: &mut Backend,
+        session: SessionId,
+        request: u64,
+        schema: &str,
+        name: &str,
+    ) -> Result<Box<(ResultTable, Option<Structure>)>, Error> {
+        backend.send(Command::DescribeResultTable {
+            session,
+            request: RequestId(request),
+            table: TableOrigin::Named(ObjectRef::new(schema, name)),
+        });
+        match backend.wait(WAIT) {
+            Some(Event::ResultTable {
+                request: answered,
+                result,
+                ..
+            }) if answered == RequestId(request) => result,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_results_table_is_named_and_described_where_a_save_writes_it() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        let (users, structure) =
+            *describe_result_table(&mut backend, session, 2, "main", "users").unwrap();
+        assert_eq!(users.kind, ObjectKind::Table);
+        assert_eq!(
+            structure.and_then(|structure| structure.row_key()),
+            Some(vec!["id".to_owned()])
+        );
+        // A view is named, and not described.
+        let (view, structure) =
+            *describe_result_table(&mut backend, session, 3, "main", "active_users").unwrap();
+        assert_eq!((view.kind, structure), (ObjectKind::View, None));
+        assert!(describe_result_table(&mut backend, session, 4, "main", "gone").is_err());
+        // A table in another schema is apart: it is named, and not described.
+        let (temporary, structure) =
+            *describe_result_table(&mut backend, session, 5, "temp", "scratch").unwrap();
+        assert!(temporary.apart && structure.is_none());
+        // A session that is not connected answers an error.
+        assert!(describe_result_table(&mut backend, SessionId(99), 6, "main", "users").is_err());
     }
 
     /// Waits until the session runs `request` (a script, or not): a Cancel

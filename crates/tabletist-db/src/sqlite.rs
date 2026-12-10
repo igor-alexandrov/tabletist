@@ -19,11 +19,11 @@ use crate::agent::{
 };
 use crate::script::{cancelled_commit, cleanup_failed};
 use crate::{
-    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta, Ddl,
-    Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED, Named, ObjectInfo,
-    ObjectKind, ObjectRef, ReferencingKey, Result, RowPage, RowQuery, ScriptEnd, ScriptMode,
-    ScriptOutcome, StatementOutcome, StatementResult, StopFlag, Structure, Value, ValueKind,
-    WriteOutcome, column_class,
+    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta,
+    ColumnOrigin, Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED,
+    Named, ObjectInfo, ObjectKind, ObjectRef, Origin, ReferencingKey, Result, ResultTable, RowPage,
+    RowQuery, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StatementResult, StopFlag,
+    Structure, TableOrigin, Value, ValueKind, WriteOutcome, column_class,
 };
 
 mod fence;
@@ -520,7 +520,22 @@ fn statement(
                 .map_err(map_error)?;
         }
     }
-    let declared = declared_columns(connection, &statement, text)?;
+    let columns = checked_columns(connection, &statement, text)?;
+    // The shadow lookup reads `temp.sqlite_schema`, which an agent's fence
+    // refuses (the system catalog is not its to read), and an agent never
+    // uses origins: its run drops them. So an agent's statement has none,
+    // which is the safe value, and the fence stays as it is.
+    let origins = match params {
+        Some(_) => columns.iter().map(|_| None).collect(),
+        // A lookup that fails gives no origin: the origins only offer
+        // deleting, and no lookup may break a run the user wrote.
+        None => unshadowed(connection, result_origins(&columns))
+            .unwrap_or_else(|_| columns.iter().map(|_| None).collect()),
+    };
+    let declared: Vec<(String, String)> = columns
+        .into_iter()
+        .map(|column| (column.name, column.decl_type))
+        .collect();
     if declared.is_empty() {
         let changed = statement.raw_execute().map_err(map_error)?;
         return Ok(StatementOutcome::Done {
@@ -546,6 +561,7 @@ fn statement(
         columns: column_metas(declared, &values),
         rows: values,
         truncated,
+        origins,
     })
 }
 
@@ -635,15 +651,16 @@ fn optional_text(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Opti
     Ok(row.get::<_, Option<Lossy>>(index)?.map(|lossy| lossy.text))
 }
 
-/// The name and the declared type of each result column of `statement`,
-/// which was prepared from `text`. rusqlite's own `columns()` panics on a
-/// name or a type that is not UTF-8, which a file can hold, so they are read
-/// as bytes instead, from a second preparation of `text`.
-fn declared_columns(
+/// The result columns of `statement` as `tabletist-sqlite-ffi` reads them
+/// (names and types as bytes, and where each was read from), from a second
+/// preparation of `text`. rusqlite's own `columns()` panics on a name or a
+/// type that is not UTF-8, which a file can hold. It refuses them when they
+/// are not as many as `statement` has.
+fn checked_columns(
     connection: &rusqlite::Connection,
     statement: &rusqlite::Statement<'_>,
     text: &str,
-) -> Result<Vec<(String, String)>> {
+) -> Result<Vec<tabletist_sqlite_ffi::ResultColumn>> {
     let columns = tabletist_sqlite_ffi::result_columns(connection, text).map_err(map_error)?;
     // Another process can change the file's schema between the two
     // preparations.
@@ -652,10 +669,89 @@ fn declared_columns(
             "The file's schema changed while this was read. Try again.",
         ));
     }
-    Ok(columns
+    Ok(columns)
+}
+
+/// The name and the declared type of each result column of `statement`,
+/// which was prepared from `text`.
+fn declared_columns(
+    connection: &rusqlite::Connection,
+    statement: &rusqlite::Statement<'_>,
+    text: &str,
+) -> Result<Vec<(String, String)>> {
+    Ok(checked_columns(connection, statement, text)?
         .into_iter()
         .map(|column| (column.name, column.decl_type))
         .collect())
+}
+
+/// Each result column's table and column, as SQLite says: through a view
+/// to the table under it, and for a compound SELECT its leftmost's. None
+/// for an expression's column, and for a database, table or column name
+/// that was not UTF-8 (read with U+FFFD, it could name another one).
+fn result_origins(columns: &[tabletist_sqlite_ffi::ResultColumn]) -> Vec<Option<Origin>> {
+    columns
+        .iter()
+        .map(|column| {
+            let origin = column.origin.as_ref()?;
+            let lossy = |name: &str| name.contains('\u{FFFD}');
+            (!lossy(&origin.database) && !lossy(&origin.table) && !lossy(&origin.column)).then(
+                || Origin {
+                    table: TableOrigin::Named(ObjectRef::new(
+                        origin.database.clone(),
+                        origin.table.clone(),
+                    )),
+                    column: ColumnOrigin::Named(origin.column.clone()),
+                },
+            )
+        })
+        .collect()
+}
+
+/// `origins` without the columns of a `main` table that a `temp` table or
+/// view of the same name shadows right now. SQLite reports a temporary
+/// view's columns as the `main` table's, and temporary objects outlive the
+/// run: a later statement of the script (or the next run) may have dropped
+/// the view by the time the table is looked up again, so the shadow is read
+/// here, on the connection that prepared the statement, once for each name.
+fn unshadowed(
+    connection: &rusqlite::Connection,
+    mut origins: Vec<Option<Origin>>,
+) -> Result<Vec<Option<Origin>>> {
+    let mut known: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    for slot in &mut origins {
+        let Some(Origin {
+            table: TableOrigin::Named(object),
+            ..
+        }) = slot
+        else {
+            continue;
+        };
+        if object.schema != "main" {
+            continue;
+        }
+        let shadowed = match known.get(&object.name) {
+            Some(shadowed) => *shadowed,
+            None => {
+                // SQLite matches names without regard to ASCII case.
+                let shadowed: bool = connection
+                    .query_row(
+                        "SELECT EXISTS (SELECT 1 FROM temp.sqlite_schema \
+                                        WHERE type IN ('table', 'view') \
+                                          AND name = ?1 COLLATE NOCASE)",
+                        [&object.name],
+                        |row| row.get(0),
+                    )
+                    .map_err(map_error)?;
+                known.insert(object.name.clone(), shadowed);
+                shadowed
+            }
+        };
+        if shadowed {
+            *slot = None;
+        }
+    }
+    Ok(origins)
 }
 
 /// The settings every session has from the start: read-only, an untrusted
@@ -906,6 +1002,63 @@ impl Conn {
             fences,
             journal_mode,
         })
+    }
+
+    /// See [`crate::Connection::result_table`]. Only `main` is written: a
+    /// table of `temp` or of an attached database is apart, and so is one of `main`
+    /// that a `temp` table or view of the same name shadows (SQLite then
+    /// reports the temporary object's columns as the `main` table's).
+    pub(crate) async fn result_table(&self, object: &ObjectRef) -> Result<ResultTable> {
+        let object = object.clone();
+        self.run(move |connection| {
+            if object.schema != "main" {
+                return Ok(ResultTable {
+                    origin: TableOrigin::Named(object.clone()),
+                    object,
+                    kind: ObjectKind::Table,
+                    apart: true,
+                    columns: Vec::new(),
+                    session_schema: None,
+                });
+            }
+            let kind: Option<String> = connection
+                .query_row(
+                    "SELECT type FROM main.sqlite_schema \
+                     WHERE name = ?1 AND type IN ('table', 'view')",
+                    [&object.name],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(map_error)?;
+            let kind = match kind.as_deref() {
+                Some("table") => ObjectKind::Table,
+                Some(_) => ObjectKind::View,
+                None => {
+                    return Err(Error::query(
+                        "The table this result was read from no longer exists",
+                    ));
+                }
+            };
+            // SQLite matches names without regard to ASCII case.
+            let shadowed: bool = connection
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM temp.sqlite_schema \
+                                    WHERE type IN ('table', 'view') \
+                                      AND name = ?1 COLLATE NOCASE)",
+                    [&object.name],
+                    |row| row.get(0),
+                )
+                .map_err(map_error)?;
+            Ok(ResultTable {
+                origin: TableOrigin::Named(object.clone()),
+                object,
+                kind,
+                apart: shadowed,
+                columns: Vec::new(),
+                session_schema: None,
+            })
+        })
+        .await
     }
 
     /// Runs `work` on the blocking pool with the connection.
@@ -2008,9 +2161,85 @@ fn foreign_keys(
 
 #[cfg(test)]
 mod tests {
-    use super::{code_only, counts_changes, named};
-    use crate::Error;
+    use super::{code_only, counts_changes, named, result_origins};
+    use crate::{ColumnOrigin, Error, ObjectRef, Origin, TableOrigin};
     use rusqlite::ErrorCode;
+    use tabletist_sqlite_ffi::{Origin as Found, ResultColumn};
+
+    #[test]
+    fn a_failed_lookup_of_temporary_tables_gives_no_origin_and_keeps_the_run() {
+        use tabletist_sqlite_ffi::Authorization;
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY); INSERT INTO users VALUES (1);",
+            )
+            .unwrap();
+        let origins = |connection: &rusqlite::Connection| match super::statement(
+            connection,
+            "SELECT id FROM users",
+            10,
+            None,
+        )
+        .unwrap()
+        {
+            crate::StatementOutcome::Rows { rows, origins, .. } => {
+                assert_eq!(rows.len(), 1);
+                origins
+            }
+            other => panic!("expected rows, got {other:?}"),
+        };
+        assert!(origins(&connection)[0].is_some(), "known without the fence");
+        // Refuse the read of the schema tables, as an agent's fence does.
+        tabletist_sqlite_ffi::set_authorizer(&connection, |action| {
+            let schema = action
+                .first
+                .is_some_and(|table| table.starts_with("sqlite_"));
+            if action.code == rusqlite::ffi::SQLITE_READ && schema {
+                Authorization::Deny
+            } else {
+                Authorization::Allow
+            }
+        })
+        .unwrap();
+        assert_eq!(origins(&connection), vec![None]);
+    }
+
+    #[test]
+    fn a_name_that_was_not_utf8_gives_no_origin() {
+        let column = |database: &str, table: &str, name: &str| ResultColumn {
+            name: "id".into(),
+            decl_type: String::new(),
+            origin: Some(Found {
+                database: database.into(),
+                table: table.into(),
+                column: name.into(),
+            }),
+        };
+        let expression = ResultColumn {
+            origin: None,
+            ..column("main", "t", "id")
+        };
+        assert_eq!(
+            result_origins(&[
+                column("main", "users", "email"),
+                column("main", "us\u{FFFD}rs", "email"),
+                column("ma\u{FFFD}n", "users", "email"),
+                column("main", "users", "em\u{FFFD}il"),
+                expression,
+            ]),
+            vec![
+                Some(Origin {
+                    table: TableOrigin::Named(ObjectRef::new("main", "users")),
+                    column: ColumnOrigin::Named("email".into()),
+                }),
+                None,
+                None,
+                None,
+                None
+            ]
+        );
+    }
 
     #[test]
     fn a_failure_is_named_from_its_code_and_its_message() {

@@ -13,7 +13,9 @@ pub struct ChangeSet {
     /// The new rows. They are written before `rows` are changed.
     pub inserts: Vec<RowInsert>,
     pub rows: Vec<RowChange>,
-    /// The rows to delete. They go last, after every row is changed.
+    /// The rows to delete. They go last, after every row is changed. One
+    /// with `Some(expected)` is compared with the row it locks before anything is
+    /// written, as a changed row is.
     pub deletes: Vec<RowDelete>,
 }
 
@@ -71,15 +73,24 @@ pub struct CellChange {
     pub new: NewValue,
 }
 
-/// A row to delete: what finds it, and nothing more. No other column is
+/// A row to delete: what finds it, and what it must still hold. A table's
+/// grid sends its key alone (`expected` is `None`), and no other column is
 /// compared with what the page loaded: a row someone changed since is
-/// deleted as it now stands, and one that is already gone is no failure
-/// (see [`WriteOutcome::Written`]).
+/// deleted as it now stands. A SQL editor's result sends the values it
+/// showed, and a row that no longer holds them refuses the save
+/// ([`WriteOutcome::Changed`]). A row that is already gone is no failure
+/// either way (see [`WriteOutcome::Written`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RowDelete {
     /// The row key's columns (`Structure::row_key`) and their loaded
     /// values, as a [`RowChange`]'s.
     pub key: Vec<(String, Value)>,
+    /// The values a SQL editor's result showed for this row, in every
+    /// column it read from the table (by the database's own origin, not
+    /// the result's names): the save deletes the row only while it still
+    /// holds them. They name every column of `key` and at least that.
+    /// `None` for a table's grid, which compares nothing.
+    pub expected: Option<Vec<(String, Value)>>,
 }
 
 /// How many rows one `DELETE` of a save names, at most.
@@ -178,6 +189,10 @@ pub enum WriteOutcome {
     /// The statement of `deletes[delete]` could not be built or failed: a
     /// foreign key that holds the row, most often. Nothing was written.
     FailedDelete { delete: usize, error: Error },
+    /// Nothing was written: these deletes' rows (indexes into
+    /// `ChangeSet::deletes`) no longer hold the values `RowDelete::expected`
+    /// gave. Rows already gone are not among them.
+    Changed { deletes: Vec<usize> },
 }
 
 /// A row a save found changed since it was loaded.
@@ -226,12 +241,7 @@ impl ChangeSet {
             }
             // A key that names a column twice would not compare as the key
             // it is: the check for the same row twice counts its columns.
-            if let Some((column, _)) = row.key.iter().enumerate().find_map(|(index, named)| {
-                row.key[..index]
-                    .iter()
-                    .any(|(earlier, _)| *earlier == named.0)
-                    .then_some(named)
-            }) {
+            if let Some(column) = twice(&row.key) {
                 return Err(Error::query(format!(
                     "{column} is named twice in the row's key"
                 )));
@@ -263,12 +273,7 @@ impl ChangeSet {
             if delete.key.is_empty() {
                 return Err(Error::query("a row to delete has no key"));
             }
-            if let Some((column, _)) = delete.key.iter().enumerate().find_map(|(index, named)| {
-                delete.key[..index]
-                    .iter()
-                    .any(|(earlier, _)| *earlier == named.0)
-                    .then_some(named)
-            }) {
+            if let Some(column) = twice(&delete.key) {
                 return Err(Error::query(format!(
                     "{column} is named twice in the row's key"
                 )));
@@ -277,6 +282,36 @@ impl ChangeSet {
                 return Err(Error::query(
                     "a row to delete cannot be found: its key is NULL",
                 ));
+            }
+            if let Some(expected) = &delete.expected {
+                // Nothing to compare is a grid's delete, which says so
+                // with `None`: an empty list is a result's that lost its
+                // values.
+                if expected.is_empty() {
+                    return Err(Error::query(
+                        "a row to delete expects no values: a result's row is compared in \
+                         every column it showed",
+                    ));
+                }
+                // Two values for one column: the row could hold at most
+                // one, and which the save compared would not be said.
+                if let Some(column) = twice(expected) {
+                    return Err(Error::query(format!(
+                        "{column} is expected twice in a row to delete"
+                    )));
+                }
+                // A result shows the key it deletes by: a list without one
+                // of its columns was cut short by whatever built it.
+                if let Some((column, _)) = delete
+                    .key
+                    .iter()
+                    .find(|(column, _)| !expected.iter().any(|(named, _)| named == column))
+                {
+                    return Err(Error::query(format!(
+                        "{column} is part of the row's key but not among the values it is \
+                         expected to hold"
+                    )));
+                }
             }
             if self.deletes[..index]
                 .iter()
@@ -311,6 +346,7 @@ pub(crate) enum Applied {
     Failed { row: usize, error: Error },
     FailedInsert { insert: usize, error: Error },
     FailedDelete { delete: usize, error: Error },
+    Changed { deletes: Vec<usize> },
 }
 
 impl Applied {
@@ -332,6 +368,7 @@ impl Applied {
             Self::Failed { row, error } => WriteOutcome::Failed { row, error },
             Self::FailedInsert { insert, error } => WriteOutcome::FailedInsert { insert, error },
             Self::FailedDelete { delete, error } => WriteOutcome::FailedDelete { delete, error },
+            Self::Changed { deletes } => WriteOutcome::Changed { deletes },
         }
     }
 }
@@ -430,6 +467,17 @@ pub(crate) fn named_twice(insert: &RowInsert, same: impl Fn(&str, &str) -> bool)
             .iter()
             .any(|earlier| same(&earlier.column, &cell.column))
             .then_some(cell.column.as_str())
+    })
+}
+
+/// A column `named` gives a second value, as `ChangeSet::check` compares
+/// names: exactly.
+pub(crate) fn twice(named: &[(String, Value)]) -> Option<&str> {
+    named.iter().enumerate().find_map(|(index, (column, _))| {
+        named[..index]
+            .iter()
+            .any(|(earlier, _)| earlier == column)
+            .then_some(column.as_str())
     })
 }
 
@@ -555,6 +603,64 @@ pub(crate) fn changed_since_loaded(
     Ok(false)
 }
 
+/// Whether the row as the database holds it (`server`, whose values
+/// `columns` name) no longer holds a value `delete.expected` gives, each
+/// compared as [`changed_since_loaded`] compares a changed column. `None`
+/// compares nothing. A column the row has not, or has twice, is an error:
+/// the comparison would not be of the column the result read.
+///
+/// Values compare as the session reads them. A MySQL `TIMESTAMP` reads in
+/// the session's zone, so in a zone with daylight saving time two instants
+/// of the repeated hour read alike, as they do for a key (see the MySQL
+/// save's `inexact`); the row itself is still found by its key, on the
+/// server.
+pub(crate) fn differs_from_expected(
+    delete: &RowDelete,
+    columns: &[String],
+    server: &[Value],
+) -> Result<bool> {
+    for (name, expected) in delete.expected.iter().flatten() {
+        let mut places = columns
+            .iter()
+            .enumerate()
+            .filter(|(_, column)| *column == name)
+            .map(|(place, _)| place);
+        let now = match (places.next(), places.next()) {
+            (Some(place), None) => server.get(place),
+            (Some(_), Some(_)) => {
+                return Err(Error::query(format!("{name} names more than one column")));
+            }
+            (None, _) => None,
+        };
+        let Some(now) = now else {
+            return Err(Error::query(format!("no such column: {name}")));
+        };
+        if !same(now, expected) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The places, in the set's `deletes`, of the rows read into `doomed` (one
+/// for each, `None` where it is gone) that no longer hold their
+/// `expected`. A gone row is not among them: it is said gone, as ever.
+pub(crate) fn changed_deletes(
+    changes: &ChangeSet,
+    columns: &[String],
+    doomed: &[Option<Vec<Value>>],
+) -> Result<Vec<usize>> {
+    let mut changed = Vec::new();
+    for (place, (delete, server)) in changes.deletes.iter().zip(doomed).enumerate() {
+        if let Some(server) = server
+            && differs_from_expected(delete, columns, server)?
+        {
+            changed.push(place);
+        }
+    }
+    Ok(changed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -565,6 +671,7 @@ mod tests {
                 .iter()
                 .map(|column| ((*column).to_owned(), Value::Int(id)))
                 .collect(),
+            expected: None,
         }
     }
 
@@ -634,6 +741,7 @@ mod tests {
                 .into_iter()
                 .map(|(name, value)| (name.to_owned(), value))
                 .collect(),
+            expected: None,
         }
     }
 
@@ -654,6 +762,133 @@ mod tests {
         ]);
         assert_eq!(changes.check(), Ok(()));
         assert!(deleting(Vec::new()).check().is_err());
+    }
+
+    /// The row with id 7, expected to hold `expected`.
+    fn shown(expected: Vec<(&str, Value)>) -> RowDelete {
+        RowDelete {
+            expected: Some(
+                expected
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), value))
+                    .collect(),
+            ),
+            ..doomed(vec![("id", Value::Int(7))])
+        }
+    }
+
+    #[test]
+    fn a_row_to_delete_expects_one_value_of_a_column() {
+        let said = |delete: RowDelete| deleting(vec![delete]).check();
+        assert_eq!(
+            said(shown(vec![
+                ("id", Value::Int(7)),
+                ("name", Value::Text("Ada".into())),
+                ("score", Value::Null),
+                ("name", Value::Text("Ada".into())),
+            ])),
+            Err(Error::query("name is expected twice in a row to delete"))
+        );
+        // The key's own columns are among what a result showed, and a
+        // NULL is a value it showed.
+        assert_eq!(
+            said(shown(vec![
+                ("id", Value::Int(7)),
+                ("name", Value::Text("Ada".into())),
+                ("score", Value::Null),
+            ])),
+            Ok(())
+        );
+        // Nothing to compare is said with `None`, a grid's delete: an
+        // empty list is a result's that lost its values.
+        assert_eq!(
+            said(shown(Vec::new())),
+            Err(Error::query(
+                "a row to delete expects no values: a result's row is compared in every column \
+                 it showed"
+            ))
+        );
+        // A result shows the key it deletes by, every column of it.
+        let by_two = RowDelete {
+            key: vec![
+                ("book_id".to_owned(), Value::Int(101)),
+                ("author".to_owned(), Value::Text("Ada Quill".into())),
+            ],
+            expected: Some(vec![
+                ("book_id".to_owned(), Value::Int(101)),
+                ("note".to_owned(), Value::Null),
+            ]),
+        };
+        assert_eq!(
+            said(by_two),
+            Err(Error::query(
+                "author is part of the row's key but not among the values it is expected to hold"
+            ))
+        );
+    }
+
+    #[test]
+    fn a_column_named_twice_is_found_by_its_second_value() {
+        let named = |columns: &[&str]| -> Vec<(String, Value)> {
+            columns
+                .iter()
+                .map(|column| ((*column).to_owned(), Value::Null))
+                .collect()
+        };
+        assert_eq!(twice(&named(&["id", "name", "id"])), Some("id"));
+        assert_eq!(twice(&named(&["id", "ID"])), None);
+        assert_eq!(twice(&[]), None);
+    }
+
+    #[test]
+    fn a_row_to_delete_differs_where_a_column_holds_another_value() {
+        let columns: Vec<String> = ["id", "name", "score"].map(String::from).into();
+        let server = [
+            Value::Int(7),
+            Value::Text("Ada".into()),
+            Value::Float(f64::NAN),
+        ];
+        let differs = |expected: Vec<(&str, Value)>| {
+            differs_from_expected(&shown(expected), &columns, &server)
+        };
+        // A grid's delete compares nothing.
+        let grid = doomed(vec![("id", Value::Int(8))]);
+        assert_eq!(differs_from_expected(&grid, &columns, &server), Ok(false));
+        // Floats by their bits: NaN is NaN.
+        assert_eq!(
+            differs(vec![
+                ("score", Value::Float(f64::NAN)),
+                ("name", Value::Text("Ada".into())),
+            ]),
+            Ok(false)
+        );
+        assert_eq!(differs(vec![("name", Value::Text("Bob".into()))]), Ok(true));
+        assert_eq!(differs(vec![("name", Value::Null)]), Ok(true));
+        // A value of another kind is another value: `1` is not `'1'`.
+        assert_eq!(differs(vec![("id", Value::Text("7".into()))]), Ok(true));
+        assert_eq!(
+            differs(vec![("nowhere", Value::Null)]),
+            Err(Error::query("no such column: nowhere"))
+        );
+        // A column the row has twice: which was compared would be a guess.
+        let twice: Vec<String> = ["id", "name", "name"].map(String::from).into();
+        assert_eq!(
+            differs_from_expected(
+                &shown(vec![("name", Value::Text("Ada".into()))]),
+                &twice,
+                &server
+            ),
+            Err(Error::query("name names more than one column"))
+        );
+        // A gone row is not compared, and a changed one is named by its
+        // place in the set's deletes.
+        let changes = deleting(vec![
+            shown(vec![("name", Value::Text("Ada".into()))]),
+            shown(vec![("name", Value::Text("Bob".into()))]),
+            shown(vec![("name", Value::Text("Cy".into()))]),
+        ]);
+        let doomed = [Some(server.to_vec()), Some(server.to_vec()), None];
+        assert_eq!(changed_deletes(&changes, &columns, &doomed), Ok(vec![1]));
     }
 
     #[test]

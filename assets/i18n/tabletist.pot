@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-10 14:29-0500\n"
+"POT-Creation-Date: 2026-12-10 15:44-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -7558,6 +7558,13 @@ msgstr[1] ""
 #, rust-format
 msgid "{n} row was already deleted: {names} and {more} more."
 msgid_plural "{n} rows were already deleted: {names} and {more} more."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/pending_bar.rs
+#, rust-format
+msgid "{n} row changed since it was read. Nothing was written."
+msgid_plural "{n} rows changed since they were read. Nothing was written."
 msgstr[0] ""
 msgstr[1] ""
 

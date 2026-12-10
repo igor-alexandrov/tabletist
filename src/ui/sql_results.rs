@@ -2624,6 +2624,7 @@ mod tests {
             }],
             rows: vec![vec![Value::Bool(false)], vec![Value::Text("false".into())]],
             truncated: false,
+            origins: Vec::new(),
         };
         harness.answer_sql(Ok(script_outcome(vec![flags])), None);
         harness.settle();
@@ -4564,6 +4565,7 @@ mod tests {
                 columns: page.columns,
                 rows: page.rows,
                 truncated: true,
+                origins: Vec::new(),
             };
             harness.answer_sql(Ok(script_outcome(vec![many])), None);
             assert_eq!(count(&mut harness).as_deref(), Some("10,000"));
@@ -4607,6 +4609,7 @@ mod tests {
                 columns: page.columns,
                 rows: page.rows,
                 truncated: true,
+                origins: Vec::new(),
             };
             // Longer than the pane is wide, as a database's words can be.
             let said = "no such column: a_column_that_is_not_there, \
@@ -4889,6 +4892,7 @@ mod tests {
             columns: page.columns,
             rows: page.rows,
             truncated: false,
+            origins: Vec::new(),
         }
     }
 
@@ -4953,6 +4957,7 @@ mod tests {
             columns: page.columns,
             rows: page.rows,
             truncated: false,
+            origins: Vec::new(),
         };
         run(&mut harness);
         harness.answer_sql(Ok(script_outcome(vec![result])), None);
@@ -5010,6 +5015,7 @@ mod tests {
             columns,
             rows,
             truncated: true,
+            origins: Vec::new(),
         };
         let (mut harness, _tab) = editor(Look::standard(), "SELECT 1");
         run(&mut harness);
