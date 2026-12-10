@@ -692,6 +692,8 @@ commands! {
     ShowSavedRow = "show_saved_row",
     MoveInStructure = "move_in_structure",
     MoveInPlan = "move_in_plan",
+    PlanTop = "plan_top",
+    PlanBottom = "plan_bottom",
     StepInPlan = "step_in_plan",
     FoldPlanNode = "fold_plan_node",
     OpenPlanDetails = "open_plan_details",
@@ -1242,6 +1244,8 @@ impl Command {
             .reserved(),
             C::MoveInStructure => info(msgid("Move by column in the Structure view"), "", Editing),
             C::MoveInPlan => info(msgid("Move in a plan"), "", Editing),
+            C::PlanTop => info(msgid("First line of the plan"), "", Editing),
+            C::PlanBottom => info(msgid("Last line of the plan"), "", Editing),
             C::StepInPlan => info(msgid("Fold, or go in or up, in a plan"), "", Editing),
             C::FoldPlanNode => info(msgid("Fold the plan's branch"), "", Editing),
             C::OpenPlanDetails => info(msgid("Open a plan node's details"), "", Editing),
@@ -2578,9 +2582,11 @@ pub const BINDINGS: &[Binding] = {
             C::MoveInPlan,
             RESULTS,
             keys(&[k("up"), k("down")]),
-            keys(&[k("j"), k("k"), k("up"), k("down"), k("gg"), k("G")]).shown("j/k"),
+            keys(&[k("j"), k("k"), k("up"), k("down")]).shown("j/k"),
         )
         .when(When::PlanTree),
+        bind(C::PlanTop, RESULTS, NONE, keys(&[k("gg")])).when(When::PlanTree),
+        bind(C::PlanBottom, RESULTS, NONE, keys(&[k("G")])).when(When::PlanTree),
         bind(
             C::StepInPlan,
             RESULTS,
@@ -5742,6 +5748,8 @@ mod tests {
         assert_eq!(mac(Command::CopyPlan), "⌘C");
         assert_eq!(omarchy(Command::CopyPlan), "yy");
         assert_eq!(omarchy(Command::MoveInPlan), "j/k");
+        assert_eq!(omarchy(Command::PlanTop), "gg");
+        assert_eq!(omarchy(Command::PlanBottom), "G");
         assert_eq!(omarchy(Command::StepInPlan), "h/l");
         assert_eq!(omarchy(Command::FoldPlanNode), "za");
         assert_eq!(mac(Command::OpenPlanDetails), "↩");

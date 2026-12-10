@@ -4157,12 +4157,10 @@ fn letters(
 /// `character` is the letter that ended the command (`g` for `gg`).
 fn plan_letter(command: Command, character: char) -> Option<PlanKey> {
     Some(match command {
-        Command::MoveInPlan => match character {
-            'k' => PlanKey::Up,
-            'g' => PlanKey::First,
-            'G' => PlanKey::Last,
-            _ => PlanKey::Down,
-        },
+        Command::MoveInPlan if character == 'k' => PlanKey::Up,
+        Command::MoveInPlan => PlanKey::Down,
+        Command::PlanTop => PlanKey::First,
+        Command::PlanBottom => PlanKey::Last,
         Command::StepInPlan if character == 'h' => PlanKey::Left,
         Command::StepInPlan => PlanKey::Right,
         Command::FoldPlanNode => PlanKey::Fold,

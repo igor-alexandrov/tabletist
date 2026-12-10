@@ -681,12 +681,7 @@ fn tree(
     // pairs as one (j/k).
     let pair = |command| crate::ui::keys::written_all(ui.ctx(), look, command).replace(", ", " ");
     let hints: Vec<(String, Msgid)> = if look.terminal {
-        let layout = crate::keymap::Layout::of(look);
-        let ends = format!(
-            "{}/{}",
-            crate::keymap::written(layout, "gg"),
-            crate::keymap::written(layout, "G")
-        );
+        let ends = format!("{}/{}", keys(Command::PlanTop), keys(Command::PlanBottom));
         vec![
             (pair(Command::MoveInPlan), msgid("move")),
             (pair(Command::StepInPlan), msgid("fold, open")),

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-10 15:44-0500\n"
+"POT-Creation-Date: 2026-12-10 15:57-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1293,6 +1293,10 @@ msgid "Find the keyboard rows by a key"
 msgstr "Найти строки клавиш по клавише"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "First line of the plan"
+msgstr "Первая строка плана"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Focus results"
 msgstr "Перейти к результатам"
 
@@ -1433,6 +1437,10 @@ msgstr "Подписывать внешние ключи только ключа
 #: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/menu.rs
 msgid "Larger"
 msgstr "Крупнее"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Last line of the plan"
+msgstr "Последняя строка плана"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Leave every column out"
