@@ -226,6 +226,33 @@ async fn a_running_query_is_cancelled() {
 }
 
 #[tokio::test]
+async fn a_statement_dropped_mid_run_has_stopped_when_the_next_runs() {
+    let Some(session) = session().await else {
+        return;
+    };
+    // A dropped connection alone leaves it running on the server.
+    let marker = format!("dropped-{}", std::process::id());
+    let slow = format!("SELECT sum(number), '{marker}' FROM numbers(100000000000)");
+    let page = session.select_page(&slow, 1);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), page)
+            .await
+            .is_err()
+    );
+    let left = session
+        .select_page(
+            &format!(
+                "SELECT count() FROM system.processes \
+                 WHERE query LIKE '%{marker}%' AND query NOT LIKE '%system.processes%'"
+            ),
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(left.rows, [vec![Value::Int(0)]]);
+}
+
+#[tokio::test]
 async fn a_session_runs_one_statement_at_a_time_so_cancel_finds_it() {
     let Some(session) = session().await else {
         return;
