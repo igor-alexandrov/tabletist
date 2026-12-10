@@ -9,6 +9,8 @@ use std::ops::Range;
 use crate::Dialect;
 
 pub mod format;
+mod shape;
+pub use shape::{NotDeletable, OneTable, Run, shown_key, shown_table};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenKind {
@@ -680,17 +682,30 @@ pub fn words(dialect: Dialect, text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether the tokens hold a comment the database runs: MySQL's `/*! */`
+/// and MariaDB's `/*M! */`, which can hold any statement.
+fn runs_a_comment(tokens: &[Token]) -> bool {
+    tokens
+        .iter()
+        .any(|token| token.kind == TokenKind::ExecutableComment)
+}
+
 /// The word a token spells, if it is a keyword or a name.
 fn word_of(text: &str, token: &Token) -> Option<String> {
+    word_text(text, token).map(str::to_ascii_uppercase)
+}
+
+/// The word a token spells as written, without its quotes, if it is a
+/// keyword or a name.
+fn word_text<'a>(text: &'a str, token: &Token) -> Option<&'a str> {
     let word = &text[token.range.clone()];
     match token.kind {
-        TokenKind::Keyword | TokenKind::Identifier => Some(word.to_ascii_uppercase()),
+        TokenKind::Keyword | TokenKind::Identifier => Some(word),
         // Strip the quotes, not a byte count: an unterminated name can
         // end inside a multi-byte character.
         TokenKind::QuotedIdentifier => Some(
             word.trim_start_matches(['"', '`', '['])
-                .trim_end_matches(['"', '`', ']'])
-                .to_ascii_uppercase(),
+                .trim_end_matches(['"', '`', ']']),
         ),
         _ => None,
     }
@@ -704,10 +719,7 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
     let tokens = tokenize(dialect, statement);
     // What the dialect's own tokens can hide from the words below.
     let hidden = match dialect {
-        Dialect::MySql => tokens
-            .iter()
-            .any(|token| token.kind == TokenKind::ExecutableComment)
-            .then(|| "a /*! */ comment".to_owned()),
+        Dialect::MySql => runs_a_comment(&tokens).then(|| "a /*! */ comment".to_owned()),
         // A U&"..." name can spell any name in escapes, set_config included.
         Dialect::Postgres | Dialect::DuckDb => {
             unicode_name(statement, &tokens).then(|| "a U& name".to_owned())
@@ -1145,10 +1157,7 @@ fn bare_word(text: &str, token: &Token) -> Option<String> {
 pub fn kind(dialect: Dialect, statement: &str) -> StatementKind {
     let tokens = tokenize(dialect, statement);
     // MySQL runs what an executable comment holds, and it can hold anything.
-    if tokens
-        .iter()
-        .any(|token| token.kind == TokenKind::ExecutableComment)
-    {
+    if runs_a_comment(&tokens) {
         return StatementKind::Write;
     }
     let first = tokens
@@ -1206,10 +1215,7 @@ const DEFINES: [&str; 4] = ["CREATE", "DROP", "ALTER", "RENAME"];
 /// that makes a table by another name (PostgreSQL's `SELECT ... INTO`).
 pub fn changes_catalog(dialect: Dialect, statement: &str) -> bool {
     let tokens = tokenize(dialect, statement);
-    if tokens
-        .iter()
-        .any(|token| token.kind == TokenKind::ExecutableComment)
-    {
+    if runs_a_comment(&tokens) {
         return true;
     }
     let Some(first) = tokens

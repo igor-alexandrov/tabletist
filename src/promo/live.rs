@@ -400,6 +400,7 @@ impl Live {
             // exported, revealed, notified or closed here. The promo's
             // scenes are of a SQL database: no Redis.
             Command::StopCheck { .. }
+            | Command::DescribeResultTable { .. }
             | Command::Redis { .. }
             | Command::Close { .. }
             | Command::Cancel { .. }

@@ -33,11 +33,11 @@ use crate::adapter::Adapter;
 use crate::agent::{Catalog, ColumnName, Limits, Read, Sources};
 use crate::script::retry_cancelled;
 use crate::{
-    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta, ConnectSpec,
-    Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED, Named,
-    ObjectInfo, ObjectKind, ObjectRef, ReferencingKey, Result, RowPage, RowQuery, ScriptMode,
-    ScriptOutcome, Secrets, StopFlag, Structure, TlsMode, Value, ValueKind, WriteOutcome,
-    column_class,
+    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta,
+    ColumnOrigin, ConnectSpec, Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage,
+    MAX_LISTED, Named, ObjectInfo, ObjectKind, ObjectRef, Origin, ReferencingKey, Result,
+    ResultTable, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets, StopFlag, Structure,
+    TableOrigin, TlsMode, Value, ValueKind, WriteOutcome, column_class,
 };
 
 /// A column as `describe` reads it from `information_schema.columns`: its
@@ -104,6 +104,10 @@ const COMMENT: &str = "SELECT CASE WHEN table_type LIKE '%VIEW' THEN '' \
                               ELSE COALESCE(table_comment, '') END \
                        FROM information_schema.tables \
                        WHERE table_schema = ? AND table_name = ?";
+
+/// A table's type by its database and name.
+const TABLE_TYPE: &str =
+    "SELECT TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
 
 /// A table's primary key, its columns in the key's order.
 const PRIMARY_KEY: &str = "SELECT column_name FROM information_schema.key_column_usage \
@@ -1175,6 +1179,46 @@ impl Conn {
         rows.into_iter().map(from_row).collect()
     }
 
+    /// See [`crate::Connection::result_table`]. A `TEMPORARY` table is in
+    /// no catalog: a name the catalog does not list is taken for one. A
+    /// name the catalog lists more than once (a server that compares
+    /// names without case, holding two that differ only in it) is an
+    /// error: which one the result was read from cannot be told.
+    pub(crate) async fn result_table(&self, object: &ObjectRef) -> Result<ResultTable> {
+        let types: Vec<(String,)> = self
+            .catalog(TABLE_TYPE, (&object.schema, &object.name))
+            .await?;
+        let found = match types.as_slice() {
+            [] => None,
+            [(kind,)] => Some(kind.as_str()),
+            [_, _, ..] => {
+                return Err(Error::query(
+                    "The catalog lists more than one table under this result's table's name",
+                ));
+            }
+        };
+        let (kind, apart) = match found {
+            // MariaDB's system-versioned tables are tables.
+            Some("BASE TABLE" | "SYSTEM VERSIONED") => (ObjectKind::Table, false),
+            Some("VIEW" | "SYSTEM VIEW") => (ObjectKind::View, false),
+            Some(_) => {
+                return Err(Error::query(
+                    "This result was not read from a table or a view",
+                ));
+            }
+            None => (ObjectKind::Table, true),
+        };
+        let current: Vec<(Option<String>,)> = self.catalog("SELECT DATABASE()", ()).await?;
+        Ok(ResultTable {
+            origin: TableOrigin::Named(object.clone()),
+            object: object.clone(),
+            kind,
+            apart,
+            columns: Vec::new(),
+            session_schema: current.into_iter().next().and_then(|(name,)| name),
+        })
+    }
+
     #[cfg(test)]
     async fn primary_key(&self, object: &ObjectRef) -> Result<Vec<String>> {
         self.catalog(PRIMARY_KEY, (&object.schema, &object.name))
@@ -1934,6 +1978,32 @@ fn column_metas(columns: &[mysql_async::Column]) -> Vec<ColumnMeta> {
                 kind: kind(&type_name),
                 type_name: type_name.into_owned(),
             }
+        })
+        .collect()
+}
+
+/// Each result column's table and column, as its definition says
+/// (`schema`, `org_table` and `org_name`, through an alias too). None for
+/// an expression's column, whose `org_table` is empty, and for a name that
+/// is not UTF-8: read lossily it would hold U+FFFD and could name another
+/// table or column, and for one without a schema (MariaDB gives none for a
+/// materialized derived table, a CTE with `LIMIT` or a `TEMPTABLE` view).
+///
+/// MySQL and MariaDB name a derived table's or a CTE's column by its alias,
+/// under the table it reads, and a view's by the view's own column. The
+/// origin proves the column only for a statement that reads one named table
+/// ([`crate::sql::shown_table`]).
+fn result_origins(columns: &[mysql_async::Column]) -> Vec<Option<Origin>> {
+    columns
+        .iter()
+        .map(|column| {
+            let table = std::str::from_utf8(column.org_table_ref()).ok()?;
+            let schema = std::str::from_utf8(column.schema_ref()).ok()?;
+            let name = std::str::from_utf8(column.org_name_ref()).ok()?;
+            (!table.is_empty() && !schema.is_empty() && !name.is_empty()).then(|| Origin {
+                table: TableOrigin::Named(ObjectRef::new(schema.to_owned(), table.to_owned())),
+                column: ColumnOrigin::Named(name.to_owned()),
+            })
         })
         .collect()
 }

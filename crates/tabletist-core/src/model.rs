@@ -6927,6 +6927,7 @@ impl SqlTab {
                 columns,
                 rows,
                 truncated,
+                ..
             } => Some((columns, rows, *truncated)),
             _ => None,
         }

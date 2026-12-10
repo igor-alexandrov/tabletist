@@ -30,6 +30,7 @@ fn covers(rows: usize, cut: bool) -> StatementOutcome {
         columns: page.columns,
         rows: page.rows,
         truncated: cut,
+        origins: Vec::new(),
     }
 }
 

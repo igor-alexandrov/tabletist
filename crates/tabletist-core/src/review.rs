@@ -794,6 +794,7 @@ mod tests {
                         .into_iter()
                         .map(|(name, value)| (name.to_owned(), value))
                         .collect(),
+                    expected: None,
                 })
                 .collect(),
         }

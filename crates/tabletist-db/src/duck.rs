@@ -1389,6 +1389,7 @@ fn script(
                     columns,
                     rows,
                     truncated,
+                    origins: Vec::new(),
                 },
                 false,
             ),
@@ -2395,6 +2396,18 @@ impl Adapter for Conn {
     /// Saves `changes` to the copy of the file their table reads, then to
     /// the file (see `edit::save`). A table no save writes back is refused.
     async fn write(&self, changes: &ChangeSet, stop: &StopFlag) -> Result<WriteOutcome> {
+        // Only a SQL editor's result compares a row to delete with what it
+        // showed, and a Files connection's results offer no deleting: this
+        // save would delete the row whatever it holds now.
+        if changes
+            .deletes
+            .iter()
+            .any(|delete| delete.expected.is_some())
+        {
+            return Err(Error::Unsupported(
+                "deleting a row only while it holds what a result showed, on a Files connection",
+            ));
+        }
         // A `.duckdb` file's table is saved in place, the file held alone.
         if let (Some(at), Access::Writable) = (self.database_of(&changes.object), self.access) {
             let databases = Arc::clone(&self.databases);
