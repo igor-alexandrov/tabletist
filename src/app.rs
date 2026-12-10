@@ -40,6 +40,8 @@ mod keyboard;
 mod keyboard_tests;
 mod labels;
 mod menu;
+#[cfg(test)]
+mod null_block_tests;
 mod quick_open;
 mod redis;
 mod source_names;
@@ -2151,24 +2153,7 @@ impl App {
             Action::DeleteSelected { tab, id } => self.delete_selected(tab, id),
             Action::DeleteCount { tab, id, count } => self.delete_count(tab, id, count),
             Action::RestoreRow { tab, id } => self.restore_row(tab, id),
-            Action::RevertCell { tab, id, cell } => {
-                // Not under a save: its answer is put into this set.
-                if let Some(object) = self.object_tab_mut(tab, id)
-                    && let Some(cell) = cell.or(object.selection)
-                    && object.edits.editor.is_none()
-                    && object.edits.saving.is_none()
-                {
-                    // On a row that is marked for deletion the mark is
-                    // what there is to take back: its cells are not the
-                    // set's until it is.
-                    if object.edits.deleted.contains_key(&cell.row) {
-                        self.restore(tab, id, cell.row);
-                    } else {
-                        object.edits.revert((cell.row, cell.col));
-                        object.fields = None;
-                    }
-                }
-            }
+            Action::RevertCell { tab, id, cell } => self.revert_cells(tab, id, cell),
             Action::DiscardEdits { tab, id } => {
                 // Not under a save: dropping the set would drop the save
                 // with it, and its answer would find no tab to tell.

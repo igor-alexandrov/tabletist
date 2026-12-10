@@ -132,6 +132,8 @@ pub mod menu;
 pub mod not_allowed;
 #[cfg(test)]
 mod not_allowed_tests;
+#[cfg(test)]
+mod null_block_tests;
 pub mod object_tabs;
 pub mod pane_hints;
 #[cfg(test)]

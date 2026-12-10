@@ -5505,6 +5505,25 @@ impl ObjectTab {
             .map_or_else(Vec::new, |selected| selected.rows())
     }
 
+    /// The cells a key that acts on cells acts on (Set NULL, Undo one
+    /// cell): every cell of a rectangle, row by row in the grid's order,
+    /// or the cursor's alone with whole rows or no range. Empty with no
+    /// cursor.
+    pub fn block_cells(&self) -> Vec<CellPos> {
+        let Some(cursor) = self.selection else {
+            return Vec::new();
+        };
+        let width = self.page().map_or(0, |page| page.columns.len());
+        let Some(block) = self.selected().and_then(|selected| selected.block(width)) else {
+            return vec![cursor];
+        };
+        let order = self.order();
+        (block.rows.0..=block.rows.1)
+            .filter_map(|place| order.row(place))
+            .flat_map(|row| (block.cols.0..=block.cols.1).map(move |col| CellPos { row, col }))
+            .collect()
+    }
+
     /// The first and the last column the selection covers.
     pub fn selected_cols(&self) -> Option<(usize, usize)> {
         let width = self.page()?.columns.len();
@@ -7964,6 +7983,37 @@ mod tests {
         // Back on the anchor one row is selected, and no range stands.
         tab.set_cursor(at(1), Reach::Extend);
         assert_eq!((tab.selected_rows(), tab.range.clone()), (vec![1], None));
+    }
+
+    #[test]
+    fn a_rectangle_lists_its_cells_row_by_row_and_rows_list_the_cursor() {
+        let cell = |row, col| CellPos { row, col };
+        let mut tab = covers(5);
+        // No cursor, no cells.
+        assert!(tab.block_cells().is_empty());
+        // No range: the cursor's cell.
+        tab.set_cursor(Some(cell(1, 2)), Reach::End);
+        assert_eq!(tab.block_cells(), [cell(1, 2)]);
+        // A rectangle from (1, 2) to (2, 3), drawn up and to the left too.
+        tab.set_cursor(Some(cell(2, 3)), Reach::Extend);
+        assert_eq!(
+            tab.block_cells(),
+            [cell(1, 2), cell(1, 3), cell(2, 2), cell(2, 3)]
+        );
+        tab.set_cursor(Some(cell(0, 1)), Reach::Extend);
+        assert_eq!(
+            tab.block_cells(),
+            [cell(0, 1), cell(0, 2), cell(1, 1), cell(1, 2)]
+        );
+        // Whole rows: the cursor's cell alone.
+        tab.set_cursor(Some(cell(3, 2)), Reach::End);
+        tab.select_rows_of_cursor();
+        assert!(
+            tab.range
+                .as_ref()
+                .is_some_and(crate::selection::Range::rows)
+        );
+        assert_eq!(tab.block_cells(), [cell(3, 2)]);
     }
 
     #[test]

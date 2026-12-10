@@ -2140,11 +2140,15 @@ fn editing_keys(
         }
         if on(input, Command::UndoCell, scope, true).count > 0 {
             on_cell(actions);
-            actions.push(Action::RevertCell {
-                tab,
-                id,
-                cell: None,
+            // From a field of the row panel, that field's cell alone, as
+            // Set NULL there sets it alone: a rectangle still selected
+            // in the grid is not what the field asks for.
+            let cell = field.and_then(|col| {
+                object
+                    .selection
+                    .map(|cell| crate::model::CellPos { row: cell.row, col })
             });
+            actions.push(Action::RevertCell { tab, id, cell });
         }
         let Some(selected) = object.selection else {
             return;
@@ -3653,7 +3657,10 @@ fn letters(
             }
             (Some(Command::UndoCell), Some(id)) if edits && alone => {
                 on_cell(actions);
-                let cell = None;
+                // From a field of the row panel, that field's cell alone.
+                let cell = field.and_then(|col| {
+                    selection.map(|cell| crate::model::CellPos { row: cell.row, col })
+                });
                 actions.push(Action::RevertCell { tab, id, cell });
             }
             // A row below the cursor's, or above it with the capital.
