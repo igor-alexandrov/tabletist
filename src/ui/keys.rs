@@ -3,8 +3,8 @@
 //! whether it is a command's key where the keyboard is, and pushes what
 //! the command does. It names no key of its own.
 
+use crate::plan_view::PlanKey;
 use egui::{Key, Modifiers};
-use tabletist_core::plan_view::PlanKey;
 
 use crate::app::App;
 use crate::keymap::{Command, Keymap, Layout, Mods, Scope, Spelled, Stroke, Typed, Written};

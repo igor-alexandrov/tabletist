@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-10 09:59-0500\n"
+"POT-Creation-Date: 2026-12-10 14:29-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3346,7 +3346,7 @@ msgstr ""
 msgid "No calls in the log."
 msgstr ""
 
-#: src/ui/agents.rs src/ui/history.rs src/ui/plan_view.rs
+#: src/ui/agents.rs src/ui/history.rs
 msgid "Time"
 msgstr ""
 
@@ -7978,6 +7978,11 @@ msgstr ""
 
 #: src/ui/plan_view.rs
 msgid "Estimated rows"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgctxt "duration"
+msgid "Time"
 msgstr ""
 
 #: src/ui/plan_view.rs

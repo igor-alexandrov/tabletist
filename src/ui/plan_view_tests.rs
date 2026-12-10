@@ -1,8 +1,8 @@
 //! The plan view in Results: a typed EXPLAIN's plan as a tree.
 
+use crate::plan_view::PlanKey;
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
-use tabletist_core::plan_view::PlanKey;
 use tabletist_db::{ColumnMeta, Driver, StatementOutcome, Value, ValueKind};
 
 use crate::i18n::Locale;
@@ -998,6 +998,55 @@ fn opening_details_near_the_bottom_brings_them_into_view() {
             look.name
         );
     }
+}
+
+#[test]
+fn gg_on_the_first_line_scrolled_away_from_brings_it_back() {
+    let look = Look::omarchy();
+    // A short window: the Hash's details make the tree taller than its room.
+    let window = Harness::with_size(egui::vec2(1280.0, 560.0));
+    let (mut harness, tab) = ran_in(window, look, plan_rows(ANALYZE, false));
+    type_keys(&mut harness, "G");
+    harness.press(Key::Enter, Modifiers::NONE);
+    type_keys(&mut harness, "gg");
+    harness.settle();
+    harness.settle();
+    assert_eq!(sql(&harness, tab).plan_view.cursor, 0);
+    let pane = pane(&mut harness);
+    let (_, header, _, footer) = crate::ui::plan_view::heights(&look);
+    let (strip, _) = strip_and_footer(&look, pane);
+    let body = egui::Rect::from_min_max(
+        egui::pos2(pane.left(), strip.bottom() + header),
+        egui::pos2(pane.right(), pane.bottom() - footer),
+    );
+    let seen = |harness: &Harness| {
+        harness
+            .painted_rect("Sort")
+            .is_some_and(|sort| body.contains_rect(sort))
+    };
+    assert!(seen(&harness), "the root after gg");
+    // The wheel takes the root out of view; the cursor stays on it.
+    for _ in 0..10 {
+        harness.frame(vec![
+            egui::Event::PointerMoved(body.center()),
+            egui::Event::MouseWheel {
+                source: egui::MouseWheelSource::Unknown,
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -400.0),
+                modifiers: Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+            },
+        ]);
+    }
+    // The wheel's scroll eases out over frames.
+    harness.finish_animations();
+    assert!(!seen(&harness), "the wheel scrolled the root away");
+    assert_eq!(sql(&harness, tab).plan_view.cursor, 0);
+    type_keys(&mut harness, "gg");
+    // A scroll lands two frames after it is asked.
+    harness.settle();
+    harness.settle();
+    assert!(seen(&harness), "gg brings the root back");
 }
 
 #[test]

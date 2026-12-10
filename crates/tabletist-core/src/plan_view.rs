@@ -40,6 +40,10 @@ pub struct PlanView {
     pub flipped: BTreeSet<usize>,
     /// The node whose details are open under it.
     pub details: Option<usize>,
+    /// How many keys the view has taken. The painter brings the cursor
+    /// into view after each, even one that leaves it where it was (`gg` on
+    /// the first line, scrolled away from).
+    pub steps: u64,
 }
 
 impl PlanView {
@@ -75,6 +79,7 @@ impl PlanView {
             .iter()
             .position(|&node| node == self.cursor)
             .unwrap_or(0);
+        self.steps = self.steps.wrapping_add(1);
         let node = plan.nodes.get(self.cursor);
         let branch = node.is_some_and(|node| !node.children.is_empty());
         match key {
@@ -101,12 +106,15 @@ impl PlanView {
             }
             PlanKey::Tree => self.raw = false,
             PlanKey::Raw => self.raw = true,
-            PlanKey::At(node) if node < plan.nodes.len() => self.cursor = node,
+            // A click lands only on a line shown: one a fold in the same
+            // frame hid is left alone.
+            PlanKey::At(node) if shown.contains(&node) => self.cursor = node,
             PlanKey::Twisty(node)
-                if plan
-                    .nodes
-                    .get(node)
-                    .is_some_and(|node| !node.children.is_empty()) =>
+                if shown.contains(&node)
+                    && plan
+                        .nodes
+                        .get(node)
+                        .is_some_and(|node| !node.children.is_empty()) =>
             {
                 self.cursor = node;
                 self.flip(node);
@@ -215,5 +223,31 @@ mod tests {
         assert!(view.raw);
         view.apply(&plan, PlanKey::Tree);
         assert!(!view.raw);
+    }
+
+    #[test]
+    fn a_click_on_a_line_a_fold_hid_is_left_alone() {
+        let plan = plan();
+        let mut view = PlanView::default();
+        // Left on the root folds it, and a click on a child queued in the
+        // same frame lands after it.
+        view.apply(&plan, PlanKey::Left);
+        assert_eq!(view.visible(&plan), [0]);
+        view.apply(&plan, PlanKey::At(3));
+        assert_eq!(view.cursor, 0);
+        view.apply(&plan, PlanKey::Twisty(4));
+        assert_eq!(view.cursor, 0);
+        assert!(view.is_folded(&plan, 4), "the hidden branch is not flipped");
+    }
+
+    #[test]
+    fn every_key_is_counted_even_one_that_leaves_the_cursor() {
+        let plan = plan();
+        let mut view = PlanView::default();
+        view.apply(&plan, PlanKey::First);
+        assert_eq!(view.cursor, 0);
+        assert_eq!(view.steps, 1);
+        view.apply(&plan, PlanKey::First);
+        assert_eq!(view.steps, 2);
     }
 }

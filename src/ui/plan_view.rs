@@ -3,11 +3,11 @@
 //! the estimates far off marked, branches folding; or its text as
 //! PostgreSQL wrote it.
 
+use crate::plan_view::{PlanKey, PlanView};
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
-use tabletist_core::plan_view::{PlanKey, PlanView};
 use tabletist_db::plan::{Node, Plan};
 
-use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, numbers, pgettext};
+use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, numbers, pgettext, pmsgid};
 use crate::keymap::Command;
 use crate::model::{Action, ConnTabId, TabId};
 use crate::style::Icon;
@@ -355,7 +355,8 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
     // Where the time (or the cost) goes: each node a part of one bar, the
     // heaviest first. Over the bar on macOS, before it in the terminal.
     let bar_label = match (look.terminal, plan.timed) {
-        (true, true) => msgid("Time"),
+        // A duration: the History's "Time" is the clock's.
+        (true, true) => pmsgid("duration", "Time"),
         (true, false) => msgid("Cost"),
         (false, true) => msgid("Where the time goes"),
         (false, false) => msgid("Where the cost goes"),
@@ -717,19 +718,17 @@ fn tree(
     );
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt("plan-tree").max_rect(body));
     child.set_clip_rect(body.intersect(ui.clip_rect()));
-    // A new run's plan starts at its top; a cursor that moved, or details
-    // opened, are brought into view.
+    // A new run's plan starts at its top; after a key (even `gg` on the
+    // first line, scrolled away from), a cursor that moved, or details
+    // opened, the cursor is brought into view.
     let memory = tree_memory(tab, id);
+    let now = (run, view.cursor, view.details, view.steps);
     let before = child
         .ctx()
-        .data(|data| data.get_temp::<(Option<u64>, usize, Option<usize>)>(memory));
-    child
-        .ctx()
-        .data_mut(|data| data.insert_temp(memory, (run, view.cursor, view.details)));
-    let fresh = before.map(|(ran, _, _)| ran) != Some(run);
-    let cursor_moved = fresh
-        || before.map(|(_, cursor, details)| (cursor, details))
-            != Some((view.cursor, view.details));
+        .data(|data| data.get_temp::<(Option<u64>, usize, Option<usize>, u64)>(memory));
+    child.ctx().data_mut(|data| data.insert_temp(memory, now));
+    let fresh = before.map(|(ran, ..)| ran) != Some(run);
+    let cursor_moved = fresh || before != Some(now);
     let mut area = egui::ScrollArea::vertical()
         .id_salt(("plan-lines", tab.0, id.0))
         .auto_shrink([false, false]);

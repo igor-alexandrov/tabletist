@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-10 09:59-0500\n"
+"POT-Creation-Date: 2026-12-10 14:29-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3394,7 +3394,7 @@ msgstr "Não foi possível ler o log:"
 msgid "This connection"
 msgstr "Esta conexão"
 
-#: src/ui/agents.rs src/ui/history.rs src/ui/plan_view.rs
+#: src/ui/agents.rs src/ui/history.rs
 msgid "Time"
 msgstr "Hora"
 
@@ -8268,6 +8268,11 @@ msgstr "Tempo próprio"
 msgid "The plan as PostgreSQL wrote it. Select to copy part of it."
 msgstr ""
 "O plano como o PostgreSQL o escreveu. Selecione para copiar parte dele."
+
+#: src/ui/plan_view.rs
+msgctxt "duration"
+msgid "Time"
+msgstr "Tempo"
 
 #: src/ui/plan_view.rs
 msgid "Time (self)"
