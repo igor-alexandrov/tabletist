@@ -68,7 +68,7 @@ impl Paint<'_> {
 }
 
 /// The heights of the view's parts: (summary, header, line, footer).
-fn heights(look: &Look) -> (f32, f32, f32, f32) {
+pub(super) fn heights(look: &Look) -> (f32, f32, f32, f32) {
     if look.terminal {
         (36.0, 28.0, 28.0, 26.0)
     } else {
@@ -292,129 +292,149 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
             rows_text(locale, estimate.rows),
         ));
     }
-    let side = 16.0;
-    let mut x = rect.left() + side;
     let center = rect.center().y;
     let (above, below) = (center - 9.0, center + 9.0);
-    let divider = |ui: &Ui, x: f32| {
-        widgets::vline(
-            ui,
-            x,
-            egui::Rangef::new(rect.top() + 8.0, rect.bottom() - 8.0),
-            palette.outline,
-        );
+    let role = paint.secondary();
+    let width = |text: &str| role.width(ui.ctx(), look.faces, text);
+    let lay = |text: &str, color: Color32| paint.text(role, text, color).layout(ui.ctx());
+    let mut strip = Strip {
+        x: rect.left() + 16.0,
+        right: rect.right() - 16.0,
+        // 24 between the terminal's parts; 16, a divider and 16 on macOS.
+        gap: if look.terminal { 24.0 } else { 32.0 },
+        any: false,
+        divider: (!look.terminal).then(|| {
+            (
+                egui::Rangef::new(rect.top() + 8.0, rect.bottom() - 8.0),
+                palette.outline,
+            )
+        }),
     };
+    // Each part is laid out and measured first, and goes whole where it
+    // does not fit.
     // The macOS look's figures are larger than its words.
     let figure = TextRole::pick(look, TextRole::StateTitle, TextRole::OGroup);
     for stat in &stats {
-        if look.terminal {
-            x += widgets::paint_text(
-                ui,
-                x,
-                center,
-                paint.text(paint.secondary(), &stat.label, palette.text),
-            ) + 6.0;
-            x += widgets::paint_text(ui, x, center, paint.text(figure, &stat.value, palette.text));
-            if let Some(after) = &stat.after {
-                x += widgets::paint_text(
-                    ui,
-                    x,
-                    center,
-                    paint.text(paint.secondary(), after, palette.dim),
-                );
-            }
-            x += 24.0;
+        let label_color = if look.terminal {
+            palette.text
         } else {
-            let label = widgets::paint_text(
-                ui,
-                x,
-                above,
-                paint.text(paint.secondary(), &stat.label, palette.secondary),
-            );
-            let mut width =
-                widgets::paint_text(ui, x, below, paint.text(figure, &stat.value, palette.text));
-            if let Some(after) = &stat.after {
-                width += widgets::paint_text(
-                    ui,
-                    x + width,
-                    below,
-                    paint.text(paint.secondary(), after, palette.secondary),
-                );
-            }
-            x += width.max(label) + 16.0;
-            divider(ui, x);
-            x += 16.0;
-        }
-    }
-    if !analyzed {
-        // That nothing ran, and how to run it.
-        let (first, second) = if look.terminal {
-            (
-                gettext(locale, "Estimates only, nothing ran"),
-                gettext(locale, "EXPLAIN ANALYZE measures"),
-            )
-        } else {
-            (
-                gettext(locale, "Estimates only: nothing ran."),
-                gettext(
-                    locale,
-                    "EXPLAIN ANALYZE runs it and measures time and rows.",
-                ),
-            )
+            palette.secondary
         };
-        if look.terminal {
-            let note = paint.said(format!("{first} · {second}"));
-            x += widgets::paint_text(
-                ui,
-                x,
-                center,
-                paint.text(paint.secondary(), &note, palette.secondary),
-            ) + 24.0;
+        let after_color = if look.terminal {
+            palette.dim
         } else {
-            let first = widgets::paint_text(
-                ui,
-                x,
-                above,
-                paint.text(paint.secondary(), &first, palette.text),
-            );
-            let second = widgets::paint_text(
-                ui,
-                x,
-                below,
-                paint.text(paint.secondary(), &second, palette.secondary),
-            );
-            x += first.max(second) + 16.0;
-            divider(ui, x);
-            x += 16.0;
+            palette.secondary
+        };
+        let label = lay(&stat.label, label_color);
+        let value = paint
+            .text(figure, &stat.value, palette.text)
+            .layout(ui.ctx());
+        let after = stat.after.as_deref().map(|after| lay(after, after_color));
+        let figures = value.width() + after.as_ref().map_or(0.0, Laid::width);
+        let part = if look.terminal {
+            label.width() + 6.0 + figures
+        } else {
+            label.width().max(figures)
+        };
+        // A stat that does not fit goes, and those after it.
+        if part > strip.room() {
+            break;
+        }
+        let x = strip.take(ui, part);
+        let (label_y, value_x, value_y) = if look.terminal {
+            (center, x + label.width() + 6.0, center)
+        } else {
+            (above, x, below)
+        };
+        label.paint_left(ui.painter(), x, label_y);
+        let value_width = value.paint_left(ui.painter(), value_x, value_y);
+        if let Some(after) = after {
+            after.paint_left(ui.painter(), value_x + value_width, value_y);
         }
     }
     // Where the time (or the cost) goes: each node a part of one bar, the
     // heaviest first. Over the bar on macOS, before it in the terminal.
-    let label = match (look.terminal, plan.timed) {
+    let bar_label = match (look.terminal, plan.timed) {
         (true, true) => msgid("Time"),
         (true, false) => msgid("Cost"),
         (false, true) => msgid("Where the time goes"),
         (false, false) => msgid("Where the cost goes"),
     };
-    let label = paint.text(
-        paint.secondary(),
-        &paint.said(label.say(locale).into_owned()),
-        palette.secondary,
-    );
-    let bar_center = if look.terminal {
-        x += widgets::paint_text(ui, x, center, label) + 12.0;
-        center
+    let bar_label = paint.said(bar_label.say(locale).into_owned());
+    // The least the bar and its label take: the label is never cut.
+    let bar_least = if look.terminal {
+        width(&bar_label) + 12.0 + BAR_AT_LEAST
     } else {
-        widgets::paint_text(ui, x, above, label);
-        below
+        width(&bar_label).max(BAR_AT_LEAST)
     };
-    let bar = Rect::from_min_max(
-        pos2(x, bar_center - 5.0),
-        pos2(rect.right() - side, bar_center + 5.0),
-    );
-    if bar.width() <= 0.0 {
+    if !analyzed {
+        // That nothing ran, and how to run it: cut to leave the bar its
+        // least where the first sentence still fits whole.
+        let (first, second) = if look.terminal {
+            (
+                paint.said(gettext(locale, "Estimates only, nothing ran")),
+                paint.said(gettext(locale, "EXPLAIN ANALYZE measures")),
+            )
+        } else {
+            (
+                gettext(locale, "Estimates only: nothing ran.").into_owned(),
+                gettext(
+                    locale,
+                    "EXPLAIN ANALYZE runs it and measures time and rows.",
+                )
+                .into_owned(),
+            )
+        };
+        let room = strip.room();
+        let room = if width(&first) <= room - strip.gap - bar_least {
+            room - strip.gap - bar_least
+        } else {
+            room
+        };
+        if look.terminal {
+            let both = format!("{first} · {second}");
+            let note = if width(&both) <= room {
+                Some(both)
+            } else {
+                cut(&first, room, width)
+            };
+            if let Some(note) = note {
+                let note = lay(&note, palette.secondary);
+                let x = strip.take(ui, note.width());
+                note.paint_left(ui.painter(), x, center);
+            }
+        } else if let Some(first) = cut(&first, room, width) {
+            let first = lay(&first, palette.text);
+            let second = cut(&second, room, width).map(|second| lay(&second, palette.secondary));
+            let x = strip.take(
+                ui,
+                first.width().max(second.as_ref().map_or(0.0, Laid::width)),
+            );
+            first.paint_left(ui.painter(), x, above);
+            if let Some(second) = second {
+                second.paint_left(ui.painter(), x, below);
+            }
+        }
+    }
+    // The bar and its label go together where the bar would be shorter
+    // than its least.
+    let room = strip.room();
+    if room < bar_least {
         return;
     }
+    let x = strip.take(ui, room);
+    let label = lay(&bar_label, palette.secondary);
+    let (bar_left, bar_center) = if look.terminal {
+        let label_width = label.paint_left(ui.painter(), x, center);
+        (x + label_width + 12.0, center)
+    } else {
+        label.paint_left(ui.painter(), x, above);
+        (x, below)
+    };
+    let bar = Rect::from_min_max(
+        pos2(bar_left, bar_center - 5.0),
+        pos2(strip.right, bar_center + 5.0),
+    );
     ui.painter().rect_filled(
         bar,
         CornerRadius::same(if look.terminal { 0 } else { 5 }),
@@ -434,6 +454,110 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         ui.painter()
             .rect_filled(part, CornerRadius::ZERO, bar_color(plan, node, paint));
         left += width;
+    }
+}
+
+/// The shortest the summary's bar may get before it goes, with its label.
+const BAR_AT_LEAST: f32 = 48.0;
+
+/// The narrowest a sentence is cut to with "…": narrower, it goes.
+const CUT_AT_LEAST: f32 = 96.0;
+
+/// `text` whole where it fits `room` as `width` measures it, or cut with
+/// "…"; none where so little of it would be left that it says nothing.
+fn cut(text: &str, room: f32, width: impl Fn(&str) -> f32) -> Option<String> {
+    if width(text) <= room {
+        Some(text.to_owned())
+    } else if room >= CUT_AT_LEAST {
+        Some(crate::ui::grid::ellipsize(text, room, false, width).into_owned())
+    } else {
+        None
+    }
+}
+
+/// Where the summary's next part goes: left to right, a gap between two,
+/// none past `right`.
+struct Strip {
+    /// Where the last part ends, or the first starts.
+    x: f32,
+    right: f32,
+    gap: f32,
+    /// Whether a part is placed, so the next has the gap before it.
+    any: bool,
+    /// The macOS divider in each gap: its height and colour.
+    divider: Option<(egui::Rangef, Color32)>,
+}
+
+impl Strip {
+    fn start(&self) -> f32 {
+        if self.any { self.x + self.gap } else { self.x }
+    }
+
+    /// How wide the next part may be.
+    fn room(&self) -> f32 {
+        self.right - self.start()
+    }
+
+    /// Places a part `width` wide, the divider before it. Returns where
+    /// it starts.
+    fn take(&mut self, ui: &Ui, width: f32) -> f32 {
+        let at = self.start();
+        if let Some((height, color)) = self.divider.filter(|_| self.any) {
+            widgets::vline(ui, at - self.gap / 2.0, height, color);
+        }
+        self.x = at + width;
+        self.any = true;
+        at
+    }
+}
+
+/// The tree's footer words: what its numbers are, and that the light
+/// branches start folded.
+pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool) -> Note {
+    // Two sentences on macOS, two parts of one line in the terminal: each
+    // look's words are its own msgids, the full stops inside them.
+    let (first, second) = match (look.terminal, timed) {
+        (true, true) => (
+            gettext(
+                locale,
+                "Time is per operation, children excluded, loops counted",
+            ),
+            gettext(locale, "Fast branches start folded"),
+        ),
+        (true, false) => (
+            gettext(
+                locale,
+                "Cost is the planner's estimate in its own units, children excluded",
+            ),
+            gettext(locale, "Cheap branches start folded"),
+        ),
+        (false, true) => (
+            gettext(
+                locale,
+                "Time is per operation, children excluded, loops counted.",
+            ),
+            gettext(locale, "Fast branches start folded."),
+        ),
+        (false, false) => (
+            gettext(
+                locale,
+                "Cost is the planner's estimate in its own units, children excluded.",
+            ),
+            gettext(locale, "Cheap branches start folded."),
+        ),
+    };
+    // The terminal look writes its words in lower case.
+    let said = |text: std::borrow::Cow<'_, str>| {
+        if look.terminal {
+            text.to_lowercase()
+        } else {
+            text.into_owned()
+        }
+    };
+    Note {
+        first: said(first),
+        second: Some(said(second)),
+        joint: if look.terminal { " · " } else { " " },
     }
 }
 
@@ -464,8 +588,8 @@ struct Lines<'a> {
     paint: Paint<'a>,
 }
 
-/// Where egui's memory keeps the run and the cursor the tree of the
-/// editor `id` was last drawn with.
+/// Where egui's memory keeps the run, the cursor and the details the tree
+/// of the editor `id` was last drawn with.
 fn tree_memory(tab: ConnTabId, id: TabId) -> egui::Id {
     egui::Id::unique(("plan-tree", tab.0, id.0))
 }
@@ -546,42 +670,7 @@ fn tree(
     widgets::hline(ui, header.x_range(), header.bottom() - 0.5, palette.outline);
     // The footer: what the numbers are, and the keys.
     let footer = Rect::from_min_max(pos2(rect.left(), rect.bottom() - footer_height), rect.max);
-    // Two sentences on macOS, two parts of one line in the terminal: each
-    // look's words are its own msgids, the full stops inside them.
-    let note = match (look.terminal, plan.timed) {
-        (true, true) => paint.said(format!(
-            "{} · {}",
-            gettext(
-                locale,
-                "Time is per operation, children excluded, loops counted"
-            ),
-            gettext(locale, "Fast branches start folded"),
-        )),
-        (true, false) => paint.said(format!(
-            "{} · {}",
-            gettext(
-                locale,
-                "Cost is the planner's estimate in its own units, children excluded"
-            ),
-            gettext(locale, "Cheap branches start folded"),
-        )),
-        (false, true) => format!(
-            "{} {}",
-            gettext(
-                locale,
-                "Time is per operation, children excluded, loops counted."
-            ),
-            gettext(locale, "Fast branches start folded."),
-        ),
-        (false, false) => format!(
-            "{} {}",
-            gettext(
-                locale,
-                "Cost is the planner's estimate in its own units, children excluded."
-            ),
-            gettext(locale, "Cheap branches start folded."),
-        ),
-    };
+    let note = tree_note(look, locale, plan.timed);
     let keys = |command| {
         crate::ui::keys::written(ui.ctx(), look, command)
             .as_str()
@@ -614,7 +703,13 @@ fn tree(
             (keys(Command::ShowPlanRaw), msgid("raw")),
         ]
     };
-    foot(ui, footer, &note, &hints, paint);
+    // Where the footer is short of room, the hints least wanted go first.
+    let drops = if look.terminal {
+        [msgid("first, last"), msgid("fold")]
+    } else {
+        [msgid("raw"), msgid("fold, open")]
+    };
+    foot(ui, footer, &note, (&hints, &drops), paint);
     // The lines, in a scroll area between the header and the footer.
     let body = Rect::from_min_max(
         pos2(rect.left(), header.bottom()),
@@ -622,17 +717,19 @@ fn tree(
     );
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt("plan-tree").max_rect(body));
     child.set_clip_rect(body.intersect(ui.clip_rect()));
-    // A new run's plan starts at its top; a cursor that moved is brought
-    // into view.
+    // A new run's plan starts at its top; a cursor that moved, or details
+    // opened, are brought into view.
     let memory = tree_memory(tab, id);
     let before = child
         .ctx()
-        .data(|data| data.get_temp::<(Option<u64>, usize)>(memory));
+        .data(|data| data.get_temp::<(Option<u64>, usize, Option<usize>)>(memory));
     child
         .ctx()
-        .data_mut(|data| data.insert_temp(memory, (run, view.cursor)));
-    let fresh = before.map(|(ran, _)| ran) != Some(run);
-    let cursor_moved = fresh || before.map(|(_, cursor)| cursor) != Some(view.cursor);
+        .data_mut(|data| data.insert_temp(memory, (run, view.cursor, view.details)));
+    let fresh = before.map(|(ran, _, _)| ran) != Some(run);
+    let cursor_moved = fresh
+        || before.map(|(_, cursor, details)| (cursor, details))
+            != Some((view.cursor, view.details));
     let mut area = egui::ScrollArea::vertical()
         .id_salt(("plan-lines", tab.0, id.0))
         .auto_shrink([false, false]);
@@ -651,7 +748,8 @@ fn tree(
         ui.spacing_mut().item_spacing.y = 0.0;
         for node in view.visible(plan) {
             let item = &plan.nodes[node];
-            let details = (view.details == Some(node)).then(|| Details::lay(ui, item, paint));
+            let details = (view.details == Some(node))
+                .then(|| Details::lay(ui, item, ui.available_width(), paint));
             let height = line_height + details.as_ref().map_or(0.0, Details::height);
             // A click, and no Tab stop: the view is one stop, its own.
             let (line, response) =
@@ -972,6 +1070,16 @@ fn value_role(look: &Look, name: &str) -> TextRole {
     }
 }
 
+/// The narrowest a details value wraps at, however narrow the pane.
+const VALUE_AT_LEAST: f32 = 120.0;
+
+/// How far right of its line's left edge a node's details start: under
+/// its operation's name.
+fn details_left(item: &Node, look: &Look) -> f32 {
+    let indent = if look.terminal { 20.0 } else { 18.0 };
+    16.0 + item.depth as f32 * indent + 36.0
+}
+
 /// A node's lines under its own, laid out: each name, then its value as
 /// written, which may run over more than one line.
 struct Details {
@@ -983,35 +1091,43 @@ struct Details {
 }
 
 impl Details {
-    fn lay(ui: &Ui, item: &Node, paint: Paint<'_>) -> Self {
+    /// Lays out `item`'s lines for a line `width` wide: each value wraps
+    /// at the room right of the names, the pane's side kept.
+    fn lay(ui: &Ui, item: &Node, width: f32, paint: Paint<'_>) -> Self {
         let Paint { look, palette, .. } = paint;
         let line = if look.terminal { 20.0 } else { 18.0 };
-        let lines: Vec<(Laid, Laid, f32)> = item
+        let names: Vec<Laid> = item
             .properties
             .iter()
             .map(|property| {
-                let name = paint
+                paint
                     .text(paint.secondary(), &property.name, palette.secondary)
-                    .layout(ui.ctx());
+                    .layout(ui.ctx())
+            })
+            .collect();
+        let widest = names.iter().map(Laid::width).fold(0.0_f32, f32::max);
+        // The board's values stand about 172 right of the names.
+        let least = if look.terminal { 212.0 } else { 172.0 };
+        let values_at = (widest + 32.0).max(least);
+        let wrap = (width - 16.0 - details_left(item, look) - values_at).max(VALUE_AT_LEAST);
+        let lines = names
+            .into_iter()
+            .zip(&item.properties)
+            .map(|(name, property)| {
                 let value = paint
                     .text(
                         value_role(look, &property.name),
                         &property.value,
                         palette.text,
                     )
+                    .wrap(wrap)
                     .layout(ui.ctx());
                 let height = value.height().max(line);
                 (name, value, height)
             })
             .collect();
-        let widest = lines
-            .iter()
-            .map(|(name, _, _)| name.width())
-            .fold(0.0_f32, f32::max);
-        // The board's values stand about 172 right of the names.
-        let least = if look.terminal { 212.0 } else { 172.0 };
         Self {
-            values_at: (widest + 32.0).max(least),
+            values_at,
             line,
             lines,
         }
@@ -1022,8 +1138,7 @@ impl Details {
     }
 
     fn paint(self, ui: &Ui, rect: Rect, item: &Node, look: &Look) {
-        let indent = if look.terminal { 20.0 } else { 18.0 };
-        let left = rect.left() + 16.0 + item.depth as f32 * indent + 36.0;
+        let left = rect.left() + details_left(item, look);
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         let mut top = rect.top() + 6.0;
         for (name, value, height) in self.lines {
@@ -1102,10 +1217,15 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
         })
         .inner;
     if let Some(footer) = footer {
-        let note = gettext(
-            locale,
-            "The plan as PostgreSQL wrote it. Select to copy part of it.",
-        );
+        let note = Note {
+            first: gettext(
+                locale,
+                "The plan as PostgreSQL wrote it. Select to copy part of it.",
+            )
+            .into_owned(),
+            second: None,
+            joint: "",
+        };
         let keys = |command| {
             crate::ui::keys::written(ui.ctx(), look, command)
                 .as_str()
@@ -1115,55 +1235,126 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
             (keys(Command::CopyPlan), msgid("copy plan")),
             (keys(Command::ShowPlanTree), msgid("tree")),
         ];
-        foot(ui, footer, &note, &hints, paint);
+        foot(ui, footer, &note, (&hints, &[]), paint);
     }
     clicked
 }
 
-/// A footer: `note` at the left, giving way to `hints` at the right.
-fn foot(ui: &Ui, footer: Rect, note: &str, hints: &[(String, Msgid)], paint: Paint<'_>) {
+/// A footer's words: a sentence, or two of which the second goes first
+/// where they do not fit.
+pub(super) struct Note {
+    pub first: String,
+    pub second: Option<String>,
+    /// What stands between the two.
+    pub joint: &'static str,
+}
+
+/// A footer: `note` at the left, giving way to the `hints` at the right.
+/// Hints that do not fit go whole: those of `drops` first, in its order,
+/// then the last ones. The note has what is left: its second sentence
+/// goes first, and then the first is cut with "…".
+fn foot(
+    ui: &Ui,
+    footer: Rect,
+    note: &Note,
+    (hints, drops): (&[(String, Msgid)], &[Msgid]),
+    paint: Paint<'_>,
+) {
+    let Paint { look, palette, .. } = paint;
+    let side = 16.0;
+    widgets::hline(ui, footer.x_range(), footer.top() + 0.5, palette.outline);
+    let center = footer.center().y;
+    let (start, right) = (footer.left() + side, footer.right() - side);
+    let mut kept: Vec<(String, Msgid)> = hints.to_vec();
+    let mut drops = drops.iter();
+    while !kept.is_empty() && right - hints_width(ui, &kept, paint) < start {
+        match drops.next() {
+            Some(word) => kept.retain(|(_, kept)| kept != word),
+            None => {
+                kept.pop();
+            }
+        }
+    }
+    let end = if kept.is_empty() {
+        right
+    } else {
+        // The words give way to the keys.
+        right - paint_hints(ui, (right, center), &kept, paint) - 16.0
+    };
+    let room = end - start;
+    let role = paint.secondary();
+    let width = |text: &str| role.width(ui.ctx(), look.faces, text);
+    let both = note
+        .second
+        .as_ref()
+        .map(|second| format!("{}{}{second}", note.first, note.joint))
+        .filter(|both| width(both) <= room);
+    if let Some(text) = both.or_else(|| cut(&note.first, room, width)) {
+        paint
+            .text(role, &text, palette.secondary)
+            .layout(ui.ctx())
+            .paint_left(ui.painter(), start, center);
+    }
+}
+
+/// How wide [`paint_hints`] paints `hints`.
+fn hints_width(ui: &Ui, hints: &[(String, Msgid)], paint: Paint<'_>) -> f32 {
+    let laid = hints_laid(ui, hints, paint);
+    let gaps = laid.len().saturating_sub(1) as f32 * HINT_GAP;
+    laid.iter()
+        .map(|(keys, word)| keys.width() + word.as_ref().map_or(0.0, |word| 4.0 + word.width()))
+        .sum::<f32>()
+        + gaps
+}
+
+/// Between two of the macOS footer's hints; the terminal's are one line.
+const HINT_GAP: f32 = 16.0;
+
+/// The hints laid out: in the terminal one line ([`hint_line`]); on macOS
+/// each key in ink and what it does after it, with no keycap widget.
+fn hints_laid(ui: &Ui, hints: &[(String, Msgid)], paint: Paint<'_>) -> Vec<(Laid, Option<Laid>)> {
     let Paint {
         look,
         palette,
         locale,
     } = paint;
-    let side = 16.0;
-    widgets::hline(ui, footer.x_range(), footer.top() + 0.5, palette.outline);
-    let center = footer.center().y;
-    let right = footer.right() - side;
-    let left = if look.terminal {
-        right - widgets::paint_text_right(ui, right, center, hint_line(hints, paint))
-    } else {
-        // No keycap widget: each key in ink, what it does after it.
-        let mut x = right;
-        for (keys, word) in hints.iter().rev() {
-            let word = word.say(locale);
-            x -= widgets::paint_text_right(
-                ui,
-                x,
-                center,
-                paint.text(paint.secondary(), &word, palette.secondary),
-            ) + 4.0;
-            x -= widgets::paint_text_right(
-                ui,
-                x,
-                center,
-                paint.text(paint.body(), keys, palette.text),
-            );
-            x -= 16.0;
+    if look.terminal {
+        return vec![(hint_line(hints, paint).layout(ui.ctx()), None)];
+    }
+    hints
+        .iter()
+        .map(|(keys, word)| {
+            let keys = paint
+                .text(paint.body(), keys, palette.text)
+                .layout(ui.ctx());
+            let word = paint
+                .text(paint.secondary(), &word.say(locale), palette.secondary)
+                .layout(ui.ctx());
+            (keys, Some(word))
+        })
+        .collect()
+}
+
+/// Paints `hints` ending at `right`, centred on `center`. Returns their
+/// width.
+fn paint_hints(
+    ui: &Ui,
+    (right, center): (f32, f32),
+    hints: &[(String, Msgid)],
+    paint: Paint<'_>,
+) -> f32 {
+    let laid = hints_laid(ui, hints, paint);
+    let mut x = right;
+    for (index, (keys, word)) in laid.iter().rev().enumerate() {
+        if index > 0 {
+            x -= HINT_GAP;
         }
-        x + 16.0
-    };
-    // The words give way to the keys.
-    let room = Rect::from_min_max(footer.min, pos2(left - 16.0, footer.max.y));
-    let laid = paint
-        .text(paint.secondary(), note, palette.secondary)
-        .layout(ui.ctx());
-    laid.paint_left(
-        &ui.painter().with_clip_rect(room.intersect(ui.clip_rect())),
-        footer.left() + side,
-        center,
-    );
+        if let Some(word) = word {
+            x -= word.paint_right(ui.painter(), x, center) + 4.0;
+        }
+        x -= keys.paint_right(ui.painter(), x, center);
+    }
+    right - x
 }
 
 /// Keys and what they do as the terminal look writes them in a bar:

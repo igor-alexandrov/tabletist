@@ -5,7 +5,9 @@ use egui::{Key, Modifiers};
 use tabletist_core::plan_view::PlanKey;
 use tabletist_db::{ColumnMeta, Driver, StatementOutcome, Value, ValueKind};
 
+use crate::i18n::Locale;
 use crate::model::{Action, ConnTabId, SqlTab};
+use crate::settings::Language;
 use crate::testing::{Harness, labels, node, script_outcome};
 use crate::theme::Look;
 use crate::ui::tests::type_keys;
@@ -783,5 +785,254 @@ fn tab_passes_the_plan_s_lines_by() {
         assert_eq!(focused(&mut harness), stop, "{}", look.name);
         harness.press(Key::ArrowDown, Modifiers::NONE);
         assert_eq!(sql(&harness, tab).plan_view.cursor, 4, "{}", look.name);
+    }
+}
+
+/// Where the plan view stands: its stop's bounds, by its name in English
+/// or in Russian.
+fn pane(harness: &mut Harness) -> egui::Rect {
+    let tree = harness.settle();
+    ["Plan", "План"]
+        .into_iter()
+        .find_map(|name| crate::testing::bounds(&tree, name, Role::Group))
+        .expect("the plan's stop")
+}
+
+/// The view's summary strip and footer, in `pane`.
+fn strip_and_footer(look: &Look, pane: egui::Rect) -> (egui::Rect, egui::Rect) {
+    let (summary, _, _, footer) = crate::ui::plan_view::heights(look);
+    (
+        egui::Rect::from_min_max(pane.min, egui::pos2(pane.right(), pane.top() + summary)),
+        egui::Rect::from_min_max(egui::pos2(pane.left(), pane.bottom() - footer), pane.max),
+    )
+}
+
+/// Every piece of text the last frame painted in `band`'s height, left
+/// to right.
+fn painted_in(harness: &Harness, band: egui::Rect) -> Vec<(String, egui::Rect)> {
+    let mut texts: Vec<(String, egui::Rect)> = harness
+        .text_rects
+        .iter()
+        .filter(|(_, rect)| band.y_range().contains(rect.center().y))
+        .filter(|(_, rect)| rect.right() > band.left() && rect.left() < band.right())
+        .cloned()
+        .collect();
+    texts.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+    texts
+}
+
+/// A plan in `look` and `locale`, in a window `width` wide.
+fn narrow(look: Look, locale: Locale, width: f32, plan: &str) -> (Harness, ConnTabId) {
+    let mut window = Harness::with_size(egui::vec2(width, 800.0));
+    window
+        .app
+        .change_settings(|settings| settings.language = Language::Fixed(locale));
+    ran_in(window, look, plan_rows(plan, false))
+}
+
+/// Asserts that the texts painted in `band` stand inside `pane`: `what`
+/// says where.
+fn inside(harness: &Harness, band: egui::Rect, pane: egui::Rect, what: &str) {
+    let texts = painted_in(harness, band);
+    for (text, rect) in &texts {
+        assert!(
+            rect.left() >= pane.left() - 0.5 && rect.right() <= pane.right() + 0.5,
+            "{text:?} at {rect:?} past {pane:?}: {what}"
+        );
+    }
+}
+
+/// Asserts that the texts painted in the one line `band` stand apart,
+/// none over the next.
+fn apart(harness: &Harness, band: egui::Rect, what: &str) {
+    for pair in painted_in(harness, band).windows(2) {
+        assert!(
+            pair[0].1.right() <= pair[1].1.left() + 0.5,
+            "{pair:?}: {what}"
+        );
+    }
+}
+
+#[test]
+fn narrow_windows_keep_the_summary_and_footer_words_inside_the_view() {
+    for look in Look::ALL {
+        for locale in [Locale::English, Locale::Russian] {
+            for plan in [ANALYZE, ESTIMATE] {
+                for width in [900.0, 760.0, 640.0] {
+                    let what = format!("{} {locale:?} {width}", look.name);
+                    let (mut harness, tab) = narrow(look, locale, width, plan);
+                    let pane = pane(&mut harness);
+                    let (strip, footer) = strip_and_footer(&look, pane);
+                    inside(&harness, strip, pane, &what);
+                    inside(&harness, footer, pane, &what);
+                    apart(&harness, footer, &what);
+                    // The raw text's footer too, which the terminal has not.
+                    if look.terminal {
+                        continue;
+                    }
+                    let id = sql(&harness, tab).id;
+                    harness.app.apply(Action::PlanKey {
+                        tab,
+                        id,
+                        key: PlanKey::Raw,
+                    });
+                    harness.settle();
+                    assert!(!painted_in(&harness, footer).is_empty(), "{what}");
+                    inside(&harness, footer, pane, &what);
+                    apart(&harness, footer, &what);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_footer_note_is_whole_sentences_or_ends_with_an_ellipsis() {
+    for look in Look::ALL {
+        for locale in [Locale::English, Locale::Russian] {
+            for width in [1600.0, 1280.0, 900.0, 760.0, 640.0] {
+                let (mut harness, _tab) = narrow(look, locale, width, ANALYZE);
+                let pane = pane(&mut harness);
+                let (_, footer) = strip_and_footer(&look, pane);
+                let note = crate::ui::plan_view::tree_note(&look, locale, true);
+                let second = note.second.as_deref().unwrap_or_default();
+                let both = format!("{}{}{second}", note.first, note.joint);
+                // The note is the footer's text that begins as it does, if
+                // the keys left it room.
+                let painted = painted_in(&harness, footer)
+                    .into_iter()
+                    .map(|(text, _)| text)
+                    .find(|text| {
+                        let kept = text.strip_suffix('…').unwrap_or(text);
+                        !kept.is_empty() && both.starts_with(kept)
+                    });
+                let Some(painted) = painted else {
+                    continue;
+                };
+                let cut = painted
+                    .strip_suffix('…')
+                    .is_some_and(|kept| note.first.starts_with(kept));
+                assert!(
+                    painted == both || painted == note.first || cut,
+                    "{painted:?}: {} {locale:?} {width}",
+                    look.name,
+                );
+                // And painted whole: none of it cut off where it stops.
+                let whole = harness
+                    .clipped_text
+                    .iter()
+                    .any(|(text, rect, clip)| *text == painted && clip.contains_rect(*rect));
+                assert!(whole, "{painted:?}: {} {locale:?} {width}", look.name);
+                // With the room, all of it.
+                if width == 1600.0 && locale == Locale::English {
+                    assert_eq!(painted, both, "{}", look.name);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_detail_value_wraps_inside_the_view() {
+    for look in Look::ALL {
+        let (mut harness, tab) = narrow(look, Locale::English, 900.0, ANALYZE);
+        for _ in 0..3 {
+            harness.press(Key::ArrowDown, Modifiers::NONE);
+        }
+        harness.press(Key::Enter, Modifiers::NONE);
+        assert_eq!(
+            sql(&harness, tab).plan_view.details,
+            Some(3),
+            "{}",
+            look.name
+        );
+        let pane = pane(&mut harness);
+        let filter = "((kind = 'ebook'::text) AND (created_at >= (now() - '90 days'::interval)))";
+        let value = harness
+            .painted_rect(filter)
+            .unwrap_or_else(|| panic!("the Filter in {}", look.name));
+        let one_line = harness
+            .painted_rect("Rows Removed by Filter")
+            .expect("a name")
+            .height();
+        assert!(
+            value.height() > 1.5 * one_line,
+            "{value:?} on one line in {}",
+            look.name
+        );
+        assert!(
+            value.right() <= pane.right() - 16.0 + 0.5,
+            "{value:?} past {pane:?} in {}",
+            look.name
+        );
+    }
+}
+
+#[test]
+fn opening_details_near_the_bottom_brings_them_into_view() {
+    for look in Look::ALL {
+        let (mut harness, tab) = ran(look, plan_rows(ANALYZE, false));
+        // The Hash, the last line, at the foot of a short Results.
+        for _ in 0..4 {
+            harness.press(Key::ArrowDown, Modifiers::NONE);
+        }
+        assert_eq!(sql(&harness, tab).plan_view.cursor, 4, "{}", look.name);
+        harness.press(Key::Enter, Modifiers::NONE);
+        // A scroll lands two frames after it is asked.
+        harness.settle();
+        harness.settle();
+        let pane = pane(&mut harness);
+        let (_, header, _, footer) = crate::ui::plan_view::heights(&look);
+        let (strip, _) = strip_and_footer(&look, pane);
+        let body = egui::Rect::from_min_max(
+            egui::pos2(pane.left(), strip.bottom() + header),
+            egui::pos2(pane.right(), pane.bottom() - footer),
+        );
+        // The Hash's last property's value.
+        let last = harness
+            .painted_rect("shared hit=32")
+            .unwrap_or_else(|| panic!("the Hash's Buffers in {}", look.name));
+        assert!(
+            body.contains_rect(last),
+            "{last:?} outside {body:?} in {}",
+            look.name
+        );
+    }
+}
+
+#[test]
+fn a_narrow_footer_drops_the_least_wanted_keys_first() {
+    for look in [Look::macos(), Look::omarchy()] {
+        // Least wanted first.
+        let order: &[&str] = if look.terminal {
+            &["gg/G first, last", "za fold"]
+        } else {
+            &["raw", "fold, open"]
+        };
+        let mut dropped = false;
+        for width in [1600.0, 1280.0, 900.0, 760.0, 640.0] {
+            let (mut harness, _tab) = narrow(look, Locale::English, width, ANALYZE);
+            let pane = pane(&mut harness);
+            let (_, footer) = strip_and_footer(&look, pane);
+            let painted: Vec<String> = painted_in(&harness, footer)
+                .into_iter()
+                .map(|(text, _)| text)
+                .collect();
+            let shows = |hint: &str| painted.iter().any(|text| text.contains(hint));
+            // A hint goes only after those less wanted than it.
+            for pair in order.windows(2) {
+                assert!(
+                    shows(pair[1]) || !shows(pair[0]),
+                    "{} goes before {}: {painted:?} at {width} in {}",
+                    pair[1],
+                    pair[0],
+                    look.name
+                );
+            }
+            // Moving stays.
+            assert!(shows("move"), "{painted:?} at {width} in {}", look.name);
+            dropped |= !shows(order[0]);
+        }
+        assert!(dropped, "nothing dropped in {}", look.name);
     }
 }
