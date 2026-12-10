@@ -7805,6 +7805,37 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_the_row_limit_cut_is_not_read() {
+        let mut sql = SqlTab::new(TabId(1), 1, 1_000, None);
+        let request = RequestId(7);
+        let _ = sql.start_run(
+            request,
+            tabletist_db::sql::statements(tabletist_db::Dialect::Postgres, "EXPLAIN SELECT 1"),
+            tabletist_db::ScriptMode::ReadOnly,
+        );
+        sql.plan_view.raw = true;
+        sql.plan_view.cursor = 3;
+        let text = include_str!("../../tabletist-db/fixtures/plans/estimate.txt");
+        let column = tabletist_db::ColumnMeta {
+            name: "QUERY PLAN".to_owned(),
+            type_name: "text".to_owned(),
+            kind: tabletist_db::ValueKind::Text,
+        };
+        let rows = text
+            .lines()
+            .map(|line| vec![tabletist_db::Value::Text(line.into())])
+            .collect();
+        let outcome = crate::fixtures::script_outcome(vec![tabletist_db::StatementOutcome::Rows {
+            columns: vec![column],
+            rows,
+            truncated: true,
+        }]);
+        assert!(sql.finish_run(request, Ok(outcome), None, tabletist_db::Dialect::Postgres));
+        assert!(sql.shown_plan().is_none());
+        assert!(sql.plan_cut());
+    }
+
+    #[test]
     fn a_run_keeps_the_caps_it_was_sent_with() {
         let mut sql = SqlTab::new(TabId(1), 1, 0, None);
         assert_eq!(

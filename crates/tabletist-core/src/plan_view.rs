@@ -146,13 +146,20 @@ mod tests {
         let mut view = PlanView::default();
         view.apply(&plan, PlanKey::Up);
         assert_eq!(view.cursor, 0);
-        for _ in 0..10 {
+        for want in [1, 2, 3, 4, 4] {
             view.apply(&plan, PlanKey::Down);
+            assert_eq!(view.cursor, want, "the folded Hash's child is not shown");
         }
-        assert_eq!(view.cursor, 4, "the folded Hash's child is not shown");
+        view.apply(&plan, PlanKey::Up);
+        assert_eq!(view.cursor, 3);
         view.apply(&plan, PlanKey::First);
         assert_eq!(view.cursor, 0);
         view.apply(&plan, PlanKey::Last);
+        assert_eq!(view.cursor, 4);
+        view.apply(&plan, PlanKey::Right);
+        view.apply(&plan, PlanKey::Down);
+        assert_eq!(view.cursor, 5);
+        view.apply(&plan, PlanKey::Up);
         assert_eq!(view.cursor, 4);
     }
 
