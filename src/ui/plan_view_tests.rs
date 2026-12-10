@@ -907,7 +907,11 @@ fn the_footer_note_is_whole_sentences_or_ends_with_an_ellipsis() {
                         let kept = text.strip_suffix('…').unwrap_or(text);
                         !kept.is_empty() && both.starts_with(kept)
                     });
+                // A wide window has room for it; only a narrow one may
+                // leave it out.
+                let wide = width == 1600.0 && locale == Locale::English;
                 let Some(painted) = painted else {
+                    assert!(!wide, "no note in a wide footer: {}", look.name);
                     continue;
                 };
                 let cut = painted
@@ -925,7 +929,7 @@ fn the_footer_note_is_whole_sentences_or_ends_with_an_ellipsis() {
                     .any(|(text, rect, clip)| *text == painted && clip.contains_rect(*rect));
                 assert!(whole, "{painted:?}: {} {locale:?} {width}", look.name);
                 // With the room, all of it.
-                if width == 1600.0 && locale == Locale::English {
+                if wide {
                     assert_eq!(painted, both, "{}", look.name);
                 }
             }
