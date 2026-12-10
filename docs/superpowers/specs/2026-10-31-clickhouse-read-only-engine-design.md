@@ -87,22 +87,31 @@ All of it is in `crates/tabletist-db/src/clickhouse/`, beside `pg/` and
 
 Every request is a POST of one statement. The user, password and
 database go in the `X-ClickHouse-User`, `X-ClickHouse-Key` and
-`X-ClickHouse-Database` headers, never in the URL. Settings go in the
-URL: `readonly` (per the table above), `query_id`, `session_id` for a
-script, `param_*` for bound values, and for the editor and agents
-`max_result_rows` with `result_overflow_mode=break` and
-`max_execution_time`. Rows come back as `TabSeparatedWithNamesAndTypes`.
+`X-ClickHouse-Database` headers, never in the URL. Bound values stay out
+of the URL too: a filter's or an agent's value is user data, and proxies
+and servers log request targets. A statement with bound values is sent
+as a `multipart/form-data` body, a `query` part holding the statement and
+a `param_p<n>` part for each value; one without them is the statement as
+the body. Phase 2's server tests show 25.8 binding parts from the body
+before anything relies on it. Phase 1 sends no `param_*`. Settings go in
+the URL: `readonly` (per the table above), `query_id`, `session_id` for
+a script, and for the editor and agents `max_result_rows` with
+`result_overflow_mode=break` and `max_execution_time`. Rows come back as
+`TabSeparatedWithNamesAndTypes`.
 
 A user whose own profile is `readonly=1` already has `readonly=1` in
 force, and is refused every setting. `connect` asks
 `SELECT getSetting('readonly')`; for such a user the URL carries only
-`query_id`, `param_*` and the format. Browsing is unchanged (its limits
+`query_id` and the format. Browsing is unchanged (its limits
 are `LIMIT` in the SQL). The editor and agents get the row cap from the
-reader (it stops at the cap and drops the connection) and the timeout
-from the client (it cancels with `KILL QUERY`), and a script's `SET`
-fails with the server's own error. The editor's reader stops at the cap
-and drops the connection for every user anyway: under `readonly=2` a
-top-level `SETTINGS` lifts `max_result_rows`.
+reader (it stops at the cap, sends `KILL QUERY` for the statement and
+drops the connection: a dropped connection does not stop a query, and
+nothing on the server caps this user's rows) and the timeout from the
+client (it cancels with `KILL QUERY`), and a script's `SET` fails with
+the server's own error. The editor's reader stops at the cap the same
+way for every user: under `readonly=2` a top-level `SETTINGS` lifts
+`max_result_rows`. `KILL QUERY` runs under every `readonly` level (the
+table above).
 
 ## The engine in `tabletist-db`
 
@@ -164,8 +173,8 @@ Databases are schemas, as on MySQL.
   not `max_result_rows`: a sort on a column outside the key is then a
   top-N partial sort on the server, not a sort of the whole table.
 - Values are never spliced into SQL. A filter's value is a parameter
-  `{p1:String}` sent as `param_p1`, cast to the column's type in the SQL
-  where the operator needs it.
+  `{p1:String}` sent as the body's `param_p1` part, cast to the
+  column's type in the SQL where the operator needs it.
 - With no sort chosen, rows are ordered by the sorting key's expression
   as `system.tables.sorting_key` gives it (the server's own text; none
   for `tuple()`), so the server reads in order
@@ -276,7 +285,7 @@ probe table, so a server that changes one fails a test.
   refuse theirs.
 - Placeholders are ClickHouse's own: the agent writes `{p1:Type}`,
   `{p2:Type}`, …, where the n-th value it sends is `p<n>` and is sent as
-  `param_p<n>`. A name may repeat; any other name, a `pN` past the
+  the body's `param_p<n>` part. A name may repeat; any other name, a `pN` past the
   values sent, or braces holding anything but a placeholder token, is
   refused. The server binds them. For sqlparser, which
   reads `{p:String}` as a dictionary, each placeholder is handed over as

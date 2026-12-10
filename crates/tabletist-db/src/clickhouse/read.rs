@@ -46,6 +46,11 @@ pub(super) fn server_error(code: Option<&str>, message: &str) -> Error {
 /// `X-ClickHouse-Exception-Tag` around it; older ones (25.8) write
 /// `__exception__` and the message and close the connection.
 ///
+/// The rows end at an empty line where no row can be one: `WITH TOTALS`'
+/// row and the extremes come after it, and are not read. One column whose
+/// cells can be empty text leaves that line no different from a row, so
+/// there they still read as rows (`extremes` is off in the request).
+///
 /// An error after the rows wanted is not read. The server sends a block's
 /// rows only once the whole block is computed, so such an error is of
 /// rows past the page, which the next page meets, as a `LIMIT` on the
@@ -75,6 +80,11 @@ pub(super) async fn read_tsv(
     let mut rows = Vec::new();
     while (rows.len() as u64) < wanted {
         match next(&mut body, &mut line).await? {
+            // The empty line ClickHouse writes before `WITH TOTALS`' row
+            // and before the extremes, which are no rows of the result.
+            // Only where no row can be empty: a row of two cells holds a
+            // tab, but one `String` cell may be empty.
+            Line::Row if line.is_empty() && !may_be_empty(&columns) => break,
             Line::Row => {
                 // Counted first: a zip would drop the fields of a long row.
                 if fields(&line).count() != columns.len() {
@@ -92,6 +102,54 @@ pub(super) async fn read_tsv(
         }
     }
     Ok((columns, rows))
+}
+
+/// Whether a row of `columns` can be an empty line: one column, of a type
+/// whose text can be empty.
+fn may_be_empty(columns: &[ColumnMeta]) -> bool {
+    let [column] = columns else {
+        return false;
+    };
+    // Each of these writes at least a character: a number, a date, `\N`,
+    // a bracket, or FixedString's bytes (`\0` for a zero byte).
+    let never_empty = matches!(
+        family(&column.type_name),
+        "Int8"
+            | "Int16"
+            | "Int32"
+            | "Int64"
+            | "Int128"
+            | "Int256"
+            | "UInt8"
+            | "UInt16"
+            | "UInt32"
+            | "UInt64"
+            | "UInt128"
+            | "UInt256"
+            | "Float32"
+            | "Float64"
+            | "BFloat16"
+            | "Decimal"
+            | "Decimal32"
+            | "Decimal64"
+            | "Decimal128"
+            | "Decimal256"
+            | "Bool"
+            | "Date"
+            | "Date32"
+            | "DateTime"
+            | "DateTime64"
+            | "Time"
+            | "Time64"
+            | "UUID"
+            | "IPv4"
+            | "IPv6"
+            | "FixedString"
+            | "Array"
+            | "Tuple"
+            | "Map"
+    );
+    !never_empty
 }
 
 /// The next line into `line`, without its `\n`.
@@ -287,6 +345,39 @@ mod tests {
         let body = "n\nUInt8\n1\n2\n3\n4\n";
         let (_, rows) = read(body, 2, None).await.unwrap();
         assert_eq!(rows, [vec![Value::Int(1)], vec![Value::Int(2)]]);
+    }
+
+    #[tokio::test]
+    async fn totals_and_extremes_are_not_rows() {
+        // `SELECT number % 2 AS k, count() AS c FROM numbers(4) GROUP BY k
+        // WITH TOTALS`, with `extremes = 1`.
+        let body = "k\tc\nUInt8\tUInt64\n0\t2\n1\t2\n\n0\t4\n\n0\t2\n1\t2\n";
+        let (_, rows) = read(body, 10, None).await.unwrap();
+        assert_eq!(
+            rows,
+            [
+                vec![Value::Int(0), Value::Int(2)],
+                vec![Value::Int(1), Value::Int(2)]
+            ]
+        );
+        // One column that cannot be empty.
+        let body = "c\nUInt64\n4\n\n4\n";
+        let (_, rows) = read(body, 10, None).await.unwrap();
+        assert_eq!(rows, [vec![Value::Int(4)]]);
+    }
+
+    #[tokio::test]
+    async fn an_empty_string_in_one_column_is_a_row() {
+        let body = "s\nString\na\n\nb\n";
+        let (_, rows) = read(body, 10, None).await.unwrap();
+        assert_eq!(
+            rows,
+            [
+                vec![Value::Text("a".into())],
+                vec![Value::Text("".into())],
+                vec![Value::Text("b".into())]
+            ]
+        );
     }
 
     #[tokio::test]
