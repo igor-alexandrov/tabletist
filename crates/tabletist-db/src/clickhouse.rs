@@ -15,7 +15,7 @@ mod read;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, BufReader};
 
@@ -29,8 +29,9 @@ use crate::{Error, Result, RowPage, Value};
 /// MySQL session runs them.
 pub struct Session {
     http: Arc<Http>,
-    /// Held while a statement runs, so `running` names the one there is.
-    one_at_a_time: tokio::sync::Mutex<()>,
+    /// Held while a statement runs, so `running` names the one there is,
+    /// and after one dropped mid-run until it is killed.
+    one_at_a_time: Arc<tokio::sync::Mutex<()>>,
     /// The `query_id` of the statement running now, which [`Canceller`]
     /// kills.
     running: Arc<Mutex<Option<String>>>,
@@ -48,7 +49,7 @@ impl Session {
     pub async fn connect(endpoint: Endpoint, login: Login) -> Result<Self> {
         Ok(Self {
             http: Arc::new(Http::connect(endpoint, login).await?),
-            one_at_a_time: tokio::sync::Mutex::new(()),
+            one_at_a_time: Arc::default(),
             running: Arc::default(),
         })
     }
@@ -79,13 +80,20 @@ impl Session {
     /// `limit` rows. That is no fence on its own: `INSERT INTO FUNCTION`,
     /// `BACKUP` and `KILL` still run, so `sql` must be a read.
     pub async fn select_page(&self, sql: &str, limit: u32) -> Result<RowPage> {
-        let _turn = self.one_at_a_time.lock().await;
+        let turn = Arc::clone(&self.one_at_a_time).lock_owned().await;
         let started = Instant::now();
         let id = query_id();
         *self.running.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.clone());
-        let running = Running(Arc::clone(&self.running));
+        let running = Running {
+            slot: Arc::clone(&self.running),
+            abandoned: Some(Abandoned {
+                http: Arc::clone(&self.http),
+                id: id.clone(),
+                turn,
+            }),
+        };
         let read = self.read_rows(sql, limit, &id).await;
-        drop(running);
+        running.ended();
         let (columns, mut rows) = read?;
         let has_more = rows.len() > limit as usize;
         rows.truncate(limit as usize);
@@ -119,6 +127,9 @@ impl Session {
                     ("default_format", "TabSeparatedWithNamesAndTypes"),
                     ("max_result_rows", &wanted_text),
                     ("result_overflow_mode", "break"),
+                    // Their rows follow an empty line, which `read_tsv`
+                    // cannot tell from an empty cell of one column.
+                    ("extremes", "0"),
                 ],
             )
             .await?;
@@ -137,26 +148,74 @@ impl Canceller {
         else {
             return Ok(());
         };
-        // `id` is ours (`query_id`): letters, digits and dashes only.
-        let sql = format!("KILL QUERY WHERE query_id = '{id}' ASYNC FORMAT Null");
-        let mut answer = self.http.post(&sql, &[]).await?;
-        let mut drained = Vec::new();
-        answer
-            .body
-            .read_to_end(&mut drained)
-            .await
-            .map_err(|error| Error::ConnectionLost(format!("could not cancel: {error}")))?;
-        Ok(())
+        kill(&self.http, &id).await
     }
 }
 
-/// Clears the running statement's `query_id` when it ends, or when its
-/// future is dropped mid-run, so a later cancel kills nothing.
-struct Running(Arc<Mutex<Option<String>>>);
+/// Sends `KILL QUERY` for the statement `id`, and returns once the server
+/// took it.
+async fn kill(http: &Http, id: &str) -> Result<()> {
+    // `id` is ours (`query_id`): letters, digits and dashes only.
+    let sql = format!("KILL QUERY WHERE query_id = '{id}' ASYNC FORMAT Null");
+    let mut answer = http.post(&sql, &[]).await?;
+    let mut drained = Vec::new();
+    answer
+        .body
+        .read_to_end(&mut drained)
+        .await
+        .map_err(|error| Error::ConnectionLost(format!("could not cancel: {error}")))?;
+    Ok(())
+}
+
+/// How long a statement dropped mid-run holds its session while it is
+/// killed. Past it, the session takes the next one anyway.
+const KILL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The running statement, whose `query_id` is cleared when it ends, so a
+/// later cancel kills nothing.
+///
+/// A dropped connection does not stop a query, so a statement whose
+/// future is dropped mid-run is killed first: its `query_id` stays for a
+/// [`Canceller`], and the session takes no other statement, until the
+/// server has the `KILL QUERY`.
+struct Running {
+    slot: Arc<Mutex<Option<String>>>,
+    /// Until the statement ends: what killing it takes.
+    abandoned: Option<Abandoned>,
+}
+
+struct Abandoned {
+    http: Arc<Http>,
+    id: String,
+    turn: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl Running {
+    /// The statement ended (with its rows or an error): nothing to kill.
+    fn ended(mut self) {
+        let turn = self.abandoned.take();
+        // The `query_id` is cleared before the turn goes: the next
+        // statement sets its own.
+        drop(self);
+        drop(turn);
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let slot = Arc::clone(&self.slot);
+        let clear = move || *slot.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let Some(Abandoned { http, id, turn }) = self.abandoned.take() else {
+            return clear();
+        };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return clear();
+        };
+        runtime.spawn(async move {
+            let _ = tokio::time::timeout(KILL_TIMEOUT, kill(&http, &id)).await;
+            clear();
+            drop(turn);
+        });
     }
 }
 
@@ -208,14 +267,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_statement_dropped_mid_run_leaves_nothing_to_cancel() {
-        // A server that takes connections and never answers.
+    async fn a_statement_dropped_mid_run_is_killed_before_the_next() {
+        // A server that never answers a statement, and answers a
+        // `KILL QUERY`, whose text it keeps.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
+        let kills = Arc::new(Mutex::new(Vec::<String>::new()));
+        let heard = Arc::clone(&kills);
         tokio::spawn(async move {
-            let mut held = Vec::new();
-            while let Ok((socket, _)) = listener.accept().await {
-                held.push(socket);
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let heard = Arc::clone(&heard);
+                tokio::spawn(async move {
+                    use tokio::io::AsyncWriteExt;
+                    let mut request = Vec::new();
+                    let mut chunk = [0; 1024];
+                    loop {
+                        match socket.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => request.extend_from_slice(&chunk[..n]),
+                        }
+                        if request.ends_with(b"FORMAT Null") {
+                            break;
+                        }
+                    }
+                    heard
+                        .lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(&request).into_owned());
+                    let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+                    let _ = socket.write_all(ok).await;
+                    let _ = socket.read(&mut chunk).await;
+                });
             }
         });
         let endpoint = Endpoint {
@@ -231,11 +313,24 @@ mod tests {
             database: String::new(),
         };
         let session = Session::connect(endpoint, login).await.unwrap();
-        let page = session.select_page("SELECT 1", 1);
-        let dropped = tokio::time::timeout(Duration::from_millis(100), page).await;
-        assert!(dropped.is_err());
-        let running = session.running.lock().unwrap().clone();
-        assert_eq!(running, None);
+        let mut page = Box::pin(session.select_page("SELECT 1", 1));
+        let waited = tokio::time::timeout(Duration::from_millis(100), &mut page).await;
+        assert!(waited.is_err());
+        let id = session.running.lock().unwrap().clone().unwrap();
+        drop(page);
+
+        // The session's next statement waits for the kill.
+        let turn = session.one_at_a_time.lock().await;
+        let kills = kills.lock().unwrap().clone();
+        assert_eq!(kills.len(), 1);
+        assert!(
+            kills[0].ends_with(&format!(
+                "KILL QUERY WHERE query_id = '{id}' ASYNC FORMAT Null"
+            )),
+            "{kills:?}"
+        );
+        assert_eq!(session.running.lock().unwrap().clone(), None);
+        drop(turn);
     }
 
     /// The compose SSH server and its password, from

@@ -38,6 +38,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// silence is longer.
 const RETRY_WINDOW: Duration = Duration::from_secs(1);
 
+/// The most of a response's head read while it has no end: past it, the
+/// answer is no HTTP, and reading on would hold all it sends.
+const MAX_RESPONSE_HEAD: usize = 64 * 1024;
+
 /// Connections kept for the next request: one runs, one cancels.
 const KEPT: usize = 2;
 
@@ -223,6 +227,11 @@ impl Http {
             input.consume(used);
             if let Some(response) = response {
                 break response;
+            }
+            if input.pending().len() > MAX_RESPONSE_HEAD {
+                return Err(Failure::Lost(Error::ConnectionLost(
+                    "the server's answer has no end to its headers".into(),
+                )));
             }
             match input.fill(&mut stream).await {
                 Ok(0) | Err(_) if !input.received => {
@@ -641,6 +650,28 @@ mod tests {
         port
     }
 
+    /// A server that answers each request with a head that never ends,
+    /// until the connection is cut.
+    async fn endless_head_server(requests: Arc<AtomicUsize>) -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let requests = Arc::clone(&requests);
+                tokio::spawn(async move {
+                    if !read_request(&mut socket).await {
+                        return;
+                    }
+                    requests.fetch_add(1, Ordering::SeqCst);
+                    let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nX-Pad: ").await;
+                    let pad = [b'a'; 1024];
+                    while socket.write_all(&pad).await.is_ok() {}
+                });
+            }
+        });
+        port
+    }
+
     async fn connect(port: u16) -> Http {
         let endpoint = Endpoint {
             host: "127.0.0.1".into(),
@@ -695,6 +726,20 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(requests.load(Ordering::SeqCst), 2);
         assert!(matches!(cut, Err(Error::ConnectionLost(_))));
+    }
+
+    #[tokio::test]
+    async fn a_head_with_no_end_is_a_lost_connection() {
+        let requests = Arc::new(AtomicUsize::new(0));
+        let http = connect(endless_head_server(Arc::clone(&requests)).await).await;
+        let endless = tokio::time::timeout(Duration::from_secs(10), http.post("go", &[]))
+            .await
+            .expect("the head was read without a bound");
+        assert!(matches!(endless, Err(Error::ConnectionLost(_))));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // Bytes of an answer came, so the statement may have run: not sent
+        // again.
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
     }
 
     #[test]

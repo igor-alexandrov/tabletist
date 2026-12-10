@@ -1631,12 +1631,12 @@ Say in the pull request which platform ran the server tests (they are not in CI 
 ## Done, and what phase 2 takes from it
 
 Executed on 2026-11-09 (macOS; the server tests against ClickHouse 25.8 in
-compose): `af48136a`, `29ae72c7`, `3eabc0d1`, `1241cb05`, `bf1b12f0`. Two
-commits are beyond the tasks above, from the reviews: `3eabc0d1` checks a
+compose): `9d5c5bdd`, `35e265b2`, `f544e666`, `8d573055`, `1cdbdac7`. Two
+commits are beyond the tasks above, from the reviews: `f544e666` checks a
 kept connection before use and resends a statement only when its write
 failed or the connection ended with no answer within a second
 (`RETRY_WINDOW`), so a long query whose connection is cut is not run
-twice; `bf1b12f0` runs the tunnel test only with the ClickHouse URL set.
+twice; `1cdbdac7` runs the tunnel test only with the ClickHouse URL set.
 The library has 15 ClickHouse tests, not 12.
 
 The final review left these for the phase 2 plan:
@@ -1651,4 +1651,13 @@ The final review left these for the phase 2 plan:
   is reported as one that "does not speak TLS".
 - `prefer` falls back to plain HTTP on one handshake EOF, as libpq does;
   the app should show `is_encrypted()` (phase 3).
-- `Input` grows without a bound while reading response headers.
+- A one-column result whose cells can be empty text (a `String`) reads
+  `WITH TOTALS`' empty line and row as rows: TSV gives them no other
+  framing there. Multi-column results and types that are never empty
+  stop at that line, and the request turns `extremes` off. The engine's
+  reader takes a format that frames totals, or says so.
+
+CodeRabbit's review after the rebase onto main added: a response head is
+read to 64 KiB at most; a statement whose future is dropped mid-run is
+killed (`KILL QUERY`) before the session takes the next; and the empty
+line before totals and extremes ends the rows where no row can be empty.
