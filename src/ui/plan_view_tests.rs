@@ -336,3 +336,119 @@ fn the_status_line_says_a_plan_not_its_lines() {
         "no count beside Results"
     );
 }
+
+#[test]
+fn a_click_where_a_leaf_s_twisty_would_be_picks_the_line() {
+    for look in Look::ALL {
+        let (mut harness, tab) = ran(look, plan_rows(ANALYZE, false));
+        let scan = harness.painted_rect("Seq Scan").expect("the leaf's line");
+        click_at(
+            &mut harness,
+            egui::pos2(scan.left() - 10.0, scan.center().y),
+        );
+        let view = &sql(&harness, tab).plan_view;
+        assert_eq!(view.cursor, 3, "{}", look.name);
+        assert!(view.flipped.is_empty(), "{}: nothing folds", look.name);
+    }
+}
+
+#[test]
+fn a_click_on_a_macos_chevron_opens_and_folds_its_branch() {
+    let (mut harness, tab) = ran(Look::macos(), plan_rows(ANALYZE, false));
+    let hash = harness.painted_rect("Hash").expect("the Hash's line");
+    let chevron = egui::pos2(hash.left() - 10.0, hash.center().y);
+    click_at(&mut harness, chevron);
+    assert_eq!(sql(&harness, tab).plan_view.cursor, 4);
+    assert!(shows(&mut harness, "on publishers p"), "the click opens it");
+    click_at(&mut harness, chevron);
+    assert!(
+        !shows(&mut harness, "on publishers p"),
+        "and folds it again"
+    );
+}
+
+#[test]
+fn the_tree_and_raw_control_gives_way_in_a_narrow_bar() {
+    for look in Look::ALL {
+        let mut gave_way = false;
+        for width in (640..=1400).step_by(40) {
+            let window = Harness::with_size(egui::vec2(width as f32, 800.0));
+            let (mut harness, _tab) = ran_in(window, look, plan_rows(ANALYZE, false));
+            let tree = harness.settle();
+            let messages = if look.terminal {
+                "messages"
+            } else {
+                "Messages"
+            };
+            let tabs_end = harness.painted_rect(messages).map(|rect| rect.right());
+            // The switch's group has no bounds of its own: its left end is
+            // its Tree segment's, the radio level with its Raw.
+            let (tree_word, raw_word) = if look.terminal {
+                ("tree", "raw")
+            } else {
+                ("Tree", "Raw")
+            };
+            let raw = crate::testing::bounds(&tree, raw_word, Role::RadioButton);
+            let switch = node(&tree, "Plan view", Role::RadioGroup).and_then(|_| {
+                let raw = raw?;
+                tree.nodes
+                    .iter()
+                    .filter(|(_, found)| {
+                        found.role() == Role::RadioButton && found.label() == Some(tree_word)
+                    })
+                    .filter_map(|(_, found)| found.bounds())
+                    .map(|rect| {
+                        egui::Rect::from_min_max(
+                            egui::pos2(rect.x0 as f32, rect.y0 as f32),
+                            egui::pos2(rect.x1 as f32, rect.y1 as f32),
+                        )
+                    })
+                    .find(|rect| (rect.center().y - raw.center().y).abs() < 1.0)
+            });
+            if let (Some(switch), Some(tabs_end)) = (switch, tabs_end) {
+                assert!(
+                    switch.left() >= tabs_end,
+                    "{} at {width}: the switch over the tabs",
+                    look.name
+                );
+            }
+            // What gives way first is still there while the switch is not:
+            // the Copy plan button, or the terminal's keys.
+            let first = if look.terminal {
+                harness
+                    .painted
+                    .iter()
+                    .any(|(text, _)| text == "t tree · r raw · yy copy plan")
+            } else {
+                node(&tree, "Copy plan", Role::Button).is_some()
+            };
+            if look.terminal {
+                // The keys go before the switch.
+                assert!(!first || switch.is_some(), "{} at {width}", look.name);
+                gave_way |= switch.is_some() && !first;
+            } else {
+                gave_way |= first && switch.is_none();
+            }
+        }
+        assert!(gave_way, "{}: the switch never gave way", look.name);
+    }
+}
+
+#[test]
+fn the_terminal_status_line_says_plan() {
+    let (mut harness, _tab) = ran(Look::omarchy(), plan_rows(ANALYZE, false));
+    harness.settle();
+    let said = harness
+        .painted
+        .iter()
+        .any(|(text, _)| text.contains(" · plan · 14 ms"));
+    assert!(
+        said,
+        "{:?}",
+        harness
+            .painted
+            .iter()
+            .map(|(text, _)| text)
+            .collect::<Vec<_>>()
+    );
+}

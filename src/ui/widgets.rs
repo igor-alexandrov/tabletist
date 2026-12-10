@@ -1192,10 +1192,16 @@ fn segment_pad(look: &Look) -> f32 {
     if look.terminal { 1.0 } else { 2.0 }
 }
 
-/// Each segment's width: terminal text segments fit their words, 6 each
-/// side; macOS segments and icons sit in fixed cells of `segment`.
-fn segment_widths(ui: &Ui, segments: &[Segment<'_>], segment: egui::Vec2, look: &Look) -> Vec<f32> {
-    segments
+/// Each segment's width (terminal text segments fit their words, 6 each
+/// side; macOS segments and icons sit in fixed cells of `segment`), and
+/// the size the control takes, its track and all. Measured once.
+fn segment_layout(
+    ui: &Ui,
+    segments: &[Segment<'_>],
+    segment: egui::Vec2,
+    look: &Look,
+) -> (Vec<f32>, egui::Vec2) {
+    let widths: Vec<f32> = segments
         .iter()
         .map(|part| match part {
             Segment::Text(text) | Segment::Named { text, .. } if look.terminal => {
@@ -1206,7 +1212,13 @@ fn segment_widths(ui: &Ui, segments: &[Segment<'_>], segment: egui::Vec2, look: 
             }
             _ => segment.x,
         })
-        .collect()
+        .collect();
+    let pad = segment_pad(look);
+    let size = vec2(
+        widths.iter().sum::<f32>() + 2.0 * pad,
+        segment.y + 2.0 * pad,
+    );
+    (widths, size)
 }
 
 /// The size a [`segmented`] control of `segments` takes, its track and all.
@@ -1216,12 +1228,7 @@ pub fn segmented_size(
     segment: egui::Vec2,
     look: &Look,
 ) -> egui::Vec2 {
-    let pad = segment_pad(look);
-    let widths = segment_widths(ui, segments, segment, look);
-    vec2(
-        widths.iter().sum::<f32>() + 2.0 * pad,
-        segment.y + 2.0 * pad,
-    )
+    segment_layout(ui, segments, segment, look).1
 }
 
 fn segments_in(
@@ -1234,9 +1241,8 @@ fn segments_in(
     palette: &Palette,
 ) -> Option<usize> {
     let label = |text: &str, color| Text::one(look, segment_role(look), text, color);
-    let widths = segment_widths(ui, segments, segment, look);
+    let (widths, size) = segment_layout(ui, segments, segment, look);
     let pad = segment_pad(look);
-    let size = segmented_size(ui, segments, segment, look);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter().clone();
     if look.terminal {

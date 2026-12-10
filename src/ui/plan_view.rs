@@ -175,7 +175,11 @@ fn percent(locale: Locale, share: f64) -> String {
         text.strip_suffix(".0").map(str::to_owned).unwrap_or(text)
     };
     let point = numbers::marks(locale).1;
-    format!("{}%", text.replace('.', &point.to_string()))
+    fill(
+        // Translators: a share, as in "92%".
+        &pgettext(locale, "percent", "{n}%"),
+        &[("{n}", &text.replace('.', &point.to_string()))],
+    )
 }
 
 fn rows_text(locale: Locale, rows: f64) -> String {
@@ -426,7 +430,6 @@ fn bar_color(plan: &Plan, node: usize, paint: Paint<'_>) -> Color32 {
 #[derive(Clone, Copy)]
 struct Lines<'a> {
     plan: &'a Plan,
-    view: &'a PlanView,
     /// [`Plan::analyzed`], read once a frame: it reads every node.
     analyzed: bool,
     columns: Columns,
@@ -495,35 +498,54 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
             palette.secondary,
         )
     };
-    widgets::paint_text(ui, header.left() + side, center, head(msgid("Operation")));
+    // "Operation" stops where the numbers start, as the names under it do.
+    let names = Rect::from_min_max(header.min, pos2(columns.names, header.max.y));
+    head(msgid("Operation")).layout(ui.ctx()).paint_left(
+        &ui.painter().with_clip_rect(names.intersect(ui.clip_rect())),
+        header.left() + side,
+        center,
+    );
     widgets::paint_text_right(ui, columns.value, center, head(value_name));
     widgets::paint_text_right(ui, columns.rows, center, head(rows_name));
     widgets::paint_text_right(ui, columns.estimate, center, head(estimate_name));
     widgets::hline(ui, header.x_range(), header.bottom() - 0.5, palette.outline);
     // The footer: what the numbers are, and the keys.
     let footer = Rect::from_min_max(pos2(rect.left(), rect.bottom() - footer_height), rect.max);
-    // Two sentences on macOS, two parts of one line in the terminal.
-    let (first, second) = if plan.timed {
-        (
+    // Two sentences on macOS, two parts of one line in the terminal: each
+    // look's words are its own msgids, the full stops inside them.
+    let note = match (look.terminal, plan.timed) {
+        (true, true) => paint.said(format!(
+            "{} · {}",
             gettext(
                 locale,
-                "Time is per operation, children excluded, loops counted",
+                "Time is per operation, children excluded, loops counted"
             ),
             gettext(locale, "Fast branches start folded"),
-        )
-    } else {
-        (
+        )),
+        (true, false) => paint.said(format!(
+            "{} · {}",
             gettext(
                 locale,
-                "Cost is the planner's estimate in its own units, children excluded",
+                "Cost is the planner's estimate in its own units, children excluded"
             ),
             gettext(locale, "Cheap branches start folded"),
-        )
-    };
-    let note = if look.terminal {
-        paint.said(format!("{first} · {second}"))
-    } else {
-        format!("{first}. {second}.")
+        )),
+        (false, true) => format!(
+            "{} {}",
+            gettext(
+                locale,
+                "Time is per operation, children excluded, loops counted."
+            ),
+            gettext(locale, "Fast branches start folded."),
+        ),
+        (false, false) => format!(
+            "{} {}",
+            gettext(
+                locale,
+                "Cost is the planner's estimate in its own units, children excluded."
+            ),
+            gettext(locale, "Cheap branches start folded."),
+        ),
     };
     let keys = |command| {
         crate::ui::keys::written(ui.ctx(), look, command)
@@ -584,7 +606,6 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
     }
     let lines = Lines {
         plan,
-        view,
         analyzed,
         columns,
         paint,
@@ -621,12 +642,15 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
                     ui.scroll_to_rect(line, None);
                 }
             }
-            let twisty = draw_line(ui, row, node, &lines);
+            // Read once a line: both the line and its node for a screen
+            // reader want them.
+            let folded = view.is_folded(plan, node);
+            let summary = plan.summary(node);
+            let twisty = draw_line(ui, row, (node, folded, &summary), &lines);
             if let Some(details) = details {
                 details.paint(ui, under, item, look);
             }
             // A screen reader reads each line as an item of a tree.
-            let folded = view.is_folded(plan, node);
             response.widget_info(|| {
                 WidgetInfo::selected(egui::Role::TreeItem, true, selected, &item.operation)
             });
@@ -635,9 +659,8 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
                 if !item.children.is_empty() {
                     builder.set_expanded(!folded);
                 }
-                let summary = plan.summary(node);
                 if !summary.is_empty() {
-                    builder.set_description(summary);
+                    builder.set_description(summary.as_str());
                 }
             });
             if response.clicked() {
@@ -665,10 +688,14 @@ fn tree(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>, actions: &
 
 /// Draws one node's line. Returns its twisty's rect, for a click: a
 /// branch's only, as a leaf has nothing to fold.
-fn draw_line(ui: &mut Ui, row: Rect, node: usize, lines: &Lines<'_>) -> Option<Rect> {
+fn draw_line(
+    ui: &mut Ui,
+    row: Rect,
+    (node, folded, summary): (usize, bool, &str),
+    lines: &Lines<'_>,
+) -> Option<Rect> {
     let Lines {
         plan,
-        view,
         analyzed,
         columns,
         paint,
@@ -683,13 +710,29 @@ fn draw_line(ui: &mut Ui, row: Rect, node: usize, lines: &Lines<'_>) -> Option<R
     let indent = if look.terminal { 20.0 } else { 18.0 };
     let mut x = row.left() + 16.0 + item.depth as f32 * indent;
     let branch = !item.children.is_empty();
-    let folded = view.is_folded(plan, node);
     // The names stop where the numbers start.
     let names = Rect::from_min_max(row.min, pos2(columns.names, row.max.y));
-    let painter = ui.painter().with_clip_rect(names.intersect(ui.clip_rect()));
+    let clip = names.intersect(ui.clip_rect());
+    let painter = ui.painter().with_clip_rect(clip);
+    // A twisty under the numbers would fold what a click on them means
+    // to pick.
+    let twisty = branch
+        .then(|| Rect::from_min_size(pos2(x - 2.0, row.top()), vec2(16.0, row.height())))
+        .filter(|twisty| twisty.right() <= columns.names);
+    if !look.terminal && branch {
+        // The macOS sans has no ▾ and ▸: the chevrons the sidebar uses,
+        // clipped as the names are.
+        let icon = if folded {
+            Icon::ChevronRight
+        } else {
+            Icon::ChevronDown
+        };
+        let at = Rect::from_center_size(pos2(x + 6.0, center), vec2(12.0, 12.0));
+        let mut chevron = ui.new_child(egui::UiBuilder::new().max_rect(at));
+        chevron.set_clip_rect(clip);
+        icon.image(palette.dim, 12.0).paint_at(&chevron, at);
+    }
     let paint_left = |text: Text, x: f32| text.layout(ui.ctx()).paint_left(&painter, x, center);
-    let twisty =
-        branch.then(|| Rect::from_min_size(pos2(x - 2.0, row.top()), vec2(16.0, row.height())));
     if look.terminal {
         let mark = match (branch, folded) {
             (false, _) => "·",
@@ -697,17 +740,6 @@ fn draw_line(ui: &mut Ui, row: Rect, node: usize, lines: &Lines<'_>) -> Option<R
             (true, false) => "▾",
         };
         paint_left(paint.text(paint.secondary(), mark, palette.secondary), x);
-    } else if branch {
-        // The macOS sans has no ▾ and ▸: the chevrons the sidebar uses.
-        let icon = if folded {
-            Icon::ChevronRight
-        } else {
-            Icon::ChevronDown
-        };
-        icon.image(palette.dim, 12.0).paint_at(
-            ui,
-            Rect::from_center_size(pos2(x + 6.0, center), vec2(12.0, 12.0)),
-        );
     }
     x += 16.0;
     if let Some(label) = &item.label {
@@ -737,7 +769,7 @@ fn draw_line(ui: &mut Ui, row: Rect, node: usize, lines: &Lines<'_>) -> Option<R
             &[("{count}", &numbers::number(locale, count))],
         ))
     } else {
-        plan.summary(node)
+        summary.to_owned()
     };
     // The marks: they keep their room, and what the node works on is cut
     // to what is left.
@@ -961,7 +993,8 @@ impl Details {
         for (name, value, height) in self.lines {
             // The name stands level with the value's first line.
             let center = top + self.line / 2.0;
-            let text = name.galley.text().to_owned();
+            // A screen reader hears the line whole: "Filter: …".
+            let text = format!("{}: {}", name.galley.text(), value.galley.text());
             name.paint_left(&painter, left, center);
             let x = left + self.values_at;
             match value.galley.rows.as_slice() {
