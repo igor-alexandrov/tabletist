@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-10 09:41-0500\n"
+"POT-Creation-Date: 2026-12-10 09:59-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -7981,6 +7981,18 @@ msgid "Estimated rows"
 msgstr ""
 
 #: src/ui/plan_view.rs
+msgid "Cost"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Where the time goes"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Where the cost goes"
+msgstr ""
+
+#: src/ui/plan_view.rs
 msgid "Estimates only, nothing ran"
 msgstr ""
 
@@ -7994,50 +8006,6 @@ msgstr ""
 
 #: src/ui/plan_view.rs
 msgid "EXPLAIN ANALYZE runs it and measures time and rows."
-msgstr ""
-
-#: src/ui/plan_view.rs
-msgid "Cost"
-msgstr ""
-
-#: src/ui/plan_view.rs
-msgid "Where the time goes"
-msgstr ""
-
-#: src/ui/plan_view.rs
-msgid "Where the cost goes"
-msgstr ""
-
-#: src/ui/plan_view.rs
-msgid "Self time"
-msgstr ""
-
-#: src/ui/plan_view.rs
-msgid "Self cost"
-msgstr ""
-
-#: src/ui/plan_view.rs
-msgid "Time (self)"
-msgstr ""
-
-#: src/ui/plan_view.rs
-msgid "Cost (self)"
-msgstr ""
-
-#: src/ui/plan_view.rs
-msgid "Estimate"
-msgstr ""
-
-#: src/ui/plan_view.rs
-msgid "Rows (est.)"
-msgstr ""
-
-#: src/ui/plan_view.rs
-msgid "Width"
-msgstr ""
-
-#: src/ui/plan_view.rs
-msgid "Operation"
 msgstr ""
 
 #: src/ui/plan_view.rs
@@ -8070,6 +8038,38 @@ msgstr ""
 
 #: src/ui/plan_view.rs
 msgid "Cheap branches start folded."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Self time"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Self cost"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Time (self)"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Cost (self)"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Estimate"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Rows (est.)"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Width"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Operation"
 msgstr ""
 
 #: src/ui/plan_view.rs
