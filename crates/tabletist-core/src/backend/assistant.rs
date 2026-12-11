@@ -30,8 +30,11 @@ pub enum AssistantCommand {
         asked: u64,
         key: Option<SecretString>,
     },
-    /// Asks the provider at `base` which models the key may use, waiting
-    /// `timeout` at most. Answered with [`AssistantEvent::Tested`].
+    /// Asks the provider at `base` which models the key may use.
+    /// `timeout` bounds only the provider's HTTP call: a key command may
+    /// take up to `password_command::TIMEOUT` before it, and a keyring
+    /// unlock as long as the keyring waits. Answered with
+    /// [`AssistantEvent::Tested`].
     Test {
         asked: u64,
         base: String,
@@ -109,8 +112,28 @@ async fn printed(words: &[String]) -> Result<String, TestFailed> {
     }
     let key = crate::password_command::run(words)
         .await
-        .map_err(|failure| TestFailed::Command(failure.to_string()))?;
+        .map_err(|failure| {
+            // `reason()` holds no stderr; `Display`, for the window, does.
+            log::info!("the assistant's key command failed: {}", failure.reason());
+            TestFailed::Command(failure.to_string())
+        })?;
     usable(&key)
+}
+
+/// Where a Test's key is read from, once the keyring's read is queued.
+enum Source {
+    Keyring(Pending<Option<String>>),
+    Command(Vec<String>),
+}
+
+/// What the log says of a failed Test. A command's words are left out:
+/// they hold what it wrote to stderr, which may name the person's
+/// account or echo the key.
+fn logged(failed: &TestFailed) -> String {
+    match failed {
+        TestFailed::Command(_) => "TestFailed::Command (details left out)".into(),
+        failed => format!("{failed:?}"),
+    }
 }
 
 /// Starts `command`. Each read and write of the keyring is queued here,
@@ -148,6 +171,9 @@ pub(super) fn handle(command: AssistantCommand, keyring: &Keyring, outbox: &supe
             };
             tokio::spawn(async move {
                 let result = pending.wait().await.map_err(|error| error.to_string());
+                if let Err(error) = &result {
+                    log::warn!("could not update the keyring: {error}");
+                }
                 emit(AssistantEvent::Kept { asked, result });
             });
         }
@@ -157,15 +183,14 @@ pub(super) fn handle(command: AssistantCommand, keyring: &Keyring, outbox: &supe
             from,
             timeout,
         } => {
-            let pending = match &from {
-                KeyFrom::Keyring => Some(keyring.read(KEY_ACCOUNT)),
-                KeyFrom::Command(_) => None,
+            let source = match from {
+                KeyFrom::Keyring => Source::Keyring(keyring.read(KEY_ACCOUNT)),
+                KeyFrom::Command(words) => Source::Command(words),
             };
             tokio::spawn(async move {
-                let key = match (pending, from) {
-                    (Some(pending), _) => kept(pending).await,
-                    (None, KeyFrom::Command(words)) => printed(&words).await,
-                    (None, KeyFrom::Keyring) => Err(TestFailed::NoKey),
+                let key = match source {
+                    Source::Keyring(pending) => kept(pending).await,
+                    Source::Command(words) => printed(&words).await,
                 };
                 let result = match key {
                     Err(failed) => Err(failed),
@@ -181,7 +206,7 @@ pub(super) fn handle(command: AssistantCommand, keyring: &Keyring, outbox: &supe
                     .unwrap_or(Err(TestFailed::Provider(Failed::Unreadable))),
                 };
                 if let Err(failed) = &result {
-                    log::info!("the assistant's key test failed: {failed:?}");
+                    log::info!("the assistant's key test failed: {}", logged(failed));
                 }
                 emit(AssistantEvent::Tested { asked, result });
             });
@@ -410,6 +435,34 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_command_tells_the_window_its_stderr() {
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        let words = ["sh", "-c", "echo secret-on-stderr >&2; exit 3"].map(String::from);
+        backend.send(test(
+            1,
+            "http://127.0.0.1:9",
+            KeyFrom::Command(words.to_vec()),
+        ));
+        let AssistantEvent::Tested {
+            result: Err(TestFailed::Command(text)),
+            ..
+        } = answer(&mut backend)
+        else {
+            panic!("not a command failure");
+        };
+        assert!(text.contains("secret-on-stderr"));
+    }
+
+    #[test]
+    fn the_log_leaves_out_a_commands_stderr() {
+        let command = TestFailed::Command("exit status 3: secret-on-stderr".into());
+        assert!(!logged(&command).contains("secret-on-stderr"));
+        let provider = TestFailed::Provider(Failed::Unreadable);
+        assert!(logged(&provider).contains("Unreadable"));
     }
 
     #[cfg(unix)]
