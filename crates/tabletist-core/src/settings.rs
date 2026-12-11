@@ -673,6 +673,61 @@ impl UpdateCheck {
     }
 }
 
+/// Whose models the assistant asks. One today; the file names it so a
+/// second can come without a change of meaning.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AiProvider {
+    #[default]
+    Anthropic,
+}
+
+impl AiProvider {
+    /// Every provider, as the menu lists them.
+    pub const ALL: [Self; 1] = [Self::Anthropic];
+
+    /// As the file says it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Anthropic => "anthropic",
+        }
+    }
+
+    /// The provider the file names, none for a name this version does
+    /// not know.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.name() == name)
+    }
+}
+
+/// Where the provider's API key is read from: `ai.api_key`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AiKeyFrom {
+    /// The system keyring, where Settings puts it.
+    #[default]
+    Keyring,
+    /// What `ai.api_key_command` prints, as for a connection's password.
+    Command,
+}
+
+impl AiKeyFrom {
+    /// Every choice, as the menu lists them.
+    pub const ALL: [Self; 2] = [Self::Keyring, Self::Command];
+
+    /// As the file says it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Keyring => "keyring",
+            Self::Command => "command",
+        }
+    }
+
+    /// The choice the file names, none for a name this version does not
+    /// know.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.name() == name)
+    }
+}
+
 /// Whether `text` is a release's version: three numbers, `0.4.0`.
 fn is_version(text: &str) -> bool {
     let parts: Vec<&str> = text.split('.').collect();
@@ -951,6 +1006,21 @@ pub struct Settings {
     /// ask for. A later version is offered.
     #[serde(skip)]
     pub update_skip: Option<String>,
+    /// The assistant is offered. Off hides Ask; no key is read.
+    #[serde(skip)]
+    pub ai_enabled: bool,
+    /// Whose models the assistant asks.
+    #[serde(skip)]
+    pub ai_provider: AiProvider,
+    /// The model asked, none for the provider's default.
+    #[serde(skip)]
+    pub ai_model: Option<String>,
+    /// Where the provider's API key is read from.
+    #[serde(skip)]
+    pub ai_key_from: AiKeyFrom,
+    /// The command whose output is the key, as words. Never the key.
+    #[serde(skip)]
+    pub ai_key_command: Vec<String>,
     /// The person's changes to the keymap: `[keys.<scope>]` and
     /// `[keys.unbind]`. As the file says them: whether the keymap can take
     /// each is the look's to say ([`crate::keymap::Keymap::with`]).
@@ -1014,13 +1084,18 @@ pub enum Key {
     UpdatesCheck,
     UpdatesSkip,
     ConnectionsGroupBy,
+    AiEnabled,
+    AiProvider,
+    AiModel,
+    AiApiKey,
+    AiApiKeyCommand,
 }
 
 impl Key {
     /// In the order the file has them: a table's keys together.
     /// An old key comes before the one that took its place: the new one
     /// is read over it.
-    pub const ALL: [Key; 47] = [
+    pub const ALL: [Key; 52] = [
         Self::Language,
         Self::OnLaunch,
         Self::RestoreTabs,
@@ -1068,6 +1143,11 @@ impl Key {
         Self::UpdatesCheck,
         Self::UpdatesSkip,
         Self::ConnectionsGroupBy,
+        Self::AiEnabled,
+        Self::AiProvider,
+        Self::AiModel,
+        Self::AiApiKey,
+        Self::AiApiKeyCommand,
     ];
 
     /// The key's table and its name there.
@@ -1120,6 +1200,11 @@ impl Key {
             Self::UpdatesCheck => ("updates", "check"),
             Self::UpdatesSkip => ("updates", "skip"),
             Self::ConnectionsGroupBy => ("connections", "group_by"),
+            Self::AiEnabled => ("ai", "enabled"),
+            Self::AiProvider => ("ai", "provider"),
+            Self::AiModel => ("ai", "model"),
+            Self::AiApiKey => ("ai", "api_key"),
+            Self::AiApiKeyCommand => ("ai", "api_key_command"),
         }
     }
 
@@ -1161,6 +1246,7 @@ impl Key {
             Self::UpdatesCheck => Some("daily | weekly | never"),
             Self::UpdatesSkip => Some("a version to stop offering"),
             Self::ConnectionsGroupBy => Some("groups | environment"),
+            Self::AiApiKey => Some("keyring | command"),
             Self::UiScale => Some("0.9 | 1.0 | 1.1 | 1.25 | 1.5 | 1.75 | 2.0 | 2.5"),
             // The terminal look's one size, where it is the look drawn with
             // none chosen; the others' data has 11 to 16. A file that
@@ -2829,6 +2915,20 @@ impl Settings {
             Key::UpdatesCheck => toml_string(self.update_check.name()),
             Key::UpdatesSkip => toml_string(self.update_skip.as_deref()?),
             Key::ConnectionsGroupBy => toml_string(self.connections_by.name()),
+            Key::AiEnabled => self.ai_enabled.to_string(),
+            Key::AiProvider => toml_string(self.ai_provider.name()),
+            Key::AiModel => toml_string(self.ai_model.as_deref()?),
+            Key::AiApiKey => toml_string(self.ai_key_from.name()),
+            // No command is no key of the file.
+            Key::AiApiKeyCommand if self.ai_key_command.is_empty() => return None,
+            Key::AiApiKeyCommand => {
+                let words: Vec<String> = self
+                    .ai_key_command
+                    .iter()
+                    .map(|word| toml_string(word))
+                    .collect();
+                format!("[{}]", words.join(", "))
+            }
         })
     }
 
@@ -3136,6 +3236,13 @@ impl Settings {
             .and_then(|number| u32::try_from(number.clamp(0, i64::from(u32::MAX))).ok());
         let flag = value.as_bool();
         let text = value.as_str();
+        // A list of words: one element that is no string and it is no list.
+        let words: Option<Vec<String>> = value.as_array().and_then(|elements| {
+            elements
+                .iter()
+                .map(|element| element.get_ref().as_str().map(str::to_owned))
+                .collect()
+        });
         // A size in points, whole or not: `13`, `12.5`.
         let points = number.map(f64::from).or_else(|| {
             let float = value.as_float()?.as_str().replace('_', "");
@@ -3249,6 +3356,18 @@ impl Settings {
             Key::ConnectionsGroupBy => text
                 .and_then(ConnectionsBy::from_name)
                 .map(|by| self.connections_by = by),
+            Key::AiEnabled => flag.map(|flag| self.ai_enabled = flag),
+            Key::AiProvider => text
+                .and_then(AiProvider::from_name)
+                .map(|provider| self.ai_provider = provider),
+            Key::AiModel => text
+                .map(str::trim)
+                .filter(|model| !model.is_empty() && model.len() <= 100)
+                .map(|model| self.ai_model = Some(model.to_owned())),
+            Key::AiApiKey => text
+                .and_then(AiKeyFrom::from_name)
+                .map(|from| self.ai_key_from = from),
+            Key::AiApiKeyCommand => words.map(|words| self.ai_key_command = words),
         }
         .is_some()
     }
@@ -3424,6 +3543,11 @@ impl Settings {
             Key::UpdatesCheck => self.update_check = other.update_check,
             Key::UpdatesSkip => self.update_skip = other.update_skip.clone(),
             Key::ConnectionsGroupBy => self.connections_by = other.connections_by,
+            Key::AiEnabled => self.ai_enabled = other.ai_enabled,
+            Key::AiProvider => self.ai_provider = other.ai_provider,
+            Key::AiModel => self.ai_model = other.ai_model.clone(),
+            Key::AiApiKey => self.ai_key_from = other.ai_key_from,
+            Key::AiApiKeyCommand => self.ai_key_command = other.ai_key_command.clone(),
         }
     }
 
@@ -3513,6 +3637,11 @@ impl Default for Settings {
             connections_by: ConnectionsBy::Groups,
             update_check: UpdateCheck::Daily,
             update_skip: None,
+            ai_enabled: true,
+            ai_provider: AiProvider::Anthropic,
+            ai_model: None,
+            ai_key_from: AiKeyFrom::Keyring,
+            ai_key_command: Vec::new(),
             keys: crate::keymap::Overrides::default(),
         }
     }
@@ -3981,6 +4110,12 @@ mod tests {
             connections_by: ConnectionsBy::Environment,
             update_check: UpdateCheck::Weekly,
             update_skip: Some("0.4.0".into()),
+            ai_enabled: false,
+            // The one provider there is: it cannot be away from its default.
+            ai_provider: AiProvider::Anthropic,
+            ai_model: Some("claude-sonnet-5-5".into()),
+            ai_key_from: AiKeyFrom::Command,
+            ai_key_command: vec!["pass".into(), "show".into(), "ai/anthropic".into()],
             keys: crate::keymap::Overrides::default(),
         }
     }
@@ -4074,6 +4209,12 @@ skip = \"0.4.0\"  # a version to stop offering
 
 [connections]
 group_by = \"environment\"  # groups | environment
+
+[ai]
+enabled = false
+model = \"claude-sonnet-5-5\"
+api_key = \"command\"  # keyring | command
+api_key_command = [\"pass\", \"show\", \"ai/anthropic\"]
 "
             )
         );
@@ -4201,6 +4342,10 @@ group_by = \"environment\"  # groups | environment
                 (Key::UpdatesCheck, 70),
                 (Key::UpdatesSkip, 71),
                 (Key::ConnectionsGroupBy, 74),
+                (Key::AiEnabled, 77),
+                (Key::AiModel, 78),
+                (Key::AiApiKey, 79),
+                (Key::AiApiKeyCommand, 80),
             ]
         );
     }
@@ -4213,6 +4358,50 @@ group_by = \"environment\"  # groups | environment
         after
             .write_into(text, &before.changed_keys(&after))
             .expect("fits")
+    }
+
+    #[test]
+    fn the_assistant_keys_are_written_only_when_changed_and_read_back() {
+        let text = written("", |settings| {
+            settings.ai_enabled = false;
+            settings.ai_model = Some("claude-sonnet-5-5".into());
+            settings.ai_key_from = AiKeyFrom::Command;
+            settings.ai_key_command = vec!["pass".into(), "show".into(), "ai/anthropic".into()];
+        });
+        assert!(
+            text.contains(
+                "[ai]\nenabled = false\nmodel = \"claude-sonnet-5-5\"\n\
+                 api_key = \"command\"  # keyring | command\n\
+                 api_key_command = [\"pass\", \"show\", \"ai/anthropic\"]\n"
+            ),
+            "{text}"
+        );
+        let read = Settings::from_toml(&text).settings;
+        assert!(!read.ai_enabled);
+        assert_eq!(read.ai_model.as_deref(), Some("claude-sonnet-5-5"));
+        assert_eq!(read.ai_key_from, AiKeyFrom::Command);
+        assert_eq!(read.ai_key_command, ["pass", "show", "ai/anthropic"]);
+        // Back to the defaults: the table's keys go.
+        let back = written(&text, |settings| *settings = Settings::default());
+        assert!(!back.contains("api_key"), "{back}");
+    }
+
+    #[test]
+    fn an_assistant_value_this_version_does_not_know_keeps_the_default() {
+        let odd = Settings::from_toml(
+            "[ai]\nprovider = \"openai\"\napi_key = \"file\"\napi_key_command = [1, 2]\nmodel = \"\"\n",
+        );
+        assert_eq!(odd.invalid, [2, 3, 4, 5]);
+        assert_eq!(odd.settings.ai_provider, AiProvider::Anthropic);
+        assert_eq!(odd.settings.ai_key_from, AiKeyFrom::Keyring);
+        assert!(odd.settings.ai_key_command.is_empty());
+        assert_eq!(odd.settings.ai_model, None);
+    }
+
+    #[test]
+    fn the_api_key_itself_is_never_a_key_of_the_file() {
+        assert!(Key::ALL.iter().all(|key| key.path() != ("ai", "key")));
+        assert!(!all_set().to_toml().contains("sk-ant-"));
     }
 
     #[test]
