@@ -2164,6 +2164,17 @@ fn key_on_line(text: &str, working: &str, line: usize) -> Option<Key> {
     })
 }
 
+/// Whether `name` can name a provider's model: something, at most 100
+/// bytes, with no whitespace or control character in it. What the file's
+/// `model` is read by, and what is written by.
+fn is_model(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 100
+        && !name
+            .chars()
+            .any(|char| char.is_whitespace() || char.is_control())
+}
+
 /// A part of a dotted table path that names a value, not a table
 /// (`appearance = 5` for `appearance.grid`).
 #[derive(Debug)]
@@ -2917,7 +2928,8 @@ impl Settings {
             Key::ConnectionsGroupBy => toml_string(self.connections_by.name()),
             Key::AiEnabled => self.ai_enabled.to_string(),
             Key::AiProvider => toml_string(self.ai_provider.name()),
-            Key::AiModel => toml_string(self.ai_model.as_deref()?),
+            // A name the reader would ignore is not written.
+            Key::AiModel => toml_string(self.ai_model.as_deref().filter(|name| is_model(name))?),
             Key::AiApiKey => toml_string(self.ai_key_from.name()),
             // No command is no key of the file.
             Key::AiApiKeyCommand if self.ai_key_command.is_empty() => return None,
@@ -3361,13 +3373,20 @@ impl Settings {
                 .and_then(AiProvider::from_name)
                 .map(|provider| self.ai_provider = provider),
             Key::AiModel => text
-                .map(str::trim)
-                .filter(|model| !model.is_empty() && model.len() <= 100)
+                .filter(|model| is_model(model))
                 .map(|model| self.ai_model = Some(model.to_owned())),
             Key::AiApiKey => text
                 .and_then(AiKeyFrom::from_name)
                 .map(|from| self.ai_key_from = from),
-            Key::AiApiKeyCommand => words.map(|words| self.ai_key_command = words),
+            // No words is no command. A first word that is empty or blank
+            // names no program to run.
+            Key::AiApiKeyCommand => words
+                .filter(|words| {
+                    words
+                        .first()
+                        .is_none_or(|program| !program.trim().is_empty())
+                })
+                .map(|words| self.ai_key_command = words),
         }
         .is_some()
     }
@@ -3411,6 +3430,8 @@ impl Settings {
             };
         }
         let (working, mut invalid) = readable(text);
+        // The lines the parser rejected, before the values no key can have.
+        let blanked = invalid.clone();
         let (document, _) = toml::de::DeTable::parse_recoverable(&working);
         let document = document.into_inner();
         let mut settings = Settings::default();
@@ -3447,7 +3468,13 @@ impl Settings {
             // Blanked lines kept their breaks: a line has the same number
             // in `working` as in `text`.
             let line = line_of(&working, found.span().start);
-            if settings.take(key, value.get_ref()) {
+            // A value over several lines with a rejected line inside it is
+            // not the value the person wrote (a list of words short of
+            // some): it is no value for the key.
+            let span = value.span();
+            let within = line_of(&working, span.start)..=line_of(&working, span.end);
+            let whole = !blanked.iter().any(|blank| within.contains(blank));
+            if whole && settings.take(key, value.get_ref()) {
                 // A chosen connection's name is the comment beside it.
                 if let Launch::Connection { name, .. } = &mut settings.on_launch
                     && key == Key::OnLaunch
@@ -4401,7 +4428,118 @@ api_key_command = [\"pass\", \"show\", \"ai/anthropic\"]
     #[test]
     fn the_api_key_itself_is_never_a_key_of_the_file() {
         assert!(Key::ALL.iter().all(|key| key.path() != ("ai", "key")));
-        assert!(!all_set().to_toml().contains("sk-ant-"));
+        // A key pasted where the source of the key goes is no value of it.
+        let loaded = Settings::from_toml("[ai]\napi_key = \"sk-ant-secret\"\n");
+        assert_eq!(loaded.invalid, [2]);
+        assert_eq!(loaded.settings.ai_key_from, AiKeyFrom::Keyring);
+        assert!(!loaded.settings.to_toml().contains("sk-ant-secret"));
+    }
+
+    /// Settings whose assistant keys are all off their defaults.
+    fn assistant_set() -> Settings {
+        Settings {
+            ai_enabled: false,
+            ai_model: Some("claude-sonnet-5-5".into()),
+            ai_key_from: AiKeyFrom::Command,
+            ai_key_command: vec!["pass".into(), "show".into(), "ai/anthropic".into()],
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn an_assistant_value_that_is_ignored_keeps_the_last_good_one() {
+        let last = assistant_set();
+        let text = "[ai]\nenabled = \"no\"\nprovider = \"openai\"\nmodel = 5\n\
+                    api_key = \"file\"\napi_key_command = [\"a\", 1]\n";
+        let loaded = Settings::from_toml_over(text, &last);
+        assert_eq!(loaded.invalid, [2, 3, 4, 5, 6]);
+        assert!(!loaded.settings.ai_enabled);
+        assert_eq!(loaded.settings.ai_provider, last.ai_provider);
+        assert_eq!(loaded.settings.ai_model, last.ai_model);
+        assert_eq!(loaded.settings.ai_key_from, AiKeyFrom::Command);
+        assert_eq!(loaded.settings.ai_key_command, last.ai_key_command);
+    }
+
+    #[test]
+    fn a_key_command_with_awkward_words_is_read_back_as_written() {
+        let words = ["sh", "-c", "echo \"a b\" \\ 'x'", " --leading"];
+        let settings = Settings {
+            ai_key_command: words.map(str::to_owned).to_vec(),
+            ..Settings::default()
+        };
+        let text = settings.to_toml();
+        let loaded = Settings::from_toml(&text);
+        assert_eq!(loaded.invalid, Vec::<usize>::new(), "{text}");
+        assert_eq!(loaded.settings.ai_key_command, words);
+        assert_eq!(loaded.settings.to_toml(), text);
+    }
+
+    #[test]
+    fn a_key_command_over_several_lines_is_read() {
+        let text =
+            "[ai]\napi_key_command = [\n  \"gpg\",\n  # the file\n  \"--decrypt\", \"file\",\n]\n";
+        let loaded = Settings::from_toml(text);
+        assert_eq!(loaded.invalid, Vec::<usize>::new());
+        assert_eq!(loaded.settings.ai_key_command, ["gpg", "--decrypt", "file"]);
+    }
+
+    #[test]
+    fn a_key_command_with_a_broken_line_is_ignored_whole() {
+        // Without the broken line it would be another command: `gpg x`.
+        let text =
+            "[ai]\napi_key_command = [\n  \"gpg\",\n  \"--decrypt\" \"file\",\n  \"x\",\n]\n";
+        let loaded = Settings::from_toml(text);
+        assert_eq!(loaded.invalid, [2, 4]);
+        assert!(loaded.settings.ai_key_command.is_empty());
+        let last = assistant_set();
+        let loaded = Settings::from_toml_over(text, &last);
+        assert_eq!(loaded.invalid, [2, 4]);
+        assert_eq!(loaded.settings.ai_key_command, last.ai_key_command);
+    }
+
+    #[test]
+    fn a_key_command_with_no_program_is_ignored() {
+        let last = assistant_set();
+        for wrong in ["[\"\"]", "[\" \", \"x\"]", "[\"\\t\"]"] {
+            let text = format!("[ai]\napi_key_command = {wrong}\n");
+            let loaded = Settings::from_toml_over(&text, &last);
+            assert_eq!(loaded.invalid, [2], "{wrong}");
+            assert_eq!(loaded.settings.ai_key_command, last.ai_key_command);
+        }
+        // No words is no command, and says so.
+        let loaded = Settings::from_toml_over("[ai]\napi_key_command = []\n", &last);
+        assert_eq!(loaded.invalid, Vec::<usize>::new());
+        assert!(loaded.settings.ai_key_command.is_empty());
+    }
+
+    #[test]
+    fn a_model_that_is_no_name_is_ignored() {
+        let last = assistant_set();
+        let long = "m".repeat(101);
+        for wrong in ["", "a b", "a\\nb", " a", "a\\u0007", long.as_str()] {
+            let text = format!("[ai]\nmodel = \"{wrong}\"\n");
+            let loaded = Settings::from_toml_over(&text, &last);
+            assert_eq!(loaded.invalid, [2], "{wrong:?}");
+            assert_eq!(loaded.settings.ai_model, last.ai_model, "{wrong:?}");
+        }
+        let text = format!("[ai]\nmodel = \"{}\"\n", &long[1..]);
+        let loaded = Settings::from_toml(&text);
+        assert_eq!(loaded.invalid, Vec::<usize>::new());
+        assert_eq!(loaded.settings.ai_model.as_deref(), Some(&long[1..]));
+    }
+
+    #[test]
+    fn a_model_that_would_not_be_read_back_is_not_written() {
+        let long = "m".repeat(101);
+        for wrong in ["", "a b", "a\nb", "a\u{7}", long.as_str()] {
+            let settings = Settings {
+                ai_model: Some(wrong.to_owned()),
+                ..Settings::default()
+            };
+            let text = settings.to_toml();
+            assert!(!text.contains("model"), "{wrong:?}: {text}");
+            assert_eq!(Settings::from_toml(&text).invalid, Vec::<usize>::new());
+        }
     }
 
     #[test]
