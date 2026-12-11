@@ -2948,10 +2948,23 @@ impl App {
             | Action::ReportUpdateFailure
             | Action::UpdateNow
             | Action::AnswerUpdateQuestion(_) => self.update_action(action),
+            Action::AiKeyTyped(key) => {
+                if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
+                    dialog.ai_key = key;
+                }
+            }
             Action::SaveAiKey(_)
             | Action::ForgetAiKey
             | Action::TestAiKey
-            | Action::SetAiModel(_) => self.assistant_action(action),
+            | Action::SetAiModel(_) => {
+                // The key is the backend's from here: its field is empty.
+                if let (Action::SaveAiKey(_), Some(Dialog::Settings(dialog))) =
+                    (&action, &mut self.dialog)
+                {
+                    dialog.ai_key = crate::secrets::SecretString::default();
+                }
+                self.assistant_action(action);
+            }
             Action::ChooseAgentSetup(agent) => {
                 if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
                     dialog.agent = agent;

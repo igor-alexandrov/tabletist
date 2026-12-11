@@ -376,3 +376,478 @@ fn the_two_options_are_set_and_written() {
         SettingsPane::Assistant
     );
 }
+
+// The pane as the desktop draws it.
+
+use egui::accesskit::{self, Live, Node, Role, TreeUpdate};
+
+/// The node of `role` named `label`.
+fn found<'a>(tree: &'a TreeUpdate, label: &str, role: Role) -> Option<&'a Node> {
+    let id = crate::testing::node(tree, label, role)?;
+    tree.nodes
+        .iter()
+        .find(|(at, _)| *at == id)
+        .map(|(_, node)| node)
+}
+
+/// Asks the node of `role` named `label` for `action`, as a screen reader
+/// does.
+fn ask(harness: &mut Harness, label: &str, role: Role, action: accesskit::Action) {
+    let tree = harness.settle();
+    let target = crate::testing::node(&tree, label, role).unwrap_or_else(|| {
+        panic!(
+            "no {role:?} named {label:?}: {:?}",
+            crate::testing::labels(&tree)
+        )
+    });
+    harness.frame(vec![egui::Event::AccessKitActionRequest(
+        accesskit::ActionRequest {
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: target,
+            action,
+            data: None,
+        },
+    )]);
+    harness.settle();
+}
+
+fn press(harness: &mut Harness, label: &str, role: Role) {
+    ask(harness, label, role, accesskit::Action::Click);
+}
+
+/// The API key's field: a password's, named by the label over it.
+fn key_field(tree: &TreeUpdate) -> Option<(accesskit::NodeId, &Node)> {
+    let named = crate::testing::node(tree, "API key", Role::Label)?;
+    tree.nodes
+        .iter()
+        .find(|(_, node)| node.role() == Role::PasswordInput && node.labelled_by().contains(&named))
+        .map(|(id, node)| (*id, node))
+}
+
+/// Gives the key's field the keyboard and types `text` into it.
+fn type_key(harness: &mut Harness, text: &str) {
+    let tree = harness.settle();
+    let (field, _) = key_field(&tree).expect("the key's field");
+    harness.frame(vec![egui::Event::AccessKitActionRequest(
+        accesskit::ActionRequest {
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: field,
+            action: accesskit::Action::Focus,
+            data: None,
+        },
+    )]);
+    harness.settle();
+    harness.frame(vec![egui::Event::Text(text.into())]);
+    harness.settle();
+}
+
+/// What the dialog holds of the key being typed.
+fn typed(harness: &Harness) -> &str {
+    match &harness.app.dialog {
+        Some(Dialog::Settings(dialog)) => &dialog.ai_key.0,
+        _ => panic!("Settings is not open"),
+    }
+}
+
+/// Everything a screen reader could read of the tree, in one text.
+fn read_out(tree: &TreeUpdate) -> String {
+    let mut all = String::new();
+    for (_, node) in &tree.nodes {
+        for said in [
+            node.label(),
+            node.value(),
+            node.description(),
+            node.placeholder(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            all.push_str(said);
+            all.push('\n');
+        }
+    }
+    all
+}
+
+/// A desktop harness on the pane, with a kept key ending in 4f2a.
+fn with_a_key() -> Harness {
+    let mut harness = harness(Look::macos());
+    on_the_pane(&mut harness);
+    let looked = asked(&harness);
+    answer(
+        &mut harness,
+        AssistantEvent::Looked {
+            asked: looked,
+            hint: Ok(Some("4f2a".into())),
+        },
+    );
+    harness
+}
+
+#[test]
+fn the_desktop_pane_has_its_rows_and_test_tests() {
+    let mut harness = harness(Look::macos());
+    on_the_pane(&mut harness);
+    for text in [
+        "AI assistant",
+        "Provider",
+        "Anthropic",
+        "Claude models · API key",
+        "OpenAI",
+        "Local model",
+        "Coming soon",
+        "API key",
+        "Model",
+        "Test the key to list its models",
+    ] {
+        assert!(harness.has(text), "{text}");
+    }
+    let tree = harness.settle();
+    assert!(key_field(&tree).is_some());
+    // Anthropic is the one chosen, and the others are no choices.
+    let chosen = found(&tree, "Anthropic", Role::RadioButton).expect("the provider");
+    assert_eq!(chosen.toggled(), Some(accesskit::Toggled::True));
+    assert!(found(&tree, "Provider", Role::RadioGroup).is_some());
+    for soon in ["OpenAI", "Local model"] {
+        assert!(found(&tree, soon, Role::RadioButton).is_none(), "{soon}");
+        assert!(found(&tree, soon, Role::Button).is_none(), "{soon}");
+    }
+    // No key yet: nothing said of one, and nothing to remove.
+    assert!(found(&tree, "API key status", Role::Region).is_some());
+    assert!(found(&tree, "Remove the API key", Role::Button).is_none());
+    press(&mut harness, "Test the API key", Role::Button);
+    assert!(matches!(
+        sent(&harness).last(),
+        Some(AssistantCommand::Test { .. })
+    ));
+    assert!(harness.has("Testing…"));
+    // It stays until an answer comes, however long that takes.
+    for _ in 0..5 {
+        harness.settle();
+    }
+    assert!(harness.has("Testing…"));
+}
+
+#[test]
+fn the_switch_beside_the_title_turns_the_assistant_on_and_off() {
+    let mut harness = harness(Look::macos());
+    on_the_pane(&mut harness);
+    let on = harness.app.settings.ai_enabled;
+    let tree = harness.settle();
+    let switch = found(&tree, "Use the AI assistant", Role::CheckBox).expect("the switch");
+    assert!(
+        switch
+            .description()
+            .is_some_and(|said| said.starts_with("Write queries in plain language")),
+        "{:?}",
+        switch.description()
+    );
+    press(&mut harness, "Use the AI assistant", Role::CheckBox);
+    assert_eq!(harness.app.settings.ai_enabled, !on);
+    press(&mut harness, "Use the AI assistant", Role::CheckBox);
+    assert_eq!(harness.app.settings.ai_enabled, on);
+}
+
+#[test]
+fn the_status_says_each_outcome_and_an_error_is_told_at_once() {
+    let mut harness = with_a_key();
+    // A kept key shows its end in the empty field, and where it is.
+    let tree = harness.settle();
+    let (_, field) = key_field(&tree).expect("the key's field");
+    assert!(
+        field
+            .placeholder()
+            .is_some_and(|hint| hint.ends_with("4f2a")),
+        "{:?}",
+        field.placeholder()
+    );
+    let stored = found(&tree, "Stored in the Keychain", Role::Label).expect("stored");
+    assert_eq!(stored.live(), Some(Live::Polite));
+
+    harness.app.assistant.phase = AssistantPhase::Works;
+    let tree = harness.settle();
+    let works = found(&tree, "✓ Works · stored in the Keychain", Role::Label).expect("works");
+    assert_eq!(works.live(), Some(Live::Polite));
+
+    harness.app.assistant.phase = AssistantPhase::Failed(TestFailed::Provider(Failed::Refused {
+        said: Some("invalid x-api-key".into()),
+    }));
+    let tree = harness.settle();
+    let refused =
+        found(&tree, "The provider does not take this key", Role::Label).expect("the error");
+    assert_eq!(refused.live(), Some(Live::Assertive));
+    // The provider's own words under it.
+    let words = found(&tree, "invalid x-api-key", Role::Label).expect("its words");
+    assert_eq!(words.live(), Some(Live::Assertive));
+
+    harness.app.assistant.phase = AssistantPhase::Keyring("the keyring is locked".into());
+    let tree = harness.settle();
+    let silent = found(&tree, "The Keychain did not answer", Role::Label).expect("the keyring");
+    assert_eq!(silent.live(), Some(Live::Assertive));
+    assert!(harness.has("the keyring is locked"));
+}
+
+#[test]
+fn the_typed_key_is_masked_saved_on_enter_and_gone_from_the_field() {
+    let mut harness = harness(Look::macos());
+    on_the_pane(&mut harness);
+    type_key(&mut harness, KEY);
+    // The dialog holds it, and prints none of it.
+    assert_eq!(typed(&harness), KEY);
+    assert!(!format!("{:?}", harness.app.dialog).contains("abcdef"));
+    let action = Action::AiKeyTyped(SecretString(KEY.into()));
+    assert!(!format!("{action:?}").contains("abcdef"));
+    // A screen reader reads dots.
+    let tree = harness.settle();
+    let read = read_out(&tree);
+    assert!(!read.contains("abcdef"), "{read}");
+    assert!(!read.contains("sk-ant-api03"), "{read}");
+    let (_, field) = key_field(&tree).expect("the key's field");
+    assert_eq!(
+        field.value().map(|dots| dots.chars().count()),
+        Some(KEY.len())
+    );
+
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    let Some(AssistantCommand::Keep { key: Some(key), .. }) = sent(&harness).last() else {
+        panic!("not kept: {:?}", sent(&harness));
+    };
+    assert_eq!(key.0, KEY);
+    assert_eq!(typed(&harness), "");
+    let tree = harness.settle();
+    let (_, field) = key_field(&tree).expect("the key's field");
+    assert_eq!(field.value(), Some(""));
+    assert!(harness.has("Testing…"));
+    assert!(!read_out(&tree).contains("abcdef"));
+    // Settings still shows: Enter kept the key and nothing else.
+    assert!(matches!(harness.app.dialog, Some(Dialog::Settings(_))));
+}
+
+#[test]
+fn test_keeps_a_typed_key_first_and_tests_the_kept_one_with_none_typed() {
+    let mut harness = with_a_key();
+    type_key(&mut harness, KEY);
+    // While one is typed there is nothing to remove.
+    let tree = harness.settle();
+    assert!(found(&tree, "Remove the API key", Role::Button).is_none());
+    press(&mut harness, "Test the API key", Role::Button);
+    let Some(AssistantCommand::Keep { key: Some(key), .. }) = sent(&harness).last() else {
+        panic!("not kept: {:?}", sent(&harness));
+    };
+    assert_eq!(key.0, KEY);
+    assert_eq!(typed(&harness), "");
+    // Blanks are no key: the kept one is tested.
+    let mut harness = with_a_key();
+    type_key(&mut harness, "  ");
+    press(&mut harness, "Test the API key", Role::Button);
+    assert!(matches!(
+        sent(&harness).last(),
+        Some(AssistantCommand::Test { .. })
+    ));
+    // And Enter on them keeps nothing.
+    let mut harness = with_a_key();
+    type_key(&mut harness, " ");
+    let before = sent(&harness).len();
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    assert_eq!(sent(&harness).len(), before);
+}
+
+#[test]
+fn the_typed_key_goes_with_the_window() {
+    let mut harness = harness(Look::macos());
+    on_the_pane(&mut harness);
+    type_key(&mut harness, KEY);
+    harness.app.apply(Action::CloseDialog);
+    harness.settle();
+    assert!(harness.app.dialog.is_none());
+    on_the_pane(&mut harness);
+    assert_eq!(typed(&harness), "");
+    let tree = harness.settle();
+    let (_, field) = key_field(&tree).expect("the key's field");
+    assert_eq!(field.value(), Some(""));
+}
+
+#[test]
+fn remove_forgets_the_kept_key() {
+    let mut harness = with_a_key();
+    press(&mut harness, "Remove the API key", Role::Button);
+    assert!(matches!(
+        sent(&harness).last(),
+        Some(AssistantCommand::Keep { key: None, .. })
+    ));
+    assert_eq!(harness.app.assistant.hint, None);
+    let tree = harness.settle();
+    assert!(found(&tree, "Remove the API key", Role::Button).is_none());
+    let (_, field) = key_field(&tree).expect("the key's field");
+    assert_eq!(field.placeholder().unwrap_or_default(), "");
+    assert!(!harness.has("Stored in the Keychain"));
+}
+
+#[test]
+fn a_key_from_a_command_has_no_field_and_is_only_tested() {
+    let mut harness = harness(Look::macos());
+    let words = vec!["pass".to_owned(), "ai/anthropic".to_owned()];
+    let command = words.clone();
+    harness.app.change_settings(move |settings| {
+        settings.ai_key_from = AiKeyFrom::Command;
+        settings.ai_key_command = command;
+    });
+    on_the_pane(&mut harness);
+    let looked = asked(&harness);
+    // A command's key shows no end.
+    answer(
+        &mut harness,
+        AssistantEvent::Looked {
+            asked: looked,
+            hint: Ok(Some(String::new())),
+        },
+    );
+    let tree = harness.settle();
+    assert!(key_field(&tree).is_none());
+    assert!(
+        tree.nodes
+            .iter()
+            .all(|(_, node)| node.role() != Role::PasswordInput)
+    );
+    assert!(harness.has("Read from a command set in settings.toml"));
+    assert!(found(&tree, "Remove the API key", Role::Button).is_none());
+    assert!(!harness.has("Stored in the Keychain"));
+    press(&mut harness, "Test the API key", Role::Button);
+    let Some(AssistantCommand::Test { from, .. }) = sent(&harness).last() else {
+        panic!("not tested: {:?}", sent(&harness));
+    };
+    assert_eq!(*from, KeyFrom::Command(words));
+    // Its end, once a test read it, is still not shown.
+    let asked = asked(&harness);
+    answer(
+        &mut harness,
+        AssistantEvent::Tested {
+            asked,
+            result: Ok(tested("4f2a")),
+        },
+    );
+    let tree = harness.settle();
+    assert!(found(&tree, "✓ Works", Role::Label).is_some());
+    assert!(!read_out(&tree).contains("4f2a"));
+    assert!(found(&tree, "Remove the API key", Role::Button).is_none());
+    // The command failing is told at once, in its words.
+    harness.app.assistant.phase =
+        AssistantPhase::Failed(TestFailed::Command("pass: not found".into()));
+    let tree = harness.settle();
+    let failed = found(&tree, "The API key command failed", Role::Label).expect("the error");
+    assert_eq!(failed.live(), Some(Live::Assertive));
+    assert!(harness.has("pass: not found"));
+}
+
+/// What the model's menu reads, closed.
+fn model_shown(harness: &mut Harness) -> String {
+    let tree = harness.settle();
+    let menu = found(&tree, "Model", Role::ComboBox).expect("the model's menu");
+    menu.value().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn the_model_menu_sets_a_tested_model_and_the_default_takes_it_out() {
+    let mut harness = with_a_key();
+    assert_eq!(model_shown(&mut harness), "Provider default (recommended)");
+    // Before a test it holds the default alone.
+    press(&mut harness, "Model", Role::ComboBox);
+    assert!(harness.has("Model Provider default (recommended)"));
+    assert!(!harness.has("Model Claude Opus 5.5"));
+    harness.press(egui::Key::Escape, egui::Modifiers::NONE);
+    harness.settle();
+    assert!(matches!(harness.app.dialog, Some(Dialog::Settings(_))));
+
+    harness.app.apply(Action::TestAiKey);
+    let asked = asked(&harness);
+    answer(
+        &mut harness,
+        AssistantEvent::Tested {
+            asked,
+            result: Ok(tested("4f2a")),
+        },
+    );
+    assert!(!harness.has("Test the key to list its models"));
+    press(&mut harness, "Model", Role::ComboBox);
+    harness.click("Model Claude Opus 5.5");
+    assert_eq!(
+        harness.app.settings.ai_model.as_deref(),
+        Some("claude-opus-5-5")
+    );
+    assert_eq!(model_shown(&mut harness), "Claude Opus 5.5");
+    press(&mut harness, "Model", Role::ComboBox);
+    harness.click("Model Provider default (recommended)");
+    assert_eq!(harness.app.settings.ai_model, None);
+    assert_eq!(model_shown(&mut harness), "Provider default (recommended)");
+}
+
+#[test]
+fn a_model_set_in_the_file_shows_by_its_id_until_a_test_names_it() {
+    let mut harness = harness(Look::macos());
+    harness
+        .app
+        .change_settings(|settings| settings.ai_model = Some("claude-haiku-5-5".into()));
+    on_the_pane(&mut harness);
+    assert_eq!(model_shown(&mut harness), "claude-haiku-5-5");
+    press(&mut harness, "Model", Role::ComboBox);
+    assert!(harness.has("Model Provider default (recommended)"));
+    assert!(harness.has("Model claude-haiku-5-5"));
+    harness.press(egui::Key::Escape, egui::Modifiers::NONE);
+    harness.settle();
+    // Listed by another name, or not listed at all: it is still shown.
+    harness.app.assistant.models = vec![
+        Model {
+            id: "claude-haiku-5-5".into(),
+            name: "Claude Haiku 5.5".into(),
+        },
+        // The provider named none: its id stands in.
+        Model {
+            id: "claude-next".into(),
+            name: String::new(),
+        },
+    ];
+    assert_eq!(model_shown(&mut harness), "Claude Haiku 5.5");
+    harness.app.assistant.models = tested("4f2a").models;
+    assert_eq!(model_shown(&mut harness), "claude-haiku-5-5");
+    press(&mut harness, "Model", Role::ComboBox);
+    assert!(harness.has("Model claude-haiku-5-5"));
+    assert!(harness.has("Model Claude Opus 5.5"));
+}
+
+#[test]
+fn the_keyboard_reaches_every_control_of_the_desktop_pane() {
+    let mut harness = with_a_key();
+    let mut reached = Vec::new();
+    for _ in 0..40 {
+        harness.press(egui::Key::Tab, egui::Modifiers::NONE);
+        let tree = harness.settle();
+        let Some((_, node)) = tree.nodes.iter().find(|(id, _)| *id == tree.focus) else {
+            continue;
+        };
+        let name = node
+            .label()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{:?}", node.role()));
+        if !reached.contains(&name) {
+            reached.push(name);
+        }
+    }
+    for control in [
+        "Use the AI assistant",
+        "Anthropic",
+        "PasswordInput",
+        "Test the API key",
+        "Remove the API key",
+        "Model",
+    ] {
+        assert!(
+            reached.iter().any(|name| name == control),
+            "{control}: {reached:?}"
+        );
+    }
+    for soon in ["OpenAI", "Local model"] {
+        assert!(!reached.iter().any(|name| name == soon), "{soon}");
+    }
+}

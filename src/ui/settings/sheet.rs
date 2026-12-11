@@ -140,6 +140,8 @@ pub(super) struct Asked<'a> {
     /// The server, as the Agents pane says it; whether a connection window
     /// is open, which Show History needs too.
     pub(super) server: super::agents::Server,
+    /// What is known of the AI assistant's key, which its pane says.
+    pub(super) assistant: &'a crate::app::Assistant,
     /// Where updates stand, which the nav's dot and the Updates pane read.
     pub(super) status: super::updates::Status<'a>,
     /// The settings file's path as the window writes it.
@@ -269,12 +271,12 @@ pub(super) fn show(
                     skin,
                     actions,
                 ),
-                // Its title and what it is for. Its switch, provider, key
-                // and model are drawn in the next change.
-                SettingsPane::Assistant => content(
+                SettingsPane::Assistant => super::assistant::content(
                     &mut pane,
-                    (msgid("AI assistant"), Some(ASSISTANT)),
-                    (&[], Preview::None, None),
+                    super::assistant::Status {
+                        assistant: asked.assistant,
+                        typed: &dialog.ai_key.0,
+                    },
                     &asked.shown,
                     limit,
                     skin,
@@ -422,10 +424,6 @@ const GENERAL: Msgid =
 /// What the Appearance pane says under its title.
 const APPEARANCE: Msgid =
     msgid("Theme, type and how dense the grid is. The preview updates as you change things.");
-/// What the AI assistant pane says under its title.
-const ASSISTANT: Msgid = msgid(
-    "Write queries in plain language and get plan explanations. Uses your own provider account; Tabletist runs no servers in between.",
-);
 
 /// The preview that ends a pane, where it has one.
 #[derive(Clone, Copy, PartialEq, Eq)]

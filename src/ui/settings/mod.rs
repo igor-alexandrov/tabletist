@@ -6,6 +6,7 @@
 //! (`sheet.rs`, and `agents.rs` for the Agents pane).
 
 mod agents;
+mod assistant;
 mod file_pane;
 mod keyboard;
 mod keyboard_sheet;
@@ -78,7 +79,8 @@ pub(crate) fn label(option: OptionId) -> Msgid {
         OptionId::Commas => msgid("Commas"),
         OptionId::HistoryKeep => msgid("Keep query history"),
         OptionId::UpdatesCheck => msgid("Check for updates"),
-        OptionId::AiEnabled => msgid("AI assistant"),
+        // Not the pane's title, which the list of panes says too.
+        OptionId::AiEnabled => msgid("Use the AI assistant"),
         OptionId::AiProvider => msgid("Provider"),
     }
 }
@@ -153,8 +155,8 @@ pub(super) fn terminal_label(option: OptionId) -> Msgid {
         | OptionId::Commas
         | OptionId::Language
         | OptionId::UpdatesCheck
-        | OptionId::AiEnabled
         | OptionId::AiProvider => label(option),
+        OptionId::AiEnabled => msgid("AI assistant"),
     }
 }
 
@@ -544,6 +546,7 @@ fn sheet_asked<'a>(
         ignored: &app.settings_file.invalid,
         shown: shown(app),
         server: server(app),
+        assistant: &app.assistant,
         status: update_status(app),
         path: path_shown(app),
         interrupted,

@@ -85,8 +85,8 @@ fn every_rows_controls_are_described_by_its_small_print() {
             let tree = harness.settle();
             for option in OptionId::ALL {
                 // The pane's title has it, described by the words under
-                // the title (the next test).
-                if option == OptionId::AgentsOn {
+                // the title (the next test, and the AI assistant's own).
+                if matches!(option, OptionId::AgentsOn | OptionId::AiEnabled) {
                     continue;
                 }
                 let found = controls(&tree, &name(&harness, option));

@@ -1222,6 +1222,9 @@ pub enum Action {
     /// Keep this API key in the keyring, then test it. Its `Debug` never
     /// prints the key.
     SaveAiKey(crate::secrets::SecretString),
+    /// What the API key's field in Settings holds, as it is typed. Its
+    /// `Debug` never prints it.
+    AiKeyTyped(crate::secrets::SecretString),
     /// Forget the kept key.
     ForgetAiKey,
     /// Ask the provider whether the key works: Test, `t`.
@@ -4391,6 +4394,10 @@ pub struct SettingsDialog {
     pub reveal: bool,
     /// The Keyboard pane's.
     pub keyboard: KeyboardPage,
+    /// What the AI assistant pane's API key field holds until it is
+    /// saved: emptied then, and gone with the window. Its `Debug` never
+    /// prints it.
+    pub ai_key: crate::secrets::SecretString,
 }
 
 /// The keyboard shortcuts dialog's search.
