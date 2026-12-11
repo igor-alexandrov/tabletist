@@ -32,8 +32,9 @@ schema only.
   Tips, AI card and Compare were left out, each for its own issue.
 - `ureq` on rustls is in the tree for the update check. There is no
   official Rust SDK for the provider.
-- Settings has an "AI assistant" entry in its nav in both looks; the
-  Omarchy look keeps settings in `settings.toml`.
+- The Settings boards list "AI assistant" in their nav; the code's nav has
+  no such pane yet. It has Agents (the MCP server), which the boards' nav
+  leaves out. Both looks keep settings in `settings.toml`.
 
 ## The design canvas
 
