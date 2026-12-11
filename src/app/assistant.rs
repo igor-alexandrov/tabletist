@@ -208,8 +208,12 @@ impl App {
                             self.assistant.phase = Phase::Idle;
                         }
                     }
-                    // A key being kept or tested says how that went.
-                    Err(said) if !self.assistant.testing() => {
+                    // A key being kept or tested says how that went, and
+                    // so does a test that has answered: the look after a
+                    // save can come after its test.
+                    Err(said)
+                        if matches!(self.assistant.phase, Phase::Idle | Phase::Keyring(_)) =>
+                    {
                         self.assistant.phase = Phase::Keyring(said);
                     }
                     Err(_) => {}
@@ -619,6 +623,29 @@ mod tests {
         assert_eq!(harness.app.assistant.hint.as_deref(), Some("9zzz"));
         assert!(matches!(harness.app.assistant.phase, Phase::Failed(_)));
         assert!(!harness.app.assistant.ready());
+    }
+
+    #[test]
+    fn a_look_that_fails_after_the_tests_answer_leaves_what_the_test_said() {
+        let mut harness = harness();
+        on_the_pane(&mut harness);
+        let keep = save(&mut harness);
+        let (look, test) = kept_and_asked(&mut harness, keep);
+        tested(&mut harness, test);
+        looked(&mut harness, look, Err("locked"));
+        assert_eq!(harness.app.assistant.phase, Phase::Works);
+
+        let keep = save(&mut harness);
+        let (look, test) = kept_and_asked(&mut harness, keep);
+        refused(&mut harness, test);
+        looked(&mut harness, look, Err("locked"));
+        assert!(matches!(harness.app.assistant.phase, Phase::Failed(_)));
+        // With nothing said, or the keyring's words already, it is told.
+        back_on_the_pane(&mut harness);
+        harness.app.assistant.phase = Phase::Idle;
+        let look = asked(&harness);
+        looked(&mut harness, look, Err("locked"));
+        assert_eq!(harness.app.assistant.phase, Phase::Keyring("locked".into()));
     }
 
     #[test]

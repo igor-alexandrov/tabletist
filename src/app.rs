@@ -2893,6 +2893,9 @@ impl App {
                     dialog.keyboard.recording = None;
                     dialog.keyboard.filtering = false;
                     dialog.keyboard.resetting = false;
+                    // The line the key is typed on is the AI assistant
+                    // pane's, and what it held goes with it.
+                    dialog.leave_ai_key_line();
                 }
             }
             Action::ShowSetting(option) => {
@@ -2911,6 +2914,7 @@ impl App {
                     if dialog.pane != pane {
                         dialog.pane = pane;
                         dialog.row = 0;
+                        dialog.leave_ai_key_line();
                     }
                     if let Some(at) = pane.rows().iter().position(|at| *at == row) {
                         dialog.row = at;
@@ -2951,6 +2955,11 @@ impl App {
             Action::AiKeyTyped(key) => {
                 if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
                     dialog.ai_key = key;
+                }
+            }
+            Action::AiKeyLine(open) => {
+                if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
+                    dialog.ai_key_open = open;
                 }
             }
             Action::SaveAiKey(_)

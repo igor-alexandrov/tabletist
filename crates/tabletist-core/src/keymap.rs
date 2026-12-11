@@ -236,6 +236,8 @@ pub enum When {
     /// The Settings screen shows its Updates pane, where the history's
     /// question never stands: its keys are that pane's.
     UpdatesPane,
+    /// The Settings screen shows its AI assistant pane.
+    AssistantPane,
     /// Quick open.
     QuickOpen,
     /// The question before a save to production.
@@ -829,6 +831,8 @@ commands! {
     SettingsCancelDownload = "settings_cancel_download",
     SettingsInstallYes = "settings_install_yes",
     SettingsInstallNo = "settings_install_no",
+    SettingsTestKey = "settings_test_key",
+    SettingsForgetKey = "settings_forget_key",
     SettingsUnbind = "settings_unbind",
     SettingsFilter = "settings_filter",
     SettingsFindKey = "settings_find_key",
@@ -1475,6 +1479,8 @@ impl Command {
                 Prompts,
             ),
             C::SettingsInstallNo => info(msgid("Keep this version, as :update asks"), "", Prompts),
+            C::SettingsTestKey => info(msgid("Test the API key, in the settings"), "", Prompts),
+            C::SettingsForgetKey => info(msgid("Forget the API key, in the settings"), "", Prompts),
             C::SettingsDeleteHistory => info(
                 msgid("Delete the query history kept, as the settings ask"),
                 "",
@@ -3166,6 +3172,9 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("n"), k("N"), k("esc")]).shown("N"),
         )
         .when(When::UpdateQuestion),
+        // The AI assistant pane's own.
+        bind(C::SettingsTestKey, PROMPT, NONE, keys(&[k("t")])).when(When::AssistantPane),
+        bind(C::SettingsForgetKey, PROMPT, NONE, keys(&[k("x")])).when(When::AssistantPane),
         // The Keyboard pane's own: Enter records the row (the screen's
         // Enter), `R` resets it, and the arrows' letters move as on any
         // pane.

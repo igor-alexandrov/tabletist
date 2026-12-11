@@ -734,6 +734,45 @@ fn model_name(model: &Model) -> &str {
     }
 }
 
+/// The models offered after the provider's default, each its id and what
+/// it is called: the one the settings name (`current`) by its id where
+/// the last test did not list it, then the ones it listed.
+pub(super) fn offered<'a>(
+    models: &'a [Model],
+    current: Option<&'a str>,
+) -> Vec<(&'a str, &'a str)> {
+    let unlisted = current.filter(|id| models.iter().all(|model| model.id != *id));
+    unlisted
+        .map(|id| (id, id))
+        .into_iter()
+        .chain(
+            models
+                .iter()
+                .map(|model| (model.id.as_str(), model_name(model))),
+        )
+        .collect()
+}
+
+/// The model a step from `current` comes to, forward or back, through the
+/// provider's default (none) and then what [`offered`] lists. A step past
+/// either end stays there.
+pub(super) fn stepped_model(
+    models: &[Model],
+    current: Option<&str>,
+    forward: bool,
+) -> Option<String> {
+    let offered = offered(models, current);
+    let at = current
+        .and_then(|id| offered.iter().position(|(listed, _)| *listed == id))
+        .map_or(0, |at| at + 1);
+    let next = if forward {
+        (at + 1).min(offered.len())
+    } else {
+        at.saturating_sub(1)
+    };
+    next.checked_sub(1).map(|at| offered[at].0.to_owned())
+}
+
 /// The model asked: a menu of the provider's default, then the models
 /// the last good test listed. The one the settings name is in it whether
 /// or not it was listed, by its id then.

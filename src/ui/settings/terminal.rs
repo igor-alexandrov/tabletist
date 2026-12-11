@@ -18,7 +18,7 @@ use crate::ui::focus::{self, Ring};
 use crate::ui::value_tags::terminal_slots;
 use crate::ui::widgets::{self, ButtonSpec};
 
-use super::{Said, choices, file_pane, sample_timestamp, terminal_label};
+use super::{Said, choices, file_pane, sample_timestamp, terminal_label, terminal_name};
 
 /// The header's and the footer's heights, each without its rule.
 const HEADER: f32 = 40.0;
@@ -118,6 +118,9 @@ pub(super) struct Asked<'a> {
     pub(super) shown: Settings,
     /// The server, as the Agents pane's status says it.
     pub(super) server: super::agents::Server,
+    /// What is known of the provider's key, as the AI assistant pane's
+    /// rows say it.
+    pub(super) assistant: &'a crate::app::Assistant,
     /// Where updates stand, which the nav's dot and the Updates pane read.
     pub(super) status: super::updates::Status<'a>,
     /// What Enter does on the cursor's row, where it does something
@@ -241,10 +244,15 @@ pub(super) fn show(
                             actions,
                         );
                     }
-                    // Its two options. The key's and the model's rows are
-                    // drawn in the next change.
                     SettingsPane::Assistant => {
-                        assistant_rows(ui, settings, row, skin, actions);
+                        let status = super::assistant::Status {
+                            assistant: asked.assistant,
+                            typed: &dialog.ai_key.0,
+                        };
+                        let cursor = (row, dialog.ai_key_open);
+                        super::assistant_terminal::rows(
+                            ui, status, settings, cursor, skin, actions,
+                        );
                     }
                     SettingsPane::Agents => {
                         agent_rows(ui, asked.server, settings, row, skin, actions);
@@ -279,13 +287,22 @@ pub(super) fn show(
             let question = dialog.history_question;
             let update = dialog.update_question.as_deref();
             let update = update.filter(|_| pane == SettingsPane::Updates);
+            // The key the keyring keeps, which the footer offers to forget.
+            let forgets = pane == SettingsPane::Assistant
+                && super::assistant_terminal::forgets(asked.assistant, settings.ai_key_from);
             match (question, update) {
                 (Some(question), _) => history_question(ui, question, skin, actions),
                 (None, Some(version)) => update_question(ui, version, skin, actions),
                 (None, None) if pane == SettingsPane::Keyboard => {
                     keyboard_footer(ui, asked.keymap, &dialog.keyboard, skin, actions);
                 }
-                (None, None) => footer(ui, pane, option, opens, settings, skin, actions),
+                (None, None) if pane == SettingsPane::Assistant && dialog.ai_key_open => {
+                    key_line_footer(ui, skin);
+                }
+                (None, None) => {
+                    let shown = (pane, forgets);
+                    footer(ui, shown, option, opens, settings, skin, actions);
+                }
             }
         });
 }
@@ -607,35 +624,6 @@ fn rows(ui: &mut Ui, settings: &Settings, cursor: usize, skin: &Skin, actions: &
             );
             index += 1;
         }
-    }
-}
-
-/// The AI assistant pane's options, a row each under its heading.
-fn assistant_rows(
-    ui: &mut Ui,
-    settings: &Settings,
-    cursor: usize,
-    skin: &Skin,
-    actions: &mut Vec<Action>,
-) {
-    let room = ui.available_width() - 2.0 * ROW_SIDE;
-    let columns = columns(
-        ui,
-        room,
-        widths(ui, &OptionId::ASSISTANT, settings, skin),
-        skin,
-    );
-    heading(ui, msgid("Assistant"), 8.0, skin);
-    for (index, option) in OptionId::ASSISTANT.into_iter().enumerate() {
-        option_row(
-            ui,
-            (index, option),
-            index == cursor,
-            columns,
-            settings,
-            skin,
-            actions,
-        );
     }
 }
 
@@ -1427,9 +1415,21 @@ fn segment(ui: &Ui, word: Said, skin: &Skin) -> f32 {
 /// A row's frame: its button, which puts the cursor on it (none for a row
 /// at `usize::MAX`, which the cursor is never on), the cursor's mark, and
 /// its label. Returns the row, and where its words stand between.
-fn row_frame(
+pub(super) fn row_frame(
     ui: &mut Ui,
     (index, name): (usize, Msgid),
+    on_cursor: bool,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) -> (Rect, f32, f32, Option<egui::Response>) {
+    row_frame_called(ui, (index, name, name), on_cursor, skin, actions)
+}
+
+/// [`row_frame`] whose button a screen reader hears as `called`, where
+/// that is not the label the row writes.
+fn row_frame_called(
+    ui: &mut Ui,
+    (index, name, called): (usize, Msgid, Msgid),
     on_cursor: bool,
     skin: &Skin,
     actions: &mut Vec<Action>,
@@ -1443,7 +1443,7 @@ fn row_frame(
     let role = TextRole::OBody;
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
     let button = (index != usize::MAX).then(|| {
-        let said = super::said(ui.ctx(), look, locale, name);
+        let said = super::said(ui.ctx(), look, locale, called);
         let button = ButtonSpec::new(&said).hidden_at(ui, row);
         // A row of a list: a ring outside it would be cut where the list
         // ends.
@@ -1534,9 +1534,9 @@ pub(super) fn option_row(
     let described = painted(&hint);
     // The row's button comes before its values', so that a click on a
     // value is the value's.
-    let (row, left, right, button) = row_frame(
+    let (row, left, right, button) = row_frame_called(
         ui,
-        (index, terminal_label(option)),
+        (index, terminal_label(option), terminal_name(option)),
         on_cursor,
         skin,
         actions,
@@ -1564,7 +1564,7 @@ pub(super) fn option_row(
                 | OptionId::AiProvider
         )
     {
-        let name = super::said(ui.ctx(), skin.look, locale, terminal_label(option));
+        let name = super::said(ui.ctx(), skin.look, locale, terminal_name(option));
         let value = stepped_text(option, settings, skin);
         button.widget_info(|| {
             let mut info = WidgetInfo::labeled(Role::Button, true, &name);
@@ -1656,7 +1656,7 @@ pub(super) fn option_row(
 }
 
 /// What a hint laid out says, where it says anything.
-fn painted(hint: &crate::typography::Laid) -> Option<&str> {
+pub(super) fn painted(hint: &crate::typography::Laid) -> Option<&str> {
     Some(hint.galley.text()).filter(|said| !said.is_empty())
 }
 
@@ -2007,10 +2007,13 @@ type Button = (Msgid, Option<Vec<Action>>);
 
 /// The screen's keys at the left. A hint whose key does one thing is that
 /// thing's button too. On the Agents pane: Enter, on a row that opens
-/// something (`opens`), and the key that copies the command.
+/// something (`opens`), and the key that copies the command. On the AI
+/// assistant pane, first: the key that tests the API key, the one that
+/// forgets it while the keyring keeps one (`forgets`), and Enter on the
+/// key's row.
 fn footer(
     ui: &mut Ui,
-    pane: SettingsPane,
+    (pane, forgets): (SettingsPane, bool),
     option: Option<OptionId>,
     opens: Option<(SettingsRow, Vec<Action>)>,
     settings: &Settings,
@@ -2068,6 +2071,28 @@ fn footer(
             skin.say(msgid("show history")),
             Some((msgid("Show History"), Some(shows))),
         ));
+    }
+    if pane == SettingsPane::Assistant {
+        let mut own = vec![(
+            Command::SettingsTestKey,
+            skin.say(msgid("test key")),
+            Some((msgid("Test the API key"), Some(vec![Action::TestAiKey]))),
+        )];
+        if forgets {
+            own.push((
+                Command::SettingsForgetKey,
+                skin.say(msgid("forget key")),
+                Some((msgid("Remove the API key"), Some(vec![Action::ForgetAiKey]))),
+            ));
+        }
+        if let Some((_, types)) = opens.take() {
+            own.push((
+                Command::SettingsOpenRow,
+                skin.say(msgid("type a key")),
+                Some((msgid("Type an API key"), Some(types))),
+            ));
+        }
+        keys.splice(0..0, own);
     }
     if pane == SettingsPane::Agents {
         if let Some((row, opens)) = opens {
@@ -2142,6 +2167,27 @@ fn footer(
                 actions.extend(action.into_iter().flatten());
             }
         }
+    }
+}
+
+/// The footer while the AI assistant pane's key line is open: the two
+/// keys that end it, which the line has.
+fn key_line_footer(ui: &mut Ui, skin: &Skin) {
+    let Skin { look, palette, .. } = *skin;
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), FOOTER + 1.0), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::ZERO, palette.panel);
+    widgets::hline(ui, rect.x_range(), rect.top() + 0.5, palette.outline);
+    let y = rect.top() + 1.0 + FOOTER / 2.0;
+    let mut left = rect.left() + 12.0;
+    for (command, what) in [
+        (Command::SettingsOpenRow, skin.say(msgid("save"))),
+        (Command::SettingsClose, skin.say(msgid("cancel"))),
+    ] {
+        let key = key(ui, look, command);
+        let hint = [(&key, what.as_str(), true)];
+        left += widgets::key_hints(ui, (left, y), &hint, 0.0, look, palette) + 16.0;
     }
 }
 
@@ -2291,7 +2337,7 @@ fn choice(
             ui.ctx(),
             skin.look,
             skin.locale,
-            terminal_label(value.option())
+            terminal_name(value.option())
         ),
         word.name(ui.ctx(), skin.look, skin.locale)
     );
@@ -2318,7 +2364,7 @@ fn choice(
 /// Gives a row's hint, where it has one, to `control` as its description:
 /// what a screen reader reads after its name, as the macOS look's controls
 /// have their small print. The words as the row paints them.
-fn describe(ui: &Ui, control: &egui::Response, hint: Option<&str>) {
+pub(super) fn describe(ui: &Ui, control: &egui::Response, hint: Option<&str>) {
     if let Some(said) = hint {
         ui.ctx().accesskit_node_builder(control.id, |node| {
             node.set_description(said);
@@ -2331,7 +2377,7 @@ fn describe(ui: &Ui, control: &egui::Response, hint: Option<&str>) {
 /// Ui, not a scope: the row's places are painted, nothing is allocated,
 /// and the rows under it stay where they are.
 fn radio_group(ui: &mut Ui, cell: Cell, option: OptionId, skin: &Skin) -> Ui {
-    let label = terminal_label(option);
+    let label = terminal_name(option);
     let builder = egui::UiBuilder::new()
         .id_salt(("values", label))
         .max_rect(cell.row);

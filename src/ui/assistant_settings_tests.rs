@@ -478,7 +478,16 @@ fn read_out(tree: &TreeUpdate) -> String {
 
 /// A desktop harness on the pane, with a kept key ending in 4f2a.
 fn with_a_key() -> Harness {
-    let mut harness = harness(Look::macos());
+    with_a_key_in(Look::macos())
+}
+
+/// A harness in `look` on the pane, with a kept key ending in 4f2a.
+fn with_a_key_in(look: Look) -> Harness {
+    with_a_key_on(harness(look))
+}
+
+/// `harness` on the pane, with a kept key ending in 4f2a.
+fn with_a_key_on(mut harness: Harness) -> Harness {
     on_the_pane(&mut harness);
     let looked = asked(&harness);
     answer(
@@ -559,41 +568,63 @@ fn the_switch_beside_the_title_turns_the_assistant_on_and_off() {
 
 #[test]
 fn the_status_says_each_outcome_and_an_error_is_told_at_once() {
-    let mut harness = with_a_key();
-    // A kept key shows its end in the empty field, and where it is.
-    let tree = harness.settle();
-    let (_, field) = key_field(&tree).expect("the key's field");
-    assert!(
-        field
-            .placeholder()
-            .is_some_and(|hint| hint.ends_with("4f2a")),
-        "{:?}",
-        field.placeholder()
-    );
-    let stored = found(&tree, "Stored in the Keychain", Role::Label).expect("stored");
-    assert_eq!(stored.live(), Some(Live::Polite));
+    for look in [Look::macos(), Look::omarchy()] {
+        let keychain = look.keychain(crate::update::release::Os::current());
+        // The words as the look writes them, of the Keychain or the keyring.
+        let said = |keychain_words: &str, keyring_words: &str| {
+            look.label(if keychain {
+                keychain_words
+            } else {
+                keyring_words
+            })
+        };
+        let mut harness = with_a_key_in(look);
+        // A kept key shows its end, and where it is.
+        let tree = harness.settle();
+        if look.terminal {
+            assert!(found(&tree, "keyring ••••4f2a", Role::Label).is_some());
+        } else {
+            let (_, field) = key_field(&tree).expect("the key's field");
+            assert!(
+                field
+                    .placeholder()
+                    .is_some_and(|hint| hint.ends_with("4f2a")),
+                "{:?}",
+                field.placeholder()
+            );
+        }
+        let words = said("Stored in the Keychain", "Stored in the keyring");
+        let stored = found(&tree, &words, Role::Label).expect("stored");
+        assert_eq!(stored.live(), Some(Live::Polite), "{}", look.name);
 
-    harness.app.assistant.phase = AssistantPhase::Works;
-    let tree = harness.settle();
-    let works = found(&tree, "✓ Works · stored in the Keychain", Role::Label).expect("works");
-    assert_eq!(works.live(), Some(Live::Polite));
+        harness.app.assistant.phase = AssistantPhase::Works;
+        let tree = harness.settle();
+        let words = said(
+            "✓ Works · stored in the Keychain",
+            "✓ Works · stored in the keyring",
+        );
+        let works = found(&tree, &words, Role::Label).expect("works");
+        assert_eq!(works.live(), Some(Live::Polite), "{}", look.name);
 
-    harness.app.assistant.phase = AssistantPhase::Failed(TestFailed::Provider(Failed::Refused {
-        said: Some("invalid x-api-key".into()),
-    }));
-    let tree = harness.settle();
-    let refused =
-        found(&tree, "The provider does not take this key", Role::Label).expect("the error");
-    assert_eq!(refused.live(), Some(Live::Assertive));
-    // The provider's own words under it.
-    let words = found(&tree, "invalid x-api-key", Role::Label).expect("its words");
-    assert_eq!(words.live(), Some(Live::Assertive));
+        harness.app.assistant.phase =
+            AssistantPhase::Failed(TestFailed::Provider(Failed::Refused {
+                said: Some("Invalid x-api-key".into()),
+            }));
+        let tree = harness.settle();
+        let words = look.label("The provider does not take this key");
+        let refused = found(&tree, &words, Role::Label).expect("the error");
+        assert_eq!(refused.live(), Some(Live::Assertive), "{}", look.name);
+        // The provider's own words under it, as it wrote them.
+        let words = found(&tree, "Invalid x-api-key", Role::Label).expect("its words");
+        assert_eq!(words.live(), Some(Live::Assertive), "{}", look.name);
 
-    harness.app.assistant.phase = AssistantPhase::Keyring("the keyring is locked".into());
-    let tree = harness.settle();
-    let silent = found(&tree, "The Keychain did not answer", Role::Label).expect("the keyring");
-    assert_eq!(silent.live(), Some(Live::Assertive));
-    assert!(harness.has("the keyring is locked"));
+        harness.app.assistant.phase = AssistantPhase::Keyring("The keyring is locked".into());
+        let tree = harness.settle();
+        let words = said("The Keychain did not answer", "The keyring did not answer");
+        let silent = found(&tree, &words, Role::Label).expect("the keyring");
+        assert_eq!(silent.live(), Some(Live::Assertive), "{}", look.name);
+        assert!(harness.has("The keyring is locked"), "{}", look.name);
+    }
 }
 
 #[test]
@@ -940,4 +971,419 @@ fn with_the_assistant_off_the_key_and_the_model_are_still_set_up() {
     press(&mut harness, "Model", Role::ComboBox);
     assert!(harness.has("Model Provider default (recommended)"));
     assert!(!harness.app.settings.ai_enabled);
+}
+
+// The pane as the Omarchy look draws it.
+
+use crate::ui::tests::{type_key as key_typed, type_keys};
+
+/// A window as wide as the board's, where every row has room for its
+/// hint beside the file.
+fn wide() -> Harness {
+    let mut harness = Harness::with_size(egui::vec2(1920.0, 1080.0));
+    harness.set_look(Look::omarchy());
+    harness
+}
+
+/// A capital typed: its key with Shift, and the letter.
+fn capital(harness: &mut Harness, key: egui::Key) {
+    harness.settle();
+    harness.frame(vec![
+        crate::testing::key(key, egui::Modifiers::SHIFT),
+        egui::Event::Text(format!("{key:?}")),
+    ]);
+    harness.frame(vec![crate::testing::release(key, egui::Modifiers::SHIFT)]);
+    harness.settle();
+}
+
+/// The row the cursor is on.
+fn cursor(harness: &Harness) -> usize {
+    match &harness.app.dialog {
+        Some(Dialog::Settings(dialog)) => dialog.row,
+        _ => panic!("Settings is not open"),
+    }
+}
+
+/// Whether the line the key is typed on is open.
+fn line_open(harness: &Harness) -> bool {
+    match &harness.app.dialog {
+        Some(Dialog::Settings(dialog)) => dialog.ai_key_open,
+        _ => panic!("Settings is not open"),
+    }
+}
+
+/// Puts the cursor on the pane's row `row`.
+fn on_row(harness: &mut Harness, row: usize) {
+    harness.app.apply(Action::SelectSettingsRow(row));
+    harness.settle();
+    assert_eq!(cursor(harness), row);
+}
+
+fn tests_sent(harness: &Harness) -> usize {
+    sent(harness)
+        .iter()
+        .filter(|sent| matches!(sent, AssistantCommand::Test { .. }))
+        .count()
+}
+
+/// The line the key is typed on, where it is open.
+fn key_line(tree: &TreeUpdate) -> Option<&Node> {
+    tree.nodes
+        .iter()
+        .map(|(_, node)| node)
+        .find(|node| node.role() == Role::PasswordInput)
+}
+
+#[test]
+fn t_tests_the_key_on_this_pane_only() {
+    let mut harness = harness(Look::omarchy());
+    on_the_pane(&mut harness);
+    let before = sent(&harness).len();
+    key_typed(&mut harness, egui::Key::T, "t");
+    assert!(matches!(
+        sent(&harness).last(),
+        Some(AssistantCommand::Test { .. })
+    ));
+    assert_eq!(sent(&harness).len(), before + 1);
+    assert!(harness.has("testing…"));
+    harness.press(egui::Key::H, egui::Modifiers::CTRL);
+    harness.settle();
+    assert!(matches!(
+        &harness.app.dialog,
+        Some(Dialog::Settings(dialog)) if dialog.pane == SettingsPane::Keyboard
+    ));
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::General));
+    harness.settle();
+    let off = sent(&harness).len();
+    key_typed(&mut harness, egui::Key::T, "t");
+    key_typed(&mut harness, egui::Key::X, "x");
+    assert_eq!(sent(&harness).len(), off);
+}
+
+#[test]
+fn the_terminal_pane_has_its_rows_and_its_key_in_the_footer() {
+    let mut harness = wide();
+    on_the_pane(&mut harness);
+    harness.settle();
+    for text in [
+        "▌ai assistant",
+        "provider",
+        "anthropic",
+        "api key",
+        "model",
+        "provider default",
+        "test the key to list its models",
+        "t test key",
+    ] {
+        assert!(harness.painted_rect(text).is_some(), "{text}");
+    }
+    assert!(harness.has("keyring"));
+    // What is out of this change is not drawn.
+    for text in ["query plans", "guard", "ask first on production"] {
+        assert!(harness.painted_rect(text).is_none(), "{text}");
+    }
+    // Each row is a button of its own name, the switch's not the pane's.
+    let tree = harness.settle();
+    for name in ["Use the AI assistant", "Provider", "API key", "Model"] {
+        assert!(found(&tree, name, Role::Button).is_some(), "{name}");
+    }
+    assert!(found(&tree, "Test the API key", Role::Button).is_some());
+    // The cursor stops on the four rows and no further.
+    for _ in 0..6 {
+        key_typed(&mut harness, egui::Key::J, "j");
+    }
+    assert_eq!(cursor(&harness), 3);
+    assert!(harness.painted_rect("▌model").is_some());
+    assert!(harness.painted_rect("‹ provider default ›").is_some());
+}
+
+#[test]
+fn enter_on_the_key_row_takes_a_key_and_esc_leaves_it() {
+    let mut harness = harness(Look::omarchy());
+    on_the_pane(&mut harness);
+    // Down to the api key row: the third.
+    key_typed(&mut harness, egui::Key::J, "j");
+    key_typed(&mut harness, egui::Key::J, "j");
+    assert_eq!(cursor(&harness), 2);
+    assert!(harness.painted_rect("enter type a key").is_some());
+    let tree = harness.settle();
+    assert!(key_line(&tree).is_none());
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    assert!(line_open(&harness));
+    let tree = harness.settle();
+    let line = key_line(&tree).expect("the key's line");
+    assert_eq!(line.value(), Some(""));
+    // While the line has the keyboard, the screen's letters are letters:
+    // nothing is tested, forgotten or reset, and the cursor stays.
+    let before = sent(&harness).len();
+    type_keys(&mut harness, "tjkhlxy");
+    capital(&mut harness, egui::Key::R);
+    assert_eq!(typed(&harness), "tjkhlxyR");
+    assert_eq!(sent(&harness).len(), before);
+    assert_eq!(cursor(&harness), 2);
+    assert!(line_open(&harness));
+    // The footer says what ends the line.
+    assert!(harness.painted_rect("enter save").is_some());
+    assert!(harness.painted_rect("t test key").is_none());
+    // Esc leaves and empties it, and Settings stays.
+    harness.press(egui::Key::Escape, egui::Modifiers::NONE);
+    harness.settle();
+    assert!(!line_open(&harness));
+    assert_eq!(typed(&harness), "");
+    assert!(matches!(harness.app.dialog, Some(Dialog::Settings(_))));
+    assert_eq!(sent(&harness).len(), before);
+    let tree = harness.settle();
+    assert!(key_line(&tree).is_none());
+    // The keys are the screen's again.
+    key_typed(&mut harness, egui::Key::K, "k");
+    assert_eq!(cursor(&harness), 1);
+    key_typed(&mut harness, egui::Key::J, "j");
+
+    // A key typed, masked, and kept on Enter.
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    let tree = harness.settle();
+    assert_eq!(key_line(&tree).expect("the line").value(), Some(""));
+    harness.frame(vec![egui::Event::Text(KEY.into())]);
+    harness.settle();
+    assert_eq!(typed(&harness), KEY);
+    assert_eq!(tests_sent(&harness), 0);
+    let tree = harness.settle();
+    let read = read_out(&tree);
+    assert!(!read.contains("abcdef"), "{read}");
+    assert!(!read.contains("sk-ant"), "{read}");
+    let line = key_line(&tree).expect("the key's line");
+    assert_eq!(
+        line.value().map(|dots| dots.chars().count()),
+        Some(KEY.len())
+    );
+    assert!(!format!("{:?}", harness.app.dialog).contains("abcdef"));
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    let Some(AssistantCommand::Keep { key: Some(key), .. }) = sent(&harness).last() else {
+        panic!("not kept: {:?}", sent(&harness));
+    };
+    assert_eq!(key.0, KEY);
+    assert_eq!(typed(&harness), "");
+    assert!(!line_open(&harness));
+    assert!(matches!(harness.app.dialog, Some(Dialog::Settings(_))));
+    let tree = harness.settle();
+    assert!(key_line(&tree).is_none());
+    assert!(!read_out(&tree).contains("abcdef"));
+    assert!(harness.has("testing…"));
+    // Opened again, the line is empty, and undo brings nothing back.
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    harness.press(egui::Key::Z, egui::Modifiers::COMMAND);
+    harness.settle();
+    assert_eq!(typed(&harness), "");
+    // Enter on an empty line keeps nothing.
+    let before = sent(&harness).len();
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    assert!(!line_open(&harness));
+    assert_eq!(sent(&harness).len(), before);
+}
+
+#[test]
+fn the_key_line_closes_with_its_pane() {
+    let mut harness = harness(Look::omarchy());
+    on_the_pane(&mut harness);
+    on_row(&mut harness, 2);
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    harness.frame(vec![egui::Event::Text(KEY.into())]);
+    harness.settle();
+    assert!(line_open(&harness));
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::General));
+    harness.settle();
+    assert!(!line_open(&harness));
+    assert_eq!(typed(&harness), "");
+    // The other pane's keys are its own again.
+    key_typed(&mut harness, egui::Key::J, "j");
+    assert_eq!(cursor(&harness), 1);
+}
+
+#[test]
+fn x_forgets_a_kept_key_and_shows_only_with_one() {
+    let mut harness = harness(Look::omarchy());
+    on_the_pane(&mut harness);
+    // No key yet: nothing to forget.
+    assert!(harness.painted_rect("x forget key").is_none());
+    let before = sent(&harness).len();
+    key_typed(&mut harness, egui::Key::X, "x");
+    assert_eq!(sent(&harness).len(), before);
+
+    let mut harness = with_a_key_in(Look::omarchy());
+    assert!(harness.painted_rect("x forget key").is_some());
+    let tree = harness.settle();
+    assert!(found(&tree, "keyring ••••4f2a", Role::Label).is_some());
+    assert!(found(&tree, "Remove the API key", Role::Button).is_some());
+    key_typed(&mut harness, egui::Key::X, "x");
+    assert!(matches!(
+        sent(&harness).last(),
+        Some(AssistantCommand::Keep { key: None, .. })
+    ));
+    assert_eq!(harness.app.assistant.hint, None);
+    harness.settle();
+    assert!(harness.painted_rect("x forget key").is_none());
+    let tree = harness.settle();
+    assert!(found(&tree, "keyring", Role::Label).is_some());
+    assert!(!read_out(&tree).contains("4f2a"));
+}
+
+#[test]
+fn the_model_row_steps_through_the_tested_models_and_resets() {
+    let mut harness = with_a_key_on(wide());
+    on_row(&mut harness, 3);
+    let model = |harness: &Harness| harness.app.settings.ai_model.clone();
+    // Before a test there is the default alone.
+    assert!(
+        harness
+            .painted_rect("test the key to list its models")
+            .is_some()
+    );
+    key_typed(&mut harness, egui::Key::L, "l");
+    assert_eq!(model(&harness), None);
+
+    harness.app.assistant.models = vec![
+        Model {
+            id: "claude-opus-5-5".into(),
+            name: "Claude Opus 5.5".into(),
+        },
+        // The provider named none: its id stands in.
+        Model {
+            id: "claude-next".into(),
+            name: String::new(),
+        },
+    ];
+    harness.settle();
+    assert!(
+        harness
+            .painted_rect("test the key to list its models")
+            .is_none()
+    );
+    key_typed(&mut harness, egui::Key::L, "l");
+    assert_eq!(model(&harness).as_deref(), Some("claude-opus-5-5"));
+    assert!(harness.painted_rect("‹ claude opus 5.5 ›").is_some());
+    key_typed(&mut harness, egui::Key::L, "l");
+    assert_eq!(model(&harness).as_deref(), Some("claude-next"));
+    assert!(harness.painted_rect("‹ claude-next ›").is_some());
+    // No further than the last.
+    key_typed(&mut harness, egui::Key::L, "l");
+    assert_eq!(model(&harness).as_deref(), Some("claude-next"));
+    key_typed(&mut harness, egui::Key::H, "h");
+    assert_eq!(model(&harness).as_deref(), Some("claude-opus-5-5"));
+    // The row says it to a screen reader.
+    let tree = harness.settle();
+    let row = found(&tree, "Model", Role::Button).expect("the model's row");
+    assert_eq!(row.value(), Some("claude opus 5.5"));
+    key_typed(&mut harness, egui::Key::L, "l");
+    capital(&mut harness, egui::Key::R);
+    assert_eq!(model(&harness), None);
+    assert!(harness.painted_rect("‹ provider default ›").is_some());
+    // Its chevrons are buttons too.
+    press(&mut harness, "Model: next", Role::Button);
+    assert_eq!(model(&harness).as_deref(), Some("claude-opus-5-5"));
+    press(&mut harness, "Model: previous", Role::Button);
+    assert_eq!(model(&harness), None);
+
+    // A model the file names that no test listed is there by its id.
+    harness
+        .app
+        .change_settings(|settings| settings.ai_model = Some("claude-haiku-5-5".into()));
+    harness.settle();
+    assert!(harness.painted_rect("‹ claude-haiku-5-5 ›").is_some());
+    key_typed(&mut harness, egui::Key::L, "l");
+    assert_eq!(model(&harness).as_deref(), Some("claude-opus-5-5"));
+    harness
+        .app
+        .change_settings(|settings| settings.ai_model = Some("claude-haiku-5-5".into()));
+    harness.settle();
+    key_typed(&mut harness, egui::Key::H, "h");
+    assert_eq!(model(&harness), None);
+}
+
+#[test]
+fn a_command_s_key_says_command_and_takes_no_typing_in_the_terminal_look() {
+    let mut harness = harness(Look::omarchy());
+    harness.app.change_settings(|settings| {
+        settings.ai_key_from = AiKeyFrom::Command;
+        settings.ai_key_command = vec!["pass".to_owned(), "ai/anthropic".to_owned()];
+    });
+    on_the_pane(&mut harness);
+    let looked = asked(&harness);
+    answer(
+        &mut harness,
+        AssistantEvent::Looked {
+            asked: looked,
+            hint: Ok(Some(String::new())),
+        },
+    );
+    on_row(&mut harness, 2);
+    assert!(harness.has("command"));
+    assert!(!harness.has("keyring"));
+    assert!(harness.painted_rect("enter type a key").is_none());
+    assert!(harness.painted_rect("x forget key").is_none());
+    // Enter opens nothing, and nothing is forgotten.
+    let before = sent(&harness).len();
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    assert!(!line_open(&harness));
+    let tree = harness.settle();
+    assert!(key_line(&tree).is_none());
+    key_typed(&mut harness, egui::Key::X, "x");
+    assert_eq!(sent(&harness).len(), before);
+    // It is tested all the same, and its end is never shown.
+    key_typed(&mut harness, egui::Key::T, "t");
+    let tested_as = asked(&harness);
+    answer(
+        &mut harness,
+        AssistantEvent::Tested {
+            asked: tested_as,
+            result: Ok(tested("4f2a")),
+        },
+    );
+    let tree = harness.settle();
+    assert!(found(&tree, "✓ works", Role::Label).is_some());
+    assert!(!read_out(&tree).contains("4f2a"));
+    assert!(
+        harness
+            .painted
+            .iter()
+            .all(|(text, _)| !text.contains("4f2a"))
+    );
+    assert!(harness.painted_rect("x forget key").is_none());
+    // The command failing is told at once, in its words.
+    harness.app.assistant.phase =
+        AssistantPhase::Failed(TestFailed::Command("pass: Not found".into()));
+    let tree = harness.settle();
+    let failed = found(&tree, "the api key command failed", Role::Label).expect("the error");
+    assert_eq!(failed.live(), Some(Live::Assertive));
+    let words = found(&tree, "pass: Not found", Role::Label).expect("its words");
+    assert_eq!(words.live(), Some(Live::Assertive));
+}
+
+#[test]
+fn a_line_left_open_when_the_key_comes_from_a_command_closes() {
+    let mut harness = harness(Look::omarchy());
+    on_the_pane(&mut harness);
+    on_row(&mut harness, 2);
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    assert!(line_open(&harness));
+    harness.app.change_settings(|settings| {
+        settings.ai_key_from = AiKeyFrom::Command;
+        settings.ai_key_command = vec!["pass".to_owned()];
+    });
+    harness.settle();
+    harness.settle();
+    assert!(!line_open(&harness));
+    key_typed(&mut harness, egui::Key::K, "k");
+    assert_eq!(cursor(&harness), 1);
 }

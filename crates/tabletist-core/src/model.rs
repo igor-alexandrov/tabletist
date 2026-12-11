@@ -1225,6 +1225,8 @@ pub enum Action {
     /// What the API key's field in Settings holds, as it is typed. Its
     /// `Debug` never prints it.
     AiKeyTyped(crate::secrets::SecretString),
+    /// Open the Omarchy pane's line the API key is typed on, or close it.
+    AiKeyLine(bool),
     /// Forget the kept key.
     ForgetAiKey,
     /// Ask the provider whether the key works: Test, `t`.
@@ -4398,6 +4400,20 @@ pub struct SettingsDialog {
     /// saved: emptied then, and gone with the window. Its `Debug` never
     /// prints it.
     pub ai_key: crate::secrets::SecretString,
+    /// The Omarchy pane's line the key is typed on is open: it has the
+    /// keys until Enter or Esc.
+    pub ai_key_open: bool,
+}
+
+impl SettingsDialog {
+    /// Closes the line the API key is typed on, where it is open, and
+    /// empties it.
+    pub fn leave_ai_key_line(&mut self) {
+        if self.ai_key_open {
+            self.ai_key_open = false;
+            self.ai_key = crate::secrets::SecretString::default();
+        }
+    }
 }
 
 /// The keyboard shortcuts dialog's search.
