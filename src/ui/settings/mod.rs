@@ -1017,10 +1017,10 @@ fn asked(
 ) -> Option<Asked> {
     // The screen is Omarchy's.
     let layout = Layout::Omarchy;
-    // The Updates pane's own come first there, and are read nowhere else:
-    // its `n` is the notes, which the history's question has elsewhere.
-    // While `:update` asks, its answers come before them: Esc and `n`
-    // say no.
+    // A pane's own commands come first on it, and are read nowhere else.
+    // The Updates pane's: its `n` is the notes, which the history's
+    // question has elsewhere. While `:update` asks, its answers come
+    // before them: Esc and `n` say no.
     let updates = [
         Command::SettingsInstallYes,
         Command::SettingsInstallNo,
@@ -1030,15 +1030,15 @@ fn asked(
         Command::SettingsInstallUpdate,
         Command::SettingsCancelDownload,
     ];
-    // The AI assistant pane's own are read on it alone, as those are.
+    // The AI assistant pane's.
     let assistant = [Command::SettingsTestKey, Command::SettingsForgetKey];
-    let updates = match (pane, question) {
+    let own = match (pane, question) {
         (SettingsPane::Updates, true) => &updates[..],
         (SettingsPane::Updates, false) => &updates[2..],
         (SettingsPane::Assistant, _) => &assistant[..],
         _ => &[],
     };
-    let commands = updates.iter().copied().chain([
+    let commands = own.iter().copied().chain([
         Command::SettingsOpenFile,
         Command::SettingsReset,
         Command::SettingsClose,

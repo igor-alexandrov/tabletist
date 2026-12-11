@@ -1006,7 +1006,9 @@ pub struct Settings {
     /// ask for. A later version is offered.
     #[serde(skip)]
     pub update_skip: Option<String>,
-    /// The assistant is offered. Off hides Ask; no key is read.
+    /// The assistant is offered. Off hides Ask and the assistant's
+    /// commands. The Settings pane works all the same, so that a key can
+    /// be set up first: it looks for the key and tests it.
     #[serde(skip)]
     pub ai_enabled: bool,
     /// Whose models the assistant asks.

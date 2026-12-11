@@ -8,7 +8,7 @@ use egui::{Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use crate::app::Assistant;
 use crate::i18n::{Msgid, msgid};
 use crate::keymap::Command;
-use crate::model::Action;
+use crate::model::{Action, SettingsPane, SettingsRow};
 use crate::secrets::SecretString;
 use crate::settings::{AiKeyFrom, OptionId, Settings};
 use crate::typography::{Text, TextRole};
@@ -21,13 +21,15 @@ use super::terminal::{
 };
 use super::updates::announce_live;
 
-/// The rows of the key and the model, as [`crate::model::SettingsPane::rows`]
-/// has them after the pane's options.
-const KEY_ROW: usize = 2;
-const MODEL_ROW: usize = 3;
-/// Their labels.
+/// The labels of the key's row and the model's.
 const KEY: Msgid = msgid("API key");
 const MODEL: Msgid = msgid("Model");
+
+/// Where `row` is among the pane's rows ([`SettingsPane::rows`]).
+fn row_at(row: SettingsRow) -> usize {
+    let rows = SettingsPane::Assistant.rows();
+    rows.iter().position(|at| *at == row).unwrap_or(rows.len())
+}
 
 /// Whether there is a key to forget: one the keyring keeps. A command's
 /// key is the command's.
@@ -86,7 +88,7 @@ pub(super) fn rows(
         ui,
         status,
         (from, open),
-        cursor == KEY_ROW,
+        cursor == row_at(SettingsRow::AiKey),
         columns,
         skin,
         actions,
@@ -95,7 +97,7 @@ pub(super) fn rows(
         ui,
         status.assistant,
         settings,
-        cursor == MODEL_ROW,
+        cursor == row_at(SettingsRow::AiModel),
         columns,
         skin,
         actions,
@@ -167,7 +169,8 @@ fn key_row(
     let role = TextRole::OBody;
     let assistant = status.assistant;
     let hint = key_hint(ui, from, skin).layout(ui.ctx());
-    let (row, left, right, button) = row_frame(ui, (KEY_ROW, KEY), on_cursor, skin, actions);
+    let index = row_at(SettingsRow::AiKey);
+    let (row, left, right, button) = row_frame(ui, (index, KEY), on_cursor, skin, actions);
     let y = row.center().y;
     let label_width = label_width.min(right - left);
     let value_width = value_width.min(right - left - label_width);
@@ -297,6 +300,10 @@ fn key_line(
         None => field,
     };
     if !field.has_focus() && !field.lost_focus() {
+        // The line opens: a key typed on it before and closed from
+        // outside, by another pane or a command named for the key, is
+        // still in what the field keeps to undo typing with.
+        egui::text_edit::TextEditState::default().store(ui.ctx(), field.id);
         field.request_focus();
     }
     if field.changed() {
@@ -377,7 +384,8 @@ fn model_row(
     let shown = model_shown(assistant, settings, skin);
     let hint = model_hint(assistant, skin).layout(ui.ctx());
     let described = painted(&hint);
-    let (row, left, right, button) = row_frame(ui, (MODEL_ROW, MODEL), on_cursor, skin, actions);
+    let index = row_at(SettingsRow::AiModel);
+    let (row, left, right, button) = row_frame(ui, (index, MODEL), on_cursor, skin, actions);
     let y = row.center().y;
     let label_width = label_width.min(right - left);
     let value_width = value_width.min(right - left - label_width);
@@ -439,7 +447,7 @@ fn model_row(
         };
         describe(ui, &button, described);
         if button.clicked() {
-            actions.push(Action::SelectSettingsRow(MODEL_ROW));
+            actions.push(Action::SelectSettingsRow(index));
             if step.as_deref() != current {
                 actions.push(Action::SetAiModel(step));
             }

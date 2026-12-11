@@ -301,7 +301,7 @@ pub(super) fn show(
                 }
                 (None, None) => {
                     let shown = (pane, forgets);
-                    footer(ui, shown, option, opens, settings, skin, actions);
+                    footer(ui, shown, cursor, opens, settings, skin, actions);
                 }
             }
         });
@@ -2010,11 +2010,13 @@ type Button = (Msgid, Option<Vec<Action>>);
 /// something (`opens`), and the key that copies the command. On the AI
 /// assistant pane, first: the key that tests the API key, the one that
 /// forgets it while the keyring keeps one (`forgets`), and Enter on the
-/// key's row.
+/// key's row. `cursor` is the cursor's row: the keys that change an
+/// option are buttons of its option, and on the model's row the one that
+/// resets puts the provider's default back.
 fn footer(
     ui: &mut Ui,
     (pane, forgets): (SettingsPane, bool),
-    option: Option<OptionId>,
+    cursor: Option<SettingsRow>,
     opens: Option<(SettingsRow, Vec<Action>)>,
     settings: &Settings,
     skin: &Skin,
@@ -2034,6 +2036,7 @@ fn footer(
     let y = rect.top() + 1.0 + FOOTER / 2.0;
     // What the keys would do on the cursor's row. Space has nothing to
     // flip on an option of more than two values.
+    let option = cursor.and_then(SettingsRow::option);
     let flip = option
         .and_then(|option| settings.flipped(option))
         .map(Action::SetOption);
@@ -2042,6 +2045,14 @@ fn footer(
     let reset = option
         .filter(|option| *option != OptionId::AgentsOn)
         .map(|option| Action::SetOption(option.default_value()));
+    // The model's row is no option: its default is the provider's.
+    let reset = match cursor {
+        Some(SettingsRow::AiModel) => settings
+            .ai_model
+            .is_some()
+            .then_some(Action::SetAiModel(None)),
+        _ => reset,
+    };
     let edit = Some(Action::EditSettingsFile);
     // `$EDITOR` is a name: the look does not lower-case it.
     let in_editor = skin

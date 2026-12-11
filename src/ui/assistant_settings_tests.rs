@@ -1034,6 +1034,249 @@ fn key_line(tree: &TreeUpdate) -> Option<&Node> {
         .find(|node| node.role() == Role::PasswordInput)
 }
 
+/// Frames for longer than the second a field waits before it keeps its
+/// text as a step to undo to.
+fn wait_for_an_undo_step(harness: &mut Harness) {
+    for _ in 0..4 {
+        harness.finish_animations();
+    }
+}
+
+/// Opens the key's line from its row, types the key on it and waits for
+/// the line to keep it as a step to undo to.
+fn type_on_the_line(harness: &mut Harness) {
+    on_row(harness, 2);
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    assert!(line_open(harness));
+    harness.frame(vec![egui::Event::Text(KEY.into())]);
+    harness.settle();
+    wait_for_an_undo_step(harness);
+    assert_eq!(typed(harness), KEY);
+}
+
+/// On the open, empty line: neither undo nor redo brings a key back.
+fn undo_brings_nothing_back(harness: &mut Harness) {
+    assert!(line_open(harness));
+    for key in [egui::Key::Z, egui::Key::Y] {
+        harness.press(key, egui::Modifiers::COMMAND);
+        harness.settle();
+        assert_eq!(typed(harness), "", "{key:?}");
+        let tree = harness.settle();
+        let line = key_line(&tree).expect("the key's line");
+        assert_eq!(line.value(), Some(""), "{key:?}");
+    }
+}
+
+/// The settings name a command for the key, or the keyring again.
+fn key_from(harness: &mut Harness, from: AiKeyFrom) {
+    harness.app.change_settings(move |settings| {
+        settings.ai_key_from = from;
+        settings.ai_key_command = match from {
+            AiKeyFrom::Keyring => Vec::new(),
+            AiKeyFrom::Command => vec!["pass".to_owned()],
+        };
+    });
+    harness.settle();
+    harness.settle();
+}
+
+/// A key typed on the line, which `leave` then closes without the line
+/// being drawn again: opened once more, undo brings nothing back.
+fn closed_from_outside(leave: fn(&mut Harness)) {
+    let mut harness = harness(Look::omarchy());
+    on_the_pane(&mut harness);
+    type_on_the_line(&mut harness);
+    leave(&mut harness);
+    on_the_pane(&mut harness);
+    assert!(!line_open(&harness));
+    assert_eq!(typed(&harness), "");
+    on_row(&mut harness, 2);
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    undo_brings_nothing_back(&mut harness);
+}
+
+#[test]
+fn undo_brings_no_key_back_to_a_line_a_command_s_key_closed() {
+    closed_from_outside(|harness| {
+        key_from(harness, AiKeyFrom::Command);
+        key_from(harness, AiKeyFrom::Keyring);
+    });
+}
+
+#[test]
+fn undo_brings_no_key_back_to_a_line_another_pane_closed() {
+    closed_from_outside(|harness| {
+        harness
+            .app
+            .apply(Action::ShowSettingsPane(SettingsPane::General));
+        harness.settle();
+    });
+    // Quick open's way to another pane's option.
+    closed_from_outside(|harness| {
+        harness.app.apply(Action::ShowSetting(OptionId::Language));
+        harness.settle();
+    });
+}
+
+#[test]
+fn undo_brings_no_key_back_to_a_line_closed_with_settings() {
+    closed_from_outside(|harness| {
+        harness.app.apply(Action::CloseDialog);
+        harness.settle();
+        assert!(harness.app.dialog.is_none());
+    });
+}
+
+#[test]
+fn t_and_x_take_a_fresh_press_only() {
+    let mut harness = with_a_key_in(Look::omarchy());
+    let count = |harness: &Harness, forgets: bool| {
+        sent(harness)
+            .iter()
+            .filter(|sent| match sent {
+                AssistantCommand::Test { .. } => !forgets,
+                AssistantCommand::Keep { key: None, .. } => forgets,
+                _ => false,
+            })
+            .count()
+    };
+    // A key held down is its press sent again with no release between.
+    let down = |key| {
+        vec![
+            crate::testing::key(key, egui::Modifiers::NONE),
+            egui::Event::Text(format!("{key:?}").to_lowercase()),
+        ]
+    };
+    harness.frame(down(egui::Key::T));
+    assert_eq!(count(&harness, false), 1);
+    for _ in 0..3 {
+        harness.frame(down(egui::Key::T));
+    }
+    assert_eq!(count(&harness, false), 1);
+    harness.frame(vec![crate::testing::release(
+        egui::Key::T,
+        egui::Modifiers::NONE,
+    )]);
+    harness.settle();
+
+    harness.frame(down(egui::Key::X));
+    assert_eq!(count(&harness, true), 1);
+    // A key is there again, as a look would find one: the held key still
+    // forgets nothing more.
+    for _ in 0..3 {
+        harness.app.assistant.hint = Some("4f2a".into());
+        harness.frame(down(egui::Key::X));
+    }
+    assert_eq!(count(&harness, true), 1);
+    assert_eq!(harness.app.assistant.hint.as_deref(), Some("4f2a"));
+}
+
+#[test]
+fn x_on_the_open_line_or_off_the_pane_forgets_no_kept_key() {
+    // On the line it is a letter of the key.
+    let mut harness = with_a_key_in(Look::omarchy());
+    on_row(&mut harness, 2);
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    assert!(line_open(&harness));
+    let before = sent(&harness).len();
+    key_typed(&mut harness, egui::Key::X, "x");
+    assert_eq!(typed(&harness), "x");
+    assert_eq!(sent(&harness).len(), before);
+    assert_eq!(harness.app.assistant.hint.as_deref(), Some("4f2a"));
+
+    // On another pane it is not the screen's key.
+    let mut harness = with_a_key_in(Look::omarchy());
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::General));
+    harness.settle();
+    let before = sent(&harness).len();
+    key_typed(&mut harness, egui::Key::X, "x");
+    assert_eq!(sent(&harness).len(), before);
+    assert_eq!(harness.app.assistant.hint.as_deref(), Some("4f2a"));
+}
+
+#[test]
+fn tab_away_from_the_key_line_closes_and_empties_it() {
+    let mut harness = harness(Look::omarchy());
+    on_the_pane(&mut harness);
+    on_row(&mut harness, 2);
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    harness.frame(vec![egui::Event::Text(KEY.into())]);
+    harness.settle();
+    assert_eq!(typed(&harness), KEY);
+    let before = sent(&harness).len();
+    harness.press(egui::Key::Tab, egui::Modifiers::NONE);
+    harness.settle();
+    assert!(!line_open(&harness));
+    assert_eq!(typed(&harness), "");
+    assert_eq!(sent(&harness).len(), before);
+    let tree = harness.settle();
+    assert!(key_line(&tree).is_none());
+}
+
+#[test]
+fn the_key_line_closes_when_another_pane_s_option_is_shown() {
+    let mut harness = harness(Look::omarchy());
+    on_the_pane(&mut harness);
+    on_row(&mut harness, 2);
+    harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+    harness.settle();
+    harness.frame(vec![egui::Event::Text(KEY.into())]);
+    harness.settle();
+    assert!(line_open(&harness));
+    assert_eq!(typed(&harness), KEY);
+    // Quick open's way to an option.
+    harness.app.apply(Action::ShowSetting(OptionId::Language));
+    harness.settle();
+    assert!(matches!(
+        &harness.app.dialog,
+        Some(Dialog::Settings(dialog)) if dialog.pane == SettingsPane::General
+    ));
+    assert!(!line_open(&harness));
+    assert_eq!(typed(&harness), "");
+}
+
+#[test]
+fn the_footer_s_reset_puts_the_model_back_to_the_default() {
+    let mut harness = with_a_key_on(wide());
+    harness
+        .app
+        .change_settings(|settings| settings.ai_model = Some("claude-haiku-5-5".into()));
+    on_row(&mut harness, 3);
+    assert!(harness.painted_rect("‹ claude-haiku-5-5 ›").is_some());
+    press(&mut harness, "Reset option", Role::Button);
+    assert_eq!(harness.app.settings.ai_model, None);
+    assert!(harness.painted_rect("‹ provider default ›").is_some());
+    assert_eq!(cursor(&harness), 3);
+}
+
+#[test]
+fn the_model_row_steps_past_an_id_the_file_would_not_take() {
+    let mut harness = with_a_key_on(wide());
+    on_row(&mut harness, 3);
+    harness.app.assistant.models = vec![
+        Model {
+            id: "two words".into(),
+            name: "Two Words".into(),
+        },
+        Model {
+            id: "claude-opus-5-5".into(),
+            name: "Claude Opus 5.5".into(),
+        },
+    ];
+    harness.settle();
+    key_typed(&mut harness, egui::Key::L, "l");
+    assert_eq!(
+        harness.app.settings.ai_model.as_deref(),
+        Some("claude-opus-5-5")
+    );
+}
+
 #[test]
 fn t_tests_the_key_on_this_pane_only() {
     let mut harness = harness(Look::omarchy());
@@ -1161,6 +1404,9 @@ fn enter_on_the_key_row_takes_a_key_and_esc_leaves_it() {
         Some(KEY.len())
     );
     assert!(!format!("{:?}", harness.app.dialog).contains("abcdef"));
+    // Long enough for the line to keep the text as a step to undo to.
+    wait_for_an_undo_step(&mut harness);
+    assert_eq!(typed(&harness), KEY);
     harness.press(egui::Key::Enter, egui::Modifiers::NONE);
     harness.settle();
     let Some(AssistantCommand::Keep { key: Some(key), .. }) = sent(&harness).last() else {
@@ -1177,9 +1423,7 @@ fn enter_on_the_key_row_takes_a_key_and_esc_leaves_it() {
     // Opened again, the line is empty, and undo brings nothing back.
     harness.press(egui::Key::Enter, egui::Modifiers::NONE);
     harness.settle();
-    harness.press(egui::Key::Z, egui::Modifiers::COMMAND);
-    harness.settle();
-    assert_eq!(typed(&harness), "");
+    undo_brings_nothing_back(&mut harness);
     // Enter on an empty line keeps nothing.
     let before = sent(&harness).len();
     harness.press(egui::Key::Enter, egui::Modifiers::NONE);
@@ -1377,13 +1621,12 @@ fn a_line_left_open_when_the_key_comes_from_a_command_closes() {
     harness.press(egui::Key::Enter, egui::Modifiers::NONE);
     harness.settle();
     assert!(line_open(&harness));
-    harness.app.change_settings(|settings| {
-        settings.ai_key_from = AiKeyFrom::Command;
-        settings.ai_key_command = vec!["pass".to_owned()];
-    });
+    harness.frame(vec![egui::Event::Text(KEY.into())]);
     harness.settle();
-    harness.settle();
+    assert_eq!(typed(&harness), KEY);
+    key_from(&mut harness, AiKeyFrom::Command);
     assert!(!line_open(&harness));
+    assert_eq!(typed(&harness), "");
     key_typed(&mut harness, egui::Key::K, "k");
     assert_eq!(cursor(&harness), 1);
 }

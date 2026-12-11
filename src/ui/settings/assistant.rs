@@ -736,7 +736,9 @@ fn model_name(model: &Model) -> &str {
 
 /// The models offered after the provider's default, each its id and what
 /// it is called: the one the settings name (`current`) by its id where
-/// the last test did not list it, then the ones it listed.
+/// the last test did not list it, then the ones it listed. An id the
+/// settings would not take ([`crate::settings::is_model`]) is left out:
+/// nothing could set it.
 pub(super) fn offered<'a>(
     models: &'a [Model],
     current: Option<&'a str>,
@@ -750,6 +752,7 @@ pub(super) fn offered<'a>(
                 .iter()
                 .map(|model| (model.id.as_str(), model_name(model))),
         )
+        .filter(|(id, _)| crate::settings::is_model(id))
         .collect()
 }
 
@@ -788,15 +791,18 @@ fn model(
     widgets::label(ui, TextRole::Secondary, &name, palette.secondary, look);
     ui.add_space(FIELD_GAP);
     let default = skin.say(msgid("Provider default (recommended)"));
-    let models = &assistant.models;
     let current = settings.ai_model.as_deref();
-    let listed = |id: &str| models.iter().find(|model| model.id == id);
+    let offered = offered(&assistant.models, current);
     let shown = match current {
         None => default.clone(),
-        Some(id) => listed(id).map_or(id, model_name).to_owned(),
+        Some(id) => {
+            let named = offered.iter().find(|(listed, _)| *listed == id);
+            named.map_or(id, |(_, name)| name).to_owned()
+        }
     };
     // Until a test has listed them.
-    let print = models
+    let print = assistant
+        .models
         .is_empty()
         .then(|| skin.say(msgid("Test the key to list its models")));
     let dropdown =
@@ -817,18 +823,15 @@ fn model(
         if entry(ui, &default, current.is_none()) {
             actions.push(Action::SetAiModel(None));
         }
-        let unlisted = current.filter(|id| listed(id).is_none());
         // The default stands apart from the models.
-        if unlisted.is_some() || !models.is_empty() {
+        if !offered.is_empty() {
             menu::separator(ui, palette);
         }
-        if let Some(id) = unlisted {
+        for (id, name) in &offered {
+            let chosen = current == Some(*id);
             // Set already: a pick of it changes nothing.
-            entry(ui, id, true);
-        }
-        for model in models {
-            if entry(ui, model_name(model), current == Some(model.id.as_str())) {
-                actions.push(Action::SetAiModel(Some(model.id.clone())));
+            if entry(ui, name, chosen) && !chosen {
+                actions.push(Action::SetAiModel(Some((*id).to_owned())));
             }
         }
     });
@@ -981,6 +984,44 @@ mod tests {
             let chain = english(&phase, None, AiKeyFrom::Keyring, true).unwrap();
             assert_eq!(chain.text, "The Keychain did not answer");
         }
+    }
+
+    #[test]
+    fn ids_the_settings_would_not_take_are_not_offered_or_stepped_to() {
+        let model = |id: &str| Model {
+            id: id.into(),
+            name: "A name".into(),
+        };
+        let long = "x".repeat(101);
+        let models = [
+            model("two words"),
+            model("claude-opus-5-5"),
+            model(""),
+            model(&long),
+            model("tab\there"),
+            model("claude-next"),
+        ];
+        let ids = |current| -> Vec<&str> {
+            let offered = offered(&models, current);
+            offered.into_iter().map(|(id, _)| id).collect()
+        };
+        assert_eq!(ids(None), ["claude-opus-5-5", "claude-next"]);
+        // The one the settings name comes first, where no test listed it.
+        assert_eq!(
+            ids(Some("claude-haiku-5-5")),
+            ["claude-haiku-5-5", "claude-opus-5-5", "claude-next"]
+        );
+        assert_eq!(ids(Some("claude-next")), ["claude-opus-5-5", "claude-next"]);
+        // Every step comes to an id the settings take, and each end stays.
+        let step = |current, forward| stepped_model(&models, current, forward);
+        assert_eq!(step(None, true).as_deref(), Some("claude-opus-5-5"));
+        let next = step(Some("claude-opus-5-5"), true);
+        assert_eq!(next.as_deref(), Some("claude-next"));
+        assert_eq!(step(Some("claude-next"), true), next);
+        let back = step(Some("claude-next"), false);
+        assert_eq!(back.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(step(Some("claude-opus-5-5"), false), None);
+        assert_eq!(step(None, false), None);
     }
 
     /// A width of one for every character.
