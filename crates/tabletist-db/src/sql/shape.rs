@@ -353,6 +353,7 @@ pub fn shown_table<'a>(
 ) -> Result<(OneTable, &'a TableOrigin), NotDeletable> {
     match run.mode {
         ScriptMode::ReadOnly => {}
+        ScriptMode::WriteRolledBack => return Err(NotDeletable::RolledBack),
         ScriptMode::Write => {
             match run.outcome.end {
                 ScriptEnd::Committed => {}

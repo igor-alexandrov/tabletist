@@ -16,6 +16,11 @@ pub enum ScriptMode {
     /// One read-write transaction: committed when every statement
     /// succeeded, rolled back after the first error, cancel or timeout.
     Write,
+    /// One read-write transaction that is always rolled back, whatever
+    /// its statements did: what Explain analyze runs a statement that
+    /// writes in, to measure it. PostgreSQL only: every other session
+    /// refuses it before anything is sent (`ROLLED_BACK_WRITES`).
+    WriteRolledBack,
 }
 
 impl ScriptMode {
@@ -23,10 +28,15 @@ impl ScriptMode {
     pub(crate) fn transaction(self) -> &'static str {
         match self {
             Self::ReadOnly => "the read-only transaction",
-            Self::Write => "the transaction",
+            Self::Write | Self::WriteRolledBack => "the transaction",
         }
     }
 }
+
+/// Why a session other than PostgreSQL's refuses a
+/// [`ScriptMode::WriteRolledBack`] run.
+pub(crate) const ROLLED_BACK_WRITES: &str =
+    "a run that writes and is rolled back runs on PostgreSQL only";
 
 /// Why a statement the guard refused cannot run in a script of `mode`.
 pub(crate) fn refusal_sentence(mode: &ScriptMode, what: &str) -> String {
@@ -37,6 +47,10 @@ pub(crate) fn refusal_sentence(mode: &ScriptMode, what: &str) -> String {
         ScriptMode::Write => format!(
             "Tabletist runs and commits the script in one transaction of its own, so {what} is \
              not allowed"
+        ),
+        ScriptMode::WriteRolledBack => format!(
+            "Tabletist runs the statement in a transaction of its own and rolls it back, so \
+             {what} is not allowed"
         ),
     }
 }
