@@ -194,7 +194,17 @@ impl Plan {
             }
         }
         let wall = |at: usize| spent(&self.nodes[at]).map(|ms| ms / divisor[at]);
-        let mut cte_left: Vec<Option<f64>> = vec![None; count];
+        // The subplans each node holds the time of, besides its children's:
+        // the CTE it scans, and the InitPlans it ran by reading them.
+        let mut reads: Vec<Vec<usize>> = (0..count)
+            .map(|at| self.cte_read(at).into_iter().collect())
+            .collect();
+        for (initplan, readers) in self.initplan_readers() {
+            for reader in readers {
+                reads[reader].push(initplan);
+            }
+        }
+        let mut left: Vec<Option<f64>> = vec![None; count];
         let mut measures: Vec<(Option<f64>, Option<f64>)> = Vec::with_capacity(count);
         for (at, node) in self.nodes.iter().enumerate() {
             let own_ms = wall(at);
@@ -210,22 +220,22 @@ impl Plan {
                 })
                 .filter_map(|&child| wall(child))
                 .sum();
-            let before_cte = own_ms.map(|own| (own - below_ms).max(0.0));
-            // A CTE Scan keeps what it did, not the CTE it reads: the
-            // CTE's time is shared out over its readers, first come first.
-            let cte_ms = match (self.cte_read(at), before_cte) {
-                (Some(cte), Some(before)) => {
-                    let left = cte_left[cte].get_or_insert_with(|| wall(cte).unwrap_or(0.0));
-                    let taken = before.min(*left);
+            // A reader keeps what it did, not the subplan it read: a
+            // subplan's time is shared out over its readers, first come
+            // first, as long as it lasts.
+            let mut own_left = own_ms.map(|own| (own - below_ms).max(0.0));
+            if let Some(own) = own_left.as_mut() {
+                for &subplan in &reads[at] {
+                    let left = left[subplan].get_or_insert_with(|| wall(subplan).unwrap_or(0.0));
+                    let taken = own.min(*left);
                     *left -= taken;
-                    taken
+                    *own -= taken;
                 }
-                _ => 0.0,
-            };
+            }
             let self_ms = if node.never_executed {
                 Some(0.0)
             } else {
-                before_cte.and_then(|own| finite((own - cte_ms).max(0.0)))
+                own_left.and_then(finite)
             };
             let below_cost: f64 = node
                 .children
@@ -361,6 +371,73 @@ impl Plan {
         None
     }
 
+    /// Each InitPlan whose time sits in other nodes, with those nodes:
+    /// PostgreSQL runs an InitPlan when a node first reads its parameter
+    /// (`$0`, or `(InitPlan 1).col1` from PostgreSQL 17), so its time is in
+    /// that node's. The readers are the nodes under the one it hangs under
+    /// (that one too) whose lines name a parameter of its, in plan order;
+    /// a reader under a Gather is the Gather, which works the parameter out
+    /// for its workers. With no reader shown (a target list without
+    /// VERBOSE), the node it hangs under. An InitPlan under a Gather is
+    /// left out: the Gather takes it off as a child.
+    fn initplan_readers(&self) -> Vec<(usize, Vec<usize>)> {
+        let mut found = Vec::new();
+        for (initplan, node) in self.nodes.iter().enumerate() {
+            let Some(label) = node.label.as_deref() else {
+                continue;
+            };
+            let Some(holder) = node
+                .parent
+                .filter(|&parent| !is_gather(&self.nodes[parent]))
+            else {
+                continue;
+            };
+            let names = initplan_parameters(label);
+            if names.is_empty() {
+                continue;
+            }
+            let own = initplan..=initplan + self.descendants(initplan);
+            let mut readers: Vec<usize> = Vec::new();
+            for at in holder..=holder + self.descendants(holder) {
+                if own.contains(&at) || !self.names_any(at, &names) {
+                    continue;
+                }
+                let mut reader = at;
+                let mut up = Some(at);
+                while let Some(above) = up.filter(|&above| above != holder) {
+                    if is_gather(&self.nodes[above]) {
+                        reader = above;
+                    }
+                    up = self.nodes[above].parent;
+                }
+                if !readers.contains(&reader) {
+                    readers.push(reader);
+                }
+            }
+            if readers.is_empty() {
+                readers.push(holder);
+            }
+            found.push((initplan, readers));
+        }
+        found
+    }
+
+    /// Whether a line of node `at` names one of `names` as a whole
+    /// parameter: `$1` is not in `$10`.
+    fn names_any(&self, at: usize, names: &[String]) -> bool {
+        self.nodes[at].properties.iter().any(|property| {
+            names.iter().any(|name| {
+                property
+                    .value
+                    .match_indices(name.as_str())
+                    .any(|(start, _)| {
+                        !property.value[start + name.len()..]
+                            .starts_with(|c: char| c.is_ascii_digit())
+                    })
+            })
+        })
+    }
+
     /// Whether the plan ran (`EXPLAIN ANALYZE`): its rows are found, not
     /// guessed.
     pub fn analyzed(&self) -> bool {
@@ -438,11 +515,11 @@ impl Plan {
     }
 
     /// The words after a node's operation: what it reads, else its key or
-    /// condition. Empty when it has none.
-    pub fn summary(&self, node: usize) -> String {
+    /// condition.
+    pub fn summary(&self, node: usize) -> Summary {
         let node = &self.nodes[node];
         if !node.target.is_empty() {
-            return node.target.clone();
+            return Summary::Said(node.target.clone());
         }
         let keys = [
             "Hash Cond",
@@ -457,17 +534,49 @@ impl Plan {
             .find_map(|&name| {
                 let value = node.property(name)?;
                 Some(match name {
-                    "Group Key" => format!("by {value}"),
-                    _ => unwrapped(value).to_owned(),
+                    "Group Key" => Summary::GroupedBy(value.to_owned()),
+                    _ => Summary::Said(unwrapped(value).to_owned()),
                 })
             })
             .unwrap_or_default()
     }
 }
 
+/// The words after a node's operation, as [`Plan::summary`] finds them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Summary {
+    /// Nothing to say.
+    #[default]
+    None,
+    /// What it reads, or its key or condition, in PostgreSQL's words.
+    Said(String),
+    /// The keys it groups by, `p.name`, which the view words in its
+    /// language: "by p.name".
+    GroupedBy(String),
+}
+
 /// Whether `node` is a Gather or a Gather Merge.
 fn is_gather(node: &Node) -> bool {
     matches!(node.operation.as_str(), "Gather" | "Gather Merge")
+}
+
+/// What an InitPlan's readers name it by: its parameters, `$0` and `$1`
+/// of `InitPlan 1 (returns $0,$1)`; from PostgreSQL 17 its name in
+/// parentheses, `(InitPlan 1)` of `(InitPlan 1).col1`. None for a label
+/// that is no InitPlan's.
+fn initplan_parameters(label: &str) -> Vec<String> {
+    let Some(rest) = label.strip_prefix("InitPlan ") else {
+        return Vec::new();
+    };
+    match rest.split_once(" (returns ") {
+        Some((_, returns)) => returns
+            .trim_end_matches(')')
+            .split(',')
+            .map(|name| name.trim().to_owned())
+            .filter(|name| name.starts_with('$'))
+            .collect(),
+        None => vec![format!("({label})")],
+    }
 }
 
 /// `value` without one pair of parentheses round all of it:
@@ -762,7 +871,7 @@ mod tests {
         assert_eq!(plan.nodes[2].actual.unwrap().loops, 3.0);
         assert_eq!(
             plan.nodes[2].property("Worker 0"),
-            Some(" actual time=30.101..30.101 rows=0 loops=1")
+            Some("actual time=30.101..30.101 rows=0 loops=1")
         );
         assert_eq!(plan.nodes[0].property("Workers Launched"), Some("2"));
         assert_eq!(plan.planning_ms, Some(0.21));
@@ -981,6 +1090,52 @@ mod tests {
     }
 
     #[test]
+    fn json_names_foreign_custom_and_table_function_nodes_as_the_text_does() {
+        let pairs = [
+            (
+                r#""Node Type": "Foreign Scan", "Operation": "Update", "Relation Name": "remote_books", "Alias": "remote_books""#,
+                "Foreign Update on remote_books  (cost=0.00..1.00 rows=1 width=4)",
+            ),
+            (
+                r#""Node Type": "Foreign Scan", "Operation": "Delete", "Relation Name": "remote_books", "Alias": "r""#,
+                "Foreign Delete on remote_books r  (cost=0.00..1.00 rows=1 width=4)",
+            ),
+            (
+                r#""Node Type": "Foreign Scan", "Operation": "Select", "Relation Name": "remote_books", "Alias": "remote_books""#,
+                "Foreign Scan on remote_books  (cost=0.00..1.00 rows=1 width=4)",
+            ),
+            (
+                r#""Node Type": "Custom Scan", "Custom Plan Provider": "ColumnarScan", "Parallel Aware": true, "Relation Name": "books", "Alias": "books""#,
+                "Parallel Custom Scan (ColumnarScan) on books  (cost=0.00..1.00 rows=1 width=4)",
+            ),
+            (
+                r#""Node Type": "Table Function Scan", "Table Function Name": "xmltable", "Alias": "x""#,
+                "Table Function Scan on \"xmltable\" x  (cost=0.00..1.00 rows=1 width=4)",
+            ),
+            (
+                r#""Node Type": "Table Function Scan", "Table Function Name": "json_table", "Alias": "json_table""#,
+                "Table Function Scan on \"json_table\"  (cost=0.00..1.00 rows=1 width=4)",
+            ),
+            (
+                r#""Node Type": "Named Tuplestore Scan", "Tuplestore Name": "new_books", "Alias": "n""#,
+                "Named Tuplestore Scan on new_books n  (cost=0.00..1.00 rows=1 width=4)",
+            ),
+        ];
+        for (fields, text) in pairs {
+            let json = format!(
+                "[{{\"Plan\": {{{fields}, \"Startup Cost\": 0, \"Total Cost\": 1, \"Plan Rows\": 1, \"Plan Width\": 4}}}}]"
+            );
+            let (json, text) = (
+                Plan::from_json(&json).unwrap(),
+                Plan::from_text(text).unwrap(),
+            );
+            assert_eq!(shape(&json), shape(&text), "{fields}");
+            // The names are read, not left as lines.
+            assert!(json.nodes[0].properties.is_empty(), "{fields}");
+        }
+    }
+
+    #[test]
     fn json_leaves_out_flags_the_text_writes_only_when_true() {
         let text = r#"[{"Plan": {"Node Type": "Hash Join", "Inner Unique": false, "Single Copy": false, "Disabled": false, "Startup Cost": 0, "Total Cost": 1, "Plan Rows": 1, "Plan Width": 4}}]"#;
         assert!(
@@ -1094,6 +1249,54 @@ Execution Time: 1.0 ms
             assert_eq!(names.len(), 5, "{names:?}");
             assert_eq!(names.iter().filter(|name| **name == "Buffers").count(), 3);
         }
+    }
+
+    #[test]
+    fn json_workers_read_as_the_text_writes_them() {
+        let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Parallel Aware": true, "Relation Name": "books", "Alias": "books",
+            "Startup Cost": 0.0, "Total Cost": 1.0, "Plan Rows": 1, "Plan Width": 4,
+            "Actual Startup Time": 0.1, "Actual Total Time": 1.0, "Actual Rows": 1, "Actual Loops": 3,
+            "Output": ["id"], "Shared Hit Blocks": 300, "Shared Read Blocks": 0,
+            "Workers": [
+              {"Worker Number": 0, "Actual Startup Time": 0.125, "Actual Total Time": 0.9, "Actual Rows": 1, "Actual Loops": 1, "Shared Hit Blocks": 100, "Shared Read Blocks": 0},
+              {"Worker Number": 1, "Actual Rows": 2, "Actual Loops": 1, "Shared Hit Blocks": 0, "Shared Read Blocks": 7}
+            ]}}]"#;
+        let text = "Parallel Seq Scan on books  (cost=0.00..1.00 rows=1 width=4) (actual time=0.100..1.000 rows=1 loops=3)
+  Output: id
+  Buffers: shared hit=300
+  Worker 0:  actual time=0.125..0.900 rows=1 loops=1
+    Buffers: shared hit=100
+  Worker 1:  actual rows=2 loops=1
+    Buffers: shared read=7
+";
+        let (json, text) = (
+            Plan::from_json(json).unwrap(),
+            Plan::from_text(text).unwrap(),
+        );
+        assert_eq!(json.nodes[0].properties, text.nodes[0].properties);
+        assert_eq!(
+            json.nodes[0].property("Worker 0"),
+            Some("actual time=0.125..0.900 rows=1 loops=1")
+        );
+        assert_eq!(json.nodes[0].buffers, text.nodes[0].buffers);
+        // A worker's other lines follow its own, as JSON names them.
+        let json = r#"[{"Plan": {"Node Type": "Sort", "Startup Cost": 0.0, "Total Cost": 1.0, "Plan Rows": 1, "Plan Width": 4,
+            "Workers": [{"Worker Number": 0, "Sort Method": "quicksort", "Sort Space Used": 25, "Sort Space Type": "Memory"}]}}]"#;
+        let plan = Plan::from_json(json).unwrap();
+        let lines: Vec<(&str, &str)> = plan.nodes[0]
+            .properties
+            .iter()
+            .map(|p| (p.name.as_str(), p.value.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("Worker 0", ""),
+                ("Sort Method", "quicksort"),
+                ("Sort Space Type", "Memory"),
+                ("Sort Space Used", "25"),
+            ]
+        );
     }
 
     #[test]
@@ -1303,6 +1506,78 @@ Execution Time: 1.0 ms
         assert_eq!(plan.hottest, Some(1));
     }
 
+    fn self_times(plan: &Plan) -> Vec<f64> {
+        plan.nodes.iter().map(|n| n.self_ms.unwrap()).collect()
+    }
+
+    fn assert_times(plan: &Plan, want: &[f64], total: f64) {
+        let own = self_times(plan);
+        assert_eq!(own.len(), want.len(), "{own:?}");
+        for (got, want) in own.iter().zip(want) {
+            assert!(close(*got, *want), "{own:?}");
+        }
+        assert!(close(plan.total, total), "{}", plan.total);
+    }
+
+    #[test]
+    fn a_top_level_initplan_s_time_counts_once() {
+        // Nothing shown reads $0 (the Result's own target list does): its
+        // time comes off the node it hangs under.
+        let text =
+            "Result  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..100.5 rows=1 loops=1)
+  InitPlan 1 (returns $0)
+    ->  Seq Scan on books  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..100.0 rows=1 loops=1)
+";
+        let plan = Plan::from_text(text).unwrap();
+        assert_times(&plan, &[0.5, 100.0], 100.5);
+        assert_eq!(plan.hottest, Some(1));
+    }
+
+    const READ_BELOW: &str = "Hash Join  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..150.0 rows=1 loops=1)
+  Hash Cond: (b.author_id = a.id)
+  InitPlan 1 (returns $0,$1)
+    ->  Seq Scan on publishers  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..40.0 rows=1 loops=1)
+  ->  Seq Scan on books b  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..100.0 rows=1 loops=1)
+        Filter: (price > $1)
+  ->  Hash  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..5.0 rows=1 loops=1)
+        ->  Seq Scan on authors a  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..4.0 rows=1 loops=1)
+              Filter: (id <> $10)
+";
+
+    #[test]
+    fn an_initplan_s_time_comes_off_the_node_that_reads_it() {
+        // The books scan ran the InitPlan when it first read $1: its 40 ms
+        // are the publishers scan's. `$10` is another parameter.
+        let plan = Plan::from_text(READ_BELOW).unwrap();
+        assert_times(&plan, &[45.0, 40.0, 60.0, 1.0, 4.0], 150.0);
+        assert_eq!(plan.hottest, Some(2));
+    }
+
+    #[test]
+    fn a_postgresql_17_initplan_is_read_by_its_name() {
+        let text = READ_BELOW
+            .replace("InitPlan 1 (returns $0,$1)", "InitPlan 1")
+            .replace("$1)", "(InitPlan 1).col2)")
+            .replace("$10", "(InitPlan 10).col1");
+        let plan = Plan::from_text(&text).unwrap();
+        assert_times(&plan, &[45.0, 40.0, 60.0, 1.0, 4.0], 150.0);
+    }
+
+    #[test]
+    fn an_initplan_read_under_a_gather_comes_off_the_gather() {
+        // The Gather works the parameter out for its workers.
+        let text = "Sort  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..200.0 rows=1 loops=1)
+  InitPlan 1 (returns $0)
+    ->  Seq Scan on publishers  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..40.0 rows=1 loops=1)
+  ->  Gather  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..190.0 rows=1 loops=1)
+        Workers Launched: 2
+        ->  Parallel Seq Scan on books  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..100.0 rows=1 loops=3)
+              Filter: (price > $0)
+";
+        let plan = Plan::from_text(text).unwrap();
+        assert_times(&plan, &[10.0, 40.0, 50.0, 100.0], 200.0);
+    }
+
     #[test]
     fn a_cte_s_time_is_shared_out_over_its_readers() {
         let text =
@@ -1380,7 +1655,10 @@ Execution Time: 1.0 ms
         let text = "Memoize  (cost=0.00..1.00 rows=1 width=4)
   Cache Key: o.customer_id
 ";
-        assert_eq!(Plan::from_text(text).unwrap().summary(0), "o.customer_id");
+        assert_eq!(
+            Plan::from_text(text).unwrap().summary(0),
+            Summary::Said("o.customer_id".to_owned())
+        );
     }
 
     #[test]
@@ -1414,18 +1692,20 @@ Execution Time: 1.0 ms
     #[test]
     fn a_node_s_summary_is_its_target_or_its_key() {
         let plan = Plan::from_text(ANALYZE).unwrap();
-        let summaries: Vec<String> = (0..plan.nodes.len())
+        let summaries: Vec<Summary> = (0..plan.nodes.len())
             .map(|node| plan.summary(node))
             .collect();
+        let said = |text: &str| Summary::Said(text.to_owned());
+        // The view words a group key: "by p.name", in its language.
         assert_eq!(
             summaries,
             [
-                "(count(*)) DESC",
-                "by p.name",
-                "c.publisher_id = p.id",
-                "on book_covers c",
-                "",
-                "on publishers p",
+                said("(count(*)) DESC"),
+                Summary::GroupedBy("p.name".to_owned()),
+                said("c.publisher_id = p.id"),
+                said("on book_covers c"),
+                Summary::None,
+                said("on publishers p"),
             ]
         );
     }

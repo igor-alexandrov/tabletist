@@ -1090,3 +1090,69 @@ fn a_narrow_footer_drops_the_least_wanted_keys_first() {
         assert!(dropped, "nothing dropped in {}", look.name);
     }
 }
+
+#[test]
+fn a_group_key_s_summary_is_worded_in_the_app_s_language() {
+    let plan = tabletist_db::plan::Plan::from_text(ANALYZE).unwrap();
+    let summary = |locale| crate::ui::plan_view::summary_of(&plan, 1, locale);
+    assert_eq!(summary(Locale::English), "by p.name");
+    assert_eq!(summary(Locale::Russian), "по p.name");
+    assert_eq!(summary(Locale::BrazilianPortuguese), "por p.name");
+    // What a node reads stays PostgreSQL's own words.
+    assert_eq!(
+        crate::ui::plan_view::summary_of(&plan, 3, Locale::Russian),
+        "on book_covers c"
+    );
+}
+
+/// An Append over `count` scans: as many lines, none of them folded.
+fn wide_plan(count: usize) -> String {
+    let mut text =
+        "Append  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..9000.0 rows=1 loops=1)\n"
+            .to_owned();
+    for at in 0..count {
+        text.push_str(&format!(
+            "  ->  Seq Scan on books_{at}  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..1.0 rows=1 loops=1)\n"
+        ));
+    }
+    text
+}
+
+fn lines_built(tree: &egui::accesskit::TreeUpdate) -> usize {
+    tree.nodes
+        .iter()
+        .filter(|(_, node)| node.role() == Role::TreeItem)
+        .count()
+}
+
+#[test]
+fn only_the_lines_in_view_are_built() {
+    let look = Look::omarchy();
+    let (mut harness, tab) = ran(look, plan_rows(&wide_plan(3000), false));
+    let tree = harness.settle();
+    let built = lines_built(&tree);
+    assert!(built > 3 && built < 80, "{built} lines built");
+    // The last line, far below, is built once the cursor goes there.
+    type_keys(&mut harness, "G");
+    // A long way down: the scroll eases out over frames.
+    let tree = harness.finish_animations();
+    assert_eq!(sql(&harness, tab).plan_view.cursor, 3000);
+    assert!(harness.painted_rect("on books_2999").is_some());
+    assert!(harness.painted_rect("on books_0").is_none());
+    let built = lines_built(&tree);
+    assert!(built < 80, "{built} lines built at the end");
+    // Details open on a line in the middle push the lines after it down.
+    let id = sql(&harness, tab).id;
+    for key in [PlanKey::At(1500), PlanKey::Details] {
+        harness.app.apply(Action::PlanKey { tab, id, key });
+    }
+    harness.finish_animations();
+    assert_eq!(sql(&harness, tab).plan_view.details, Some(1500));
+    let scan = harness.painted_rect("on books_1499").expect("the line");
+    let next = harness
+        .painted_rect("on books_1500")
+        .expect("the line after");
+    let (_, _, line, _) = crate::ui::plan_view::heights(&look);
+    // A scan has no lines of its own: its details are their padding.
+    assert!(next.top() - scan.top() > line + 6.0, "{scan:?} {next:?}");
+}

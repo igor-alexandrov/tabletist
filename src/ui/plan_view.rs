@@ -5,7 +5,7 @@
 
 use crate::plan_view::{PlanKey, PlanView};
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
-use tabletist_db::plan::{Node, Plan};
+use tabletist_db::plan::{Node, Plan, Summary};
 
 use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, numbers, pgettext, pmsgid};
 use crate::keymap::Command;
@@ -737,17 +737,49 @@ fn tree(
         paint,
     };
     let mut clicked = false;
-    area.show(&mut child, |ui| {
-        // The lines meet: no gap between one's fill and the next.
-        ui.spacing_mut().item_spacing.y = 0.0;
-        for node in view.visible(plan) {
+    let shown = view.visible(plan);
+    // The one line with its details open, by its place among those shown.
+    let open = view
+        .details
+        .and_then(|details| shown.iter().position(|&node| node == details));
+    // Only the lines in view are laid out and drawn: a plan can have
+    // thousands open.
+    area.show_viewport(&mut child, |ui, viewport| {
+        let width = ui.available_width();
+        let mut details = open.map(|at| Details::lay(ui, &plan.nodes[shown[at]], width, paint));
+        let extra = details.as_ref().map_or(0.0, Details::height);
+        let places = Places {
+            line: line_height,
+            open,
+            extra,
+        };
+        let origin = ui.max_rect().min;
+        ui.allocate_exact_size(vec2(width, places.top(shown.len())), Sense::hover());
+        let place = |at: usize| {
+            Rect::from_min_size(
+                origin + vec2(0.0, places.top(at)),
+                vec2(width, places.height(at)),
+            )
+        };
+        if cursor_moved && let Some(at) = shown.iter().position(|&node| node == view.cursor) {
+            ui.scroll_to_rect(place(at), None);
+        }
+        let first = places.at(viewport.min.y).min(shown.len());
+        let last = (places.at(viewport.max.y) + 1).min(shown.len());
+        for (at, &node) in shown.iter().enumerate().take(last).skip(first) {
             let item = &plan.nodes[node];
-            let details = (view.details == Some(node))
-                .then(|| Details::lay(ui, item, ui.available_width(), paint));
-            let height = line_height + details.as_ref().map_or(0.0, Details::height);
+            let details = if Some(at) == open {
+                details.take()
+            } else {
+                None
+            };
+            let line = place(at);
             // A click, and no Tab stop: the view is one stop, its own.
-            let (line, response) =
-                ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::CLICK);
+            let response = ui.interact(
+                line,
+                ui.make_persistent_id(("plan-line", node)),
+                Sense::CLICK,
+            );
             let row = Rect::from_min_size(line.min, vec2(line.width(), line_height));
             let selected = view.cursor == node;
             // The macOS details stand on a lighter tint than the line
@@ -767,14 +799,11 @@ fn tree(
                 );
                 ui.painter()
                     .rect_filled(edge, CornerRadius::ZERO, palette.accent);
-                if cursor_moved {
-                    ui.scroll_to_rect(line, None);
-                }
             }
             // Read once a line: both the line and its node for a screen
             // reader want them.
             let folded = view.is_folded(plan, node);
-            let summary = plan.summary(node);
+            let summary = summary_of(plan, node, locale);
             let twisty = draw_line(ui, row, (node, folded, &summary), &lines);
             if let Some(details) = details {
                 details.paint(ui, under, item, look);
@@ -812,6 +841,61 @@ fn tree(
         }
     });
     clicked
+}
+
+/// The words after a node's operation, in `locale`: what it reads, else
+/// its key or condition.
+pub(super) fn summary_of(plan: &Plan, node: usize, locale: Locale) -> String {
+    match plan.summary(node) {
+        Summary::None => String::new(),
+        Summary::Said(text) => text,
+        Summary::GroupedBy(keys) => fill(
+            // Translators: what a grouping step of a query plan groups
+            // by, after its name: "HashAggregate by p.name". {keys} is
+            // PostgreSQL's, as it wrote them.
+            &gettext(locale, "by {keys}"),
+            &[("{keys}", &keys)],
+        ),
+    }
+}
+
+/// Where the tree's lines stand in its scrolled content: each a line
+/// high, and the one with its details open taller by them.
+struct Places {
+    line: f32,
+    /// The place, among the lines shown, of the one with details open.
+    open: Option<usize>,
+    /// How much taller its details make it.
+    extra: f32,
+}
+
+impl Places {
+    /// The top of the line at place `at`; at the count of lines, the
+    /// bottom of the last.
+    fn top(&self, at: usize) -> f32 {
+        let below_open = self.open.is_some_and(|open| at > open);
+        at as f32 * self.line + if below_open { self.extra } else { 0.0 }
+    }
+
+    fn height(&self, at: usize) -> f32 {
+        self.line
+            + if self.open == Some(at) {
+                self.extra
+            } else {
+                0.0
+            }
+    }
+
+    /// The place of the line at height `y` of the content.
+    fn at(&self, y: f32) -> usize {
+        let y = y.max(0.0);
+        match self.open {
+            Some(open) if y >= self.top(open + 1) => {
+                open + 1 + ((y - self.top(open + 1)) / self.line) as usize
+            }
+            _ => (y / self.line) as usize,
+        }
+    }
 }
 
 /// Draws one node's line. Returns its twisty's rect, for a click: a

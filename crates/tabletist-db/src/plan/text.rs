@@ -263,10 +263,11 @@ fn split_name(name: &str) -> (String, String) {
     }
 }
 
-/// `Name: value`, or a line without a colon as its name alone.
+/// `Name: value`, or a line without a colon as its name alone. A
+/// worker's line has two spaces after its colon: `Worker 0:  actual …`.
 fn split_line(line: &str) -> Property {
     let (name, value) = match line.split_once(": ") {
-        Some((name, value)) => (name, value),
+        Some((name, value)) => (name, value.trim_start_matches(' ')),
         None => (line.strip_suffix(':').unwrap_or(line), ""),
     };
     Property {

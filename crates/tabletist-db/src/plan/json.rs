@@ -23,6 +23,9 @@ const READ: &[&str] = &[
     "Index Name",
     "CTE Name",
     "Function Name",
+    "Table Function Name",
+    "Tuplestore Name",
+    "Custom Plan Provider",
     "Subplan Name",
     "Parent Relationship",
     "Startup Cost",
@@ -34,6 +37,8 @@ const READ: &[&str] = &[
     "Actual Rows",
     "Actual Loops",
     "Plans",
+    "Workers",
+    "Worker Number",
     "Shared Hit Blocks",
     "Shared Read Blocks",
     "Shared Dirtied Blocks",
@@ -150,7 +155,7 @@ fn notes(plan: &mut Plan, top: &Map<String, Value>) {
         note(plan, &name, value);
     }
     if let Some(jit) = top.get("JIT").and_then(Value::as_object) {
-        jit_notes(plan, jit);
+        plan.notes.extend(jit_lines(jit));
     }
     for (name, value) in top {
         if PLAN_READ.contains(&name.as_str()) || value.as_array().is_some_and(Vec::is_empty) {
@@ -161,17 +166,24 @@ fn notes(plan: &mut Plan, top: &Map<String, Value>) {
 }
 
 /// `JIT:` and its lines: `Functions`, `Options`, `Timing`.
-fn jit_notes(plan: &mut Plan, jit: &Map<String, Value>) {
-    note(plan, "JIT", String::new());
+fn jit_lines(jit: &Map<String, Value>) -> Vec<Property> {
+    let mut lines = Vec::new();
+    let mut line = |name: &str, value: String| {
+        lines.push(Property {
+            name: name.to_owned(),
+            value,
+        });
+    };
+    line("JIT", String::new());
     if let Some(functions) = jit.get("Functions") {
-        note(plan, "Functions", shown(functions));
+        line("Functions", shown(functions));
     }
     if let Some(options) = jit.get("Options").and_then(Value::as_object) {
         let words: Vec<String> = ["Inlining", "Optimization", "Expressions", "Deforming"]
             .iter()
             .filter_map(|key| Some(format!("{key} {}", shown(options.get(*key)?))))
             .collect();
-        note(plan, "Options", words.join(", "));
+        line("Options", words.join(", "));
     }
     if let Some(timing) = jit.get("Timing").and_then(Value::as_object) {
         let ms = |key: &str, value: &Value| Some(format!("{key} {:.3} ms", value.as_f64()?));
@@ -198,8 +210,9 @@ fn jit_notes(plan: &mut Plan, jit: &Map<String, Value>) {
             };
             words.extend(word);
         }
-        note(plan, "Timing", words.join(", "));
+        line("Timing", words.join(", "));
     }
+    lines
 }
 
 /// Adds `object` and its children, in pre-order.
@@ -252,6 +265,7 @@ fn node(object: &Map<String, Value>, parent: Option<usize>, depth: usize) -> Nod
             },
         );
     }
+    properties.extend(worker_lines(object));
     Node {
         operation: operation(object),
         target: target(object),
@@ -268,6 +282,54 @@ fn node(object: &Map<String, Value>, parent: Option<usize>, depth: usize) -> Nod
         depth,
         ..Node::default()
     }
+}
+
+/// Each worker's lines, after the node's own, as the text writes them
+/// under VERBOSE: `Worker 0:  actual time=0.125..0.900 rows=1 loops=1`,
+/// then the worker's other lines, its buffers and its JIT.
+fn worker_lines(object: &Map<String, Value>) -> Vec<Property> {
+    let workers = object.get("Workers").and_then(Value::as_array);
+    let mut written = Vec::new();
+    for worker in workers.into_iter().flatten().filter_map(Value::as_object) {
+        let Some(number) = worker.get("Worker Number").and_then(Value::as_u64) else {
+            continue;
+        };
+        let number_of = |key: &str| worker.get(key).and_then(Value::as_f64);
+        // PostgreSQL 18 writes rows with two decimals; whole ones read the
+        // same either way.
+        let rows = |rows: f64| match rows.fract() {
+            0.0 => format!("{rows:.0}"),
+            _ => format!("{rows:.2}"),
+        };
+        let actual = match (number_of("Actual Rows"), number_of("Actual Loops")) {
+            (Some(count), Some(loops)) => match (
+                number_of("Actual Startup Time"),
+                number_of("Actual Total Time"),
+            ) {
+                (Some(startup), Some(total)) => format!(
+                    "actual time={startup:.3}..{total:.3} rows={} loops={loops:.0}",
+                    rows(count)
+                ),
+                _ => format!("actual rows={} loops={loops:.0}", rows(count)),
+            },
+            _ => String::new(),
+        };
+        written.push(Property {
+            name: format!("Worker {number}"),
+            value: actual,
+        });
+        written.extend(lines(worker).into_iter().filter(|line| line.name != "JIT"));
+        if let Some(line) = buffers_line(worker) {
+            written.push(Property {
+                name: "Buffers".to_owned(),
+                value: line,
+            });
+        }
+        if let Some(jit) = worker.get("JIT").and_then(Value::as_object) {
+            written.extend(jit_lines(jit));
+        }
+    }
+    written
 }
 
 fn text_of<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
@@ -326,6 +388,15 @@ fn operation(object: &Map<String, Value>) -> String {
             }
         }
         "ModifyTable" => text_of(object, "Operation").unwrap_or(node_type).to_owned(),
+        // An update or delete the foreign server does itself.
+        "Foreign Scan" => match text_of(object, "Operation") {
+            Some(operation) if operation != "Select" => format!("Foreign {operation}"),
+            _ => node_type.to_owned(),
+        },
+        "Custom Scan" => match text_of(object, "Custom Plan Provider") {
+            Some(provider) => format!("Custom Scan ({provider})"),
+            None => node_type.to_owned(),
+        },
         other => other.to_owned(),
     };
     if let Some(partial) = text_of(object, "Partial Mode").filter(|mode| *mode != "Simple") {
@@ -381,10 +452,10 @@ fn target(object: &Map<String, Value>) -> String {
             Some(schema) => format!("{}.{}", quoted(schema), quoted(name)),
             None => quoted(name),
         })
-        .or_else(|| text_of(object, "CTE Name").map(quoted));
+        .or_else(|| unqualified(object).map(quoted));
     let named_bare = text_of(object, "Relation Name")
         .or_else(|| text_of(object, "Function Name"))
-        .or_else(|| text_of(object, "CTE Name"));
+        .or_else(|| unqualified(object));
     let on = match (named, alias) {
         (Some(named), Some(alias)) if Some(alias) != named_bare => {
             Some(format!("on {named} {}", quoted(alias)))
@@ -399,6 +470,14 @@ fn target(object: &Map<String, Value>) -> String {
         .flatten()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The name a node reads by that has no schema: a CTE's, a table
+/// function's (`xmltable`, `json_table`), a trigger's transition table's.
+fn unqualified(object: &Map<String, Value>) -> Option<&str> {
+    ["CTE Name", "Table Function Name", "Tuplestore Name"]
+        .iter()
+        .find_map(|key| text_of(object, key))
 }
 
 /// The node's other keys as lines: those the text writes first in its
