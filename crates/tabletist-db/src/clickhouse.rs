@@ -1,0 +1,618 @@
+//! ClickHouse over its HTTP interface. Not an engine yet: no `Driver`
+//! names it (see
+//! `docs/superpowers/specs/2026-10-31-clickhouse-read-only-engine-design.md`,
+//! whose phase 2 makes it one).
+//!
+//! Each statement is one POST (`http`). Rows come back as
+//! `TabSeparatedWithNamesAndTypes`, read a line at a time (`read`), so a
+//! page stops reading where it is full. Every statement carries its own
+//! `query_id`, which is how [`Canceller`] stops it: `KILL QUERY` on another
+//! connection, for a dropped connection does not stop a query on its own.
+//! It does under `cancel_http_readonly_queries_on_client_close`, which
+//! every statement sets too: that is what stops one the server had not
+//! registered yet when the kill came.
+
+mod http;
+mod read;
+
+use std::hash::{BuildHasher, RandomState};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+use tokio::io::{AsyncReadExt, BufReader};
+
+use http::Http;
+pub use http::{Endpoint, Login};
+use read::read_tsv;
+
+use crate::{Error, Result, RowPage, Value};
+
+/// A session with one server: one statement at a time, as a PostgreSQL or
+/// MySQL session runs them.
+pub struct Session {
+    http: Arc<Http>,
+    /// Held while a statement runs, so `running` names the one there is,
+    /// and after one dropped mid-run until it is stopped.
+    one_at_a_time: Arc<tokio::sync::Mutex<()>>,
+    /// The `query_id` of the statement running now, which [`Canceller`]
+    /// kills, or of one dropped mid-run that is not known to have stopped.
+    running: Arc<Mutex<Option<String>>>,
+}
+
+/// Stops the statement a [`Session`] runs. Doing so when nothing runs does
+/// nothing.
+#[derive(Clone)]
+pub struct Canceller {
+    http: Arc<Http>,
+    running: Arc<Mutex<Option<String>>>,
+}
+
+impl Session {
+    pub async fn connect(endpoint: Endpoint, login: Login) -> Result<Self> {
+        Ok(Self {
+            http: Arc::new(Http::connect(endpoint, login).await?),
+            one_at_a_time: Arc::default(),
+            running: Arc::default(),
+        })
+    }
+
+    /// Whether the session's requests go over TLS. `prefer` falls back to
+    /// plain HTTP where the server has no TLS on the port.
+    pub fn is_encrypted(&self) -> bool {
+        self.http.is_encrypted()
+    }
+
+    pub fn canceller(&self) -> Canceller {
+        Canceller {
+            http: Arc::clone(&self.http),
+            running: Arc::clone(&self.running),
+        }
+    }
+
+    pub async fn server_version(&self) -> Result<String> {
+        let page = self.select_page("SELECT version()", 1).await?;
+        match page.rows.first().and_then(|row| row.first()) {
+            Some(Value::Text(version)) => Ok(version.to_string()),
+            _ => Err(Error::query("the server did not say its version")),
+        }
+    }
+
+    /// Runs `sql`, which must not name a `FORMAT`, under the server's
+    /// `readonly = 2` (no DDL, settings allowed), and keeps its first
+    /// `limit` rows. That is no fence on its own: `INSERT INTO FUNCTION`,
+    /// `BACKUP` and `KILL` still run, so `sql` must be a read.
+    pub async fn select_page(&self, sql: &str, limit: u32) -> Result<RowPage> {
+        let turn = Arc::clone(&self.one_at_a_time).lock_owned().await;
+        // A statement dropped mid-run that could not be stopped then: it is
+        // stopped now, or nothing else runs.
+        let left = self
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(left) = left {
+            stop(&self.http, &left).await?;
+        }
+        let started = Instant::now();
+        let id = query_id();
+        *self.running.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.clone());
+        let running = Running {
+            slot: Arc::clone(&self.running),
+            abandoned: Some(Abandoned {
+                http: Arc::clone(&self.http),
+                id: id.clone(),
+                turn,
+            }),
+        };
+        let read = self.read_rows(sql, limit, &id).await;
+        running.ended();
+        let (columns, mut rows) = read?;
+        let has_more = rows.len() > limit as usize;
+        rows.truncate(limit as usize);
+        Ok(RowPage {
+            columns,
+            rows,
+            has_more,
+            ordered_by_key: false,
+            elapsed: started.elapsed(),
+            positions: None,
+        })
+    }
+
+    async fn read_rows(
+        &self,
+        sql: &str,
+        limit: u32,
+        id: &str,
+    ) -> Result<(Vec<crate::ColumnMeta>, read::Rows)> {
+        // One row past the page says whether another page exists. The
+        // server stops at about that many too, a block past it at most.
+        let wanted = u64::from(limit) + 1;
+        let wanted_text = wanted.to_string();
+        let answer = self
+            .http
+            .post(
+                sql,
+                &[
+                    ("query_id", id),
+                    ("readonly", "2"),
+                    ("default_format", "TabSeparatedWithNamesAndTypes"),
+                    ("max_result_rows", &wanted_text),
+                    ("result_overflow_mode", "break"),
+                    // Their rows follow an empty line, which `read_tsv`
+                    // cannot tell from an empty cell of one column.
+                    ("extremes", "0"),
+                    // The server cancels the statement when its connection
+                    // closes, as when its future is dropped, even if the
+                    // `KILL QUERY` came before the server registered it
+                    // and found nothing. Read only, as `readonly` makes it.
+                    ("cancel_http_readonly_queries_on_client_close", "1"),
+                ],
+            )
+            .await?;
+        let tag = answer.header("x-clickhouse-exception-tag");
+        read_tsv(BufReader::new(answer.body), wanted, tag.as_deref()).await
+    }
+}
+
+impl Canceller {
+    pub async fn cancel(&self) -> Result<()> {
+        let Some(id) = self
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        else {
+            return Ok(());
+        };
+        kill(&self.http, &id).await
+    }
+}
+
+/// Sends `KILL QUERY` for the statement `id`, and returns once the server
+/// took it.
+async fn kill(http: &Http, id: &str) -> Result<()> {
+    // `id` is ours (`query_id`): letters, digits and dashes only.
+    let sql = format!("KILL QUERY WHERE query_id = '{id}' ASYNC FORMAT Null");
+    let mut answer = http.post(&sql, &[]).await?;
+    let mut drained = Vec::new();
+    answer
+        .body
+        .read_to_end(&mut drained)
+        .await
+        .map_err(|error| Error::ConnectionLost(format!("could not cancel: {error}")))?;
+    Ok(())
+}
+
+/// Kills the statement `id` and waits for it to stop: `Ok` once the server
+/// runs nothing under `id`, an error when it could not say so within
+/// [`STOP_TIMEOUT`] (the server unreachable, or the statement refusing to
+/// stop).
+async fn stop(http: &Http, id: &str) -> Result<()> {
+    match tokio::time::timeout(STOP_TIMEOUT, killed(http, id)).await {
+        Ok(Ok(true)) => Ok(()),
+        _ => Err(Error::ConnectionLost(format!(
+            "a statement dropped mid-run may still run on the server ({id})"
+        ))),
+    }
+}
+
+/// Sends a `KILL QUERY` that waits (`SYNC`), and says whether the statement
+/// ended: no row (nothing ran under `id`), or a last row saying `finished`.
+async fn killed(http: &Http, id: &str) -> Result<bool> {
+    // `id` is ours (`query_id`): letters, digits and dashes only.
+    let sql = format!("KILL QUERY WHERE query_id = '{id}' SYNC FORMAT TabSeparatedWithNames");
+    let mut answer = http.post(&sql, &[]).await?;
+    let mut text = String::new();
+    answer
+        .body
+        .read_to_string(&mut text)
+        .await
+        .map_err(|error| Error::ConnectionLost(format!("could not cancel: {error}")))?;
+    Ok(kill_finished(&text))
+}
+
+/// Whether a `KILL QUERY ... SYNC` answer in `TabSeparatedWithNames` says
+/// the statement ended. Its rows follow each kill as it goes (`waiting`,
+/// then `finished`, or `cant_cancel`), so the last row is where it ended.
+fn kill_finished(answer: &str) -> bool {
+    let mut lines = answer.lines();
+    let Some(status) = lines
+        .next()
+        .and_then(|names| names.split('\t').position(|name| name == "kill_status"))
+    else {
+        return false;
+    };
+    match lines.rfind(|line| !line.is_empty()) {
+        None => true,
+        Some(row) => row.split('\t').nth(status) == Some("finished"),
+    }
+}
+
+/// How long a statement dropped mid-run is waited for while it is killed.
+/// Past it, the session runs nothing until a later try stops it.
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The running statement, whose `query_id` is cleared when it ends, so a
+/// later cancel kills nothing.
+///
+/// A dropped connection does not stop a query, so a statement whose
+/// future is dropped mid-run is stopped first: its `query_id` stays for a
+/// [`Canceller`], and the session takes no other statement, until the
+/// server says it ended. When it cannot say so, the `query_id` stays, and
+/// the next statement stops it before it runs or fails. A kill that finds
+/// nothing may come before the server registered the statement; its
+/// closed connection cancels that one (see the module's note).
+struct Running {
+    slot: Arc<Mutex<Option<String>>>,
+    /// Until the statement ends: what killing it takes.
+    abandoned: Option<Abandoned>,
+}
+
+struct Abandoned {
+    http: Arc<Http>,
+    id: String,
+    turn: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl Running {
+    /// The statement ended (with its rows or an error): nothing to kill.
+    fn ended(mut self) {
+        let turn = self.abandoned.take();
+        // The `query_id` is cleared before the turn goes: the next
+        // statement sets its own.
+        drop(self);
+        drop(turn);
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let slot = Arc::clone(&self.slot);
+        let clear = move || *slot.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let Some(Abandoned { http, id, turn }) = self.abandoned.take() else {
+            return clear();
+        };
+        // With no runtime nothing can stop it now: the `query_id` stays,
+        // for the next statement to stop first.
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        runtime.spawn(async move {
+            if stop(&http, &id).await.is_ok() {
+                clear();
+            }
+            drop(turn);
+        });
+    }
+}
+
+/// A `query_id` no other statement has. The server holds it, so it must
+/// differ from other machines' and other copies' too: a pid repeats across
+/// containers, so the process's part is random (`RandomState` keys come
+/// from the system's randomness), and a counter tells this process's apart.
+fn query_id() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    static PROCESS: OnceLock<u64> = OnceLock::new();
+    let process = *PROCESS.get_or_init(|| RandomState::new().hash_one(std::process::id()));
+    format!(
+        "tabletist-{process:016x}-{}",
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::ssh::Tunnel;
+    use crate::{HostKeys, Secrets, SshAuth, SshSpec, SshStage, TlsMode};
+
+    #[test]
+    fn a_query_id_holds_a_random_part_for_the_process() {
+        let first = query_id();
+        let second = query_id();
+        assert_ne!(first, second);
+        // `tabletist-<16 hex digits, random per process>-<counter>`: a
+        // pid alone repeats across machines and containers.
+        let (process, _) = first
+            .strip_prefix("tabletist-")
+            .and_then(|rest| rest.split_once('-'))
+            .unwrap();
+        assert_eq!(process.len(), 16, "{first}");
+        assert!(process.bytes().all(|b| b.is_ascii_hexdigit()), "{first}");
+        assert_eq!(
+            first.rsplit_once('-').unwrap().0,
+            second.rsplit_once('-').unwrap().0
+        );
+        // `Canceller::cancel` quotes it as it is.
+        assert!(
+            first
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        );
+    }
+
+    #[test]
+    fn a_kill_is_finished_by_its_last_row() {
+        let names = "kill_status\tquery_id\tuser\tquery\n";
+        // Nothing ran under the id.
+        assert!(kill_finished(names));
+        assert!(kill_finished(&format!(
+            "{names}waiting\tq\tu\tSELECT 1\nfinished\tq\tu\tSELECT 1\n"
+        )));
+        assert!(!kill_finished(&format!("{names}waiting\tq\tu\tSELECT 1\n")));
+        assert!(!kill_finished(&format!(
+            "{names}cant_cancel\tq\tu\tSELECT 1\n"
+        )));
+        // Not the answer a kill gives: nothing says it stopped.
+        assert!(!kill_finished(""));
+        assert!(!kill_finished("Code: 497. Not enough privileges\n"));
+    }
+
+    type Heard = Arc<Mutex<Vec<String>>>;
+
+    /// A server that never answers a statement, and answers each
+    /// `KILL QUERY` with the next of `answers` (the last one again once
+    /// they run out). Gives its port, the kills' texts and the texts of
+    /// the statements whose connections closed.
+    async fn kill_server(answers: Vec<&'static str>) -> (u16, Heard, Heard) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let kills = Heard::default();
+        let statements = Heard::default();
+        let heard = Arc::clone(&kills);
+        let closed = Arc::clone(&statements);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let heard = Arc::clone(&heard);
+                let closed = Arc::clone(&closed);
+                let answers = answers.clone();
+                tokio::spawn(async move {
+                    use tokio::io::AsyncWriteExt;
+                    let mut chunk = [0; 1024];
+                    loop {
+                        let mut request = Vec::new();
+                        loop {
+                            match socket.read(&mut chunk).await {
+                                Ok(0) | Err(_) => {
+                                    if !request.is_empty() {
+                                        let text = String::from_utf8_lossy(&request);
+                                        closed.lock().unwrap().push(text.into_owned());
+                                    }
+                                    return;
+                                }
+                                Ok(n) => request.extend_from_slice(&chunk[..n]),
+                            }
+                            if request.ends_with(b"SYNC FORMAT TabSeparatedWithNames") {
+                                break;
+                            }
+                        }
+                        let answer = {
+                            let mut heard = heard.lock().unwrap();
+                            heard.push(String::from_utf8_lossy(&request).into_owned());
+                            answers[(heard.len() - 1).min(answers.len() - 1)]
+                        };
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{answer}",
+                            answer.len()
+                        );
+                        if socket.write_all(response.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (port, kills, statements)
+    }
+
+    async fn session_on(port: u16) -> Session {
+        let endpoint = Endpoint {
+            host: "127.0.0.1".into(),
+            port,
+            via: None,
+            tls: TlsMode::Disable,
+            ca_file: None,
+        };
+        let login = Login {
+            user: "u".into(),
+            password: "p".into(),
+            database: String::new(),
+        };
+        Session::connect(endpoint, login).await.unwrap()
+    }
+
+    /// Starts `SELECT 1`, which the server never answers, drops it mid-run
+    /// and gives its `query_id`.
+    async fn drop_mid_run(session: &Session) -> String {
+        let mut page = Box::pin(session.select_page("SELECT 1", 1));
+        let waited = tokio::time::timeout(Duration::from_millis(100), &mut page).await;
+        assert!(waited.is_err());
+        let id = session.running.lock().unwrap().clone().unwrap();
+        drop(page);
+        id
+    }
+
+    const NAMES: &str = "kill_status\tquery_id\tuser\tquery\n";
+    const FINISHED: &str = "kill_status\tquery_id\tuser\tquery\n\
+        waiting\tq\tu\tSELECT 1\nfinished\tq\tu\tSELECT 1\n";
+    const CANT_CANCEL: &str = "kill_status\tquery_id\tuser\tquery\n\
+        cant_cancel\tq\tu\tSELECT 1\n";
+
+    #[tokio::test]
+    async fn a_statement_dropped_mid_run_is_stopped_before_the_next() {
+        let (port, kills, statements) = kill_server(vec![FINISHED]).await;
+        let session = session_on(port).await;
+        let id = drop_mid_run(&session).await;
+
+        // The session's next statement waits for the statement to end.
+        let turn = session.one_at_a_time.lock().await;
+        let kills = kills.lock().unwrap().clone();
+        assert_eq!(kills.len(), 1);
+        assert!(
+            kills[0].ends_with(&format!(
+                "KILL QUERY WHERE query_id = '{id}' SYNC FORMAT TabSeparatedWithNames"
+            )),
+            "{kills:?}"
+        );
+        assert_eq!(session.running.lock().unwrap().clone(), None);
+        drop(turn);
+
+        // Its connection closed, which cancels it on the server should the
+        // kill have come before the server registered it.
+        let statement = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(statement) = statements.lock().unwrap().first() {
+                    return statement.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let request_line = statement.lines().next().unwrap();
+        assert!(
+            request_line.contains(&format!("query_id={id}"))
+                && request_line.contains("cancel_http_readonly_queries_on_client_close=1"),
+            "{request_line}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_statement_not_known_to_have_stopped_blocks_the_next_until_it_has() {
+        // The kill is refused, then the server's answer is no kill's, then
+        // the statement ends.
+        let (port, kills, _) = kill_server(vec![
+            CANT_CANCEL,
+            "Code: 497. Not enough privileges\n",
+            FINISHED,
+        ])
+        .await;
+        let session = session_on(port).await;
+        let id = drop_mid_run(&session).await;
+        drop(session.one_at_a_time.lock().await);
+        // Not stopped: its id stays, for a cancel and for the next statement.
+        assert_eq!(session.running.lock().unwrap().clone(), Some(id.clone()));
+
+        // The next statement tries again, and runs nothing when it fails.
+        let error = session.select_page("SELECT 2", 1).await.unwrap_err();
+        assert!(matches!(error, Error::ConnectionLost(_)), "{error:?}");
+        assert_eq!(session.running.lock().unwrap().clone(), Some(id.clone()));
+        assert_eq!(kills.lock().unwrap().len(), 2);
+
+        // Once it ended, the next statement runs.
+        let mut page = Box::pin(session.select_page("SELECT 3", 1));
+        let waited = tokio::time::timeout(Duration::from_millis(100), &mut page).await;
+        assert!(waited.is_err());
+        let kills = kills.lock().unwrap().clone();
+        assert_eq!(kills.len(), 3);
+        assert!(kills.iter().all(|kill| kill.contains(&format!("'{id}'"))));
+        let running = session.running.lock().unwrap().clone().unwrap();
+        assert_ne!(running, id);
+    }
+
+    #[tokio::test]
+    async fn a_statement_that_was_never_there_needs_no_stopping() {
+        let (port, kills, _) = kill_server(vec![NAMES]).await;
+        let session = session_on(port).await;
+        drop_mid_run(&session).await;
+        drop(session.one_at_a_time.lock().await);
+        assert_eq!(kills.lock().unwrap().len(), 1);
+        assert_eq!(session.running.lock().unwrap().clone(), None);
+    }
+
+    /// The compose SSH server and its password, from
+    /// TABLETIST_TEST_SSH_URL (`ssh://user:password@host:port`), or `None`.
+    /// Only with TABLETIST_TEST_CLICKHOUSE_URL set too: the PostgreSQL and
+    /// MySQL suites set the SSH variable without starting ClickHouse.
+    fn ssh() -> Option<(SshSpec, Secrets)> {
+        if std::env::var_os("TABLETIST_TEST_CLICKHOUSE_URL").is_none() {
+            eprintln!("skipped: TABLETIST_TEST_CLICKHOUSE_URL is not set");
+            return None;
+        }
+        let Ok(url) = std::env::var("TABLETIST_TEST_SSH_URL") else {
+            eprintln!("skipped: TABLETIST_TEST_SSH_URL is not set");
+            return None;
+        };
+        let url = url::Url::parse(&url).unwrap();
+        Some((
+            SshSpec {
+                host: url.host_str().unwrap().to_owned(),
+                port: url.port(),
+                user: url.username().to_owned(),
+                auth: SshAuth::Password,
+            },
+            Secrets {
+                ssh_password: url.password().map(str::to_owned),
+                ..Secrets::default()
+            },
+        ))
+    }
+
+    /// A tunnel to `clickhouse:port` in the compose network, trusting the
+    /// SSH server's key as the app does: from the first refusal.
+    async fn tunnel(ssh: &SshSpec, secrets: &Secrets, port: u16) -> Tunnel {
+        let error = match Tunnel::open(ssh, "clickhouse", port, secrets, &HostKeys::default()).await
+        {
+            Ok(_) => panic!("the host key was trusted before it was learned"),
+            Err(error) => error,
+        };
+        let Error::Ssh {
+            stage:
+                SshStage::HostKeyUnknown {
+                    host,
+                    port: ssh_port,
+                    fingerprint,
+                },
+            ..
+        } = error
+        else {
+            panic!("{error:?}");
+        };
+        let mut keys = HostKeys::default();
+        keys.trust(&host, ssh_port, &fingerprint);
+        Tunnel::open(ssh, "clickhouse", port, secrets, &keys)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_tunnel_carries_the_session_and_tls_checks_the_real_host() {
+        let Some((ssh, secrets)) = ssh() else { return };
+        let login = Login {
+            user: "tabletist".into(),
+            password: "tabletist".into(),
+            database: "tabletist".into(),
+        };
+
+        let plain = tunnel(&ssh, &secrets, 8123).await;
+        let endpoint = Endpoint {
+            host: "clickhouse".into(),
+            port: 8123,
+            via: Some(plain.port),
+            tls: TlsMode::Disable,
+            ca_file: None,
+        };
+        let session = Session::connect(endpoint, login.clone()).await.unwrap();
+        assert!(!session.server_version().await.unwrap().is_empty());
+
+        // The certificate names `clickhouse`, not 127.0.0.1 where the
+        // tunnel listens: verify-full passes only by the real host's name.
+        let tls = tunnel(&ssh, &secrets, 8443).await;
+        let ca_file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../compose/clickhouse/ca.pem");
+        let endpoint = Endpoint {
+            host: "clickhouse".into(),
+            port: 8443,
+            via: Some(tls.port),
+            tls: TlsMode::VerifyFull,
+            ca_file: Some(ca_file),
+        };
+        let session = Session::connect(endpoint, login).await.unwrap();
+        assert!(session.is_encrypted());
+        assert!(!session.server_version().await.unwrap().is_empty());
+    }
+}
