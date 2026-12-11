@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-09 14:08-0500\n"
+"POT-Creation-Date: 2026-12-10 15:57-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -685,7 +685,7 @@ msgid "{n} min {s} s"
 msgstr "{n} min {s} s"
 
 #. Translators: a time in milliseconds.
-#: crates/tabletist-core/src/i18n/numbers.rs
+#: crates/tabletist-core/src/i18n/numbers.rs src/ui/plan_view.rs
 #, rust-format
 msgctxt "duration"
 msgid "{n} ms"
@@ -1102,6 +1102,10 @@ msgid "Copy the pending SQL"
 msgstr "Copiar o SQL pendente"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Copy the plan"
+msgstr "Copiar o plano"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Copy the selected statement"
 msgstr "Copiar a instrução selecionada"
 
@@ -1289,6 +1293,10 @@ msgid "Find the keyboard rows by a key"
 msgstr "Localizar as linhas de atalhos por uma tecla"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "First line of the plan"
+msgstr "Primeira linha do plano"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Focus results"
 msgstr "Ir para os resultados"
 
@@ -1313,8 +1321,16 @@ msgid "Fold the documents"
 msgstr "Recolher os documentos"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Fold the plan's branch"
+msgstr "Recolher o ramo do plano"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Fold, or go in or up, in a JSON tree"
 msgstr "Recolher, entrar ou subir em uma árvore JSON"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Fold, or go in or up, in a plan"
+msgstr "Recolher, entrar ou subir em um plano"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Forget the saved password"
@@ -1423,6 +1439,10 @@ msgid "Larger"
 msgstr "Maior"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Last line of the plan"
+msgstr "Última linha do plano"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Leave every column out"
 msgstr "Deixar todas as colunas de fora"
 
@@ -1496,6 +1516,10 @@ msgid ""
 msgstr ""
 "Mover-se na lista de \"Adicionar tabela…\" ou \"Adicionar coluna…\", ou nos "
 "arquivos de uma conexão de arquivos"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Move in a plan"
+msgstr "Mover-se em um plano"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Move in quick open"
@@ -1633,6 +1657,10 @@ msgstr "Próxima aba"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Normal mode (vim), as Esc"
 msgstr "Modo normal (vim), como Esc"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Open a plan node's details"
+msgstr "Abrir os detalhes de um nó do plano"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Open a recent by its number"
@@ -2077,6 +2105,14 @@ msgstr "Mostrar o log ou o que os agentes fazem agora"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show the next or the previous pane of the settings"
 msgstr "Mostrar o painel seguinte ou anterior das configurações"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show the plan as a tree"
+msgstr "Mostrar o plano como árvore"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show the plan's text"
+msgstr "Mostrar o texto do plano"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show the rows"
@@ -3061,7 +3097,7 @@ msgstr "Tabletist"
 msgid "Undo"
 msgstr "Desfazer"
 
-#: src/menu.rs src/ui/data_view.rs
+#: src/menu.rs src/ui/data_view.rs src/ui/plan_view.rs
 msgid "View"
 msgstr "Visualização"
 
@@ -3297,6 +3333,7 @@ msgid "Returned"
 msgstr "Retornou"
 
 #: src/ui/agents.rs src/ui/data_view.rs src/ui/export.rs src/ui/history.rs
+#: src/ui/plan_view.rs
 msgid "Rows"
 msgstr "Linhas"
 
@@ -3434,7 +3471,9 @@ msgid_plural "cut in the log, of {n} bytes"
 msgstr[0] "cortado no log, de {n} byte"
 msgstr[1] "cortado no log, de {n} bytes"
 
-#: src/ui/agents.rs src/ui/workspace.rs
+#. Translators: a key hint, what Enter does on a
+#. plan's node: opens its details.
+#: src/ui/agents.rs src/ui/plan_view.rs src/ui/workspace.rs
 msgid "details"
 msgstr "detalhes"
 
@@ -6620,8 +6659,8 @@ msgid "starts with"
 msgstr "começa com"
 
 #: src/ui/group_list.rs src/ui/pane_hints.rs src/ui/picker.rs
-#: src/ui/quick_open.rs src/ui/settings/terminal.rs src/ui/sql_complete.rs
-#: src/ui/start.rs src/ui/workspace.rs
+#: src/ui/plan_view.rs src/ui/quick_open.rs src/ui/settings/terminal.rs
+#: src/ui/sql_complete.rs src/ui/start.rs src/ui/workspace.rs
 msgid "move"
 msgstr "mover"
 
@@ -7467,7 +7506,7 @@ msgctxt "key hint"
 msgid "filter"
 msgstr "filtrar"
 
-#: src/ui/pane_hints.rs src/ui/row_panel.rs
+#: src/ui/pane_hints.rs src/ui/plan_view.rs src/ui/row_panel.rs
 msgid "fold"
 msgstr "recolher"
 
@@ -7502,8 +7541,11 @@ msgctxt "key hint"
 msgid "row"
 msgstr "linha"
 
-#: src/ui/pane_hints.rs src/ui/row_panel.rs src/ui/settings/mod.rs
-#: src/ui/sidebar.rs
+#. Translators: a key hint: shows the plan as a
+#. tree again, not as its text.
+#: src/ui/pane_hints.rs src/ui/plan_view.rs src/ui/row_panel.rs
+#: src/ui/settings/mod.rs src/ui/sidebar.rs src/ui/sql_results.rs
+#: src/ui/workspace.rs
 msgid "tree"
 msgstr "árvore"
 
@@ -8130,6 +8172,215 @@ msgstr "segredos: Acesso às Chaves"
 #: src/ui/picker.rs
 msgid "secrets: keyring"
 msgstr "segredos: chaveiro"
+
+#: src/ui/plan_view.rs
+msgid "Buffers"
+msgstr "Buffers"
+
+#: src/ui/plan_view.rs
+msgid "Cheap branches start folded"
+msgstr "Ramos baratos começam recolhidos"
+
+#: src/ui/plan_view.rs
+msgid "Cheap branches start folded."
+msgstr "Ramos baratos começam recolhidos."
+
+#: src/ui/plan_view.rs
+msgid "Cost"
+msgstr "Custo"
+
+#: src/ui/plan_view.rs
+msgid "Cost (self)"
+msgstr "Custo (próprio)"
+
+#: src/ui/plan_view.rs
+msgid "Cost is the planner's estimate in its own units, children excluded"
+msgstr ""
+"O custo é a estimativa do planejador em unidades próprias, sem as operações "
+"filhas"
+
+#: src/ui/plan_view.rs
+msgid "Cost is the planner's estimate in its own units, children excluded."
+msgstr ""
+"O custo é a estimativa do planejador em unidades próprias, sem as operações "
+"filhas."
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN ANALYZE measures"
+msgstr "EXPLAIN ANALYZE mede"
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN ANALYZE runs it and measures time and rows."
+msgstr "EXPLAIN ANALYZE executa a instrução e mede o tempo e as linhas."
+
+#: src/ui/plan_view.rs
+msgid "Estimate"
+msgstr "Estimativa"
+
+#: src/ui/plan_view.rs
+msgid "Estimated rows"
+msgstr "Linhas estimadas"
+
+#: src/ui/plan_view.rs
+msgid "Estimates only, nothing ran"
+msgstr "Apenas estimativas, nada foi executado"
+
+#: src/ui/plan_view.rs
+msgid "Estimates only: nothing ran."
+msgstr "Apenas estimativas: nada foi executado."
+
+#: src/ui/plan_view.rs
+msgid "Execution"
+msgstr "Execução"
+
+#: src/ui/plan_view.rs
+msgid "Fast branches start folded"
+msgstr "Ramos rápidos começam recolhidos"
+
+#: src/ui/plan_view.rs
+msgid "Fast branches start folded."
+msgstr "Ramos rápidos começam recolhidos."
+
+#: src/ui/plan_view.rs
+msgid "Operation"
+msgstr "Operação"
+
+#. Translators: what a screen reader calls the view of a query plan
+#. shown in Results.
+#: src/ui/plan_view.rs
+msgid "Plan"
+msgstr "Plano"
+
+#: src/ui/plan_view.rs
+msgid "Plan view"
+msgstr "Visualização do plano"
+
+#: src/ui/plan_view.rs
+msgid "Planning"
+msgstr "Planejamento"
+
+#: src/ui/plan_view.rs
+msgid "Raw"
+msgstr "Texto"
+
+#: src/ui/plan_view.rs
+msgid "Rows (est.)"
+msgstr "Linhas (est.)"
+
+#: src/ui/plan_view.rs
+msgid "Rows returned"
+msgstr "Linhas retornadas"
+
+#: src/ui/plan_view.rs
+msgid "Self cost"
+msgstr "Custo próprio"
+
+#: src/ui/plan_view.rs
+msgid "Self time"
+msgstr "Tempo próprio"
+
+#: src/ui/plan_view.rs
+msgid "The plan as PostgreSQL wrote it. Select to copy part of it."
+msgstr ""
+"O plano como o PostgreSQL o escreveu. Selecione para copiar parte dele."
+
+#: src/ui/plan_view.rs
+msgctxt "duration"
+msgid "Time"
+msgstr "Tempo"
+
+#: src/ui/plan_view.rs
+msgid "Time (self)"
+msgstr "Tempo (próprio)"
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, loops counted"
+msgstr "O tempo é por operação, sem as operações filhas, contando os loops"
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, loops counted."
+msgstr "O tempo é por operação, sem as operações filhas, contando os loops."
+
+#: src/ui/plan_view.rs
+msgid "Total cost"
+msgstr "Custo total"
+
+#: src/ui/plan_view.rs
+msgid "Tree"
+msgstr "Árvore"
+
+#: src/ui/plan_view.rs
+msgid "Where the cost goes"
+msgstr "Para onde vai o custo"
+
+#: src/ui/plan_view.rs
+msgid "Where the time goes"
+msgstr "Para onde vai o tempo"
+
+#: src/ui/plan_view.rs
+msgid "Width"
+msgstr "Largura"
+
+#. Translators: a key hint, what `yy` does to a plan
+#. shown in Results: copies all of its text.
+#: src/ui/plan_view.rs src/ui/sql_results.rs src/ui/workspace.rs
+msgid "copy plan"
+msgstr "copiar plano"
+
+#: src/ui/plan_view.rs
+msgid "first, last"
+msgstr "primeira, última"
+
+#: src/ui/plan_view.rs
+msgid "fold, open"
+msgstr "recolher, abrir"
+
+#. Translators: a key hint: shows the plan as the
+#. text PostgreSQL wrote, not as a tree.
+#: src/ui/plan_view.rs src/ui/sql_results.rs src/ui/workspace.rs
+msgid "raw"
+msgstr "texto"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{count} cheap operation inside"
+msgid_plural "{count} cheap operations inside"
+msgstr[0] "{count} operação barata dentro"
+msgstr[1] "{count} operações baratas dentro"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{count} fast operation inside"
+msgid_plural "{count} fast operations inside"
+msgstr[0] "{count} operação rápida dentro"
+msgstr[1] "{count} operações rápidas dentro"
+
+#. Translators: a share, as in "92%".
+#: src/ui/plan_view.rs
+#, rust-format
+msgctxt "percent"
+msgid "{n}%"
+msgstr "{n}%"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{percent} from disk"
+msgstr "{percent} do disco"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{percent} of cost"
+msgstr "{percent} do custo"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{percent} of time"
+msgstr "{percent} do tempo"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{times}× off"
+msgstr "erro de {times}×"
 
 #: src/ui/quick_open.rs
 msgid "All open connections"
@@ -10922,6 +11173,11 @@ msgid "No timeout"
 msgstr "Sem tempo limite"
 
 #: src/ui/sql_editor.rs
+#, rust-format
+msgid "Plan · {took}"
+msgstr "Plano · {took}"
+
+#: src/ui/sql_editor.rs
 msgid "Read-write"
 msgstr "Leitura e gravação"
 
@@ -11028,6 +11284,10 @@ msgid "Committed"
 msgstr "Commit feito"
 
 #: src/ui/sql_results.rs
+msgid "Copy plan"
+msgstr "Copiar plano"
+
+#: src/ui/sql_results.rs
 #, rust-format
 msgid ""
 "Every run here is a read-only transaction, so {database} refused {statement}."
@@ -11100,6 +11360,25 @@ msgstr "Nada mudou."
 #: src/ui/sql_results.rs
 msgid "Pick a cell of the rows first"
 msgstr "Escolha antes uma célula das linhas"
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Plan cut at {n} line."
+msgid_plural "Plan cut at {n} lines."
+msgstr[0] "Plano truncado em {n} linha."
+msgstr[1] "Plano truncado em {n} linhas."
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Plan cut at {n} line. Show all reads it as a tree."
+msgid_plural "Plan cut at {n} lines. Show all reads it as a tree."
+msgstr[0] "Plano truncado em {n} linha. \"Mostrar tudo\" o exibe como árvore."
+msgstr[1] "Plano truncado em {n} linhas. \"Mostrar tudo\" o exibe como árvore."
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Plan · statement at line {line}"
+msgstr "Plano · instrução na linha {line}"
 
 #: src/ui/sql_results.rs
 msgid "Rolled back. Nothing was written."
@@ -11585,6 +11864,13 @@ msgstr "Nova janela"
 #: src/ui/workspace.rs
 msgid "Not encrypted"
 msgstr "Sem criptografia"
+
+#. Translators: the terminal status line's mode while a
+#. plan in Results has the keys, in capitals as vim's
+#. modes are.
+#: src/ui/workspace.rs
+msgid "PLAN"
+msgstr "PLANO"
 
 #: src/ui/workspace.rs
 #, rust-format

@@ -674,6 +674,12 @@ pub enum Action {
         id: TabId,
         by: isize,
     },
+    /// A key or a click in the plan view of a SQL editor tab.
+    PlanKey {
+        tab: ConnTabId,
+        id: TabId,
+        key: crate::plan_view::PlanKey,
+    },
     /// Put that cursor on `line`: a click on it.
     SetStructureCursor {
         tab: ConnTabId,
@@ -6327,6 +6333,9 @@ pub struct SqlRun {
     /// Where the run went; `None` for a run started without saying
     /// (`SqlTab::start_run`), which offers no link.
     pub on: Option<RanOn>,
+    /// The shown result (the last that returned rows) read as a plan,
+    /// once, since views ask every frame.
+    pub plan: tabletist_db::plan::ResultPlan,
 }
 
 impl SqlRun {
@@ -6340,6 +6349,7 @@ impl SqlRun {
         ),
         outcome: tabletist_db::ScriptOutcome,
         cancel: Option<crate::backend::CancelReason>,
+        dialect: tabletist_db::Dialect,
     ) -> Self {
         // One result per statement that started, in order.
         let error_mark = statements
@@ -6357,6 +6367,22 @@ impl SqlRun {
                     None => (statement.first_line, None),
                 })
             });
+        let plan = outcome
+            .results
+            .iter()
+            .rev()
+            .find_map(|result| match &result.outcome {
+                tabletist_db::StatementOutcome::Rows {
+                    columns,
+                    rows,
+                    truncated,
+                    ..
+                } => Some(tabletist_db::plan::read_result(
+                    dialect, columns, rows, *truncated,
+                )),
+                _ => None,
+            })
+            .unwrap_or_default();
         Self {
             statements,
             mode,
@@ -6366,6 +6392,7 @@ impl SqlRun {
             error_mark,
             caps,
             on,
+            plan,
         }
     }
 
@@ -6665,6 +6692,8 @@ pub struct SqlTab {
     /// The run `run` waits for: `Some` exactly while it is pending.
     pub in_flight: Option<RunInFlight>,
     pub pane: ResultPane,
+    /// The plan view of the last run's plan, when its shown result is one.
+    pub plan_view: crate::plan_view::PlanView,
     /// The editor's share of the height it and its results have, from 0
     /// to 1. Change it through `set_split`.
     pub split: f32,
@@ -6738,6 +6767,7 @@ impl SqlTab {
             run: Fetch::default(),
             in_flight: None,
             pane: ResultPane::default(),
+            plan_view: crate::plan_view::PlanView::default(),
             split: Self::DEFAULT_SPLIT,
             selection: None,
             range: None,
@@ -6824,11 +6854,13 @@ impl SqlTab {
         request: RequestId,
         result: Result<tabletist_db::ScriptOutcome, Error>,
         cancel: Option<crate::backend::CancelReason>,
+        dialect: tabletist_db::Dialect,
     ) -> bool {
         if self.run.pending != Some(request) {
             return false;
         }
         let in_flight = self.in_flight.take();
+        self.plan_view = crate::plan_view::PlanView::default();
         self.ran_text = in_flight.as_ref().map(|run| run.text);
         self.ran_mode = in_flight.as_ref().map(|run| run.mode).unwrap_or_default();
         if result.is_err() {
@@ -6840,7 +6872,7 @@ impl SqlTab {
             .unwrap_or_default();
         self.run.finish(
             request,
-            result.map(|outcome| SqlRun::new(ran, outcome, cancel)),
+            result.map(|outcome| SqlRun::new(ran, outcome, cancel, dialect)),
         )
     }
 
@@ -6931,6 +6963,20 @@ impl SqlTab {
             } => Some((columns, rows, *truncated)),
             _ => None,
         }
+    }
+
+    /// The shown result as a plan, with its text as PostgreSQL wrote it.
+    pub fn shown_plan(&self) -> Option<(&tabletist_db::plan::Plan, &str)> {
+        match &self.last_run()?.plan {
+            tabletist_db::plan::ResultPlan::Plan { plan, text } => Some((plan, text)),
+            _ => None,
+        }
+    }
+
+    /// Whether the shown result is a text plan the row limit cut.
+    pub fn plan_cut(&self) -> bool {
+        self.last_run()
+            .is_some_and(|run| run.plan == tabletist_db::plan::ResultPlan::Cut)
     }
 
     /// The statement Show all sends again: the one whose rows the Results
@@ -7052,10 +7098,11 @@ impl SqlTab {
 
     /// The selected row of the result, while the Results pane shows it:
     /// the row the row panel is for. None under the Messages pane, which
-    /// shows no rows.
+    /// shows no rows, and under a plan's view, which stands in their place.
     pub fn selected_row(&self) -> Option<usize> {
         let row = self.selection?.row;
-        (self.pane == ResultPane::Results && row < self.dims().0).then_some(row)
+        let rows = self.pane == ResultPane::Results && self.shown_plan().is_none();
+        (rows && row < self.dims().0).then_some(row)
     }
 
     /// The row panel's text for the selected row, if it is up to date.
@@ -7717,8 +7764,80 @@ mod tests {
         };
         let _ = sql.start_run_with(request, statements, (mode, chosen), caps, on);
         let outcome = crate::fixtures::script_outcome(outcomes);
-        assert!(sql.finish_run(request, Ok(outcome), cancel));
+        assert!(sql.finish_run(
+            request,
+            Ok(outcome),
+            cancel,
+            tabletist_db::Dialect::Postgres
+        ));
         sql
+    }
+
+    #[test]
+    fn a_finished_run_reads_its_shown_result_as_a_plan_once() {
+        let mut sql = SqlTab::new(TabId(1), 1, 1_000, None);
+        let request = RequestId(7);
+        let _ = sql.start_run(
+            request,
+            tabletist_db::sql::statements(tabletist_db::Dialect::Postgres, "EXPLAIN SELECT 1"),
+            tabletist_db::ScriptMode::ReadOnly,
+        );
+        sql.plan_view.raw = true;
+        sql.plan_view.cursor = 3;
+        let text = include_str!("../../tabletist-db/fixtures/plans/estimate.txt");
+        let column = tabletist_db::ColumnMeta {
+            name: "QUERY PLAN".to_owned(),
+            type_name: "text".to_owned(),
+            kind: tabletist_db::ValueKind::Text,
+        };
+        let rows = text
+            .lines()
+            .map(|line| vec![tabletist_db::Value::Text(line.into())])
+            .collect();
+        let outcome = crate::fixtures::script_outcome(vec![tabletist_db::StatementOutcome::Rows {
+            columns: vec![column],
+            rows,
+            truncated: false,
+            origins: Vec::new(),
+        }]);
+        assert!(sql.finish_run(request, Ok(outcome), None, tabletist_db::Dialect::Postgres));
+        let (plan, shown) = sql.shown_plan().unwrap();
+        assert_eq!(plan.nodes.len(), 6);
+        assert_eq!(shown, text.trim_end());
+        assert!(!sql.plan_cut());
+        assert_eq!(sql.plan_view, crate::plan_view::PlanView::default());
+    }
+
+    #[test]
+    fn a_plan_the_row_limit_cut_is_not_read() {
+        let mut sql = SqlTab::new(TabId(1), 1, 1_000, None);
+        let request = RequestId(7);
+        let _ = sql.start_run(
+            request,
+            tabletist_db::sql::statements(tabletist_db::Dialect::Postgres, "EXPLAIN SELECT 1"),
+            tabletist_db::ScriptMode::ReadOnly,
+        );
+        sql.plan_view.raw = true;
+        sql.plan_view.cursor = 3;
+        let text = include_str!("../../tabletist-db/fixtures/plans/estimate.txt");
+        let column = tabletist_db::ColumnMeta {
+            name: "QUERY PLAN".to_owned(),
+            type_name: "text".to_owned(),
+            kind: tabletist_db::ValueKind::Text,
+        };
+        let rows = text
+            .lines()
+            .map(|line| vec![tabletist_db::Value::Text(line.into())])
+            .collect();
+        let outcome = crate::fixtures::script_outcome(vec![tabletist_db::StatementOutcome::Rows {
+            columns: vec![column],
+            rows,
+            truncated: true,
+            origins: Vec::new(),
+        }]);
+        assert!(sql.finish_run(request, Ok(outcome), None, tabletist_db::Dialect::Postgres));
+        assert!(sql.shown_plan().is_none());
+        assert!(sql.plan_cut());
     }
 
     #[test]
@@ -7826,6 +7945,7 @@ mod tests {
             error_mark: None,
             caps: RunCaps::default(),
             on: None,
+            plan: Default::default(),
         };
         let partly = |committed| ScriptEnd::Partly { committed };
         assert!(run(ScriptMode::ReadOnly, ScriptEnd::RolledBack, None).nothing_written());
@@ -8417,7 +8537,12 @@ mod tests {
             stopped: true,
             ..Default::default()
         };
-        assert!(sql.finish_run(RequestId(9), Ok(outcome.clone()), cancel));
+        assert!(sql.finish_run(
+            RequestId(9),
+            Ok(outcome.clone()),
+            cancel,
+            tabletist_db::Dialect::Postgres
+        ));
         assert!(!sql.is_running() && sql.running_for().is_none());
         assert!(sql.in_flight.is_none());
         let run = sql.run.value.as_ref().unwrap();
@@ -8432,7 +8557,12 @@ mod tests {
         let mut sql = editor();
         let _ = sql.start_run(RequestId(9), script("SELECT 1"), READ);
         let _ = sql.start_run(RequestId(10), script("SELECT 2"), READ);
-        assert!(!sql.finish_run(RequestId(9), Ok(Default::default()), None));
+        assert!(!sql.finish_run(
+            RequestId(9),
+            Ok(Default::default()),
+            None,
+            tabletist_db::Dialect::Postgres
+        ));
         assert_eq!(sql.run.pending, Some(RequestId(10)));
         assert!(sql.run.value.is_none());
         assert_eq!(
@@ -8442,7 +8572,12 @@ mod tests {
         );
         // Nor does an answer when nothing runs.
         let mut idle = editor();
-        assert!(!idle.finish_run(RequestId(9), Ok(Default::default()), None));
+        assert!(!idle.finish_run(
+            RequestId(9),
+            Ok(Default::default()),
+            None,
+            tabletist_db::Dialect::Postgres
+        ));
         assert!(idle.run.needs_load());
     }
 
@@ -8450,10 +8585,20 @@ mod tests {
     fn a_run_that_fails_as_a_whole_is_the_runs_error_and_leaves_no_result() {
         let mut sql = editor();
         let _ = sql.start_run(RequestId(9), script("SELECT 1"), READ);
-        assert!(sql.finish_run(RequestId(9), Ok(Default::default()), None));
+        assert!(sql.finish_run(
+            RequestId(9),
+            Ok(Default::default()),
+            None,
+            tabletist_db::Dialect::Postgres
+        ));
         let _ = sql.start_run(RequestId(10), script("SELECT 2"), READ);
         let lost = Error::ConnectionLost("the server went away".into());
-        assert!(sql.finish_run(RequestId(10), Err(lost.clone()), None));
+        assert!(sql.finish_run(
+            RequestId(10),
+            Err(lost.clone()),
+            None,
+            tabletist_db::Dialect::Postgres
+        ));
         assert!(!sql.is_running() && sql.in_flight.is_none());
         assert_eq!(sql.run.error, Some(lost));
         // Nothing ran: the result of the run before is not this run's.
@@ -8465,14 +8610,24 @@ mod tests {
     fn abandoning_a_run_keeps_the_last_result() {
         let mut sql = editor();
         let _ = sql.start_run(RequestId(9), script("SELECT 1"), READ);
-        assert!(sql.finish_run(RequestId(9), Ok(Default::default()), None));
+        assert!(sql.finish_run(
+            RequestId(9),
+            Ok(Default::default()),
+            None,
+            tabletist_db::Dialect::Postgres
+        ));
         let _ = sql.start_run(RequestId(10), script("SELECT 2"), READ);
         sql.abandon_run();
         assert!(!sql.is_running() && sql.running_for().is_none());
         assert!(sql.in_flight.is_none());
         assert_eq!(sql.run.loaded, Some(RequestId(9)));
         // Its answer, should one still arrive, is dropped.
-        assert!(!sql.finish_run(RequestId(10), Ok(Default::default()), None));
+        assert!(!sql.finish_run(
+            RequestId(10),
+            Ok(Default::default()),
+            None,
+            tabletist_db::Dialect::Postgres
+        ));
         // Abandoning nothing changes nothing.
         sql.abandon_run();
         assert!(sql.run.value.is_some());
@@ -8601,7 +8756,12 @@ mod tests {
         let _ = sql.start_run(RequestId(20), script("COMMIT"), READ);
         assert_eq!(readings(&sql), (Some(1), true, (5, 3), None));
         let lost = Error::ConnectionLost("the server went away".into());
-        assert!(sql.finish_run(RequestId(20), Err(lost), None));
+        assert!(sql.finish_run(
+            RequestId(20),
+            Err(lost),
+            None,
+            tabletist_db::Dialect::Postgres
+        ));
         assert!(sql.run.value.is_none() && sql.run.loaded.is_none());
         assert_eq!(readings(&sql), (None, false, (0, 0), None));
         // Starting the next run clears the error and brings nothing back,
@@ -8609,7 +8769,12 @@ mod tests {
         let _ = sql.start_run(RequestId(21), script("SELECT 2"), READ);
         assert!(sql.run.error.is_none());
         assert_eq!(readings(&sql), (None, false, (0, 0), None));
-        assert!(!sql.finish_run(RequestId(20), Ok(Default::default()), None));
+        assert!(!sql.finish_run(
+            RequestId(20),
+            Ok(Default::default()),
+            None,
+            tabletist_db::Dialect::Postgres
+        ));
         assert_eq!(readings(&sql), (None, false, (0, 0), None));
         run_script(&mut sql, "SELECT 2", vec![rows_outcome(2)]);
         assert_eq!(readings(&sql), (Some(1), true, (2, 3), None));
@@ -8697,7 +8862,12 @@ mod tests {
         // its rows and its mark alike.
         let _ = sql.start_run(RequestId(20), script("SELECT 1;\nSELECT x"), READ);
         assert_eq!(readings(&sql), (Some(2), true, (1, 3), None), "in flight");
-        assert!(sql.finish_run(RequestId(20), Err(Error::LeftReadOnly), None));
+        assert!(sql.finish_run(
+            RequestId(20),
+            Err(Error::LeftReadOnly),
+            None,
+            tabletist_db::Dialect::Postgres
+        ));
         assert_eq!(readings(&sql), (None, false, (0, 0), None));
         // The run after it is never answered (its session is gone).
         let _ = sql.start_run(RequestId(21), script("SELECT 1;\nSELECT x"), READ);
@@ -8714,7 +8884,12 @@ mod tests {
             what: "COMMIT".into(),
             mode: tabletist_db::ScriptMode::ReadOnly,
         };
-        assert!(sql.finish_run(RequestId(30), Err(refused), None));
+        assert!(sql.finish_run(
+            RequestId(30),
+            Err(refused),
+            None,
+            tabletist_db::Dialect::Postgres
+        ));
         assert_eq!(readings(&sql), (None, false, (0, 0), Some(2)));
     }
 
@@ -8735,13 +8910,23 @@ mod tests {
             what: "COMMIT".into(),
             mode: tabletist_db::ScriptMode::ReadOnly,
         };
-        assert!(sql.finish_run(RequestId(20), Err(refused), None));
+        assert!(sql.finish_run(
+            RequestId(20),
+            Err(refused),
+            None,
+            tabletist_db::Dialect::Postgres
+        ));
         assert_eq!(sql.error_mark(), Some((4, None)));
         // A run that failed as a whole for another reason marks nothing:
         // no statement ran.
         let _ = sql.start_run(RequestId(21), script("SELECT 1"), READ);
         let lost = Error::ConnectionLost("the server went away".into());
-        assert!(sql.finish_run(RequestId(21), Err(lost), None));
+        assert!(sql.finish_run(
+            RequestId(21),
+            Err(lost),
+            None,
+            tabletist_db::Dialect::Postgres
+        ));
         assert!(sql.run.value.is_none());
         assert_eq!(sql.error_mark(), None);
     }
@@ -8772,7 +8957,12 @@ mod tests {
             what: "COMMIT".into(),
             mode: tabletist_db::ScriptMode::ReadOnly,
         };
-        assert!(sql.finish_run(RequestId(30), Err(refused), None));
+        assert!(sql.finish_run(
+            RequestId(30),
+            Err(refused),
+            None,
+            tabletist_db::Dialect::Postgres
+        ));
         assert_eq!(sql.error_mark(), Some((2, None)));
         sql.text.insert(0, '\n');
         assert_eq!(sql.error_mark(), None);
@@ -8787,7 +8977,12 @@ mod tests {
         let _ = sql.start_run(RequestId(9), script("SELECT x"), READ);
         sql.text.insert_str(0, "SELECT 1;\n");
         let outcome = crate::fixtures::script_outcome(failing());
-        assert!(sql.finish_run(RequestId(9), Ok(outcome), None));
+        assert!(sql.finish_run(
+            RequestId(9),
+            Ok(outcome),
+            None,
+            tabletist_db::Dialect::Postgres
+        ));
         assert_eq!(sql.error_mark(), None);
         // A later run that never answers leaves the older run's mark with
         // the older run's text.

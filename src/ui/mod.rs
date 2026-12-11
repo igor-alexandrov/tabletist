@@ -147,6 +147,9 @@ pub mod password_prompt;
 pub mod path_list;
 pub mod pending_bar;
 pub mod picker;
+pub mod plan_view;
+#[cfg(test)]
+mod plan_view_tests;
 #[cfg(test)]
 mod preview_settings_tests;
 pub mod quick_open;
@@ -7455,6 +7458,16 @@ value_tags   = true
         ]);
         harness.frame(vec![crate::testing::release(key, Modifiers::NONE)]);
         harness.settle();
+    }
+
+    /// Types `text` a key at a time, as digits and letters come: each
+    /// key goes down with what it types.
+    pub(crate) fn type_keys(harness: &mut Harness, text: &str) {
+        for char in text.chars() {
+            let name = char.to_uppercase().to_string();
+            let key = Key::from_name(&name).expect("a key of that name");
+            type_key(harness, key, &char.to_string());
+        }
     }
 
     #[test]

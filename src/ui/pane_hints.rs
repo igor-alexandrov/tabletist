@@ -104,8 +104,11 @@ impl Named {
         if workspace.pane == Pane::Tree && !in_view {
             return Some(Self::Tables);
         }
+        // Results, while they show rows or a plan in their place.
         if let Some(sql) = sql {
-            return Some(if crate::ui::keys::shows_grid(sql) {
+            let results =
+                crate::ui::keys::shows_grid(sql) || crate::ui::keys::shows_plan(sql).is_some();
+            return Some(if results {
                 Self::Results
             } else {
                 Self::SqlEditor

@@ -18,7 +18,7 @@ const DESKTOP: [Look; 2] = [Look::macos(), Look::standard()];
 
 /// The word in the status bar's pill, if the last frame painted one: the
 /// text that stands on a fill of the selection's tone at the window's foot.
-fn pill(harness: &Harness) -> Option<String> {
+pub(super) fn pill(harness: &Harness) -> Option<String> {
     let foot = harness.size.y - 40.0;
     let selection = harness.app.palette.selection;
     let pills: Vec<Rect> = harness

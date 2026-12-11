@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-09 14:08-0500\n"
+"POT-Creation-Date: 2026-12-10 15:57-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -688,7 +688,7 @@ msgid "{n} min {s} s"
 msgstr "{n} мин {s} с"
 
 #. Translators: a time in milliseconds.
-#: crates/tabletist-core/src/i18n/numbers.rs
+#: crates/tabletist-core/src/i18n/numbers.rs src/ui/plan_view.rs
 #, rust-format
 msgctxt "duration"
 msgid "{n} ms"
@@ -1103,6 +1103,10 @@ msgid "Copy the pending SQL"
 msgstr "Копировать ожидающий SQL"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Copy the plan"
+msgstr "Копировать план"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Copy the selected statement"
 msgstr "Копировать выбранный запрос"
 
@@ -1289,6 +1293,10 @@ msgid "Find the keyboard rows by a key"
 msgstr "Найти строки клавиш по клавише"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "First line of the plan"
+msgstr "Первая строка плана"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Focus results"
 msgstr "Перейти к результатам"
 
@@ -1313,8 +1321,16 @@ msgid "Fold the documents"
 msgstr "Свернуть документы"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Fold the plan's branch"
+msgstr "Свернуть ветвь плана"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Fold, or go in or up, in a JSON tree"
 msgstr "Свернуть или перейти внутрь или вверх в дереве JSON"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Fold, or go in or up, in a plan"
+msgstr "Свернуть или перейти внутрь или вверх в плане"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Forget the saved password"
@@ -1423,6 +1439,10 @@ msgid "Larger"
 msgstr "Крупнее"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Last line of the plan"
+msgstr "Последняя строка плана"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Leave every column out"
 msgstr "Исключить все столбцы"
 
@@ -1496,6 +1516,10 @@ msgid ""
 msgstr ""
 "Перемещаться по списку «Добавить таблицу…» или «Добавить столбец…» или по "
 "файлам подключения Files"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Move in a plan"
+msgstr "Перемещаться по плану"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Move in quick open"
@@ -1633,6 +1657,10 @@ msgstr "Следующая вкладка"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Normal mode (vim), as Esc"
 msgstr "Обычный режим (vim), как Esc"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Open a plan node's details"
+msgstr "Открыть подробности узла плана"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Open a recent by its number"
@@ -2073,6 +2101,14 @@ msgstr "Показать журнал или что агенты делают с
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show the next or the previous pane of the settings"
 msgstr "Показать следующий или предыдущий раздел настроек"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show the plan as a tree"
+msgstr "Показать план деревом"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show the plan's text"
+msgstr "Показать текст плана"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show the rows"
@@ -3059,7 +3095,7 @@ msgstr "Tabletist"
 msgid "Undo"
 msgstr "Отменить"
 
-#: src/menu.rs src/ui/data_view.rs
+#: src/menu.rs src/ui/data_view.rs src/ui/plan_view.rs
 msgid "View"
 msgstr "Вид"
 
@@ -3297,6 +3333,7 @@ msgid "Returned"
 msgstr "Возвращено"
 
 #: src/ui/agents.rs src/ui/data_view.rs src/ui/export.rs src/ui/history.rs
+#: src/ui/plan_view.rs
 msgid "Rows"
 msgstr "Строки"
 
@@ -3437,7 +3474,9 @@ msgstr[0] "обрезано в журнале, из {n} байта"
 msgstr[1] "обрезано в журнале, из {n} байт"
 msgstr[2] "обрезано в журнале, из {n} байт"
 
-#: src/ui/agents.rs src/ui/workspace.rs
+#. Translators: a key hint, what Enter does on a
+#. plan's node: opens its details.
+#: src/ui/agents.rs src/ui/plan_view.rs src/ui/workspace.rs
 msgid "details"
 msgstr "подробности"
 
@@ -6669,8 +6708,8 @@ msgid "starts with"
 msgstr "начинается с"
 
 #: src/ui/group_list.rs src/ui/pane_hints.rs src/ui/picker.rs
-#: src/ui/quick_open.rs src/ui/settings/terminal.rs src/ui/sql_complete.rs
-#: src/ui/start.rs src/ui/workspace.rs
+#: src/ui/plan_view.rs src/ui/quick_open.rs src/ui/settings/terminal.rs
+#: src/ui/sql_complete.rs src/ui/start.rs src/ui/workspace.rs
 msgid "move"
 msgstr "перемещение"
 
@@ -7524,7 +7563,7 @@ msgctxt "key hint"
 msgid "filter"
 msgstr "фильтр"
 
-#: src/ui/pane_hints.rs src/ui/row_panel.rs
+#: src/ui/pane_hints.rs src/ui/plan_view.rs src/ui/row_panel.rs
 msgid "fold"
 msgstr "свернуть"
 
@@ -7559,8 +7598,11 @@ msgctxt "key hint"
 msgid "row"
 msgstr "строка"
 
-#: src/ui/pane_hints.rs src/ui/row_panel.rs src/ui/settings/mod.rs
-#: src/ui/sidebar.rs
+#. Translators: a key hint: shows the plan as a
+#. tree again, not as its text.
+#: src/ui/pane_hints.rs src/ui/plan_view.rs src/ui/row_panel.rs
+#: src/ui/settings/mod.rs src/ui/sidebar.rs src/ui/sql_results.rs
+#: src/ui/workspace.rs
 msgid "tree"
 msgstr "дерево"
 
@@ -8223,6 +8265,218 @@ msgstr "секреты: связка ключей"
 #: src/ui/picker.rs
 msgid "secrets: keyring"
 msgstr "секреты: связка ключей"
+
+#: src/ui/plan_view.rs
+msgid "Buffers"
+msgstr "Буферы"
+
+#: src/ui/plan_view.rs
+msgid "Cheap branches start folded"
+msgstr "Дешёвые ветви сначала свёрнуты"
+
+#: src/ui/plan_view.rs
+msgid "Cheap branches start folded."
+msgstr "Дешёвые ветви сначала свёрнуты."
+
+#: src/ui/plan_view.rs
+msgid "Cost"
+msgstr "Стоимость"
+
+#: src/ui/plan_view.rs
+msgid "Cost (self)"
+msgstr "Стоимость (своя)"
+
+#: src/ui/plan_view.rs
+msgid "Cost is the planner's estimate in its own units, children excluded"
+msgstr ""
+"Стоимость: оценка планировщика в его собственных единицах, без дочерних "
+"операций"
+
+#: src/ui/plan_view.rs
+msgid "Cost is the planner's estimate in its own units, children excluded."
+msgstr ""
+"Стоимость: оценка планировщика в его собственных единицах, без дочерних "
+"операций."
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN ANALYZE measures"
+msgstr "EXPLAIN ANALYZE измеряет"
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN ANALYZE runs it and measures time and rows."
+msgstr "EXPLAIN ANALYZE выполняет запрос и измеряет время и строки."
+
+#: src/ui/plan_view.rs
+msgid "Estimate"
+msgstr "Оценка"
+
+#: src/ui/plan_view.rs
+msgid "Estimated rows"
+msgstr "Строк по оценке"
+
+#: src/ui/plan_view.rs
+msgid "Estimates only, nothing ran"
+msgstr "Только оценки, ничего не выполнялось"
+
+#: src/ui/plan_view.rs
+msgid "Estimates only: nothing ran."
+msgstr "Только оценки: ничего не выполнялось."
+
+#: src/ui/plan_view.rs
+msgid "Execution"
+msgstr "Выполнение"
+
+#: src/ui/plan_view.rs
+msgid "Fast branches start folded"
+msgstr "Быстрые ветви сначала свёрнуты"
+
+#: src/ui/plan_view.rs
+msgid "Fast branches start folded."
+msgstr "Быстрые ветви сначала свёрнуты."
+
+#: src/ui/plan_view.rs
+msgid "Operation"
+msgstr "Операция"
+
+#. Translators: what a screen reader calls the view of a query plan
+#. shown in Results.
+#: src/ui/plan_view.rs
+msgid "Plan"
+msgstr "План"
+
+#: src/ui/plan_view.rs
+msgid "Plan view"
+msgstr "Вид плана"
+
+#: src/ui/plan_view.rs
+msgid "Planning"
+msgstr "Планирование"
+
+#: src/ui/plan_view.rs
+msgid "Raw"
+msgstr "Текст"
+
+#: src/ui/plan_view.rs
+msgid "Rows (est.)"
+msgstr "Строки (оц.)"
+
+#: src/ui/plan_view.rs
+msgid "Rows returned"
+msgstr "Возвращено строк"
+
+#: src/ui/plan_view.rs
+msgid "Self cost"
+msgstr "Своя стоимость"
+
+#: src/ui/plan_view.rs
+msgid "Self time"
+msgstr "Своё время"
+
+#: src/ui/plan_view.rs
+msgid "The plan as PostgreSQL wrote it. Select to copy part of it."
+msgstr ""
+"План в том виде, в каком его вывел PostgreSQL. Выделите часть, чтобы "
+"скопировать её."
+
+#: src/ui/plan_view.rs
+msgctxt "duration"
+msgid "Time"
+msgstr "Время"
+
+#: src/ui/plan_view.rs
+msgid "Time (self)"
+msgstr "Время (своё)"
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, loops counted"
+msgstr "Время каждой операции, без дочерних, с учётом циклов"
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, loops counted."
+msgstr "Время каждой операции, без дочерних, с учётом циклов."
+
+#: src/ui/plan_view.rs
+msgid "Total cost"
+msgstr "Общая стоимость"
+
+#: src/ui/plan_view.rs
+msgid "Tree"
+msgstr "Дерево"
+
+#: src/ui/plan_view.rs
+msgid "Where the cost goes"
+msgstr "Из чего складывается стоимость"
+
+#: src/ui/plan_view.rs
+msgid "Where the time goes"
+msgstr "На что уходит время"
+
+#: src/ui/plan_view.rs
+msgid "Width"
+msgstr "Ширина"
+
+#. Translators: a key hint, what `yy` does to a plan
+#. shown in Results: copies all of its text.
+#: src/ui/plan_view.rs src/ui/sql_results.rs src/ui/workspace.rs
+msgid "copy plan"
+msgstr "копировать план"
+
+#: src/ui/plan_view.rs
+msgid "first, last"
+msgstr "первая, последняя"
+
+#: src/ui/plan_view.rs
+msgid "fold, open"
+msgstr "свернуть, открыть"
+
+#. Translators: a key hint: shows the plan as the
+#. text PostgreSQL wrote, not as a tree.
+#: src/ui/plan_view.rs src/ui/sql_results.rs src/ui/workspace.rs
+msgid "raw"
+msgstr "текст"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{count} cheap operation inside"
+msgid_plural "{count} cheap operations inside"
+msgstr[0] "{count} дешёвая операция внутри"
+msgstr[1] "{count} дешёвые операции внутри"
+msgstr[2] "{count} дешёвых операций внутри"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{count} fast operation inside"
+msgid_plural "{count} fast operations inside"
+msgstr[0] "{count} быстрая операция внутри"
+msgstr[1] "{count} быстрые операции внутри"
+msgstr[2] "{count} быстрых операций внутри"
+
+#. Translators: a share, as in "92%".
+#: src/ui/plan_view.rs
+#, rust-format
+msgctxt "percent"
+msgid "{n}%"
+msgstr "{n}%"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{percent} from disk"
+msgstr "{percent} с диска"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{percent} of cost"
+msgstr "{percent} стоимости"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{percent} of time"
+msgstr "{percent} времени"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{times}× off"
+msgstr "ошибка в {times}×"
 
 #: src/ui/quick_open.rs
 msgid "All open connections"
@@ -11048,6 +11302,11 @@ msgid "No timeout"
 msgstr "Без тайм-аута"
 
 #: src/ui/sql_editor.rs
+#, rust-format
+msgid "Plan · {took}"
+msgstr "План · {took}"
+
+#: src/ui/sql_editor.rs
 msgid "Read-write"
 msgstr "Чтение и запись"
 
@@ -11155,6 +11414,10 @@ msgid "Committed"
 msgstr "Зафиксировано"
 
 #: src/ui/sql_results.rs
+msgid "Copy plan"
+msgstr "Копировать план"
+
+#: src/ui/sql_results.rs
 #, rust-format
 msgid ""
 "Every run here is a read-only transaction, so {database} refused {statement}."
@@ -11227,6 +11490,27 @@ msgstr "Ничего не изменилось."
 #: src/ui/sql_results.rs
 msgid "Pick a cell of the rows first"
 msgstr "Сначала выберите ячейку в строках"
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Plan cut at {n} line."
+msgid_plural "Plan cut at {n} lines."
+msgstr[0] "План обрезан, строк: {n}."
+msgstr[1] "План обрезан, строк: {n}."
+msgstr[2] "План обрезан, строк: {n}."
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Plan cut at {n} line. Show all reads it as a tree."
+msgid_plural "Plan cut at {n} lines. Show all reads it as a tree."
+msgstr[0] "План обрезан, строк: {n}. «Показать все» покажет его деревом."
+msgstr[1] "План обрезан, строк: {n}. «Показать все» покажет его деревом."
+msgstr[2] "План обрезан, строк: {n}. «Показать все» покажет его деревом."
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Plan · statement at line {line}"
+msgstr "План · запрос в строке {line}"
 
 #: src/ui/sql_results.rs
 msgid "Rolled back. Nothing was written."
@@ -11719,6 +12003,13 @@ msgstr "Новое окно"
 #: src/ui/workspace.rs
 msgid "Not encrypted"
 msgstr "Без шифрования"
+
+#. Translators: the terminal status line's mode while a
+#. plan in Results has the keys, in capitals as vim's
+#. modes are.
+#: src/ui/workspace.rs
+msgid "PLAN"
+msgstr "ПЛАН"
 
 #: src/ui/workspace.rs
 #, rust-format

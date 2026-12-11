@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-09 14:08-0500\n"
+"POT-Creation-Date: 2026-12-10 15:57-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -366,7 +366,7 @@ msgid "{n}M"
 msgstr ""
 
 #. Translators: a time in milliseconds.
-#: crates/tabletist-core/src/i18n/numbers.rs
+#: crates/tabletist-core/src/i18n/numbers.rs src/ui/plan_view.rs
 #, rust-format
 msgctxt "duration"
 msgid "{n} ms"
@@ -1596,6 +1596,42 @@ msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Move by column in the Structure view"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Move in a plan"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "First line of the plan"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Last line of the plan"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Fold, or go in or up, in a plan"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Fold the plan's branch"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Open a plan node's details"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show the plan as a tree"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show the plan's text"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Copy the plan"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
@@ -2831,7 +2867,7 @@ msgstr ""
 msgid "Edit"
 msgstr ""
 
-#: src/menu.rs src/ui/data_view.rs
+#: src/menu.rs src/ui/data_view.rs src/ui/plan_view.rs
 msgid "View"
 msgstr ""
 
@@ -3284,7 +3320,9 @@ msgstr ""
 msgid "this connection"
 msgstr ""
 
-#: src/ui/agents.rs src/ui/workspace.rs
+#. Translators: a key hint, what Enter does on a
+#. plan's node: opens its details.
+#: src/ui/agents.rs src/ui/plan_view.rs src/ui/workspace.rs
 msgid "details"
 msgstr ""
 
@@ -3333,6 +3371,7 @@ msgid "Request"
 msgstr ""
 
 #: src/ui/agents.rs src/ui/data_view.rs src/ui/export.rs src/ui/history.rs
+#: src/ui/plan_view.rs
 msgid "Rows"
 msgstr ""
 
@@ -6469,8 +6508,8 @@ msgid "Clear"
 msgstr ""
 
 #: src/ui/group_list.rs src/ui/pane_hints.rs src/ui/picker.rs
-#: src/ui/quick_open.rs src/ui/settings/terminal.rs src/ui/sql_complete.rs
-#: src/ui/start.rs src/ui/workspace.rs
+#: src/ui/plan_view.rs src/ui/quick_open.rs src/ui/settings/terminal.rs
+#: src/ui/sql_complete.rs src/ui/start.rs src/ui/workspace.rs
 msgid "move"
 msgstr ""
 
@@ -7282,12 +7321,15 @@ msgctxt "key hint"
 msgid "filter"
 msgstr ""
 
-#: src/ui/pane_hints.rs src/ui/row_panel.rs src/ui/settings/mod.rs
-#: src/ui/sidebar.rs
+#. Translators: a key hint: shows the plan as a
+#. tree again, not as its text.
+#: src/ui/pane_hints.rs src/ui/plan_view.rs src/ui/row_panel.rs
+#: src/ui/settings/mod.rs src/ui/sidebar.rs src/ui/sql_results.rs
+#: src/ui/workspace.rs
 msgid "tree"
 msgstr ""
 
-#: src/ui/pane_hints.rs src/ui/row_panel.rs
+#: src/ui/pane_hints.rs src/ui/plan_view.rs src/ui/row_panel.rs
 msgid "fold"
 msgstr ""
 
@@ -7909,6 +7951,210 @@ msgstr ""
 #: src/ui/picker.rs
 #, rust-format
 msgid "agents {level}"
+msgstr ""
+
+#. Translators: what a screen reader calls the view of a query plan
+#. shown in Results.
+#: src/ui/plan_view.rs
+msgid "Plan"
+msgstr ""
+
+#. Translators: a share, as in "92%".
+#: src/ui/plan_view.rs
+#, rust-format
+msgctxt "percent"
+msgid "{n}%"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Execution"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Planning"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Rows returned"
+msgstr ""
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{percent} from disk"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Buffers"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Total cost"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Estimated rows"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgctxt "duration"
+msgid "Time"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Cost"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Where the time goes"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Where the cost goes"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Estimates only, nothing ran"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN ANALYZE measures"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Estimates only: nothing ran."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN ANALYZE runs it and measures time and rows."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, loops counted"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Fast branches start folded"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Cost is the planner's estimate in its own units, children excluded"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Cheap branches start folded"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, loops counted."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Fast branches start folded."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Cost is the planner's estimate in its own units, children excluded."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Cheap branches start folded."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Self time"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Self cost"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Time (self)"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Cost (self)"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Estimate"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Rows (est.)"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Width"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Operation"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "fold, open"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "first, last"
+msgstr ""
+
+#. Translators: a key hint, what `yy` does to a plan
+#. shown in Results: copies all of its text.
+#: src/ui/plan_view.rs src/ui/sql_results.rs src/ui/workspace.rs
+msgid "copy plan"
+msgstr ""
+
+#. Translators: a key hint: shows the plan as the
+#. text PostgreSQL wrote, not as a tree.
+#: src/ui/plan_view.rs src/ui/sql_results.rs src/ui/workspace.rs
+msgid "raw"
+msgstr ""
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{count} fast operation inside"
+msgid_plural "{count} fast operations inside"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{count} cheap operation inside"
+msgid_plural "{count} cheap operations inside"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{percent} of time"
+msgstr ""
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{percent} of cost"
+msgstr ""
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{times}× off"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "The plan as PostgreSQL wrote it. Select to copy part of it."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Tree"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Raw"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Plan view"
 msgstr ""
 
 #: src/ui/quick_open.rs
@@ -10661,6 +10907,11 @@ msgstr ""
 
 #: src/ui/sql_editor.rs
 #, rust-format
+msgid "Plan · {took}"
+msgstr ""
+
+#: src/ui/sql_editor.rs
+#, rust-format
 msgid "{n} row · {took}"
 msgid_plural "{n} rows · {took}"
 msgstr[0] ""
@@ -10714,7 +10965,16 @@ msgstr ""
 
 #: src/ui/sql_results.rs
 #, rust-format
+msgid "Plan · statement at line {line}"
+msgstr ""
+
+#: src/ui/sql_results.rs
+#, rust-format
 msgid "Statement at line {line}"
+msgstr ""
+
+#: src/ui/sql_results.rs
+msgid "Copy plan"
 msgstr ""
 
 #: src/ui/sql_results.rs
@@ -10895,6 +11155,20 @@ msgstr ""
 #: src/ui/sql_results.rs
 msgid "Statement ran · no rows returned"
 msgstr ""
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Plan cut at {n} line. Show all reads it as a tree."
+msgid_plural "Plan cut at {n} lines. Show all reads it as a tree."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Plan cut at {n} line."
+msgid_plural "Plan cut at {n} lines."
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/ui/sql_results.rs
 #, rust-format
@@ -11511,6 +11785,13 @@ msgstr ""
 
 #: src/ui/workspace.rs
 msgid "calls"
+msgstr ""
+
+#. Translators: the terminal status line's mode while a
+#. plan in Results has the keys, in capitals as vim's
+#. modes are.
+#: src/ui/workspace.rs
+msgid "PLAN"
 msgstr ""
 
 #: src/ui/workspace.rs

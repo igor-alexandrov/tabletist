@@ -256,6 +256,17 @@ look. The Omarchy look has [its own](/tabletist/keyboard-shortcuts/#editing-in-t
 | Ctrl+[ | With [vim keybindings](/tabletist/sql-editor/#vim): as :key[Esc] |
 | Ctrl+R | With vim keybindings, in normal mode: redo |
 
+On an `EXPLAIN` [plan](/tabletist/sql-editor/#plans) in Results:
+
+| Keys | Do |
+| --- | --- |
+| Up, Down | Move among the operations |
+| Left, Right | Fold or open an operation, or go to its parent or its first child |
+| Enter | Show the operation's details |
+| :key[Ctrl+Cmd+1]{win="Alt+1"} | Show the plan as a tree |
+| :key[Ctrl+Cmd+2]{win="Alt+2"} | Show the plan as PostgreSQL wrote it (Raw) |
+| Mod+C | Copy the plan: all of it, or the selected text in Raw |
+
 In the [History tab](/tabletist/sql-editor/#history):
 
 | Keys | Do |
@@ -629,6 +640,18 @@ While the completion list is open:
 | Tab | Accept |
 | Enter | Accept, except when it stays a line break: [the SQL editor guide says when](/tabletist/sql-editor/#completion) |
 | Esc | Close the list |
+
+On a plan in the results (the status line says PLAN):
+
+| Keys | Do |
+| --- | --- |
+| `j` `k`, `h` `l` | Move among the operations, and fold or open one |
+| `za` | Fold or open the branch |
+| `gg`, `G` | First and last line |
+| Enter | Show the operation's details |
+| `t`, `r` | Show the plan as a tree, or as the text PostgreSQL wrote |
+| `yy` | Copy the plan |
+| Ctrl+K | Give the keyboard back to the script |
 
 On a result, with the keyboard out of the editor:
 

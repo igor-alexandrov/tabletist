@@ -270,6 +270,11 @@ pub enum When {
     /// grid's keys that act on a row have nothing to act on, and the
     /// view's own act on the line of a column.
     Structure,
+    /// A plan shows in Results, as its tree or its text: its keys come
+    /// before the rows'.
+    Plan,
+    /// A plan's tree shows in Results and has the keys.
+    PlanTree,
     /// The DDL view of a table shows, in place of its rows: its own keys
     /// act on its text, by line in the terminal look.
     Ddl,
@@ -686,6 +691,15 @@ commands! {
     OpenReferencedRow = "open_referenced_row",
     ShowSavedRow = "show_saved_row",
     MoveInStructure = "move_in_structure",
+    MoveInPlan = "move_in_plan",
+    PlanTop = "plan_top",
+    PlanBottom = "plan_bottom",
+    StepInPlan = "step_in_plan",
+    FoldPlanNode = "fold_plan_node",
+    OpenPlanDetails = "open_plan_details",
+    ShowPlanTree = "show_plan_tree",
+    ShowPlanRaw = "show_plan_raw",
+    CopyPlan = "copy_plan",
     OpenLabelChooser = "open_label_chooser",
     UseAsLabel = "use_as_label",
     LabelAutomatic = "label_automatic",
@@ -1229,6 +1243,15 @@ impl Command {
             )
             .reserved(),
             C::MoveInStructure => info(msgid("Move by column in the Structure view"), "", Editing),
+            C::MoveInPlan => info(msgid("Move in a plan"), "", Editing),
+            C::PlanTop => info(msgid("First line of the plan"), "", Editing),
+            C::PlanBottom => info(msgid("Last line of the plan"), "", Editing),
+            C::StepInPlan => info(msgid("Fold, or go in or up, in a plan"), "", Editing),
+            C::FoldPlanNode => info(msgid("Fold the plan's branch"), "", Editing),
+            C::OpenPlanDetails => info(msgid("Open a plan node's details"), "", Editing),
+            C::ShowPlanTree => info(msgid("Show the plan as a tree"), "", Navigation),
+            C::ShowPlanRaw => info(msgid("Show the plan's text"), "", Navigation),
+            C::CopyPlan => info(msgid("Copy the plan"), "", Editing),
             C::OpenLabelChooser => info(msgid("Choose the label for foreign keys"), "", Editing),
             C::UseAsLabel => info(msgid("Use the column as the label"), "", Editing),
             C::LabelAutomatic => info(msgid("Label foreign keys automatically"), "", Editing),
@@ -2552,6 +2575,50 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k(":label {column}")]),
         )
         .when(When::Structure),
+        // A plan in Results, which shows its tree or its text in the
+        // rows' place. The tree's keys are the JSON tree's and the
+        // Structure view's, on commands of its own.
+        bind(
+            C::MoveInPlan,
+            RESULTS,
+            keys(&[k("up"), k("down")]),
+            keys(&[k("j"), k("k"), k("up"), k("down")]).shown("j/k"),
+        )
+        .when(When::PlanTree),
+        bind(C::PlanTop, RESULTS, NONE, keys(&[k("gg")])).when(When::PlanTree),
+        bind(C::PlanBottom, RESULTS, NONE, keys(&[k("G")])).when(When::PlanTree),
+        bind(
+            C::StepInPlan,
+            RESULTS,
+            keys(&[k("left"), k("right")]),
+            keys(&[k("h"), k("l"), k("left"), k("right")]).shown("h/l"),
+        )
+        .when(When::PlanTree),
+        bind(C::FoldPlanNode, RESULTS, NONE, keys(&[k("za")])).when(When::PlanTree),
+        bind(
+            C::OpenPlanDetails,
+            RESULTS,
+            keys(&[k("enter")]),
+            keys(&[k("enter")]),
+        )
+        .when(When::PlanTree),
+        bind(
+            C::ShowPlanTree,
+            RESULTS,
+            keys(&[k("ctrl+cmd+1")]).any(),
+            keys(&[k("t")]),
+        )
+        .windows(keys(&[k("alt+1")]).any())
+        .when(When::Plan),
+        bind(
+            C::ShowPlanRaw,
+            RESULTS,
+            keys(&[k("ctrl+cmd+2")]).any(),
+            keys(&[k("r")]),
+        )
+        .windows(keys(&[k("alt+2")]).any())
+        .when(When::Plan),
+        bind(C::CopyPlan, RESULTS, keys(&[k("cmd+c")]), keys(&[k("yy")])).when(When::Plan),
         // A table's views, from any of them. Windows has one Ctrl for the
         // Mac's Control and Command, and Ctrl with a digit goes to a
         // connection's window there: its keys are Alt's.
@@ -4395,7 +4462,7 @@ pub enum Fixed {
 }
 
 /// The commands whose key says which way to go.
-const DIRECTIONS: [Command; 11] = [
+const DIRECTIONS: [Command; 13] = [
     Command::MoveRow,
     Command::MoveColumn,
     Command::MovePage,
@@ -4405,6 +4472,8 @@ const DIRECTIONS: [Command; 11] = [
     Command::MoveInAgentSessions,
     Command::MoveInHistory,
     Command::MoveInStructure,
+    Command::MoveInPlan,
+    Command::StepInPlan,
     Command::MoveInJson,
     Command::StepInJson,
 ];
@@ -5663,6 +5732,27 @@ mod tests {
         assert_eq!(omarchy(Command::Reload), "R");
         assert_eq!(omarchy(Command::Explain), "ctrl+e");
         assert_eq!(omarchy(Command::CancelQuery), "ctrl+c");
+    }
+    #[test]
+    fn a_plan_s_keys_are_written_as_the_boards_have_them() {
+        let keymap = Keymap::default();
+        let mac = |command| keymap.label(Layout::Mac, command);
+        let omarchy = |command| keymap.label(Layout::Omarchy, command);
+        let windows = |command| keymap.label(Layout::Windows, command);
+        assert_eq!(mac(Command::ShowPlanTree), "⌃⌘1");
+        assert_eq!(mac(Command::ShowPlanRaw), "⌃⌘2");
+        assert_eq!(windows(Command::ShowPlanTree), "Alt+1");
+        assert_eq!(windows(Command::ShowPlanRaw), "Alt+2");
+        assert_eq!(omarchy(Command::ShowPlanTree), "t");
+        assert_eq!(omarchy(Command::ShowPlanRaw), "r");
+        assert_eq!(mac(Command::CopyPlan), "⌘C");
+        assert_eq!(omarchy(Command::CopyPlan), "yy");
+        assert_eq!(omarchy(Command::MoveInPlan), "j/k");
+        assert_eq!(omarchy(Command::PlanTop), "gg");
+        assert_eq!(omarchy(Command::PlanBottom), "G");
+        assert_eq!(omarchy(Command::StepInPlan), "h/l");
+        assert_eq!(omarchy(Command::FoldPlanNode), "za");
+        assert_eq!(mac(Command::OpenPlanDetails), "↩");
     }
     #[test]
     fn typed_characters_are_read_one_after_another() {
