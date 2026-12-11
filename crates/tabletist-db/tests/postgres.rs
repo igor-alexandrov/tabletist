@@ -1241,6 +1241,7 @@ async fn explained(connection: &Connection, text: &str) -> Plan {
         columns,
         rows,
         truncated,
+        ..
     } = &last.outcome
     else {
         panic!("{text}: {:?}", last.outcome);
