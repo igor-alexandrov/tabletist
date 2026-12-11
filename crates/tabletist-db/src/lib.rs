@@ -272,8 +272,11 @@ impl Connection {
     /// transaction is read-only and always rolled back. In
     /// [`ScriptMode::Write`] it is read-write, committed when every
     /// statement succeeded and rolled back otherwise; the outcome's `end`
-    /// says which. A `Write` run on a session opened
-    /// [`Access::ReadOnly`] is [`Error::ReadOnly`], with nothing sent.
+    /// says which. In [`ScriptMode::WriteRolledBack`] it is read-write and
+    /// always rolled back; only PostgreSQL runs it, and every other session
+    /// answers [`Error::Unsupported`] with nothing sent. A `Write` or
+    /// `WriteRolledBack` run on a session opened [`Access::ReadOnly`] is
+    /// [`Error::ReadOnly`], with nothing sent.
     ///
     /// Refuses the whole script, running nothing, when a statement could
     /// leave the transaction (see [`sql::refusal`]). `stop` ends the run

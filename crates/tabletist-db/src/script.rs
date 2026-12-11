@@ -93,7 +93,8 @@ pub struct ScriptOutcome {
     /// be applied in part). With it, `RolledBack` and `Partly` no longer
     /// say that the rest is gone.
     pub rollback_warning: Option<String>,
-    /// A [`ScriptMode::Write`] run only: the session could not be put back
+    /// A run that writes only ([`ScriptMode::Write`] or
+    /// [`ScriptMode::WriteRolledBack`]): the session could not be put back
     /// after the run and must be closed. `end` still holds.
     pub broken: Option<Error>,
 }

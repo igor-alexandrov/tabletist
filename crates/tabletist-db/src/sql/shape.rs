@@ -271,8 +271,9 @@ pub(crate) fn key_read(
 /// that none of these sees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotDeletable {
-    /// A [`ScriptMode::Write`] run that did not commit: the rows it showed
-    /// may be ones the database does not hold.
+    /// A [`ScriptMode::Write`] run that did not commit, or any
+    /// [`ScriptMode::WriteRolledBack`] run: the rows it showed may be ones
+    /// the database does not hold.
     RolledBack,
     /// A [`ScriptMode::Write`] run on MySQL or MariaDB. A function the run
     /// calls (`SELECT mk()`) can make a `TEMPORARY` table named like a

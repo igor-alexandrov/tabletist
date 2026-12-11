@@ -2395,6 +2395,16 @@ async fn a_run_that_writes_leaves_the_session_as_it_connected() {
     assert_eq!(outcome.end, ScriptEnd::RolledBack);
     assert_eq!(session_state(&connection).await, connected, "rolled back");
     assert!(is_fenced(&connection, "script_session").await);
+    // After a run that is always rolled back: every statement succeeds,
+    // and still nothing is committed and the session is put back.
+    let outcome = rolled_back(&connection, &leaves).await.unwrap();
+    assert_eq!(outcome.end, ScriptEnd::RolledBack);
+    assert_eq!(outcome.broken, None);
+    assert_eq!(
+        session_state(&connection).await,
+        connected,
+        "always rolled back"
+    );
     assert_eq!(
         counted(&admin, "SELECT count(*) FROM script_session").await,
         1
@@ -2403,6 +2413,116 @@ async fn a_run_that_writes_leaves_the_session_as_it_connected() {
         .batch_execute("DROP TABLE script_session")
         .await
         .unwrap();
+}
+
+/// Runs `text` as a write that is always rolled back, with a fresh stop
+/// flag.
+async fn rolled_back(connection: &Connection, text: &str) -> tabletist_db::Result<ScriptOutcome> {
+    within(connection.run_script(
+        &script(text),
+        u32::MAX,
+        ScriptMode::WriteRolledBack,
+        &StopFlag::new(),
+    ))
+    .await
+}
+
+#[tokio::test]
+async fn explain_analyze_of_a_write_is_refused_read_only_and_measured_rolled_back() {
+    let Some(connection) = connect_as(Access::Writable).await else {
+        return;
+    };
+    let admin = admin().await;
+    scratch(&admin, "explain_rolled_back").await;
+    admin
+        .batch_execute("INSERT INTO explain_rolled_back SELECT generate_series(1, 20)")
+        .await
+        .unwrap();
+    let text = "EXPLAIN (ANALYZE, BUFFERS) UPDATE explain_rolled_back SET n = n + 100";
+    // In the read-only transaction PostgreSQL refuses it as a write.
+    let refused = run(&connection, text, u32::MAX).await.unwrap();
+    assert!(
+        matches!(
+            &refused.results[0].outcome,
+            StatementOutcome::Error { error: Error::Query { code: Some(code), .. }, .. }
+                if code == "25006"
+        ),
+        "{refused:?}"
+    );
+    // Rolled back, it runs and its plan reads as measured.
+    let measured = rolled_back(&connection, text).await.unwrap();
+    assert_eq!(measured.end, ScriptEnd::RolledBack);
+    assert_eq!(measured.broken, None);
+    let StatementOutcome::Rows {
+        columns,
+        rows,
+        truncated,
+        ..
+    } = &measured.results[0].outcome
+    else {
+        panic!("{measured:?}");
+    };
+    let ResultPlan::Plan { plan, .. } =
+        read_result(tabletist_db::Dialect::Postgres, columns, rows, *truncated)
+    else {
+        panic!("no plan in {rows:?}");
+    };
+    assert!(plan.analyzed());
+    assert!(plan.execution_ms.is_some());
+    // Nothing of it stayed.
+    assert_eq!(
+        counted(
+            &admin,
+            "SELECT count(*) FROM explain_rolled_back WHERE n > 100"
+        )
+        .await,
+        0
+    );
+    // The session is put back: its next read-only run still refuses a write.
+    assert!(is_fenced(&connection, "explain_rolled_back").await);
+    admin
+        .batch_execute("DROP TABLE explain_rolled_back")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn plain_explain_of_a_write_runs_in_the_read_only_transaction() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let plan = explained(&connection, "EXPLAIN UPDATE big SET bucket = 0").await;
+    assert!(!plan.analyzed());
+    assert!(!plan.nodes.is_empty());
+}
+
+#[tokio::test]
+async fn a_rolled_back_write_run_is_refused_on_a_read_only_postgres_session() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    assert_eq!(
+        rolled_back(&connection, "EXPLAIN (ANALYZE) UPDATE big SET bucket = 0").await,
+        Err(Error::ReadOnly)
+    );
+}
+
+#[tokio::test]
+async fn a_rolled_back_run_that_fails_ends_rolled_back_with_its_error() {
+    let Some(connection) = connect_as(Access::Writable).await else {
+        return;
+    };
+    let outcome = rolled_back(
+        &connection,
+        "EXPLAIN (ANALYZE) UPDATE no_such_table SET n = 1",
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.end, ScriptEnd::RolledBack);
+    assert!(matches!(
+        outcome.results[0].outcome,
+        StatementOutcome::Error { .. }
+    ));
 }
 
 use std::future::Future;
