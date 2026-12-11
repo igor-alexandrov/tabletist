@@ -317,10 +317,7 @@ fn the_terminal_assistants_rows_are_described_by_their_hints() {
         &mut harness,
         SettingsPane::Assistant,
         &[
-            (
-                OptionId::AiEnabled,
-                Some("off until a provider is set · your own account"),
-            ),
+            (OptionId::AiEnabled, Some("your own account")),
             (
                 OptionId::AiProvider,
                 Some("openai and local models: coming soon"),

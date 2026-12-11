@@ -1857,9 +1857,7 @@ fn hint(ui: &Ui, option: OptionId, settings: &Settings, skin: &Skin) -> Text {
         OptionId::ConfirmCloseEdits => Text::new(look),
         OptionId::IdleDisconnect => dim(&skin.say(msgid("tabs reconnect on use"))),
         OptionId::AgentsOn => dim(&skin.say(msgid("while tabletist is open"))),
-        OptionId::AiEnabled => {
-            dim(&skin.say(msgid("off until a provider is set · your own account")))
-        }
+        OptionId::AiEnabled => dim(&skin.say(msgid("your own account"))),
         OptionId::AiProvider => dim(&skin.say(msgid("openai and local models: coming soon"))),
         // The key that shows the log, from this row, where there is a
         // window to show it in.

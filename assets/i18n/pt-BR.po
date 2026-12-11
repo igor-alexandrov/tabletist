@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-11 13:43-0500\n"
+"POT-Creation-Date: 2026-12-11 15:06-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -10641,10 +10641,6 @@ msgid "now: {name} · switches with omarchy-theme"
 msgstr "agora: {name} · muda com omarchy-theme"
 
 #: src/ui/settings/terminal.rs
-msgid "off until a provider is set · your own account"
-msgstr "desativado até um provedor ser definido · sua própria conta"
-
-#: src/ui/settings/terminal.rs
 msgid "on a row"
 msgstr "em uma linha"
 
@@ -10795,6 +10791,10 @@ msgstr "remover atribuição"
 #: src/ui/settings/terminal.rs
 msgid "while tabletist is open"
 msgstr "enquanto o tabletist estiver aberto"
+
+#: src/ui/settings/terminal.rs
+msgid "your own account"
+msgstr "sua própria conta"
 
 #: src/ui/settings/terminal.rs
 #, rust-format

@@ -100,7 +100,29 @@ pub(super) fn said(
     keychain: bool,
     locale: Locale,
 ) -> Option<Said> {
-    let kept = from == AiKeyFrom::Keyring;
+    told(phase, hint, from == AiKeyFrom::Keyring, keychain, locale)
+}
+
+/// The same for a row that names the key's source itself, as the terminal
+/// look's does: where the key is stored is left unsaid.
+pub(super) fn said_beside_its_source(
+    phase: &Phase,
+    hint: Option<&str>,
+    keychain: bool,
+    locale: Locale,
+) -> Option<Said> {
+    told(phase, hint, false, keychain, locale)
+}
+
+/// What is said of the key in `phase`; `kept` is whether to say where it
+/// is stored.
+fn told(
+    phase: &Phase,
+    hint: Option<&str>,
+    kept: bool,
+    keychain: bool,
+    locale: Locale,
+) -> Option<Said> {
     let (text, more, tone) = match phase {
         Phase::Idle if kept && hint.is_some() => {
             let text = if keychain {

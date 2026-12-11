@@ -593,16 +593,26 @@ fn the_status_says_each_outcome_and_an_error_is_told_at_once() {
                 field.placeholder()
             );
         }
+        // The terminal row names the keyring itself and does not repeat it.
         let words = said("Stored in the Keychain", "Stored in the keyring");
-        let stored = found(&tree, &words, Role::Label).expect("stored");
-        assert_eq!(stored.live(), Some(Live::Polite), "{}", look.name);
+        let stored = found(&tree, &words, Role::Label);
+        if look.terminal {
+            assert!(stored.is_none(), "the keyring is named once");
+        } else {
+            let stored = stored.expect("stored");
+            assert_eq!(stored.live(), Some(Live::Polite), "{}", look.name);
+        }
 
         harness.app.assistant.phase = AssistantPhase::Works;
         let tree = harness.settle();
-        let words = said(
-            "✓ Works · stored in the Keychain",
-            "✓ Works · stored in the keyring",
-        );
+        let words = if look.terminal {
+            look.label("✓ Works")
+        } else {
+            said(
+                "✓ Works · stored in the Keychain",
+                "✓ Works · stored in the keyring",
+            )
+        };
         let works = found(&tree, &words, Role::Label).expect("works");
         assert_eq!(works.live(), Some(Live::Polite), "{}", look.name);
 

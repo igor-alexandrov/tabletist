@@ -15,7 +15,7 @@ use crate::typography::{Text, TextRole};
 use crate::ui::widgets::{self, ButtonSpec};
 use crate::update::release::Os;
 
-use super::assistant::{Said, Status, Tone, offered, said, stepped_model};
+use super::assistant::{Said, Status, Tone, offered, said_beside_its_source, stepped_model};
 use super::terminal::{
     ROW_SIDE, Skin, columns, describe, heading, key, option_row, painted, row_frame, widths,
 };
@@ -200,10 +200,10 @@ fn key_row(
         return;
     }
     let keychain = look.keychain(Os::current());
-    let said = said(
+    // The row names the source itself, so the words do not repeat it.
+    let said = said_beside_its_source(
         &assistant.phase,
         assistant.hint.as_deref(),
-        from,
         keychain,
         locale,
     );
