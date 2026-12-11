@@ -893,6 +893,8 @@ impl Places {
             Some(open) if y >= self.top(open + 1) => {
                 open + 1 + ((y - self.top(open + 1)) / self.line) as usize
             }
+            // Inside its details: still its line.
+            Some(open) if y >= self.top(open) => open,
             _ => (y / self.line) as usize,
         }
     }
@@ -1550,4 +1552,30 @@ pub fn switch(
         None => at.left(),
     };
     (left, key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_height_inside_open_details_is_on_their_line() {
+        let places = Places {
+            line: 36.0,
+            open: Some(0),
+            extra: 300.0,
+        };
+        assert_eq!(places.at(10.0), 0);
+        assert_eq!(places.at(180.0), 0);
+        assert_eq!(places.at(335.0), 0);
+        assert_eq!(places.at(336.0), 1);
+        assert_eq!(places.at(336.0 + 36.0 * 2.5), 3);
+        let places = Places {
+            open: Some(4),
+            ..places
+        };
+        assert_eq!(places.at(36.0 * 3.5), 3);
+        assert_eq!(places.at(36.0 * 4.0 + 200.0), 4);
+        assert_eq!(places.at(36.0 * 5.0 + 300.0), 5);
+    }
 }

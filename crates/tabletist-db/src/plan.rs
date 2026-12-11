@@ -426,14 +426,12 @@ impl Plan {
     /// parameter: `$1` is not in `$10`.
     fn names_any(&self, at: usize, names: &[String]) -> bool {
         self.nodes[at].properties.iter().any(|property| {
+            let value = property.value.as_str();
             names.iter().any(|name| {
-                property
-                    .value
-                    .match_indices(name.as_str())
-                    .any(|(start, _)| {
-                        !property.value[start + name.len()..]
-                            .starts_with(|c: char| c.is_ascii_digit())
-                    })
+                value.match_indices(name.as_str()).any(|(start, _)| {
+                    !value[start + name.len()..].starts_with(|c: char| c.is_ascii_digit())
+                        && !quoted_at(value, start)
+                })
             })
         })
     }
@@ -558,6 +556,21 @@ pub enum Summary {
 /// Whether `node` is a Gather or a Gather Merge.
 fn is_gather(node: &Node) -> bool {
     matches!(node.operation.as_str(), "Gather" | "Gather Merge")
+}
+
+/// Whether byte `at` of `text` is inside a string constant ('…') or a
+/// quoted name ("…"). A doubled quote inside closes and opens again, so
+/// it counts out right.
+fn quoted_at(text: &str, at: usize) -> bool {
+    let mut open = None;
+    for c in text[..at].chars() {
+        match (open, c) {
+            (None, '\'' | '"') => open = Some(c),
+            (Some(quote), c) if c == quote => open = None,
+            _ => {}
+        }
+    }
+    open.is_some()
 }
 
 /// What an InitPlan's readers name it by: its parameters, `$0` and `$1`
@@ -1531,6 +1544,21 @@ Execution Time: 1.0 ms
         let plan = Plan::from_text(text).unwrap();
         assert_times(&plan, &[0.5, 100.0], 100.5);
         assert_eq!(plan.hottest, Some(1));
+    }
+
+    #[test]
+    fn a_parameter_in_a_quoted_string_is_not_read() {
+        // '$0' is text, not the parameter: the scan does not read it, so
+        // the InitPlan's time comes off the node it hangs under.
+        let text =
+            "Aggregate  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..111.0 rows=1 loops=1)
+  InitPlan 1 (returns $0)
+    ->  Seq Scan on publishers  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..100.0 rows=1 loops=1)
+  ->  Seq Scan on books  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..10.0 rows=1 loops=1)
+        Filter: ((title = '$0'::text) AND (\"$0\" > 1))
+";
+        let plan = Plan::from_text(text).unwrap();
+        assert_times(&plan, &[1.0, 100.0, 10.0], 111.0);
     }
 
     const READ_BELOW: &str = "Hash Join  (cost=0.00..1.00 rows=1 width=4) (actual time=0.0..150.0 rows=1 loops=1)
