@@ -169,6 +169,9 @@ impl App {
                         key: None,
                     }));
             }
+            // A key being kept is tested when the keyring answers: a test
+            // started now would drop that answer.
+            Action::TestAiKey if matches!(self.assistant.phase, Phase::Keeping { .. }) => {}
             Action::TestAiKey => self.test_ai_key(),
             Action::SetAiModel(model) => {
                 let model = match model {
@@ -229,7 +232,12 @@ impl App {
                     return;
                 }
                 match result {
-                    Ok(()) => self.test_ai_key(),
+                    Ok(()) => {
+                        // The keyring holds this key now, whatever its
+                        // test says: the look tells its end.
+                        self.look_for_ai_key();
+                        self.test_ai_key();
+                    }
                     Err(said) => self.assistant.phase = Phase::Keyring(said),
                 }
             }
@@ -253,8 +261,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::Phase;
-    use crate::assistant::provider::Model;
-    use crate::backend::{AssistantCommand, AssistantEvent, Command, Event, Tested};
+    use crate::assistant::provider::{Failed, Model};
+    use crate::backend::{AssistantCommand, AssistantEvent, Command, Event, TestFailed, Tested};
     use crate::model::{Action, SettingsPane};
     use crate::secrets::SecretString;
     use crate::settings::AiKeyFrom;
@@ -348,6 +356,25 @@ mod tests {
             .app
             .apply(Action::SaveAiKey(SecretString(KEY.into())));
         asked(harness)
+    }
+
+    /// The keyring kept the key saved as `keep`: the look and the test
+    /// that follow, by what each asked.
+    fn kept_and_asked(harness: &mut Harness, keep: u64) -> (u64, u64) {
+        let before = sent(harness).len();
+        kept(harness, keep, Ok(()));
+        match sent(harness)[before..] {
+            [
+                AssistantCommand::Look { asked: look, .. },
+                AssistantCommand::Test { asked: test, .. },
+            ] => (*look, *test),
+            ref other => panic!("not a look and a test: {} sent", other.len()),
+        }
+    }
+
+    fn refused(harness: &mut Harness, asked: u64) {
+        let result = Err(TestFailed::Provider(Failed::Refused { said: None }));
+        answer(harness, AssistantEvent::Tested { asked, result });
     }
 
     /// The settings file comes to name a command for the key.
@@ -559,5 +586,54 @@ mod tests {
                 .all(|sent| matches!(sent, AssistantCommand::Look { .. }))
         );
         assert!(!harness.app.assistant.testing());
+    }
+
+    #[test]
+    fn a_saved_key_the_provider_refuses_shows_its_own_end() {
+        let mut harness = harness();
+        on_the_pane(&mut harness);
+        let look = asked(&harness);
+        looked(&mut harness, look, Ok(Some("4f2a")));
+        let keep = save(&mut harness);
+        let (look, test) = kept_and_asked(&mut harness, keep);
+        // The keyring holds the new key whatever its test says.
+        looked(&mut harness, look, Ok(Some("9zzz")));
+        assert_eq!(harness.app.assistant.phase, Phase::Testing { asked: test });
+        refused(&mut harness, test);
+        assert_eq!(harness.app.assistant.hint.as_deref(), Some("9zzz"));
+        assert!(matches!(harness.app.assistant.phase, Phase::Failed(_)));
+    }
+
+    #[test]
+    fn a_first_key_the_provider_refuses_is_known_to_be_kept() {
+        let mut harness = harness();
+        on_the_pane(&mut harness);
+        let look = asked(&harness);
+        looked(&mut harness, look, Ok(None));
+        let keep = save(&mut harness);
+        let (look, test) = kept_and_asked(&mut harness, keep);
+        // The test answers first here, and the look after it.
+        refused(&mut harness, test);
+        assert_eq!(harness.app.assistant.hint, None);
+        looked(&mut harness, look, Ok(Some("9zzz")));
+        assert_eq!(harness.app.assistant.hint.as_deref(), Some("9zzz"));
+        assert!(matches!(harness.app.assistant.phase, Phase::Failed(_)));
+        assert!(!harness.app.assistant.ready());
+    }
+
+    #[test]
+    fn a_test_asked_for_while_the_key_is_kept_waits_for_the_keyring() {
+        let mut harness = harness();
+        on_the_pane(&mut harness);
+        let keep = save(&mut harness);
+        harness.app.apply(Action::TestAiKey);
+        assert_eq!(tests_sent(&harness), 0);
+        kept(&mut harness, keep, Err("locked"));
+        assert_eq!(harness.app.assistant.phase, Phase::Keyring("locked".into()));
+
+        let keep = save(&mut harness);
+        harness.app.apply(Action::TestAiKey);
+        kept(&mut harness, keep, Ok(()));
+        assert_eq!(tests_sent(&harness), 1);
     }
 }

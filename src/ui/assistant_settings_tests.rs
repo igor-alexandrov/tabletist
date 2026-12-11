@@ -415,13 +415,20 @@ fn press(harness: &mut Harness, label: &str, role: Role) {
     ask(harness, label, role, accesskit::Action::Click);
 }
 
-/// The API key's field: a password's, named by the label over it.
+/// The API key's field: the pane's one password, named by the label over
+/// it. The OpenAI card's small print reads "API key" too, and names
+/// nothing.
 fn key_field(tree: &TreeUpdate) -> Option<(accesskit::NodeId, &Node)> {
-    let named = crate::testing::node(tree, "API key", Role::Label)?;
-    tree.nodes
+    let (id, field) = tree
+        .nodes
         .iter()
-        .find(|(_, node)| node.role() == Role::PasswordInput && node.labelled_by().contains(&named))
-        .map(|(id, node)| (*id, node))
+        .find(|(_, node)| node.role() == Role::PasswordInput)?;
+    let named = field.labelled_by().iter().any(|by| {
+        tree.nodes
+            .iter()
+            .any(|(at, node)| at == by && node.label().or_else(|| node.value()) == Some("API key"))
+    });
+    named.then_some((*id, field))
 }
 
 /// Gives the key's field the keyboard and types `text` into it.
@@ -489,20 +496,22 @@ fn the_desktop_pane_has_its_rows_and_test_tests() {
     let mut harness = harness(Look::macos());
     on_the_pane(&mut harness);
     for text in [
-        "AI assistant",
         "Provider",
         "Anthropic",
         "Claude models · API key",
         "OpenAI",
         "Local model",
         "Coming soon",
-        "API key",
         "Model",
         "Test the key to list its models",
     ] {
         assert!(harness.has(text), "{text}");
     }
     let tree = harness.settle();
+    // The pane's title, which the list's entry of the pane is not: that
+    // one is a button.
+    assert!(found(&tree, "AI assistant", Role::Label).is_some());
+    // The field, under its own label.
     assert!(key_field(&tree).is_some());
     // Anthropic is the one chosen, and the others are no choices.
     let chosen = found(&tree, "Anthropic", Role::RadioButton).expect("the provider");
@@ -850,4 +859,85 @@ fn the_keyboard_reaches_every_control_of_the_desktop_pane() {
     for soon in ["OpenAI", "Local model"] {
         assert!(!reached.iter().any(|name| name == soon), "{soon}");
     }
+}
+
+#[test]
+fn a_key_typed_and_left_is_not_brought_back_by_undo() {
+    let mut harness = harness(Look::macos());
+    on_the_pane(&mut harness);
+    type_key(&mut harness, KEY);
+    // Long enough for the field to keep the text as a step to undo to.
+    for _ in 0..4 {
+        harness.finish_animations();
+    }
+    assert_eq!(typed(&harness), KEY);
+    harness.app.apply(Action::CloseDialog);
+    harness.settle();
+    assert!(harness.app.dialog.is_none());
+    on_the_pane(&mut harness);
+    type_key(&mut harness, "");
+    harness.press(egui::Key::Z, egui::Modifiers::COMMAND);
+    assert_eq!(typed(&harness), "");
+    let tree = harness.settle();
+    let (_, field) = key_field(&tree).expect("the key's field");
+    assert_eq!(field.value(), Some(""));
+    // Nor by redo.
+    harness.press(egui::Key::Y, egui::Modifiers::COMMAND);
+    assert_eq!(typed(&harness), "");
+}
+
+#[test]
+fn blanks_in_the_field_leave_the_kept_key_shown_and_removable() {
+    let mut harness = with_a_key();
+    type_key(&mut harness, " ");
+    let tree = harness.settle();
+    assert!(found(&tree, "Remove the API key", Role::Button).is_some());
+    // The field stays empty, so the kept key's end still shows in it.
+    let (_, field) = key_field(&tree).expect("the key's field");
+    assert_eq!(field.value(), Some(""));
+    assert!(
+        field
+            .placeholder()
+            .is_some_and(|hint| hint.ends_with("4f2a"))
+    );
+    press(&mut harness, "Remove the API key", Role::Button);
+    assert!(matches!(
+        sent(&harness).last(),
+        Some(AssistantCommand::Keep { key: None, .. })
+    ));
+}
+
+#[test]
+fn with_the_assistant_off_the_key_and_the_model_are_still_set_up() {
+    let mut harness = harness(Look::macos());
+    harness
+        .app
+        .apply(Action::SetOption(crate::settings::OptionValue::AiEnabled(
+            false,
+        )));
+    harness.settle();
+    assert!(!harness.app.settings.ai_enabled);
+    on_the_pane(&mut harness);
+    let tree = harness.settle();
+    let (_, field) = key_field(&tree).expect("the key's field");
+    assert!(!field.is_disabled());
+    for (label, role) in [
+        ("Test the API key", Role::Button),
+        ("Model", Role::ComboBox),
+    ] {
+        let control = found(&tree, label, role).unwrap_or_else(|| panic!("no {label}"));
+        assert!(!control.is_disabled(), "{label}");
+    }
+    // A key is typed, kept and tested as with the assistant on.
+    type_key(&mut harness, KEY);
+    assert_eq!(typed(&harness), KEY);
+    press(&mut harness, "Test the API key", Role::Button);
+    let Some(AssistantCommand::Keep { key: Some(key), .. }) = sent(&harness).last() else {
+        panic!("not kept: {:?}", sent(&harness));
+    };
+    assert_eq!(key.0, KEY);
+    // And the model's menu opens.
+    press(&mut harness, "Model", Role::ComboBox);
+    assert!(harness.has("Model Provider default (recommended)"));
+    assert!(!harness.app.settings.ai_enabled);
 }

@@ -481,10 +481,28 @@ fn key_and_model(
     );
 }
 
+/// The dots a kept key shows for all but its end: as many as there is
+/// room for, and never fewer than the least.
+const DOTS: usize = 18;
+const DOTS_MIN: usize = 3;
+
 /// The key ending in `end`, as its field shows one that is kept: dots
-/// for all of it but its last characters.
-fn masked(end: &str) -> String {
-    format!("sk-ant-•••••••••••••••••• {end}")
+/// for all of it but its last characters. Where `room` is less than all
+/// of it takes by `width`, dots go and the end stays: it is what tells
+/// one key from another.
+fn masked(end: &str, room: f32, width: impl Fn(&str) -> f32) -> String {
+    let with = |dots: usize| format!("sk-ant-{} {end}", "•".repeat(dots));
+    let (most, least) = (with(DOTS), with(DOTS_MIN));
+    let (wide, narrow) = (width(&most), width(&least));
+    if wide <= room {
+        return most;
+    }
+    let dot = (wide - narrow) / (DOTS - DOTS_MIN) as f32;
+    if dot <= 0.0 || room <= narrow {
+        return least;
+    }
+    let more = ((room - narrow) / dot).floor() as usize;
+    with(DOTS_MIN + more.min(DOTS - DOTS_MIN))
 }
 
 /// The API key: its masked field with Test beside it, or where a command
@@ -517,13 +535,18 @@ fn key(ui: &mut Ui, status: Status, from: AiKeyFrom, skin: &Skin, actions: &mut 
                 AiKeyFrom::Keyring => {
                     // A kept key shows its end in the empty field.
                     let end = status.assistant.hint.as_deref();
+                    let inside = (room - 20.0).max(0.0);
+                    let wide = |text: &str| {
+                        Text::one(look, TextRole::UiBody, text, palette.faint)
+                            .layout(ui.ctx())
+                            .width()
+                    };
                     let hint = end
                         .filter(|end| !end.is_empty())
-                        .map(masked)
+                        .map(|end| masked(end, inside, wide))
                         .unwrap_or_default();
                     let mut hint = Text::one(look, TextRole::UiBody, &hint, palette.faint);
-                    hint.job_mut().wrap =
-                        egui::text::TextWrapping::truncate_at_width((room - 20.0).max(0.0));
+                    hint.job_mut().wrap = egui::text::TextWrapping::truncate_at_width(inside);
                     let hint = hint.layout(ui.ctx()).galley;
                     let cell = egui::Layout::left_to_right(egui::Align::Center);
                     let field = ui
@@ -540,7 +563,18 @@ fn key(ui: &mut Ui, status: Status, from: AiKeyFrom, skin: &Skin, actions: &mut 
                     reveal(ui, &field);
                     field_id = Some(field.id);
                     if field.changed() {
+                        // Blanks alone are no key: the field stays empty,
+                        // and shows the kept key's end.
+                        if typed.trim().is_empty() {
+                            typed.clear();
+                        }
                         actions.push(Action::AiKeyTyped(SecretString(typed.clone())));
+                    }
+                    // What the field keeps to undo typing with would bring
+                    // back a key typed and left: Settings closed, or the
+                    // key saved.
+                    if typed.is_empty() && !field.has_focus() {
+                        egui::text_edit::TextEditState::default().store(ui.ctx(), field.id);
                     }
                     entered =
                         field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
@@ -609,7 +643,7 @@ fn key_status(
         locale,
     );
     let removable =
-        from == AiKeyFrom::Keyring && assistant.hint.is_some() && status.typed.is_empty();
+        from == AiKeyFrom::Keyring && assistant.hint.is_some() && status.typed.trim().is_empty();
     let role = TextRole::Secondary;
     let line = role.row_height(ui.ctx(), look.faces);
     let width = ui.available_width();
@@ -907,6 +941,26 @@ mod tests {
             assert_eq!((ring.tone, ring.live()), (Tone::Error, Live::Assertive));
             let chain = english(&phase, None, AiKeyFrom::Keyring, true).unwrap();
             assert_eq!(chain.text, "The Keychain did not answer");
+        }
+    }
+
+    /// A width of one for every character.
+    fn chars(text: &str) -> f32 {
+        text.chars().count() as f32
+    }
+
+    #[test]
+    fn a_masked_key_keeps_its_end_in_a_narrow_field() {
+        // Room for all of it.
+        let wide = masked("4f2a", 100.0, chars);
+        assert_eq!(wide, format!("sk-ant-{} 4f2a", "•".repeat(18)));
+        assert_eq!(masked("4f2a", 30.0, chars), wide);
+        // Fewer dots where there is less.
+        let narrow = masked("4f2a", 20.5, chars);
+        assert_eq!(narrow, "sk-ant-•••••••• 4f2a");
+        // Never under three, whatever the room.
+        for room in [15.0, 4.0, 0.0, -3.0] {
+            assert_eq!(masked("4f2a", room, chars), "sk-ant-••• 4f2a", "{room}");
         }
     }
 }
