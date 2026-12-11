@@ -23,7 +23,8 @@ pub struct Model {
     /// What a request names it by: `claude-opus-5-5`.
     pub id: String,
     /// What a person reads: `Claude Opus 5.5`.
-    #[serde(rename = "display_name")]
+    /// Empty when the provider named none: the id stands in for it.
+    #[serde(default, rename = "display_name")]
     pub name: String,
 }
 
@@ -72,8 +73,9 @@ struct Said {
 /// request that proves a key, with no tokens spent. Blocks for up to
 /// `timeout`.
 pub fn models(base: &str, key: &str, timeout: Duration) -> Result<Vec<Model>, Failed> {
-    // A key no header can carry is no key of the provider's, and is not
-    // sent: the transport's own error could repeat it.
+    // A key that is empty or holds anything but visible ASCII is not one
+    // the provider issues. Sent, it would fail as a malformed header and
+    // read as "unreachable", so it is refused here, unsent.
     if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err(Failed::Refused { said: None });
     }
@@ -115,17 +117,46 @@ pub fn models(base: &str, key: &str, timeout: Duration) -> Result<Vec<Model>, Fa
     let said = || {
         serde_json::from_slice::<Refusal>(&body)
             .ok()
-            .map(|refusal| refusal.error.message)
+            .and_then(|refusal| cap(&refusal.error.message))
     };
     match status {
         200 => serde_json::from_slice::<List>(&body)
-            .map(|list| list.data)
+            .map(|list| {
+                let mut models = list.data;
+                for model in &mut models {
+                    if model.name.is_empty() {
+                        model.name = model.id.clone();
+                    }
+                }
+                models
+            })
             .map_err(|_| Failed::Unreadable),
         401 | 403 => Err(Failed::Refused { said: said() }),
         status => Err(Failed::Status {
             status,
             said: said(),
         }),
+    }
+}
+
+/// The most characters of the provider's words that are kept.
+const SAID_LIMIT: usize = 300;
+
+/// What the provider said, made safe to show: trimmed, control characters
+/// as spaces, at most `SAID_LIMIT` characters (with "…" where cut). `None`
+/// when nothing is left.
+fn cap(said: &str) -> Option<String> {
+    let clean: String = said
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let clean = clean.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    match clean.char_indices().nth(SAID_LIMIT) {
+        Some((end, _)) => Some(format!("{}…", &clean[..end])),
+        None => Some(clean.to_owned()),
     }
 }
 
@@ -139,6 +170,10 @@ mod tests {
         {"id":"claude-opus-5-5","display_name":"Claude Opus 5.5","type":"model"},
         {"id":"claude-haiku-5-5","display_name":"Claude Haiku 5.5","type":"model"}
     ],"has_more":false}"#;
+
+    /// An address nothing listens on: port 1 is below the ephemeral range,
+    /// so no parallel test's port 0 bind is ever handed it.
+    const NOTHING: &str = "http://127.0.0.1:1";
 
     fn answer(status: &str, body: &str) -> String {
         format!(
@@ -217,13 +252,93 @@ mod tests {
 
     #[test]
     fn no_server_is_unreachable() {
-        // A port nothing listens on.
-        let address = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
-        let none = models(&format!("http://{address}"), "k", TIMEOUT).unwrap_err();
+        let none = models(NOTHING, "k", TIMEOUT).unwrap_err();
         assert_eq!(none, Failed::Unreachable);
+    }
+
+    #[test]
+    fn an_entry_without_a_display_name_takes_its_id() {
+        let body = r#"{"data":[{"id":"claude-x"}]}"#;
+        let (url, server) = serve_once(ok(body), Duration::ZERO);
+        let list = models(&base(&url), "k", TIMEOUT).unwrap();
+        server.join().unwrap();
+        assert_eq!(
+            list,
+            vec![Model {
+                id: "claude-x".into(),
+                name: "claude-x".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn what_the_provider_said_is_capped() {
+        let long = "é".repeat(1000);
+        let said = cap(&long).unwrap();
+        assert_eq!(said.chars().count(), SAID_LIMIT + 1);
+        assert!(said.ends_with('…'));
+        assert_eq!(cap("  fine  ").as_deref(), Some("fine"));
+        assert_eq!(
+            cap("one\ntwo\r\n\tthree").as_deref(),
+            Some("one two   three")
+        );
+        assert_eq!(cap(" \n\t "), None);
+        assert_eq!(cap(""), None);
+    }
+
+    #[test]
+    fn a_long_message_arrives_capped() {
+        let body = format!(
+            r#"{{"type":"error","error":{{"message":"{}"}}}}"#,
+            "x".repeat(1000)
+        );
+        let (url, server) = serve_once(answer("500 Internal Server Error", &body), Duration::ZERO);
+        let failed = models(&base(&url), "k", TIMEOUT).unwrap_err();
+        server.join().unwrap();
+        let Failed::Status {
+            status: 500,
+            said: Some(said),
+        } = failed
+        else {
+            panic!("{failed:?}");
+        };
+        assert_eq!(said.chars().count(), SAID_LIMIT + 1);
+    }
+
+    #[test]
+    fn a_redirect_is_not_followed() {
+        let moved = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let (url, server) = serve_once(moved.to_owned(), Duration::ZERO);
+        let failed = models(&base(&url), "sk-ant-test", TIMEOUT).unwrap_err();
+        server.join().unwrap();
+        assert_eq!(
+            failed,
+            Failed::Status {
+                status: 302,
+                said: None
+            }
+        );
+    }
+
+    /// Asks with `key` of a server that must see no connection.
+    fn refused_unsent(key: &str) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let failed = models(&base, key, TIMEOUT).unwrap_err();
+        assert_eq!(failed, Failed::Refused { said: None });
+        let seen = listener.accept().map(|_| ()).unwrap_err();
+        assert_eq!(seen.kind(), std::io::ErrorKind::WouldBlock);
+    }
+
+    #[test]
+    fn an_empty_key_is_refused_unsent() {
+        refused_unsent("");
+    }
+
+    #[test]
+    fn a_key_with_a_space_is_refused_unsent() {
+        refused_unsent("sk-ant sk");
     }
 
     #[test]
@@ -238,21 +353,12 @@ mod tests {
     /// anything of a key.
     #[test]
     fn a_failure_never_prints_the_key() {
-        let (url, server) = serve_once(ok(LIST), Duration::ZERO);
-        let failed = models(&base(&url), "sk-ant-secret\nx", TIMEOUT).unwrap_err();
-        assert_eq!(failed, Failed::Refused { said: None });
+        refused_unsent("sk-ant-secret\nx");
+        let failed = models("http://127.0.0.1:1", "sk-ant-secret\nx", TIMEOUT).unwrap_err();
         assert!(!format!("{failed:?}").contains("sk-ant"), "{failed:?}");
-        // Nothing was asked of the server: let it go with a request of
-        // this test's own.
-        let _ = models(&base(&url), "k", TIMEOUT);
-        let head = server.join().unwrap();
-        assert!(!head.iter().any(|line| line.contains("sk-ant")), "{head:?}");
 
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
-        let failed = models(&format!("http://{port}"), "sk-ant-secret", TIMEOUT).unwrap_err();
+        let failed = models(NOTHING, "sk-ant-secret", TIMEOUT).unwrap_err();
+        assert_eq!(failed, Failed::Unreachable);
         assert!(!format!("{failed:?}").contains("sk-ant"), "{failed:?}");
     }
 }
