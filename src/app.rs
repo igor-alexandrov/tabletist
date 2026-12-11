@@ -5875,6 +5875,8 @@ impl App {
             } => self.written(session, request, result),
             Event::History(event) => self.history_event(event),
             Event::Updates(event) => self.updates_event(event),
+            // The app reads the assistant's answers in the next change.
+            Event::Assistant(_) => {}
             Event::SqlRan {
                 session,
                 request,

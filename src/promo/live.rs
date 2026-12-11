@@ -424,6 +424,7 @@ impl Live {
             | Command::Flush { .. }
             | Command::Agents(_)
             | Command::Updates(_)
+            | Command::Assistant(_)
             | Command::History(
                 HistoryCommand::Clear { .. }
                 | HistoryCommand::Trim { .. }
