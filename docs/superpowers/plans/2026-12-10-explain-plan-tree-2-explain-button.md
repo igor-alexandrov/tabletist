@@ -908,7 +908,7 @@ Use the test module's existing helpers. `here()` is the spec used by the `RanOn`
 
 - [ ] **Step 2: Run them to see them fail**
 
-Run: `~/.cargo/bin/cargo test -p tabletist-core --lib model::tests::explain model::tests::a_run_says model::tests::only_postgres`
+Run: `~/.cargo/bin/cargo test -p tabletist-core --lib -- model::tests::explain model::tests::a_run_says model::tests::only_postgres`
 Expected: FAIL to compile: no `Explained`, `start_explain`, `explain` or `explains`.
 
 - [ ] **Step 3: The types and fields**
@@ -1337,7 +1337,7 @@ Import `tabletist_db::plan::Explain`, `crate::model::ExplainOpen`, `RunMode` and
 
 - [ ] **Step 2: Run them to see them fail**
 
-Run: `~/.cargo/bin/cargo test --lib app::tests::explain app::tests::the_explain_menu`
+Run: `~/.cargo/bin/cargo test --lib -- app::tests::explain app::tests::the_explain_menu`
 Expected: FAIL to compile: no `Action::Explain`.
 
 - [ ] **Step 3: The actions, the dialog and the pick**
@@ -1589,7 +1589,7 @@ If that arm is not in a function that may `return` early, put the rest in an `el
 
 - [ ] **Step 7: Run the tests**
 
-Run: `~/.cargo/bin/cargo test --lib app::tests::explain app::tests::the_explain_menu`
+Run: `~/.cargo/bin/cargo test --lib -- app::tests::explain app::tests::the_explain_menu`
 Expected: PASS (4 tests).
 
 - [ ] **Step 8: Commit**
@@ -2427,7 +2427,7 @@ fn explain_pressed(
 
 - [ ] **Step 7: Run the tests**
 
-Run: `~/.cargo/bin/cargo test --lib ui::explain_button_tests ui::sql_editor`
+Run: `~/.cargo/bin/cargo test --lib -- ui::explain_button_tests ui::sql_editor`
 Expected: PASS. The SQL editor's toolbar tests that measure the bar run on the SQLite fixture, which has no button, so they keep passing. If one fails on PostgreSQL, the button's width is missing from `needs`.
 
 - [ ] **Step 8: Commit**
@@ -2651,7 +2651,7 @@ If the vim mode's label comes first in that `if` chain, put this branch before i
 
 - [ ] **Step 6: Run the tests**
 
-Run: `~/.cargo/bin/cargo test --lib ui::explain_button_tests ui::sql_results ui::sql_editor ui::workspace`
+Run: `~/.cargo/bin/cargo test --lib -- ui::explain_button_tests ui::sql_results ui::sql_editor ui::workspace`
 Expected: PASS.
 
 - [ ] **Step 7: Commit**
@@ -3136,7 +3136,7 @@ If `ConnectSpec`'s database field is named differently, set whatever the `RanOn`
 
 - [ ] **Step 2: Run them to see them fail**
 
-Run: `~/.cargo/bin/cargo test --lib app::tests::a_refused app::tests::run_and_roll app::tests::a_read_only_session_is_asked app::tests::an_answer_for app::tests::a_refusal_while`
+Run: `~/.cargo/bin/cargo test --lib -- app::tests::a_refused app::tests::run_and_roll app::tests::a_read_only_session_is_asked app::tests::an_answer_for app::tests::a_refusal_while`
 Expected: FAIL to compile, then FAIL on the missing question.
 
 - [ ] **Step 3: The refusal opens the question**
@@ -3797,7 +3797,7 @@ On a session that cannot write, the board's first hint would offer what is not t
 
 - [ ] **Step 6: Run the tests**
 
-Run: `~/.cargo/bin/cargo test --lib ui::explain_ask_tests ui::explain_button_tests`
+Run: `~/.cargo/bin/cargo test --lib -- ui::explain_ask_tests ui::explain_button_tests`
 Expected: PASS.
 
 - [ ] **Step 7: Commit**
