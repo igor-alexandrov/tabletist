@@ -426,11 +426,10 @@ impl Plan {
     /// parameter: `$1` is not in `$10`.
     fn names_any(&self, at: usize, names: &[String]) -> bool {
         self.nodes[at].properties.iter().any(|property| {
-            let value = property.value.as_str();
+            let value = unquoted(&property.value);
             names.iter().any(|name| {
                 value.match_indices(name.as_str()).any(|(start, _)| {
                     !value[start + name.len()..].starts_with(|c: char| c.is_ascii_digit())
-                        && !quoted_at(value, start)
                 })
             })
         })
@@ -558,19 +557,24 @@ fn is_gather(node: &Node) -> bool {
     matches!(node.operation.as_str(), "Gather" | "Gather Merge")
 }
 
-/// Whether byte `at` of `text` is inside a string constant ('…') or a
-/// quoted name ("…"). A doubled quote inside closes and opens again, so
-/// it counts out right.
-fn quoted_at(text: &str, at: usize) -> bool {
+/// `text` with each string constant ('…') and quoted name ("…") put
+/// down as one space, quotes and all, in one pass. A doubled quote inside
+/// closes and opens again, so it counts out right.
+fn unquoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
     let mut open = None;
-    for c in text[..at].chars() {
+    for c in text.chars() {
         match (open, c) {
-            (None, '\'' | '"') => open = Some(c),
+            (None, '\'' | '"') => {
+                open = Some(c);
+                out.push(' ');
+            }
+            (None, c) => out.push(c),
             (Some(quote), c) if c == quote => open = None,
             _ => {}
         }
     }
-    open.is_some()
+    out
 }
 
 /// What an InitPlan's readers name it by: its parameters, `$0` and `$1`
