@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-10 15:57-0500\n"
+"POT-Creation-Date: 2026-12-10 22:15-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -8320,6 +8320,14 @@ msgstr "Para onde vai o tempo"
 #: src/ui/plan_view.rs
 msgid "Width"
 msgstr "Largura"
+
+#. Translators: what a grouping step of a query plan groups
+#. by, after its name: "HashAggregate by p.name". {keys} is
+#. PostgreSQL's, as it wrote them.
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "by {keys}"
+msgstr "por {keys}"
 
 #. Translators: a key hint, what `yy` does to a plan
 #. shown in Results: copies all of its text.

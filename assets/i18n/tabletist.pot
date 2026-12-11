@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-10 15:57-0500\n"
+"POT-Creation-Date: 2026-12-10 22:15-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -8110,6 +8110,14 @@ msgstr ""
 #. text PostgreSQL wrote, not as a tree.
 #: src/ui/plan_view.rs src/ui/sql_results.rs src/ui/workspace.rs
 msgid "raw"
+msgstr ""
+
+#. Translators: what a grouping step of a query plan groups
+#. by, after its name: "HashAggregate by p.name". {keys} is
+#. PostgreSQL's, as it wrote them.
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "by {keys}"
 msgstr ""
 
 #: src/ui/plan_view.rs
