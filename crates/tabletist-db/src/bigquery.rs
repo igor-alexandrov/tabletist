@@ -779,8 +779,12 @@ impl Adapter for Conn {
         mode: ScriptMode,
         stop: &StopFlag,
     ) -> Result<ScriptOutcome> {
-        if mode == ScriptMode::Write {
-            return Err(Error::ReadOnly);
+        match mode {
+            ScriptMode::ReadOnly => {}
+            ScriptMode::Write => return Err(Error::ReadOnly),
+            ScriptMode::WriteRolledBack => {
+                return Err(Error::Unsupported(crate::script::ROLLED_BACK_WRITES));
+            }
         }
         let mut outcome = ScriptOutcome::default();
         for text in texts {

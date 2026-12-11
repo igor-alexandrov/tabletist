@@ -8512,7 +8512,9 @@ impl App {
         }
         let wide = match mode {
             tabletist_db::ScriptMode::Write => self.wide_statements(tab, &statements),
-            tabletist_db::ScriptMode::ReadOnly => Vec::new(),
+            tabletist_db::ScriptMode::ReadOnly | tabletist_db::ScriptMode::WriteRolledBack => {
+                Vec::new()
+            }
         };
         if wide.is_empty() {
             self.send_run(tab, id, statements, mode, caps);
@@ -8682,9 +8684,11 @@ impl App {
         // What the switch shows, which the footer names after the run.
         let chosen = match mode {
             tabletist_db::ScriptMode::Write => RunMode::ReadWrite,
-            tabletist_db::ScriptMode::ReadOnly => workspace
-                .sql_tab(id)
-                .map_or(RunMode::ReadOnly, |sql| workspace.run_mode(sql)),
+            tabletist_db::ScriptMode::ReadOnly | tabletist_db::ScriptMode::WriteRolledBack => {
+                workspace
+                    .sql_tab(id)
+                    .map_or(RunMode::ReadOnly, |sql| workspace.run_mode(sql))
+            }
         };
         let Some(sql) = workspace.sql_tab_mut(id) else {
             return;
