@@ -78,6 +78,8 @@ pub(crate) fn label(option: OptionId) -> Msgid {
         OptionId::Commas => msgid("Commas"),
         OptionId::HistoryKeep => msgid("Keep query history"),
         OptionId::UpdatesCheck => msgid("Check for updates"),
+        OptionId::AiEnabled => msgid("AI assistant"),
+        OptionId::AiProvider => msgid("Provider"),
     }
 }
 
@@ -150,7 +152,9 @@ pub(super) fn terminal_label(option: OptionId) -> Msgid {
         | OptionId::Keywords
         | OptionId::Commas
         | OptionId::Language
-        | OptionId::UpdatesCheck => label(option),
+        | OptionId::UpdatesCheck
+        | OptionId::AiEnabled
+        | OptionId::AiProvider => label(option),
     }
 }
 
@@ -224,6 +228,9 @@ pub(super) fn small_print(option: OptionId) -> Option<Msgid> {
         | OptionId::FontSize
         | OptionId::RowHeight
         | OptionId::Zebra => None,
+        // The pane says what the assistant is under its title, and draws
+        // its providers itself.
+        OptionId::AiEnabled | OptionId::AiProvider => None,
     }
 }
 
@@ -423,6 +430,7 @@ pub(super) fn is_on(value: &OptionValue) -> bool {
             | OptionValue::ProductionReadOnly(true)
             | OptionValue::ConfirmCloseEdits(true)
             | OptionValue::AgentsOn(true)
+            | OptionValue::AiEnabled(true)
             | OptionValue::AgentsNotify(true)
             | OptionValue::Zebra(Some(true))
             | OptionValue::ColumnTypes(true)
@@ -727,7 +735,14 @@ pub(super) fn choices(
             (Word(msgid("off")), OptionValue::AgentsOn(false)),
             (Word(msgid("on")), OptionValue::AgentsOn(true)),
         ],
-        OptionId::LogDays | OptionId::IdleDisconnect | OptionId::UpdatesCheck => vec![
+        OptionId::AiEnabled => vec![
+            (Word(msgid("off")), OptionValue::AiEnabled(false)),
+            (Word(msgid("on")), OptionValue::AiEnabled(true)),
+        ],
+        OptionId::LogDays
+        | OptionId::IdleDisconnect
+        | OptionId::UpdatesCheck
+        | OptionId::AiProvider => vec![
             (Word(msgid("fewer")), settings.stepped(option, false)),
             (Word(msgid("more")), settings.stepped(option, true)),
         ],
@@ -918,7 +933,8 @@ pub(super) fn opened(app: &App, row: SettingsRow) -> Option<Vec<Action>> {
         SettingsRow::Option(OptionId::HistoryKeep) => app
             .agents_window()
             .map(|_| vec![Action::ShowHistoryFromSettings]),
-        SettingsRow::Option(_) => None,
+        // The key's field and the model's list are the pane's own.
+        SettingsRow::Option(_) | SettingsRow::AiKey | SettingsRow::AiModel => None,
     }
 }
 

@@ -1351,12 +1351,17 @@ pub enum OptionId {
     HistoryKeep,
     /// How often a check for a newer release runs: `updates.check`.
     UpdatesCheck,
+    /// Whether the assistant may be asked: `ai.enabled`.
+    AiEnabled,
+    /// Whose models it asks: `ai.provider`.
+    AiProvider,
 }
 
 impl OptionId {
     /// Every option, the General pane's, the Appearance pane's, the Editor
-    /// pane's, the Agents pane's and then the Updates pane's.
-    pub const ALL: [OptionId; 41] = [
+    /// pane's, the AI assistant pane's, the Agents pane's and then the
+    /// Updates pane's.
+    pub const ALL: [OptionId; 43] = [
         Self::Language,
         Self::OnLaunch,
         Self::RestoreTabs,
@@ -1394,6 +1399,8 @@ impl OptionId {
         Self::Keywords,
         Self::Commas,
         Self::HistoryKeep,
+        Self::AiEnabled,
+        Self::AiProvider,
         Self::AgentsOn,
         Self::LogDays,
         Self::AgentsNotify,
@@ -1514,6 +1521,9 @@ impl OptionId {
     pub const FORMAT: [OptionId; 2] = [Self::Keywords, Self::Commas];
     /// Its History section, in both looks.
     pub const HISTORY: [OptionId; 1] = [Self::HistoryKeep];
+    /// The AI assistant pane's, in the order it has them. Its key and
+    /// its model are rows of their own, not options.
+    pub const ASSISTANT: [OptionId; 2] = [Self::AiEnabled, Self::AiProvider];
     /// The Agents pane's, in the order it has them.
     pub const AGENTS: [OptionId; 3] = [Self::AgentsOn, Self::LogDays, Self::AgentsNotify];
     /// The Updates pane's. The version to skip has no row: its card's
@@ -1564,6 +1574,8 @@ impl OptionId {
             Self::Commas => Key::Commas,
             Self::HistoryKeep => Key::HistoryKeep,
             Self::UpdatesCheck => Key::UpdatesCheck,
+            Self::AiEnabled => Key::AiEnabled,
+            Self::AiProvider => Key::AiProvider,
         }
     }
 
@@ -1628,6 +1640,8 @@ pub enum OptionValue {
     /// 0 keeps none.
     HistoryKeep(u32),
     UpdatesCheck(UpdateCheck),
+    AiEnabled(bool),
+    AiProvider(AiProvider),
 }
 
 impl OptionValue {
@@ -1705,6 +1719,8 @@ impl OptionValue {
             Self::Commas(_) => OptionId::Commas,
             Self::HistoryKeep(_) => OptionId::HistoryKeep,
             Self::UpdatesCheck(_) => OptionId::UpdatesCheck,
+            Self::AiEnabled(_) => OptionId::AiEnabled,
+            Self::AiProvider(_) => OptionId::AiProvider,
         }
     }
 
@@ -1763,6 +1779,8 @@ impl OptionValue {
             Self::Commas(commas) => settings.commas = commas,
             Self::HistoryKeep(keep) => settings.history_keep = keep.min(Settings::MAX_HISTORY),
             Self::UpdatesCheck(check) => settings.update_check = check,
+            Self::AiEnabled(on) => settings.ai_enabled = on,
+            Self::AiProvider(provider) => settings.ai_provider = provider,
         }
     }
 }
@@ -2167,7 +2185,7 @@ fn key_on_line(text: &str, working: &str, line: usize) -> Option<Key> {
 /// Whether `name` can name a provider's model: something, at most 100
 /// bytes, with no whitespace or control character in it. What the file's
 /// `model` is read by, and what is written by.
-fn is_model(name: &str) -> bool {
+pub fn is_model(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 100
         && !name
@@ -2467,6 +2485,8 @@ impl Settings {
             OptionId::Commas => OptionValue::Commas(self.commas),
             OptionId::HistoryKeep => OptionValue::HistoryKeep(self.history_keep),
             OptionId::UpdatesCheck => OptionValue::UpdatesCheck(self.update_check),
+            OptionId::AiEnabled => OptionValue::AiEnabled(self.ai_enabled),
+            OptionId::AiProvider => OptionValue::AiProvider(self.ai_provider),
         }
     }
 
@@ -2674,6 +2694,10 @@ impl Settings {
                 self.update_check,
                 forward,
             )),
+            OptionId::AiEnabled => OptionValue::AiEnabled(forward),
+            OptionId::AiProvider => {
+                OptionValue::AiProvider(stepped_among(&AiProvider::ALL, self.ai_provider, forward))
+            }
         }
     }
 
@@ -2812,6 +2836,7 @@ impl Settings {
             }
             OptionId::RestoreTabs => Some(OptionValue::RestoreTabs(!self.restore_tabs)),
             OptionId::AgentsOn => Some(OptionValue::AgentsOn(!self.mcp_enabled)),
+            OptionId::AiEnabled => Some(OptionValue::AiEnabled(!self.ai_enabled)),
             OptionId::LogDays => None,
             OptionId::AgentsNotify => Some(OptionValue::AgentsNotify(!self.mcp_notify)),
             // Unset, it is flipped from classic: the window flips the
@@ -2870,7 +2895,8 @@ impl Settings {
             | OptionId::LineNumbers
             | OptionId::Keywords
             | OptionId::HistoryKeep
-            | OptionId::UpdatesCheck => None,
+            | OptionId::UpdatesCheck
+            | OptionId::AiProvider => None,
         }
     }
 
@@ -5707,6 +5733,8 @@ api_key_command = [\"pass\", \"show\", \"ai/anthropic\"]
                 Key::Keywords,
                 Key::Commas,
                 Key::HistoryKeep,
+                Key::AiEnabled,
+                Key::AiProvider,
                 Key::McpEnabled,
                 Key::McpLogDays,
                 Key::McpNotify,
@@ -5718,6 +5746,7 @@ api_key_command = [\"pass\", \"show\", \"ai/anthropic\"]
             &OptionId::GENERAL[..],
             &OptionId::APPEARANCE[..],
             &OptionId::EDITOR[..],
+            &OptionId::ASSISTANT[..],
             &OptionId::AGENTS[..],
             &OptionId::UPDATES[..],
         ]

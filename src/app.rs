@@ -34,6 +34,7 @@ mod editing;
 mod export;
 mod history;
 pub use export::{ExportFacts, ResultFacts};
+mod assistant;
 mod key_picker;
 mod keyboard;
 #[cfg(test)]
@@ -49,6 +50,7 @@ mod source_names;
 mod startup_tests;
 mod updates;
 
+pub use assistant::{Assistant, Phase as AssistantPhase};
 pub use commands::RUNNABLE;
 pub use keyboard::{CHEAT_SHEET, cheat_sheet, keys_list};
 pub use menu::ItemState;
@@ -349,6 +351,10 @@ pub struct App {
     /// which nothing in the person's files lifts. It is applied where the
     /// app tells the backend what to do, never written into those files.
     pub managed: crate::managed::Managed,
+    /// What is known of the AI assistant's key: never the key.
+    pub assistant: Assistant,
+    /// Where a key's test asks: the provider, or a test's server.
+    pub assistant_url: String,
     /// What the checks for updates found, and where the one under way
     /// stands.
     pub updates: crate::update::Updates,
@@ -571,6 +577,8 @@ impl App {
             agents_shown,
             agents_held: Vec::new(),
             managed,
+            assistant: Assistant::default(),
+            assistant_url: crate::assistant::provider::API.to_owned(),
             updates,
             updates_scheduled: false,
             updates_url: crate::update::check::LATEST.to_owned(),
@@ -1103,6 +1111,7 @@ impl App {
     pub fn apply(&mut self, action: Action) {
         self.apply_action(action);
         self.stop_stale_check();
+        self.follow_assistant_pane();
     }
 
     /// Stops the check in full a Files Test started, once the dialog no
@@ -2939,6 +2948,10 @@ impl App {
             | Action::ReportUpdateFailure
             | Action::UpdateNow
             | Action::AnswerUpdateQuestion(_) => self.update_action(action),
+            Action::SaveAiKey(_)
+            | Action::ForgetAiKey
+            | Action::TestAiKey
+            | Action::SetAiModel(_) => self.assistant_action(action),
             Action::ChooseAgentSetup(agent) => {
                 if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
                     dialog.agent = agent;
@@ -5875,8 +5888,7 @@ impl App {
             } => self.written(session, request, result),
             Event::History(event) => self.history_event(event),
             Event::Updates(event) => self.updates_event(event),
-            // The app reads the assistant's answers in the next change.
-            Event::Assistant(_) => {}
+            Event::Assistant(event) => self.assistant_event(event),
             Event::SqlRan {
                 session,
                 request,

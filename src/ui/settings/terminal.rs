@@ -241,6 +241,11 @@ pub(super) fn show(
                             actions,
                         );
                     }
+                    // Its two options. The key's and the model's rows are
+                    // drawn in the next change.
+                    SettingsPane::Assistant => {
+                        assistant_rows(ui, settings, row, skin, actions);
+                    }
                     SettingsPane::Agents => {
                         agent_rows(ui, asked.server, settings, row, skin, actions);
                     }
@@ -602,6 +607,35 @@ fn rows(ui: &mut Ui, settings: &Settings, cursor: usize, skin: &Skin, actions: &
             );
             index += 1;
         }
+    }
+}
+
+/// The AI assistant pane's options, a row each under its heading.
+fn assistant_rows(
+    ui: &mut Ui,
+    settings: &Settings,
+    cursor: usize,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    let room = ui.available_width() - 2.0 * ROW_SIDE;
+    let columns = columns(
+        ui,
+        room,
+        widths(ui, &OptionId::ASSISTANT, settings, skin),
+        skin,
+    );
+    heading(ui, msgid("Assistant"), 8.0, skin);
+    for (index, option) in OptionId::ASSISTANT.into_iter().enumerate() {
+        option_row(
+            ui,
+            (index, option),
+            index == cursor,
+            columns,
+            settings,
+            skin,
+            actions,
+        );
     }
 }
 
@@ -1260,7 +1294,8 @@ fn value_width(ui: &Ui, option: OptionId, settings: &Settings, skin: &Skin) -> f
         | OptionId::Timeout
         | OptionId::Indent
         | OptionId::HistoryKeep
-        | OptionId::UpdatesCheck => {
+        | OptionId::UpdatesCheck
+        | OptionId::AiProvider => {
             let value = stepped_text(option, settings, skin);
             match range(option, skin) {
                 Some(range) => width(&format!("‹ {value} › {range}")),
@@ -1294,6 +1329,7 @@ fn value_width(ui: &Ui, option: OptionId, settings: &Settings, skin: &Skin) -> f
         | OptionId::ProductionReadOnly
         | OptionId::ConfirmCloseEdits
         | OptionId::AgentsOn
+        | OptionId::AiEnabled
         | OptionId::AgentsNotify
         | OptionId::Zebra
         | OptionId::ColumnTypes
@@ -1351,6 +1387,8 @@ fn stepped_text(option: OptionId, settings: &Settings, skin: &Skin) -> String {
         },
         // As the file writes it: `daily`.
         OptionId::UpdatesCheck => settings.update_check.name().to_owned(),
+        // And `anthropic`.
+        OptionId::AiProvider => settings.ai_provider.name().to_owned(),
         // A connection by its name as it is saved, and where it points:
         // three of one name are told apart.
         OptionId::OnLaunch => {
@@ -1523,6 +1561,7 @@ pub(super) fn option_row(
                 | OptionId::Indent
                 | OptionId::HistoryKeep
                 | OptionId::UpdatesCheck
+                | OptionId::AiProvider
         )
     {
         let name = super::said(ui.ctx(), skin.look, locale, terminal_label(option));
@@ -1556,7 +1595,8 @@ pub(super) fn option_row(
         | OptionId::Timeout
         | OptionId::Indent
         | OptionId::HistoryKeep
-        | OptionId::UpdatesCheck => stepper(ui, cell, option, settings, skin, actions),
+        | OptionId::UpdatesCheck
+        | OptionId::AiProvider => stepper(ui, cell, option, settings, skin, actions),
         // Nothing to step to: a name is set in the file.
         OptionId::Font => {
             let value = Text::one(
@@ -1590,6 +1630,7 @@ pub(super) fn option_row(
         | OptionId::ProductionReadOnly
         | OptionId::ConfirmCloseEdits
         | OptionId::AgentsOn
+        | OptionId::AiEnabled
         | OptionId::AgentsNotify
         | OptionId::Zebra
         | OptionId::ColumnTypes
@@ -1816,6 +1857,10 @@ fn hint(ui: &Ui, option: OptionId, settings: &Settings, skin: &Skin) -> Text {
         OptionId::ConfirmCloseEdits => Text::new(look),
         OptionId::IdleDisconnect => dim(&skin.say(msgid("tabs reconnect on use"))),
         OptionId::AgentsOn => dim(&skin.say(msgid("while tabletist is open"))),
+        OptionId::AiEnabled => {
+            dim(&skin.say(msgid("off until a provider is set · your own account")))
+        }
+        OptionId::AiProvider => dim(&skin.say(msgid("openai and local models: coming soon"))),
         // The key that shows the log, from this row, where there is a
         // window to show it in.
         OptionId::LogDays if !skin.window => dim(&skin.say(msgid("on this computer"))),

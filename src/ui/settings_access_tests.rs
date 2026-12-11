@@ -252,6 +252,11 @@ fn described_by_hints(
     let tree = harness.settle();
     let mut seen = Vec::new();
     for option in OptionId::ALL {
+        // The assistant's switch is named as its pane is in the list of
+        // panes, which every pane shows: its row is its own pane's.
+        if option == OptionId::AiEnabled && shown != SettingsPane::Assistant {
+            continue;
+        }
         let found = controls(&tree, &name(harness, option));
         if found.is_empty() {
             continue;

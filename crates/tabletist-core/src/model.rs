@@ -1219,6 +1219,15 @@ pub enum Action {
     /// menu's Check for Updates…, `c`, `:update`. A version the settings
     /// skip is offered by a check asked for.
     CheckForUpdates,
+    /// Keep this API key in the keyring, then test it. Its `Debug` never
+    /// prints the key.
+    SaveAiKey(crate::secrets::SecretString),
+    /// Forget the kept key.
+    ForgetAiKey,
+    /// Ask the provider whether the key works: Test, `t`.
+    TestAiKey,
+    /// The model to ask, none for the provider's default.
+    SetAiModel(Option<String>),
     /// Show Settings › Updates and check there now: the menu's Check for
     /// Updates…, quick open's.
     ShowUpdates,
@@ -4475,6 +4484,8 @@ pub enum SettingsPane {
     Editor,
     /// Every command's keys, which can be recorded again.
     Keyboard,
+    /// The AI assistant: its provider, key and model.
+    Assistant,
     /// How agents reach the app. Listed where they can.
     Agents,
     /// Whether a newer version is out, and how often to ask.
@@ -4490,6 +4501,7 @@ impl SettingsPane {
                 Self::Appearance,
                 Self::Editor,
                 Self::Keyboard,
+                Self::Assistant,
                 Self::Agents,
                 Self::Updates,
             ]
@@ -4499,6 +4511,7 @@ impl SettingsPane {
                 Self::Appearance,
                 Self::Editor,
                 Self::Keyboard,
+                Self::Assistant,
                 Self::Updates,
             ]
         }
@@ -4511,6 +4524,7 @@ impl SettingsPane {
             Self::Appearance => crate::i18n::msgid("Appearance"),
             Self::Editor => crate::i18n::msgid("Editor"),
             Self::Keyboard => crate::i18n::msgid("Keyboard"),
+            Self::Assistant => crate::i18n::msgid("AI assistant"),
             Self::Agents => crate::i18n::msgid("Agents"),
             Self::Updates => crate::i18n::msgid("Updates"),
         }
@@ -4522,6 +4536,7 @@ impl SettingsPane {
             Self::General,
             Self::Appearance,
             Self::Editor,
+            Self::Assistant,
             Self::Agents,
             Self::Updates,
         ]
@@ -4531,8 +4546,8 @@ impl SettingsPane {
     }
 
     /// The sections the sheet (macOS, Windows) shows the pane's options
-    /// in, each under its heading (English), in order. The Agents pane
-    /// draws its own, and has none here.
+    /// in, each under its heading (English), in order. The AI assistant
+    /// and Agents panes draw their own, and have none here.
     pub fn sections(self) -> &'static [(crate::i18n::Msgid, &'static [crate::settings::OptionId])] {
         use crate::i18n::{Msgid, msgid};
         use crate::settings::OptionId;
@@ -4564,7 +4579,7 @@ impl SettingsPane {
             Self::General => GENERAL,
             Self::Appearance => APPEARANCE,
             Self::Editor => EDITOR,
-            Self::Keyboard | Self::Agents | Self::Updates => &[],
+            Self::Keyboard | Self::Assistant | Self::Agents | Self::Updates => &[],
         }
     }
 
@@ -4573,6 +4588,7 @@ impl SettingsPane {
     /// by its title, and its Log section has the other two.
     pub fn sheet_options(self) -> Vec<crate::settings::OptionId> {
         match self {
+            Self::Assistant => crate::settings::OptionId::ASSISTANT.to_vec(),
             Self::Agents => crate::settings::OptionId::AGENTS.to_vec(),
             Self::Updates => crate::settings::OptionId::UPDATES.to_vec(),
             Self::Keyboard => Vec::new(),
@@ -4591,6 +4607,7 @@ impl SettingsPane {
             Self::Appearance => &crate::settings::OptionId::APPEARANCE,
             Self::Editor => &crate::settings::OptionId::EDITOR,
             Self::Keyboard => &[],
+            Self::Assistant => &crate::settings::OptionId::ASSISTANT,
             Self::Agents => &crate::settings::OptionId::AGENTS,
             Self::Updates => &crate::settings::OptionId::UPDATES,
         }
@@ -4618,6 +4635,8 @@ impl SettingsPane {
             Self::Editor => &OptionId::EDITOR,
             // Reset all… of its own, which asks first.
             Self::Keyboard => &[],
+            // The key and the model are no options: a reset leaves them.
+            Self::Assistant => &OptionId::ASSISTANT,
             Self::Agents => &[OptionId::LogDays, OptionId::AgentsNotify],
             Self::Updates => &OptionId::UPDATES,
         }
@@ -4671,6 +4690,12 @@ impl SettingsPane {
             ],
             // The pane has a cursor of its own, by row of the keymap.
             Self::Keyboard => &[],
+            Self::Assistant => &[
+                SettingsRow::Option(OptionId::AiEnabled),
+                SettingsRow::Option(OptionId::AiProvider),
+                SettingsRow::AiKey,
+                SettingsRow::AiModel,
+            ],
             Self::Agents => &[
                 SettingsRow::Option(OptionId::AgentsOn),
                 SettingsRow::AgentsStatus,
@@ -4693,6 +4718,10 @@ pub enum SettingsRow {
     AgentsStatus,
     /// What agents may do, which is set in Connections: Enter opens them.
     AgentsAccess,
+    /// The provider's API key: kept, tested.
+    AiKey,
+    /// The model asked.
+    AiModel,
 }
 
 impl SettingsRow {
@@ -4700,7 +4729,7 @@ impl SettingsRow {
     pub fn option(self) -> Option<crate::settings::OptionId> {
         match self {
             Self::Option(option) => Some(option),
-            Self::AgentsStatus | Self::AgentsAccess => None,
+            Self::AgentsStatus | Self::AgentsAccess | Self::AiKey | Self::AiModel => None,
         }
     }
 }

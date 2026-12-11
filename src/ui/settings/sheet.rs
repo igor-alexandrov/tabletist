@@ -269,6 +269,17 @@ pub(super) fn show(
                     skin,
                     actions,
                 ),
+                // Its title and what it is for. Its switch, provider, key
+                // and model are drawn in the next change.
+                SettingsPane::Assistant => content(
+                    &mut pane,
+                    (msgid("AI assistant"), Some(ASSISTANT)),
+                    (&[], Preview::None, None),
+                    &asked.shown,
+                    limit,
+                    skin,
+                    actions,
+                ),
                 SettingsPane::Agents => super::agents::content(
                     &mut pane,
                     &asked.shown,
@@ -411,6 +422,10 @@ const GENERAL: Msgid =
 /// What the Appearance pane says under its title.
 const APPEARANCE: Msgid =
     msgid("Theme, type and how dense the grid is. The preview updates as you change things.");
+/// What the AI assistant pane says under its title.
+const ASSISTANT: Msgid = msgid(
+    "Write queries in plain language and get plan explanations. Uses your own provider account; Tabletist runs no servers in between.",
+);
 
 /// The preview that ends a pane, where it has one.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1082,14 +1097,16 @@ fn control_height(option: OptionId, look: &Look) -> f32 {
         | OptionId::ProductionReadOnly
         | OptionId::ConfirmCloseEdits
         | OptionId::AgentsOn
+        | OptionId::AiEnabled
         | OptionId::AgentsNotify
         | OptionId::Zebra
         | OptionId::ColumnTypes => SWITCH,
         OptionId::LogDays | OptionId::IdleDisconnect | OptionId::UpdatesCheck => {
             look.control_height
         }
-        // The Theme section is tiles, drawn on their own: no row's.
-        OptionId::Theme => 0.0,
+        // The Theme section is tiles, drawn on their own: no row's. So
+        // are the AI assistant's providers.
+        OptionId::Theme | OptionId::AiProvider => 0.0,
     }
 }
 
@@ -1434,6 +1451,7 @@ fn control(
         | OptionId::ProductionReadOnly
         | OptionId::ConfirmCloseEdits
         | OptionId::AgentsOn
+        | OptionId::AiEnabled
         | OptionId::AgentsNotify
         | OptionId::Zebra
         | OptionId::ColumnTypes
@@ -1492,8 +1510,9 @@ fn control(
                 info
             });
         }
-        // The Theme section is tiles, drawn on their own: no row's.
-        OptionId::Theme => {}
+        // The Theme section is tiles, drawn on their own: no row's. So
+        // are the AI assistant's providers.
+        OptionId::Theme | OptionId::AiProvider => {}
     }
 }
 
@@ -1975,7 +1994,9 @@ fn hint(ui: &Ui, at: egui::Pos2, right: f32, option: OptionId, settings: &Settin
         | OptionId::Wrap
         | OptionId::Keywords
         | OptionId::Commas
-        | OptionId::HistoryKeep => return,
+        | OptionId::HistoryKeep
+        | OptionId::AiEnabled
+        | OptionId::AiProvider => return,
     };
     let text = text.layout(ui.ctx());
     if at.x + text.width() <= right {
@@ -2130,6 +2151,7 @@ fn reset_question(pane: SettingsPane) -> Msgid {
         SettingsPane::Editor => msgid("Reset all Editor settings to their defaults?"),
         SettingsPane::Appearance
         | SettingsPane::Keyboard
+        | SettingsPane::Assistant
         | SettingsPane::Agents
         | SettingsPane::Updates => msgid("Reset every option on this tab?"),
     }
