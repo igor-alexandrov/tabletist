@@ -305,6 +305,20 @@ impl Harness {
                     .map(|(id, _)| *id)
             })
             .unwrap_or_else(|| panic!("nothing labelled {label:?}: {:?}", labels(&tree)));
+        self.click_node(target);
+    }
+
+    /// Clicks the widget labelled `label` that has `role`, through
+    /// AccessKit: where two widgets share a name (Settings › Changed in the
+    /// nav and the Keyboard pane's Changed segment), the one meant.
+    pub fn click_as(&mut self, label: &str, role: Role) {
+        let tree = self.settle();
+        let target = node(&tree, label, role)
+            .unwrap_or_else(|| panic!("no {role:?} labelled {label:?}: {:?}", labels(&tree)));
+        self.click_node(target);
+    }
+
+    fn click_node(&mut self, target: NodeId) {
         self.frame(vec![egui::Event::AccessKitActionRequest(
             accesskit::ActionRequest {
                 target_tree: accesskit::TreeId::ROOT,

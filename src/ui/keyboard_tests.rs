@@ -436,7 +436,8 @@ fn the_search_and_changed_cut_the_list() {
     // Changed lists the changed rows, and counts them.
     harness.click(&caps("Format SQL or JSON", "Shift Command F"));
     harness.press(Key::F5, Modifiers::NONE);
-    harness.click("Changed, 1");
+    // The segment: the nav's Settings › Changed has its name too.
+    harness.click_as("Changed, 1", Role::RadioButton);
     assert_eq!(
         rows(&mut harness),
         ["Format SQL or JSON, Editor, F5, changed"]
