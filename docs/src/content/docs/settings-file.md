@@ -126,7 +126,7 @@ api_key = "keyring"
 | `updates.skip` | A version, `"0.4.0"` (a `v` before it is read too): the one **Skip this version** stops offering. An empty string skips none | Not set |
 | `ai.enabled` | `true` or `false`: whether the AI assistant is offered. **Settings › AI assistant** sets up and tests a key either way | `true` |
 | `ai.provider` | `"anthropic"`. Another name is a line that cannot be read | `"anthropic"` |
-| `ai.model` | A model's id as the provider names it, such as `"claude-opus-5-5"`: up to 100 bytes (100 characters of plain Latin text), with no space or control character in it. Another value is a line that cannot be read | Not set: the provider's default |
+| `ai.model` | A model's id as the provider names it, such as `"claude-opus-5-5"`: up to 100 bytes (100 characters of plain Latin text), with no whitespace or control character in it. Another value is a line that cannot be read | Not set: the provider's default |
 | `ai.api_key` | `"keyring"` or `"command"`: where the provider's API key is read from, never the key itself. A key pasted here is a line that cannot be read | `"keyring"` |
 | `ai.api_key_command` | With `api_key = "command"`: the program that prints the key and its arguments, a list of strings, as a connection's [`password_command`](/tabletist/connections-file/) is. A list with a line that cannot be read is ignored whole | Not set |
 | `connections.group_by` | `"groups"` or `"environment"`: how the connection picker heads its connections. Tabletist sets it when you switch the picker between **Groups** and **Environment** :look[(`g` in the Omarchy look)]{omarchy all} | `"groups"` |
