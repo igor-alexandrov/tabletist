@@ -6838,7 +6838,9 @@ impl std::fmt::Debug for Ask {
 }
 
 /// Where an Ask stands. `Debug` is written by hand and prints the length
-/// of what the assistant said, not its words.
+/// of what the assistant or the database said, not its words, and of a
+/// key that could not be read, which of the two places failed and nothing
+/// either said.
 #[derive(Clone, PartialEq, Eq)]
 pub enum AskPhase {
     /// The person types the request.
@@ -6858,6 +6860,7 @@ pub enum AskPhase {
 
 impl std::fmt::Debug for AskPhase {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::backend::{AskFailure, TestFailed};
         match self {
             Self::Typing => f.write_str("Typing"),
             Self::NotSetUp => f.write_str("NotSetUp"),
@@ -6868,8 +6871,17 @@ impl std::fmt::Debug for AskPhase {
                 .finish(),
             Self::Said(said) => f.debug_tuple("Said").field(&said.len()).finish(),
             // A database's words can quote what it holds.
-            Self::Failed(crate::backend::AskFailure::Schema(said)) => {
+            Self::Failed(AskFailure::Schema(said)) => {
                 f.debug_tuple("Failed(Schema)").field(&said.len()).finish()
+            }
+            // A key command's words are what it wrote to stderr, and the
+            // keyring's are its own: either may name the person's account
+            // or echo the key.
+            Self::Failed(AskFailure::Key(TestFailed::Command(_))) => {
+                f.write_str("Failed(Key(Command))")
+            }
+            Self::Failed(AskFailure::Key(TestFailed::Keyring(_))) => {
+                f.write_str("Failed(Key(Keyring))")
             }
             Self::Failed(failure) => f.debug_tuple("Failed").field(failure).finish(),
         }
@@ -6988,6 +7000,27 @@ impl SqlTab {
         if split.is_finite() {
             self.split = split.clamp(0.0, 1.0);
         }
+    }
+
+    /// The suggested block, while the script is still the one it was put
+    /// under. The editor writes `text` itself (Backspace, a paste, a cut,
+    /// an undo, Vim's edits) with no action in between, so `suggestion`
+    /// can be of a script that has moved on: its ranges are then no
+    /// place in `text`. The view and the key reader read the block
+    /// through this and never through the field.
+    pub fn suggested(&self) -> Option<&Suggestion> {
+        self.suggestion
+            .as_ref()
+            .filter(|suggestion| suggestion.with == self.text)
+    }
+
+    /// Makes `text` the whole script, as the app does when it fills an
+    /// editor. A suggested block was of the script before, and so was
+    /// what waited for the editor's undo history: both go.
+    pub fn replace_text(&mut self, text: String) {
+        self.text = text;
+        self.suggestion = None;
+        self.pending_block = None;
     }
 
     /// What a run of this editor is sent with: its limit, as the fetch cap,

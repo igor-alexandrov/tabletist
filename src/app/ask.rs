@@ -6,13 +6,14 @@
 
 use std::time::Instant;
 
-use tabletist_db::agent::{Source, Sources};
+use tabletist_db::agent::{Refusal, Source, Sources};
 use tabletist_db::{ObjectKind, ObjectRef};
 
 use super::App;
 use crate::assistant::context;
-use crate::backend::{AskAnswered, AskFailure, AskJob, Command, RequestId, SessionId, TestFailed};
+use crate::backend::{AskAnswered, AskFailure, AskJob, Command, RequestId, TestFailed};
 use crate::json_part::Engine;
+use crate::managed::Managed;
 use crate::model::{Action, Ask, AskPhase, ConnTabId, SqlTab, Suggestion, TabId, Workspace};
 
 /// The engine's name as the person reads it.
@@ -101,7 +102,10 @@ impl App {
 
     /// Opens the field, or gives the keyboard to one that is open. Not
     /// where the assistant is off, nor on a connection without SQL
-    /// (Redis). The key is looked for where nothing has looked yet.
+    /// (Redis). The key is looked for where nothing has looked yet, and
+    /// an open field that waits for a line, or says no key is set up,
+    /// says what is known of the key now: one may have been set up in
+    /// Settings since.
     fn open_ask(&mut self, tab: ConnTabId, id: TabId) {
         if !self.settings.ai_enabled || !self.has_sql(tab) {
             return;
@@ -120,7 +124,12 @@ impl App {
         sql.completion = None;
         sql.completion_wanted = None;
         match &mut sql.ask {
-            Some(ask) => ask.focus = true,
+            Some(ask) => {
+                ask.focus = true;
+                if matches!(ask.phase, AskPhase::Typing | AskPhase::NotSetUp) {
+                    ask.phase = phase;
+                }
+            }
             None => {
                 sql.ask = Some(Ask {
                     line: String::new(),
@@ -134,7 +143,11 @@ impl App {
     /// Sends the field's line: with the tables it and the script name,
     /// for the session to describe, the names the tree has listed, and
     /// what agents are kept from on this connection. Nothing of an empty
-    /// line, of one being answered, or where no key is set up.
+    /// line, of one being answered, or where no key is set up. Where
+    /// what agents are kept from cannot be known, nothing is sent and the
+    /// field says so. A session closed while idle is connected again for
+    /// it, and one that takes no commands is sent nothing: the field
+    /// stays as it is, and Enter can be pressed again.
     fn send_ask(&mut self, tab: ConnTabId, id: TabId) {
         let Some(workspace) = self.workspace(tab) else {
             return;
@@ -143,19 +156,45 @@ impl App {
         if workspace.driver.dialect().is_none() {
             return;
         }
+        let ask = workspace.sql_tab(id).and_then(|sql| sql.ask.as_ref());
+        let sends = ask.is_some_and(|ask| match ask.phase {
+            AskPhase::Waiting { .. } | AskPhase::NotSetUp => false,
+            AskPhase::Typing | AskPhase::Said(_) | AskPhase::Failed(_) => {
+                !ask.line.trim().is_empty()
+            }
+        });
+        if !sends {
+            return;
+        }
+        // Fail closed: the backend refuses a policy that was not read as
+        // well, and here the person is told without a session woken.
+        let sources = match self.ask_sources(workspace) {
+            Some(sources) if !sources.policy_unread => sources,
+            _ => {
+                let refused = Refusal::PolicyNeedsFixing.to_string();
+                if let Some(ask) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut()) {
+                    ask.phase = AskPhase::Failed(AskFailure::Schema(refused));
+                }
+                return;
+            }
+        };
+        self.wake(tab);
+        // The session is read after the wake, which replaces it.
+        let Some(workspace) = self.workspace(tab) else {
+            return;
+        };
+        // A connect again that has to ask for a secret first is not sent
+        // yet: the Ask is not sent before it.
+        if !workspace.takes_commands() {
+            return;
+        }
         let Some(sql) = workspace.sql_tab(id) else {
             return;
         };
         let Some(ask) = &sql.ask else {
             return;
         };
-        let line = match ask.phase {
-            AskPhase::Waiting { .. } | AskPhase::NotSetUp => return,
-            AskPhase::Typing | AskPhase::Said(_) | AskPhase::Failed(_) => &ask.line,
-        };
-        if line.trim().is_empty() {
-            return;
-        }
+        let line = &ask.line;
         let named = workspace.server_version.value.as_deref();
         let engine = engine_name(Engine::of(workspace.driver, named));
         let home = workspace
@@ -185,7 +224,7 @@ impl App {
             home,
             listed,
             tables,
-            sources: self.ask_sources(workspace),
+            sources,
             script: sql.text.clone(),
             text: line.clone(),
         };
@@ -206,38 +245,30 @@ impl App {
 
     /// What agents are kept from on `workspace`'s connection, which the
     /// assistant is kept from too: the person's settings, as agents have
-    /// them now, and each rule of the administrator's that matches.
-    fn ask_sources(&self, workspace: &Workspace) -> Sources {
-        let person = self
-            .connections
-            .get(&workspace.conn_id)
-            .map(|saved| Source {
+    /// them now, and each rule of the administrator's that matches. A
+    /// policy that could not be read has no rule to give, and is marked
+    /// so. None where the connection is no longer saved: what the person
+    /// hid and masked on it went with it.
+    fn ask_sources(&self, workspace: &Workspace) -> Option<Sources> {
+        let saved = self.connections.get(&workspace.conn_id)?;
+        Some(Sources {
+            person: Source {
                 tables: self.agents_tables(saved),
                 masked: self.agents_masked(saved),
-            })
-            .unwrap_or_default();
-        Sources {
-            person,
+            },
             administrator: self
                 .managed
                 .sources(&workspace.spec, self.dirs.home.as_deref()),
-        }
+            policy_unread: matches!(self.managed, Managed::Unreadable { .. }),
+        })
     }
 
-    /// An Ask ended. Nobody's where its session or its tab is gone, or
-    /// where the field closed or asked again since.
-    pub(super) fn asked(
-        &mut self,
-        session: SessionId,
-        request: RequestId,
-        result: Result<AskAnswered, AskFailure>,
-    ) {
-        let Some(tab) = self.tab_for_session(session) else {
-            return;
-        };
-        let Some(workspace) = self.workspace_mut(tab) else {
-            return;
-        };
+    /// An Ask ended. Its field is the one that waits for `request`,
+    /// whichever tab it is on: a request's id is never another's, and the
+    /// session it was sent on may have been replaced since (a tab closed
+    /// while idle connects again as a new one). Nobody's where its tab is
+    /// gone, or where the field closed or asked again since.
+    pub(super) fn asked(&mut self, request: RequestId, result: Result<AskAnswered, AskFailure>) {
         let waits = |sql: &&mut SqlTab| {
             matches!(
                 &sql.ask,
@@ -245,7 +276,17 @@ impl App {
                     if *waited == request
             )
         };
-        let Some(sql) = workspace.sql_tabs_mut().find(waits) else {
+        let workspaces = self
+            .tabs
+            .iter_mut()
+            .filter_map(|tab| match &mut tab.content {
+                crate::model::ConnTabContent::Workspace(workspace) => Some(workspace),
+                _ => None,
+            });
+        let Some(sql) = workspaces
+            .flat_map(|workspace| workspace.sql_tabs_mut())
+            .find(waits)
+        else {
             return;
         };
         let phase = match result {
@@ -391,7 +432,7 @@ impl App {
 mod tests {
     use std::time::Duration;
 
-    use tabletist_db::agent::{ColumnName, TableName, Tables};
+    use tabletist_db::agent::{ColumnName, Refusal, TableName, Tables};
     use tabletist_db::{ObjectKind, ObjectRef};
 
     use crate::assistant::ask::{Answer, AskFailed, Used};
@@ -401,7 +442,7 @@ mod tests {
         RequestId, SessionId, TestFailed,
     };
     use crate::managed::{Managed, Match, Policy, Rule};
-    use crate::model::{Action, AskPhase, ConnTabId, SqlTab, TabId};
+    use crate::model::{Action, AskPhase, ConnTabId, SessionStatus, SqlTab, TabId};
     use crate::settings::AiKeyFrom;
     use crate::testing::{Harness, fixture_connection, fixture_objects};
 
@@ -739,6 +780,255 @@ mod tests {
         let failed = phase(&harness, tab, id).unwrap();
         assert!(matches!(failed, AskPhase::Failed(AskFailure::Schema(_))));
         assert!(!format!("{failed:?}").contains("secret_plans"));
+        // Nor a key command's words or the keyring's, which may echo the
+        // key or name the account.
+        for (failure, named) in [
+            (TestFailed::Command("sk-echoed by pass".into()), "Command"),
+            (TestFailed::Keyring("no entry for igor".into()), "Keyring"),
+        ] {
+            let printed = format!("{:?}", AskPhase::Failed(AskFailure::Key(failure)));
+            assert!(printed.contains(named), "{printed}");
+            assert!(!printed.contains("echoed"), "{printed}");
+            assert!(!printed.contains("igor"), "{printed}");
+        }
+    }
+
+    #[test]
+    fn an_ask_is_refused_where_the_administrators_rules_cannot_be_read() {
+        let (mut harness, tab, id) = editor();
+        harness.app.managed = Managed::Unreadable {
+            path: "/etc/tabletist/managed.toml".into(),
+            problem: "line 3 is no rule".into(),
+        };
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().line = "the orders".into();
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        assert!(asks(&harness).is_empty());
+        let refused = Refusal::PolicyNeedsFixing.to_string();
+        assert_eq!(
+            phase(&harness, tab, id),
+            Some(&AskPhase::Failed(AskFailure::Schema(refused)))
+        );
+        // The line stays, and Enter again is refused again.
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        assert!(asks(&harness).is_empty());
+        assert_eq!(
+            sql(&harness, tab, id).ask.as_ref().unwrap().line,
+            "the orders"
+        );
+    }
+
+    #[test]
+    fn an_ask_is_refused_where_the_connection_is_no_longer_saved() {
+        let (mut harness, tab, id) = editor();
+        let conn = harness.app.workspace(tab).unwrap().conn_id.clone();
+        harness.app.connections.remove(&conn);
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().line = "the orders".into();
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        // Its hidden tables and masked columns went with it: nothing goes
+        // without them.
+        assert!(asks(&harness).is_empty());
+        assert!(matches!(
+            phase(&harness, tab, id),
+            Some(AskPhase::Failed(AskFailure::Schema(_)))
+        ));
+    }
+
+    #[test]
+    fn an_ask_wakes_an_idle_tab_and_goes_to_its_new_session() {
+        let (mut harness, tab, id) = editor();
+        let workspace = harness.app.workspace(tab).unwrap();
+        let (used, old) = (workspace.used, workspace.session);
+        harness.app.close_idle(used + Duration::from_secs(30 * 60));
+        assert!(matches!(
+            harness.app.workspace(tab).unwrap().status,
+            SessionStatus::Idle
+        ));
+
+        let (sent_on, request) = ask(&mut harness, tab, id, "the orders");
+
+        let session = harness.app.workspace(tab).unwrap().session;
+        assert_ne!(session, old);
+        assert_eq!(sent_on, session);
+        let sent = &harness.app.backend.sent;
+        let connect = sent
+            .iter()
+            .position(|c| matches!(c, Command::Connect { session: s, .. } if *s == session));
+        let asked = sent
+            .iter()
+            .position(|c| matches!(c, Command::Ask { session: s, .. } if *s == session));
+        assert!(connect.is_some() && connect < asked);
+        assert!(matches!(
+            phase(&harness, tab, id),
+            Some(AskPhase::Waiting { request: waits, .. }) if *waits == request
+        ));
+    }
+
+    #[test]
+    fn an_ask_is_not_sent_to_a_session_that_takes_no_commands() {
+        let (mut harness, tab, id) = editor();
+        harness.app.workspace_mut(tab).unwrap().status = SessionStatus::Cancelled;
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().line = "the orders".into();
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        assert!(asks(&harness).is_empty());
+        // The field is as it was: Enter can be pressed again.
+        let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert_eq!(ask.phase, AskPhase::Typing);
+        assert_eq!(ask.line, "the orders");
+    }
+
+    #[test]
+    fn an_answer_finds_its_field_after_the_session_was_replaced() {
+        let (mut harness, tab, id) = editor();
+        sql_mut(&mut harness, tab, id).text = "select 1;".into();
+        let asked = ask(&mut harness, tab, id, "the second one");
+        // The tab connected again since, as a wake does: a new session.
+        harness.app.workspace_mut(tab).unwrap().session = SessionId(u64::MAX - 1);
+        answered(
+            &mut harness,
+            asked,
+            Err(AskFailure::Schema("the session is gone".into())),
+        );
+        assert!(matches!(
+            phase(&harness, tab, id),
+            Some(AskPhase::Failed(AskFailure::Schema(_)))
+        ));
+
+        // And an answer with a statement lands all the same.
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        let (session, request, _) = *asks(&harness).last().unwrap();
+        harness.app.workspace_mut(tab).unwrap().session = SessionId(u64::MAX - 2);
+        answered(
+            &mut harness,
+            (session, request),
+            Ok(answer("select 2;", false)),
+        );
+        assert_eq!(sql(&harness, tab, id).text, "select 1;\n\nselect 2;");
+        assert_eq!(sql(&harness, tab, id).ask, None);
+    }
+
+    #[test]
+    fn a_cancelled_ask_gives_the_line_back_to_type() {
+        let (mut harness, tab, id) = editor();
+        sql_mut(&mut harness, tab, id).text = "select 1;".into();
+        let asked = ask(&mut harness, tab, id, "the second one");
+        answered(&mut harness, asked, Err(AskFailure::Cancelled));
+        let editor = sql(&harness, tab, id);
+        let ask = editor.ask.as_ref().expect("the field stays");
+        assert_eq!(ask.phase, AskPhase::Typing);
+        assert_eq!(ask.line, "the second one");
+        assert_eq!(editor.text, "select 1;");
+        assert_eq!(editor.suggestion, None);
+    }
+
+    #[test]
+    fn ask_ai_on_an_open_field_reads_again_whether_a_key_is_set_up() {
+        let (mut harness, tab, id) = editor();
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        let Some(Command::Assistant(AssistantCommand::Look { asked, .. })) =
+            harness.app.backend.sent.last()
+        else {
+            panic!("expected a look");
+        };
+        let look = *asked;
+        harness
+            .app
+            .apply(Action::Backend(Event::Assistant(AssistantEvent::Looked {
+                asked: look,
+                hint: Ok(None),
+            })));
+        assert_eq!(phase(&harness, tab, id), Some(&AskPhase::NotSetUp));
+        sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().line = "kept".into();
+
+        // A key is set up in Settings, and the key is pressed again.
+        harness.app.settings.ai_key_from = AiKeyFrom::Command;
+        harness.app.settings.ai_key_command = vec!["pass".into(), "ai".into()];
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert_eq!(ask.phase, AskPhase::Typing);
+        assert_eq!(ask.line, "kept");
+        assert!(ask.focus);
+
+        // What the field says of a request is not taken away by the key.
+        sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().phase =
+            AskPhase::Said("No table of that.".into());
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        assert_eq!(
+            phase(&harness, tab, id),
+            Some(&AskPhase::Said("No table of that.".into()))
+        );
+    }
+
+    #[test]
+    fn a_block_the_script_moved_away_from_is_not_accepted_run_or_discarded() {
+        // The editor writes the script itself for Backspace, a paste, a
+        // cut, an undo and Vim's edits, with no action in between.
+        let moved = "select 1;\n\nselect 2";
+        let acts = |tab, sql_tab| {
+            [
+                Action::AcceptAi {
+                    tab,
+                    sql_tab,
+                    run: false,
+                },
+                Action::AcceptAi {
+                    tab,
+                    sql_tab,
+                    run: true,
+                },
+                Action::DiscardAi { tab, sql_tab },
+            ]
+        };
+        for at in 0..3 {
+            let (mut harness, tab, id) = editor();
+            suggested(&mut harness, tab, id, "select 1;", "select 2;", false);
+            let editor = sql_mut(&mut harness, tab, id);
+            editor.text = moved.into();
+            let (cursor, go_to) = (editor.cursor, editor.go_to);
+            assert_eq!(editor.suggested(), None);
+            let act = acts(tab, id).into_iter().nth(at).unwrap();
+            harness.app.apply(act);
+            let editor = sql(&harness, tab, id);
+            assert_eq!(editor.text, moved, "{at}");
+            assert_eq!(editor.suggestion, None, "{at}");
+            assert_eq!((editor.cursor, editor.go_to), (cursor, go_to), "{at}");
+            assert_eq!(editor.selected, None, "{at}");
+            assert!(runs(&harness).is_empty(), "{at}");
+            assert!(!editor.is_running(), "{at}");
+        }
+    }
+
+    #[test]
+    fn a_block_goes_under_a_script_of_many_bytes_a_letter_and_comes_out_again() {
+        let script = "-- заказы за день\nselect 1; -- ☕";
+        let (mut harness, tab, id) = editor();
+        suggested(&mut harness, tab, id, script, "select 'да';", false);
+        let editor = sql(&harness, tab, id);
+        assert_eq!(editor.text, format!("{script}\n\nselect 'да';"));
+        let suggestion = editor.suggested().expect("a suggestion");
+        assert_eq!(&editor.text[suggestion.range.clone()], "select 'да';");
+        assert_eq!(suggestion.added, script.len()..editor.text.len());
+        assert_eq!(editor.go_to, Some(suggestion.range.start));
+        harness.app.apply(Action::DiscardAi { tab, sql_tab: id });
+        let editor = sql(&harness, tab, id);
+        assert_eq!(editor.text, script);
+        assert_eq!(editor.suggestion, None);
+        assert_eq!(editor.go_to, Some(script.len()));
+        assert_eq!(editor.pending_block.as_deref(), Some(script));
+    }
+
+    #[test]
+    fn a_script_the_app_replaces_leaves_no_block_and_nothing_for_the_undo_history() {
+        let (mut harness, tab, id) = editor();
+        suggested(&mut harness, tab, id, "select 1;", "select 2;", false);
+        let editor = sql_mut(&mut harness, tab, id);
+        assert!(editor.suggestion.is_some() && editor.pending_block.is_some());
+        editor.replace_text("select 3;".into());
+        assert_eq!(editor.text, "select 3;");
+        assert_eq!(editor.suggestion, None);
+        assert_eq!(editor.pending_block, None);
     }
 
     #[test]

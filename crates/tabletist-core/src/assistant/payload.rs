@@ -79,7 +79,11 @@ pub fn schema(
         Some(version) => text.push_str(&format!("engine: {} {version}\n", server.engine)),
         None => text.push_str(&format!("engine: {}\n", server.engine)),
     }
-    text.push_str(&format!("schema: {}\n", server.home));
+    // A connection whose home schema nothing has named yet: no line says
+    // an empty one.
+    if !server.home.is_empty() {
+        text.push_str(&format!("schema: {}\n", server.home));
+    }
     let named = |object: &ObjectRef| match object.schema == server.home {
         true => object.name.clone(),
         false => format!("{}.{}", object.schema, object.name),
@@ -430,6 +434,22 @@ mod tests {
              view audit.recent\n  id bigint not null\n\n\
              materialized view audit.totals\n  sum numeric not null\n"
         );
+    }
+
+    #[test]
+    fn a_server_with_no_home_schema_names_none() {
+        let server = Server {
+            engine: "SQLite",
+            version: None,
+            home: "",
+        };
+        let sent = schema(
+            &server,
+            &[object("main", "orders")],
+            &[],
+            &hidden(Tables::All, &[]),
+        );
+        assert_eq!(sent.text, "engine: SQLite\ntable names: main.orders\n");
     }
 
     #[test]

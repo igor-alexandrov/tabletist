@@ -4480,7 +4480,7 @@ impl App {
                 false => RunMode::ReadOnly,
             };
             sql.number = editor.number;
-            sql.text = editor.text;
+            sql.replace_text(editor.text);
             workspace.next_query = workspace.next_query.max(editor.number.saturating_add(1));
             // Pushed at the end: moved to its place.
             if let Some(pushed) = workspace.tabs.pop() {
@@ -5993,11 +5993,13 @@ impl App {
             // The deleting slice sends `DescribeResultTable` after a run and
             // reads this answer; nothing sends it yet.
             Event::ResultTable { .. } => {}
+            // Its field is found by the request: the session may have
+            // been replaced since.
             Event::Asked {
-                session,
+                session: _,
                 request,
                 result,
-            } => self.asked(session, request, result),
+            } => self.asked(request, result),
         }
     }
 
@@ -6309,7 +6311,7 @@ impl App {
             // editor took goes back.
             workspace.next_query -= 1;
             if let Some(sql) = workspace.sql_tab_mut(id) {
-                sql.text = kept.text;
+                sql.replace_text(kept.text);
                 sql.opened = kept.opened;
                 sql.number = kept.number;
                 sql.mode = kept.mode;
@@ -6338,7 +6340,7 @@ impl App {
                 dialect.ident(&object.name)
             );
             if let Some(sql) = workspace.sql_tab_mut(id) {
-                sql.text = format!("SELECT * FROM {name} LIMIT {limit}");
+                sql.replace_text(format!("SELECT * FROM {name} LIMIT {limit}"));
             }
         }
     }
@@ -8174,7 +8176,7 @@ impl App {
             return;
         };
         if let Some(editor) = self.sql_tab_mut(target, id) {
-            editor.text = text;
+            editor.replace_text(text);
             editor.mode = crate::model::RunMode::ReadOnly;
         }
         self.apply(Action::ActivateConnTab(target));
@@ -9272,7 +9274,7 @@ impl App {
             .workspace_mut(tab)
             .and_then(|workspace| workspace.sql_tab_mut(sql_id))
         {
-            sql.text = text;
+            sql.replace_text(text);
         }
     }
 

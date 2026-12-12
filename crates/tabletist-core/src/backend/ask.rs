@@ -558,6 +558,26 @@ mod tests {
     }
 
     #[test]
+    fn a_policy_that_could_not_be_read_answers_without_a_request() {
+        let (base, listener) = unreached();
+        let (_folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        // No rule is among the sources: the ones that hide are unread.
+        let job = AskJob {
+            sources: Sources {
+                policy_unread: true,
+                ..Sources::default()
+            },
+            ..job(&base, &["customers"])
+        };
+        backend.send(ask(session, 2, job));
+        let (_, result) = answer(&mut backend);
+        let refused = tabletist_db::agent::Refusal::PolicyNeedsFixing.to_string();
+        assert_eq!(result.unwrap_err(), AskFailure::Schema(refused));
+        assert_unreached(&listener);
+    }
+
+    #[test]
     fn a_table_that_cannot_be_described_answers_without_a_request() {
         let (base, listener) = unreached();
         let (_folder, mut backend, session) = connected();
