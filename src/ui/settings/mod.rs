@@ -1175,7 +1175,7 @@ fn keys(
                     actions.push(Action::MoveSettingsRow(by));
                 }
                 Asked::Pane { forward } => {
-                    let listed = SettingsPane::listed();
+                    let listed = SettingsPane::listed_in(app.look.terminal);
                     let at = listed.iter().position(|shown| *shown == pane).unwrap_or(0);
                     let next = match forward {
                         true => (at + 1).min(listed.len() - 1),

@@ -217,6 +217,8 @@ pub(super) fn show(
             let show_history = skin.say(msgid("Show History"));
             let no_window = skin.say(msgid("Open a connection to see its history"));
             match dialog.pane {
+                // Task 10 draws the pane.
+                SettingsPane::Changed => {}
                 SettingsPane::General => content(
                     &mut pane,
                     (msgid("General"), Some(GENERAL)),
@@ -2147,7 +2149,8 @@ fn reset_question(pane: SettingsPane) -> Msgid {
     match pane {
         SettingsPane::General => msgid("Reset all General settings to their defaults?"),
         SettingsPane::Editor => msgid("Reset all Editor settings to their defaults?"),
-        SettingsPane::Appearance
+        SettingsPane::Changed
+        | SettingsPane::Appearance
         | SettingsPane::Keyboard
         | SettingsPane::Assistant
         | SettingsPane::Agents

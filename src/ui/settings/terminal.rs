@@ -232,6 +232,8 @@ pub(super) fn show(
                 .id_salt(pane.name())
                 .auto_shrink([false, false])
                 .show(&mut list, |ui| match pane {
+                    // The terminal look lists no Changed pane yet.
+                    SettingsPane::Changed => {}
                     SettingsPane::General => rows(ui, settings, row, skin, actions),
                     SettingsPane::Appearance => appearance_rows(ui, settings, row, skin, actions),
                     SettingsPane::Editor => editor_rows(ui, settings, row, skin, actions),
@@ -532,7 +534,7 @@ fn nav(
     widgets::vline(ui, rect.right() + 0.5, rect.y_range(), palette.outline);
     // An item is its line of text, with 3 above and below.
     let line = TextRole::OBody.row_height(ui.ctx(), look.faces);
-    let listed = SettingsPane::listed();
+    let listed = SettingsPane::listed_in(true);
     for (index, pane) in listed.iter().copied().enumerate() {
         let item = Rect::from_min_size(
             pos2(rect.left(), rect.top() + 10.0 + index as f32 * (line + 6.0)),

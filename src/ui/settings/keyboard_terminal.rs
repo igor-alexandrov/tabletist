@@ -253,7 +253,7 @@ pub(super) fn keys(
             Asked::Find => actions.push(Action::RecordKeys(Recorded::Find)),
             Asked::Edit => actions.push(Action::EditSettingsFile),
             Asked::Pane { forward } => {
-                let listed = SettingsPane::listed();
+                let listed = SettingsPane::listed_in(true);
                 let at = listed
                     .iter()
                     .position(|shown| *shown == SettingsPane::Keyboard)
