@@ -228,8 +228,9 @@ pub(super) fn show(
             let show_history = skin.say(msgid("Show History"));
             let no_window = skin.say(msgid("Open a connection to see its history"));
             match dialog.pane {
-                // Task 10 draws the pane.
-                SettingsPane::Changed => {}
+                SettingsPane::Changed => super::changed_sheet::content(
+                    &mut pane, asked, dialog, limit, skin, actions,
+                ),
                 SettingsPane::General => content(
                     &mut pane,
                     (msgid("General"), Some(GENERAL)),
@@ -1105,7 +1106,7 @@ fn missing_font<'a>(option: OptionId, skin: &Skin<'a>) -> Option<&'a str> {
 /// Whether the keyboard came in this frame to a control in `place`, on the
 /// layer `ui` draws on: the open menu's entries hang over the rows under
 /// it, on a layer of their own.
-fn keyboard_came_to(ui: &Ui, place: Rect) -> bool {
+pub(super) fn keyboard_came_to(ui: &Ui, place: Rect) -> bool {
     ui.memory(|memory| memory.focused())
         .and_then(|id| ui.ctx().read_response(id))
         .is_some_and(|control| {
@@ -1153,16 +1154,17 @@ fn control_height(option: OptionId, look: &Look) -> f32 {
         OptionId::LogDays | OptionId::IdleDisconnect | OptionId::UpdatesCheck => {
             look.control_height
         }
-        // The Theme section is tiles, drawn on their own: no row's. So
-        // are the AI assistant's providers.
-        OptionId::Theme | OptionId::AiProvider => 0.0,
+        // Settings › Changed's segments: Appearance draws tiles.
+        OptionId::Theme => SEGMENT + 4.0,
+        // The AI assistant's providers are tiles, drawn on their own.
+        OptionId::AiProvider => 0.0,
     }
 }
 
 /// What changes `option`: a menu of the page sizes, two segments, or a
 /// switch, each with `description` (the row's small print) for screen
 /// readers.
-fn control(
+pub(super) fn control(
     ui: &mut Ui,
     (option, description): (OptionId, Option<&str>),
     settings: &Settings,
@@ -1546,9 +1548,24 @@ fn control(
                 info
             });
         }
-        // The Theme section is tiles, drawn on their own: no row's. So
-        // are the AI assistant's providers.
-        OptionId::Theme | OptionId::AiProvider => {}
+        // The AI assistant's providers are tiles, drawn on their own.
+        OptionId::AiProvider => {}
+        // Appearance draws Theme as tiles, on their own; Settings › Changed
+        // draws it in a row, where the tiles don't fit: their three modes
+        // as segments.
+        OptionId::Theme => {
+            let selected = match settings.theme.mode() {
+                Mode::System => 0,
+                Mode::Light => 1,
+                Mode::Dark => 2,
+            };
+            if let Some(picked) =
+                segmented(&[msgid("System"), msgid("Light"), msgid("Dark")], selected)
+            {
+                let choice = [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark][picked];
+                actions.push(Action::SetOption(OptionValue::Theme(choice)));
+            }
+        }
     }
 }
 
@@ -2123,7 +2140,7 @@ fn choice_menu(
 
 /// Paints `text` from `x` on, centred on `y`, and names it for screen
 /// readers.
-fn write(ui: &Ui, x: f32, y: f32, text: &Laid) {
+pub(super) fn write(ui: &Ui, x: f32, y: f32, text: &Laid) {
     text.paint_left(ui.painter(), x, y);
     let place = Rect::from_min_size(pos2(x, y - text.height() / 2.0), text.size());
     widgets::announce(ui, place, text.galley.text());
@@ -2293,19 +2310,32 @@ fn footer(
         write(ui, right - text.width(), middle, &text);
         return;
     }
-    // The right side first: what it leaves is the path's.
-    let parts = if let Some(pane) = asking {
-        vec![
-            (skin.say(reset_question(pane)), None),
-            (
+    // The right side first: what it leaves is the path's. Each part is
+    // what it says, in its colour, and what a press does where it is a
+    // link.
+    let parts: Vec<(String, egui::Color32, Option<Action>)> = if let Some(pane) = asking {
+        let (asks, yes) = match pane {
+            SettingsPane::Changed => changed_question(&answers.changed, skin),
+            _ => (
+                vec![(skin.say(reset_question(pane)), palette.text)],
                 skin.say(msgid("Reset")),
-                Some((palette.danger, Action::ConfirmResetSettings(true))),
             ),
-            (
-                skin.say(msgid("Cancel")),
-                Some((palette.accent, Action::ConfirmResetSettings(false))),
-            ),
-        ]
+        };
+        let mut parts: Vec<_> = asks
+            .into_iter()
+            .map(|(text, color)| (text, color, None))
+            .collect();
+        parts.push((
+            yes,
+            palette.danger,
+            Some(Action::ConfirmResetSettings(true)),
+        ));
+        parts.push((
+            skin.say(msgid("Cancel")),
+            palette.accent,
+            Some(Action::ConfirmResetSettings(false)),
+        ));
+        parts
     } else if let Some(question) = question {
         let (asks, yes) = match question {
             crate::model::HistoryQuestion::ClearAll => (
@@ -2320,54 +2350,63 @@ fn footer(
             ),
         };
         vec![
-            (skin.say(asks), None),
+            (skin.say(asks), palette.text, None),
             (
                 skin.say(yes),
-                Some((palette.danger, Action::AnswerHistoryQuestion(true))),
+                palette.danger,
+                Some(Action::AnswerHistoryQuestion(true)),
             ),
             (
                 skin.say(msgid("Keep")),
-                Some((palette.accent, Action::AnswerHistoryQuestion(false))),
+                palette.accent,
+                Some(Action::AnswerHistoryQuestion(false)),
             ),
         ]
     } else {
         let mut links = vec![
             (
                 skin.say(reveal_words()),
-                Some((palette.accent, Action::RevealSettingsFile)),
+                palette.accent,
+                Some(Action::RevealSettingsFile),
             ),
             (
                 skin.say(msgid("Export…")),
-                Some((palette.accent, Action::ExportSettings)),
+                palette.accent,
+                Some(Action::ExportSettings),
             ),
         ];
         // Every connection's history, from the pane that keeps it.
         if shown_pane == SettingsPane::Editor {
             links.push((
                 skin.say(msgid("Clear history…")),
-                Some((palette.danger, Action::ClearAllHistory)),
+                palette.danger,
+                Some(Action::ClearAllHistory),
             ));
         }
-        links.push((
-            skin.say(msgid("Reset to defaults")),
-            Some((palette.danger, Action::ResetSettings)),
-        ));
+        // Settings › Changed has Reset all… over its rows in its place.
+        if shown_pane != SettingsPane::Changed {
+            links.push((
+                skin.say(msgid("Reset to defaults")),
+                palette.danger,
+                Some(Action::ResetSettings),
+            ));
+        }
         links
     };
     let widths: Vec<f32> = parts
         .iter()
-        .map(|(text, _)| role.width(ui.ctx(), look.faces, text).ceil())
+        .map(|(text, _, _)| role.width(ui.ctx(), look.faces, text).ceil())
         .collect();
     let taken = widths.iter().sum::<f32>() + FOOT_GAP * (parts.len() - 1) as f32;
     let first = right - taken;
     let mut x = first;
     let count = parts.len();
-    for (index, ((text, linked), width)) in parts.into_iter().zip(widths).enumerate() {
+    for (index, ((text, color, linked), width)) in parts.into_iter().zip(widths).enumerate() {
         match linked {
             None => {
-                widgets::paint_label(ui, x, middle, Text::one(look, role, &text, palette.text));
+                widgets::paint_label(ui, x, middle, Text::one(look, role, &text, color));
             }
-            Some((color, action)) => {
+            Some(action) => {
                 // Known by its place from the right, which Reset to
                 // defaults shares with Cancel: the keyboard that asked is
                 // on the answer that changes nothing. Reset has an id no
@@ -2416,6 +2455,54 @@ fn footer(
         let place = Rect::from_center_size(pos2(at + width / 2.0, middle), vec2(width, LINK));
         widgets::announce(ui, place, path);
     }
+}
+
+/// What Settings › Changed's Reset all… asks: the question, which counts
+/// the rows of `listed` it resets, after the held-back options it leaves
+/// where any is changed, in the dim colour; and its yes, which counts
+/// them too.
+fn changed_question(
+    listed: &[(crate::changed::ChangedRow, bool)],
+    skin: &Skin,
+) -> (Vec<(String, egui::Color32)>, String) {
+    let palette = skin.palette;
+    let now: Vec<crate::changed::ChangedRow> = listed
+        .iter()
+        .filter(|(_, now)| *now)
+        .map(|(row, _)| *row)
+        .collect();
+    let count = crate::changed::resettable(&now).len();
+    let number = crate::i18n::number(skin.locale, count);
+    let question = ngettext(
+        skin.locale,
+        "Reset {count} changed setting to its default?",
+        "Reset {count} changed settings to their defaults?",
+        count,
+    )
+    .replace("{count}", &number);
+    let mut asks = Vec::new();
+    if let Some(left) = held_back_words(&crate::changed::held_back(&now)) {
+        asks.push((skin.say(left), palette.dim));
+    }
+    asks.push((question, palette.text));
+    let yes = skin.say(msgid("Reset {count}")).replace("{count}", &number);
+    (asks, yes)
+}
+
+/// What Reset all… says it leaves of the `held` options, a whole sentence
+/// for each set of them: none where it leaves none.
+fn held_back_words(held: &[OptionId]) -> Option<Msgid> {
+    use OptionId::{AgentsOn, Language, Look};
+    Some(match held {
+        [] => return None,
+        [Language] => msgid("Language stays as it is."),
+        [Look] => msgid("Look stays as it is."),
+        [AgentsOn] => msgid("Agents stay as they are."),
+        [Language, Look] => msgid("Language and Look stay as they are."),
+        [Language, AgentsOn] => msgid("Language and Agents stay as they are."),
+        [Look, AgentsOn] => msgid("Look and Agents stay as they are."),
+        _ => msgid("Language, Look and Agents stay as they are."),
+    })
 }
 
 /// The Keyboard pane's footer: where the editor's vim keys are set, with a
@@ -2537,7 +2624,7 @@ fn keyboard_footer(
 /// A link of the footer: `text`, `width` wide from `at` on its middle, in
 /// `color`. Tab reaches it, and Space and Enter press it: [`pressed`] says
 /// when.
-fn link(
+pub(super) fn link(
     ui: &Ui,
     id: egui::Id,
     at: egui::Pos2,
@@ -2567,7 +2654,7 @@ fn link(
 /// reader, or by a key that was not down before. egui counts every repeat
 /// of a held Space or Enter as a press, and each would start another file
 /// manager or open another dialog to save in.
-fn pressed(ui: &Ui, link: &egui::Response) -> bool {
+pub(super) fn pressed(ui: &Ui, link: &egui::Response) -> bool {
     if !link.clicked() {
         return false;
     }

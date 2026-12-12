@@ -1391,7 +1391,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // key is the row's, whatever it would do otherwise. A button of the
     // refusal's line keeps the keys that press it.
     let keyboard = dialog.pane == SettingsPane::Keyboard;
-    if keyboard && let Some(recording) = &dialog.keyboard.recording {
+    // The sheet's Changed pane records a shortcut row's keys too.
+    let records = keyboard || (dialog.pane == SettingsPane::Changed && !app.look.terminal);
+    if records && let Some(recording) = &dialog.keyboard.recording {
         let on_buttons = keyboard_sheet::on_refusal(ctx);
         keyboard::record(
             ctx,

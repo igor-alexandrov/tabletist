@@ -279,3 +279,115 @@ fn changed_is_the_first_item_of_the_nav_and_says_its_count() {
     assert!(harness.has("Changed"));
     assert!(!harness.has("Changed, 2"));
 }
+
+#[test]
+fn the_pane_lists_each_changed_setting_with_its_control_default_and_reset() {
+    let mut harness = changed_two();
+    // Each row's control, named as in its own pane.
+    assert!(harness.has("Timestamps"));
+    // Its reset button, named with what it resets to.
+    assert!(harness.has("Reset Rows per page to 1,000"));
+    harness.click("Reset Rows per page to 1,000");
+    assert_eq!(
+        harness.app.settings.page_size,
+        Settings::default().page_size
+    );
+    // It stays, without its reset, with Undo.
+    assert!(harness.has("Rows per page"));
+    assert!(!harness.has("Reset Rows per page to 1,000"));
+    assert!(harness.has("Undo"));
+    harness.click("Undo");
+    assert_eq!(harness.app.settings.page_size, 500);
+}
+
+#[test]
+fn a_row_s_control_changes_the_setting_in_place() {
+    let mut harness = changed_two();
+    harness.click("Timestamps: To the second");
+    assert_eq!(harness.app.settings.timestamps, Timestamps::Second);
+    // Back at its default, the row stays until another pane shows.
+    assert!(harness.has("Undo"));
+    assert!(harness.has("Changed, 1"));
+    harness.click("General");
+    harness.click("Changed, 1");
+    assert!(!harness.has("Undo"));
+}
+
+#[test]
+fn open_general_shows_that_pane() {
+    let mut harness = changed_two();
+    harness.click("Open General");
+    let Some(Dialog::Settings(dialog)) = &harness.app.dialog else {
+        panic!("Settings is not open")
+    };
+    assert_eq!(dialog.pane, SettingsPane::General);
+}
+
+#[test]
+fn with_nothing_changed_it_says_so_and_reset_all_is_off() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    harness.app.apply(Action::ShowSettings);
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+    assert!(harness.has("Every setting is at its default"));
+    harness.click("Reset all…");
+    let Some(Dialog::Settings(dialog)) = &harness.app.dialog else {
+        panic!("Settings is not open")
+    };
+    assert!(!dialog.resetting);
+}
+
+#[test]
+fn reset_all_asks_in_the_footer_and_escape_answers_no() {
+    let mut harness = changed_two();
+    harness.click("Reset all…");
+    assert!(harness.has("Reset 2 changed settings to their defaults?"));
+    harness.press(egui::Key::Escape, egui::Modifiers::NONE);
+    assert_eq!(harness.app.settings.page_size, 500);
+    assert!(!harness.has("Reset 2 changed settings to their defaults?"));
+    harness.click("Reset all…");
+    harness.click("Reset 2");
+    assert_eq!(
+        harness.app.settings.page_size,
+        Settings::default().page_size
+    );
+}
+
+#[test]
+fn reset_all_names_what_it_leaves() {
+    let mut harness = changed_two();
+    harness
+        .app
+        .change_settings(|settings| settings.mcp_enabled = true);
+    harness.click("Reset all…");
+    assert!(harness.has("Agents stay as they are."));
+    assert!(harness.has("Reset 2 changed settings to their defaults?"));
+}
+
+#[test]
+fn a_shortcut_row_records_a_new_key() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    let layout = harness.app.layout();
+    let rows = harness.app.keymap.rows(layout);
+    let (row, _) = free_rows(&harness, &rows);
+    let next = harness.app.settings.keys.record(layout, row, "f5");
+    harness.app.change_settings(|settings| settings.keys = next);
+    harness.app.apply(Action::ShowSettings);
+    let tree = harness.settle();
+    let caps = crate::testing::labels(&tree)
+        .into_iter()
+        .find(|label| {
+            label.starts_with("Shortcut for ") && label.ends_with("Press Return to record.")
+        })
+        .expect("the row's caps");
+    harness.click(&caps);
+    let Some(Dialog::Settings(dialog)) = &harness.app.dialog else {
+        panic!("Settings is not open")
+    };
+    assert!(dialog.keyboard.recording.is_some());
+    harness.press(egui::Key::F8, egui::Modifiers::NONE);
+    assert!(harness.app.keymap.keys_of(layout, row).contains(&"f8"));
+}
