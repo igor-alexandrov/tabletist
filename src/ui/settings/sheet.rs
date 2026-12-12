@@ -1183,84 +1183,27 @@ pub(super) fn control(
         let words: Vec<String> = words.iter().map(|word| skin.say(*word)).collect();
         segments(ui, (&name, description), &words, selected, skin)
     };
+    // Most segments are words of their own: the Autocomplete segment
+    // names a key and Row density's say their rows' height, below.
+    if !matches!(option, OptionId::Autocomplete | OptionId::RowHeight)
+        && let Some(selected) = segment_index(option, settings, look.terminal)
+    {
+        if let Some(picked) = segmented(segment_words(option), selected) {
+            actions.push(Action::SetOption(segment_value(option, picked)));
+        }
+        return;
+    }
     match option {
-        OptionId::NewTab => {
-            let selected = usize::from(settings.new_tab == NewTab::Connection);
-            let words = [msgid("Read-only transaction"), msgid("Follow connection")];
-            if let Some(picked) = segmented(&words, selected) {
-                let choice = [NewTab::ReadOnly, NewTab::Connection][picked];
-                actions.push(Action::SetOption(OptionValue::NewTab(choice)));
-            }
-        }
-        OptionId::RunScope => {
-            let selected = usize::from(settings.run_scope == RunScope::All);
-            if let Some(picked) = segmented(
-                &[msgid("Statement at cursor"), msgid("Whole tab")],
-                selected,
-            ) {
-                let scope = [RunScope::Statement, RunScope::All][picked];
-                actions.push(Action::SetOption(OptionValue::RunScope(scope)));
-            }
-        }
-        OptionId::EditorKeys => {
-            let keys = settings.editor_keys_in(look.terminal);
-            let selected = usize::from(keys == EditorKeys::Vim);
-            if let Some(picked) = segmented(&[msgid("Standard"), msgid("Vim")], selected) {
-                let keys = [EditorKeys::Standard, EditorKeys::Vim][picked];
-                actions.push(Action::SetOption(OptionValue::EditorKeys(Some(keys))));
-            }
-        }
-        OptionId::Indent => {
-            let selected = Indent::ALL
-                .iter()
-                .position(|indent| *indent == settings.indent)
-                .unwrap_or(0);
-            if let Some(picked) = segmented(
-                &[msgid("2 spaces"), msgid("4 spaces"), msgid("Tab")],
-                selected,
-            ) {
-                actions.push(Action::SetOption(OptionValue::Indent(Indent::ALL[picked])));
-            }
-        }
         OptionId::Autocomplete => {
             // The middle one names the key that asks for a list.
             let complete = crate::ui::keys::written(ui.ctx(), look, Command::Complete);
-            let manual = skin
-                .say(msgid("On {key}"))
-                .replace("{key}", complete.as_str());
-            let words = [
-                skin.say(msgid("As you type")),
-                manual,
-                skin.say(msgid("Off")),
-            ];
-            let selected = Autocomplete::ALL
+            let words: Vec<String> = segment_words(option)
                 .iter()
-                .position(|choice| *choice == settings.autocomplete)
-                .unwrap_or(0);
+                .map(|word| skin.say(*word).replace("{key}", complete.as_str()))
+                .collect();
+            let selected = segment_index(option, settings, look.terminal).unwrap_or(0);
             if let Some(picked) = segments(ui, (&name, description), &words, selected, skin) {
-                let choice = Autocomplete::ALL[picked];
-                actions.push(Action::SetOption(OptionValue::Autocomplete(choice)));
-            }
-        }
-        OptionId::Keywords => {
-            let case = settings.keywords_in(look.terminal);
-            let selected = KeywordCase::ALL
-                .iter()
-                .position(|choice| *choice == case)
-                .unwrap_or(0);
-            if let Some(picked) = segmented(
-                &[msgid("UPPERCASE"), msgid("lowercase"), msgid("Keep")],
-                selected,
-            ) {
-                let case = KeywordCase::ALL[picked];
-                actions.push(Action::SetOption(OptionValue::Keywords(Some(case))));
-            }
-        }
-        OptionId::Commas => {
-            let selected = usize::from(settings.commas == Commas::Leading);
-            if let Some(picked) = segmented(&[msgid("Trailing"), msgid("Leading")], selected) {
-                let commas = [Commas::Trailing, Commas::Leading][picked];
-                actions.push(Action::SetOption(OptionValue::Commas(commas)));
+                actions.push(Action::SetOption(segment_value(option, picked)));
             }
         }
         OptionId::RowLimit => {
@@ -1385,24 +1328,10 @@ pub(super) fn control(
             language_menu(ui, (&name, description), settings, skin, actions);
             help_translate(ui, skin);
         }
-        OptionId::Timestamps => {
-            let words = [
-                skin.say(msgid("To the second")),
-                skin.say(msgid("Full precision")),
-            ];
-            let selected = usize::from(settings.timestamps == Timestamps::Full);
-            if let Some(picked) = segments(ui, (&name, description), &words, selected, skin) {
-                let value = [Timestamps::Second, Timestamps::Full][picked];
-                actions.push(Action::SetOption(OptionValue::Timestamps(value)));
-            }
-        }
         OptionId::GroupDigits => {
             // A number as each value writes it, grouped in the language's
             // marks.
-            let words = [
-                crate::i18n::numbers::group_number(skin.locale, "1240.50").into_owned(),
-                "1240.50".to_owned(),
-            ];
+            let words = group_digits_words(skin.locale);
             let selected = usize::from(!settings.group_digits.unwrap_or_default());
             if let Some(picked) = segments(ui, (&name, description), &words, selected, skin) {
                 actions.push(Action::SetOption(OptionValue::GroupDigits(Some(
@@ -1413,27 +1342,21 @@ pub(super) fn control(
         OptionId::RowHeight => {
             // Each with its rows' height in this look, as the board writes
             // them: without the rule under a row (28, 36 and 44 on macOS).
-            let words = RowHeight::ALL.map(|height| {
-                let word = match height {
-                    RowHeight::Compact => msgid("Compact"),
-                    RowHeight::Regular => msgid("Regular"),
-                    RowHeight::Roomy => msgid("Roomy"),
-                };
-                let rows = Look {
-                    density: height,
-                    ..*look
-                }
-                .row();
-                format!("{} · {}", skin.say(word), rows - 1.0)
-            });
-            let selected = RowHeight::ALL
+            let words: Vec<String> = segment_words(option)
                 .iter()
-                .position(|height| *height == settings.row_height)
-                .unwrap_or(1);
+                .zip(RowHeight::ALL)
+                .map(|(word, height)| {
+                    let rows = Look {
+                        density: height,
+                        ..*look
+                    }
+                    .row();
+                    format!("{} · {}", skin.say(*word), rows - 1.0)
+                })
+                .collect();
+            let selected = segment_index(option, settings, look.terminal).unwrap_or(1);
             if let Some(picked) = segments(ui, (&name, description), &words, selected, skin) {
-                actions.push(Action::SetOption(OptionValue::RowHeight(
-                    RowHeight::ALL[picked],
-                )));
+                actions.push(Action::SetOption(segment_value(option, picked)));
             }
         }
         OptionId::InterfaceScale => scale_menu(ui, (&name, description), settings, skin, actions),
@@ -1450,39 +1373,6 @@ pub(super) fn control(
             size_menu(ui, description, settings, skin, actions);
         }
         OptionId::FontSize => size_menu(ui, description, settings, skin, actions),
-        OptionId::TableList => {
-            let words = [
-                skin.say(msgid("Grouped by prefix")),
-                skin.say(msgid("Flat")),
-            ];
-            let selected = usize::from(settings.table_list.flat());
-            if let Some(picked) = segments(ui, (&name, description), &words, selected, skin) {
-                actions.push(Action::SetOption(OptionValue::TableList(TableList::of(
-                    picked == 1,
-                ))));
-            }
-        }
-        // Classic is the look of the OS: macOS's on macOS and Linux, the
-        // standard look on Windows.
-        OptionId::Look => {
-            let words = [skin.say(msgid("Classic")), skin.say(msgid("Omarchy"))];
-            let selected = usize::from(settings.look.is_some_and(LookChoice::terminal));
-            if let Some(picked) = segments(ui, (&name, description), &words, selected, skin) {
-                let choice = [LookChoice::Classic, LookChoice::Omarchy][picked];
-                actions.push(Action::SetOption(OptionValue::Look(Some(choice))));
-            }
-        }
-        OptionId::EnvBar => {
-            let words = [
-                skin.say(msgid("Tint + stripe")),
-                skin.say(msgid("Stripe only")),
-            ];
-            let selected = usize::from(settings.env_bar == EnvBar::Label);
-            if let Some(picked) = segments(ui, (&name, description), &words, selected, skin) {
-                let bar = [EnvBar::Tint, EnvBar::Label][picked];
-                actions.push(Action::SetOption(OptionValue::EnvBar(bar)));
-            }
-        }
         OptionId::RestoreTabs
         | OptionId::ValueTags
         | OptionId::DatePicker
@@ -1550,22 +1440,129 @@ pub(super) fn control(
         }
         // The AI assistant's providers are tiles, drawn on their own.
         OptionId::AiProvider => {}
-        // Appearance draws Theme as tiles, on their own; Settings › Changed
-        // draws it in a row, where the tiles don't fit: their three modes
-        // as segments.
-        OptionId::Theme => {
-            let selected = match settings.theme.mode() {
-                Mode::System => 0,
-                Mode::Light => 1,
-                Mode::Dark => 2,
-            };
-            if let Some(picked) =
-                segmented(&[msgid("System"), msgid("Light"), msgid("Dark")], selected)
-            {
-                let choice = [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark][picked];
-                actions.push(Action::SetOption(OptionValue::Theme(choice)));
-            }
+        // Drawn as segments above.
+        OptionId::NewTab
+        | OptionId::RunScope
+        | OptionId::EditorKeys
+        | OptionId::Indent
+        | OptionId::Keywords
+        | OptionId::Commas
+        | OptionId::Timestamps
+        | OptionId::TableList
+        | OptionId::Look
+        | OptionId::EnvBar
+        | OptionId::Theme => {}
+    }
+}
+
+/// The Numbers segments' words: a number grouped in the language's marks,
+/// then the same number as it is.
+pub(super) fn group_digits_words(locale: Locale) -> [String; 2] {
+    [
+        crate::i18n::numbers::group_number(locale, "1240.50").into_owned(),
+        "1240.50".to_owned(),
+    ]
+}
+
+/// The words of `option`'s segments, in their order: none for an option
+/// drawn otherwise. Settings › Changed says a value in them too. The
+/// Autocomplete segment's `{key}` is the key that asks for a list; Row
+/// density's segments add their rows' height.
+pub(super) fn segment_words(option: OptionId) -> &'static [Msgid] {
+    match option {
+        OptionId::NewTab => const { &[msgid("Read-only transaction"), msgid("Follow connection")] },
+        OptionId::RunScope => const { &[msgid("Statement at cursor"), msgid("Whole tab")] },
+        OptionId::EditorKeys => const { &[msgid("Standard"), msgid("Vim")] },
+        OptionId::Indent => const { &[msgid("2 spaces"), msgid("4 spaces"), msgid("Tab")] },
+        OptionId::Autocomplete => {
+            const { &[msgid("As you type"), msgid("On {key}"), msgid("Off")] }
         }
+        OptionId::Keywords => const { &[msgid("UPPERCASE"), msgid("lowercase"), msgid("Keep")] },
+        OptionId::Commas => const { &[msgid("Trailing"), msgid("Leading")] },
+        OptionId::Timestamps => const { &[msgid("To the second"), msgid("Full precision")] },
+        OptionId::RowHeight => const { &[msgid("Compact"), msgid("Regular"), msgid("Roomy")] },
+        OptionId::TableList => const { &[msgid("Grouped by prefix"), msgid("Flat")] },
+        // Classic is the look of the OS: macOS's on macOS and Linux, the
+        // standard look on Windows.
+        OptionId::Look => const { &[msgid("Classic"), msgid("Omarchy")] },
+        OptionId::EnvBar => const { &[msgid("Tint + stripe"), msgid("Stripe only")] },
+        // Appearance draws Theme as tiles; Settings › Changed draws it in a
+        // row, where the tiles don't fit, as their three modes.
+        OptionId::Theme => const { &[msgid("System"), msgid("Light"), msgid("Dark")] },
+        _ => const { &[] },
+    }
+}
+
+/// Which of `option`'s segments `settings` have, in the look (the terminal
+/// look where `terminal`): none for an option drawn otherwise.
+pub(super) fn segment_index(
+    option: OptionId,
+    settings: &Settings,
+    terminal: bool,
+) -> Option<usize> {
+    let position = |found: Option<usize>| found.unwrap_or(0);
+    Some(match option {
+        OptionId::NewTab => usize::from(settings.new_tab == NewTab::Connection),
+        OptionId::RunScope => usize::from(settings.run_scope == RunScope::All),
+        OptionId::EditorKeys => usize::from(settings.editor_keys_in(terminal) == EditorKeys::Vim),
+        OptionId::Indent => position(
+            Indent::ALL
+                .iter()
+                .position(|indent| *indent == settings.indent),
+        ),
+        OptionId::Autocomplete => position(
+            Autocomplete::ALL
+                .iter()
+                .position(|choice| *choice == settings.autocomplete),
+        ),
+        OptionId::Keywords => {
+            let case = settings.keywords_in(terminal);
+            position(KeywordCase::ALL.iter().position(|choice| *choice == case))
+        }
+        OptionId::Commas => usize::from(settings.commas == Commas::Leading),
+        OptionId::Timestamps => usize::from(settings.timestamps == Timestamps::Full),
+        OptionId::RowHeight => RowHeight::ALL
+            .iter()
+            .position(|height| *height == settings.row_height)
+            .unwrap_or(1),
+        OptionId::TableList => usize::from(settings.table_list.flat()),
+        OptionId::Look => usize::from(settings.look.is_some_and(LookChoice::terminal)),
+        OptionId::EnvBar => usize::from(settings.env_bar == EnvBar::Label),
+        OptionId::Theme => match settings.theme.mode() {
+            Mode::System => 0,
+            Mode::Light => 1,
+            Mode::Dark => 2,
+        },
+        _ => return None,
+    })
+}
+
+/// What picking `option`'s segment at `index` sets.
+pub(super) fn segment_value(option: OptionId, index: usize) -> OptionValue {
+    let second = index == 1;
+    match option {
+        OptionId::NewTab => OptionValue::NewTab([NewTab::ReadOnly, NewTab::Connection][index]),
+        OptionId::RunScope => OptionValue::RunScope([RunScope::Statement, RunScope::All][index]),
+        OptionId::EditorKeys => {
+            OptionValue::EditorKeys(Some([EditorKeys::Standard, EditorKeys::Vim][index]))
+        }
+        OptionId::Indent => OptionValue::Indent(Indent::ALL[index]),
+        OptionId::Autocomplete => OptionValue::Autocomplete(Autocomplete::ALL[index]),
+        OptionId::Keywords => OptionValue::Keywords(Some(KeywordCase::ALL[index])),
+        OptionId::Commas => OptionValue::Commas([Commas::Trailing, Commas::Leading][index]),
+        OptionId::Timestamps => {
+            OptionValue::Timestamps([Timestamps::Second, Timestamps::Full][index])
+        }
+        OptionId::RowHeight => OptionValue::RowHeight(RowHeight::ALL[index]),
+        OptionId::TableList => OptionValue::TableList(TableList::of(second)),
+        OptionId::Look => {
+            OptionValue::Look(Some([LookChoice::Classic, LookChoice::Omarchy][index]))
+        }
+        OptionId::EnvBar => OptionValue::EnvBar([EnvBar::Tint, EnvBar::Label][index]),
+        OptionId::Theme => {
+            OptionValue::Theme([ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark][index])
+        }
+        _ => unreachable!("{option:?} has no segments"),
     }
 }
 
