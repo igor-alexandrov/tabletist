@@ -317,7 +317,10 @@ fn key_line(
         // What the field keeps to undo typing with would bring the key
         // back.
         egui::text_edit::TextEditState::default().store(ui.ctx(), field.id);
-        let entered = ui.input(|input| input.key_pressed(egui::Key::Enter));
+        // Esc leaves the key, an Enter in its frame too.
+        let entered = ui.input(|input| {
+            input.key_pressed(egui::Key::Enter) && !input.key_pressed(egui::Key::Escape)
+        });
         if entered && !typed.trim().is_empty() {
             actions.push(Action::SaveAiKey(SecretString(typed)));
         } else {
@@ -400,6 +403,16 @@ fn model_row(
         });
     }
     let steps = [false, true].map(|forward| stepped_model(&assistant.models, current, forward));
+    // A name longer than the row is cut, so that the chevron after it
+    // stays on the row. A screen reader has all of it.
+    let width = |text: &str| role.width(ui.ctx(), look.faces, text);
+    let chevrons = if on_cursor {
+        width("‹ ") + width(" ›")
+    } else {
+        0.0
+    };
+    let room = (right - at - chevrons).max(0.0);
+    let shown = crate::ui::grid::ellipsize(&shown, room, false, width);
     let text = if on_cursor {
         let chevron = |step: &Option<String>| {
             if step.as_deref() == current {
@@ -422,7 +435,6 @@ fn model_row(
     // chevrons on the cursor's row, and a point each on the others, which
     // Tab passes.
     let places = if on_cursor {
-        let width = |text: &str| role.width(ui.ctx(), look.faces, text);
         let lead = width("‹ ");
         let chevron = width("‹");
         let reach = (lead - chevron) / 2.0;

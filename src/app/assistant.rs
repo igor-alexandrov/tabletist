@@ -236,6 +236,12 @@ impl App {
                     return;
                 }
                 match result {
+                    // The key is read from a command since: a look and a
+                    // test now would run it, and tell of its key, not of
+                    // the one kept. Nothing is waited for any more.
+                    Ok(()) if self.settings.ai_key_from != AiKeyFrom::Keyring => {
+                        self.assistant.phase = Phase::Idle;
+                    }
                     Ok(()) => {
                         // The keyring holds this key now, whatever its
                         // test says: the look tells its end.
@@ -662,5 +668,27 @@ mod tests {
         harness.app.apply(Action::TestAiKey);
         kept(&mut harness, keep, Ok(()));
         assert_eq!(tests_sent(&harness), 1);
+    }
+
+    #[test]
+    fn a_key_kept_after_a_command_became_its_source_starts_nothing() {
+        let mut harness = harness();
+        on_the_pane(&mut harness);
+        let keep = save(&mut harness);
+        // Settings closes, and the file names a command meanwhile.
+        harness.app.apply(Action::CloseDialog);
+        harness.app.change_settings(|settings| {
+            settings.ai_key_from = AiKeyFrom::Command;
+            settings.ai_key_command = vec!["pass".into()];
+        });
+        harness.settle();
+        assert_eq!(harness.app.assistant.phase, Phase::Keeping { asked: keep });
+        let before = sent(&harness).len();
+        kept(&mut harness, keep, Ok(()));
+        // The command is not run for a key it did not print, and nothing
+        // is waited for.
+        assert_eq!(sent(&harness).len(), before);
+        assert_eq!(harness.app.assistant.phase, Phase::Idle);
+        assert!(!harness.app.assistant.testing());
     }
 }

@@ -3164,12 +3164,14 @@ impl Settings {
                 // The default in place: taken out, the rejected line of
                 // the same key would be the one read.
                 (Some((_, value)), None) if shadowed.contains(&key) => {
-                    if let Some(default) = Settings::default().written(key) {
-                        edits.push(match key {
-                            Key::OnLaunch => self.launch_edit(&working, value.span(), default),
-                            _ => (value.span(), default),
-                        });
-                    }
+                    // A key whose default is no line (`ai.model`) has
+                    // nothing to stand in its place: the file is written
+                    // whole, without either line.
+                    let default = Settings::default().written(key)?;
+                    edits.push(match key {
+                        Key::OnLaunch => self.launch_edit(&working, value.span(), default),
+                        _ => (value.span(), default),
+                    });
                 }
                 (Some((found, value)), None) => {
                     let whole = found.span().start..value.span().end;
@@ -6464,5 +6466,30 @@ api_key_command = [\"pass\", \"show\", \"ai/anthropic\"]
         let loaded = Settings::from_toml("[appearance]\ninterface_size = \"huge\"\n");
         assert_eq!(loaded.invalid, vec![2]);
         assert_eq!(loaded.migrated(), Vec::<Key>::new());
+    }
+
+    #[test]
+    fn a_model_given_twice_and_cleared_is_gone_at_the_next_read() {
+        // The second line is rejected, and would be the one read were the
+        // first alone taken out.
+        let text = "[ai]\nmodel = \"claude-a\"\nmodel = \"claude-b\"\n";
+        let loaded = Settings::from_toml(text);
+        assert_eq!(loaded.settings.ai_model.as_deref(), Some("claude-a"));
+        let mut settings = loaded.settings;
+        settings.ai_model = None;
+        let written = settings
+            .write_into(text, &[Key::AiModel])
+            .expect("a text that fits");
+        assert_eq!(Settings::from_toml(&written).settings.ai_model, None);
+        // A key with a default to write keeps the file as it was around it.
+        let text = "# mine\n[data]\npage_size = 100\npage_size = 500\n";
+        let written = Settings::default()
+            .write_into(text, &[Key::PageSize])
+            .expect("a text that fits");
+        assert!(written.starts_with("# mine\n"), "{written}");
+        assert_eq!(
+            Settings::from_toml(&written).settings.page_size,
+            Settings::default().page_size
+        );
     }
 }

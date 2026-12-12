@@ -1640,3 +1640,89 @@ fn a_line_left_open_when_the_key_comes_from_a_command_closes() {
     key_typed(&mut harness, egui::Key::K, "k");
     assert_eq!(cursor(&harness), 1);
 }
+
+#[test]
+fn esc_with_enter_in_one_frame_saves_no_typed_key() {
+    let both = || {
+        vec![
+            crate::testing::key(egui::Key::Escape, egui::Modifiers::NONE),
+            crate::testing::key(egui::Key::Enter, egui::Modifiers::NONE),
+        ]
+    };
+    // The terminal look's line.
+    let mut line = harness(Look::omarchy());
+    on_the_pane(&mut line);
+    on_row(&mut line, 2);
+    line.press(egui::Key::Enter, egui::Modifiers::NONE);
+    line.settle();
+    line.frame(vec![egui::Event::Text(KEY.into())]);
+    line.settle();
+    assert_eq!(typed(&line), KEY);
+    let before = sent(&line).len();
+    line.frame(both());
+    line.settle();
+    assert_eq!(sent(&line).len(), before);
+    assert_eq!(typed(&line), "");
+
+    // The sheet's field.
+    let mut sheet = harness(Look::macos());
+    on_the_pane(&mut sheet);
+    type_key(&mut sheet, KEY);
+    assert_eq!(typed(&sheet), KEY);
+    let before = sent(&sheet).len();
+    sheet.frame(both());
+    sheet.settle();
+    assert_eq!(sent(&sheet).len(), before);
+}
+
+#[test]
+fn x_in_the_frame_of_the_enter_that_opens_the_line_forgets_no_kept_key() {
+    let mut harness = with_a_key_in(Look::omarchy());
+    on_row(&mut harness, 2);
+    let before = sent(&harness).len();
+    harness.frame(vec![
+        crate::testing::key(egui::Key::Enter, egui::Modifiers::NONE),
+        crate::testing::key(egui::Key::X, egui::Modifiers::NONE),
+        egui::Event::Text("x".into()),
+    ]);
+    harness.settle();
+    assert!(line_open(&harness));
+    assert_eq!(sent(&harness).len(), before);
+    assert_eq!(harness.app.assistant.hint.as_deref(), Some("4f2a"));
+}
+
+#[test]
+fn a_model_name_longer_than_its_row_keeps_the_next_chevron_on_the_row() {
+    let mut harness = Harness::with_size(egui::vec2(720.0, 480.0));
+    harness.set_look(Look::omarchy());
+    let mut harness = with_a_key_on(harness);
+    let long = "claude-".repeat(14);
+    harness.app.assistant.models = vec![
+        Model {
+            id: long.clone(),
+            name: String::new(),
+        },
+        Model {
+            id: "claude-next".into(),
+            name: String::new(),
+        },
+    ];
+    harness
+        .app
+        .change_settings(|settings| settings.ai_model = Some(long.clone()));
+    on_row(&mut harness, 3);
+    let tree = harness.settle();
+    let row = found(&tree, "Model", Role::Button).expect("the model's row");
+    // A screen reader has all of the name.
+    assert_eq!(row.value(), Some(long.as_str()));
+    let row = row.bounds().expect("the row's place");
+    let next = found(&tree, "Model: next", Role::Button)
+        .and_then(|next| next.bounds())
+        .expect("the next chevron's place");
+    assert!(next.x1 <= row.x1, "{next:?} past {row:?}");
+    press(&mut harness, "Model: next", Role::Button);
+    assert_eq!(
+        harness.app.settings.ai_model.as_deref(),
+        Some("claude-next")
+    );
+}

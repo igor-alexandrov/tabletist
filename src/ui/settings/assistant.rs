@@ -598,8 +598,12 @@ fn key(ui: &mut Ui, status: Status, from: AiKeyFrom, skin: &Skin, actions: &mut 
                     if typed.is_empty() && !field.has_focus() {
                         egui::text_edit::TextEditState::default().store(ui.ctx(), field.id);
                     }
-                    entered =
-                        field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    // Esc leaves the key, an Enter in its frame too.
+                    entered = field.lost_focus()
+                        && ui.input(|input| {
+                            input.key_pressed(egui::Key::Enter)
+                                && !input.key_pressed(egui::Key::Escape)
+                        });
                 }
                 AiKeyFrom::Command => {
                     let said = Text::one(
@@ -760,22 +764,23 @@ fn model_name(model: &Model) -> &str {
 /// it is called: the one the settings name (`current`) by its id where
 /// the last test did not list it, then the ones it listed. An id the
 /// settings would not take ([`crate::settings::is_model`]) is left out:
-/// nothing could set it.
+/// nothing could set it. An id the provider listed twice is offered once:
+/// a step from it would come to itself.
 pub(super) fn offered<'a>(
     models: &'a [Model],
     current: Option<&'a str>,
 ) -> Vec<(&'a str, &'a str)> {
     let unlisted = current.filter(|id| models.iter().all(|model| model.id != *id));
-    unlisted
-        .map(|id| (id, id))
-        .into_iter()
-        .chain(
-            models
-                .iter()
-                .map(|model| (model.id.as_str(), model_name(model))),
-        )
-        .filter(|(id, _)| crate::settings::is_model(id))
-        .collect()
+    let mut offered: Vec<(&str, &str)> = Vec::new();
+    let listed = models
+        .iter()
+        .map(|model| (model.id.as_str(), model_name(model)));
+    for (id, name) in unlisted.map(|id| (id, id)).into_iter().chain(listed) {
+        if crate::settings::is_model(id) && offered.iter().all(|(seen, _)| *seen != id) {
+            offered.push((id, name));
+        }
+    }
+    offered
 }
 
 /// The model a step from `current` comes to, forward or back, through the
@@ -1064,5 +1069,31 @@ mod tests {
         for room in [15.0, 4.0, 0.0, -3.0] {
             assert_eq!(masked("4f2a", room, chars), "sk-ant-••• 4f2a", "{room}");
         }
+    }
+
+    #[test]
+    fn a_model_the_provider_lists_twice_is_offered_once_and_stepped_past() {
+        let model = |id: &str| Model {
+            id: id.into(),
+            name: String::new(),
+        };
+        let models = [model("a"), model("a"), model("b")];
+        let ids = |current| -> Vec<&str> {
+            offered(&models, current)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect()
+        };
+        assert_eq!(ids(None), ["a", "b"]);
+        assert_eq!(ids(Some("a")), ["a", "b"]);
+        assert_eq!(stepped_model(&models, None, true).as_deref(), Some("a"));
+        assert_eq!(
+            stepped_model(&models, Some("a"), true).as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            stepped_model(&models, Some("b"), false).as_deref(),
+            Some("a")
+        );
     }
 }

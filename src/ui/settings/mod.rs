@@ -1143,9 +1143,15 @@ fn keys(
     // Copied once the input is let go: the clipboard is the context's.
     let mut copy = false;
     let mut update_command = None;
+    // The line a key is typed on, opened by a key of this pass: the keys
+    // after it are the line's, as they are once it shows.
+    let mut key_line = false;
     ctx.input_mut(|input| {
         let held = input.modifiers;
         input.events.retain(|event| {
+            if key_line {
+                return true;
+            }
             let question = pane == SettingsPane::Updates && dialog.update_question.is_some();
             let Some(asked) = asked(&keymap, event, held, (free, pane, question)) else {
                 return true;
@@ -1191,6 +1197,9 @@ fn keys(
                     // A fresh press only: a held Enter would go on to the
                     // screen it opened.
                     if !repeat {
+                        key_line = opens
+                            .iter()
+                            .any(|action| matches!(action, Action::AiKeyLine(true)));
                         actions.extend(opens);
                     }
                 }
