@@ -604,6 +604,27 @@ impl Overrides {
         next
     }
 
+    /// The overrides with `row`'s lines as they were in `before`: its own
+    /// lines and the unbinds of its defaults. Every other row's lines are
+    /// as they are now. Undo after a row's reset.
+    pub fn restore(&self, layout: Layout, row: Row, before: &Overrides) -> Self {
+        let mut next = self.reset(layout, row);
+        let olds = defaults(layout, row);
+        next.binds
+            .extend(before.binds.iter().filter(|bind| Self::of_row(bind, row)).cloned());
+        next.unbinds.extend(
+            before
+                .unbinds
+                .iter()
+                .filter(|unbind| {
+                    unbind.scope == row.scope
+                        && olds.iter().any(|old| same_keys(layout, old, unbind.keys))
+                })
+                .cloned(),
+        );
+        next
+    }
+
     /// The overrides with `keys` recorded for `row`, where `other` has
     /// them: an exchange. `other` loses `keys` and gets the keys `row` had
     /// of their kind in their place; its other keys stay. The line of `row`
@@ -723,6 +744,32 @@ mod tests {
             scope,
             when: When::Always,
         }
+    }
+
+    #[test]
+    fn restore_puts_back_one_row_s_lines_and_leaves_the_others() {
+        let layout = Layout::Mac;
+        let (keymap, _) = Keymap::with(layout, &Overrides::default());
+        // Two rows that take a key of the person's: some are fixed.
+        let mut free = keymap.rows(layout).into_iter().filter(|row| {
+            let (_, refused) =
+                Keymap::with(layout, &Overrides::default().record(layout, *row, "f8"));
+            refused.is_empty()
+        });
+        let (one, two) = (free.next().unwrap(), free.next().unwrap());
+        let before = Overrides::default()
+            .record(layout, one, "f5")
+            .record(layout, two, "f8");
+        let reset = before.reset(layout, one);
+        let restored = reset.restore(layout, one, &before);
+        let (after, _) = Keymap::with(layout, &restored);
+        assert!(after.changed(layout, one));
+        assert!(after.changed(layout, two));
+        // Only that row's lines come back: the other row's later change stays.
+        let moved = reset.record(layout, two, "f9");
+        let restored = moved.restore(layout, one, &before);
+        assert!(restored.binds.iter().any(|bind| bind.keys == "f9"));
+        assert!(!restored.binds.iter().any(|bind| bind.keys == "f8"));
     }
 
     /// The Connections list reads its group keys as typed letters only, so
