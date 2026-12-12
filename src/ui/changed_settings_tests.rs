@@ -131,6 +131,51 @@ fn undo_leaves_a_key_another_row_was_given_since_the_reset() {
 }
 
 #[test]
+fn a_reset_that_cannot_go_all_the_way_still_has_an_undo() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    let layout = harness.app.layout();
+    let rows = harness.app.keymap.rows(layout);
+    let (row, other) = free_rows(&harness, &rows);
+    let default = harness.app.keymap.keys_of(layout, row)[0];
+    let next = harness.app.settings.keys.record(layout, row, "f5");
+    harness.app.change_settings(|settings| settings.keys = next);
+    harness.app.apply(Action::ShowSettings);
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+    // Reset: the row's own default key is given to another row first.
+    let reset = harness.app.settings.keys.reset(layout, row);
+    let taken = reset.record(layout, other, default);
+    harness
+        .app
+        .change_settings(|settings| settings.keys = taken);
+    // The custom key is already gone from the row here, so put it back
+    // and take the default from the other row's side instead.
+    let again = harness.app.settings.keys.record(layout, row, "f5");
+    harness
+        .app
+        .change_settings(|settings| settings.keys = again);
+    harness
+        .app
+        .apply(Action::ResetChangedRow(ChangedRow::Key(row)));
+    assert!(
+        harness.app.keymap.changed(layout, row),
+        "a default stays unbound"
+    );
+    assert!(
+        page(&harness)
+            .undo
+            .iter()
+            .any(|(of, _)| *of == ChangedRow::Key(row))
+    );
+    harness
+        .app
+        .apply(Action::UndoChangedRow(ChangedRow::Key(row)));
+    assert!(harness.app.keymap.keys_of(layout, row).contains(&"f5"));
+}
+
+#[test]
 fn an_option_set_back_to_its_default_by_its_control_has_an_undo() {
     let mut harness = changed_two();
     let row = ChangedRow::Option(OptionId::PageSize);

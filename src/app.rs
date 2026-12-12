@@ -2851,14 +2851,20 @@ impl App {
                 if self.settings_may_open() {
                     // On what differs, where anything does. The terminal
                     // look has no Changed pane yet (run 2).
-                    let pane = if !self.look.terminal && !self.changed_rows().is_empty() {
-                        crate::model::SettingsPane::Changed
+                    let mut visit = if self.look.terminal {
+                        crate::model::ChangedPage::default()
                     } else {
-                        crate::model::SettingsPane::General
+                        self.changed_visit(crate::model::SettingsPane::Changed)
                     };
+                    let pane = if visit.kept.is_empty() {
+                        crate::model::SettingsPane::General
+                    } else {
+                        crate::model::SettingsPane::Changed
+                    };
+                    visit.undo.clear();
                     let dialog = crate::model::SettingsDialog {
                         pane,
-                        changed: self.changed_visit(pane),
+                        changed: visit,
                         ..Default::default()
                     };
                     self.dialog = Some(Dialog::Settings(Box::new(dialog)));

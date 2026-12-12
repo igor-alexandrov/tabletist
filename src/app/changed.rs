@@ -86,16 +86,26 @@ impl App {
             return;
         }
         let layout = self.layout();
-        // The write records the Undo: the row no longer differs.
-        match row {
+        let before = match row {
+            ChangedRow::Option(option) => Before::Option(self.settings.value(option)),
+            ChangedRow::Key(_) => Before::Keys(self.settings.keys.clone()),
+        };
+        let written = match row {
             ChangedRow::Option(option) => {
                 let default = option.default_value();
-                self.change_settings(|settings| default.set(settings));
+                self.change_settings(|settings| default.set(settings))
             }
             ChangedRow::Key(key_row) => {
                 let next = self.settings.keys.reset_free(layout, key_row);
-                self.change_settings(|settings| settings.keys = next);
+                self.change_settings(|settings| settings.keys = next)
             }
+        };
+        // The write records the Undo of a row that stops differing. A
+        // shortcut row can still differ after its reset, where another row
+        // has taken one of its default keys: its Undo is kept here.
+        if written && let Some(page) = self.changed_page() {
+            page.undo.retain(|(of, _)| *of != row);
+            page.undo.push((row, before));
         }
     }
 
