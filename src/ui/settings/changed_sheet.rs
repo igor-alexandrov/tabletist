@@ -126,6 +126,11 @@ pub(super) fn content(
         });
     let drawn = context.widest.get();
     ui.data_mut(|data| data.insert_temp(widest, drawn));
+    // A control wider than the frame before measured: the columns take its
+    // width in the next frame.
+    if drawn > needed {
+        ui.ctx().request_repaint();
+    }
 }
 
 /// What every row reads beside its own: the app's answers, the dialog,
@@ -238,7 +243,9 @@ fn row_label(ui: &Ui, name: &str, now: bool, context: &RowContext) -> (Columns, 
     );
     let at = Columns::across(x, context.needed);
     let ink = if now { palette.text } else { palette.dim };
-    let room = (at.setting_width() - 6.0 - DOT).max(0.0);
+    // Never less than 80, so a very narrow sheet wraps the label into a
+    // few lines, not one word to a line: the control may clip there.
+    let room = (at.setting_width() - 6.0 - DOT).max(80.0);
     let name = Text::one(look, TextRole::UiBody, name, ink)
         .wrap(room)
         .layout(ui.ctx());

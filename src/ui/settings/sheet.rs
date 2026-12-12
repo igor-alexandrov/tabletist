@@ -1508,24 +1508,24 @@ pub(super) fn segment_index(
     settings: &Settings,
     terminal: bool,
 ) -> Option<usize> {
-    let position = |found: Option<usize>| found.unwrap_or(0);
+    let or_first = |found: Option<usize>| found.unwrap_or(0);
     Some(match option {
         OptionId::NewTab => usize::from(settings.new_tab == NewTab::Connection),
         OptionId::RunScope => usize::from(settings.run_scope == RunScope::All),
         OptionId::EditorKeys => usize::from(settings.editor_keys_in(terminal) == EditorKeys::Vim),
-        OptionId::Indent => position(
+        OptionId::Indent => or_first(
             Indent::ALL
                 .iter()
                 .position(|indent| *indent == settings.indent),
         ),
-        OptionId::Autocomplete => position(
+        OptionId::Autocomplete => or_first(
             Autocomplete::ALL
                 .iter()
                 .position(|choice| *choice == settings.autocomplete),
         ),
         OptionId::Keywords => {
             let case = settings.keywords_in(terminal);
-            position(KeywordCase::ALL.iter().position(|choice| *choice == case))
+            or_first(KeywordCase::ALL.iter().position(|choice| *choice == case))
         }
         OptionId::Commas => usize::from(settings.commas == Commas::Leading),
         OptionId::Timestamps => usize::from(settings.timestamps == Timestamps::Full),
@@ -2726,5 +2726,34 @@ mod tests {
         assert_eq!(page_sizes(1_000), Settings::PAGE_SIZES);
         assert_eq!(page_sizes(300), [100, 300, 500, 1_000, 5_000, 10_000]);
         assert_eq!(page_sizes(20), [20, 100, 500, 1_000, 5_000, 10_000]);
+    }
+
+    #[test]
+    fn every_option_s_segment_tables_agree() {
+        let settings = Settings::default();
+        for option in OptionId::ALL {
+            let words = segment_words(option);
+            // An option has words exactly where it has a segment picked.
+            assert_eq!(
+                words.is_empty(),
+                segment_index(option, &settings, false).is_none(),
+                "{option:?}"
+            );
+            assert_eq!(
+                words.is_empty(),
+                segment_index(option, &settings, true).is_none(),
+                "{option:?}"
+            );
+            if let Some(index) = segment_index(option, &settings, false) {
+                assert!(index < words.len(), "{option:?}");
+            }
+            // Every segment it draws sets a value of its own.
+            let values: Vec<OptionValue> = (0..words.len())
+                .map(|index| segment_value(option, index))
+                .collect();
+            for (index, value) in values.iter().enumerate() {
+                assert!(!values[..index].contains(value), "{option:?} {value:?}");
+            }
+        }
     }
 }
