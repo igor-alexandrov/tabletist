@@ -34,6 +34,13 @@ const MARGIN: f32 = 40.0;
 const NAV: f32 = 210.0;
 const NAV_PAD: egui::Vec2 = vec2(10.0, 14.0);
 const NAV_ITEM: f32 = 28.0;
+/// What the rule under Changed adds between it and General: 6 over the
+/// rule, the rule, and 6 under it, beside the 2 between two items.
+const NAV_RULE: f32 = 6.0 + 1.0 + 6.0 + 2.0;
+/// The count pill of Changed: its height, which is its least width, and
+/// the room at each side of its number.
+const PILL: f32 = 18.0;
+const PILL_PAD: f32 = 6.0;
 /// The content's padding: over the title, and at its sides.
 const TOP: f32 = 22.0;
 const SIDE: f32 = 28.0;
@@ -149,6 +156,9 @@ pub(super) struct Asked<'a> {
     /// What a restart would interrupt: asked only while the Updates card
     /// is held.
     pub(super) interrupted: &'a dyn Fn() -> Vec<Work>,
+    /// Settings › Changed's rows, each with whether it still differs: the
+    /// pane lists them and the nav counts those that do.
+    pub(super) changed: Vec<(crate::changed::ChangedRow, bool)>,
 }
 
 /// The sheet over the dimmed window, drawn as `skin` has it: the nav, the
@@ -197,7 +207,8 @@ pub(super) fn show(
             // that height.
             let fill = ui.painter().add(egui::Shape::Noop);
             let offered = super::updates::offered(asked.status);
-            nav(ui, (room.min, offered), dialog.pane, skin, actions);
+            let changed = asked.changed.iter().filter(|(_, now)| *now).count();
+            nav(ui, (room.min, offered, changed), dialog.pane, skin, actions);
             // No bottom of its own: its rows end where `content` is told to
             // end them. The sheet's bottom is the one the frame before left
             // it, and rows held to that would get their height back a
@@ -355,11 +366,12 @@ pub(super) fn show(
 }
 
 /// The window's name and its panes, down the left from `corner`, the one
-/// shown filled: a click shows another. Updates has a dot while a newer
-/// version is `offered`.
+/// shown filled: a click shows another. Changed comes first, with how many
+/// rows are `changed` in a pill, and a rule under it. Updates has a dot
+/// while a newer version is `offered`.
 fn nav(
     ui: &mut Ui,
-    (corner, offered): (egui::Pos2, bool),
+    (corner, offered, changed): (egui::Pos2, bool, usize),
     shown: SettingsPane,
     skin: &Skin,
     actions: &mut Vec<Action>,
@@ -375,16 +387,23 @@ fn nav(
         Text::one(look, role, &skin.say(msgid("Settings")), palette.text),
     );
     for (index, pane) in SettingsPane::listed().iter().copied().enumerate() {
-        // Up to the nav's rule at the right, 2 apart.
+        // Up to the nav's rule at the right, 2 apart. The panes after
+        // Changed are under its rule.
+        let ruled = if index > 0 { NAV_RULE } else { 0.0 };
         let item = Rect::from_min_size(
             pos2(
                 corner.x + NAV_PAD.x,
-                top + line + 10.0 + index as f32 * (NAV_ITEM + 2.0),
+                top + line + 10.0 + index as f32 * (NAV_ITEM + 2.0) + ruled,
             ),
             vec2(NAV - 1.0 - 2.0 * NAV_PAD.x, NAV_ITEM),
         );
         let on = pane == shown;
-        let name = skin.say(pane.name());
+        let name = if pane == SettingsPane::Changed && changed > 0 {
+            skin.say(msgid("Changed, {n}"))
+                .replace("{n}", &crate::i18n::number(skin.locale, changed))
+        } else {
+            skin.say(pane.name())
+        };
         let button = ui.interact(item, ui.scope_id().with(pane.name()), Sense::click());
         button.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
         if button.clicked() && !on {
@@ -406,8 +425,17 @@ fn nav(
             ui,
             item.left() + 8.0,
             item.center().y,
-            Text::one(look, role, &name, color),
+            Text::one(look, role, &skin.say(pane.name()), color),
         );
+        if pane == SettingsPane::Changed {
+            if changed > 0 {
+                count_pill(ui, item, changed, skin);
+            }
+            // The rule between Changed and the panes it gathers from, as
+            // far in as the items' words.
+            let across = egui::Rangef::new(item.left() + 8.0, item.right() - 8.0);
+            widgets::hline(ui, across, item.bottom() + 8.5, palette.outline);
+        }
         if pane == SettingsPane::Updates && offered {
             let dot =
                 Rect::from_center_size(pos2(item.right() - 12.0, item.center().y), vec2(7.0, 7.0));
@@ -418,6 +446,27 @@ fn nav(
         // An item of a list: the ring is inside its fill, as a row's is.
         focus::hint(ui, &button, item, Ring::Inset { radius: 5 });
     }
+}
+
+/// How many rows are changed, in an accent pill at the right of `item`,
+/// where Updates has its dot. The item's name says the number to a screen
+/// reader.
+fn count_pill(ui: &Ui, item: Rect, count: usize, skin: &Skin) {
+    let Skin { look, palette, .. } = *skin;
+    let number = crate::i18n::number(skin.locale, count);
+    let role = TextRole::Tag;
+    let width = (role.width(ui.ctx(), look.faces, &number) + 2.0 * PILL_PAD)
+        .ceil()
+        .max(PILL);
+    let pill = Rect::from_min_size(
+        pos2(item.right() - 8.0 - width, item.center().y - PILL / 2.0),
+        vec2(width, PILL),
+    );
+    ui.painter()
+        .rect_filled(pill, CornerRadius::same(9), palette.accent);
+    Text::one(look, role, &number, palette.on_accent)
+        .layout(ui.ctx())
+        .paint_center(ui.painter(), pill.center());
 }
 
 /// What the General pane says under its title.

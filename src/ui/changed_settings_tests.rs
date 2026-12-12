@@ -264,3 +264,18 @@ fn settings_opens_on_changed_when_something_differs_and_on_general_when_not() {
         .apply(Action::ShowSettingsPane(SettingsPane::Changed));
     assert!(harness.app.dialog.is_none());
 }
+
+#[test]
+fn changed_is_the_first_item_of_the_nav_and_says_its_count() {
+    let mut harness = changed_two();
+    let tree = harness.settle();
+    let role = egui::accesskit::Role::Button;
+    let changed = crate::testing::bounds(&tree, "Changed, 2", role).unwrap();
+    let general = crate::testing::bounds(&tree, "General", role).unwrap();
+    assert!(changed.bottom() <= general.top(), "{changed:?} {general:?}");
+    harness.app.apply(Action::ResetSettings);
+    harness.app.apply(Action::ConfirmResetSettings(true));
+    // With nothing changed, it is named without a count.
+    assert!(harness.has("Changed"));
+    assert!(!harness.has("Changed, 2"));
+}

@@ -547,9 +547,10 @@ fn sheet_skin<'a>(app: &'a App, dialog: &SettingsDialog) -> sheet::Skin<'a> {
 
 /// What the sheet reads of the app beside its skin: `interrupted` is
 /// `App::work_in_progress`, which the sheet asks only while the Updates
-/// card is held.
+/// card is held. `dialog` has the rows the Changed pane keeps for a visit.
 fn sheet_asked<'a>(
     app: &'a App,
+    dialog: &SettingsDialog,
     interrupted: &'a dyn Fn() -> Vec<crate::app::Work>,
 ) -> sheet::Asked<'a> {
     sheet::Asked {
@@ -561,6 +562,13 @@ fn sheet_asked<'a>(
         status: update_status(app),
         path: path_shown(app),
         interrupted,
+        changed: crate::changed::listed(
+            &app.settings,
+            &app.keymap,
+            app.layout(),
+            app.look.terminal,
+            &dialog.changed.kept,
+        ),
     }
 }
 
@@ -1409,7 +1417,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         terminal::show(ctx, &skin, dialog, asked, &mut actions);
     } else {
         let interrupted = || app.work_in_progress();
-        let asked = sheet_asked(app, &interrupted);
+        let asked = sheet_asked(app, dialog, &interrupted);
         sheet::show(ctx, &sheet_skin(app, dialog), dialog, &asked, &mut actions);
     }
     app.actions.extend(actions);
