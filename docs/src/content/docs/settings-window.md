@@ -93,7 +93,24 @@ records new keys, which are saved at once.
 [Changing a key](/tabletist/keyboard-shortcuts/#changing-a-key)
 says how, and [The keys](/tabletist/settings-file/#the-keys) how they are kept.
 
-A fifth pane, **Agents**, sets what the `[mcp]` keys
+A fifth pane, **AI assistant**, sets up the assistant: its switch, whose
+models it asks, the provider's API key, and the model. It uses your own
+account with the provider, and the `[ai]` keys of the
+[settings file](/tabletist/settings-file/) hold what it sets. The key
+itself is never in that file: it is kept in the system's keyring:look[ (the Keychain on macOS)]{mac all}.
+The key is set up and tested whether the switch is on or off.
+
+| Option | Choices | Default |
+| --- | --- | --- |
+| :look[**Use the AI assistant** (Omarchy: ai assistant)]{all}:look[**Use the AI assistant**]{mac win linux}:look[**ai assistant**]{omarchy} | On or off:look[: the switch beside the pane's title]{mac win linux all} | On |
+| **Provider** | Anthropic. OpenAI and a local model are listed as coming soon, and cannot be chosen | Anthropic |
+| **API key** | :look[Outside the Omarchy look, a field the key is pasted or typed in, shown as dots: Enter saves it in the keyring and tests it, and **Remove** forgets it. In the Omarchy look :key[Enter] on the row opens a line for it, where :key[Enter] saves and tests it and :key[Esc] leaves it, and `x` forgets the kept key.]{all}:look[A field the key is pasted or typed in, shown as dots: :key[Enter] saves it in the keyring and tests it, and **Remove** forgets it.]{mac win linux}:look[:key[Enter] on the row opens a line the key is pasted or typed on, shown as dots: :key[Enter] saves it in the keyring and tests it, :key[Esc] leaves it, and `x` forgets the kept key.]{omarchy} A kept key shows only its last four characters. **Test** :look[(Omarchy: `t`)]{all}:look[(`t`)]{omarchy} asks the provider which models the key may use, and the row says whether it works, or why not. Where `ai.api_key` is `"command"`, the row has no field and says the key is read from a command; Test runs the command | None |
+| **Model** | The provider's default, or one of the models the last test listed. Before a test there is the default alone; a model named in the file is listed by its id | Provider default |
+
+A test is one request to `https://api.anthropic.com/v1/models`, which
+sends the key and nothing of your databases.
+
+A sixth pane, **Agents**, sets what the `[mcp]` keys
 hold, and shows how to connect an agent:
 [Agents](/tabletist/agents/) is the guide.
 

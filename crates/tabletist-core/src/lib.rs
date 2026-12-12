@@ -5,6 +5,7 @@
 //! module at its own root; nothing here names them.
 
 pub mod agents_shown;
+pub mod assistant;
 pub mod backend;
 pub mod clock;
 pub mod color_scheme;

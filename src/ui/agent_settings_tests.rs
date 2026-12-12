@@ -67,9 +67,10 @@ fn settings_lists_an_agents_pane_after_appearance() {
         harness.settle();
         assert_eq!(pane(&harness), Some(SettingsPane::General), "{}", look.name);
         assert!(!harness.has("Let agents use Tabletist"), "{}", look.name);
-        // Past Appearance, Editor and Keyboard, the panes between them.
+        // Past Appearance, Editor, Keyboard and AI assistant, the panes
+        // between them.
         if look.terminal {
-            for _ in 0..4 {
+            for _ in 0..5 {
                 harness.press(egui::Key::L, egui::Modifiers::CTRL);
             }
         } else {
@@ -81,7 +82,7 @@ fn settings_lists_an_agents_pane_after_appearance() {
         assert!(!harness.has("Rows per page"), "{}", look.name);
         // And back.
         if look.terminal {
-            for _ in 0..4 {
+            for _ in 0..5 {
                 harness.press(egui::Key::H, egui::Modifiers::CTRL);
             }
         } else {

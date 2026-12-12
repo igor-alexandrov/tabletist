@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-10 22:15-0500\n"
+"POT-Creation-Date: 2026-12-11 15:06-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -746,7 +746,8 @@ msgstr "Uma página abaixo na lista da chave estrangeira"
 msgid "A page up in a foreign key's list"
 msgstr "Uma página acima na lista da chave estrangeira"
 
-#: crates/tabletist-core/src/keymap.rs src/ui/help.rs
+#: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
+#: src/ui/help.rs src/ui/settings/assistant.rs src/ui/settings/mod.rs
 msgid "AI assistant"
 msgstr "Assistente de IA"
 
@@ -1331,6 +1332,10 @@ msgstr "Recolher, entrar ou subir em uma árvore JSON"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Fold, or go in or up, in a plan"
 msgstr "Recolher, entrar ou subir em um plano"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Forget the API key, in the settings"
+msgstr "Esquecer a chave de API, nas configurações"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Forget the saved password"
@@ -2200,6 +2205,10 @@ msgstr "Remover o arquivo sob o cursor de uma conexão de arquivos"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Take the highlighted name"
 msgstr "Usar o nome destacado"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Test the API key, in the settings"
+msgstr "Testar a chave de API, nas configurações"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Test the connection"
@@ -4563,7 +4572,7 @@ msgstr "Salvo no chaveiro"
 msgid "System certificates"
 msgstr "Certificados do sistema"
 
-#: src/ui/connect_dialog/mod.rs
+#: src/ui/connect_dialog/mod.rs src/ui/settings/assistant.rs
 msgid "Testing…"
 msgstr "Testando…"
 
@@ -5076,6 +5085,7 @@ msgid "Sets the connection color"
 msgstr "Define a cor da conexão"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/settings/assistant.rs
 msgid "Test"
 msgstr "Testar"
 
@@ -5179,14 +5189,16 @@ msgid "connect"
 msgstr "conectar"
 
 #: src/ui/connect_dialog/terminal.rs src/ui/export.rs
+#: src/ui/settings/assistant_terminal.rs src/ui/settings/mod.rs
 msgid "next"
 msgstr "próximo"
 
 #: src/ui/connect_dialog/terminal.rs src/ui/history.rs
+#: src/ui/settings/terminal.rs
 msgid "save"
 msgstr "salvar"
 
-#: src/ui/connect_dialog/terminal.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/settings/assistant_terminal.rs
 msgid "test"
 msgstr "testar"
 
@@ -6602,7 +6614,7 @@ msgstr "Mostrar no Finder"
 msgid "Show in folder"
 msgstr "Mostrar na pasta"
 
-#: src/ui/file_list.rs
+#: src/ui/file_list.rs src/ui/settings/assistant.rs
 msgid "Remove"
 msgstr "Remover"
 
@@ -8453,7 +8465,7 @@ msgstr "Pesquisar em todas as conexões abertas"
 msgid "Views"
 msgstr "Views"
 
-#: src/ui/quick_open.rs
+#: src/ui/quick_open.rs src/ui/settings/assistant_terminal.rs
 msgid "command"
 msgstr "comando"
 
@@ -9250,6 +9262,159 @@ msgid_plural "{n} agents connected"
 msgstr[0] "{n} agente conectado"
 msgstr[1] "{n} agentes conectados"
 
+#: src/ui/settings/assistant.rs src/ui/settings/assistant_terminal.rs
+msgid "API key"
+msgstr "Chave de API"
+
+#: src/ui/settings/assistant.rs
+msgid "API key status"
+msgstr "Status da chave de API"
+
+#: src/ui/settings/assistant.rs
+msgid "Claude models · API key"
+msgstr "Modelos Claude · chave de API"
+
+#: src/ui/settings/assistant.rs
+msgid "Coming soon"
+msgstr "Em breve"
+
+#: src/ui/settings/assistant.rs
+msgid "Could not reach the provider"
+msgstr "Não foi possível alcançar o provedor"
+
+#: src/ui/settings/assistant.rs
+msgid "Docker Model Runner, Ollama · nothing leaves this Mac"
+msgstr "Docker Model Runner, Ollama · nada sai deste Mac"
+
+#: src/ui/settings/assistant.rs
+msgid "Docker Model Runner, Ollama · nothing leaves this computer"
+msgstr "Docker Model Runner, Ollama · nada sai deste computador"
+
+#: src/ui/settings/assistant.rs
+msgid "Local model"
+msgstr "Modelo local"
+
+#: src/ui/settings/assistant.rs src/ui/settings/assistant_terminal.rs
+msgid "Model"
+msgstr "Modelo"
+
+#: src/ui/settings/assistant.rs
+msgid "No API key yet"
+msgstr "Ainda não há chave de API"
+
+#: src/ui/settings/assistant.rs
+#, rust-format
+msgid "No answer in {secs} second"
+msgid_plural "No answer in {secs} seconds"
+msgstr[0] "Sem resposta em {secs} segundo"
+msgstr[1] "Sem resposta em {secs} segundos"
+
+#: src/ui/settings/assistant.rs
+msgid "Provider default (recommended)"
+msgstr "Padrão do provedor (recomendado)"
+
+#: src/ui/settings/assistant.rs
+msgid "Read from a command set in settings.toml"
+msgstr "Lida de um comando definido em settings.toml"
+
+#: src/ui/settings/assistant.rs src/ui/settings/terminal.rs
+msgid "Remove the API key"
+msgstr "Remover a chave de API"
+
+#: src/ui/settings/assistant.rs
+msgid "Stored in the Keychain"
+msgstr "Guardada no Acesso às Chaves"
+
+#: src/ui/settings/assistant.rs
+msgid "Stored in the keyring"
+msgstr "Guardada no chaveiro"
+
+#: src/ui/settings/assistant.rs src/ui/settings/terminal.rs
+msgid "Test the API key"
+msgstr "Testar a chave de API"
+
+#: src/ui/settings/assistant.rs
+msgid "Test the key to list its models"
+msgstr "Teste a chave para listar seus modelos"
+
+#: src/ui/settings/assistant.rs
+msgid "The API key command failed"
+msgstr "O comando da chave de API falhou"
+
+#: src/ui/settings/assistant.rs
+msgid "The Keychain did not answer"
+msgstr "O Acesso às Chaves não respondeu"
+
+#: src/ui/settings/assistant.rs
+msgid "The keyring did not answer"
+msgstr "O chaveiro não respondeu"
+
+#: src/ui/settings/assistant.rs
+#, rust-format
+msgid "The provider answered {status}"
+msgstr "O provedor respondeu {status}"
+
+#: src/ui/settings/assistant.rs
+msgid "The provider does not take this key"
+msgstr "O provedor não aceita esta chave"
+
+#: src/ui/settings/assistant.rs
+msgid "The provider's answer could not be read"
+msgstr "Não foi possível ler a resposta do provedor"
+
+#: src/ui/settings/assistant.rs
+msgid ""
+"Write queries in plain language and get plan explanations. Uses your own "
+"provider account; Tabletist runs no servers in between."
+msgstr ""
+"Escreva consultas em linguagem natural e receba explicações de planos. Usa a "
+"sua própria conta no provedor; o Tabletist não mantém servidores no meio do "
+"caminho."
+
+#: src/ui/settings/assistant.rs
+msgid "✓ Works"
+msgstr "✓ Funciona"
+
+#: src/ui/settings/assistant.rs
+msgid "✓ Works · stored in the Keychain"
+msgstr "✓ Funciona · guardada no Acesso às Chaves"
+
+#: src/ui/settings/assistant.rs
+msgid "✓ Works · stored in the keyring"
+msgstr "✓ Funciona · guardada no chaveiro"
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "Assistant"
+msgstr "Assistente"
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "keyring"
+msgstr "chaveiro"
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "or a command, as for a password"
+msgstr "ou um comando, como para uma senha"
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "paste or type the key"
+msgstr "cole ou digite a chave"
+
+#: src/ui/settings/assistant_terminal.rs src/ui/settings/mod.rs
+msgid "previous"
+msgstr "anterior"
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "provider default"
+msgstr "padrão do provedor"
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "set in settings.toml"
+msgstr "definido em settings.toml"
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "test the key to list its models"
+msgstr "teste a chave para listar seus modelos"
+
 #: src/ui/settings/file_pane.rs
 msgid ""
 "Edits in the file reload live · invalid lines are shown here in {red}red{/"
@@ -9696,6 +9861,10 @@ msgid "Production always uses the full tint"
 msgstr "Production sempre usa a cor plena"
 
 #: src/ui/settings/mod.rs
+msgid "Provider"
+msgstr "Provedor"
+
+#: src/ui/settings/mod.rs
 msgid "Restore last session"
 msgstr "Restaurar a última sessão"
 
@@ -9794,6 +9963,10 @@ msgstr "Carimbos de data/hora"
 #: src/ui/settings/mod.rs
 msgid "Under date and time fields; typing always works"
 msgstr "Abaixo dos campos de data e hora; digitar sempre funciona"
+
+#: src/ui/settings/mod.rs
+msgid "Use the AI assistant"
+msgstr "Usar o assistente de IA"
 
 #: src/ui/settings/mod.rs
 msgid "Value tags"
@@ -10309,6 +10482,10 @@ msgid "Toggle"
 msgstr "Alternar"
 
 #: src/ui/settings/terminal.rs
+msgid "Type an API key"
+msgstr "Digitar uma chave de API"
+
+#: src/ui/settings/terminal.rs
 msgid "a desktop notification"
 msgstr "uma notificação na área de trabalho"
 
@@ -10378,6 +10555,10 @@ msgstr "concluir"
 #: src/ui/settings/terminal.rs
 msgid "find by key"
 msgstr "buscar por tecla"
+
+#: src/ui/settings/terminal.rs
+msgid "forget key"
+msgstr "esquecer chave"
 
 #: src/ui/settings/terminal.rs
 msgid "from the system"
@@ -10471,6 +10652,10 @@ msgstr "abrir conexões"
 #, rust-format
 msgid "open file in {editor}"
 msgstr "abrir arquivo em {editor}"
+
+#: src/ui/settings/terminal.rs
+msgid "openai and local models: coming soon"
+msgstr "openai e modelos locais: em breve"
 
 #: src/ui/settings/terminal.rs
 msgid "or connections · a chosen connection"
@@ -10580,6 +10765,10 @@ msgid "tabs reconnect on use"
 msgstr "as abas se reconectam ao serem usadas"
 
 #: src/ui/settings/terminal.rs
+msgid "test key"
+msgstr "testar chave"
+
+#: src/ui/settings/terminal.rs
 msgid "to"
 msgstr "a"
 
@@ -10592,12 +10781,20 @@ msgid "toggles"
 msgstr "alterna"
 
 #: src/ui/settings/terminal.rs
+msgid "type a key"
+msgstr "digitar uma chave"
+
+#: src/ui/settings/terminal.rs
 msgid "unbind"
 msgstr "remover atribuição"
 
 #: src/ui/settings/terminal.rs
 msgid "while tabletist is open"
 msgstr "enquanto o tabletist estiver aberto"
+
+#: src/ui/settings/terminal.rs
+msgid "your own account"
+msgstr "sua própria conta"
 
 #: src/ui/settings/terminal.rs
 #, rust-format

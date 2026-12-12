@@ -17,6 +17,8 @@ mod agents_tests;
 mod agent_settings_tests;
 #[cfg(test)]
 mod appearance_settings_tests;
+#[cfg(test)]
+mod assistant_settings_tests;
 pub mod attach_list;
 #[cfg(test)]
 mod attached_tests;

@@ -692,18 +692,20 @@ stopped a run, `t` runs it again without one. Times read "45s", "1m" and
 | Keys | Do |
 | --- | --- |
 | `j` `k` | Move |
-| `h` `l` | Change the option. On the language row: System, English, Português (Brasil), then Русский; System is there only where Tabletist has a translation of the system's language, and `R` puts it back either way |
+| `h` `l` | Change the option; on the AI assistant pane's model row, the model before or after. On the language row: System, English, Português (Brasil), then Русский; System is there only where Tabletist has a translation of the system's language, and `R` puts it back either way |
 | Space | Toggle the option |
-| Ctrl+H, Ctrl+L | The pane before or after: General, Appearance, Editor, Keyboard, Agents, Updates |
-| Enter | On the Agents pane: show the Agents tab, Connections or the log, from the status, access or log row. On the Editor pane's keep row: show the History tab |
+| Ctrl+H, Ctrl+L | The pane before or after: General, Appearance, Editor, Keyboard, AI assistant, Agents, Updates |
+| Enter | On the Agents pane: show the Agents tab, Connections or the log, from the status, access or log row. On the Editor pane's keep row: show the History tab. On the AI assistant pane's api key row, where the keyring keeps the key: open a line to paste or type the key on; there Enter saves it and Esc leaves it, and the pane's letters are letters of the key |
 | `y` | On the Agents pane: copy the command that connects Claude Code. On the Updates pane, where your package manager, Homebrew or cargo updates Tabletist: copy its command |
+| `t` | On the AI assistant pane: test the API key |
+| `x` | On the AI assistant pane: forget the key the keyring keeps |
 | `c` | On the Updates pane: check for a newer version now |
 | `n` | On the Updates pane, while a version is offered: its release notes in `$PAGER` (`less` without one), in a terminal; where none can be started, its page in the browser |
 | `S` | On the Updates pane: skip the version offered |
 | `U` | On the Updates pane: download and install the version offered; once it is ready, restart into it; with work open, restart when it is done, or, pressed again, don't; after a download or an install that failed, download it again |
 | Ctrl+C | On the Updates pane: cancel the download |
 | Ctrl+E | Open `settings.toml` in your editor |
-| `R` | Reset the option. The agent server's switch is left as it is |
+| `R` | Reset the option; on the AI assistant pane's model row, back to the provider's default. The agent server's switch is left as it is |
 | `D`, `n` | On the Editor pane, once keep is set to don't keep: delete the history kept, or keep it |
 | Esc | Close |
 

@@ -19,6 +19,7 @@ use crate::connections::SavedConnections;
 use crate::secrets::{Keyring, SecretString};
 
 mod agents;
+mod assistant;
 pub mod attach;
 pub mod export;
 mod history;
@@ -29,6 +30,7 @@ pub use agents::{
     Agentable, AgentsCommand, AgentsEvent, AppGateway, LOG_PAGE, LeftOut, agent_names, agentable,
     reach_attachments, reaching,
 };
+pub use assistant::{AssistantCommand, AssistantEvent, KeyFrom, TestFailed, Tested};
 pub use history::{HistoryCommand, HistoryEvent};
 pub use redis::{RedisAnswer, RedisAsk};
 pub use updates::{UpdatesCommand, UpdatesEvent};
@@ -362,6 +364,8 @@ pub enum Command {
     History(HistoryCommand),
     /// The check for updates.
     Updates(UpdatesCommand),
+    /// The assistant's key: look, keep, test.
+    Assistant(AssistantCommand),
 }
 
 /// The contents of a state file the backend saves.
@@ -657,6 +661,8 @@ pub enum Event {
     History(HistoryEvent),
     /// What came of an [`UpdatesCommand`].
     Updates(UpdatesEvent),
+    /// What came of an [`AssistantCommand`].
+    Assistant(AssistantEvent),
 }
 
 /// What the settings file was handed to.
@@ -2875,6 +2881,7 @@ impl Worker {
             Command::Agents(command) => self.agents.handle(command, &self.outbox),
             Command::History(command) => self.history.handle(command, &self.outbox),
             Command::Updates(command) => self.updates.handle(command, &self.saves, &self.outbox),
+            Command::Assistant(command) => assistant::handle(command, &self.keyring, &self.outbox),
             query => {
                 let session = session_of(&query);
                 match self.sessions.get(&session) {
@@ -2943,7 +2950,8 @@ fn session_of(command: &Command) -> SessionId {
         | Command::ListFolder { .. }
         | Command::Agents(_)
         | Command::History(_)
-        | Command::Updates(_) => SessionId(0),
+        | Command::Updates(_)
+        | Command::Assistant(_) => SessionId(0),
     }
 }
 
@@ -3022,7 +3030,8 @@ fn requests_of(command: &Command) -> Vec<RequestId> {
         | Command::ListFolder { .. }
         | Command::Agents(_)
         | Command::History(_)
-        | Command::Updates(_) => Vec::new(),
+        | Command::Updates(_)
+        | Command::Assistant(_) => Vec::new(),
     }
 }
 
@@ -3186,7 +3195,8 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
         | Command::ListFolder { .. }
         | Command::Agents(_)
         | Command::History(_)
-        | Command::Updates(_) => return,
+        | Command::Updates(_)
+        | Command::Assistant(_) => return,
     };
     outbox.emit(event);
 }
@@ -3643,7 +3653,8 @@ async fn run_session(
             | Command::ListFolder { .. }
             | Command::Agents(_)
             | Command::History(_)
-            | Command::Updates(_) => None,
+            | Command::Updates(_)
+            | Command::Assistant(_) => None,
         };
         end.command = None;
         lock(&running).end_command();

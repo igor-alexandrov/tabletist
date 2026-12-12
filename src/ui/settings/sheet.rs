@@ -140,6 +140,8 @@ pub(super) struct Asked<'a> {
     /// The server, as the Agents pane says it; whether a connection window
     /// is open, which Show History needs too.
     pub(super) server: super::agents::Server,
+    /// What is known of the AI assistant's key, which its pane says.
+    pub(super) assistant: &'a crate::app::Assistant,
     /// Where updates stand, which the nav's dot and the Updates pane read.
     pub(super) status: super::updates::Status<'a>,
     /// The settings file's path as the window writes it.
@@ -265,6 +267,17 @@ pub(super) fn show(
                     &mut pane,
                     asked.keymap,
                     &dialog.keyboard,
+                    limit,
+                    skin,
+                    actions,
+                ),
+                SettingsPane::Assistant => super::assistant::content(
+                    &mut pane,
+                    super::assistant::Status {
+                        assistant: asked.assistant,
+                        typed: &dialog.ai_key.0,
+                    },
+                    &asked.shown,
                     limit,
                     skin,
                     actions,
@@ -1082,14 +1095,16 @@ fn control_height(option: OptionId, look: &Look) -> f32 {
         | OptionId::ProductionReadOnly
         | OptionId::ConfirmCloseEdits
         | OptionId::AgentsOn
+        | OptionId::AiEnabled
         | OptionId::AgentsNotify
         | OptionId::Zebra
         | OptionId::ColumnTypes => SWITCH,
         OptionId::LogDays | OptionId::IdleDisconnect | OptionId::UpdatesCheck => {
             look.control_height
         }
-        // The Theme section is tiles, drawn on their own: no row's.
-        OptionId::Theme => 0.0,
+        // The Theme section is tiles, drawn on their own: no row's. So
+        // are the AI assistant's providers.
+        OptionId::Theme | OptionId::AiProvider => 0.0,
     }
 }
 
@@ -1434,6 +1449,7 @@ fn control(
         | OptionId::ProductionReadOnly
         | OptionId::ConfirmCloseEdits
         | OptionId::AgentsOn
+        | OptionId::AiEnabled
         | OptionId::AgentsNotify
         | OptionId::Zebra
         | OptionId::ColumnTypes
@@ -1492,8 +1508,9 @@ fn control(
                 info
             });
         }
-        // The Theme section is tiles, drawn on their own: no row's.
-        OptionId::Theme => {}
+        // The Theme section is tiles, drawn on their own: no row's. So
+        // are the AI assistant's providers.
+        OptionId::Theme | OptionId::AiProvider => {}
     }
 }
 
@@ -1975,7 +1992,9 @@ fn hint(ui: &Ui, at: egui::Pos2, right: f32, option: OptionId, settings: &Settin
         | OptionId::Wrap
         | OptionId::Keywords
         | OptionId::Commas
-        | OptionId::HistoryKeep => return,
+        | OptionId::HistoryKeep
+        | OptionId::AiEnabled
+        | OptionId::AiProvider => return,
     };
     let text = text.layout(ui.ctx());
     if at.x + text.width() <= right {
@@ -2130,6 +2149,7 @@ fn reset_question(pane: SettingsPane) -> Msgid {
         SettingsPane::Editor => msgid("Reset all Editor settings to their defaults?"),
         SettingsPane::Appearance
         | SettingsPane::Keyboard
+        | SettingsPane::Assistant
         | SettingsPane::Agents
         | SettingsPane::Updates => msgid("Reset every option on this tab?"),
     }
