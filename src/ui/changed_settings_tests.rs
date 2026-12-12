@@ -658,3 +658,28 @@ fn undo_sets_an_option_back_as_its_control_does() {
     );
     assert!(page(&harness).undo.iter().all(|(of, _)| *of != row));
 }
+
+#[test]
+fn the_keyboard_goes_from_a_reset_to_its_undo_and_back() {
+    let mut harness = changed_two();
+    let reset = |name: &Option<String>| {
+        name.as_deref()
+            .is_some_and(|name| name.starts_with("Reset Rows per page to"))
+    };
+    for _ in 0..60 {
+        if reset(&focused(&mut harness)) {
+            break;
+        }
+        harness.press(egui::Key::Tab, egui::Modifiers::NONE);
+    }
+    assert!(reset(&focused(&mut harness)), "{:?}", focused(&mut harness));
+    harness.press(egui::Key::Space, egui::Modifiers::NONE);
+    assert_eq!(
+        harness.app.settings.page_size,
+        Settings::default().page_size
+    );
+    assert_eq!(focused(&mut harness).as_deref(), Some("Undo"));
+    harness.press(egui::Key::Space, egui::Modifiers::NONE);
+    assert_eq!(harness.app.settings.page_size, 500);
+    assert!(reset(&focused(&mut harness)), "{:?}", focused(&mut harness));
+}

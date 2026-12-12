@@ -327,9 +327,48 @@ fn back_cells(
     let id = ui.scope_id().with(("changed-undo", row));
     let at = pos2(rect.right() - PAD - width, middle);
     let link = link(ui, id, at, width, &undo, palette.accent, skin);
+    if keyboard_due(ui, Due::Undo(row)) {
+        link.request_focus();
+    }
     if pressed(ui, &link) {
         actions.push(Action::UndoChangedRow(row));
+        keyboard_next(ui, Due::Reset(row));
     }
+}
+
+/// Where the keyboard goes once a row's reset or Undo is done: the button
+/// it was on is not drawn then, and without it the next Tab would start
+/// over from the top. A reset hands it to the row's Undo, an Undo back to
+/// the row's reset button, as the keyboard goes back to Reset all… once
+/// its question is answered.
+#[derive(Clone, Copy, PartialEq)]
+enum Due {
+    Undo(ChangedRow),
+    Reset(ChangedRow),
+}
+
+/// The id the keyboard's next place is kept under, for the whole pane.
+fn due_id() -> egui::Id {
+    egui::Id::new("changed-keyboard-due")
+}
+
+/// Notes that the keyboard goes to `due` in the next frame, which draws the
+/// row as its reset or Undo leaves it.
+fn keyboard_next(ui: &Ui, due: Due) {
+    let frame = ui.ctx().cumulative_frame_nr();
+    ui.data_mut(|data| data.insert_temp(due_id(), (frame, due)));
+}
+
+/// Whether the keyboard goes to `due` now: noted in the frame before, and
+/// read once.
+fn keyboard_due(ui: &Ui, due: Due) -> bool {
+    let frame = ui.ctx().cumulative_frame_nr();
+    let noted = ui.data(|data| data.get_temp::<(u64, Due)>(due_id()));
+    if noted != Some((frame.saturating_sub(1), due)) {
+        return false;
+    }
+    ui.data_mut(|data| data.remove::<(u64, Due)>(due_id()));
+    true
 }
 
 /// The reset button of a row that differs, in the last column: named
@@ -351,8 +390,12 @@ fn reset_cell(
     );
     let id = ui.scope_id().with(("changed-reset", row));
     let reset = keyboard_sheet::reset_button(ui, (place, id), (named, tip), true, context.skin);
+    if keyboard_due(ui, Due::Reset(row)) {
+        reset.request_focus();
+    }
     if reset.clicked() {
         actions.push(Action::ResetChangedRow(row));
+        keyboard_next(ui, Due::Undo(row));
     }
 }
 
