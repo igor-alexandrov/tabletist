@@ -29,11 +29,11 @@ The spec is `docs/superpowers/specs/2026-12-11-sidebar-find-button-design.md`, o
 | Question | Decision | Why |
 |---|---|---|
 | The screen-reader name | "Find any object", a button, toggled (pressed) while quick open shows | `WidgetInfo::selected` on a button is read as toggled; "Find any object" is the keymap's own name for the command, already translated |
-| Where the keyboard goes | The button claims `focus::Region::Search`, so F6 and `FilterObjects` reach it as they reached the field. Tab: the schema menu, the find button, Reload, the switch (Reload is made before the switch, as on `main`). The field came before the schema menu; the button comes after it, in its place on the row | Tab follows the order the controls are made in; the button is made after the menu and before Reload |
-| The room rule | The keycap shows when the shown schema's whole name and its badge fit beside the button with the keycap; else the button is the 28 pt magnifier and only then is the name cut; where not even "…" and the badge fit beside the magnifier, no button. With no schema shown the keycap shows | The spec, and the departure above |
+| Where the keyboard goes | The button claims `focus::Region::Search`, so F6 reaches it as it reached the field (and `FilterObjects`, where a key is bound to it: macOS and Windows bind none). Tab: the schema menu, the find button, Reload, the switch (Reload is made before the switch, as on `main`). The field came before the schema menu; the button comes after it, in its place on the row | Tab follows the order the controls are made in; the button is made after the menu and before Reload |
+| The room rule | The keycap shows when the shown schema's whole name and its badge fit beside the button with the keycap; else the button is the 28 pt magnifier and only then is the name cut; where not even "…" and the badge fit beside the magnifier, no button. With no schema shown the same steps go by the button's own room (a review found the keycap clipped at the sidebar's left edge near its narrowest while the schemas load) | The spec, and the departure above |
 | Keys typed on the start screen | `keys.rs` asks `find_button_id` where it asked `find_field_id`: a letter typed on the button is the button's | Same rule, new name |
 | The tests that found the sidebar by the field | `widen_sidebar` drags from right of Reload on macOS and Windows (the button no longer reaches the sidebar's edge) | The field was full width; Reload is now the header's last control |
-| The Omarchy line's colour | The key in the text colour, in the accent while the tree has the keys; "find any object" muted. A FindObject with no key has no line, and the hints start where it would | The spec; an unbound key drew " find any object" (found by the review) |
+| The Omarchy line's colour | The key in the text colour, in the accent while the tree has the keys; "find any object" muted. A FindObject with no key has no line, and the hints start where it would; the box stays three lines | The spec; an unbound key drew " find any object" (found by the review) |
 | Translations | ru "найти любой объект", pt-BR "localizar qualquer objeto"; "Find any object…" goes from the catalogs | The pt-BR one, like the rest of pt-BR, waits for a native review |
 
 ## Before you start
@@ -81,13 +81,27 @@ Two reviewers checked the draft:
 
 Every diff here was generated again after the fixes from the checked states, and applied in order gives the last state.
 
+The plan was then run subagent-driven on 2026-12-12, one implementer per task, with a spec review and a code review after each, and a final review of the branch. Those reviews brought these changes, now in the tasks' diffs above:
+- a stray comment;
+- the narrow test checking the schema's name itself;
+- the production test checking that the keycap gave way;
+- the button giving way while the schemas load near the narrowest width (its keycap was clipped at the sidebar's left edge);
+- `schema_header`'s and `Region::Search`'s docs;
+- `fn sidebar`'s doc;
+- the website's "names quick open's key".
+
+Each commit passed fmt, clippy and the whole suite as committed: 6,259 tests for task 1 and 6,260 for task 2, the Valkey one failing in each. The diffs here are those commits' own: task 1 is `a7f2f8d8`, task 2 is `22463fab`.
+
+Not done: a test of the Omarchy line with FindObject unbound. Unbinding needs the key spelled in the test, which `tests/keys.rs` refuses outside its list.
+
 ## Files
 
 | File | What changes |
 |---|---|
 | `src/ui/sidebar.rs` | `find_button` and its sizes; `Around`; the top row is the terminal look's alone; `schema_header` places the button and decides the keycap; `terminal_footer`'s first line (task 2) |
-| `src/ui/workspace.rs` | Passes `Around`, with `quick_open` from `App::dialog` |
+| `src/ui/workspace.rs` | Passes `Around`, with `quick_open` from `App::dialog`; `fn sidebar`'s doc (task 2) |
 | `src/ui/keys.rs` | `find_button_id` |
+| `src/ui/focus.rs` | `Region::Search`'s doc |
 | `src/ui/sidebar_find_tests.rs` (new) | The button's place, lit state, and how it gives way; the Omarchy line (task 2) |
 | `src/ui/attached_tests.rs` | A production schema keeps its badge beside the button; at the narrowest the menu clears the button |
 | `src/ui/quick_open_tests.rs` | Test 11 moves to the button |
@@ -103,7 +117,7 @@ The field-shaped row at the top of the sidebar goes. The sidebar starts with the
 
 **Files:**
 - Create: `src/ui/sidebar_find_tests.rs`
-- Modify: `src/ui/sidebar.rs`, `src/ui/workspace.rs`, `src/ui/keys.rs`, `src/ui/quick_open_tests.rs`, `src/ui/attached_tests.rs`, `src/ui/mod.rs`, `assets/i18n/tabletist.pot`, `assets/i18n/ru.po`, `assets/i18n/pt-BR.po`, `docs/src/content/docs/browsing-data.md`
+- Modify: `src/ui/sidebar.rs`, `src/ui/workspace.rs`, `src/ui/keys.rs`, `src/ui/focus.rs`, `src/ui/quick_open_tests.rs`, `src/ui/attached_tests.rs`, `src/ui/mod.rs`, `assets/i18n/tabletist.pot`, `assets/i18n/ru.po`, `assets/i18n/pt-BR.po`, `docs/src/content/docs/browsing-data.md`
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -111,10 +125,10 @@ The new file's two tests: the button sits in the schema header's row, right of t
 
 ```diff
 diff --git a/src/ui/attached_tests.rs b/src/ui/attached_tests.rs
-index ebbfe1f6..878a3b9f 100644
+index ebbfe1f6..654823c4 100644
 --- a/src/ui/attached_tests.rs
 +++ b/src/ui/attached_tests.rs
-@@ -297,12 +297,68 @@ fn at_the_narrowest_the_schema_picker_keeps_clear_of_the_header_s_buttons() {
+@@ -297,12 +297,72 @@ fn at_the_narrowest_the_schema_picker_keeps_clear_of_the_header_s_buttons() {
              picker.right() < buttons,
              "{name}: {picker:?} under {buttons}"
          );
@@ -132,9 +146,9 @@ index ebbfe1f6..878a3b9f 100644
      }
  }
  
-+/// A production schema keeps its badge beside the find button at the
-+/// sidebar's default width: the find button gives way first, keycap and
-+/// then the button, and the menu keeps clear of what is left.
++/// A production schema keeps its badge at the sidebar's default width:
++/// the find button gives way first, its keycap and then itself, and the
++/// menu keeps clear of what is left of it.
 +#[test]
 +fn a_production_schema_keeps_its_badge_beside_the_find_button() {
 +    for look in [Look::macos(), Look::standard()] {
@@ -175,6 +189,10 @@ index ebbfe1f6..878a3b9f 100644
 +            assert!(
 +                picker.right() <= find.left(),
 +                "{name}: {picker:?} under {find:?}"
++            );
++            assert!(
++                find.width() < 28.5,
++                "{name}: the keycap stayed beside a production badge: {find:?}"
 +            );
 +        }
 +    }
@@ -310,10 +328,10 @@ index e1628ba2..0730ca53 100644
      type_text(&mut harness, "pub");
 diff --git a/src/ui/sidebar_find_tests.rs b/src/ui/sidebar_find_tests.rs
 new file mode 100644
-index 00000000..e02a06b3
+index 00000000..2f3bf36f
 --- /dev/null
 +++ b/src/ui/sidebar_find_tests.rs
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,145 @@
 +//! The sidebar's way into quick open: the find button in the schema
 +//! header on macOS and Windows.
 +
@@ -438,7 +456,9 @@ index 00000000..e02a06b3
 +        // The schema's name (or what of it fits) is still drawn left of
 +        // it, on its row.
 +        let named = harness.text_rects.iter().any(|(text, rect)| {
-+            !text.is_empty()
++            let kept = text.trim_end_matches('…').to_lowercase();
++            (kept.is_empty() && text.ends_with('…')
++                || !kept.is_empty() && "main".starts_with(&kept))
 +                && (rect.center().y - narrow.center().y).abs() <= 2.0
 +                && rect.right() <= narrow.left()
 +        });
@@ -476,7 +496,7 @@ The rest pass before and after:
 
 - [ ] **Step 3: Build the button**
 
-In `src/ui/sidebar.rs`: `find_field` becomes `find_button` (`find_button_id`, `KEYCAP_PAD`, `KEYCAP_HEIGHT`, `keycap_width`, `find_width`, `Find`), drawn into the rect `schema_header` gives it; `show` takes `Around` and reads `find_key` from its keymap; the top row is drawn only in the terminal look, so `field_height` becomes the terminal's `FILTER_HEIGHT`; `SchemaHeader` gains `find`, and `schema_header` decides whether the button shows and with its keycap, keeps the name and badge clear of it, and makes it before Reload and the switch. `src/ui/workspace.rs` passes `Around`. `src/ui/keys.rs` asks `find_button_id`. The catalogs drop "Find any object…" and list `src/ui/sidebar.rs` under "Find any object". The website names the magnifier, with the key beside it where there is room.
+In `src/ui/sidebar.rs`: `find_field` becomes `find_button` (`find_button_id`, `KEYCAP_PAD`, `KEYCAP_HEIGHT`, `keycap_width`, `find_width`, `Find`), drawn into the rect `schema_header` gives it; `show` takes `Around` and reads `find_key` from its keymap; the top row is drawn only in the terminal look, so `field_height` becomes the terminal's `FILTER_HEIGHT`; `SchemaHeader` gains `find`, and `schema_header` decides whether the button shows and with its keycap, keeps the name and badge clear of it, and makes it before Reload and the switch. `src/ui/workspace.rs` passes `Around`. `src/ui/keys.rs` asks `find_button_id`, and `Region::Search`'s doc in `src/ui/focus.rs` names the button. The catalogs drop "Find any object…" and list `src/ui/sidebar.rs` under "Find any object". The website names the magnifier, with the key beside it where there is room.
 
 ```diff
 diff --git a/assets/i18n/pt-BR.po b/assets/i18n/pt-BR.po
@@ -591,6 +611,19 @@ index faa10316..eb8d7a82 100644
  
  System schemas such as `pg_catalog` and `information_schema` are hidden.
  [A setting](/tabletist/settings-file/)
+diff --git a/src/ui/focus.rs b/src/ui/focus.rs
+index 9dcc73d1..5adb03df 100644
+--- a/src/ui/focus.rs
++++ b/src/ui/focus.rs
+@@ -82,7 +82,7 @@ fn regions_id() -> Id {
+ pub enum Region {
+     /// The connection bar: Connections, then a chip for each connection.
+     Header,
+-    /// The sidebar's filter.
++    /// The sidebar's filter (Omarchy) or find button (macOS and Windows).
+     Search,
+     /// The object tree.
+     Tree,
 diff --git a/src/ui/keys.rs b/src/ui/keys.rs
 index e9447dc6..cc79188b 100644
 --- a/src/ui/keys.rs
@@ -614,7 +647,7 @@ index e9447dc6..cc79188b 100644
              !char.is_whitespace()
                  && window_letter(&app.keymap, app.layout(), scopes, char).is_none()
 diff --git a/src/ui/sidebar.rs b/src/ui/sidebar.rs
-index b6e589f3..bc92ef56 100644
+index b6e589f3..ca037082 100644
 --- a/src/ui/sidebar.rs
 +++ b/src/ui/sidebar.rs
 @@ -1,6 +1,6 @@
@@ -855,17 +888,16 @@ index b6e589f3..bc92ef56 100644
      // The keys under the tree, as the keymap writes them for the look.
      let layout = paint.layout();
      let hints = HINTS.map(|(command, label)| {
-@@ -191,6 +243,9 @@ pub fn show(
+@@ -191,6 +243,8 @@ pub fn show(
              label.say(paint.locale).into_owned(),
          )
      });
-+    // The terminal look's line over them names quick open's key.
 +    // Quick open's key, on the find button (macOS and Windows).
 +    let find_key = keymap.key(layout, Command::FindObject);
      let sql_key = keymap.key(layout, Command::NewSqlTab);
      let history_key = keymap.key(layout, Command::History);
      // The Agents entry, where agents can reach the app: what it says, and
-@@ -296,21 +351,14 @@ pub fn show(
+@@ -296,21 +350,14 @@ pub fn show(
              widgets::vline(ui, full.right() + 0.5, full.y_range(), palette.outline);
              let pad = margin(&look);
              ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -894,7 +926,7 @@ index b6e589f3..bc92ef56 100644
                      let hint = gettext(locale, "filter objects");
                      let style = widgets::FieldStyle {
                          fill: Some(palette.window),
-@@ -337,9 +385,9 @@ pub fn show(
+@@ -337,9 +384,9 @@ pub fn show(
                      if field.has_focus() && workspace.pane != crate::model::Pane::Tree {
                          actions.push(Action::GiveTreeKeys(tab));
                      }
@@ -907,7 +939,7 @@ index b6e589f3..bc92ef56 100644
              schema_header(
                  ui,
                  tab,
-@@ -352,6 +400,7 @@ pub fn show(
+@@ -352,6 +399,7 @@ pub fn show(
                      locale,
                      look: &look,
                      palette: &palette,
@@ -915,7 +947,7 @@ index b6e589f3..bc92ef56 100644
                  },
                  &mut actions,
              );
-@@ -851,12 +900,14 @@ fn sql_button(
+@@ -851,12 +899,14 @@ fn sql_button(
      }
  }
  
@@ -931,19 +963,19 @@ index b6e589f3..bc92ef56 100644
  }
  
  /// The schemas a Files tab's session attached, each with its environment
-@@ -904,7 +955,10 @@ pub(crate) fn schema_choices(
+@@ -904,7 +954,10 @@ pub(crate) fn schema_choices(
          .collect()
  }
  
 -/// The schema picker, the tree/flat switch and Refresh.
 +/// The schema picker, and from the right Reload, the tree/flat switch and
-+/// (macOS and Windows) the find button. The find button shows quick
-+/// open's key where the schema's whole name still fits beside it; else
-+/// the key gives way before the name is cut.
++/// (macOS and Windows) the find button. The find button gives way before
++/// the schema's name and badge: its key first, then the button itself,
++/// before the name is cut.
  #[allow(clippy::too_many_arguments)] // one call site; the pieces are unrelated
  fn schema_header(
      ui: &mut egui::Ui,
-@@ -921,19 +975,18 @@ fn schema_header(
+@@ -921,19 +974,18 @@ fn schema_header(
          locale,
          look,
          palette,
@@ -968,7 +1000,7 @@ index b6e589f3..bc92ef56 100644
      let rect = Rect::from_min_size(pos2(band.left(), band.top() + above), vec2(width, row));
      let left = rect.left() + left_pad;
      let center = rect.center().y;
-@@ -948,34 +1001,57 @@ fn schema_header(
+@@ -948,34 +1000,58 @@ fn schema_header(
          true => crate::ui::workspace::Badge::Plain,
          false => crate::ui::workspace::Badge::Mac,
      };
@@ -1001,21 +1033,22 @@ index b6e589f3..bc92ef56 100644
 +    // The find button gives way before the schema's name and its badge:
 +    // its keycap goes where the whole name and the badge would not fit
 +    // beside it, and the button goes where not even "…" and the badge fit
-+    // beside the magnifier alone. Quick open's key still opens it.
-+    let keycap = match (find, shown) {
-+        (Some((key, _)), Some(schema)) => {
++    // beside the magnifier alone (with no schema shown yet, where the
++    // magnifier itself would not fit). Quick open's key still opens it.
++    let keycap = find.and_then(|(key, _)| {
++        // What the menu needs: whole, and at the least.
++        let (whole, least) = shown.map_or((0.0, 0.0), |schema| {
 +            let badge = badge_of(schema).map_or(0.0, wide);
-+            let whole = measure(&display_safe(schema)) + badge;
-+            if whole <= free_beside(Some(find_room(key, true))) {
-+                Some(true)
-+            } else if measure("…") + badge <= free_beside(Some(find_room(key, false))) {
-+                Some(false)
-+            } else {
-+                None
-+            }
++            (measure(&display_safe(schema)) + badge, measure("…") + badge)
++        });
++        if whole <= free_beside(Some(find_room(key, true))) {
++            Some(true)
++        } else if least <= free_beside(Some(find_room(key, false))) {
++            Some(false)
++        } else {
++            None
 +        }
-+        _ => Some(true),
-+    };
++    });
 +    let find = find.filter(|_| keycap.is_some());
 +    let keycap = keycap.unwrap_or(false);
 +    let beside = find.map(|(key, _)| find_room(key, keycap));
@@ -1110,7 +1143,7 @@ Expected: PASS. Then `assets/i18n/update.sh --check` (passes), and the three che
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/ui/sidebar.rs src/ui/sidebar_find_tests.rs src/ui/workspace.rs src/ui/keys.rs src/ui/quick_open_tests.rs src/ui/attached_tests.rs src/ui/mod.rs assets/i18n/tabletist.pot assets/i18n/ru.po assets/i18n/pt-BR.po docs/src/content/docs/browsing-data.md
+git add src/ui/sidebar.rs src/ui/sidebar_find_tests.rs src/ui/workspace.rs src/ui/keys.rs src/ui/focus.rs src/ui/quick_open_tests.rs src/ui/attached_tests.rs src/ui/mod.rs assets/i18n/tabletist.pot assets/i18n/ru.po assets/i18n/pt-BR.po docs/src/content/docs/browsing-data.md
 git commit -m "Put quick open's way in in the sidebar's schema header"
 ```
 
@@ -1121,7 +1154,7 @@ git commit -m "Put quick open's way in in the sidebar's schema header"
 The key hints under the Omarchy tree start with a line of their own: quick open's key as the keymap writes it, then "find any object". The other four hints wrap under it as before, and the box is three lines tall.
 
 **Files:**
-- Modify: `src/ui/sidebar.rs`, `src/ui/sidebar_find_tests.rs`, `assets/i18n/tabletist.pot`, `assets/i18n/ru.po`, `assets/i18n/pt-BR.po`, `docs/src/content/docs/browsing-data.md`
+- Modify: `src/ui/sidebar.rs`, `src/ui/sidebar_find_tests.rs`, `src/ui/workspace.rs`, `src/ui/focus.rs`, `assets/i18n/tabletist.pot`, `assets/i18n/ru.po`, `assets/i18n/pt-BR.po`, `docs/src/content/docs/browsing-data.md`
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1129,7 +1162,7 @@ The line is painted, over the other hints, its key in the text colour while the 
 
 ```diff
 diff --git a/src/ui/sidebar_find_tests.rs b/src/ui/sidebar_find_tests.rs
-index e02a06b3..83d58b69 100644
+index 2f3bf36f..5da326e0 100644
 --- a/src/ui/sidebar_find_tests.rs
 +++ b/src/ui/sidebar_find_tests.rs
 @@ -1,10 +1,11 @@
@@ -1146,7 +1179,7 @@ index e02a06b3..83d58b69 100644
  use crate::testing::{Harness, bookshop_objects, fixture_connection};
  use crate::theme::Look;
  
-@@ -141,3 +142,34 @@ fn the_find_button_gives_way_in_a_narrow_sidebar() {
+@@ -143,3 +144,34 @@ fn the_find_button_gives_way_in_a_narrow_sidebar() {
          );
      }
  }
@@ -1191,7 +1224,7 @@ Expected: FAIL at the line's colour, `left: None`: nothing painted reads "ctrl+p
 
 - [ ] **Step 3: Paint the line**
 
-`FIND_HINT` and the `find_hint` pair (`find_key` and the words), made beside `hints`; `terminal_footer` takes them and whether the tree has the keys, paints the line wrapped to the footer's width (none where the command has no key), then the hints under it; `FOOTER` is three lines. In a sidebar too narrow for the line on one row it wraps, and the hints under it move down; the footer's height stays fixed, as on `main`. The catalogs gain "find any object", and the website says the first line of the hints names that key.
+`FIND_HINT` and the `find_hint` pair (`find_key` and the words), made beside `hints`; `terminal_footer` takes them and whether the tree has the keys, paints the line wrapped to the footer's width (none where the command has no key), then the hints under it; `FOOTER` is three lines. In a sidebar too narrow for the line on one row it wraps, and the hints under it move down; the footer's height stays fixed, as on `main`. The catalogs gain "find any object", and the website says the first line of the hints under the tree names quick open's key. Two doc comments catch up: `fn sidebar` in `src/ui/workspace.rs` names quick open's state, and `Region::Search` in `src/ui/focus.rs` reads "The sidebar's filter or find button" (the Redis sidebar's key filter claims it too).
 
 ```diff
 diff --git a/assets/i18n/pt-BR.po b/assets/i18n/pt-BR.po
@@ -1240,7 +1273,7 @@ index cd7ecf7b..3c0b5df9 100644
  msgid "Server off"
  msgstr ""
 diff --git a/docs/src/content/docs/browsing-data.md b/docs/src/content/docs/browsing-data.md
-index eb8d7a82..05578c3b 100644
+index eb8d7a82..695d7277 100644
 --- a/docs/src/content/docs/browsing-data.md
 +++ b/docs/src/content/docs/browsing-data.md
 @@ -20,7 +20,7 @@ also list them flat, with full names.
@@ -1248,18 +1281,31 @@ index eb8d7a82..05578c3b 100644
  Quick open (:key[Mod+P]{omarchy="Ctrl+P"}) finds any
  table or view by name without the sidebar, in this connection or in every
 -open one. :look[On macOS and Windows the magnifier beside the sidebar's schema opens it (with the key beside it where there is room), and `>` typed first lists the commands instead (and, with a word after it, the settings); in the Omarchy look `/` in the sidebar filters its list.]{all}:look[The magnifier beside the sidebar's schema opens it (with the key beside it where there is room), and `>` typed first lists the commands instead (and, with a word after it, the settings).]{mac win linux}:look[In the sidebar, `/` filters its list.]{omarchy}
-+open one. :look[On macOS and Windows the magnifier beside the sidebar's schema opens it (with the key beside it where there is room), and `>` typed first lists the commands instead (and, with a word after it, the settings); in the Omarchy look `/` in the sidebar filters its list, and the first line of the key hints under it names that key.]{all}:look[The magnifier beside the sidebar's schema opens it (with the key beside it where there is room), and `>` typed first lists the commands instead (and, with a word after it, the settings).]{mac win linux}:look[In the sidebar, `/` filters its list, and the first line of the key hints under it names that key.]{omarchy}
++open one. :look[On macOS and Windows the magnifier beside the sidebar's schema opens it (with the key beside it where there is room), and `>` typed first lists the commands instead (and, with a word after it, the settings); in the Omarchy look `/` in the sidebar filters its list, and the first line of the key hints under the tree names quick open's key.]{all}:look[The magnifier beside the sidebar's schema opens it (with the key beside it where there is room), and `>` typed first lists the commands instead (and, with a word after it, the settings).]{mac win linux}:look[In the sidebar, `/` filters its list, and the first line of the key hints under the tree names quick open's key.]{omarchy}
  
  System schemas such as `pg_catalog` and `information_schema` are hidden.
  [A setting](/tabletist/settings-file/)
+diff --git a/src/ui/focus.rs b/src/ui/focus.rs
+index 5adb03df..25e12eed 100644
+--- a/src/ui/focus.rs
++++ b/src/ui/focus.rs
+@@ -82,7 +82,7 @@ fn regions_id() -> Id {
+ pub enum Region {
+     /// The connection bar: Connections, then a chip for each connection.
+     Header,
+-    /// The sidebar's filter (Omarchy) or find button (macOS and Windows).
++    /// The sidebar's filter or find button.
+     Search,
+     /// The object tree.
+     Tree,
 diff --git a/src/ui/sidebar.rs b/src/ui/sidebar.rs
-index bc92ef56..20ba9d09 100644
+index ca037082..50ea9bfa 100644
 --- a/src/ui/sidebar.rs
 +++ b/src/ui/sidebar.rs
-@@ -244,8 +244,10 @@ pub fn show(
+@@ -243,8 +243,10 @@ pub fn show(
+             label.say(paint.locale).into_owned(),
          )
      });
-     // The terminal look's line over them names quick open's key.
 -    // Quick open's key, on the find button (macOS and Windows).
 +    // Quick open's key: on the find button (macOS and Windows), or on the
 +    // terminal look's line over the hints.
@@ -1268,7 +1314,7 @@ index bc92ef56..20ba9d09 100644
      let sql_key = keymap.key(layout, Command::NewSqlTab);
      let history_key = keymap.key(layout, Command::History);
      // The Agents entry, where agents can reach the app: what it says, and
-@@ -544,7 +546,7 @@ pub fn show(
+@@ -543,7 +545,7 @@ pub fn show(
              });
              let skin = (locale, &look, &palette);
              if look.terminal {
@@ -1277,7 +1323,7 @@ index bc92ef56..20ba9d09 100644
                  if let Some((here, key)) = &agents {
                      agents_line(ui, full, tab, (here, key, agents_front), skin, &mut actions);
                  }
-@@ -586,22 +588,43 @@ const HINTS: [(Command, Msgid); 4] = [
+@@ -585,22 +587,43 @@ const HINTS: [(Command, Msgid); 4] = [
      (Command::Export, msgid("export table")),
  ];
  
@@ -1327,7 +1373,7 @@ index bc92ef56..20ba9d09 100644
      let mut text = Text::new(look);
      for (index, (key, label)) in hints.iter().enumerate() {
          if index > 0 {
-@@ -620,7 +643,7 @@ fn terminal_footer(
+@@ -619,7 +642,7 @@ fn terminal_footer(
      }
      text.wrap(full.width() - 24.0)
          .layout(ui.ctx())
@@ -1336,6 +1382,21 @@ index bc92ef56..20ba9d09 100644
  }
  
  /// The room under the tree for the SQL Editor button (macOS and standard):
+diff --git a/src/ui/workspace.rs b/src/ui/workspace.rs
+index be2a76d4..7c07f255 100644
+--- a/src/ui/workspace.rs
++++ b/src/ui/workspace.rs
+@@ -210,8 +210,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
+ }
+ 
+ /// The sidebar, handed its workspace, the keymap, whether the system's
+-/// schemas are listed and what its Agents entry says: its terminal filter
+-/// line edits the tree's filter in place.
++/// schemas are listed, what its Agents entry says and whether quick open
++/// shows: its terminal filter line edits the tree's filter in place.
+ fn sidebar(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
+     let paint = super::Paint::of(app);
+     let around = super::sidebar::Around {
 ```
 
 - [ ] **Step 4: Run the tests to see them pass**
@@ -1346,7 +1407,7 @@ Expected: PASS. Then `assets/i18n/update.sh --check` (passes), and the three che
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/ui/sidebar.rs src/ui/sidebar_find_tests.rs assets/i18n/tabletist.pot assets/i18n/ru.po assets/i18n/pt-BR.po docs/src/content/docs/browsing-data.md
+git add src/ui/sidebar.rs src/ui/sidebar_find_tests.rs src/ui/workspace.rs src/ui/focus.rs assets/i18n/tabletist.pot assets/i18n/ru.po assets/i18n/pt-BR.po docs/src/content/docs/browsing-data.md
 git commit -m "Name quick open's key over the Omarchy sidebar's hints"
 ```
 

@@ -61,8 +61,9 @@ boards' last column.
 - **What it does.** A click, or Enter or Space while it has the keyboard,
   opens quick open. A letter typed while it has the keyboard opens quick
   open with the letter in its field, as the old field did. It claims
-  `focus::Region::Search`, so F6 and `FilterObjects` reach it where they
-  reached the field. Tab reaches it in its place on the row: after the
+  `focus::Region::Search`, so F6 reaches it where it reached the field
+  (and `FilterObjects`, where a key is bound to it: macOS and Windows bind
+  none). Tab reaches it in its place on the row: after the
   schema menu (the field came before it), then Reload and the switch.
 - **Tooltip and name.** The tooltip is "Find any object" and the key at
   65%, the Components' tooltip. A screen reader reads a button named "Find
@@ -73,17 +74,19 @@ boards' last column.
   "…" and the badge fit beside the magnifier (a production schema's badge
   beside a long name, or a sidebar near its narrowest), the button goes
   too: the menu keeps its name and badge, and quick open's key still opens
-  quick open. With no schema shown yet the keycap shows. The tooltip names
-  the key either way.
+  quick open. With no schema shown yet the same steps go by the button's
+  own room. The tooltip names the key either way.
 
 ### Omarchy
 
 - The `/ filter objects` line and the schema line stay as they are.
 - The key hints under the tree gain a first line of their own:
   `ctrl+p find any object`, the key as the keymap writes it. The other four
-  hints wrap under it as before. The box grows to three lines.
+  hints wrap under it as before. The line wraps to the footer's width, and
+  the box grows to three lines.
 - The key is in the text colour like the other keys, and in the accent
-  while the tree has the keys. A command with no key has no line.
+  while the tree has the keys; "find any object" is muted. A command with
+  no key has no line: the hints move up, and the box stays three lines.
 
 ## Departures and decisions
 
