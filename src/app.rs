@@ -2851,18 +2851,14 @@ impl App {
                 if self.settings_may_open() {
                     // On what differs, where anything does. The terminal
                     // look has no Changed pane yet (run 2).
-                    let now = self.changed_rows();
-                    let changed = !self.look.terminal && !now.is_empty();
+                    let pane = if !self.look.terminal && !self.changed_rows().is_empty() {
+                        crate::model::SettingsPane::Changed
+                    } else {
+                        crate::model::SettingsPane::General
+                    };
                     let dialog = crate::model::SettingsDialog {
-                        pane: if changed {
-                            crate::model::SettingsPane::Changed
-                        } else {
-                            crate::model::SettingsPane::General
-                        },
-                        changed: crate::model::ChangedPage {
-                            kept: if changed { now } else { Vec::new() },
-                            undo: Vec::new(),
-                        },
+                        pane,
+                        changed: self.changed_visit(pane),
                         ..Default::default()
                     };
                     self.dialog = Some(Dialog::Settings(Box::new(dialog)));
@@ -2887,24 +2883,15 @@ impl App {
                 if self.settings_may_open()
                     && crate::model::SettingsPane::listed_in(self.look.terminal).contains(&pane)
                 {
-                    let kept = if pane == crate::model::SettingsPane::Changed {
-                        self.changed_rows()
-                    } else {
-                        Vec::new()
-                    };
                     self.dialog = Some(Dialog::Settings(Box::new(crate::model::SettingsDialog {
                         pane,
-                        changed: crate::model::ChangedPage {
-                            kept,
-                            undo: Vec::new(),
-                        },
+                        changed: self.changed_visit(pane),
                         ..Default::default()
                     })));
                     self.list_fonts();
                     return;
                 }
-                // What differs now, for a visit to Changed to start with.
-                let now = self.changed_rows();
+                let visit = self.changed_visit(pane);
                 if let Some(Dialog::Settings(dialog)) = &mut self.dialog
                     && crate::model::SettingsPane::listed_in(self.look.terminal).contains(&pane)
                     && dialog.pane != pane
@@ -2914,14 +2901,7 @@ impl App {
                     // A visit to Changed starts with what differs now, and
                     // ends when another pane shows. Asked for again while
                     // it shows, nothing changes: the branch is not taken.
-                    dialog.changed = crate::model::ChangedPage {
-                        kept: if pane == crate::model::SettingsPane::Changed {
-                            now
-                        } else {
-                            Vec::new()
-                        },
-                        undo: Vec::new(),
-                    };
+                    dialog.changed = visit;
                     // The question was about the other pane's options.
                     dialog.resetting = false;
                     dialog.history_question = None;
@@ -2947,6 +2927,7 @@ impl App {
                     self.dialog = Some(Dialog::Settings(Box::default()));
                     self.list_fonts();
                 }
+                let visit = self.changed_visit(pane);
                 if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
                     let row = crate::model::SettingsRow::Option(option);
                     // The terminal look's cursor, where its screen has the
@@ -2955,6 +2936,8 @@ impl App {
                         dialog.pane = pane;
                         dialog.row = 0;
                         dialog.leave_ai_key_line();
+                        // Another pane ends a visit to Changed.
+                        dialog.changed = visit;
                     }
                     if let Some(at) = pane.rows().iter().position(|at| *at == row) {
                         dialog.row = at;
@@ -6791,7 +6774,7 @@ impl App {
     /// applied, and saved.
     fn take_written(&mut self, text: String, changed: Settings) {
         // The rows Settings › Changed lists stay for its visit.
-        self.keep_changed_rows();
+        let kept = self.keep_changed_rows();
         let loaded = Settings::from_toml_over(&text, &changed);
         let live = self.settings_file.live;
         let saved = self.settings_file.saved.take();
@@ -6811,6 +6794,7 @@ impl App {
         }
         self.apply_settings(settings);
         self.save_settings();
+        self.record_changed_undo(kept);
     }
 
     /// Pins the theme Omarchy shows now, by its name. A pin stays as it

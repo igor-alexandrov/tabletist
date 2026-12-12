@@ -26,20 +26,58 @@ impl App {
         )
     }
 
+    /// The page a visit to `pane` starts with: on Changed, what differs
+    /// now; on any other pane, nothing, which ends a visit.
+    pub(crate) fn changed_visit(&self, pane: SettingsPane) -> ChangedPage {
+        ChangedPage {
+            kept: if pane == SettingsPane::Changed {
+                self.changed_rows()
+            } else {
+                Vec::new()
+            },
+            undo: Vec::new(),
+        }
+    }
+
     /// Before the settings change while the pane shows: every row that
     /// differs now stays listed for the visit, so a row set back to its
-    /// default doesn't leave from under the pointer.
-    pub(crate) fn keep_changed_rows(&mut self) {
-        if self.changed_page().is_none() {
-            return;
-        }
+    /// default doesn't leave from under the pointer. What `record_changed_undo`
+    /// needs of the state before the write is returned.
+    pub(crate) fn keep_changed_rows(
+        &mut self,
+    ) -> Option<(Vec<ChangedRow>, crate::settings::Settings)> {
+        self.changed_page()?;
         let now = self.changed_rows();
-        if let Some(page) = self.changed_page() {
-            for row in now {
-                if !page.kept.contains(&row) {
-                    page.kept.push(row);
-                }
+        let page = self.changed_page()?;
+        for row in &now {
+            if !page.kept.contains(row) {
+                page.kept.push(*row);
             }
+        }
+        Some((now, self.settings.clone()))
+    }
+
+    /// After a write: every row that differed before it and no longer does
+    /// gets an Undo, with the value it had just before, whatever set it
+    /// back (its reset, its control, Reset all). It replaces an older one.
+    pub(crate) fn record_changed_undo(
+        &mut self,
+        before: Option<(Vec<ChangedRow>, crate::settings::Settings)>,
+    ) {
+        let Some((rows, old)) = before else {
+            return;
+        };
+        let now = self.changed_rows();
+        let Some(page) = self.changed_page() else {
+            return;
+        };
+        for row in rows.into_iter().filter(|row| !now.contains(row)) {
+            let was = match row {
+                ChangedRow::Option(option) => Before::Option(old.value(option)),
+                ChangedRow::Key(_) => Before::Keys(old.keys.clone()),
+            };
+            page.undo.retain(|(of, _)| *of != row);
+            page.undo.push((row, was));
         }
     }
 
@@ -48,23 +86,16 @@ impl App {
             return;
         }
         let layout = self.layout();
-        let before = match row {
-            ChangedRow::Option(option) => Before::Option(self.settings.value(option)),
-            ChangedRow::Key(_) => Before::Keys(self.settings.keys.clone()),
-        };
-        let taken = match row {
+        // The write records the Undo: the row no longer differs.
+        match row {
             ChangedRow::Option(option) => {
                 let default = option.default_value();
-                self.change_settings(|settings| default.set(settings))
+                self.change_settings(|settings| default.set(settings));
             }
             ChangedRow::Key(key_row) => {
                 let next = self.settings.keys.reset_free(layout, key_row);
-                self.change_settings(|settings| settings.keys = next)
+                self.change_settings(|settings| settings.keys = next);
             }
-        };
-        if taken && let Some(page) = self.changed_page() {
-            page.undo.retain(|(of, _)| *of != row);
-            page.undo.push((row, before));
         }
     }
 
@@ -76,17 +107,25 @@ impl App {
         let Some(at) = page.undo.iter().position(|(of, _)| *of == row) else {
             return;
         };
-        let (_, before) = page.undo.remove(at);
-        match (row, before) {
+        let before = page.undo[at].1.clone();
+        let written = match (row, before) {
             (ChangedRow::Option(_), Before::Option(value)) => {
-                self.change_settings(|settings| value.set(settings));
+                self.change_settings(|settings| value.set(settings))
             }
             (ChangedRow::Key(key_row), Before::Keys(keys)) => {
                 // A key another row was given since the reset stays with it.
                 let next = self.settings.keys.restore_free(layout, key_row, &keys);
-                self.change_settings(|settings| settings.keys = next);
+                self.change_settings(|settings| settings.keys = next)
             }
-            _ => {}
+            // A row's Undo always holds what its own kind of row had.
+            _ => {
+                debug_assert!(false, "an Undo of one kind of row holds another's");
+                false
+            }
+        };
+        // A write refused keeps its Undo.
+        if written && let Some(page) = self.changed_page() {
+            page.undo.retain(|(of, _)| *of != row);
         }
     }
 

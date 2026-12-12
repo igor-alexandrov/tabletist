@@ -69,8 +69,9 @@ fn a_shortcut_s_reset_and_undo_touch_that_row_alone() {
     harness.set_look(Look::macos());
     let layout = harness.app.layout();
     let rows = harness.app.keymap.rows(layout);
-    let row = rows[0];
+    let (row, other) = free_rows(&harness, &rows);
     let next = harness.app.settings.keys.record(layout, row, "f5");
+    let next = next.record(layout, other, "f8");
     harness.app.change_settings(|settings| settings.keys = next);
     harness.app.apply(Action::ShowSettings);
     harness
@@ -80,10 +81,66 @@ fn a_shortcut_s_reset_and_undo_touch_that_row_alone() {
         .app
         .apply(Action::ResetChangedRow(ChangedRow::Key(row)));
     assert!(!harness.app.keymap.changed(layout, row));
+    assert!(harness.app.keymap.changed(layout, other));
     harness
         .app
         .apply(Action::UndoChangedRow(ChangedRow::Key(row)));
     assert!(harness.app.keymap.changed(layout, row));
+    assert!(harness.app.keymap.changed(layout, other));
+}
+
+/// Two rows that take a key of the person's.
+fn free_rows(
+    harness: &Harness,
+    rows: &[crate::keymap::Row],
+) -> (crate::keymap::Row, crate::keymap::Row) {
+    let layout = harness.app.layout();
+    let mut free = rows.iter().copied().filter(|row| {
+        let (_, refused) = crate::keymap::Keymap::with(
+            layout,
+            &crate::keymap::Overrides::default().record(layout, *row, "f8"),
+        );
+        refused.is_empty()
+    });
+    (free.next().unwrap(), free.next().unwrap())
+}
+
+#[test]
+fn undo_leaves_a_key_another_row_was_given_since_the_reset() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    let layout = harness.app.layout();
+    let rows = harness.app.keymap.rows(layout);
+    let (row, other) = free_rows(&harness, &rows);
+    let next = harness.app.settings.keys.record(layout, row, "f5");
+    harness.app.change_settings(|settings| settings.keys = next);
+    harness.app.apply(Action::ShowSettings);
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+    harness
+        .app
+        .apply(Action::ResetChangedRow(ChangedRow::Key(row)));
+    let next = harness.app.settings.keys.record(layout, other, "f5");
+    harness.app.change_settings(|settings| settings.keys = next);
+    harness
+        .app
+        .apply(Action::UndoChangedRow(ChangedRow::Key(row)));
+    assert!(!harness.app.keymap.keys_of(layout, row).contains(&"f5"));
+    assert!(harness.app.keymap.keys_of(layout, other).contains(&"f5"));
+}
+
+#[test]
+fn an_option_set_back_to_its_default_by_its_control_has_an_undo() {
+    let mut harness = changed_two();
+    let row = ChangedRow::Option(OptionId::PageSize);
+    harness.app.apply(Action::SetOption(OptionValue::PageSize(
+        Settings::default().page_size,
+    )));
+    assert!(page(&harness).kept.contains(&row));
+    assert!(page(&harness).undo.iter().any(|(of, _)| *of == row));
+    harness.app.apply(Action::UndoChangedRow(row));
+    assert_eq!(harness.app.settings.page_size, 500);
 }
 
 #[test]
@@ -104,8 +161,18 @@ fn reset_all_resets_every_listed_row_but_the_language_the_look_and_the_switch() 
     assert!(!harness.app.keymap.changed(layout, row));
     // The look stays as the person set it.
     assert!(settings.look.is_some());
-    // The rows stay listed, with an Undo's place held for the visit.
+    // The rows stay listed, and each one reset has an Undo: Reset all
+    // leaves one per row, on purpose.
     assert!(page(&harness).kept.contains(&ChangedRow::Key(row)));
+    let undone: Vec<ChangedRow> = page(&harness).undo.iter().map(|(row, _)| *row).collect();
+    for wanted in [
+        ChangedRow::Option(OptionId::PageSize),
+        ChangedRow::Option(OptionId::Timestamps),
+        ChangedRow::Key(row),
+    ] {
+        assert!(undone.contains(&wanted), "{wanted:?}");
+    }
+    assert!(!undone.contains(&ChangedRow::Option(OptionId::Look)));
 }
 
 #[test]

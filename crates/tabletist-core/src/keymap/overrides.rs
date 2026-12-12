@@ -635,14 +635,6 @@ impl Overrides {
     /// reset stays with that row, as with `reset_free`.
     pub fn restore_free(&self, layout: Layout, row: Row, before: &Overrides) -> Self {
         let mut next = self.restore(layout, row, before);
-        let (_, refused_before) = Keymap::with(layout, before);
-        let refused_before: Vec<&Bind> = refused_before
-            .iter()
-            .filter_map(|refusal| match refusal.line {
-                Line::Bind(index) => before.binds.get(index),
-                Line::Unbind(_) => None,
-            })
-            .collect();
         let (_, refused) = Keymap::with(layout, &next);
         let mut taken: Vec<usize> = refused
             .iter()
@@ -653,9 +645,23 @@ impl Overrides {
             .filter(|index| {
                 next.binds
                     .get(*index)
-                    .is_some_and(|bind| Self::of_row(bind, row) && !refused_before.contains(&bind))
+                    .is_some_and(|bind| Self::of_row(bind, row))
             })
             .collect();
+        // No line of the row is refused: nothing to leave out.
+        if taken.is_empty() {
+            return next;
+        }
+        // What was refused when `before` was live is the person's own.
+        let (_, refused_before) = Keymap::with(layout, before);
+        let refused_before: Vec<&Bind> = refused_before
+            .iter()
+            .filter_map(|refusal| match refusal.line {
+                Line::Bind(index) => before.binds.get(index),
+                Line::Unbind(_) => None,
+            })
+            .collect();
+        taken.retain(|index| !refused_before.contains(&&next.binds[*index]));
         taken.sort_unstable();
         for index in taken.into_iter().rev() {
             next.binds.remove(index);
