@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-11 15:06-0500\n"
+"POT-Creation-Date: 2026-12-12 23:18-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2445,6 +2445,11 @@ msgstr ""
 msgid "Give the command that prints the password."
 msgstr ""
 
+#: crates/tabletist-core/src/model.rs src/ui/settings/changed_sheet.rs
+#: src/ui/settings/keyboard_sheet.rs
+msgid "Changed"
+msgstr ""
+
 #: crates/tabletist-core/src/model.rs src/ui/settings/sheet.rs
 msgid "General"
 msgstr ""
@@ -3012,7 +3017,7 @@ msgstr ""
 msgid "Exit"
 msgstr ""
 
-#: src/menu.rs
+#: src/menu.rs src/ui/settings/changed_sheet.rs
 msgid "Undo"
 msgstr ""
 
@@ -3123,7 +3128,8 @@ msgstr ""
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis.rs src/ui/picker.rs src/ui/settings/agents.rs
-#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs src/ui/sql_editor.rs
+#: src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
+#: src/ui/settings/terminal.rs src/ui/sql_editor.rs
 msgid "Off"
 msgstr ""
 
@@ -6499,7 +6505,7 @@ msgstr ""
 msgid "Filter operator"
 msgstr ""
 
-#: src/ui/filter_bar.rs src/ui/redis.rs
+#: src/ui/filter_bar.rs src/ui/redis.rs src/ui/settings/changed_sheet.rs
 msgid "Value"
 msgstr ""
 
@@ -9161,6 +9167,73 @@ msgstr ""
 msgid "previous"
 msgstr ""
 
+#: src/ui/settings/changed_sheet.rs src/ui/settings/keyboard_sheet.rs
+msgid "Reset all…"
+msgstr ""
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Nothing to reset"
+msgstr ""
+
+#: src/ui/settings/changed_sheet.rs
+msgid ""
+"Every setting that differs from its default, from all panes. Change one here "
+"or reset it."
+msgstr ""
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Setting"
+msgstr ""
+
+#: src/ui/settings/changed_sheet.rs src/ui/structure.rs
+msgid "Default"
+msgstr ""
+
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Open {pane}"
+msgstr ""
+
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Back to {default}"
+msgstr ""
+
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Reset {setting} to {default}"
+msgstr ""
+
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Reset to {default}"
+msgstr ""
+
+#: src/ui/settings/changed_sheet.rs src/ui/settings/keyboard_sheet.rs
+msgid "Not set"
+msgstr ""
+
+#: src/ui/settings/changed_sheet.rs src/ui/settings/keyboard_sheet.rs
+#, rust-format
+msgid "Reset {name} to {keys}"
+msgstr ""
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Reset to default keys"
+msgstr ""
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Every setting is at its default"
+msgstr ""
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Settings you change in any pane show up here."
+msgstr ""
+
+#: src/ui/settings/changed_sheet.rs
+msgid "On"
+msgstr ""
+
 #: src/ui/settings/file_pane.rs
 msgid ""
 "Edits in the file reload live · invalid lines are shown here in {red}red{/"
@@ -9201,10 +9274,6 @@ msgid "not built yet"
 msgstr ""
 
 #: src/ui/settings/keyboard_sheet.rs
-msgid "Reset all…"
-msgstr ""
-
-#: src/ui/settings/keyboard_sheet.rs
 msgid "No shortcuts changed"
 msgstr ""
 
@@ -9231,10 +9300,6 @@ msgid "No commands match"
 msgstr ""
 
 #: src/ui/settings/keyboard_sheet.rs
-msgid "Changed"
-msgstr ""
-
-#: src/ui/settings/keyboard_sheet.rs
 msgid "Changed, none"
 msgstr ""
 
@@ -9243,7 +9308,7 @@ msgstr ""
 msgid "Changed · {n}"
 msgstr ""
 
-#: src/ui/settings/keyboard_sheet.rs
+#: src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
 #, rust-format
 msgid "Changed, {n}"
 msgstr ""
@@ -9266,30 +9331,11 @@ msgid "Reset to {keys}"
 msgstr ""
 
 #: src/ui/settings/keyboard_sheet.rs
-#, rust-format
-msgid "Reset {name} to {keys}"
-msgstr ""
-
-#: src/ui/settings/keyboard_sheet.rs
-msgid "Not set"
-msgstr ""
-
-#: src/ui/settings/keyboard_sheet.rs
 msgid "Press keys…"
 msgstr ""
 
 #: src/ui/settings/keyboard_sheet.rs src/ui/settings/keyboard_terminal.rs
 msgid "Recording. Press the new shortcut, Escape to cancel."
-msgstr ""
-
-#: src/ui/settings/keyboard_sheet.rs
-#, rust-format
-msgid "Shortcut for {name}: {keys}. It cannot be changed."
-msgstr ""
-
-#: src/ui/settings/keyboard_sheet.rs
-#, rust-format
-msgid "Shortcut for {name}: {keys}. Press Return to record."
 msgstr ""
 
 #: src/ui/settings/keyboard_sheet.rs
@@ -9302,6 +9348,16 @@ msgstr ""
 
 #: src/ui/settings/keyboard_sheet.rs src/ui/settings/terminal.rs
 msgid "Unbind"
+msgstr ""
+
+#: src/ui/settings/keyboard_sheet.rs
+#, rust-format
+msgid "Shortcut for {name}: {keys}. It cannot be changed."
+msgstr ""
+
+#: src/ui/settings/keyboard_sheet.rs
+#, rust-format
+msgid "Shortcut for {name}: {keys}. Press Return to record."
 msgstr ""
 
 #: src/ui/settings/keyboard_sheet.rs
@@ -9952,12 +10008,12 @@ msgid "4 spaces"
 msgstr ""
 
 #: src/ui/settings/sheet.rs
-#, rust-format
-msgid "On {key}"
+msgid "As you type"
 msgstr ""
 
 #: src/ui/settings/sheet.rs
-msgid "As you type"
+#, rust-format
+msgid "On {key}"
 msgstr ""
 
 #: src/ui/settings/sheet.rs
@@ -9976,17 +10032,6 @@ msgstr ""
 msgid "Trailing"
 msgstr ""
 
-#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs
-msgid "Don't keep"
-msgstr ""
-
-#: src/ui/settings/sheet.rs
-#, rust-format
-msgid "Last {n} query"
-msgid_plural "Last {n} queries"
-msgstr[0] ""
-msgstr[1] ""
-
 #: src/ui/settings/sheet.rs
 msgid "Compact"
 msgstr ""
@@ -10000,11 +10045,11 @@ msgid "Roomy"
 msgstr ""
 
 #: src/ui/settings/sheet.rs
-msgid "Grouped by prefix"
+msgid "Flat"
 msgstr ""
 
 #: src/ui/settings/sheet.rs
-msgid "Flat"
+msgid "Grouped by prefix"
 msgstr ""
 
 #: src/ui/settings/sheet.rs
@@ -10016,20 +10061,31 @@ msgid "Omarchy"
 msgstr ""
 
 #: src/ui/settings/sheet.rs
-msgid "Tint + stripe"
-msgstr ""
-
-#: src/ui/settings/sheet.rs
 msgid "Stripe only"
 msgstr ""
 
 #: src/ui/settings/sheet.rs
-msgid "Installed"
+msgid "Tint + stripe"
+msgstr ""
+
+#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs
+msgid "Don't keep"
 msgstr ""
 
 #: src/ui/settings/sheet.rs
 #, rust-format
+msgid "Last {n} query"
+msgid_plural "Last {n} queries"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/settings/sheet.rs
+#, rust-format
 msgid "{px} px text"
+msgstr ""
+
+#: src/ui/settings/sheet.rs
+msgid "Installed"
 msgstr ""
 
 #: src/ui/settings/sheet.rs
@@ -10116,6 +10172,46 @@ msgstr ""
 
 #: src/ui/settings/sheet.rs
 msgid "Stored in"
+msgstr ""
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Reset {count} changed setting to its default?"
+msgid_plural "Reset {count} changed settings to their defaults?"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Reset {count}"
+msgstr ""
+
+#: src/ui/settings/sheet.rs
+msgid "Language stays as it is."
+msgstr ""
+
+#: src/ui/settings/sheet.rs
+msgid "Look stays as it is."
+msgstr ""
+
+#: src/ui/settings/sheet.rs
+msgid "Agents stay as they are."
+msgstr ""
+
+#: src/ui/settings/sheet.rs
+msgid "Language and Look stay as they are."
+msgstr ""
+
+#: src/ui/settings/sheet.rs
+msgid "Language and Agents stay as they are."
+msgstr ""
+
+#: src/ui/settings/sheet.rs
+msgid "Look and Agents stay as they are."
+msgstr ""
+
+#: src/ui/settings/sheet.rs
+msgid "Language, Look and Agents stay as they are."
 msgstr ""
 
 #: src/ui/settings/sheet.rs
@@ -11537,10 +11633,6 @@ msgstr ""
 
 #: src/ui/structure.rs
 msgid "Nullable"
-msgstr ""
-
-#: src/ui/structure.rs
-msgid "Default"
 msgstr ""
 
 #: src/ui/structure.rs
