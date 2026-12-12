@@ -1643,10 +1643,7 @@ value_tags   = true
             } else {
                 &["cc, s", ":e!", "Leave the editor and keep the edit"]
             };
-            for text in others
-                .iter()
-                .chain(&["Rollback", "Paste as new rows", "Ask AI"])
-            {
+            for text in others.iter().chain(&["Rollback", "Paste as new rows"]) {
                 assert!(!shown(text), "{}: {text} is listed", look.name);
             }
         }

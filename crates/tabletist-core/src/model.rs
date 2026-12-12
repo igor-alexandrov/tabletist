@@ -1089,6 +1089,34 @@ pub enum Action {
         tab: ConnTabId,
         sql_tab: TabId,
     },
+    /// Ask AI: open the editor's Ask field, where the assistant is on and
+    /// the connection has SQL.
+    AskAi {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Send the Ask field's line to the assistant.
+    SendAsk {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Close the Ask field; a request it waits for is cancelled.
+    CloseAsk {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Keep the suggested block as part of the script, and with `run`,
+    /// run it alone, unless the assistant flagged it as changing data.
+    AcceptAi {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        run: bool,
+    },
+    /// Take the suggested block out of the script again.
+    DiscardAi {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
     /// The Limit menu: this editor's row limit, and the one new editors get.
     SetSqlLimit {
         tab: ConnTabId,
@@ -6776,6 +6804,119 @@ pub struct SqlTab {
     /// The transaction that run was sent in. A run that failed as a whole
     /// leaves no `SqlRun` to say it.
     ran_mode: tabletist_db::ScriptMode,
+    /// The Ask field, while it is open.
+    pub ask: Option<Ask>,
+    /// The block the assistant suggested, until it is accepted or
+    /// discarded.
+    pub suggestion: Option<Suggestion>,
+    /// The script as it stood before the app put a suggested block under
+    /// it or took one away: the editor makes the change one step of its
+    /// undo history on the next frame, and takes this. Of two changes
+    /// between two frames it is the script before the first.
+    pub pending_block: Option<String>,
+}
+
+/// The Ask field of a SQL editor: what the person asks the assistant for,
+/// and where the request stands. `Debug` is written by hand and prints the
+/// line's length, not the line.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Ask {
+    pub line: String,
+    pub phase: AskPhase,
+    /// Take the keyboard on the next frame.
+    pub focus: bool,
+}
+
+impl std::fmt::Debug for Ask {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ask")
+            .field("line_bytes", &self.line.len())
+            .field("phase", &self.phase)
+            .field("focus", &self.focus)
+            .finish()
+    }
+}
+
+/// Where an Ask stands. `Debug` is written by hand and prints the length
+/// of what the assistant said, not its words.
+#[derive(Clone, PartialEq, Eq)]
+pub enum AskPhase {
+    /// The person types the request.
+    Typing,
+    /// No key for the provider is there: the field offers to set one up.
+    NotSetUp,
+    /// The request was sent as `request`, at `since`.
+    Waiting {
+        request: RequestId,
+        since: std::time::Instant,
+    },
+    /// The assistant wrote no statement and said why.
+    Said(String),
+    /// The request brought no answer, and why.
+    Failed(crate::backend::AskFailure),
+}
+
+impl std::fmt::Debug for AskPhase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Typing => f.write_str("Typing"),
+            Self::NotSetUp => f.write_str("NotSetUp"),
+            Self::Waiting { request, since } => f
+                .debug_struct("Waiting")
+                .field("request", request)
+                .field("since", since)
+                .finish(),
+            Self::Said(said) => f.debug_tuple("Said").field(&said.len()).finish(),
+            // A database's words can quote what it holds.
+            Self::Failed(crate::backend::AskFailure::Schema(said)) => {
+                f.debug_tuple("Failed(Schema)").field(&said.len()).finish()
+            }
+            Self::Failed(failure) => f.debug_tuple("Failed").field(failure).finish(),
+        }
+    }
+}
+
+/// The statement the assistant suggested, put under the script as a block
+/// of its own until the person accepts or discards it. `Debug` is written
+/// by hand and prints lengths, not text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Suggestion {
+    /// The block's bytes in `SqlTab::text`.
+    pub range: std::ops::Range<usize>,
+    /// All the script gained: the newlines put before the block, and the
+    /// block. Discarding takes these bytes out again.
+    pub added: std::ops::Range<usize>,
+    /// The script as it was with the block in, to notice typing.
+    pub with: String,
+    /// What the statement does, in the assistant's words.
+    pub says: String,
+    /// What the assistant took for granted.
+    pub assumed: Vec<crate::assistant::ask::Assumed>,
+    /// The assistant's own flag: it switches "accept and run" off and
+    /// nothing else.
+    pub changes_data: bool,
+    /// What went of the schema, and what was left out.
+    pub sent: crate::assistant::payload::Sent,
+    /// The tokens the request took.
+    pub used: crate::assistant::ask::Used,
+    /// How long the provider took to answer.
+    pub took: Duration,
+}
+
+impl std::fmt::Debug for Suggestion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Suggestion")
+            .field("range", &self.range)
+            .field("added", &self.added)
+            .field("with_bytes", &self.with.len())
+            .field("says_bytes", &self.says.len())
+            .field("assumed", &self.assumed.len())
+            .field("changes_data", &self.changes_data)
+            .field("sent", &self.sent)
+            .field("used", &self.used)
+            .field("took", &self.took)
+            .finish()
+    }
 }
 
 // Hand-written so the SQL text never reaches logs or panic messages (a
@@ -6797,6 +6938,9 @@ impl std::fmt::Debug for SqlTab {
             .field("focus_editor", &self.focus_editor)
             .field("go_to", &self.go_to)
             .field("format", &self.format)
+            .field("ask", &self.ask)
+            .field("suggestion", &self.suggestion)
+            .field("pending_block", &self.pending_block.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -6832,6 +6976,9 @@ impl SqlTab {
             vim: crate::vim::Vim::new(crate::vim::Mode::Insert),
             ran_text: None,
             ran_mode: tabletist_db::ScriptMode::ReadOnly,
+            ask: None,
+            suggestion: None,
+            pending_block: None,
         }
     }
 

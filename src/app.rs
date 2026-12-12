@@ -34,6 +34,7 @@ mod editing;
 mod export;
 mod history;
 pub use export::{ExportFacts, ResultFacts};
+mod ask;
 mod assistant;
 mod key_picker;
 mod keyboard;
@@ -1112,6 +1113,7 @@ impl App {
         self.apply_action(action);
         self.stop_stale_check();
         self.follow_assistant_pane();
+        self.follow_suggestions();
     }
 
     /// Stops the check in full a Files Test started, once the dialog no
@@ -2763,6 +2765,11 @@ impl App {
                     sql.completion_wanted = None;
                 }
             }
+            Action::AskAi { .. }
+            | Action::SendAsk { .. }
+            | Action::CloseAsk { .. }
+            | Action::AcceptAi { .. }
+            | Action::DiscardAi { .. } => self.ask_action(action),
             Action::FormatSql { tab, sql_tab } => {
                 if let Some(sql) = self.sql_tab_mut(tab, sql_tab) {
                     sql.format = true;
@@ -5910,7 +5917,10 @@ impl App {
             } => self.written(session, request, result),
             Event::History(event) => self.history_event(event),
             Event::Updates(event) => self.updates_event(event),
-            Event::Assistant(event) => self.assistant_event(event),
+            Event::Assistant(event) => {
+                self.assistant_event(event);
+                self.asks_follow_the_key();
+            }
             Event::SqlRan {
                 session,
                 request,
@@ -5983,9 +5993,11 @@ impl App {
             // The deleting slice sends `DescribeResultTable` after a run and
             // reads this answer; nothing sends it yet.
             Event::ResultTable { .. } => {}
-            // The SQL editor's Ask reads this answer; nothing sends an
-            // `Ask` yet.
-            Event::Asked { .. } => {}
+            Event::Asked {
+                session,
+                request,
+                result,
+            } => self.asked(session, request, result),
         }
     }
 
