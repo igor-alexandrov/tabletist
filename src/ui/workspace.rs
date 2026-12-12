@@ -214,11 +214,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
 /// line edits the tree's filter in place.
 fn sidebar(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
     let paint = super::Paint::of(app);
-    let show_system = app.settings.show_system_schemas;
-    let agents = app.agents_here(tab);
+    let around = super::sidebar::Around {
+        show_system: app.settings.show_system_schemas,
+        agents: app.agents_here(tab),
+        quick_open: matches!(app.dialog, Some(crate::model::Dialog::QuickOpen(_))),
+    };
     if let Some(workspace) = crate::app::workspace_in_mut(&mut app.tabs, tab) {
-        let asked =
-            super::sidebar::show(ui, paint, tab, workspace, &app.keymap, show_system, agents);
+        let asked = super::sidebar::show(ui, paint, tab, workspace, &app.keymap, around);
         app.actions.extend(asked);
     }
 }
