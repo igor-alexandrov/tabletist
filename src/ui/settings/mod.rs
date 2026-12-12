@@ -8,6 +8,7 @@
 mod agents;
 mod assistant;
 mod assistant_terminal;
+mod changed_sheet;
 mod file_pane;
 mod keyboard;
 mod keyboard_sheet;
@@ -462,16 +463,25 @@ pub(super) fn is_on(value: &OptionValue) -> bool {
 /// not set, the look as it is drawn, and the theme as the look reads it:
 /// a value of the other looks' is the desktop followed.
 pub(super) fn shown(app: &App) -> Settings {
-    let mut settings = app.settings.clone();
-    settings.look = Some(LookChoice::of(app.look.terminal));
+    let mut settings = shown_in(&app.settings, &app.look);
     settings.mcp_enabled = app.agents_on();
-    settings.group_digits = Some(app.settings.grouped(app.layout()));
-    settings.zebra = Some(settings.zebra_in(app.look.terminal));
-    settings.font_size = Some(settings.font_size_in(app.look.terminal));
-    settings.editor_keys = Some(settings.editor_keys_in(app.look.terminal));
-    settings.line_numbers = Some(settings.line_numbers_in(app.look.terminal));
-    settings.keywords = Some(settings.keywords_in(app.look.terminal));
-    settings.theme = match (app.look.terminal, settings.theme.mode()) {
+    settings
+}
+
+/// `settings` as `look` shows them, by [`shown`]'s rules but the server's
+/// switch, which is the app's: what Settings › Changed shows the defaults
+/// as, too.
+pub(super) fn shown_in(settings: &Settings, look: &crate::theme::Look) -> Settings {
+    let terminal = look.terminal;
+    let mut settings = settings.clone();
+    settings.look = Some(LookChoice::of(terminal));
+    settings.group_digits = Some(settings.grouped(Layout::of(look)));
+    settings.zebra = Some(settings.zebra_in(terminal));
+    settings.font_size = Some(settings.font_size_in(terminal));
+    settings.editor_keys = Some(settings.editor_keys_in(terminal));
+    settings.line_numbers = Some(settings.line_numbers_in(terminal));
+    settings.keywords = Some(settings.keywords_in(terminal));
+    settings.theme = match (terminal, settings.theme.mode()) {
         (true, _) if settings.theme.pin().is_some() => settings.theme,
         (true, _) => Theme::Omarchy,
         (false, Mode::System) => Theme::System,

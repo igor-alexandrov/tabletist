@@ -1283,10 +1283,7 @@ fn control(
             );
         }
         OptionId::Timeout => {
-            let words = |secs: Option<u32>| match secs {
-                Some(secs) => sql_editor::time_words(secs, false, skin.locale),
-                None => skin.say(msgid("Off")),
-            };
+            let words = |secs: Option<u32>| timeout_words(secs, skin);
             let current = settings.sql_timeout_secs;
             let choices = Settings::sql_timeouts_with(current)
                 .into_iter()
@@ -1302,17 +1299,7 @@ fn control(
             );
         }
         OptionId::HistoryKeep => {
-            let words = |keep: u32| match keep {
-                0 => skin.say(msgid("Don't keep")),
-                keep => look
-                    .label(&ngettext(
-                        skin.locale,
-                        "Last {n} query",
-                        "Last {n} queries",
-                        keep,
-                    ))
-                    .replace("{n}", &crate::i18n::number(skin.locale, u64::from(keep))),
-            };
+            let words = |keep: u32| history_words(keep, skin);
             let current = settings.history_keep;
             let choices = Settings::history_keeps_with(current)
                 .into_iter()
@@ -1565,6 +1552,43 @@ fn control(
     }
 }
 
+/// How much query history is kept, as its menu writes it.
+pub(super) fn history_words(keep: u32, skin: &Skin) -> String {
+    match keep {
+        0 => skin.say(msgid("Don't keep")),
+        keep => skin
+            .look
+            .label(&ngettext(
+                skin.locale,
+                "Last {n} query",
+                "Last {n} queries",
+                keep,
+            ))
+            .replace("{n}", &crate::i18n::number(skin.locale, u64::from(keep))),
+    }
+}
+
+/// A query's timeout, as its menu writes it.
+pub(super) fn timeout_words(secs: Option<u32>, skin: &Skin) -> String {
+    match secs {
+        Some(secs) => sql_editor::time_words(secs, false, skin.locale),
+        None => skin.say(msgid("Off")),
+    }
+}
+
+/// An interface scale as its menu's button writes it: `125% · 16 px text`.
+pub(super) fn scale_words(scale: UiScale, skin: &Skin) -> String {
+    let pixels = skin
+        .say(msgid("{px} px text"))
+        .replace("{px}", &scale.text_px().to_string());
+    format!("{}% · {pixels}", scale.percent())
+}
+
+/// The data font's size as its menu writes it: `13 pt`.
+pub(super) fn size_words(size: crate::settings::FontSize) -> String {
+    format!("{} pt", size.text())
+}
+
 /// The data font's menu: the bundled faces, then the installed monospace
 /// families. An installed font reads as the settings name it, drawn or on
 /// its way; a name that nothing draws reads as the default drawn in its
@@ -1636,7 +1660,7 @@ fn scale_menu(
             .replace("{px}", &scale.text_px().to_string())
     };
     let current = settings.ui_scale;
-    let shown = format!("{} · {}", percent(current), pixels(current));
+    let shown = scale_words(current, skin);
     let dropdown =
         menu::Dropdown::new("interface-scale", &shown, SCALE_MENU).description(description);
     let default = skin.say(msgid("default"));
@@ -1673,7 +1697,7 @@ fn size_menu(
 ) {
     let Skin { look, palette, .. } = *skin;
     let name = skin.say(label(OptionId::FontSize));
-    let points = |size: crate::settings::FontSize| format!("{} pt", size.text());
+    let points = size_words;
     let drawn = settings.font_size_in(false);
     let shown = points(drawn);
     let dropdown =
