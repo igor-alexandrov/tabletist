@@ -534,3 +534,93 @@ fn shown_pane(harness: &Harness) -> SettingsPane {
         _ => panic!("Settings is not open"),
     }
 }
+
+#[test]
+fn reset_all_leaves_the_lines_of_a_row_this_layout_has_none_of() {
+    use crate::keymap::{Keymap, Layout, Overrides};
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    let layout = harness.app.layout();
+    let defaults = Keymap::default();
+    let mac = defaults.rows(layout);
+    // A row of Omarchy's keymap that the Mac's has not, which takes F8.
+    let elsewhere = defaults
+        .rows(Layout::Omarchy)
+        .into_iter()
+        .filter(|row| !mac.contains(row))
+        .find(|row| {
+            let (_, refused) = Keymap::with(
+                Layout::Omarchy,
+                &Overrides::default().record(Layout::Omarchy, *row, "f8"),
+            );
+            refused.is_empty()
+        })
+        .expect("a row of Omarchy's alone");
+    let (row, _) = free_rows(&harness, &mac);
+    let next = harness
+        .app
+        .settings
+        .keys
+        .record(Layout::Omarchy, elsewhere, "f8")
+        .record(layout, row, "f5");
+    harness.app.change_settings(|settings| settings.keys = next);
+    let theirs = |harness: &Harness| {
+        harness
+            .app
+            .settings
+            .keys
+            .binds
+            .iter()
+            .any(|bind| bind.command == elsewhere.command && bind.scope == elsewhere.scope)
+    };
+    assert!(theirs(&harness));
+    harness.app.apply(Action::ShowSettings);
+    harness.app.apply(Action::ResetSettings);
+    harness.app.apply(Action::ConfirmResetSettings(true));
+    assert!(
+        !harness.app.keymap.changed(layout, row),
+        "the listed row is reset"
+    );
+    assert!(theirs(&harness), "the other layout's row keeps its line");
+}
+
+#[test]
+fn reset_all_gives_two_rows_that_swapped_their_defaults_back() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    let layout = harness.app.layout();
+    let rows = harness.app.keymap.rows(layout);
+    // Two rows of one scope with one key each, each given the other's.
+    let swapped = |one: crate::keymap::Row, other: crate::keymap::Row| {
+        let mine = crate::keymap::defaults(layout, one)[0];
+        let theirs = crate::keymap::defaults(layout, other)[0];
+        crate::keymap::Overrides::default()
+            .record(layout, one, theirs)
+            .record(layout, other, mine)
+    };
+    let (one, other) = rows
+        .iter()
+        .flat_map(|one| rows.iter().map(move |other| (*one, *other)))
+        .find(|(one, other)| {
+            if one == other
+                || one.scope != other.scope
+                || crate::keymap::defaults(layout, *one).len() != 1
+                || crate::keymap::defaults(layout, *other).len() != 1
+            {
+                return false;
+            }
+            let next = swapped(*one, *other);
+            let (keymap, refused) = crate::keymap::Keymap::with(layout, &next);
+            refused.is_empty() && keymap.changed(layout, *one) && keymap.changed(layout, *other)
+        })
+        .expect("two rows that swap");
+    let next = swapped(one, other);
+    harness.app.change_settings(|settings| settings.keys = next);
+    assert!(harness.app.keymap.changed(layout, one));
+    assert!(harness.app.keymap.changed(layout, other));
+    harness.app.apply(Action::ShowSettings);
+    harness.app.apply(Action::ResetSettings);
+    harness.app.apply(Action::ConfirmResetSettings(true));
+    assert!(!harness.app.keymap.changed(layout, one));
+    assert!(!harness.app.keymap.changed(layout, other));
+}

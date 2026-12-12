@@ -134,12 +134,31 @@ impl App {
         }
     }
 
-    /// Reset all…, answered yes: every row that differs, but the held-back
-    /// options, back to its default. The shortcuts go back all together.
+    /// Reset all…, answered yes: every row listed, but the held-back
+    /// options, back to its default, in one write. The lines of a shortcut
+    /// row this layout has no row for stay as they are.
     pub(crate) fn reset_all_changed(&mut self) {
+        let layout = self.layout();
         let rows = changed::resettable(&self.changed_rows());
-        if rows.iter().any(|row| matches!(row, ChangedRow::Key(_))) {
-            self.reset_all_keys();
+        let key_rows: Vec<crate::keymap::Row> = rows
+            .iter()
+            .filter_map(|row| match row {
+                ChangedRow::Key(key_row) => Some(*key_row),
+                ChangedRow::Option(_) => None,
+            })
+            .collect();
+        // Every listed row's lines go first, so two rows that hold each
+        // other's defaults both get theirs back. Then a default that a row
+        // not listed has taken stays unbound on the listed one, as a row's
+        // own reset leaves it. A row's lines are its scope's and command's
+        // in every layout's tables (`Overrides::reset`), as for a row's own
+        // reset: a line of another layout's kind for a listed row goes too.
+        let mut keys = self.settings.keys.clone();
+        for row in &key_rows {
+            keys = keys.reset(layout, *row);
+        }
+        for row in &key_rows {
+            keys = keys.reset_free(layout, *row);
         }
         self.change_settings(|settings| {
             for row in &rows {
@@ -147,6 +166,7 @@ impl App {
                     option.default_value().set(settings);
                 }
             }
+            settings.keys = keys;
         });
     }
 }
