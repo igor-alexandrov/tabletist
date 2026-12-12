@@ -37,7 +37,7 @@ fn options_of(pane: SettingsPane, terminal: bool) -> Vec<OptionId> {
 
 /// Every row the pane could list, in order: General's, Appearance's and
 /// Editor's options, the shortcuts, then Agents' and Updates' options.
-pub fn candidates(keymap: &Keymap, layout: Layout, terminal: bool) -> Vec<ChangedRow> {
+fn candidates(keymap: &Keymap, layout: Layout, terminal: bool) -> Vec<ChangedRow> {
     let mut rows = Vec::new();
     for pane in SettingsPane::listed() {
         if *pane == SettingsPane::Keyboard {
@@ -79,18 +79,11 @@ impl Seen {
     }
 }
 
-/// Whether `row` differs from its default now, as `seen` shows each: a
-/// value set to what the look has anyway, as Theme set to System, does
-/// not. For one row; a list settles the settings once ([`differs_seen`]).
-pub fn differs(row: ChangedRow, settings: &Settings, keymap: &Keymap, seen: Seen) -> bool {
-    let now = seen.settled(settings);
-    let default = seen.settled(&Settings::default());
-    differs_seen(row, (&now, &default), keymap, seen.layout)
-}
-
 /// Whether `row` differs from its default now, where `now` and `default`
-/// are the settings and the defaults as the look sees them.
-pub fn differs_seen(
+/// are the settings and the defaults as the look sees them: a value set
+/// to what the look has anyway, as Theme set to System, does not. A list
+/// settles the settings once, and asks this of each row.
+fn differs_seen(
     row: ChangedRow,
     (now, default): (&Settings, &Settings),
     keymap: &Keymap,
@@ -132,7 +125,7 @@ pub fn listed(
 /// The options Reset all leaves as they are, as every pane's Reset to
 /// defaults does: each would change the whole window, or end agents'
 /// sessions.
-pub const HELD_BACK: [OptionId; 3] = [OptionId::Language, OptionId::Look, OptionId::AgentsOn];
+const HELD_BACK: [OptionId; 3] = [OptionId::Language, OptionId::Look, OptionId::AgentsOn];
 
 /// Of `rows`, those Reset all resets.
 pub fn resettable(rows: &[ChangedRow]) -> Vec<ChangedRow> {
@@ -153,7 +146,17 @@ pub fn held_back(rows: &[ChangedRow]) -> Vec<OptionId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::settings::{OptionValue, Timestamps};
+
+    /// Whether `row` differs from its default now, as `seen` shows each: a
+    /// value set to what the look has anyway, as Theme set to System, does
+    /// not.
+    fn differs(row: ChangedRow, settings: &Settings, keymap: &Keymap, seen: Seen) -> bool {
+        let now = seen.settled(settings);
+        let default = seen.settled(&Settings::default());
+        differs_seen(row, (&now, &default), keymap, seen.layout)
+    }
 
     fn keymap() -> Keymap {
         Keymap::with(Layout::Mac, &Default::default()).0

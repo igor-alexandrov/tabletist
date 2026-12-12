@@ -2851,7 +2851,7 @@ impl App {
                 if self.settings_may_open() {
                     // On what differs, where anything does. The terminal
                     // look has no Changed pane yet (run 2).
-                    let mut visit = if self.look.terminal {
+                    let visit = if self.look.terminal {
                         crate::model::ChangedPage::default()
                     } else {
                         self.changed_visit(crate::model::SettingsPane::Changed)
@@ -2861,7 +2861,6 @@ impl App {
                     } else {
                         crate::model::SettingsPane::Changed
                     };
-                    visit.undo.clear();
                     let dialog = crate::model::SettingsDialog {
                         pane,
                         changed: visit,
@@ -3094,6 +3093,11 @@ impl App {
             Action::ResetSettings => {
                 if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
                     dialog.resetting = true;
+                    // A key being recorded on Changed stops: Esc answers
+                    // the question, and is not recorded.
+                    if dialog.pane == crate::model::SettingsPane::Changed {
+                        dialog.keyboard.recording = None;
+                    }
                 }
             }
             Action::ConfirmResetSettings(reset) => {

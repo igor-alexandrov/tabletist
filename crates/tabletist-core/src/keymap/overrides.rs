@@ -607,7 +607,7 @@ impl Overrides {
     /// The overrides with `row`'s lines as they were in `before`: its own
     /// lines and the unbinds of its defaults. Every other row's lines are
     /// as they are now. Undo after a row's reset.
-    pub fn restore(&self, layout: Layout, row: Row, before: &Overrides) -> Self {
+    fn restore(&self, layout: Layout, row: Row, before: &Overrides) -> Self {
         let mut next = self.reset(layout, row);
         let olds = defaults(layout, row);
         next.binds.extend(
@@ -630,7 +630,7 @@ impl Overrides {
         next
     }
 
-    /// [`restore`](Self::restore), but with no line the keymap refuses now
+    /// `restore`, but with no line the keymap refuses now
     /// that it took in `before`: a key another row was given since the
     /// reset stays with that row, as with `reset_free`.
     pub fn restore_free(&self, layout: Layout, row: Row, before: &Overrides) -> Self {

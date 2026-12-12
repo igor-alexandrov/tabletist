@@ -683,3 +683,50 @@ fn the_keyboard_goes_from_a_reset_to_its_undo_and_back() {
     assert_eq!(harness.app.settings.page_size, 500);
     assert!(reset(&focused(&mut harness)), "{:?}", focused(&mut harness));
 }
+
+#[test]
+fn reset_all_stops_a_recording_so_escape_answers_its_question() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    let layout = harness.app.layout();
+    let rows = harness.app.keymap.rows(layout);
+    let (row, _) = free_rows(&harness, &rows);
+    let next = harness.app.settings.keys.record(layout, row, "f5");
+    harness.app.change_settings(|settings| settings.keys = next);
+    harness.app.apply(Action::ShowSettings);
+    let tree = harness.settle();
+    let caps = crate::testing::labels(&tree)
+        .into_iter()
+        .find(|label| {
+            label.starts_with("Shortcut for ") && label.ends_with("Press Return to record.")
+        })
+        .expect("the row's caps");
+    harness.click(&caps);
+    let recording = |harness: &Harness| match &harness.app.dialog {
+        Some(Dialog::Settings(dialog)) => (dialog.keyboard.recording.is_some(), dialog.resetting),
+        _ => panic!("Settings is not open"),
+    };
+    assert_eq!(recording(&harness), (true, false));
+    harness.click("Reset all…");
+    assert_eq!(recording(&harness), (false, true));
+    harness.press(egui::Key::Escape, egui::Modifiers::NONE);
+    assert_eq!(recording(&harness), (false, false));
+    // Nothing was reset, and Esc was not recorded.
+    assert!(harness.app.keymap.keys_of(layout, row).contains(&"f5"));
+}
+
+#[test]
+fn undo_is_not_offered_while_reset_all_asks() {
+    let mut harness = changed_two();
+    harness
+        .app
+        .apply(Action::ResetChangedRow(ChangedRow::Option(
+            OptionId::PageSize,
+        )));
+    harness.settle();
+    assert!(harness.has("Undo"));
+    harness.click("Reset all…");
+    assert!(!harness.has("Undo"));
+    harness.click("Cancel");
+    assert!(harness.has("Undo"));
+}

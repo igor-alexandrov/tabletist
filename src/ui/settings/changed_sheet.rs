@@ -317,7 +317,9 @@ fn back_cells(
         .replace("{default}", default);
     let back = Text::one(look, TextRole::Secondary, &back, palette.dim).layout(ui.ctx());
     write(ui, at.value, middle, &back);
-    if !context.dialog.changed.undo.iter().any(|(of, _)| *of == row) {
+    // Undo has nothing to put back, or Reset all… asks: none while the
+    // question is open, as the reset buttons.
+    if context.dialog.resetting || !context.dialog.changed.undo.iter().any(|(of, _)| *of == row) {
         return;
     }
     let undo = skin.say(msgid("Undo"));
@@ -349,7 +351,7 @@ enum Due {
 
 /// The id the keyboard's next place is kept under, for the whole pane.
 fn due_id() -> egui::Id {
-    egui::Id::new("changed-keyboard-due")
+    egui::Id::unique("changed-keyboard-due")
 }
 
 /// Notes that the keyboard goes to `due` in the next frame, which draws the
