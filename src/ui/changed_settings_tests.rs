@@ -391,3 +391,23 @@ fn a_shortcut_row_records_a_new_key() {
     harness.press(egui::Key::F8, egui::Modifiers::NONE);
     assert!(harness.app.keymap.keys_of(layout, row).contains(&"f8"));
 }
+
+#[test]
+fn theme_picked_back_to_system_stops_counting_and_has_an_undo() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    harness.app.apply(Action::SetOption(OptionValue::Theme(
+        crate::settings::ThemeChoice::Dark,
+    )));
+    harness.app.apply(Action::ShowSettings);
+    assert!(harness.has("Changed, 1"));
+    harness.app.apply(Action::SetOption(OptionValue::Theme(
+        crate::settings::ThemeChoice::System,
+    )));
+    // The file says `system`, which the look draws by default.
+    assert!(harness.has("Changed"));
+    assert!(!harness.has("Changed, 1"));
+    let row = ChangedRow::Option(OptionId::Theme);
+    assert!(page(&harness).undo.iter().any(|(of, _)| *of == row));
+    assert!(harness.has("Undo"));
+}

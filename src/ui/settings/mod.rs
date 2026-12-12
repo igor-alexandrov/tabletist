@@ -31,7 +31,7 @@ use crate::keymap::{Command, Keymap, Layout, Scope, Spelled, Stroke};
 use crate::model::{Action, AgentsView, Dialog, SettingsDialog, SettingsPane, SettingsRow};
 use crate::settings::{
     AiKeyFrom, Autocomplete, Commas, EditorKeys, EnvBar, Idle, KeywordCase, Language, Launch,
-    LineNumbers, LookChoice, Mode, NewTab, OptionId, OptionValue, RowHeight, RunScope, Settings,
+    LineNumbers, LookChoice, NewTab, OptionId, OptionValue, RowHeight, RunScope, Settings,
     TableList, Theme, ThemeChoice, Timestamps, UpdateCheck, Zone,
 };
 
@@ -469,25 +469,13 @@ pub(super) fn shown(app: &App) -> Settings {
 }
 
 /// `settings` as `look` shows them, by [`shown`]'s rules but the server's
-/// switch, which is the app's: what Settings › Changed shows the defaults
-/// as, too.
+/// switch, which is the app's: each value that follows the look settled
+/// to the look's, as Settings › Changed compares them
+/// ([`Settings::seen_in`]), and the look as it is drawn. What Settings ›
+/// Changed shows the defaults as, too.
 pub(super) fn shown_in(settings: &Settings, look: &crate::theme::Look) -> Settings {
-    let terminal = look.terminal;
-    let mut settings = settings.clone();
-    settings.look = Some(LookChoice::of(terminal));
-    settings.group_digits = Some(settings.grouped(Layout::of(look)));
-    settings.zebra = Some(settings.zebra_in(terminal));
-    settings.font_size = Some(settings.font_size_in(terminal));
-    settings.editor_keys = Some(settings.editor_keys_in(terminal));
-    settings.line_numbers = Some(settings.line_numbers_in(terminal));
-    settings.keywords = Some(settings.keywords_in(terminal));
-    settings.theme = match (terminal, settings.theme.mode()) {
-        (true, _) if settings.theme.pin().is_some() => settings.theme,
-        (true, _) => Theme::Omarchy,
-        (false, Mode::System) => Theme::System,
-        (false, Mode::Light) => Theme::Light,
-        (false, Mode::Dark) => Theme::Dark,
-    };
+    let mut settings = settings.seen_in(look.terminal, Layout::of(look));
+    settings.look = Some(LookChoice::of(look.terminal));
     settings
 }
 

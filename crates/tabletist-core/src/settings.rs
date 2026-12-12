@@ -2335,6 +2335,34 @@ impl Settings {
     /// The days the Settings window offers for the log.
     pub const LOG_DAYS: [u32; 4] = [7, 30, 90, 365];
 
+    /// The settings as a look sees them: each value that follows the look
+    /// where it is not set (the stripes, the font's size, the editor's
+    /// keys, its line numbers and keyword case, the grouping of numbers,
+    /// the look itself) settled to the look's, and the theme as the look
+    /// reads it. The classic look (`terminal` false) draws System, Light or
+    /// Dark, a value of the terminal's being the system's; the terminal
+    /// look draws its pin, or else Omarchy's theme. A value set to what the
+    /// look has anyway is then equal to it unset. What does not follow the
+    /// look is left as it is.
+    pub fn seen_in(&self, terminal: bool, layout: Layout) -> Settings {
+        let mut seen = self.clone();
+        seen.zebra = Some(self.zebra_in(terminal));
+        seen.font_size = Some(self.font_size_in(terminal));
+        seen.editor_keys = Some(self.editor_keys_in(terminal));
+        seen.line_numbers = Some(self.line_numbers_in(terminal));
+        seen.keywords = Some(self.keywords_in(terminal));
+        seen.group_digits = Some(self.grouped(layout));
+        seen.look = Some(self.look.unwrap_or(LookChoice::of(terminal)));
+        seen.theme = match (terminal, self.theme.mode()) {
+            (true, _) if self.theme.pin().is_some() => self.theme.clone(),
+            (true, _) => Theme::Omarchy,
+            (false, Mode::System) => Theme::System,
+            (false, Mode::Light) => Theme::Light,
+            (false, Mode::Dark) => Theme::Dark,
+        };
+        seen
+    }
+
     /// Whether numbers are grouped in `layout`: as set, or the look's
     /// default.
     pub fn grouped(&self, layout: Layout) -> bool {

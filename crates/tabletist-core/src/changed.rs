@@ -53,10 +53,21 @@ pub fn candidates(keymap: &Keymap, layout: Layout, terminal: bool) -> Vec<Change
     rows
 }
 
-/// Whether `row` differs from its default now.
-pub fn differs(row: ChangedRow, settings: &Settings, keymap: &Keymap, layout: Layout) -> bool {
+/// Whether `row` differs from its default now, as the look (the terminal
+/// look where `terminal`) shows each: a value set to what the look has
+/// anyway, as Theme set to System, does not.
+pub fn differs(
+    row: ChangedRow,
+    settings: &Settings,
+    keymap: &Keymap,
+    layout: Layout,
+    terminal: bool,
+) -> bool {
     match row {
-        ChangedRow::Option(option) => settings.value(option) != option.default_value(),
+        ChangedRow::Option(option) => {
+            let seen = |settings: &Settings| settings.seen_in(terminal, layout).value(option);
+            seen(settings) != seen(&Settings::default())
+        }
         ChangedRow::Key(row) => keymap.changed(layout, row),
     }
 }
@@ -70,7 +81,7 @@ pub fn rows_now(
 ) -> Vec<ChangedRow> {
     candidates(keymap, layout, terminal)
         .into_iter()
-        .filter(|row| differs(*row, settings, keymap, layout))
+        .filter(|row| differs(*row, settings, keymap, layout, terminal))
         .collect()
 }
 
@@ -86,7 +97,7 @@ pub fn listed(
     candidates(keymap, layout, terminal)
         .into_iter()
         .filter_map(|row| {
-            let now = differs(row, settings, keymap, layout);
+            let now = differs(row, settings, keymap, layout, terminal);
             (now || kept.contains(&row)).then_some((row, now))
         })
         .collect()
@@ -242,6 +253,46 @@ mod tests {
         let kept = [ChangedRow::Option(OptionId::PageSize)];
         let rows = listed(&settings, &keymap(), Layout::Mac, false, &kept);
         assert_eq!(rows, vec![(ChangedRow::Option(OptionId::PageSize), false)]);
+    }
+
+    /// Whether `option` differs in `settings` on the classic look
+    /// (`terminal` false) or the terminal's.
+    fn option_differs(option: OptionId, settings: &Settings, terminal: bool) -> bool {
+        let layout = if terminal {
+            Layout::Omarchy
+        } else {
+            Layout::Mac
+        };
+        let keymap = Keymap::with(layout, &Default::default()).0;
+        differs(
+            ChangedRow::Option(option),
+            settings,
+            &keymap,
+            layout,
+            terminal,
+        )
+    }
+
+    #[test]
+    fn a_value_set_to_what_the_look_shows_by_default_does_not_differ() {
+        let mut settings = Settings::default();
+        OptionValue::Theme(crate::settings::ThemeChoice::System).set(&mut settings);
+        assert!(!option_differs(OptionId::Theme, &settings, false));
+        OptionValue::Theme(crate::settings::ThemeChoice::Dark).set(&mut settings);
+        assert!(option_differs(OptionId::Theme, &settings, false));
+
+        // The classic look's own case, set: the terminal's own is the
+        // other one.
+        let classic = crate::settings::KeywordCase::of_look(false);
+        assert_ne!(classic, crate::settings::KeywordCase::of_look(true));
+        let mut settings = Settings::default();
+        OptionValue::Keywords(Some(classic)).set(&mut settings);
+        assert!(!option_differs(OptionId::Keywords, &settings, false));
+        assert!(option_differs(OptionId::Keywords, &settings, true));
+
+        let mut settings = Settings::default();
+        settings.look = Some(crate::settings::LookChoice::Classic);
+        assert!(!option_differs(OptionId::Look, &settings, false));
     }
 
     #[test]
