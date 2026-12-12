@@ -83,7 +83,8 @@ boards' last column.
 - The key hints under the tree gain a first line of their own:
   `ctrl+p find any object`, the key as the keymap writes it. The other four
   hints wrap under it as before. The line wraps to the footer's width, and
-  the box grows to three lines.
+  the box grows to three lines, or to as many as the text wraps to (a
+  narrow sidebar wraps both to two each).
 - The key is in the text colour like the other keys, and in the accent
   while the tree has the keys; "find any object" is muted. A command with
   no key has no line: the hints move up, and the box stays three lines.

@@ -11,7 +11,7 @@ use crate::keymap::{Command, Keymap, Scope, Written};
 use crate::model::{Action, AgentsHere, ConnTabId, TreeNode, TreeRow, Workspace};
 use crate::style::Icon;
 use crate::theme::{Look, Palette};
-use crate::typography::{Text, TextRole};
+use crate::typography::{Laid, Text, TextRole};
 use crate::ui::focus::Link;
 use crate::ui::menu;
 use crate::ui::widgets::{self, ButtonSpec};
@@ -470,7 +470,18 @@ pub fn show(
                     }
                 });
             }
-            let footer = footer_height(&look, agents.is_some());
+            // The terminal look's hints, laid out once: the footer is as
+            // tall as they wrap.
+            let terminal_hints = look.terminal.then(|| {
+                terminal_hints(
+                    ui.ctx(),
+                    full.width(),
+                    (&find_hint, &hints, keys),
+                    &look,
+                    &palette,
+                )
+            });
+            let footer = footer_height(terminal_hints.as_ref(), agents.is_some());
             let body = ui.available_height() - footer;
             ui.allocate_ui(vec2(full.width(), body.max(0.0)), |ui| {
                 // The tree is one Tab stop, not one for each row: with the
@@ -544,10 +555,18 @@ pub fn show(
                     });
             });
             let skin = (locale, &look, &palette);
-            if look.terminal {
-                terminal_footer(ui, full, (&find_hint, &hints, keys), &look, &palette);
+            if let Some(laid) = &terminal_hints {
+                terminal_footer(ui, full, laid, &palette);
                 if let Some((here, key)) = &agents {
-                    agents_line(ui, full, tab, (here, key, agents_front), skin, &mut actions);
+                    let above = laid.height();
+                    agents_line(
+                        ui,
+                        full,
+                        tab,
+                        (here, key, agents_front, above),
+                        skin,
+                        &mut actions,
+                    );
                 }
             } else {
                 let keys = (&sql_key, &history_key, history_front);
@@ -590,40 +609,52 @@ const HINTS: [(Command, Msgid); 4] = [
 /// What quick open's key does, on the line over the terminal look's hints.
 const FIND_HINT: Msgid = msgid("find any object");
 
-/// The terminal footer's padding (8 above and below, 12 at the sides), and
-/// its height for three lines: quick open's, then the hints' two.
-const FOOTER: f32 = 8.0 + 3.0 * 15.0 + 8.0 + 1.0;
+/// The terminal footer's padding: a rule, 8 above and below the text and
+/// 12 at its sides.
+const FOOTER_PAD: f32 = 1.0 + 8.0 + 8.0;
 
-/// The sidebar's key hints, with a rule above: quick open's key on a line
-/// of its own, then the others, wrapping as words do. Keys in the text
-/// colour, the rest muted; quick open's key in the accent while the tree
-/// has the keys.
-fn terminal_footer(
-    ui: &mut egui::Ui,
-    full: Rect,
+/// The terminal footer's text keeps room for three lines (quick open's,
+/// then the hints' two) even where it wraps to fewer.
+const FOOTER_LINES: f32 = 3.0 * 15.0;
+
+/// The terminal look's key hints, laid out to the sidebar's width: quick
+/// open's key on a line of its own (none for a command with no key), then
+/// the others.
+struct TerminalHints {
+    first: Option<Laid>,
+    rest: Laid,
+}
+
+impl TerminalHints {
+    /// The footer's height: its padding and the text as it wraps.
+    fn height(&self) -> f32 {
+        let first = self.first.as_ref().map_or(0.0, Laid::height);
+        FOOTER_PAD + (first + self.rest.height()).max(FOOTER_LINES)
+    }
+}
+
+/// The sidebar's key hints, wrapping as words do. Keys in the text colour,
+/// the rest muted; quick open's key in the accent while the tree has the
+/// keys.
+fn terminal_hints(
+    ctx: &egui::Context,
+    width: f32,
     (find, hints, keys): (&(Written, String), &[(Written, String); 4], bool),
     look: &Look,
     palette: &Palette,
-) {
-    let top = full.bottom() - FOOTER;
-    widgets::hline(ui, full.x_range(), top + 0.5, palette.outline);
+) -> TerminalHints {
     let role = TextRole::OCaption;
+    let width = width - 24.0;
     let (find_key, find_label) = find;
     let key_ink = if keys { palette.accent } else { palette.text };
-    let at = pos2(full.left() + 12.0, top + 1.0 + 8.0);
-    // No line for a command with no key.
-    let below = if find_key.as_str().is_empty() {
-        0.0
-    } else {
-        let first = Text::new(look)
+    let first = (!find_key.as_str().is_empty()).then(|| {
+        Text::new(look)
             .add(role, find_key, key_ink)
             .space(role, " ")
             .add(role, find_label, palette.dim)
-            .wrap(full.width() - 24.0)
-            .layout(ui.ctx());
-        first.paint(ui.painter(), at);
-        first.height()
-    };
+            .wrap(width)
+            .layout(ctx)
+    });
     let mut text = Text::new(look);
     for (index, (key, label)) in hints.iter().enumerate() {
         if index > 0 {
@@ -640,9 +671,20 @@ fn terminal_footer(
             .space(role, " ")
             .add(role, &label, palette.dim);
     }
-    text.wrap(full.width() - 24.0)
-        .layout(ui.ctx())
-        .paint(ui.painter(), pos2(at.x, at.y + below));
+    let rest = text.wrap(width).layout(ctx);
+    TerminalHints { first, rest }
+}
+
+/// The terminal footer: a rule, then the hints laid out for it.
+fn terminal_footer(ui: &mut egui::Ui, full: Rect, laid: &TerminalHints, palette: &Palette) {
+    let top = full.bottom() - laid.height();
+    widgets::hline(ui, full.x_range(), top + 0.5, palette.outline);
+    let at = pos2(full.left() + 12.0, top + 1.0 + 8.0);
+    let below = laid.first.as_ref().map_or(0.0, |first| {
+        first.paint(ui.painter(), at);
+        first.height()
+    });
+    laid.rest.paint(ui.painter(), pos2(at.x, at.y + below));
 }
 
 /// The room under the tree for the SQL Editor button (macOS and standard):
@@ -654,13 +696,14 @@ const SQL_FOOTER: f32 = 1.0 + 10.0 + 34.0 + 12.0;
 const AGENTS_BUTTON: f32 = 34.0 + 8.0;
 const AGENTS_LINE: f32 = 22.0 + 6.0;
 
-/// The room under the tree, with the Agents entry where it shows.
-fn footer_height(look: &Look, agents: bool) -> f32 {
-    match (look.terminal, agents) {
-        (true, false) => FOOTER,
-        (true, true) => FOOTER + AGENTS_LINE,
-        (false, false) => SQL_FOOTER,
-        (false, true) => SQL_FOOTER + AGENTS_BUTTON,
+/// The room under the tree, with the Agents entry where it shows: the
+/// terminal look's hints as they wrap, or the SQL Editor button.
+fn footer_height(terminal: Option<&TerminalHints>, agents: bool) -> f32 {
+    match (terminal, agents) {
+        (Some(hints), false) => hints.height(),
+        (Some(hints), true) => hints.height() + AGENTS_LINE,
+        (None, false) => SQL_FOOTER,
+        (None, true) => SQL_FOOTER + AGENTS_BUTTON,
     }
 }
 
@@ -755,11 +798,11 @@ fn agents_line(
     ui: &mut egui::Ui,
     full: Rect,
     tab: ConnTabId,
-    (here, key, front): (&crate::model::AgentsHere, &Written, bool),
+    (here, key, front, above): (&crate::model::AgentsHere, &Written, bool, f32),
     (locale, look, palette): (Locale, &Look, &Palette),
     actions: &mut Vec<Action>,
 ) {
-    let top = full.bottom() - FOOTER - AGENTS_LINE;
+    let top = full.bottom() - above - AGENTS_LINE;
     let rect = Rect::from_min_size(
         pos2(full.left() + 8.0, top + 2.0),
         vec2(full.width() - 16.0, 22.0),

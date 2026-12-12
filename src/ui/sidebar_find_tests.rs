@@ -175,3 +175,47 @@ fn the_terminal_hints_name_quick_open_first() {
     harness.settle();
     assert_eq!(harness.painted_color(&line), Some(palette.accent));
 }
+
+/// At the narrowest sidebar the hints wrap to more lines than the footer's
+/// three, and the footer grows with them: the last hint stays inside the
+/// sidebar and the tree ends above quick open's line.
+#[test]
+fn the_terminal_footer_grows_as_its_hints_wrap() {
+    let (mut harness, _tab) = bookshop(Look::omarchy());
+    divider(&mut harness, egui::accesskit::Action::SetValue, Some(0.0));
+    let tree = harness.settle();
+    let key = harness.app.keymap.key(
+        crate::keymap::Layout::Omarchy,
+        crate::keymap::Command::FindObject,
+    );
+    let line = format!("{} find any object", key.as_str());
+    let first = harness.painted_rect(&line).expect("quick open's line");
+    // The sidebar's hints: left of its divider (the grid has its own).
+    let hints = harness
+        .text_rects
+        .iter()
+        .find(|(text, rect)| text.ends_with("export table") && rect.left() < first.right())
+        .map(|(_, rect)| *rect)
+        .expect("the other hints");
+    // More than the three lines the footer keeps at the least.
+    assert!(
+        first.height() + hints.height() > 3.0 * 15.0 + 0.5,
+        "{first:?} {hints:?}"
+    );
+    let sidebar = tree
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.role() == Role::Splitter)
+        .filter_map(|(_, node)| node.bounds())
+        .min_by(|a, b| a.x0.total_cmp(&b.x0))
+        .expect("the sidebar's divider");
+    assert!(
+        hints.bottom() <= sidebar.y1 as f32 - 8.0 + 0.5,
+        "{hints:?} {sidebar:?}"
+    );
+    let objects = crate::testing::bounds(&tree, "Objects", Role::Tree).expect("the tree");
+    assert!(
+        objects.bottom() <= first.top() + 0.5,
+        "{objects:?} {first:?}"
+    );
+}
