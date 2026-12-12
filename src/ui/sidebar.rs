@@ -243,8 +243,10 @@ pub fn show(
             label.say(paint.locale).into_owned(),
         )
     });
-    // Quick open's key, on the find button (macOS and Windows).
+    // Quick open's key: on the find button (macOS and Windows), or on the
+    // terminal look's line over the hints.
     let find_key = keymap.key(layout, Command::FindObject);
+    let find_hint = (find_key.clone(), FIND_HINT.say(paint.locale).into_owned());
     let sql_key = keymap.key(layout, Command::NewSqlTab);
     let history_key = keymap.key(layout, Command::History);
     // The Agents entry, where agents can reach the app: what it says, and
@@ -543,7 +545,7 @@ pub fn show(
             });
             let skin = (locale, &look, &palette);
             if look.terminal {
-                terminal_footer(ui, full, &hints, &look, &palette);
+                terminal_footer(ui, full, (&find_hint, &hints, keys), &look, &palette);
                 if let Some((here, key)) = &agents {
                     agents_line(ui, full, tab, (here, key, agents_front), skin, &mut actions);
                 }
@@ -585,22 +587,43 @@ const HINTS: [(Command, Msgid); 4] = [
     (Command::Export, msgid("export table")),
 ];
 
-/// The terminal footer's padding (8 above and below, 12 at the sides), and
-/// its height for two lines.
-const FOOTER: f32 = 8.0 + 2.0 * 15.0 + 8.0 + 1.0;
+/// What quick open's key does, on the line over the terminal look's hints.
+const FIND_HINT: Msgid = msgid("find any object");
 
-/// The sidebar's key hints, with a rule above: keys in the text colour,
-/// the rest muted, wrapping as words do.
+/// The terminal footer's padding (8 above and below, 12 at the sides), and
+/// its height for three lines: quick open's, then the hints' two.
+const FOOTER: f32 = 8.0 + 3.0 * 15.0 + 8.0 + 1.0;
+
+/// The sidebar's key hints, with a rule above: quick open's key on a line
+/// of its own, then the others, wrapping as words do. Keys in the text
+/// colour, the rest muted; quick open's key in the accent while the tree
+/// has the keys.
 fn terminal_footer(
     ui: &mut egui::Ui,
     full: Rect,
-    hints: &[(Written, String); 4],
+    (find, hints, keys): (&(Written, String), &[(Written, String); 4], bool),
     look: &Look,
     palette: &Palette,
 ) {
     let top = full.bottom() - FOOTER;
     widgets::hline(ui, full.x_range(), top + 0.5, palette.outline);
     let role = TextRole::OCaption;
+    let (find_key, find_label) = find;
+    let key_ink = if keys { palette.accent } else { palette.text };
+    let at = pos2(full.left() + 12.0, top + 1.0 + 8.0);
+    // No line for a command with no key.
+    let below = if find_key.as_str().is_empty() {
+        0.0
+    } else {
+        let first = Text::new(look)
+            .add(role, find_key, key_ink)
+            .space(role, " ")
+            .add(role, find_label, palette.dim)
+            .wrap(full.width() - 24.0)
+            .layout(ui.ctx());
+        first.paint(ui.painter(), at);
+        first.height()
+    };
     let mut text = Text::new(look);
     for (index, (key, label)) in hints.iter().enumerate() {
         if index > 0 {
@@ -619,7 +642,7 @@ fn terminal_footer(
     }
     text.wrap(full.width() - 24.0)
         .layout(ui.ctx())
-        .paint(ui.painter(), pos2(full.left() + 12.0, top + 1.0 + 8.0));
+        .paint(ui.painter(), pos2(at.x, at.y + below));
 }
 
 /// The room under the tree for the SQL Editor button (macOS and standard):

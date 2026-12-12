@@ -1,10 +1,11 @@
 //! The sidebar's way into quick open: the find button in the schema
-//! header on macOS and Windows.
+//! header on macOS and Windows, and the line naming quick open's key over
+//! the terminal look's key hints.
 
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 
-use crate::model::{ConnTabId, Dialog};
+use crate::model::{ConnTabId, Dialog, Pane};
 use crate::testing::{Harness, bookshop_objects, fixture_connection};
 use crate::theme::Look;
 
@@ -142,4 +143,35 @@ fn the_find_button_gives_way_in_a_narrow_sidebar() {
             look.name
         );
     }
+}
+
+/// The terminal look has no find button: its `/` line stays, and the key
+/// hints under the tree start with quick open's key on a line of its own,
+/// in the text colour, and in the accent while the tree has the keys.
+#[test]
+fn the_terminal_hints_name_quick_open_first() {
+    let (mut harness, tab) = bookshop(Look::omarchy());
+    assert!(!harness.has("Find any object"));
+    harness.app.workspace_mut(tab).unwrap().pane = Pane::Grid;
+    harness.settle();
+    let palette = harness.app.palette;
+    // The line, as the keymap writes the key.
+    let key = harness.app.keymap.key(
+        crate::keymap::Layout::Omarchy,
+        crate::keymap::Command::FindObject,
+    );
+    let line = format!("{} find any object", key.as_str());
+    assert_eq!(harness.painted_color(&line), Some(palette.text));
+    // On a line of its own, over the other hints.
+    let hints = harness
+        .text_rects
+        .iter()
+        .find(|(text, _)| text.ends_with("export table"))
+        .map(|(_, rect)| *rect)
+        .expect("the other hints");
+    let first = harness.painted_rect(&line).expect("the line");
+    assert!(first.bottom() <= hints.top() + 0.5, "{first:?} {hints:?}");
+    harness.app.workspace_mut(tab).unwrap().pane = Pane::Tree;
+    harness.settle();
+    assert_eq!(harness.painted_color(&line), Some(palette.accent));
 }

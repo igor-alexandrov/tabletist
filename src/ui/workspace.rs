@@ -210,8 +210,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
 }
 
 /// The sidebar, handed its workspace, the keymap, whether the system's
-/// schemas are listed and what its Agents entry says: its terminal filter
-/// line edits the tree's filter in place.
+/// schemas are listed, what its Agents entry says and whether quick open
+/// shows: its terminal filter line edits the tree's filter in place.
 fn sidebar(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
     let paint = super::Paint::of(app);
     let around = super::sidebar::Around {

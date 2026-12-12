@@ -11414,6 +11414,10 @@ msgid "filter objects"
 msgstr "фильтр объектов"
 
 #: src/ui/sidebar.rs
+msgid "find any object"
+msgstr "найти любой объект"
+
+#: src/ui/sidebar.rs
 msgid "hide"
 msgstr "скрыть"
 

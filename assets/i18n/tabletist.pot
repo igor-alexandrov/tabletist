@@ -10947,6 +10947,10 @@ msgid "hide"
 msgstr ""
 
 #: src/ui/sidebar.rs
+msgid "find any object"
+msgstr ""
+
+#: src/ui/sidebar.rs
 msgid "Server off"
 msgstr ""
 

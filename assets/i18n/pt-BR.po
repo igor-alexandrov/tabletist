@@ -11283,6 +11283,10 @@ msgid "filter objects"
 msgstr "filtrar objetos"
 
 #: src/ui/sidebar.rs
+msgid "find any object"
+msgstr "localizar qualquer objeto"
+
+#: src/ui/sidebar.rs
 msgid "hide"
 msgstr "ocultar"
 
