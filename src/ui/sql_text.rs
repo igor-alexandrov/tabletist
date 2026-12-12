@@ -578,7 +578,9 @@ pub fn show(
     let name = gettext(locale, "SQL");
     // An open completion list takes Esc: the editor keeps the keyboard.
     // Not one whose row this frame inserts: Esc is the editor's again.
-    let hold_escape = sql_tab.completion.as_ref().is_some_and(|list| !list.accept);
+    // So does a block the assistant suggested, which Esc discards.
+    let listing = sql_tab.completion.as_ref().is_some_and(|list| !list.accept);
+    let hold_escape = listing || sql_tab.suggested().is_some();
     let field = shown.field((editor, &name), &gutter, dialect, hold_escape, false);
     let (mut edited, place) = draw_text(ui, sql_tab, (&field, &gutter), locale);
     // The open completion list, and the characters its word starts and

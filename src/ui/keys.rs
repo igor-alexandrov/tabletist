@@ -607,6 +607,18 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             enter_breaks: list.enter_is_a_line_break(&sql.text),
         })
     });
+    // Its suggested block, while the script is still the one the block was
+    // put under: one the script has moved on from has no keys. Nor has
+    // one whose Ask field is about to take the keyboard: Enter and Esc
+    // are the field's then (with the keyboard in the field, the editor
+    // does not have it).
+    let suggesting = in_editor.filter(|&(tab, id)| {
+        app.workspace(tab)
+            .and_then(|workspace| workspace.sql_tab(id))
+            .is_some_and(|sql| {
+                sql.suggested().is_some() && !sql.ask.as_ref().is_some_and(|ask| ask.focus)
+            })
+    });
     // Space flips a boolean cell where the grid has the keys and the cell
     // can be edited. Everywhere else it is no key.
     let flips = object
@@ -814,6 +826,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         if let Some(editor) = in_editor {
             completion_keys(input, editor, completing, (keymap, layout), &mut actions);
         }
+        // Then the suggested block's, which the list's keys come before:
+        // the editor's own Tab, Run and Esc come after them.
+        if let Some(editor) = suggesting {
+            suggestion_keys(input, editor, (keymap, layout), &mut actions);
+        }
         // The foreign key picker's keys, by the same rule.
         if let Some((tab, id)) = picking {
             picker_keys(input, (tab, id), (keymap, layout), &mut actions);
@@ -832,6 +849,16 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 if on(input, command, Scope::SqlEditor).fresh {
                     actions.push(Action::RunSql { tab, sql_tab, all });
                 }
+            }
+            // Ask, with the keyboard in the script and the assistant on:
+            // anywhere else the chord is the pane's or the field's own
+            // (Omarchy's `ctrl+k` goes a pane up, and deletes to a
+            // line's end). A fresh press: held, it asks once.
+            if in_editor.is_some()
+                && app.settings.ai_enabled
+                && on(input, Command::AskAi, Scope::SqlEditor).fresh
+            {
+                actions.push(Action::AskAi { tab, sql_tab });
             }
             // The chord that formats the script, in the looks that have
             // one: Omarchy's key is a letter, read with the letters.
@@ -1938,6 +1965,35 @@ fn completion_keys(
     }
     if take(input, &chords(Command::CloseCompletion)) > 0 {
         actions.push(Action::CloseCompletion { tab, sql_tab });
+    }
+}
+
+/// The keys of the block the assistant suggested under the script of
+/// `editor`, which has the keyboard: accept, accept and run, discard.
+/// Which keys is the keymap's to say. They are taken from the frame, held
+/// or not, so the editor never reads them as its Tab, its Run or its Esc;
+/// a fresh press alone acts, or a held key would go on to the editor once
+/// the block is gone.
+fn suggestion_keys(
+    input: &mut egui::InputState,
+    (tab, sql_tab): (ConnTabId, TabId),
+    (keymap, layout): (&Keymap, Layout),
+    actions: &mut Vec<Action>,
+) {
+    let mut fresh =
+        |command: Command| asked(input, keymap, layout, command, Scope::SqlEditor, false).fresh;
+    // Accept and run first: of two in a frame, the plain accept would
+    // leave nothing to run.
+    if fresh(Command::AcceptAiAndRun) {
+        let run = true;
+        actions.push(Action::AcceptAi { tab, sql_tab, run });
+    }
+    if fresh(Command::AcceptAi) {
+        let run = false;
+        actions.push(Action::AcceptAi { tab, sql_tab, run });
+    }
+    if fresh(Command::DiscardAi) {
+        actions.push(Action::DiscardAi { tab, sql_tab });
     }
 }
 
