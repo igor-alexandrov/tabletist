@@ -730,3 +730,81 @@ fn undo_is_not_offered_while_reset_all_asks() {
     harness.click("Cancel");
     assert!(harness.has("Undo"));
 }
+
+#[test]
+fn the_other_ways_in_keep_their_pane_while_something_differs() {
+    let open = |action: Action| {
+        let mut harness = Harness::new();
+        harness.set_look(Look::macos());
+        harness
+            .app
+            .apply(Action::SetOption(OptionValue::PageSize(500)));
+        harness.app.apply(action);
+        harness.settle();
+        match &harness.app.dialog {
+            Some(Dialog::Settings(dialog)) => Some(dialog.pane),
+            _ => None,
+        }
+    };
+    assert_eq!(
+        open(Action::ShowSettingsPane(SettingsPane::Editor)),
+        Some(SettingsPane::Editor)
+    );
+    assert_eq!(
+        open(Action::ShowSetting(OptionId::Indent)),
+        Some(SettingsPane::Editor)
+    );
+    // `:update`, and Check for Updates in the menu.
+    assert_eq!(open(Action::ShowUpdates), Some(SettingsPane::Updates));
+    let agents = open(Action::ShowAgentSettings);
+    if crate::endpoint::AVAILABLE {
+        assert_eq!(agents, Some(SettingsPane::Agents));
+    } else {
+        assert_eq!(agents, None);
+    }
+}
+
+#[test]
+fn an_edit_made_outside_keeps_the_visit_s_rows_listed() {
+    let mut harness = changed_two();
+    let from_disk = |harness: &mut Harness, text: String| {
+        harness
+            .app
+            .apply(Action::Backend(crate::backend::Event::SettingsFile {
+                text,
+                own: false,
+            }));
+        harness.settle();
+    };
+    // Timestamps set back in the file: its row stays, dimmed, with no Undo.
+    let text: String = harness
+        .app
+        .settings_file
+        .text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("timestamps"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    from_disk(&mut harness, text.clone());
+    assert_eq!(
+        harness.app.settings.timestamps,
+        Settings::default().timestamps
+    );
+    let row = ChangedRow::Option(OptionId::Timestamps);
+    assert!(page(&harness).kept.contains(&row));
+    assert!(page(&harness).undo.iter().all(|(of, _)| *of != row));
+    assert!(harness.has("Back to To the second"));
+    assert!(harness.has("Changed, 1"));
+    // A setting changed in the file is listed, and stays once set back.
+    from_disk(
+        &mut harness,
+        format!("{text}\n[editor.typing]\nindent = 4\n"),
+    );
+    let indent = ChangedRow::Option(OptionId::Indent);
+    assert_ne!(harness.app.settings.indent, Settings::default().indent);
+    assert!(harness.has("Changed, 2"));
+    from_disk(&mut harness, text);
+    assert_eq!(harness.app.settings.indent, Settings::default().indent);
+    assert!(page(&harness).kept.contains(&indent));
+    assert!(harness.has("Changed, 1"));
+}
