@@ -488,3 +488,49 @@ fn a_narrow_window_drops_the_default_column_and_wraps_the_labels() {
     // On two lines.
     assert!(words.height() > 20.0, "{words:?}");
 }
+
+#[test]
+fn a_look_switched_from_changed_lands_on_a_pane_the_new_look_lists() {
+    let mut harness = changed_two();
+    assert_eq!(shown_pane(&harness), SettingsPane::Changed);
+    // As the Interface row's Omarchy segment sets it.
+    harness.app.apply(Action::SetOption(OptionValue::Look(Some(
+        crate::settings::LookChoice::Omarchy,
+    ))));
+    for _ in 0..20 {
+        if harness.app.look.terminal {
+            break;
+        }
+        harness.settle();
+    }
+    assert!(
+        harness.app.look.terminal,
+        "the window took the terminal look"
+    );
+    harness.settle();
+    let pane = shown_pane(&harness);
+    assert!(SettingsPane::listed_in(true).contains(&pane), "{pane:?}");
+    assert_eq!(pane, SettingsPane::Appearance);
+    // The visit ended with the pane.
+    assert_eq!(page(&harness), &ChangedPage::default());
+    harness.press(egui::Key::J, egui::Modifiers::NONE);
+    harness.press(egui::Key::K, egui::Modifiers::NONE);
+}
+
+#[test]
+fn moving_the_cursor_on_a_pane_of_no_rows_does_nothing() {
+    let mut harness = changed_two();
+    harness.app.apply(Action::MoveSettingsRow(1));
+    harness.app.apply(Action::MoveSettingsRow(-1));
+    match &harness.app.dialog {
+        Some(Dialog::Settings(dialog)) => assert_eq!(dialog.row, 0),
+        _ => panic!("Settings is not open"),
+    }
+}
+
+fn shown_pane(harness: &Harness) -> SettingsPane {
+    match &harness.app.dialog {
+        Some(Dialog::Settings(dialog)) => dialog.pane,
+        _ => panic!("Settings is not open"),
+    }
+}

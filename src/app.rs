@@ -2942,8 +2942,10 @@ impl App {
                         dialog.pane = pane;
                         dialog.row = 0;
                         dialog.leave_ai_key_line();
-                        // Another pane ends a visit to Changed.
+                        // Another pane ends a visit to Changed, and a
+                        // recording made on it.
                         dialog.changed = visit;
+                        dialog.keyboard.recording = None;
                     }
                     if let Some(at) = pane.rows().iter().position(|at| *at == row) {
                         dialog.row = at;
@@ -3021,8 +3023,10 @@ impl App {
                 self.apply(Action::ShowAgentsView { tab, view });
             }
             Action::MoveSettingsRow(by) => {
-                if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
-                    let last = dialog.pane.rows().len() - 1;
+                // A pane of no rows (Changed) has no cursor to move.
+                if let Some(Dialog::Settings(dialog)) = &mut self.dialog
+                    && let Some(last) = dialog.pane.rows().len().checked_sub(1)
+                {
                     dialog.row = dialog.row.saturating_add_signed(by).min(last);
                 }
             }
@@ -9778,7 +9782,14 @@ impl App {
                 self.apply_style(ctx);
                 self.theme_changed = true;
                 self.list_fonts();
-                if matches!(&self.dialog, Some(Dialog::Settings(dialog)) if dialog.pane == crate::model::SettingsPane::Appearance)
+                // Settings shows the Look row in the new look: from
+                // Appearance, where it was switched, and from a pane the
+                // new look has none of (Changed, on the terminal look),
+                // which would show nothing and select no item.
+                let listed = crate::model::SettingsPane::listed_in(self.look.terminal);
+                if matches!(&self.dialog, Some(Dialog::Settings(dialog))
+                    if dialog.pane == crate::model::SettingsPane::Appearance
+                        || !listed.contains(&dialog.pane))
                 {
                     self.apply(Action::ShowSetting(crate::settings::OptionId::Look));
                 }

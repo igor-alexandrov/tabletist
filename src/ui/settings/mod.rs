@@ -1175,10 +1175,12 @@ fn keys(
                     }
                 }
                 Asked::Close => actions.push(Action::CloseDialog),
+                // A pane of no rows (Changed) has no cursor to move.
                 Asked::Move(by) => {
-                    let last = pane.rows().len() - 1;
-                    cursor = cursor.saturating_add_signed(by).min(last);
-                    actions.push(Action::MoveSettingsRow(by));
+                    if let Some(last) = pane.rows().len().checked_sub(1) {
+                        cursor = cursor.saturating_add_signed(by).min(last);
+                        actions.push(Action::MoveSettingsRow(by));
+                    }
                 }
                 Asked::Pane { forward } => {
                     let listed = SettingsPane::listed_in(app.look.terminal);
