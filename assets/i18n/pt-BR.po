@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-12 14:27-0500\n"
+"POT-Creation-Date: 2026-12-12 14:47-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3622,7 +3622,7 @@ msgid_plural "{n} connections"
 msgstr[0] "{n} conexão"
 msgstr[1] "{n} conexões"
 
-#: src/ui/agents.rs
+#: src/ui/agents.rs src/ui/ask.rs
 #, rust-format
 msgid "{n} table"
 msgid_plural "{n} tables"
@@ -3647,6 +3647,13 @@ msgstr "retornou {what}"
 #, rust-format
 msgid "\"{phrase}\" → {reading}"
 msgstr "“{phrase}” → {reading}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "+ about {n} table name"
+msgid_plural "+ about {n} table names"
+msgstr[0] "+ cerca de {n} nome de tabela"
+msgstr[1] "+ cerca de {n} nomes de tabelas"
 
 #: src/ui/ask.rs
 #, rust-format
@@ -3692,7 +3699,8 @@ msgstr "Contexto"
 msgid "Describe the query you want…"
 msgstr "Descreva a consulta que você quer…"
 
-#: src/ui/ask.rs src/ui/write_prompts.rs
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
 msgid "Discard"
 msgstr "Descartar"
 
@@ -3763,8 +3771,8 @@ msgstr "só o esquema"
 
 #: src/ui/ask.rs
 #, rust-format
-msgid "writing… {esc}"
-msgstr "escrevendo… {esc}"
+msgid "writing… {esc} cancel"
+msgstr "escrevendo… {esc} cancelar"
 
 #. Translators: {assumed} is what the assistant took for granted,
 #. such as "ebook" → kind = 'ebook'.
@@ -3785,6 +3793,18 @@ msgstr "{enter} perguntar · {esc} fechar"
 
 #: src/ui/ask.rs
 #, rust-format
+msgid "{names}, schema only"
+msgstr "{names}, só o esquema"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} table name"
+msgid_plural "{n} table names"
+msgstr[0] "{n} nome de tabela"
+msgstr[1] "{n} nomes de tabelas"
+
+#: src/ui/ask.rs
+#, rust-format
 msgid "{n} table, schema only"
 msgid_plural "{n} tables, schema only"
 msgstr[0] "{n} tabela, só o esquema"
@@ -3794,6 +3814,11 @@ msgstr[1] "{n} tabelas, só o esquema"
 #, rust-format
 msgid "{schema} · {in} tokens in · {out} out · {took}"
 msgstr "{schema} · {in} tokens de entrada · {out} de saída · {took}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{tables} and {names}, schema only"
+msgstr "{tables} e {names}, só o esquema"
 
 #: src/ui/attach_list.rs
 #, rust-format
@@ -12535,6 +12560,10 @@ msgid ""
 msgstr ""
 "Um salvamento ainda está em andamento. Ele grava tudo ou nada, e fechar "
 "agora significa não saber qual dos dois."
+
+#: src/ui/write_prompts.rs
+msgid "Discard"
+msgstr "Descartar"
 
 #: src/ui/write_prompts.rs
 #, rust-format

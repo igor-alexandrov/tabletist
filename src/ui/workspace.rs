@@ -323,15 +323,16 @@ fn object_tabs(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
 /// the editor edits its tab's text in place.
 fn sql_editor(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId, sql_tab: TabId) {
     let paint = super::Paint::of(app);
+    let context = super::ask::context_of(app, ui.ctx(), tab, sql_tab);
     if let Some(workspace) = crate::app::workspace_in_mut(&mut app.tabs, tab) {
         let asked = super::sql_editor::show(
             ui,
             paint,
-            tab,
-            sql_tab,
+            (tab, sql_tab),
             workspace,
             &app.settings,
             &app.keymap,
+            context.as_deref().map(|(_, context)| context),
         );
         app.actions.extend(asked);
     }

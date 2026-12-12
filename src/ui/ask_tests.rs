@@ -9,7 +9,8 @@ use std::time::Duration;
 use egui::accesskit::Role;
 use egui::text::{CCursor, CCursorRange};
 use egui::{Key, Modifiers};
-use tabletist_db::Driver;
+use tabletist_db::agent::{TableName, Tables};
+use tabletist_db::{Driver, ObjectInfo, ObjectKind};
 
 use crate::assistant::ask::{Answer, AskFailed, Assumed, Used};
 use crate::assistant::payload::Sent;
@@ -17,10 +18,14 @@ use crate::assistant::provider::Failed;
 use crate::backend::{
     AskAnswered, AskFailure, AssistantCommand, AssistantEvent, Command, Event, TestFailed,
 };
+use crate::connections::SavedConnection;
 use crate::keymap::{Bind, Command as KeyCommand, Keymap, Layout, Overrides, Scope};
+use crate::managed::Managed;
 use crate::model::{Action, AskPhase, ConnTabId, Dialog, SettingsPane, SqlTab, TabId};
 use crate::settings::NewTab;
-use crate::testing::{Harness, labels, node, rows_outcome, script_outcome};
+use crate::testing::{
+    Harness, fixture_connection, fixture_objects, labels, node, rows_outcome, script_outcome,
+};
 use crate::theme::Look;
 
 const SCRIPT: &str = "select 1;";
@@ -32,11 +37,24 @@ const BOTH: &str = "select 1;\n\nselect 2;";
 /// the assistant on and a new SQL editor that holds `text` and has the
 /// keyboard.
 fn editor(look: Look, driver: Driver, text: &str) -> (Harness, ConnTabId, TabId) {
+    let mut saved = fixture_connection();
+    saved.read_only = Some(false);
+    editor_on(look, driver, text, saved, fixture_objects())
+}
+
+/// [`editor`], on the connection `saved` whose schema lists `objects`.
+fn editor_on(
+    look: Look,
+    driver: Driver,
+    text: &str,
+    saved: SavedConnection,
+    objects: Vec<ObjectInfo>,
+) -> (Harness, ConnTabId, TabId) {
     let mut harness = Harness::new();
     harness.set_look(look);
     harness.app.settings.new_tab = NewTab::Connection;
     harness.app.settings.ai_enabled = true;
-    let tab = harness.connect_fake_as(false);
+    let tab = harness.connect_with(saved, objects);
     harness.app.workspace_mut(tab).unwrap().driver = driver;
     harness.press(Key::T, Modifiers::COMMAND);
     harness.frame(vec![egui::Event::Paste(text.into())]);
@@ -653,9 +671,18 @@ fn the_field_takes_the_keyboard_enter_sends_and_esc_closes() {
         AskPhase::Waiting { .. }
     ));
     assert_eq!(sql(&harness, tab, id).text, SCRIPT);
-    // While it waits the line is read, and Esc cancels.
+    // While it waits the line is read, and Esc cancels: the field says
+    // so.
     assert!(says(&mut harness, "the orders"));
+    assert!(says(&mut harness, "writing… esc cancel"));
     assert!(field_has_keyboard(&harness, tab, id));
+    // Enter asks nothing more.
+    harness.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(asks(&harness).len(), 1);
+    assert!(matches!(
+        sql(&harness, tab, id).ask.as_ref().unwrap().phase,
+        AskPhase::Waiting { request: waits, .. } if waits == *request
+    ));
     harness.press(Key::Escape, Modifiers::NONE);
     assert!(matches!(
         crate::testing::last_sent(&harness.app),
@@ -700,6 +727,153 @@ fn the_context_line_names_the_tables_the_typed_line_names() {
     ));
     // Typing asks nothing.
     assert!(asks(&harness).is_empty());
+}
+
+/// A table agents are kept from by its name.
+fn hides(name: &str) -> Tables {
+    Tables::AllExcept(vec![TableName {
+        schema: None,
+        name: name.into(),
+    }])
+}
+
+#[test]
+fn a_table_hidden_from_agents_is_no_chip_and_no_name_of_the_context_line() {
+    let mut saved = fixture_connection();
+    saved.agents.tables = hides("orders");
+    let script = "select * from users;";
+    let (mut harness, _, _) = editor_on(
+        Look::macos(),
+        Driver::Sqlite,
+        script,
+        saved,
+        fixture_objects(),
+    );
+    type_ask(&mut harness, "the orders of each user");
+    let tree = harness.settle();
+    assert!(node(&tree, "users", Role::Label).is_some());
+    // Named in the line, and never sent: no chip says it is.
+    assert!(node(&tree, "orders", Role::Label).is_none());
+    // The view is the one name that goes beside the table. The count is
+    // not said to be exact: what a hidden table's views are, the session
+    // knows as it sends.
+    assert!(says(&mut harness, "+ about 1 table name"));
+    assert!(!says(&mut harness, "+ 1 table name"));
+    assert!(says(
+        &mut harness,
+        "hidden tables and masked values are never sent"
+    ));
+}
+
+#[test]
+fn the_context_line_counts_the_names_that_go_beside_its_tables_past_the_limit() {
+    // 250 tables: 200 names go. One table of the line is among them, and
+    // one is past them.
+    let objects: Vec<ObjectInfo> = (0..250)
+        .map(|n| ObjectInfo {
+            name: format!("t{n:03}"),
+            kind: ObjectKind::Table,
+            estimated_rows: None,
+        })
+        .collect();
+    let (mut harness, _, _) = editor_on(
+        Look::macos(),
+        Driver::Sqlite,
+        SCRIPT,
+        fixture_connection(),
+        objects,
+    );
+    type_ask(&mut harness, "t007");
+    assert!(says(&mut harness, "+ 199 table names"));
+    for _ in 0..4 {
+        harness.press(Key::Backspace, Modifiers::NONE);
+    }
+    harness.frame(vec![egui::Event::Text("t240".into())]);
+    assert!(says(&mut harness, "+ 200 table names"));
+    harness.frame(vec![egui::Event::Text(" and t007".into())]);
+    let tree = harness.settle();
+    assert!(node(&tree, "t240", Role::Label).is_some());
+    assert!(node(&tree, "t007", Role::Label).is_some());
+    assert!(says(&mut harness, "+ 199 table names"));
+}
+
+#[test]
+fn the_context_line_names_nothing_where_what_is_hidden_cannot_be_known() {
+    let script = "select * from users;";
+    let (mut harness, tab, _) = editor(Look::macos(), Driver::Sqlite, script);
+    harness.app.managed = Managed::Unreadable {
+        path: "/etc/tabletist/managed.toml".into(),
+        problem: "line 3 is no rule".into(),
+    };
+    ask_key(&mut harness);
+    let tree = harness.settle();
+    assert!(node(&tree, "Context", Role::Label).is_some());
+    assert!(node(&tree, "users", Role::Label).is_none());
+    let counted = |harness: &mut Harness| {
+        let tree = harness.settle();
+        labels(&tree)
+            .iter()
+            .any(|label| label.contains("table name"))
+    };
+    assert!(!counted(&mut harness));
+    assert!(says(&mut harness, "schema only"));
+
+    // Nor where the connection is no longer saved.
+    harness.app.managed = Managed::None;
+    let tree = harness.settle();
+    assert!(node(&tree, "users", Role::Label).is_some());
+    let conn = harness.app.workspace(tab).unwrap().conn_id.clone();
+    harness.app.connections.remove(&conn);
+    let tree = harness.settle();
+    assert!(node(&tree, "users", Role::Label).is_none());
+    assert!(!counted(&mut harness));
+}
+
+#[test]
+fn the_context_line_is_worked_out_once_for_a_line_and_kept_while_it_waits() {
+    use crate::app::ask::CONTEXTS;
+    let count = || CONTEXTS.with(std::cell::Cell::get);
+    let script = "select * from users;";
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, script);
+    let before = count();
+    type_ask(&mut harness, "the orders");
+    // Once for the empty line, once for the line typed.
+    assert_eq!(count() - before, 2);
+    for _ in 0..10 {
+        harness.frame(Vec::new());
+    }
+    assert_eq!(count() - before, 2);
+    // A letter more is another line.
+    harness.frame(vec![egui::Event::Text("!".into())]);
+    harness.settle();
+    assert_eq!(count() - before, 3);
+
+    // Sent: what the line said as it went stays, whatever changes since.
+    harness.press(Key::Enter, Modifiers::NONE);
+    assert!(matches!(
+        sql(&harness, tab, id).ask.as_ref().unwrap().phase,
+        AskPhase::Waiting { .. }
+    ));
+    let conn = harness.app.workspace(tab).unwrap().conn_id.clone();
+    let mut saved = harness.app.connections.get(&conn).unwrap().clone();
+    saved.agents.tables = hides("orders");
+    harness.app.connections.upsert(saved);
+    let tree = harness.settle();
+    assert_eq!(count() - before, 3);
+    assert!(node(&tree, "orders", Role::Label).is_some());
+
+    // Where no provider is set up there is no line, and nothing to work
+    // out.
+    sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().phase = AskPhase::NotSetUp;
+    harness.settle();
+    assert_eq!(count() - before, 3);
+    // Back at a line to type, under the setting changed since.
+    sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().phase = AskPhase::Typing;
+    let tree = harness.settle();
+    assert_eq!(count() - before, 4);
+    assert!(node(&tree, "orders", Role::Label).is_none());
+    harness.settle();
+    assert_eq!(count() - before, 4);
 }
 
 #[test]
@@ -977,11 +1151,170 @@ fn undo_after_an_answer_takes_the_block_out_and_redo_puts_it_back() {
     assert_eq!(sql(&harness, tab, id).text, BOTH);
     harness.press(Key::Z, Modifiers::COMMAND);
     assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+    // Undo ends the suggestion, whatever happens next.
+    assert_eq!(sql(&harness, tab, id).suggestion, None);
     // The block is one step: the next undo is of what was typed before.
+    // Redo puts its text back as the script's own: nothing is suggested,
+    // no card shows, and Esc takes nothing out.
     harness.press(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
     assert_eq!(sql(&harness, tab, id).text, BOTH);
+    assert_eq!(sql(&harness, tab, id).suggestion, None);
+    assert!(!has_button(&mut harness, "Accept"));
     harness.press(Key::Z, Modifiers::COMMAND);
     assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+    harness.press(Key::Z, Modifiers::COMMAND);
+    assert_eq!(sql(&harness, tab, id).text, "");
+}
+
+/// The classic look with vim's keys: `u` and ctrl+R go the same way.
+#[test]
+fn vims_undo_ends_the_suggestion_and_its_redo_brings_back_plain_text() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let vim = crate::settings::OptionValue::EditorKeys(Some(crate::settings::EditorKeys::Vim));
+    harness.app.apply(Action::SetOption(vim));
+    harness.settle();
+    if harness.vim_inserting() {
+        harness.press(Key::Escape, Modifiers::NONE);
+    }
+    suggest(&mut harness, BLOCK);
+    assert!(!harness.vim_inserting());
+    harness.frame(vec![
+        crate::testing::key(Key::U, Modifiers::NONE),
+        egui::Event::Text("u".into()),
+        crate::testing::release(Key::U, Modifiers::NONE),
+    ]);
+    harness.settle();
+    assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+    assert_eq!(sql(&harness, tab, id).suggestion, None);
+    harness.press(Key::R, Modifiers::CTRL);
+    assert_eq!(sql(&harness, tab, id).text, BOTH);
+    assert_eq!(sql(&harness, tab, id).suggestion, None);
+    assert!(!has_button(&mut harness, "Accept"));
+    assert!(editor_has_keyboard(&harness, tab, id));
+}
+
+/// The answer comes in, and Esc is pressed before the editor has had the
+/// keyboard for a frame: in the frame the block is first drawn, and in
+/// the one after it.
+#[test]
+fn esc_in_the_first_frames_after_a_block_lands_discards_it() {
+    for frames_before in [0, 1] {
+        let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+        type_ask(&mut harness, "the second one");
+        harness.press(Key::Enter, Modifiers::NONE);
+        let (session, request, _) = asks(&harness).pop().expect("an Ask was sent");
+        harness.app.apply(Action::Backend(Event::Asked {
+            session,
+            request,
+            result: Ok(AskAnswered {
+                answer: answer_of(BLOCK, Vec::new(), false),
+                sent: Sent::default(),
+                took: Duration::from_millis(1_800),
+            }),
+        }));
+        assert_eq!(sql(&harness, tab, id).text, BOTH);
+        for _ in 0..frames_before {
+            harness.frame(Vec::new());
+        }
+        harness.frame(vec![crate::testing::key(Key::Escape, Modifiers::NONE)]);
+        harness.frame(vec![crate::testing::release(Key::Escape, Modifiers::NONE)]);
+        harness.settle();
+        let editor = sql(&harness, tab, id);
+        assert_eq!(editor.text, SCRIPT, "frames before: {frames_before}");
+        assert_eq!(editor.suggestion, None, "frames before: {frames_before}");
+        assert!(
+            editor_has_keyboard(&harness, tab, id),
+            "frames before: {frames_before}"
+        );
+        // And the editor types on.
+        harness.frame(vec![egui::Event::Text(" -- mine".into())]);
+        harness.settle();
+        assert_eq!(sql(&harness, tab, id).text, "select 1; -- mine");
+    }
+}
+
+#[test]
+fn a_click_elsewhere_while_it_waits_cancels_nothing_and_the_answer_lands() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    type_ask(&mut harness, "the second one");
+    harness.press(Key::Enter, Modifiers::NONE);
+    let (session, request, _) = asks(&harness).pop().expect("an Ask was sent");
+    // A click in the script, which takes the keyboard from the field.
+    let tree = harness.settle();
+    let script =
+        crate::testing::bounds(&tree, "SQL", Role::MultilineTextInput).expect("the script's field");
+    let at = script.center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.frame(vec![egui::Event::PointerMoved(at)]);
+    harness.frame(vec![press(true)]);
+    harness.frame(vec![press(false)]);
+    harness.settle();
+    assert!(!field_has_keyboard(&harness, tab, id));
+    assert!(matches!(
+        sql(&harness, tab, id).ask.as_ref().unwrap().phase,
+        AskPhase::Waiting { request: waits, .. } if waits == request
+    ));
+    let cancelled = |harness: &Harness| {
+        let sent = harness.app.backend.sent.iter();
+        sent.filter(|command| matches!(command, Command::Cancel { .. }))
+            .count()
+    };
+    assert_eq!(cancelled(&harness), 0);
+    harness.app.apply(Action::Backend(Event::Asked {
+        session,
+        request,
+        result: Ok(AskAnswered {
+            answer: answer_of(BLOCK, Vec::new(), false),
+            sent: Sent::default(),
+            took: Duration::from_millis(1_800),
+        }),
+    }));
+    harness.settle();
+    assert_eq!(sql(&harness, tab, id).text, BOTH);
+    assert!(sql(&harness, tab, id).suggested().is_some());
+    assert_eq!(cancelled(&harness), 0);
+}
+
+#[test]
+fn an_answer_that_lands_behind_another_tab_is_one_undo_step_once_its_tab_shows() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    type_ask(&mut harness, "the second one");
+    harness.press(Key::Enter, Modifiers::NONE);
+    let (session, request, _) = asks(&harness).pop().expect("an Ask was sent");
+    // Another editor comes to the front, and the answer comes in.
+    harness.press(Key::T, Modifiers::COMMAND);
+    let other = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+    assert_ne!(other, id);
+    harness.app.apply(Action::Backend(Event::Asked {
+        session,
+        request,
+        result: Ok(AskAnswered {
+            answer: answer_of(BLOCK, Vec::new(), false),
+            sent: Sent::default(),
+            took: Duration::from_millis(1_800),
+        }),
+    }));
+    harness.settle();
+    // Its editor has not drawn since: the step waits for it.
+    assert_eq!(sql(&harness, tab, id).text, BOTH);
+    assert_eq!(
+        sql(&harness, tab, id).pending_block.as_deref(),
+        Some(SCRIPT)
+    );
+
+    harness.app.apply(Action::ActivateTab { tab, id });
+    harness.settle();
+    assert_eq!(sql(&harness, tab, id).pending_block, None);
+    assert!(sql(&harness, tab, id).suggested().is_some());
+    assert!(editor_has_keyboard(&harness, tab, id));
+    harness.press(Key::Z, Modifiers::COMMAND);
+    assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+    assert_eq!(sql(&harness, tab, id).suggestion, None);
     harness.press(Key::Z, Modifiers::COMMAND);
     assert_eq!(sql(&harness, tab, id).text, "");
 }
@@ -1012,18 +1345,41 @@ fn the_footer_says_what_was_sent_and_what_it_took() {
             tabletist_db::ObjectRef::new("main", "orders"),
             tabletist_db::ObjectRef::new("main", "users"),
         ],
+        names: 37,
         ..Sent::default()
     };
     answered_with(&mut harness, answer_of(BLOCK, Vec::new(), false), sent);
     assert!(says(&mut harness, "Claude · your API key"));
     assert!(says(
         &mut harness,
-        "2 tables, schema only · 912 tokens in · 1.2K out · 1.8 s"
+        "2 tables and 37 table names, schema only · 912 tokens in · 1.2K out · 1.8 s"
     ));
     // Only while the block is suggested.
     harness.click("Accept");
     assert_eq!(sql(&harness, tab, id).suggestion, None);
     assert!(!says(&mut harness, "Claude · your API key"));
+
+    // No table's columns went, and the names did; then one name; then
+    // neither.
+    for (names, schema) in [
+        (37, "37 table names, schema only"),
+        (1, "1 table name, schema only"),
+        (0, "0 tables, schema only"),
+    ] {
+        let sent = Sent {
+            names,
+            ..Sent::default()
+        };
+        answered_with(
+            &mut harness,
+            answer_of("select 3;", Vec::new(), false),
+            sent,
+        );
+        let facts = format!("{schema} · 912 tokens in · 1.2K out · 1.8 s");
+        assert!(says(&mut harness, &facts), "{facts}");
+        harness.press(Key::Escape, Modifiers::NONE);
+        assert_eq!(sql(&harness, tab, id).suggestion, None);
+    }
 }
 
 #[test]

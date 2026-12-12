@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-12 14:27-0500\n"
+"POT-Creation-Date: 2026-12-12 14:47-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3631,7 +3631,7 @@ msgstr[0] "{n} подключение"
 msgstr[1] "{n} подключения"
 msgstr[2] "{n} подключений"
 
-#: src/ui/agents.rs
+#: src/ui/agents.rs src/ui/ask.rs
 #, rust-format
 msgid "{n} table"
 msgid_plural "{n} tables"
@@ -3661,11 +3661,19 @@ msgstr "«{phrase}» → {reading}"
 
 #: src/ui/ask.rs
 #, rust-format
+msgid "+ about {n} table name"
+msgid_plural "+ about {n} table names"
+msgstr[0] "+ имён таблиц: около {n}"
+msgstr[1] "+ имён таблиц: около {n}"
+msgstr[2] "+ имён таблиц: около {n}"
+
+#: src/ui/ask.rs
+#, rust-format
 msgid "+ {n} table name"
 msgid_plural "+ {n} table names"
-msgstr[0] "+ {n} имя таблицы"
-msgstr[1] "+ {n} имени таблиц"
-msgstr[2] "+ {n} имён таблиц"
+msgstr[0] "+ имён таблиц: {n}"
+msgstr[1] "+ имён таблиц: {n}"
+msgstr[2] "+ имён таблиц: {n}"
 
 #: src/ui/ask.rs
 msgid "Accept"
@@ -3703,9 +3711,10 @@ msgstr "Контекст"
 msgid "Describe the query you want…"
 msgstr "Опишите нужный запрос…"
 
-#: src/ui/ask.rs src/ui/write_prompts.rs
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
 msgid "Discard"
-msgstr "Сбросить"
+msgstr "Отклонить"
 
 #: src/ui/ask.rs
 msgid "Explain and the plan tree work without AI."
@@ -3773,8 +3782,8 @@ msgstr "только схема"
 
 #: src/ui/ask.rs
 #, rust-format
-msgid "writing… {esc}"
-msgstr "пишет… {esc}"
+msgid "writing… {esc} cancel"
+msgstr "пишет… {esc} отмена"
 
 #. Translators: {assumed} is what the assistant took for granted,
 #. such as "ebook" → kind = 'ebook'.
@@ -3795,6 +3804,19 @@ msgstr "{enter} спросить · {esc} закрыть"
 
 #: src/ui/ask.rs
 #, rust-format
+msgid "{names}, schema only"
+msgstr "{names}, только схема"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} table name"
+msgid_plural "{n} table names"
+msgstr[0] "имён таблиц: {n}"
+msgstr[1] "имён таблиц: {n}"
+msgstr[2] "имён таблиц: {n}"
+
+#: src/ui/ask.rs
+#, rust-format
 msgid "{n} table, schema only"
 msgid_plural "{n} tables, schema only"
 msgstr[0] "{n} таблица, только схема"
@@ -3805,6 +3827,11 @@ msgstr[2] "{n} таблиц, только схема"
 #, rust-format
 msgid "{schema} · {in} tokens in · {out} out · {took}"
 msgstr "{schema} · токенов: {in} на вход · {out} на выход · {took}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{tables} and {names}, schema only"
+msgstr "{tables}, {names}, только схема"
 
 #: src/ui/attach_list.rs
 #, rust-format
@@ -12682,6 +12709,10 @@ msgid ""
 msgstr ""
 "Сохранение ещё идёт. Оно записывает всё или ничего, и закрыть сейчас значит "
 "не узнать, что именно."
+
+#: src/ui/write_prompts.rs
+msgid "Discard"
+msgstr "Сбросить"
 
 #: src/ui/write_prompts.rs
 #, rust-format

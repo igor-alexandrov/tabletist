@@ -60,14 +60,15 @@ fn split_at(height: f32, room: f32) -> Option<f32> {
 /// Draws the SQL editor tab `id` of `workspace`, the connection tab
 /// `tab`, and returns what it asks for, in the order its toolbar, editor,
 /// results and splitter ask. The editor edits the tab's text in place.
+/// `context` is what the Ask field's Context line says, while it is open.
 pub fn show(
     ui: &mut Ui,
     paint: Paint,
-    tab: ConnTabId,
-    id: TabId,
+    (tab, id): (ConnTabId, TabId),
     workspace: &mut Workspace,
     settings: &Settings,
     keymap: &Keymap,
+    context: Option<&crate::app::ask::Context>,
 ) -> Vec<Action> {
     let Paint {
         locale,
@@ -85,7 +86,7 @@ pub fn show(
     // open, then the editor takes its share, the band follows it, and
     // the results take the rest.
     let mut room = ui.available_rect_before_wrap();
-    let (asks, asked) = super::ask::band(ui, paint, tab, id, workspace, room);
+    let (asks, asked) = super::ask::band(ui, paint, (tab, id), workspace, context, room);
     actions.extend(asked);
     room.min.y += asks;
     let band = splitter_height(&look);

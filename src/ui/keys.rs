@@ -612,11 +612,23 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // one whose Ask field is about to take the keyboard: Enter and Esc
     // are the field's then (with the keyboard in the field, the editor
     // does not have it).
-    let suggesting = in_editor.filter(|&(tab, id)| {
+    // A block that has just landed has its keys as well, while the script
+    // takes the keyboard: in the frame it is asked to (the keyboard is
+    // still where the Ask field was), and in the next, where egui lets go
+    // of the keyboard on Esc before the editor's say on that key is read
+    // (it is read a frame late). Discarding gives the editor the
+    // keyboard again.
+    let suggesting = sql.filter(|&(tab, id)| {
+        let editor = crate::ui::sql_text::editor_id(tab, id);
+        let let_go =
+            ctx.memory(|memory| memory.had_focus_last_frame(editor) && memory.focused().is_none());
         app.workspace(tab)
             .and_then(|workspace| workspace.sql_tab(id))
             .is_some_and(|sql| {
-                sql.suggested().is_some() && !sql.ask.as_ref().is_some_and(|ask| ask.focus)
+                let landing = sql.focus_editor || let_go;
+                sql.suggested().is_some()
+                    && !sql.ask.as_ref().is_some_and(|ask| ask.focus)
+                    && (in_editor.is_some() || (landing && app.dialog.is_none()))
             })
     });
     // Its Ask field has the keyboard, or takes it as this frame is drawn.

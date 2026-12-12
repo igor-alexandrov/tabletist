@@ -478,7 +478,8 @@ mod tests {
             }
         );
         assert_eq!(answered.sent.tables, vec![table("books")]);
-        assert_eq!(answered.sent.names, 3);
+        // Customers and orders, beside the table asked for.
+        assert_eq!(answered.sent.names, 2);
         assert!(answered.sent.left_out.is_empty());
         // The provider's call alone, which the stub held for `wait`.
         assert!(answered.took >= wait, "{:?}", answered.took);
@@ -528,7 +529,8 @@ mod tests {
         let answered = result.unwrap();
         assert_eq!(answered.sent.tables, vec![table("orders")]);
         assert_eq!(answered.sent.left_out, vec![table("customers")]);
-        assert_eq!(answered.sent.names, 2);
+        // Books alone, beside the orders.
+        assert_eq!(answered.sent.names, 1);
         let sent = server.join().unwrap();
         let body = sent.last().unwrap();
         assert!(body.contains("table main.orders"), "{body}");

@@ -121,6 +121,16 @@ impl Sources {
             .any(|(_, source)| source.tables.hides_anything())
     }
 
+    /// Whether a source hides the relation `name` of `schema` by its own
+    /// name: the first half of what [`Hidden::hides`] says, for a place
+    /// that has no catalog to ask. What is hidden for what it reads (a
+    /// view over a hidden table) or shown as a part of what is listed (a
+    /// partition under an "Only" list) is the catalog's to say.
+    pub fn hides_by_name(&self, schema: &str, name: &str) -> bool {
+        self.each()
+            .any(|(_, source)| source.tables.hides(Some(schema), name))
+    }
+
     /// Whether any source hides a table or masks a column: then the
     /// catalog is read, and the statements are checked.
     pub fn guards_anything(&self) -> bool {
@@ -1896,6 +1906,25 @@ mod tests {
             events.check_engine_read(Some("public"), "events_2026"),
             table_hidden("events", Some("events_2026"))
         );
+    }
+
+    #[test]
+    fn a_name_is_hidden_by_any_source_that_names_it() {
+        let mut sources = Sources::person(
+            Tables::AllExcept(vec![table(Some("sales"), "customers")]),
+            Vec::new(),
+        );
+        assert!(sources.hides_by_name("sales", "Customers"));
+        assert!(!sources.hides_by_name("public", "customers"));
+        assert!(!sources.hides_by_name("sales", "orders"));
+        // A rule of the administrator's hides beside the person's own.
+        sources.administrator = vec![Source {
+            tables: Tables::Only(vec![table(None, "books")]),
+            masked: Vec::new(),
+        }];
+        assert!(sources.hides_by_name("sales", "orders"));
+        assert!(!sources.hides_by_name("public", "books"));
+        assert!(!Sources::default().hides_by_name("public", "books"));
     }
 
     #[test]

@@ -9,12 +9,13 @@ use egui::{
     Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 
-use crate::app::ask::Listed;
+use crate::app::App;
+use crate::app::ask::{Context, ContextKept};
 use crate::assistant::ask::{AskFailed, Assumed};
 use crate::assistant::provider::Failed;
 use crate::backend::{AskFailure, TestFailed};
 use crate::format::for_display;
-use crate::i18n::{Locale, Msgid, around, fill, gettext, msgid, ngettext};
+use crate::i18n::{Locale, Msgid, around, fill, gettext, msgid, ngettext, pmsgid};
 use crate::keymap::{Command, Layout, Scope, Written};
 use crate::model::{
     Action, AskPhase, ConnTabId, SettingsPane, SqlTab, Suggestion, TabId, Workspace,
@@ -47,6 +48,32 @@ pub fn has_keyboard(ctx: &egui::Context, look: &Look, tab: ConnTabId, sql: &SqlT
         return false;
     };
     !look.terminal && (ask.focus || ctx.memory(|memory| memory.has_focus(field_id(tab, sql.id))))
+}
+
+/// What the Context line of the Ask field of the SQL editor `id` says
+/// this frame, kept from frame to frame: it is worked out again only when
+/// the line, the script, the tree or what agents are kept from is
+/// another. None where the line shows no table and no count, and in the
+/// terminal look, whose field has no such line.
+pub(super) fn context_of(
+    app: &App,
+    ctx: &egui::Context,
+    tab: ConnTabId,
+    id: TabId,
+) -> Option<ContextKept> {
+    let slot = field_id(tab, id).with("context");
+    let kept = ctx.data(|data| data.get_temp::<ContextKept>(slot));
+    let now = match app.look.terminal {
+        true => None,
+        false => app.ask_context(tab, id, kept),
+    };
+    ctx.data_mut(|data| match &now {
+        Some(now) => {
+            data.insert_temp(slot, now.clone());
+        }
+        None => data.remove::<ContextKept>(slot),
+    });
+    now
 }
 
 /// The line round what stands on the accent's faintest tone: the card's,
@@ -267,13 +294,14 @@ impl Skin<'_> {
 /// what the field says (no provider is set up, a request failed, the
 /// assistant wrote no statement). Returns how much of `room`'s height it
 /// took, and what its keys and buttons ask for. The field edits its line
-/// in place. The terminal look draws none of it.
+/// in place. `context` is what its Context line says (`context_of`). The
+/// terminal look draws none of it.
 pub(super) fn band(
     ui: &mut Ui,
     paint: Paint,
-    tab: ConnTabId,
-    id: TabId,
+    (tab, id): (ConnTabId, TabId),
     workspace: &mut Workspace,
+    context: Option<&Context>,
     room: Rect,
 ) -> (f32, Vec<Action>) {
     let Paint {
@@ -286,18 +314,12 @@ pub(super) fn band(
     if look.terminal || !open {
         return (0.0, actions);
     }
-    // The names the tree has listed, as a request for the line would
-    // send them: read each frame, and nothing is asked of anyone.
-    let listed = Listed::of(workspace);
     let Some(sql) = workspace.sql_tab_mut(id) else {
         return (0.0, actions);
     };
     let again = sql.suggested().is_some();
     let SqlTab {
-        ask,
-        text,
-        focus_editor,
-        ..
+        ask, focus_editor, ..
     } = sql;
     let Some(ask) = ask.as_mut() else {
         return (0.0, actions);
@@ -327,7 +349,8 @@ pub(super) fn band(
         memory.has_focus(field)
             || (memory.had_focus_last_frame(field) && memory.focused().is_none())
     });
-    if has_keys {
+    // An open menu's Esc and Enter are the menu's.
+    if has_keys && !egui::Popup::is_any_open(ui.ctx()) {
         let (enter, escape) = ui.input_mut(|input| {
             (
                 input.consume_key(Modifiers::NONE, Key::Enter),
@@ -382,7 +405,7 @@ pub(super) fn band(
     if lined {
         let from = ui.cursor().top();
         let ground = ui.painter().add(Shape::Noop);
-        context(ui, &listed, &ask.line, text, &skin);
+        context_line(ui, context, &skin);
         let rect = Rect::from_min_max(
             pos2(inner.left(), from),
             pos2(inner.right(), ui.cursor().top()),
@@ -462,7 +485,7 @@ fn line(ui: &mut Ui, ask: &mut crate::model::Ask, again: bool, skin: &Skin<'_>) 
     let key = |keys: &'static str| crate::keymap::written(layout, keys);
     let keys = match ask.phase {
         AskPhase::NotSetUp => None,
-        AskPhase::Waiting { .. } => Some(msgid("writing… {esc}")),
+        AskPhase::Waiting { .. } => Some(msgid("writing… {esc} cancel")),
         _ if again => Some(msgid("{enter} ask again · {esc} close")),
         _ => Some(msgid("{enter} ask · {esc} close")),
     };
@@ -515,17 +538,32 @@ fn line(ui: &mut Ui, ask: &mut crate::model::Ask, again: bool, skin: &Skin<'_>) 
     response
 }
 
-/// The Context line: the tables whose columns a request for `line` over
-/// `script` would send, how many names go beside them, and what never
-/// goes.
-fn context(ui: &mut Ui, listed: &Listed, line: &str, script: &str, skin: &Skin<'_>) {
+/// How many names go beside the Context line's tables, as the line says
+/// it: the count, or about that many where a setting hides tables, since
+/// what is hidden for what it reads is not known before the request is
+/// sent.
+fn names_beside(context: &Context, locale: Locale) -> Option<String> {
+    let names = context.names;
+    let more = match context.exact {
+        _ if names == 0 => return None,
+        true => ngettext(locale, "+ {n} table name", "+ {n} table names", names),
+        false => ngettext(
+            locale,
+            "+ about {n} table name",
+            "+ about {n} table names",
+            names,
+        ),
+    };
+    Some(more.replace("{n}", &crate::i18n::number(locale, names)))
+}
+
+/// The Context line: the tables whose columns a request for the line
+/// would send, how many names go beside them, and what never goes. With
+/// no `context` (what agents are kept from cannot be known), no table and
+/// no count.
+fn context_line(ui: &mut Ui, context: Option<&Context>, skin: &Skin<'_>) {
     let (palette, locale) = (skin.palette, skin.locale);
-    let tables = listed.named(line, script);
-    let names = listed
-        .known
-        .len()
-        .min(crate::assistant::payload::MAX_NAMES)
-        .saturating_sub(tables.len());
+    let tables = context.map_or(&[][..], |context| &context.tables);
     let role = TextRole::Secondary;
     Frame::new()
         .inner_margin(Margin::symmetric(12, 6))
@@ -536,8 +574,9 @@ fn context(ui: &mut Ui, listed: &Listed, line: &str, script: &str, skin: &Skin<'
             let row = ui.available_width();
             ui.horizontal_wrapped(|ui| {
                 skin.label(ui, role, &skin.say(msgid("Context")), palette.dim);
-                for (object, _) in &tables {
-                    let name = match object.schema == listed.home {
+                for object in tables {
+                    let home = context.is_some_and(|context| object.schema == context.home);
+                    let name = match home {
                         true => object.name.clone(),
                         false => format!("{}.{}", object.schema, object.name),
                     };
@@ -551,9 +590,7 @@ fn context(ui: &mut Ui, listed: &Listed, line: &str, script: &str, skin: &Skin<'
                             skin.label(ui, TextRole::ValueTag, &name, palette.text);
                         });
                 }
-                if names > 0 {
-                    let more = ngettext(locale, "+ {n} table name", "+ {n} table names", names)
-                        .replace("{n}", &crate::i18n::number(locale, names));
+                if let Some(more) = context.and_then(|context| names_beside(context, locale)) {
                     skin.label(ui, role, &more, palette.secondary);
                 }
                 // A dot stays with what it comes before, on its row.
@@ -771,7 +808,7 @@ fn buttons(ui: &mut Ui, changes_data: bool, skin: &Skin<'_>, actions: &mut Vec<A
     let labels = [
         skin.say(msgid("Accept")),
         skin.say(msgid("Accept and run")),
-        skin.say(msgid("Discard")),
+        skin.say(pmsgid("a suggested statement", "Discard")),
     ];
     let reason = skin.say(msgid(
         "This statement changes data. Accept it, then run it yourself.",
@@ -822,17 +859,37 @@ fn buttons(ui: &mut Ui, changes_data: bool, skin: &Skin<'_>, actions: &mut Vec<A
     }
 }
 
+/// What went of the schema with the request that brought `suggestion`:
+/// the tables whose columns went, and the names that went beside them.
+fn sent_schema(suggestion: &Suggestion, locale: Locale) -> String {
+    let (tables, names) = (suggestion.sent.tables.len(), suggestion.sent.names);
+    let number = |count: usize| crate::i18n::number(locale, count);
+    if names == 0 {
+        return ngettext(
+            locale,
+            "{n} table, schema only",
+            "{n} tables, schema only",
+            tables,
+        )
+        .replace("{n}", &number(tables));
+    }
+    let names =
+        ngettext(locale, "{n} table name", "{n} table names", names).replace("{n}", &number(names));
+    if tables == 0 {
+        return gettext(locale, "{names}, schema only").replace("{names}", &names);
+    }
+    let tables =
+        ngettext(locale, "{n} table", "{n} tables", tables).replace("{n}", &number(tables));
+    fill(
+        &gettext(locale, "{tables} and {names}, schema only"),
+        &[("{tables}", &tables), ("{names}", &names)],
+    )
+}
+
 /// What the footer says of the request that brought `suggestion`: whose
 /// key asked, and what went, what it cost and how long it took.
 pub(super) fn sent(suggestion: &Suggestion, locale: Locale) -> (String, String) {
-    let tables = suggestion.sent.tables.len();
-    let schema = ngettext(
-        locale,
-        "{n} table, schema only",
-        "{n} tables, schema only",
-        tables,
-    )
-    .replace("{n}", &crate::i18n::number(locale, tables));
+    let schema = sent_schema(suggestion, locale);
     let tokens = |count: u64| crate::i18n::numbers::compact_count(locale, count);
     let facts = fill(
         &gettext(locale, "{schema} · {in} tokens in · {out} out · {took}"),

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-12 14:27-0500\n"
+"POT-Creation-Date: 2026-12-12 14:47-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3436,7 +3436,7 @@ msgstr ""
 msgid "Described"
 msgstr ""
 
-#: src/ui/agents.rs
+#: src/ui/agents.rs src/ui/ask.rs
 #, rust-format
 msgid "{n} table"
 msgid_plural "{n} tables"
@@ -3635,7 +3635,7 @@ msgstr ""
 
 #: src/ui/ask.rs
 #, rust-format
-msgid "writing… {esc}"
+msgid "writing… {esc} cancel"
 msgstr ""
 
 #: src/ui/ask.rs
@@ -3649,15 +3649,22 @@ msgid "{enter} ask · {esc} close"
 msgstr ""
 
 #: src/ui/ask.rs
-msgid "Context"
-msgstr ""
-
-#: src/ui/ask.rs
 #, rust-format
 msgid "+ {n} table name"
 msgid_plural "+ {n} table names"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "+ about {n} table name"
+msgid_plural "+ about {n} table names"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+msgid "Context"
+msgstr ""
 
 #: src/ui/ask.rs
 msgid "hidden tables and masked values are never sent"
@@ -3715,7 +3722,8 @@ msgstr ""
 msgid "Accept and run"
 msgstr ""
 
-#: src/ui/ask.rs src/ui/write_prompts.rs
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
 msgid "Discard"
 msgstr ""
 
@@ -3729,6 +3737,23 @@ msgid "{n} table, schema only"
 msgid_plural "{n} tables, schema only"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} table name"
+msgid_plural "{n} table names"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{names}, schema only"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{tables} and {names}, schema only"
+msgstr ""
 
 #: src/ui/ask.rs
 #, rust-format
@@ -12350,6 +12375,10 @@ msgid "It has not been written."
 msgid_plural "They have not been written."
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/ui/write_prompts.rs
+msgid "Discard"
+msgstr ""
 
 #: src/ui/write_prompts.rs
 #, rust-format

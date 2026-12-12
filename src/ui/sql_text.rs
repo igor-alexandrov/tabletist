@@ -2106,6 +2106,14 @@ fn edit(ui: &mut Ui, sql_tab: &mut SqlTab, field: &Field<'_>) -> Edited {
         .layouter(&mut layouter)
         .show(ui);
     ui.visuals_mut().text_cursor.stroke = caret_stroke;
+    // A script the field or vim's keys wrote this frame (a letter, an
+    // undo, a redo) is no longer the one the block was put under: the
+    // block is the script's from here on, and a redo that writes the same
+    // text again brings it back as text, never as a suggestion.
+    let moved_on = |suggestion: &crate::model::Suggestion| suggestion.with != sql_tab.text;
+    if !field.read_only && sql_tab.suggestion.as_ref().is_some_and(moved_on) {
+        sql_tab.suggestion = None;
+    }
     // The preview shows vim's cursor without the keyboard too: the mode
     // the keybindings give.
     if block && (output.response.has_focus() || field.read_only) {

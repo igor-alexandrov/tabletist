@@ -41,7 +41,8 @@ pub struct Sent {
     pub text: String,
     /// The tables whose columns went.
     pub tables: Vec<ObjectRef>,
-    /// How many table names went beside them.
+    /// How many table names went beside them: the names listed, without
+    /// those of `tables`.
     pub names: usize,
     /// Tables asked for and hidden from agents.
     pub left_out: Vec<ObjectRef>,
@@ -88,16 +89,17 @@ pub fn schema(
         true => object.name.clone(),
         false => format!("{}.{}", object.schema, object.name),
     };
-    let names: Vec<String> = listed
+    let shown: Vec<&ObjectRef> = listed
         .iter()
         .filter(|object| !hidden.hides(&object.schema, &object.name))
-        .map(named)
         .collect();
-    sent.names = names.len().min(MAX_NAMES);
-    if !names.is_empty() {
-        text.push_str(&format!("table names: {}", names[..sent.names].join(", ")));
-        if names.len() > MAX_NAMES {
-            text.push_str(&format!(", … and {} more", names.len() - MAX_NAMES));
+    let more = shown.len().saturating_sub(MAX_NAMES);
+    let shown = &shown[..shown.len() - more];
+    if !shown.is_empty() {
+        let names: Vec<String> = shown.iter().map(|object| named(object)).collect();
+        text.push_str(&format!("table names: {}", names.join(", ")));
+        if more > 0 {
+            text.push_str(&format!(", … and {more} more"));
         }
         text.push('\n');
     }
@@ -175,6 +177,9 @@ pub fn schema(
         }
         sent.tables.push(object.clone());
     }
+    // A table whose columns went is counted once, as a table.
+    let beside = |object: &&&ObjectRef| !sent.tables.contains(**object);
+    sent.names = shown.iter().filter(beside).count();
     sent
 }
 
@@ -299,7 +304,8 @@ mod tests {
         assert!(!sent.text.contains("customers"), "{}", sent.text);
         assert!(!sent.text.contains("email"), "{}", sent.text);
         assert_eq!(sent.tables, [object("public", "orders")]);
-        assert_eq!(sent.names, 1);
+        // The one name that went is the table's own.
+        assert_eq!(sent.names, 0);
         assert_eq!(sent.left_out, [object("public", "customers")]);
     }
 
@@ -358,7 +364,7 @@ mod tests {
              \x20 primary key (id)\n  foreign key (publisher_id) -> public.publishers (id)\n"
         );
         assert_eq!(sent.tables, [object("public", "book_covers")]);
-        assert_eq!(sent.names, 1);
+        assert_eq!(sent.names, 0);
         assert!(sent.left_out.is_empty() && sent.masked.is_empty());
     }
 
@@ -392,6 +398,32 @@ mod tests {
             sent.text
         );
         assert!(!sent.text.contains("t200"), "{}", sent.text);
+    }
+
+    #[test]
+    fn the_names_counted_are_the_ones_that_went_beside_the_tables() {
+        let listed: Vec<_> = (0..300)
+            .map(|n| object("public", &format!("t{n}")))
+            .collect();
+        let none = hidden(Tables::All, &[]);
+        // One table among the names that go, and one past them.
+        let tables = [
+            table("public", "t7", &[("id", "bigint")]),
+            table("public", "t250", &[("id", "bigint")]),
+        ];
+        let sent = schema(&server(), &listed, &tables, &none);
+        assert_eq!(sent.tables.len(), 2);
+        assert_eq!(sent.names, MAX_NAMES - 1);
+        // A hidden name is left out before the names are counted.
+        let hides = hidden(Tables::AllExcept(vec!["orders".parse().unwrap()]), &[]);
+        let listed = [
+            object("public", "orders"),
+            object("public", "customers"),
+            object("public", "publishers"),
+        ];
+        let tables = [table("public", "customers", &[("id", "bigint")])];
+        let sent = schema(&server(), &listed, &tables, &hides);
+        assert_eq!(sent.names, 1);
     }
 
     #[test]

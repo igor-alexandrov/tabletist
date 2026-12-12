@@ -54,16 +54,21 @@ pub(crate) struct Listed {
     pub known: Vec<(ObjectRef, ObjectKind)>,
 }
 
+/// The schema bare names are read in on `workspace`'s connection.
+fn home_of(workspace: &Workspace) -> String {
+    workspace
+        .bare_schema()
+        .map(str::to_owned)
+        .or_else(|| {
+            let schemas = workspace.tree.schemas.value.as_ref()?;
+            crate::model::first_schema(schemas, &workspace.spec.database)
+        })
+        .unwrap_or_default()
+}
+
 impl Listed {
     pub fn of(workspace: &Workspace) -> Self {
-        let home = workspace
-            .bare_schema()
-            .map(str::to_owned)
-            .or_else(|| {
-                let schemas = workspace.tree.schemas.value.as_ref()?;
-                crate::model::first_schema(schemas, &workspace.spec.database)
-            })
-            .unwrap_or_default();
+        let home = home_of(workspace);
         let mut schemas: Vec<&String> = workspace.tree.nodes.keys().collect();
         schemas.sort_by_key(|schema| (schema.as_str() != home, schema.as_str()));
         let mut known = Vec::new();
@@ -93,6 +98,105 @@ impl Listed {
             .collect()
     }
 }
+
+/// What the field's Context line says of a request for a line, before it
+/// is sent: the tables whose columns would go, and how many names beside
+/// them. Worked out as the request is (`send_ask`, `payload::schema`),
+/// with what the person's and the administrator's settings hide by name
+/// left out. What is hidden for what it reads (a view over a hidden
+/// table) only the session knows as it sends, so the count is not exact
+/// while a setting hides anything.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Context {
+    /// The schema bare names are read in: a table of it is shown by its
+    /// name alone.
+    pub home: String,
+    pub tables: Vec<ObjectRef>,
+    /// The names that go beside `tables`.
+    pub names: usize,
+    /// Whether no setting hides a table: the count is the count.
+    pub exact: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread worked a `Context` out.
+    pub(crate) static CONTEXTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Context {
+    pub(crate) fn of(listed: &Listed, sources: &Sources, line: &str, script: &str) -> Self {
+        #[cfg(test)]
+        CONTEXTS.with(|count| count.set(count.get() + 1));
+        let shown = |object: &ObjectRef| !sources.hides_by_name(&object.schema, &object.name);
+        // The request picks among every name and the session drops the
+        // hidden ones: so does this.
+        let named = listed.named(line, script).into_iter();
+        let tables: Vec<ObjectRef> = named
+            .map(|(object, _)| object)
+            .filter(|object| shown(object))
+            .collect();
+        let names = listed
+            .known
+            .iter()
+            .map(|(object, _)| object)
+            .filter(|object| shown(object))
+            .take(crate::assistant::payload::MAX_NAMES)
+            .filter(|object| !tables.contains(object))
+            .count();
+        Self {
+            home: listed.home.clone(),
+            tables,
+            names,
+            exact: !sources.hides_anything(),
+        }
+    }
+}
+
+/// What a `Context` was worked out from: it is worked out again when any
+/// of these is another.
+#[derive(PartialEq)]
+pub(crate) struct ContextOf {
+    line: String,
+    script: crate::model::TextPrint,
+    home: String,
+    /// How many tables and views the tree lists, and a hash of their
+    /// schemas, names and kinds.
+    tree: (usize, u64),
+    sources: Sources,
+}
+
+impl ContextOf {
+    /// Of `line` over `script` on `workspace`, under `sources`. It reads
+    /// the script and the tree's names once, and copies neither.
+    fn new(workspace: &Workspace, sources: Sources, line: &str, script: &str) -> Self {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut count = 0;
+        // Each schema's hash is added to the others': the map's order is
+        // no part of it.
+        let mut tree = 0u64;
+        for (schema, node) in &workspace.tree.nodes {
+            let mut hasher = std::hash::DefaultHasher::new();
+            schema.hash(&mut hasher);
+            for object in node.objects.value.iter().flatten() {
+                object.name.hash(&mut hasher);
+                std::mem::discriminant(&object.kind).hash(&mut hasher);
+                count += 1;
+            }
+            tree = tree.wrapping_add(hasher.finish());
+        }
+        Self {
+            line: line.to_owned(),
+            script: crate::model::TextPrint::of(script),
+            home: home_of(workspace),
+            tree: (count, tree),
+            sources,
+        }
+    }
+}
+
+/// The last `Context` worked out for a field, and what from.
+pub(crate) type ContextKept = std::sync::Arc<(ContextOf, Context)>;
 
 /// Puts the assistant's statement under `sql`'s script as a block of its
 /// own: after an empty line, or alone in an empty script. A block still
@@ -283,7 +387,7 @@ impl App {
     /// policy that could not be read has no rule to give, and is marked
     /// so. None where the connection is no longer saved: what the person
     /// hid and masked on it went with it.
-    fn ask_sources(&self, workspace: &Workspace) -> Option<Sources> {
+    pub(crate) fn ask_sources(&self, workspace: &Workspace) -> Option<Sources> {
         let saved = self.connections.get(&workspace.conn_id)?;
         Some(Sources {
             person: Source {
@@ -295,6 +399,42 @@ impl App {
                 .sources(&workspace.spec, self.dirs.home.as_deref()),
             policy_unread: matches!(self.managed, Managed::Unreadable { .. }),
         })
+    }
+
+    /// What the Context line of the open field of the SQL editor `id`
+    /// says: `kept` where that was worked out for the line, the script,
+    /// the tree and the settings as they stand, else worked out now. A
+    /// field that waits for its answer keeps what it showed as it was
+    /// sent, whatever changed since. None where the line shows no table
+    /// and no count: no field is open, no provider is set up, or what
+    /// agents are kept from cannot be known (the connection is no longer
+    /// saved, the administrator's rules could not be read), as `send_ask`
+    /// refuses then.
+    pub(crate) fn ask_context(
+        &self,
+        tab: ConnTabId,
+        id: TabId,
+        kept: Option<ContextKept>,
+    ) -> Option<ContextKept> {
+        let workspace = self.workspace(tab)?;
+        let sql = workspace.sql_tab(id)?;
+        let ask = sql.ask.as_ref()?;
+        match ask.phase {
+            AskPhase::NotSetUp => return None,
+            AskPhase::Waiting { .. } if kept.is_some() => return kept,
+            _ => {}
+        }
+        let sources = self.ask_sources(workspace)?;
+        if sources.policy_unread {
+            return None;
+        }
+        let of = ContextOf::new(workspace, sources, &ask.line, &sql.text);
+        if let Some(kept) = kept.filter(|kept| kept.0 == of) {
+            return Some(kept);
+        }
+        let listed = Listed::of(workspace);
+        let context = Context::of(&listed, &of.sources, &ask.line, &sql.text);
+        Some(std::sync::Arc::new((of, context)))
     }
 
     /// An Ask ended. Its field is the one that waits for `request`,
@@ -695,6 +835,52 @@ mod tests {
             .iter()
             .filter(|command| matches!(command, Command::Ask { .. }));
         assert_eq!(asked.count(), 1);
+    }
+
+    #[test]
+    fn the_context_is_what_goes_without_what_either_setting_hides_by_name() {
+        use super::{Context, Listed};
+        use tabletist_db::agent::{Source, Sources};
+        let main = |name: &str| ObjectRef::new("main", name);
+        let listed = Listed {
+            home: "main".into(),
+            known: ["active_users", "orders", "payments", "users"]
+                .map(|name| (main(name), ObjectKind::Table))
+                .into(),
+        };
+        let hides = |name: &str| {
+            Tables::AllExcept(vec![TableName {
+                schema: None,
+                name: name.into(),
+            }])
+        };
+        let line = "the orders and payments of each user";
+        let script = "select * from users;";
+        // Nothing hidden: the line's tables first, then the script's, and
+        // the one name left beside them, counted as it is.
+        let open = Context::of(&listed, &Sources::default(), line, script);
+        assert_eq!(
+            open.tables,
+            [main("orders"), main("payments"), main("users")]
+        );
+        assert_eq!((open.names, open.exact), (1, true));
+        assert_eq!(open.home, "main");
+        // The person hides one and a rule of the administrator's another:
+        // neither is a table of the line, nor a name beside them.
+        let sources = Sources {
+            person: Source {
+                tables: hides("orders"),
+                masked: Vec::new(),
+            },
+            administrator: vec![Source {
+                tables: hides("active_users"),
+                masked: Vec::new(),
+            }],
+            policy_unread: false,
+        };
+        let kept = Context::of(&listed, &sources, line, script);
+        assert_eq!(kept.tables, [main("payments"), main("users")]);
+        assert_eq!((kept.names, kept.exact), (0, false));
     }
 
     #[test]
