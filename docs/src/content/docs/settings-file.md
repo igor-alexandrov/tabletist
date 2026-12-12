@@ -72,6 +72,11 @@ bar = "tint"
 
 [updates]
 check = "daily"
+
+[ai]
+enabled = false
+provider = "anthropic"
+api_key = "keyring"
 ```
 
 | Key | Values | Default |
@@ -119,7 +124,17 @@ check = "daily"
 | `mcp.notify` | `true` tells you when an agent connects: a notification on Linux, the Dock icon bouncing on macOS, the taskbar button flashing on Windows | `true` |
 | `updates.check` | `"daily"`, `"weekly"` or `"never"`. `"never"` checks only when you ask | `"daily"` |
 | `updates.skip` | A version, `"0.4.0"` (a `v` before it is read too): the one **Skip this version** stops offering. An empty string skips none | Not set |
+| `ai.enabled` | `true` or `false`: whether the AI assistant is offered. **Settings › AI assistant** sets up and tests a key either way | `false` |
+| `ai.provider` | `"anthropic"`. Another name is a line that cannot be read | `"anthropic"` |
+| `ai.model` | A model's id as the provider names it, such as `"claude-opus-5-5"`: up to 100 characters, with no space in it | Not set: the provider's default |
+| `ai.api_key` | `"keyring"` or `"command"`: where the provider's API key is read from, never the key itself. A key pasted here is a line that cannot be read | `"keyring"` |
+| `ai.api_key_command` | With `api_key = "command"`: the program that prints the key and its arguments, a list of strings, as a connection's [`password_command`](/tabletist/connections-file/) is. A list with a line that cannot be read is ignored whole | Not set |
 | `connections.group_by` | `"groups"` or `"environment"`: how the connection picker heads its connections. Tabletist sets it when you switch the picker between **Groups** and **Environment** :look[(`g` in the Omarchy look)]{omarchy all} | `"groups"` |
+
+The API key is never written to `settings.toml`: **Settings › AI
+assistant** keeps it in the system's keyring, and `api_key_command` names
+a program that prints it. `api_key` and `api_key_command` are set only in
+the file.
 
 `show_system_schemas` is set only in the file, and so is a pin by a
 name or a path other than the Omarchy theme of the moment, and a font by
