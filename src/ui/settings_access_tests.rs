@@ -11,7 +11,7 @@ use crate::settings::OptionId;
 use crate::testing::Harness;
 use crate::theme::Look;
 
-use super::settings::{helper, label, terminal_label};
+use super::settings::{helper, label, terminal_name};
 
 fn looks() -> [Look; 2] {
     [Look::macos(), Look::omarchy()]
@@ -29,11 +29,12 @@ fn pane(look: Look, pane: SettingsPane) -> Harness {
 }
 
 /// What `option` is called in `harness`'s look: the row's label, which
-/// names its controls, with the keys it names written in.
+/// names its controls, with the keys it names written in. The terminal
+/// look's switch of the assistant is called as the other looks' is.
 fn name(harness: &Harness, option: OptionId) -> String {
     let look = &harness.app.look;
     let label = if look.terminal {
-        terminal_label(option)
+        terminal_name(option)
     } else {
         label(option)
     };
@@ -85,8 +86,8 @@ fn every_rows_controls_are_described_by_its_small_print() {
             let tree = harness.settle();
             for option in OptionId::ALL {
                 // The pane's title has it, described by the words under
-                // the title (the next test).
-                if option == OptionId::AgentsOn {
+                // the title (the next test, and the AI assistant's own).
+                if matches!(option, OptionId::AgentsOn | OptionId::AiEnabled) {
                     continue;
                 }
                 let found = controls(&tree, &name(&harness, option));
@@ -307,6 +308,45 @@ fn the_terminal_generals_rows_are_described_by_their_hints() {
             (OptionId::IdleDisconnect, Some("tabs reconnect on use")),
         ],
     );
+}
+
+#[test]
+fn the_terminal_assistants_rows_are_described_by_their_hints() {
+    let mut harness = pane(Look::omarchy(), SettingsPane::Assistant);
+    described_by_hints(
+        &mut harness,
+        SettingsPane::Assistant,
+        &[
+            (OptionId::AiEnabled, Some("your own account")),
+            (
+                OptionId::AiProvider,
+                Some("openai and local models: coming soon"),
+            ),
+        ],
+    );
+    // The rows that are no options', by theirs.
+    let tree = harness.settle();
+    let described = |name: &str| {
+        tree.nodes
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.role() == Role::Button && node.label() == Some(name))
+            .unwrap_or_else(|| panic!("no {name}"))
+            .description()
+            .map(str::to_owned)
+    };
+    let test = key(&harness, Command::SettingsTestKey);
+    assert_eq!(
+        described("API key"),
+        Some(format!("or a command, as for a password · {test} test"))
+    );
+    for name in ["Model", "Model: previous", "Model: next"] {
+        assert_eq!(
+            described(name).as_deref(),
+            Some("test the key to list its models"),
+            "{name}"
+        );
+    }
 }
 
 #[test]

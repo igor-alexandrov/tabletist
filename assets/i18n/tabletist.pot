@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-10 22:15-0500\n"
+"POT-Creation-Date: 2026-12-11 15:06-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2136,6 +2136,14 @@ msgid "Keep this version, as :update asks"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Test the API key, in the settings"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Forget the API key, in the settings"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Delete the query history kept, as the settings ask"
 msgstr ""
 
@@ -2250,7 +2258,8 @@ msgstr ""
 msgid "ai"
 msgstr ""
 
-#: crates/tabletist-core/src/keymap.rs src/ui/help.rs
+#: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
+#: src/ui/help.rs src/ui/settings/assistant.rs src/ui/settings/mod.rs
 msgid "AI assistant"
 msgstr ""
 
@@ -4495,7 +4504,7 @@ msgstr ""
 msgid "Downloading the SQLite reader for DuckDB…"
 msgstr ""
 
-#: src/ui/connect_dialog/mod.rs
+#: src/ui/connect_dialog/mod.rs src/ui/settings/assistant.rs
 msgid "Testing…"
 msgstr ""
 
@@ -4971,6 +4980,7 @@ msgid "Save & Connect"
 msgstr ""
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/settings/assistant.rs
 msgid "Test"
 msgstr ""
 
@@ -4987,15 +4997,17 @@ msgstr ""
 msgid "No URL for files"
 msgstr ""
 
-#: src/ui/connect_dialog/terminal.rs
+#: src/ui/connect_dialog/terminal.rs src/ui/settings/assistant_terminal.rs
 msgid "test"
 msgstr ""
 
 #: src/ui/connect_dialog/terminal.rs src/ui/history.rs
+#: src/ui/settings/terminal.rs
 msgid "save"
 msgstr ""
 
 #: src/ui/connect_dialog/terminal.rs src/ui/export.rs
+#: src/ui/settings/assistant_terminal.rs src/ui/settings/mod.rs
 msgid "next"
 msgstr ""
 
@@ -6455,7 +6467,7 @@ msgstr ""
 msgid "missing"
 msgstr ""
 
-#: src/ui/file_list.rs
+#: src/ui/file_list.rs src/ui/settings/assistant.rs
 msgid "Remove"
 msgstr ""
 
@@ -8228,7 +8240,7 @@ msgctxt "redis"
 msgid "key"
 msgstr ""
 
-#: src/ui/quick_open.rs
+#: src/ui/quick_open.rs src/ui/settings/assistant_terminal.rs
 msgid "command"
 msgstr ""
 
@@ -8999,6 +9011,156 @@ msgid ""
 "user can see, and never more."
 msgstr ""
 
+#: src/ui/settings/assistant.rs
+msgid ""
+"Write queries in plain language and get plan explanations. Uses your own "
+"provider account; Tabletist runs no servers in between."
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "Stored in the Keychain"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "Stored in the keyring"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "✓ Works"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "✓ Works · stored in the Keychain"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "✓ Works · stored in the keyring"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "No API key yet"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "The API key command failed"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "The Keychain did not answer"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "The keyring did not answer"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "The provider does not take this key"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+#, rust-format
+msgid "No answer in {secs} second"
+msgid_plural "No answer in {secs} seconds"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/settings/assistant.rs
+msgid "Could not reach the provider"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+#, rust-format
+msgid "The provider answered {status}"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "The provider's answer could not be read"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "Docker Model Runner, Ollama · nothing leaves this Mac"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "Docker Model Runner, Ollama · nothing leaves this computer"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "Claude models · API key"
+msgstr ""
+
+#: src/ui/settings/assistant.rs src/ui/settings/assistant_terminal.rs
+msgid "API key"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "Local model"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "Coming soon"
+msgstr ""
+
+#: src/ui/settings/assistant.rs src/ui/settings/terminal.rs
+msgid "Test the API key"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "Read from a command set in settings.toml"
+msgstr ""
+
+#: src/ui/settings/assistant.rs src/ui/settings/terminal.rs
+msgid "Remove the API key"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "API key status"
+msgstr ""
+
+#: src/ui/settings/assistant.rs src/ui/settings/assistant_terminal.rs
+msgid "Model"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "Provider default (recommended)"
+msgstr ""
+
+#: src/ui/settings/assistant.rs
+msgid "Test the key to list its models"
+msgstr ""
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "Assistant"
+msgstr ""
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "keyring"
+msgstr ""
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "or a command, as for a password"
+msgstr ""
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "set in settings.toml"
+msgstr ""
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "paste or type the key"
+msgstr ""
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "provider default"
+msgstr ""
+
+#: src/ui/settings/assistant_terminal.rs
+msgid "test the key to list its models"
+msgstr ""
+
+#: src/ui/settings/assistant_terminal.rs src/ui/settings/mod.rs
+msgid "previous"
+msgstr ""
+
 #: src/ui/settings/file_pane.rs
 msgid ""
 "Edits in the file reload live · invalid lines are shown here in {red}red{/"
@@ -9348,6 +9510,14 @@ msgstr ""
 
 #: src/ui/settings/mod.rs
 msgid "Check for updates"
+msgstr ""
+
+#: src/ui/settings/mod.rs
+msgid "Use the AI assistant"
+msgstr ""
+
+#: src/ui/settings/mod.rs
+msgid "Provider"
 msgstr ""
 
 #: src/ui/settings/mod.rs
@@ -10192,6 +10362,14 @@ msgid "while tabletist is open"
 msgstr ""
 
 #: src/ui/settings/terminal.rs
+msgid "your own account"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "openai and local models: coming soon"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
 msgid "shows it"
 msgstr ""
 
@@ -10287,6 +10465,22 @@ msgstr ""
 
 #: src/ui/settings/terminal.rs
 msgid "show history"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "test key"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "forget key"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "type a key"
+msgstr ""
+
+#: src/ui/settings/terminal.rs
+msgid "Type an API key"
 msgstr ""
 
 #: src/ui/settings/terminal.rs

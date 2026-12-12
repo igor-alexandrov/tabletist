@@ -25,7 +25,7 @@ pub fn ssh_account(id: &ConnectionId) -> String {
 }
 
 /// A password in transit. Prints as `SecretString(..)`.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecretString(pub String);
 
 impl fmt::Debug for SecretString {
