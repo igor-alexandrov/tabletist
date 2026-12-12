@@ -70,8 +70,10 @@ General, Appearance, Editor, Keyboard, Agents, Updates. A row is listed when
 either:
 
 - **It is changed:**
-  - An option counts when `settings.value(option) != option.default_value()`
-    and the look's own panes have a row for it. For example, Interface
+  - An option counts when its value as the look shows it differs from its
+    default as the look shows it, and the look's own panes have a row for
+    it. A value written equal to the look's own default, such as Theme set
+    to System or Keywords set back to the look's case, does not count. For example, Interface
     scale is not listed in the Omarchy look and Font size is not listed in
     the Mac look, since neither pane shows them there.
   - A shortcut counts when `keymap.changed(layout, row)` for the look's
@@ -140,11 +142,13 @@ As MacSettingsChanged shows:
   - A screen reader hears "Reset <setting> to <default>".
   - It is hidden on a row that is already back at its default.
 - **A row after a reset**, or set back to its default by its control:
-  - The row is dimmed and the dot is gone.
-  - The Default cell reads "Back to <default>".
-  - An **Undo** link puts back the value the row had just before. It sets
-    that option's value again, or that shortcut row's keys again, and
-    nothing else.
+  - The row is dimmed and the dot is gone. As the states artboard draws
+    it, the control gives way to "Back to <default>" in the Value column,
+    and the Default cell is empty.
+  - An **Undo** link at the row's right end, where the reset button was,
+    puts back the value the row had just before. It sets that option's
+    value again, or that shortcut row's keys again, and nothing else.
+    Reset all leaves an Undo on each row it reset.
   - The row stays listed as described above.
 - **Reset all…:** the footer asks, in place of its links, the way Reset to
   defaults asks today.
