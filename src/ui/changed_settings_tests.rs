@@ -411,3 +411,26 @@ fn theme_picked_back_to_system_stops_counting_and_has_an_undo() {
     assert!(page(&harness).undo.iter().any(|(of, _)| *of == row));
     assert!(harness.has("Undo"));
 }
+
+/// The name of the node that has the keyboard.
+fn focused(harness: &mut Harness) -> Option<String> {
+    let tree = harness.settle();
+    tree.nodes
+        .iter()
+        .find(|(id, _)| *id == tree.focus)
+        .and_then(|(_, node)| node.label().map(str::to_owned))
+}
+
+#[test]
+fn the_keyboard_goes_back_to_reset_all_once_its_question_is_answered() {
+    let mut harness = changed_two();
+    harness.click("Reset all…");
+    harness.click("Cancel");
+    assert_eq!(focused(&mut harness).as_deref(), Some("Reset all…"));
+    harness.click("Reset all…");
+    harness.press(egui::Key::Escape, egui::Modifiers::NONE);
+    assert_eq!(focused(&mut harness).as_deref(), Some("Reset all…"));
+    harness.click("Reset all…");
+    harness.click("Reset 2");
+    assert_eq!(focused(&mut harness).as_deref(), Some("Reset all…"));
+}

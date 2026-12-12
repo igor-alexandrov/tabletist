@@ -68,8 +68,21 @@ pub(super) fn content(
         "Every setting that differs from its default, from all panes. Change one here or reset it.",
     );
     let title = (msgid("Changed"), about);
-    if keyboard_sheet::title_with_button(ui, title, button, skin).clicked() {
+    let button = keyboard_sheet::title_with_button(ui, title, button, skin);
+    if button.clicked() {
         actions.push(Action::ResetSettings);
+    }
+    // Once its question is answered (yes, Cancel or Escape), the keyboard
+    // is back on the button that asked it, as it is on the footer's Reset
+    // to defaults. The question noted in every frame that asks it is read
+    // once, in the frame after: another pane shown since leaves it unread.
+    let question = ui.scope_id().with("changed-asked");
+    let frame = ui.ctx().cumulative_frame_nr();
+    if dialog.resetting {
+        ui.data_mut(|data| data.insert_temp(question, frame));
+    } else if ui.data_mut(|data| data.remove_temp::<u64>(question)) == Some(frame.saturating_sub(1))
+    {
+        button.request_focus();
     }
     ui.add_space(10.0);
     if asked.changed.is_empty() {
