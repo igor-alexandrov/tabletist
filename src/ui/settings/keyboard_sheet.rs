@@ -40,7 +40,7 @@ const DOT: f32 = 6.0;
 const RESET: f32 = 22.0;
 /// The line a refused key gets under its row.
 const REFUSAL: f32 = 32.0;
-/// The All / Changed control's segments.
+/// The Changed / All control's segments.
 const SEGMENT: egui::Vec2 = vec2(104.0, 22.0);
 /// The least of the list a short window leaves.
 const ROWS_MIN: f32 = 56.0;
@@ -200,7 +200,7 @@ fn columns(rect: Rect) -> (f32, f32, f32) {
     (rect.left() + PAD, scope_x, keys_right)
 }
 
-/// The search field and the All / Changed switch.
+/// The search field and the Changed / All switch.
 fn search_row(
     ui: &mut Ui,
     page: &KeyboardPage,
@@ -258,14 +258,15 @@ fn search_row(
     let shown = skin.say(msgid("Shortcuts shown"));
     let picked = widgets::segmented(
         &mut segment_ui,
+        // Changed first: the keys a person set are what they come back for.
         &[
-            Segment::Text(&all),
             Segment::Named {
                 text: &changed_text,
                 name: &changed_name,
             },
+            Segment::Text(&all),
         ],
-        usize::from(page.changed_only),
+        usize::from(!page.changed_only),
         SEGMENT,
         Some(widgets::Group {
             name: &shown,
@@ -275,7 +276,7 @@ fn search_row(
         palette,
     );
     if let Some(picked) = picked {
-        let only = picked == 1;
+        let only = picked == 0;
         if only != page.changed_only {
             actions.push(Action::KeyboardChanged(only));
         }
