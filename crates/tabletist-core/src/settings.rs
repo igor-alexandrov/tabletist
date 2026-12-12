@@ -1283,7 +1283,7 @@ fn theme_note(terminal: bool) -> &'static str {
 }
 
 /// An option the Settings window shows: one row of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OptionId {
     /// The interface's language: `interface.language`.
     Language,
