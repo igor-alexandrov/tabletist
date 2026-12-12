@@ -89,4 +89,20 @@ impl App {
             _ => {}
         }
     }
+
+    /// Reset all…, answered yes: every row that differs, but the held-back
+    /// options, back to its default. The shortcuts go back all together.
+    pub(crate) fn reset_all_changed(&mut self) {
+        let rows = changed::resettable(&self.changed_rows());
+        if rows.iter().any(|row| matches!(row, ChangedRow::Key(_))) {
+            self.reset_all_keys();
+        }
+        self.change_settings(|settings| {
+            for row in &rows {
+                if let ChangedRow::Option(option) = row {
+                    option.default_value().set(settings);
+                }
+            }
+        });
+    }
 }

@@ -85,3 +85,33 @@ fn a_shortcut_s_reset_and_undo_touch_that_row_alone() {
         .apply(Action::UndoChangedRow(ChangedRow::Key(row)));
     assert!(harness.app.keymap.changed(layout, row));
 }
+
+#[test]
+fn reset_all_resets_every_listed_row_but_the_language_the_look_and_the_switch() {
+    let mut harness = changed_two();
+    harness
+        .app
+        .change_settings(|settings| settings.look = Some(crate::settings::LookChoice::Omarchy));
+    let layout = harness.app.layout();
+    let row = harness.app.keymap.rows(layout)[0];
+    let next = harness.app.settings.keys.record(layout, row, "f5");
+    harness.app.change_settings(|settings| settings.keys = next);
+    harness.app.apply(Action::ResetSettings);
+    harness.app.apply(Action::ConfirmResetSettings(true));
+    let settings = &harness.app.settings;
+    assert_eq!(settings.page_size, Settings::default().page_size);
+    assert_eq!(settings.timestamps, Settings::default().timestamps);
+    assert!(!harness.app.keymap.changed(layout, row));
+    // The look stays as the person set it.
+    assert!(settings.look.is_some());
+    // The rows stay listed, with an Undo's place held for the visit.
+    assert!(page(&harness).kept.contains(&ChangedRow::Key(row)));
+}
+
+#[test]
+fn cancel_leaves_everything_as_it_was() {
+    let mut harness = changed_two();
+    harness.app.apply(Action::ResetSettings);
+    harness.app.apply(Action::ConfirmResetSettings(false));
+    assert_eq!(harness.app.settings.page_size, 500);
+}

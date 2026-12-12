@@ -3119,14 +3119,18 @@ impl App {
                 if let Some(pane) = asked
                     && reset
                 {
-                    // The options of the pane that asked. A key it has no
-                    // control for is not the window's to change, nor is
-                    // the server's switch.
-                    self.change_settings(|settings| {
-                        for option in pane.reset_options() {
-                            option.default_value().set(settings);
-                        }
-                    });
+                    if pane == crate::model::SettingsPane::Changed {
+                        self.reset_all_changed();
+                    } else {
+                        // The options of the pane that asked. A key it has
+                        // no control for is not the window's to change, nor
+                        // is the server's switch.
+                        self.change_settings(|settings| {
+                            for option in pane.reset_options() {
+                                option.default_value().set(settings);
+                            }
+                        });
+                    }
                 }
             }
             Action::OpenQuickOpen => self.open_quick_open(),
