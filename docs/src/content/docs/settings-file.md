@@ -74,7 +74,7 @@ bar = "tint"
 check = "daily"
 
 [ai]
-enabled = false
+enabled = true
 provider = "anthropic"
 api_key = "keyring"
 ```
@@ -124,7 +124,7 @@ api_key = "keyring"
 | `mcp.notify` | `true` tells you when an agent connects: a notification on Linux, the Dock icon bouncing on macOS, the taskbar button flashing on Windows | `true` |
 | `updates.check` | `"daily"`, `"weekly"` or `"never"`. `"never"` checks only when you ask | `"daily"` |
 | `updates.skip` | A version, `"0.4.0"` (a `v` before it is read too): the one **Skip this version** stops offering. An empty string skips none | Not set |
-| `ai.enabled` | `true` or `false`: whether the AI assistant is offered. **Settings › AI assistant** sets up and tests a key either way | `false` |
+| `ai.enabled` | `true` or `false`: whether the AI assistant is offered. **Settings › AI assistant** sets up and tests a key either way | `true` |
 | `ai.provider` | `"anthropic"`. Another name is a line that cannot be read | `"anthropic"` |
 | `ai.model` | A model's id as the provider names it, such as `"claude-opus-5-5"`: up to 100 characters, with no space in it | Not set: the provider's default |
 | `ai.api_key` | `"keyring"` or `"command"`: where the provider's API key is read from, never the key itself. A key pasted here is a line that cannot be read | `"keyring"` |
