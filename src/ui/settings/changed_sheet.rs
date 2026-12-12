@@ -10,7 +10,7 @@ use crate::model::{Action, Recorded, SettingsDialog, SettingsPane};
 use crate::settings::{OptionId, OptionValue, Settings};
 use crate::style::Icon;
 use crate::theme::{DataFace, Look};
-use crate::typography::{Text, TextRole};
+use crate::typography::{Laid, Text, TextRole};
 use crate::ui::widgets::{self, ButtonSpec};
 
 use super::keyboard_sheet;
@@ -22,9 +22,14 @@ const VALUE: f32 = 290.0;
 const DEFAULT: f32 = 150.0;
 const RESET_COLUMN: f32 = 28.0;
 const COLUMN_GAP: f32 = 12.0;
-/// Inside a row at each side.
+/// The least the setting's column keeps where the window is narrow: the
+/// Default column gives way first, then the Value column, down to the
+/// widest control. The label wraps in what is left.
+const SETTING_MIN: f32 = 160.0;
+/// Inside a row at each side, and over and under its label.
 const PAD: f32 = 8.0;
-/// A row, and the column headings' row.
+const ROW_PAD: f32 = 9.0;
+/// A row at its least, and the column headings' row.
 const ROW: f32 = 42.0;
 const HEADINGS: f32 = 26.0;
 /// The reset button, and the changed dot after a row's label.
@@ -86,12 +91,20 @@ pub(super) fn content(
         nothing_changed(ui, limit, skin);
         return;
     }
-    headings(ui, skin);
-    let shown = Shown {
+    // The widest control drawn in the frame before: the Value column is
+    // never narrower. None before the first.
+    let widest = ui.scope_id().with("changed-widest-control");
+    let needed = ui
+        .data(|data| data.get_temp::<f32>(widest))
+        .unwrap_or(VALUE);
+    headings(ui, needed, skin);
+    let context = RowContext {
         asked,
         dialog,
         defaults: defaults_shown(skin.look),
         skin,
+        needed,
+        widest: std::cell::Cell::new(0.0),
     };
     let room = (limit - ui.cursor().top()).max(ROWS_MIN);
     egui::ScrollArea::vertical()
@@ -106,54 +119,81 @@ pub(super) fn content(
                     group_heading(ui, row.pane(), skin, actions);
                 }
                 match row {
-                    ChangedRow::Option(option) => option_row(ui, (option, now), &shown, actions),
-                    ChangedRow::Key(key) => key_row(ui, (key, now), &shown, actions),
+                    ChangedRow::Option(option) => option_row(ui, (option, now), &context, actions),
+                    ChangedRow::Key(key) => key_row(ui, (key, now), &context, actions),
                 }
             }
         });
+    let drawn = context.widest.get();
+    ui.data_mut(|data| data.insert_temp(widest, drawn));
 }
 
 /// What every row reads beside its own: the app's answers, the dialog,
-/// the defaults as the look shows them, and the skin.
-struct Shown<'a> {
+/// the defaults as the look shows them, the skin, and the width the
+/// widest control took in the frame before; and the widest this frame,
+/// which each row's control widens.
+struct RowContext<'a> {
     asked: &'a Asked<'a>,
     dialog: &'a SettingsDialog,
     defaults: Settings,
     skin: &'a Skin<'a>,
+    needed: f32,
+    widest: std::cell::Cell<f32>,
 }
 
-/// Where a row's columns start in `rect`: the setting's, the value's, the
-/// default's and the reset button's.
+/// Where a row's columns start: the setting's, the value's (and how wide
+/// it is), the default's where there is room for it, and the reset
+/// button's.
 struct Columns {
     setting: f32,
     value: f32,
-    default: f32,
+    value_width: f32,
+    default: Option<f32>,
     reset: f32,
 }
 
-fn columns(rect: Rect) -> Columns {
-    let reset = rect.right() - PAD - RESET_COLUMN;
-    let default = reset - COLUMN_GAP - DEFAULT;
-    let value = default - COLUMN_GAP - VALUE;
-    Columns {
-        setting: rect.left() + PAD,
-        value,
-        default,
-        reset,
+impl Columns {
+    /// Across `x`, as the canvas has them where the setting's column keeps
+    /// `SETTING_MIN`. Narrower, the Default column goes, then the Value
+    /// column gives way down to `needed`, the widest control's width.
+    fn across(x: egui::Rangef, needed: f32) -> Self {
+        let inner = x.span() - 2.0 * PAD;
+        let reset = x.max - PAD - RESET_COLUMN;
+        let all = VALUE + DEFAULT + RESET_COLUMN + 3.0 * COLUMN_GAP;
+        let (value_width, default) = if inner - all >= SETTING_MIN {
+            (VALUE, Some(reset - COLUMN_GAP - DEFAULT))
+        } else {
+            let room = inner - RESET_COLUMN - 2.0 * COLUMN_GAP - SETTING_MIN;
+            (room.clamp(needed.min(VALUE), VALUE), None)
+        };
+        let value_end = default.unwrap_or(reset) - COLUMN_GAP;
+        Self {
+            setting: x.min + PAD,
+            value: value_end - value_width,
+            value_width,
+            default,
+            reset,
+        }
+    }
+
+    /// How wide the setting's column is.
+    fn setting_width(&self) -> f32 {
+        (self.value - COLUMN_GAP - self.setting).max(0.0)
     }
 }
 
-/// The columns' headings: Setting, Value and Default, over a rule.
-fn headings(ui: &mut Ui, skin: &Skin) {
+/// The columns' headings: Setting, Value and, where there is room for its
+/// column, Default, over a rule.
+fn headings(ui: &mut Ui, needed: f32, skin: &Skin) {
     let Skin { look, palette, .. } = *skin;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADINGS), Sense::hover());
-    let at = columns(rect);
+    let at = Columns::across(rect.x_range(), needed);
     let role = TextRole::Secondary;
-    for (x, word) in [
-        (at.setting, msgid("Setting")),
-        (at.value, msgid("Value")),
-        (at.default, msgid("Default")),
-    ] {
+    let mut words = vec![(at.setting, msgid("Setting")), (at.value, msgid("Value"))];
+    if let Some(default) = at.default {
+        words.push((default, msgid("Default")));
+    }
+    for (x, word) in words {
         let said = Text::one(look, role, &skin.say(word), palette.dim);
         widgets::paint_label(ui, x, rect.center().y, said);
     }
@@ -187,47 +227,68 @@ fn group_heading(ui: &mut Ui, pane: SettingsPane, skin: &Skin, actions: &mut Vec
     ui.add_space(2.0);
 }
 
-/// A row's place: its rect, on the pointer's ground, over the rule under
-/// it, and its columns.
-fn row_place(ui: &mut Ui, height: f32, skin: &Skin) -> (Rect, Columns) {
+/// A row's columns and its label, laid out in the setting's column with
+/// room for the changed dot after it: the row is as tall as the label
+/// needs, and `ROW` at the least.
+fn row_label(ui: &Ui, name: &str, now: bool, context: &RowContext) -> (Columns, Laid) {
+    let Skin { look, palette, .. } = *context.skin;
+    let x = egui::Rangef::new(
+        ui.cursor().left(),
+        ui.cursor().left() + ui.available_width(),
+    );
+    let at = Columns::across(x, context.needed);
+    let ink = if now { palette.text } else { palette.dim };
+    let room = (at.setting_width() - 6.0 - DOT).max(0.0);
+    let name = Text::one(look, TextRole::UiBody, name, ink)
+        .wrap(room)
+        .layout(ui.ctx());
+    (at, name)
+}
+
+/// A row's place for a label `name`: its rect, on the pointer's ground,
+/// over the rule under it.
+fn row_place(ui: &mut Ui, name: &Laid, skin: &Skin) -> Rect {
     let palette = skin.palette;
+    let height = (ROW_PAD + name.height() + ROW_PAD + 1.0).max(ROW);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     if ui.rect_contains_pointer(rect) {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(4), palette.surface_hover);
     }
     widgets::hline(ui, rect.x_range(), rect.bottom() - 0.5, palette.surface);
-    (rect, columns(rect))
+    rect
 }
 
-/// The setting's cell: its `name`, the changed dot after it while it
-/// differs `now`, and `scope` after that where it has one. Dim once back
-/// at its default.
+/// The setting's cell: its `name`, the changed dot after its last line
+/// while it differs `now`, and `scope` after that where it has one and
+/// there is room. Dim once back at its default.
 fn setting_cell(
     ui: &Ui,
     (rect, at): (Rect, &Columns),
-    (name, scope): (&str, Option<&str>),
+    (name, scope): (&Laid, Option<&str>),
     now: bool,
     skin: &Skin,
 ) {
     let Skin { look, palette, .. } = *skin;
     let middle = rect.center().y;
-    let ink = if now { palette.text } else { palette.dim };
-    let room = (at.value - COLUMN_GAP - at.setting).max(0.0);
-    let name = Text::one(look, TextRole::UiBody, name, ink)
-        .wrap(room)
-        .layout(ui.ctx());
-    write(ui, at.setting, middle, &name);
-    let mut end = at.setting + name.width();
+    write(ui, at.setting, middle, name);
+    let top = middle - name.middle();
+    let (mut end, line) = match name.galley.rows.as_slice() {
+        [] | [_] => (at.setting + name.width(), middle),
+        [.., last] => (
+            at.setting + last.rect().right(),
+            top + last.rect().center().y,
+        ),
+    };
     if now {
-        let dot = pos2(end + 6.0 + DOT / 2.0, middle);
+        let dot = pos2(end + 6.0 + DOT / 2.0, line);
         ui.painter().circle_filled(dot, DOT / 2.0, palette.accent);
         end += 6.0 + DOT;
     }
     if let Some(scope) = scope {
         let scope = Text::one(look, TextRole::Secondary, scope, palette.dim).layout(ui.ctx());
         if end + 6.0 + scope.width() <= at.value - COLUMN_GAP {
-            write(ui, end + 6.0, middle, &scope);
+            write(ui, end + 6.0, line, &scope);
         }
     }
 }
@@ -238,10 +299,10 @@ fn back_cells(
     ui: &Ui,
     (rect, at): (Rect, &Columns),
     (row, default): (ChangedRow, &str),
-    shown: &Shown,
+    context: &RowContext,
     actions: &mut Vec<Action>,
 ) {
-    let skin = shown.skin;
+    let skin = context.skin;
     let Skin { look, palette, .. } = *skin;
     let middle = rect.center().y;
     let back = skin
@@ -249,7 +310,7 @@ fn back_cells(
         .replace("{default}", default);
     let back = Text::one(look, TextRole::Secondary, &back, palette.dim).layout(ui.ctx());
     write(ui, at.value, middle, &back);
-    if !shown.dialog.changed.undo.iter().any(|(of, _)| *of == row) {
+    if !context.dialog.changed.undo.iter().any(|(of, _)| *of == row) {
         return;
     }
     let undo = skin.say(msgid("Undo"));
@@ -271,10 +332,10 @@ fn reset_cell(
     (rect, at): (Rect, &Columns),
     row: ChangedRow,
     (named, tip): (&str, &str),
-    shown: &Shown,
+    context: &RowContext,
     actions: &mut Vec<Action>,
 ) {
-    if shown.dialog.resetting {
+    if context.dialog.resetting {
         return;
     }
     let place = Rect::from_center_size(
@@ -282,7 +343,7 @@ fn reset_cell(
         vec2(RESET, RESET),
     );
     let id = ui.scope_id().with(("changed-reset", row));
-    let reset = keyboard_sheet::reset_button(ui, (place, id), (named, tip), true, shown.skin);
+    let reset = keyboard_sheet::reset_button(ui, (place, id), (named, tip), true, context.skin);
     if reset.clicked() {
         actions.push(Action::ResetChangedRow(row));
     }
@@ -294,39 +355,52 @@ fn reset_cell(
 fn option_row(
     ui: &mut Ui,
     (option, now): (OptionId, bool),
-    shown: &Shown,
+    context: &RowContext,
     actions: &mut Vec<Action>,
 ) {
-    let skin = shown.skin;
+    let skin = context.skin;
     let Skin { look, palette, .. } = *skin;
-    let (rect, at) = row_place(ui, ROW, skin);
-    let middle = rect.center().y;
     let label = super::said(ui.ctx(), look, skin.locale, super::label(option));
-    setting_cell(ui, (rect, &at), (&label, None), now, skin);
-    let default = words(ui.ctx(), option, &shown.defaults, skin);
+    let (at, name) = row_label(ui, &label, now, context);
+    let rect = row_place(ui, &name, skin);
+    let middle = rect.center().y;
+    setting_cell(ui, (rect, &at), (&name, None), now, skin);
+    let default = words(ui.ctx(), option, &context.defaults, skin);
     let row = ChangedRow::Option(option);
     if !now {
-        back_cells(ui, (rect, &at), (row, &default), shown, actions);
+        back_cells(ui, (rect, &at), (row, &default), context, actions);
         return;
     }
     // The control, as its own pane has it: its ids are the row's own.
     let place = Rect::from_min_max(
         pos2(at.value, rect.top()),
-        pos2(at.value + VALUE, rect.bottom() - 1.0),
+        pos2(at.value + at.value_width, rect.bottom() - 1.0),
     );
     let builder = egui::UiBuilder::new()
         .id_salt(super::label(option))
         .max_rect(place)
         .layout(egui::Layout::left_to_right(egui::Align::Center));
     let mut cell = ui.new_child(builder);
-    super::sheet::control(&mut cell, (option, None), &shown.asked.shown, skin, actions);
+    super::sheet::control(
+        &mut cell,
+        (option, None),
+        &context.asked.shown,
+        skin,
+        actions,
+    );
+    let width = cell.min_rect().width();
+    context.widest.set(context.widest.get().max(width));
     // Tab reaches a control of a row scrolled out of view: the row comes
     // to the keyboard, as a pane's row does.
     if super::sheet::keyboard_came_to(ui, place) {
         ui.scroll_to_rect_animation(rect, None, egui::style::ScrollAnimation::none());
     }
-    let said = Text::one(look, TextRole::Secondary, &default, palette.dim).layout(ui.ctx());
-    write(ui, at.default, middle, &said);
+    // Where the window has room for its column: else the reset button's
+    // name and tip say it.
+    if let Some(x) = at.default {
+        let said = Text::one(look, TextRole::Secondary, &default, palette.dim).layout(ui.ctx());
+        write(ui, x, middle, &said);
+    }
     let named = crate::i18n::fill(
         &skin.say(msgid("Reset {setting} to {default}")),
         &[("{setting}", &label), ("{default}", &default)],
@@ -334,36 +408,37 @@ fn option_row(
     let tip = skin
         .say(msgid("Reset to {default}"))
         .replace("{default}", &default);
-    reset_cell(ui, (rect, &at), row, (&named, &tip), shown, actions);
+    reset_cell(ui, (rect, &at), row, (&named, &tip), context, actions);
 }
 
 /// A shortcut's row: its command and scope, its keys as caps that record a
 /// new one, its default keys as caps, and its reset button; once back at
 /// its default, dim, with Undo. While a key pressed for it is refused, the
 /// line that says why is under it.
-fn key_row(ui: &mut Ui, (row, now): (Row, bool), shown: &Shown, actions: &mut Vec<Action>) {
-    let skin = shown.skin;
+fn key_row(ui: &mut Ui, (row, now): (Row, bool), context: &RowContext, actions: &mut Vec<Action>) {
+    let skin = context.skin;
     let Skin { look, palette, .. } = *skin;
     let layout = Layout::of(look);
-    let keymap = shown.asked.keymap;
-    let recording = shown
+    let keymap = context.asked.keymap;
+    let recording = context
         .dialog
         .keyboard
         .recording
         .as_ref()
         .filter(|recording| recording.of == Recorded::Row(row));
-    let (rect, at) = row_place(ui, ROW, skin);
-    let middle = rect.center().y;
     let name = super::keyboard::name(look, skin.locale, row.command);
     let scope = skin.say(row.scope.name(layout));
+    let item = ChangedRow::Key(row);
+    let differs = now || recording.is_some();
+    let (at, laid) = row_label(ui, &name, now, context);
+    let rect = row_place(ui, &laid, skin);
+    let middle = rect.center().y;
     let defaults: Vec<crate::keymap::Written> = crate::keymap::defaults(layout, row)
         .into_iter()
         .map(|keys| crate::keymap::key_written(layout, keys))
         .collect();
-    let item = ChangedRow::Key(row);
-    let differs = now || recording.is_some();
     if !differs {
-        setting_cell(ui, (rect, &at), (&name, Some(&scope)), false, skin);
+        setting_cell(ui, (rect, &at), (&laid, Some(&scope)), false, skin);
         let written: Vec<&str> = defaults
             .iter()
             .map(crate::keymap::Written::as_str)
@@ -373,30 +448,34 @@ fn key_row(ui: &mut Ui, (row, now): (Row, bool), shown: &Shown, actions: &mut Ve
         } else {
             written.join(", ")
         };
-        back_cells(ui, (rect, &at), (item, &default), shown, actions);
+        back_cells(ui, (rect, &at), (item, &default), context, actions);
         return;
     }
     let place = Rect::from_min_max(
         pos2(at.value, rect.top()),
-        pos2(at.value + VALUE, rect.bottom() - 1.0),
+        pos2(at.value + at.value_width, rect.bottom() - 1.0),
     );
     keyboard_sheet::key_cells(ui, (keymap, row), (rect, place), recording, skin, actions);
-    setting_cell(ui, (rect, &at), (&name, Some(&scope)), now, skin);
+    setting_cell(ui, (rect, &at), (&laid, Some(&scope)), now, skin);
     let spoken = super::keyboard::spoken_defaults(layout, skin.locale, row);
-    if defaults.is_empty() {
-        let said = Text::one(
-            look,
-            TextRole::Secondary,
-            &skin.say(msgid("Not set")),
-            palette.faint,
-        )
-        .layout(ui.ctx());
-        write(ui, at.default, middle, &said);
-    } else {
-        let width = keyboard_sheet::caps_width(ui, &defaults, skin);
-        keyboard_sheet::caps(ui, at.default + width, middle, &defaults, skin);
-        let caps = Rect::from_min_size(pos2(at.default, rect.top()), vec2(width, rect.height()));
-        widgets::announce(ui, caps, &spoken);
+    // Where the window has room for the Default column: else the reset
+    // button's name says the default keys.
+    if let Some(x) = at.default {
+        if defaults.is_empty() {
+            let said = Text::one(
+                look,
+                TextRole::Secondary,
+                &skin.say(msgid("Not set")),
+                palette.faint,
+            )
+            .layout(ui.ctx());
+            write(ui, x, middle, &said);
+        } else {
+            let width = keyboard_sheet::caps_width(ui, &defaults, skin);
+            keyboard_sheet::caps(ui, x + width, middle, &defaults, skin);
+            let caps = Rect::from_min_size(pos2(x, rect.top()), vec2(width, rect.height()));
+            widgets::announce(ui, caps, &spoken);
+        }
     }
     if now {
         let named = crate::i18n::fill(
@@ -404,7 +483,7 @@ fn key_row(ui: &mut Ui, (row, now): (Row, bool), shown: &Shown, actions: &mut Ve
             &[("{name}", &name), ("{keys}", &spoken)],
         );
         let tip = skin.say(msgid("Reset to default keys"));
-        reset_cell(ui, (rect, &at), item, (&named, &tip), shown, actions);
+        reset_cell(ui, (rect, &at), item, (&named, &tip), context, actions);
     }
     if let Some((keys, why)) = recording.and_then(|recording| recording.refused.as_ref()) {
         let swaps = recording.is_some_and(|recording| recording.swaps);

@@ -448,3 +448,43 @@ fn the_keyboard_goes_back_to_reset_all_once_its_question_is_answered() {
     harness.click("Reset 2");
     assert_eq!(focused(&mut harness).as_deref(), Some("Reset all…"));
 }
+
+#[test]
+fn a_narrow_window_drops_the_default_column_and_wraps_the_labels() {
+    let open = |size: egui::Vec2| {
+        let mut harness = Harness::with_size(size);
+        harness.set_look(Look::macos());
+        let flipped = Settings::default()
+            .flipped(OptionId::ProductionReadOnly)
+            .unwrap();
+        harness.app.apply(Action::SetOption(flipped));
+        harness.app.apply(Action::ShowSettings);
+        harness.settle();
+        harness
+    };
+    assert!(open(egui::vec2(1280.0, 800.0)).has("Default"));
+    let mut harness = open(egui::vec2(860.0, 700.0));
+    assert!(!harness.has("Default"));
+    // The label, wrapped in its column, ends before its switch starts.
+    let label = "New production connections open read-only";
+    let tree = harness.settle();
+    let mut places: Vec<egui::Rect> = tree
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.label() == Some(label) || node.value() == Some(label))
+        .filter_map(|(_, node)| node.bounds())
+        .map(|rect| {
+            egui::Rect::from_min_max(
+                egui::pos2(rect.x0 as f32, rect.y0 as f32),
+                egui::pos2(rect.x1 as f32, rect.y1 as f32),
+            )
+        })
+        .collect();
+    places.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    let [words, switch] = places[..] else {
+        panic!("the label and its switch: {places:?}")
+    };
+    assert!(words.right() <= switch.left(), "{words:?} {switch:?}");
+    // On two lines.
+    assert!(words.height() > 20.0, "{words:?}");
+}
