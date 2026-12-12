@@ -610,8 +610,13 @@ impl Overrides {
     pub fn restore(&self, layout: Layout, row: Row, before: &Overrides) -> Self {
         let mut next = self.reset(layout, row);
         let olds = defaults(layout, row);
-        next.binds
-            .extend(before.binds.iter().filter(|bind| Self::of_row(bind, row)).cloned());
+        next.binds.extend(
+            before
+                .binds
+                .iter()
+                .filter(|bind| Self::of_row(bind, row))
+                .cloned(),
+        );
         next.unbinds.extend(
             before
                 .unbinds
@@ -646,9 +651,9 @@ impl Overrides {
                 Line::Unbind(_) => None,
             })
             .filter(|index| {
-                next.binds.get(*index).is_some_and(|bind| {
-                    Self::of_row(bind, row) && !refused_before.contains(&bind)
-                })
+                next.binds
+                    .get(*index)
+                    .is_some_and(|bind| Self::of_row(bind, row) && !refused_before.contains(&bind))
             })
             .collect();
         taken.sort_unstable();
@@ -824,16 +829,26 @@ mod tests {
         let plain = taken.restore(layout, one, &before);
         let (_, refused) = Keymap::with(layout, &plain);
         assert!(
-            refused.iter().any(|refusal| matches!(refusal.why, Why::Taken(_))),
+            refused
+                .iter()
+                .any(|refusal| matches!(refusal.why, Why::Taken(_))),
             "the plain restore asks for a key that is taken"
         );
         let free = taken.restore_free(layout, one, &before);
         let (after, refused) = Keymap::with(layout, &free);
         assert!(refused.is_empty(), "{refused:?}");
         assert!(after.keys_of(layout, two).contains(&"f5"));
-        assert!(!free.binds.iter().any(|bind| bind.command == one.command && bind.keys == "f5"));
+        assert!(
+            !free
+                .binds
+                .iter()
+                .any(|bind| bind.command == one.command && bind.keys == "f5")
+        );
         // Where nothing was taken, it restores as `restore` does.
-        assert_eq!(reset.restore_free(layout, one, &before), reset.restore(layout, one, &before));
+        assert_eq!(
+            reset.restore_free(layout, one, &before),
+            reset.restore(layout, one, &before)
+        );
     }
 
     /// The Connections list reads its group keys as typed letters only, so

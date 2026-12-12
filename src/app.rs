@@ -29,6 +29,7 @@ use crate::settings::{Loaded, Settings, SettingsFile, Source};
 use crate::style;
 use crate::theme::{self, Catalog, Palette};
 
+mod changed;
 mod commands;
 mod editing;
 mod export;
@@ -2867,21 +2868,44 @@ impl App {
             Action::ShowSettingsPane(pane) => {
                 // From the window, where Settings is not open (History's
                 // Open Settings › Editor): it opens on the pane.
-                if self.settings_may_open() && crate::model::SettingsPane::listed().contains(&pane)
+                if self.settings_may_open()
+                    && crate::model::SettingsPane::listed_in(self.look.terminal).contains(&pane)
                 {
+                    let kept = if pane == crate::model::SettingsPane::Changed {
+                        self.changed_rows()
+                    } else {
+                        Vec::new()
+                    };
                     self.dialog = Some(Dialog::Settings(Box::new(crate::model::SettingsDialog {
                         pane,
+                        changed: crate::model::ChangedPage {
+                            kept,
+                            undo: Vec::new(),
+                        },
                         ..Default::default()
                     })));
                     self.list_fonts();
                     return;
                 }
+                // What differs now, for a visit to Changed to start with.
+                let now = self.changed_rows();
                 if let Some(Dialog::Settings(dialog)) = &mut self.dialog
-                    && crate::model::SettingsPane::listed().contains(&pane)
+                    && crate::model::SettingsPane::listed_in(self.look.terminal).contains(&pane)
                     && dialog.pane != pane
                 {
                     dialog.pane = pane;
                     dialog.row = 0;
+                    // A visit to Changed starts with what differs now, and
+                    // ends when another pane shows. Asked for again while
+                    // it shows, nothing changes: the branch is not taken.
+                    dialog.changed = crate::model::ChangedPage {
+                        kept: if pane == crate::model::SettingsPane::Changed {
+                            now
+                        } else {
+                            Vec::new()
+                        },
+                        undo: Vec::new(),
+                    };
                     // The question was about the other pane's options.
                     dialog.resetting = false;
                     dialog.history_question = None;
@@ -2900,7 +2924,7 @@ impl App {
             }
             Action::ShowSetting(option) => {
                 let pane = crate::model::SettingsPane::of(option);
-                if !crate::model::SettingsPane::listed().contains(&pane) {
+                if !crate::model::SettingsPane::listed_in(self.look.terminal).contains(&pane) {
                     return;
                 }
                 if self.settings_may_open() {
@@ -3013,9 +3037,8 @@ impl App {
             Action::SetOption(crate::settings::OptionValue::AgentsOn(true)) => {
                 self.turn_agents_on();
             }
-            // Task 5 handles these: until then the pane that sends them is
-            // not drawn.
-            Action::ResetChangedRow(_) | Action::UndoChangedRow(_) => {}
+            Action::ResetChangedRow(row) => self.reset_changed_row(row),
+            Action::UndoChangedRow(row) => self.undo_changed_row(row),
             Action::SetOption(value) => {
                 let value = value.for_look(&self.settings, self.look.terminal);
                 // Don't keep, from Settings: what is kept stays until the
@@ -6747,6 +6770,8 @@ impl App {
     /// Takes `text`, written by the app from `changed`, as the file's:
     /// applied, and saved.
     fn take_written(&mut self, text: String, changed: Settings) {
+        // The rows Settings › Changed lists stay for its visit.
+        self.keep_changed_rows();
         let loaded = Settings::from_toml_over(&text, &changed);
         let live = self.settings_file.live;
         let saved = self.settings_file.saved.take();

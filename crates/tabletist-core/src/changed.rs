@@ -26,7 +26,10 @@ impl ChangedRow {
 /// sheet's rows (macOS, Windows) or the terminal screen's.
 fn options_of(pane: SettingsPane, terminal: bool) -> Vec<OptionId> {
     if terminal {
-        pane.rows().iter().filter_map(|row| SettingsRow::option(*row)).collect()
+        pane.rows()
+            .iter()
+            .filter_map(|row| SettingsRow::option(*row))
+            .collect()
     } else {
         pane.sheet_options()
     }
@@ -40,7 +43,11 @@ pub fn candidates(keymap: &Keymap, layout: Layout, terminal: bool) -> Vec<Change
         if *pane == SettingsPane::Keyboard {
             rows.extend(keymap.rows(layout).into_iter().map(ChangedRow::Key));
         } else {
-            rows.extend(options_of(*pane, terminal).into_iter().map(ChangedRow::Option));
+            rows.extend(
+                options_of(*pane, terminal)
+                    .into_iter()
+                    .map(ChangedRow::Option),
+            );
         }
     }
     rows
@@ -55,7 +62,12 @@ pub fn differs(row: ChangedRow, settings: &Settings, keymap: &Keymap, layout: La
 }
 
 /// The rows that differ now, in order.
-pub fn rows_now(settings: &Settings, keymap: &Keymap, layout: Layout, terminal: bool) -> Vec<ChangedRow> {
+pub fn rows_now(
+    settings: &Settings,
+    keymap: &Keymap,
+    layout: Layout,
+    terminal: bool,
+) -> Vec<ChangedRow> {
     candidates(keymap, layout, terminal)
         .into_iter()
         .filter(|row| differs(*row, settings, keymap, layout))
@@ -124,7 +136,10 @@ mod tests {
         let rows = rows_now(&settings, &keymap(), Layout::Mac, false);
         assert_eq!(
             rows,
-            vec![ChangedRow::Option(OptionId::PageSize), ChangedRow::Option(OptionId::Timestamps)]
+            vec![
+                ChangedRow::Option(OptionId::PageSize),
+                ChangedRow::Option(OptionId::Timestamps)
+            ]
         );
         assert_eq!(rows[0].pane(), SettingsPane::General);
     }
@@ -164,18 +179,29 @@ mod tests {
         }
         // And the candidates have Editor's options before the shortcuts.
         let candidates = candidates(&keymap, Layout::Mac, false);
-        let first_key = candidates.iter().position(|row| matches!(row, ChangedRow::Key(_))).unwrap();
+        let first_key = candidates
+            .iter()
+            .position(|row| matches!(row, ChangedRow::Key(_)))
+            .unwrap();
         let last_editor = SettingsPane::Editor
             .sheet_options()
             .into_iter()
-            .filter_map(|option| candidates.iter().position(|row| *row == ChangedRow::Option(option)))
+            .filter_map(|option| {
+                candidates
+                    .iter()
+                    .position(|row| *row == ChangedRow::Option(option))
+            })
             .max()
             .unwrap();
         assert!(last_editor < first_key);
         if let Some(agents) = SettingsPane::Agents
             .sheet_options()
             .into_iter()
-            .filter_map(|option| candidates.iter().position(|row| *row == ChangedRow::Option(option)))
+            .filter_map(|option| {
+                candidates
+                    .iter()
+                    .position(|row| *row == ChangedRow::Option(option))
+            })
             .min()
         {
             assert!(first_key < agents);
@@ -200,7 +226,10 @@ mod tests {
             }
         }
         for option in &left_out {
-            assert!(HELD_BACK.contains(option), "{option:?} is left out of a reset");
+            assert!(
+                HELD_BACK.contains(option),
+                "{option:?} is left out of a reset"
+            );
         }
         for option in HELD_BACK {
             assert!(left_out.contains(&option), "{option:?} is reset by a pane");
@@ -222,7 +251,13 @@ mod tests {
             ChangedRow::Option(OptionId::PageSize),
             ChangedRow::Option(OptionId::AgentsOn),
         ];
-        assert_eq!(resettable(&rows), vec![ChangedRow::Option(OptionId::PageSize)]);
-        assert_eq!(held_back(&rows), vec![OptionId::Language, OptionId::AgentsOn]);
+        assert_eq!(
+            resettable(&rows),
+            vec![ChangedRow::Option(OptionId::PageSize)]
+        );
+        assert_eq!(
+            held_back(&rows),
+            vec![OptionId::Language, OptionId::AgentsOn]
+        );
     }
 }
