@@ -625,6 +625,39 @@ impl Overrides {
         next
     }
 
+    /// [`restore`](Self::restore), but with no line the keymap refuses now
+    /// that it took in `before`: a key another row was given since the
+    /// reset stays with that row, as with `reset_free`.
+    pub fn restore_free(&self, layout: Layout, row: Row, before: &Overrides) -> Self {
+        let mut next = self.restore(layout, row, before);
+        let (_, refused_before) = Keymap::with(layout, before);
+        let refused_before: Vec<&Bind> = refused_before
+            .iter()
+            .filter_map(|refusal| match refusal.line {
+                Line::Bind(index) => before.binds.get(index),
+                Line::Unbind(_) => None,
+            })
+            .collect();
+        let (_, refused) = Keymap::with(layout, &next);
+        let mut taken: Vec<usize> = refused
+            .iter()
+            .filter_map(|refusal| match refusal.line {
+                Line::Bind(index) => Some(index),
+                Line::Unbind(_) => None,
+            })
+            .filter(|index| {
+                next.binds.get(*index).is_some_and(|bind| {
+                    Self::of_row(bind, row) && !refused_before.contains(&bind)
+                })
+            })
+            .collect();
+        taken.sort_unstable();
+        for index in taken.into_iter().rev() {
+            next.binds.remove(index);
+        }
+        next
+    }
+
     /// The overrides with `keys` recorded for `row`, where `other` has
     /// them: an exchange. `other` loses `keys` and gets the keys `row` had
     /// of their kind in their place; its other keys stay. The line of `row`
@@ -770,6 +803,37 @@ mod tests {
         let restored = moved.restore(layout, one, &before);
         assert!(restored.binds.iter().any(|bind| bind.keys == "f9"));
         assert!(!restored.binds.iter().any(|bind| bind.keys == "f8"));
+    }
+
+    #[test]
+    fn restore_free_leaves_out_a_key_another_row_has_taken_since() {
+        let layout = Layout::Mac;
+        let (keymap, _) = Keymap::with(layout, &Overrides::default());
+        let mut free = keymap.rows(layout).into_iter().filter(|row| {
+            let (_, refused) =
+                Keymap::with(layout, &Overrides::default().record(layout, *row, "f8"));
+            refused.is_empty()
+        });
+        let (one, two) = (free.next().unwrap(), free.next().unwrap());
+        let before = Overrides::default().record(layout, one, "f5");
+        let reset = before.reset(layout, one);
+        // The other row is given the key while the first is at its defaults.
+        let taken = reset.record(layout, two, "f5");
+        let (_, refused) = Keymap::with(layout, &taken);
+        assert!(refused.is_empty(), "{refused:?}");
+        let plain = taken.restore(layout, one, &before);
+        let (_, refused) = Keymap::with(layout, &plain);
+        assert!(
+            refused.iter().any(|refusal| matches!(refusal.why, Why::Taken(_))),
+            "the plain restore asks for a key that is taken"
+        );
+        let free = taken.restore_free(layout, one, &before);
+        let (after, refused) = Keymap::with(layout, &free);
+        assert!(refused.is_empty(), "{refused:?}");
+        assert!(after.keys_of(layout, two).contains(&"f5"));
+        assert!(!free.binds.iter().any(|bind| bind.command == one.command && bind.keys == "f5"));
+        // Where nothing was taken, it restores as `restore` does.
+        assert_eq!(reset.restore_free(layout, one, &before), reset.restore(layout, one, &before));
     }
 
     /// The Connections list reads its group keys as typed letters only, so
