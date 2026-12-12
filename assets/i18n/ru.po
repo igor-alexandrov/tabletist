@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-11 15:06-0500\n"
+"POT-Creation-Date: 2026-12-12 14:27-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -807,7 +807,7 @@ msgstr "Разрешить запись или выполнить снова"
 msgid "Apply large editor"
 msgstr "Применить большой редактор"
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/menu.rs
 msgid "Ask AI"
 msgstr "Спросить ИИ"
 
@@ -3651,6 +3651,160 @@ msgstr[2] "описано {n} таблиц"
 #, rust-format
 msgid "{what} returned"
 msgstr "в ответе: {what}"
+
+#. Translators: {phrase} is a few words of the person's request,
+#. {reading} the column or condition they were read as.
+#: src/ui/ask.rs
+#, rust-format
+msgid "\"{phrase}\" → {reading}"
+msgstr "«{phrase}» → {reading}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "+ {n} table name"
+msgid_plural "+ {n} table names"
+msgstr[0] "+ {n} имя таблицы"
+msgstr[1] "+ {n} имени таблиц"
+msgstr[2] "+ {n} имён таблиц"
+
+#: src/ui/ask.rs
+msgid "Accept"
+msgstr "Принять"
+
+#: src/ui/ask.rs
+msgid "Accept and run"
+msgstr "Принять и выполнить"
+
+#: src/ui/ask.rs
+msgid ""
+"Add your Anthropic API key. Only the schema is sent unless you allow more "
+"for a connection. OpenAI and local models are coming soon."
+msgstr ""
+"Добавьте свой ключ API Anthropic. Отправляется только схема, пока вы не "
+"разрешите для подключения больше. OpenAI и локальные модели скоро появятся."
+
+#: src/ui/ask.rs
+msgid "Assumed"
+msgstr "Допущения"
+
+#: src/ui/ask.rs
+msgid "Claude · your API key"
+msgstr "Claude · ваш ключ API"
+
+#: src/ui/ask.rs
+msgid "Connect an AI provider to write queries in plain language"
+msgstr "Подключите провайдера ИИ, чтобы писать запросы обычным языком"
+
+#: src/ui/ask.rs
+msgid "Context"
+msgstr "Контекст"
+
+#: src/ui/ask.rs
+msgid "Describe the query you want…"
+msgstr "Опишите нужный запрос…"
+
+#: src/ui/ask.rs src/ui/write_prompts.rs
+msgid "Discard"
+msgstr "Сбросить"
+
+#: src/ui/ask.rs
+msgid "Explain and the plan tree work without AI."
+msgstr "Explain и дерево плана работают без ИИ."
+
+#: src/ui/ask.rs
+msgid "Not now"
+msgstr "Не сейчас"
+
+#: src/ui/ask.rs
+msgid "Set up AI…"
+msgstr "Настроить ИИ…"
+
+#: src/ui/ask.rs
+msgid "The API key could not be read."
+msgstr "Не удалось прочитать ключ API."
+
+#: src/ui/ask.rs
+msgid "The answer could not be read."
+msgstr "Не удалось прочитать ответ."
+
+#: src/ui/ask.rs
+msgid "The answer was cut off before it was finished."
+msgstr "Ответ оборвался, не дойдя до конца."
+
+#: src/ui/ask.rs
+msgid "The assistant declined this request."
+msgstr "Помощник отклонил этот запрос."
+
+#: src/ui/ask.rs
+msgid "The provider answered with an error."
+msgstr "Провайдер ответил ошибкой."
+
+#: src/ui/ask.rs
+msgid "The provider could not be reached."
+msgstr "Не удалось связаться с провайдером."
+
+#: src/ui/ask.rs
+msgid "The provider did not answer in time."
+msgstr "Провайдер не ответил вовремя."
+
+#: src/ui/ask.rs
+msgid "The provider refused the API key."
+msgstr "Провайдер не принял ключ API."
+
+#: src/ui/ask.rs
+msgid "The provider's rate limit was reached. Try again in a moment."
+msgstr "Достигнут лимит запросов у провайдера. Повторите чуть позже."
+
+#: src/ui/ask.rs
+msgid "The tables' schema could not be read."
+msgstr "Не удалось прочитать схему таблиц."
+
+#: src/ui/ask.rs
+msgid "This statement changes data. Accept it, then run it yourself."
+msgstr "Этот запрос меняет данные. Примите его и выполните сами."
+
+#: src/ui/ask.rs
+msgid "hidden tables and masked values are never sent"
+msgstr "скрытые таблицы и маскированные значения никогда не отправляются"
+
+#: src/ui/ask.rs
+msgid "schema only"
+msgstr "только схема"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "writing… {esc}"
+msgstr "пишет… {esc}"
+
+#. Translators: {assumed} is what the assistant took for granted,
+#. such as "ebook" → kind = 'ebook'.
+#: src/ui/ask.rs
+#, rust-format
+msgid "{assumed} · a guess: values are not sent"
+msgstr "{assumed} · догадка: значения не отправляются"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{enter} ask again · {esc} close"
+msgstr "{enter} спросить ещё · {esc} закрыть"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{enter} ask · {esc} close"
+msgstr "{enter} спросить · {esc} закрыть"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} table, schema only"
+msgid_plural "{n} tables, schema only"
+msgstr[0] "{n} таблица, только схема"
+msgstr[1] "{n} таблицы, только схема"
+msgstr[2] "{n} таблиц, только схема"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{schema} · {in} tokens in · {out} out · {took}"
+msgstr "{schema} · токенов: {in} на вход · {out} на выход · {took}"
 
 #: src/ui/attach_list.rs
 #, rust-format
@@ -11480,6 +11634,14 @@ msgstr ""
 "Запуск, изменяющий данные, фиксируется, когда все запросы выполнены успешно."
 
 #: src/ui/sql_editor.rs
+msgid "Ask"
+msgstr "Спросить"
+
+#: src/ui/sql_editor.rs
+msgid "Ask in plain language"
+msgstr "Спросить обычным языком"
+
+#: src/ui/sql_editor.rs
 msgid "Every query runs in a read-only transaction that is rolled back"
 msgstr ""
 "Каждый запрос выполняется в транзакции только для чтения, которая "
@@ -12520,10 +12682,6 @@ msgid ""
 msgstr ""
 "Сохранение ещё идёт. Оно записывает всё или ничего, и закрыть сейчас значит "
 "не узнать, что именно."
-
-#: src/ui/write_prompts.rs
-msgid "Discard"
-msgstr "Сбросить"
 
 #: src/ui/write_prompts.rs
 #, rust-format

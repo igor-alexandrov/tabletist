@@ -34,7 +34,7 @@ mod editing;
 mod export;
 mod history;
 pub use export::{ExportFacts, ResultFacts};
-mod ask;
+pub(crate) mod ask;
 mod assistant;
 mod key_picker;
 mod keyboard;

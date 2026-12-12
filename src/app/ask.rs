@@ -15,6 +15,7 @@ use crate::backend::{AskAnswered, AskFailure, AskJob, Command, RequestId, TestFa
 use crate::json_part::Engine;
 use crate::managed::Managed;
 use crate::model::{Action, Ask, AskPhase, ConnTabId, SqlTab, Suggestion, TabId, Workspace};
+use crate::settings::Settings;
 
 /// The engine's name as the person reads it.
 fn engine_name(engine: Engine) -> &'static str {
@@ -37,17 +38,60 @@ fn version_of(named: &str, engine: &str) -> Option<String> {
     (!version.is_empty()).then(|| version.to_owned())
 }
 
-/// The tables and views the tree has listed on `workspace`, the home
-/// schema's first and the other schemas' after them, by name.
-fn known(workspace: &Workspace, home: &str) -> Vec<(ObjectRef, ObjectKind)> {
-    let mut schemas: Vec<&String> = workspace.tree.nodes.keys().collect();
-    schemas.sort_by_key(|schema| (schema.as_str() != home, schema.as_str()));
-    let mut known = Vec::new();
-    for schema in schemas {
-        let objects = workspace.tree.nodes[schema].objects.value.iter().flatten();
-        known.extend(objects.map(|object| (ObjectRef::new(schema, &object.name), object.kind)));
+/// Whether Ask is offered on `workspace`: where the assistant is on, and
+/// the connection has SQL to write (not Redis). The toolbar's button, the
+/// key, quick open's command and the field all ask this.
+pub(crate) fn offered(settings: &Settings, workspace: &Workspace) -> bool {
+    settings.ai_enabled && workspace.driver.dialect().is_some()
+}
+
+/// What the tree has listed on a connection, as a request reads it.
+pub(crate) struct Listed {
+    /// The schema bare names are read in.
+    pub home: String,
+    /// Its tables and views, the home schema's first and the other
+    /// schemas' after them, by name.
+    pub known: Vec<(ObjectRef, ObjectKind)>,
+}
+
+impl Listed {
+    pub fn of(workspace: &Workspace) -> Self {
+        let home = workspace
+            .bare_schema()
+            .map(str::to_owned)
+            .or_else(|| {
+                let schemas = workspace.tree.schemas.value.as_ref()?;
+                crate::model::first_schema(schemas, &workspace.spec.database)
+            })
+            .unwrap_or_default();
+        let mut schemas: Vec<&String> = workspace.tree.nodes.keys().collect();
+        schemas.sort_by_key(|schema| (schema.as_str() != home, schema.as_str()));
+        let mut known = Vec::new();
+        for schema in schemas {
+            let objects = workspace.tree.nodes[schema].objects.value.iter().flatten();
+            known.extend(objects.map(|object| (ObjectRef::new(schema, &object.name), object.kind)));
+        }
+        Self { home, known }
     }
-    known
+
+    /// Every name listed: what goes with a request beside its tables.
+    pub fn names(&self) -> Vec<ObjectRef> {
+        let known = self.known.iter();
+        known.map(|(object, _)| object.clone()).collect()
+    }
+
+    /// The tables `line` and `script` name, the line's first: the ones
+    /// whose columns a request for `line` sends, and the ones the field's
+    /// Context line shows while the line is typed.
+    pub fn named(&self, line: &str, script: &str) -> Vec<(ObjectRef, ObjectKind)> {
+        context::tables(line, script, &self.names())
+            .into_iter()
+            .filter_map(|object| {
+                let mut known = self.known.iter();
+                known.find(|(known, _)| *known == object).cloned()
+            })
+            .collect()
+    }
 }
 
 /// Puts the assistant's statement under `sql`'s script as a block of its
@@ -107,7 +151,8 @@ impl App {
     /// says what is known of the key now: one may have been set up in
     /// Settings since.
     fn open_ask(&mut self, tab: ConnTabId, id: TabId) {
-        if !self.settings.ai_enabled || !self.has_sql(tab) {
+        let offered = |workspace| offered(&self.settings, workspace);
+        if !self.workspace(tab).is_some_and(offered) {
             return;
         }
         if self.sql_tab_mut(tab, id).is_none() {
@@ -197,20 +242,9 @@ impl App {
         let line = &ask.line;
         let named = workspace.server_version.value.as_deref();
         let engine = engine_name(Engine::of(workspace.driver, named));
-        let home = workspace
-            .bare_schema()
-            .map(str::to_owned)
-            .or_else(|| {
-                let schemas = workspace.tree.schemas.value.as_ref()?;
-                crate::model::first_schema(schemas, &workspace.spec.database)
-            })
-            .unwrap_or_default();
-        let known = known(workspace, &home);
-        let listed: Vec<ObjectRef> = known.iter().map(|(object, _)| object.clone()).collect();
-        let tables = context::tables(line, &sql.text, &listed)
-            .into_iter()
-            .filter_map(|object| known.iter().find(|(known, _)| *known == object).cloned())
-            .collect();
+        let listed = Listed::of(workspace);
+        let tables = listed.named(line, &sql.text);
+        let (home, listed) = (listed.home.clone(), listed.names());
         let job = AskJob {
             base: self.assistant_url.clone(),
             from: self.key_from(),

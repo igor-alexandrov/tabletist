@@ -81,9 +81,13 @@ pub fn show(
     let Some(split) = workspace.sql_tab(id).map(|sql| sql.split) else {
         return actions;
     };
-    // What the toolbar and the footer leave: the editor takes its share,
-    // the band follows it, and the results take the rest.
-    let room = ui.available_rect_before_wrap();
+    // What the toolbar and the footer leave: the Ask field while it is
+    // open, then the editor takes its share, the band follows it, and
+    // the results take the rest.
+    let mut room = ui.available_rect_before_wrap();
+    let (asks, asked) = super::ask::band(ui, paint, tab, id, workspace, room);
+    actions.extend(asked);
+    room.min.y += asks;
     let band = splitter_height(&look);
     let shared = room.height() - band;
     let editor = Rect::from_min_size(room.min, vec2(room.width(), editor_height(split, shared)));
@@ -342,6 +346,9 @@ struct Bar<'a> {
     /// tab), or the statement at the cursor. Run all runs the selection
     /// too where there is one.
     runs: Runs,
+    /// Ask is offered here: the assistant is on, and the connection has
+    /// SQL to write.
+    asks: bool,
     /// The transaction the editor's runs are in now.
     mode: RunMode,
     /// Whether the switch changes that, or why the editor cannot write.
@@ -406,6 +413,7 @@ fn toolbar(
                 crate::settings::RunScope::All => Runs::All,
             }
         },
+        asks: crate::app::ask::offered(settings, workspace),
         mode,
         writes,
         locale,
@@ -822,8 +830,9 @@ fn run_button(
     }
 }
 
-/// macOS: Run and Run all, a divider and Format; at the right the
-/// Read-only or Read-write switch, then the Limit and Timeout menus.
+/// macOS: Run and Run all, Ask where it is offered, a divider and Format;
+/// at the right the Read-only or Read-write switch, then the Limit and
+/// Timeout menus.
 fn mac_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Action>) {
     let Bar {
         locale,
@@ -840,6 +849,12 @@ fn mac_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Action>
     ];
     let (run_keys, all_keys) = run_keys(ui.ctx(), look);
     let format_keys = format_keys(ui.ctx(), look);
+    let ask_label = gettext(locale, "Ask");
+    let ask_keys = crate::ui::keys::written_in(ui.ctx(), look, Command::AskAi, Scope::SqlEditor);
+    let ask = |keys: bool| super::ask::Button {
+        label: &ask_label,
+        keys: keys.then_some(&ask_keys),
+    };
     // Run: 14 at its sides, a 12 pt arrow, 8 apart. Run all: 12 and 6.
     // Format: 10, and no border.
     let buttons = |keys: bool| {
@@ -864,40 +879,50 @@ fn mac_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Action>
     let note_width = switch_width(ui, bar);
     // Everything 8 apart, and 16 between the two ends (8 at the tightest).
     // What gives way as the room runs out: the buttons' keys (the help
-    // says them too), then the switch, then Format (its key formats too),
-    // and only then the menus' words, which alone say what "1,000" and
-    // "30 s" are; then the menus' chevrons, and last the menus (the run
-    // buttons stay).
+    // says them too), then the switch, then Format (its key formats too)
+    // and Ask (its key asks too), and only then the menus' words, which
+    // alone say what "1,000" and "30 s" are; then the menus' chevrons, and
+    // last the menus (the run buttons stay).
     let shapes = [(false, true), (true, true), (true, false)]
         .map(|(short, chevron)| MenuShape { short, chevron });
     // Each width is measured once.
     let menu_sizes = shapes.map(|shape| menu_widths(ui, shape, bar));
     let widths = [false, true].map(|keys| buttons(keys).map(|b| b.width(ui, look)));
+    let ask_widths = [false, true].map(|keys| ask(keys).width(ui, look));
     let room = right - left;
     // The divider before Format: a rule 20 tall with 4 at its sides.
     let divider = 4.0 + 1.0 + 4.0;
-    let needs = |shape: usize, switch: bool, keys: bool, format: bool| {
+    let needs = |shape: usize, switch: bool, keys: bool, format: bool, asks: bool| {
         let [run, all, format_width] = widths[usize::from(keys)];
         let format = if format {
             8.0 + divider + 8.0 + format_width
         } else {
             0.0
         };
+        let asks = if asks && bar.asks {
+            8.0 + ask_widths[usize::from(keys)]
+        } else {
+            0.0
+        };
         let switch = if switch { note_width + 8.0 } else { 0.0 };
         let between = if shapes[shape].chevron { 16.0 } else { 8.0 };
-        run + 8.0 + all + format + between + switch + menu_sizes[shape].iter().sum::<f32>() + 8.0
+        let menus = menu_sizes[shape].iter().sum::<f32>();
+        run + 8.0 + all + asks + format + between + switch + menus + 8.0
     };
     let fit = [
-        (0, true, true, true),
-        (0, true, false, true),
-        (0, false, false, true),
-        (0, false, false, false),
-        (1, false, false, false),
-        (2, false, false, false),
+        (0, true, true, true, true),
+        (0, true, false, true, true),
+        (0, false, false, true, true),
+        (0, false, false, false, true),
+        (0, false, false, false, false),
+        (1, false, false, false, false),
+        (2, false, false, false, false),
     ]
     .into_iter()
-    .find(|(shape, switch, keys, format)| needs(*shape, *switch, *keys, *format) <= room);
-    let keys = fit.is_some_and(|(_, _, keys, _)| keys);
+    .find(|(shape, switch, keys, format, asks)| {
+        needs(*shape, *switch, *keys, *format, *asks) <= room
+    });
+    let keys = fit.is_some_and(|(_, _, keys, _, _)| keys);
     // Where each piece sits, then the pieces from left to right: the Tab
     // key and screen readers meet them in the order they are made.
     let [run, all, format] = buttons(keys);
@@ -907,18 +932,34 @@ fn mac_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Action>
     let all_place = place(run_place.right() + 8.0, all_width);
     run_button(ui, run, run_place, false, bar, actions);
     run_button(ui, all, all_place, true, bar, actions);
-    let Some((shape, switched, _, formats)) = fit else {
+    let Some((shape, switched, _, formats, asks)) = fit else {
         return;
     };
+    // Ask, after the buttons that run and before the divider.
+    let mut lead = all_place.right();
+    if asks && bar.asks {
+        let ask_place = place(lead + 8.0, ask_widths[usize::from(keys)]);
+        let response = ask(keys).show_at(ui, ask_place, look, palette);
+        if response
+            .on_hover_text(gettext(locale, "Ask in plain language"))
+            .clicked()
+        {
+            actions.push(Action::AskAi {
+                tab: bar.tab,
+                sql_tab: bar.id,
+            });
+        }
+        lead = ask_place.right();
+    }
     if formats {
-        let rule = all_place.right() + 8.0 + divider / 2.0;
+        let rule = lead + 8.0 + divider / 2.0;
         widgets::vline(
             ui,
             rule,
             egui::Rangef::new(center - 10.0, center + 10.0),
             palette.outline,
         );
-        let format_place = place(all_place.right() + 8.0 + divider + 8.0, format_width);
+        let format_place = place(lead + 8.0 + divider + 8.0, format_width);
         let response = format.show_at(ui, format_place, look, palette);
         if response
             .on_hover_text(gettext(locale, "Format the SQL"))
@@ -1294,8 +1335,17 @@ fn footer(
     let cursor = gettext(locale, "Ln {line}, Col {column}")
         .replace("{line}", &line.to_string())
         .replace("{column}", &column.to_string());
-    let summary = run_summary(sql, locale, false);
-    let note = end_note(sql, locale);
+    // While a block is suggested, the request that brought it: whose key
+    // asked, and what went and what it took, in the result's place.
+    let sent = sql
+        .suggested()
+        .map(|suggestion| super::ask::sent(suggestion, locale));
+    let (whose, summary, note) = match sent {
+        Some((whose, facts)) => (Some(whose), Some(facts), None),
+        None => (None, run_summary(sql, locale, false), end_note(sql, locale)),
+    };
+    // The dot before whose key asked, and the room to its words.
+    let (dot, after_dot) = (7.0, 6.0);
     let version = workspace.server_version.value.clone();
     // Vim's mode leads, where the editor has the keyboard.
     let mode = vim_mode(ui.ctx(), &look, tab, workspace, settings)
@@ -1322,9 +1372,11 @@ fn footer(
             });
             // 20 in from the ends, everything 16 apart. What gives way as
             // the room runs out: the transaction, the server, the result.
+            // Of a request: what it sent and took, the server, whose key.
             let (left, right, gap) = (rect.left() + 20.0, rect.right() - 20.0, 16.0);
+            let facts = if whose.is_some() { 3 } else { 1 };
             let pieces = |keep: usize| {
-                let start: Vec<&str> = [(&summary, 1), (&note, 3)]
+                let start: Vec<&str> = [(&whose, 1), (&summary, facts), (&note, 3)]
                     .into_iter()
                     .filter(|(_, level)| keep >= *level)
                     .filter_map(|(text, _)| text.as_deref())
@@ -1341,6 +1393,7 @@ fn footer(
                     .sum::<f32>()
                     + pill
                     + width(&cursor)
+                    + whose.as_ref().map_or(0.0, |_| dot + after_dot)
             };
             let keep = (0..=3)
                 .rev()
@@ -1365,6 +1418,12 @@ fn footer(
                 x += widgets::paint_label(ui, x, center, text) + gap;
             }
             for piece in start {
+                if whose.as_deref() == Some(piece) {
+                    let middle = pos2(x + dot / 2.0, center);
+                    ui.painter()
+                        .circle_filled(middle, dot / 2.0, palette.success);
+                    x += dot + after_dot;
+                }
                 x += widgets::paint_label(ui, x, center, text(piece)) + gap;
             }
             for (piece, x) in places.into_iter().rev() {

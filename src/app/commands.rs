@@ -364,8 +364,7 @@ impl App {
             // Where the assistant is on and the connection has SQL: the
             // field opens under the editor in front.
             Command::AskAi => {
-                let sql = sql.filter(|_| self.settings.ai_enabled)?;
-                workspace.driver.dialect()?;
+                let sql = sql.filter(|_| super::ask::offered(&self.settings, workspace))?;
                 let ask = Action::AskAi {
                     tab,
                     sql_tab: sql.id,

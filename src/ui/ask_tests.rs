@@ -1,20 +1,26 @@
 //! Headless tests of the assistant's four keys in the SQL editor: the one
 //! that opens the Ask field, and the three of a suggested block (accept,
-//! accept and run, discard), in the Mac's look and in Omarchy's.
+//! accept and run, discard), in the Mac's look and in Omarchy's. And of
+//! what the Mac's look draws of them: the field, the block's card and the
+//! footer.
 
 use std::time::Duration;
 
+use egui::accesskit::Role;
 use egui::text::{CCursor, CCursorRange};
 use egui::{Key, Modifiers};
 use tabletist_db::Driver;
 
-use crate::assistant::ask::{Answer, Used};
+use crate::assistant::ask::{Answer, AskFailed, Assumed, Used};
 use crate::assistant::payload::Sent;
-use crate::backend::{AskAnswered, Command, Event};
+use crate::assistant::provider::Failed;
+use crate::backend::{
+    AskAnswered, AskFailure, AssistantCommand, AssistantEvent, Command, Event, TestFailed,
+};
 use crate::keymap::{Bind, Command as KeyCommand, Keymap, Layout, Overrides, Scope};
-use crate::model::{Action, ConnTabId, SqlTab, TabId};
+use crate::model::{Action, AskPhase, ConnTabId, Dialog, SettingsPane, SqlTab, TabId};
 use crate::settings::NewTab;
-use crate::testing::{Harness, rows_outcome, script_outcome};
+use crate::testing::{Harness, labels, node, rows_outcome, script_outcome};
 use crate::theme::Look;
 
 const SCRIPT: &str = "select 1;";
@@ -77,6 +83,19 @@ fn accept_and_run_key(harness: &mut Harness) {
         false => Modifiers::COMMAND,
     };
     harness.press(Key::Enter, held);
+}
+
+/// Whether the Ask field is open and has the keyboard: in the Mac's look
+/// the field itself; in Omarchy's, which draws none yet, the field is
+/// still to take it.
+fn asking(harness: &Harness, tab: ConnTabId, id: TabId) -> bool {
+    let Some(ask) = &sql(harness, tab, id).ask else {
+        return false;
+    };
+    match harness.app.look.terminal {
+        true => ask.focus,
+        false => !ask.focus && field_has_keyboard(harness, tab, id),
+    }
 }
 
 fn editor_has_keyboard(harness: &Harness, tab: ConnTabId, id: TabId) -> bool {
@@ -163,8 +182,7 @@ fn cmd_k_opens_the_ask_field_and_ctrl_k_in_omarchy() {
         let (mut harness, tab, id) = editor(look, Driver::Sqlite, SCRIPT);
         assert_eq!(sql(&harness, tab, id).ask, None);
         ask_key(&mut harness);
-        let ask = sql(&harness, tab, id).ask.as_ref();
-        assert!(ask.is_some_and(|ask| ask.focus), "terminal: {terminal}");
+        assert!(asking(&harness, tab, id), "terminal: {terminal}");
         // The key typed nothing, and deleted nothing.
         assert_eq!(sql(&harness, tab, id).text, SCRIPT);
 
@@ -454,7 +472,7 @@ fn an_ask_field_that_has_the_keyboard_keeps_esc_from_the_block() {
         suggest(&mut harness, BLOCK);
         // Asked again, with the block still showing.
         ask_key(&mut harness);
-        assert!(sql(&harness, tab, id).ask.as_ref().unwrap().focus);
+        assert!(asking(&harness, tab, id), "terminal: {terminal}");
         harness.press(Key::Escape, Modifiers::NONE);
         let editor = sql(&harness, tab, id);
         assert_eq!(editor.text, BOTH, "terminal: {terminal}");
@@ -499,4 +517,569 @@ fn a_rebound_ask_ai_is_the_key_that_asks() {
     harness.press(Key::Tab, Modifiers::NONE);
     assert_eq!(sql(&harness, tab, id).suggestion, None);
     assert_eq!(sql(&harness, tab, id).text, BOTH);
+}
+
+// The field, the block's card and the footer, as the Mac's look draws
+// them. They are read from the accessibility tree: nothing here says how
+// they look.
+
+/// The field's hint, which names it.
+const HINT: &str = "Describe the query you want…";
+
+fn has_button(harness: &mut Harness, name: &str) -> bool {
+    let tree = harness.settle();
+    node(&tree, name, Role::Button).is_some()
+}
+
+fn says(harness: &mut Harness, text: &str) -> bool {
+    let tree = harness.settle();
+    labels(&tree).iter().any(|label| label == text)
+}
+
+fn field_has_keyboard(harness: &Harness, tab: ConnTabId, id: TabId) -> bool {
+    let field = crate::ui::ask::field_id(tab, id);
+    harness.ctx.memory(|memory| memory.has_focus(field))
+}
+
+/// Opens the field with its key and types `line` in it.
+fn type_ask(harness: &mut Harness, line: &str) {
+    ask_key(harness);
+    harness.frame(vec![egui::Event::Text(line.into())]);
+    harness.settle();
+}
+
+/// The Asks sent, oldest first: each one's session, request and line.
+fn asks(harness: &Harness) -> Vec<(crate::backend::SessionId, crate::backend::RequestId, String)> {
+    let sent = harness.app.backend.sent.iter();
+    sent.filter_map(|command| match command {
+        Command::Ask {
+            session,
+            request,
+            ask,
+        } => Some((*session, *request, ask.text.clone())),
+        _ => None,
+    })
+    .collect()
+}
+
+/// Asks over the editor's script and gets `answer` back.
+fn answered_with(harness: &mut Harness, answer: Answer, sent: Sent) {
+    let tab = harness.app.active_tab_id();
+    let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+    harness.app.apply(Action::AskAi { tab, sql_tab: id });
+    sql_mut(harness, tab, id).ask.as_mut().unwrap().line = "the second one".into();
+    harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+    let (session, request, _) = asks(harness).pop().expect("an Ask was sent");
+    harness.app.apply(Action::Backend(Event::Asked {
+        session,
+        request,
+        result: Ok(AskAnswered {
+            answer,
+            sent,
+            took: Duration::from_millis(1_800),
+        }),
+    }));
+    harness.settle();
+}
+
+fn answer_of(sql: &str, assumed: Vec<Assumed>, changes_data: bool) -> Answer {
+    Answer {
+        sql: sql.into(),
+        says: "Counts the orders of each user.".into(),
+        assumed,
+        changes_data,
+        used: Used {
+            tokens_in: 912,
+            tokens_out: 1_240,
+        },
+    }
+}
+
+#[test]
+fn the_toolbar_has_ask_and_not_with_the_assistant_off_nor_on_redis() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    assert!(has_button(&mut harness, "Ask"));
+    // The button opens the field, as the key does.
+    harness.click("Ask");
+    assert!(sql(&harness, tab, id).ask.is_some());
+    assert!(field_has_keyboard(&harness, tab, id));
+    harness.app.apply(Action::CloseAsk { tab, sql_tab: id });
+
+    harness.app.settings.ai_enabled = false;
+    assert!(has_button(&mut harness, "Run"));
+    assert!(!has_button(&mut harness, "Ask"));
+
+    // Redis has no SQL to write.
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    harness.app.settings.ai_enabled = true;
+    let tab = harness.connect_redis();
+    let id = harness.add_sql_tab(tab);
+    harness.app.workspace_mut(tab).unwrap().active_tab = Some(id);
+    assert!(!has_button(&mut harness, "Ask"));
+    let workspace = harness.app.workspace(tab).unwrap();
+    assert!(!crate::app::ask::offered(&harness.app.settings, workspace));
+
+    // Omarchy's bar has no button: its key is the way in.
+    let (mut harness, _, _) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    assert!(!has_button(&mut harness, "Ask"));
+    assert!(!has_button(&mut harness, "ask"));
+}
+
+#[test]
+fn the_field_takes_the_keyboard_enter_sends_and_esc_closes() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    type_ask(&mut harness, "the orders");
+    assert!(field_has_keyboard(&harness, tab, id));
+    assert!(!editor_has_keyboard(&harness, tab, id));
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.line, "the orders");
+    assert!(!ask.focus);
+    // What is typed is the field's, not the script's.
+    assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+    let tree = harness.settle();
+    assert!(node(&tree, HINT, Role::TextInput).is_some());
+    // Nothing is asked while it is typed.
+    assert!(asks(&harness).is_empty());
+
+    harness.press(Key::Enter, Modifiers::NONE);
+    let sent = asks(&harness);
+    let [(session, request, line)] = &sent[..] else {
+        panic!("{} asks sent", sent.len());
+    };
+    assert_eq!(line, "the orders");
+    assert!(matches!(
+        sql(&harness, tab, id).ask.as_ref().unwrap().phase,
+        AskPhase::Waiting { .. }
+    ));
+    assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+    // While it waits the line is read, and Esc cancels.
+    assert!(says(&mut harness, "the orders"));
+    assert!(field_has_keyboard(&harness, tab, id));
+    harness.press(Key::Escape, Modifiers::NONE);
+    assert!(matches!(
+        crate::testing::last_sent(&harness.app),
+        Command::Cancel { session: on, request: stopped }
+            if on == session && stopped == request
+    ));
+    assert_eq!(sql(&harness, tab, id).ask, None);
+    assert!(editor_has_keyboard(&harness, tab, id));
+
+    // Esc closes a field that waits for a line, and the script has the
+    // keyboard again.
+    type_ask(&mut harness, "the users");
+    harness.press(Key::Escape, Modifiers::NONE);
+    assert_eq!(sql(&harness, tab, id).ask, None);
+    assert!(editor_has_keyboard(&harness, tab, id));
+    assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+    assert_eq!(asks(&harness).len(), 1);
+}
+
+#[test]
+fn the_context_line_names_the_tables_the_typed_line_names() {
+    let script = "select * from users;";
+    let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, script);
+    ask_key(&mut harness);
+    let tree = harness.settle();
+    assert!(node(&tree, "Context", Role::Label).is_some());
+    // The script's table, before a word is typed.
+    assert!(node(&tree, "users", Role::Label).is_some());
+    assert!(node(&tree, "orders", Role::Label).is_none());
+    assert!(says(&mut harness, "+ 2 table names"));
+
+    harness.frame(vec![egui::Event::Text("the orders of each user".into())]);
+    let tree = harness.settle();
+    assert!(node(&tree, "orders", Role::Label).is_some());
+    assert!(node(&tree, "users", Role::Label).is_some());
+    assert!(node(&tree, "active_users", Role::Label).is_none());
+    assert!(says(&mut harness, "+ 1 table name"));
+    assert!(says(&mut harness, "schema only"));
+    assert!(says(
+        &mut harness,
+        "hidden tables and masked values are never sent"
+    ));
+    // Typing asks nothing.
+    assert!(asks(&harness).is_empty());
+}
+
+#[test]
+fn not_set_up_offers_settings_and_set_up_ai_opens_the_assistants_pane() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let not_set_up = |harness: &mut Harness| {
+        ask_key(harness);
+        let asked = harness
+            .app
+            .backend
+            .sent
+            .iter()
+            .rev()
+            .find_map(|command| match command {
+                Command::Assistant(AssistantCommand::Look { asked, .. }) => Some(*asked),
+                _ => None,
+            });
+        harness
+            .app
+            .apply(Action::Backend(Event::Assistant(AssistantEvent::Looked {
+                asked: asked.expect("a look"),
+                hint: Ok(None),
+            })));
+        harness.settle();
+    };
+    not_set_up(&mut harness);
+    assert_eq!(
+        sql(&harness, tab, id).ask.as_ref().unwrap().phase,
+        AskPhase::NotSetUp
+    );
+    for text in [
+        "Connect an AI provider to write queries in plain language",
+        "Add your Anthropic API key. Only the schema is sent unless you allow more for a \
+         connection. OpenAI and local models are coming soon.",
+        "Explain and the plan tree work without AI.",
+    ] {
+        assert!(says(&mut harness, text), "{text}");
+    }
+    assert!(has_button(&mut harness, "Not now"));
+
+    harness.click("Not now");
+    assert_eq!(sql(&harness, tab, id).ask, None);
+    assert!(harness.app.dialog.is_none());
+    assert!(editor_has_keyboard(&harness, tab, id));
+
+    not_set_up(&mut harness);
+    harness.click("Set up AI…");
+    assert!(matches!(
+        &harness.app.dialog,
+        Some(Dialog::Settings(dialog)) if dialog.pane == SettingsPane::Assistant
+    ));
+    assert_eq!(sql(&harness, tab, id).ask, None);
+}
+
+#[test]
+fn each_failure_has_its_sentence_and_the_providers_words() {
+    let provider = |failed| AskFailure::Ask(AskFailed::Provider(failed));
+    let said = |text: &str| Some(text.to_owned());
+    let cases: Vec<(AskPhase, &str, Option<&str>)> = vec![
+        (
+            AskPhase::Failed(AskFailure::Key(TestFailed::Keyring("locked".into()))),
+            "The API key could not be read.",
+            Some("locked"),
+        ),
+        (
+            AskPhase::Failed(AskFailure::Key(TestFailed::Command(
+                "pass: not found".into(),
+            ))),
+            "The API key could not be read.",
+            Some("pass: not found"),
+        ),
+        (
+            AskPhase::Failed(provider(Failed::Refused {
+                said: said("invalid x-api-key"),
+            })),
+            "The provider refused the API key.",
+            Some("invalid x-api-key"),
+        ),
+        (
+            AskPhase::Failed(provider(Failed::Unreachable)),
+            "The provider could not be reached.",
+            None,
+        ),
+        (
+            AskPhase::Failed(provider(Failed::TimedOut(Duration::from_secs(60)))),
+            "The provider did not answer in time.",
+            None,
+        ),
+        (
+            AskPhase::Failed(provider(Failed::Status {
+                status: 429,
+                said: said("rate_limit_error"),
+            })),
+            "The provider's rate limit was reached. Try again in a moment.",
+            Some("rate_limit_error"),
+        ),
+        (
+            AskPhase::Failed(provider(Failed::Status {
+                status: 529,
+                said: said("Overloaded"),
+            })),
+            "The provider answered with an error.",
+            Some("Overloaded"),
+        ),
+        (
+            AskPhase::Failed(provider(Failed::Unreadable)),
+            "The provider answered with an error.",
+            None,
+        ),
+        (
+            AskPhase::Failed(AskFailure::Ask(AskFailed::Declined)),
+            "The assistant declined this request.",
+            None,
+        ),
+        (
+            AskPhase::Failed(AskFailure::Ask(AskFailed::CutOff)),
+            "The answer was cut off before it was finished.",
+            None,
+        ),
+        (
+            AskPhase::Failed(AskFailure::Ask(AskFailed::Shape)),
+            "The answer could not be read.",
+            None,
+        ),
+        (
+            AskPhase::Failed(AskFailure::Schema("no such table: covers".into())),
+            "The tables' schema could not be read.",
+            Some("no such table: covers"),
+        ),
+        (
+            AskPhase::Said("There is no table of weather.".into()),
+            "There is no table of weather.",
+            None,
+        ),
+    ];
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    type_ask(&mut harness, "the weather");
+    for (phase, sentence, raw) in cases {
+        sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().phase = phase;
+        assert!(says(&mut harness, sentence), "{sentence}");
+        if let Some(raw) = raw {
+            assert!(says(&mut harness, raw), "{sentence}: {raw}");
+        }
+        // The line stays the field's, to be sent again.
+        assert!(field_has_keyboard(&harness, tab, id), "{sentence}");
+        assert_eq!(
+            sql(&harness, tab, id).ask.as_ref().unwrap().line,
+            "the weather"
+        );
+    }
+    // Enter asks again.
+    sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().phase =
+        AskPhase::Failed(AskFailure::Ask(AskFailed::Declined));
+    harness.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(asks(&harness).len(), 1);
+}
+
+#[test]
+fn the_card_says_what_the_block_does_and_marks_a_guess() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let assumed = vec![
+        Assumed {
+            phrase: "last 90 days".into(),
+            reading: "created_at".into(),
+            guess: false,
+        },
+        Assumed {
+            phrase: "ebook".into(),
+            reading: "kind = 'ebook'".into(),
+            guess: true,
+        },
+    ];
+    answered_with(
+        &mut harness,
+        answer_of(BLOCK, assumed, false),
+        Sent::default(),
+    );
+    assert!(sql(&harness, tab, id).suggested().is_some());
+    for text in [
+        "Counts the orders of each user.",
+        "Assumed",
+        "\"last 90 days\" → created_at",
+        "\"ebook\" → kind = 'ebook' · a guess: values are not sent",
+    ] {
+        assert!(says(&mut harness, text), "{text}");
+    }
+    for name in ["Accept", "Accept and run", "Discard"] {
+        assert!(has_button(&mut harness, name), "{name}");
+    }
+    // The guess is in the warning's ink, and the other reading is not.
+    let warning = harness.app.palette.warning;
+    let guess = "\"ebook\" → kind = 'ebook' · a guess: values are not sent";
+    assert_eq!(harness.painted_color(guess), Some(warning));
+    let read = harness.painted_color("\"last 90 days\" → created_at");
+    assert!(read.is_some_and(|ink| ink != warning));
+
+    // The card is the block's: gone with it.
+    harness.press(Key::Escape, Modifiers::NONE);
+    assert!(!says(&mut harness, "Counts the orders of each user."));
+    assert!(!has_button(&mut harness, "Accept"));
+
+    // Omarchy's look draws none of it yet, and nothing breaks there.
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    answered_with(
+        &mut harness,
+        answer_of(BLOCK, Vec::new(), false),
+        Sent::default(),
+    );
+    assert!(sql(&harness, tab, id).suggested().is_some());
+    assert!(!has_button(&mut harness, "Accept"));
+    ask_key(&mut harness);
+    harness.settle();
+    assert!(sql(&harness, tab, id).ask.is_some());
+}
+
+#[test]
+fn accept_and_run_is_disabled_for_a_block_that_changes_data() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    answered_with(
+        &mut harness,
+        answer_of("delete from users;", Vec::new(), true),
+        Sent::default(),
+    );
+    let tree = harness.settle();
+    let button = node(&tree, "Accept and run", Role::Button).expect("the button");
+    let (_, found) = tree.nodes.iter().find(|(id, _)| *id == button).unwrap();
+    assert!(found.is_disabled());
+    assert_eq!(
+        found.description(),
+        Some("This statement changes data. Accept it, then run it yourself.")
+    );
+    // Pressed all the same, it does nothing.
+    harness.click("Accept and run");
+    assert!(sql(&harness, tab, id).suggested().is_some());
+    assert!(runs(&harness).is_empty());
+    // Accept is as it is for any block.
+    harness.click("Accept");
+    assert_eq!(sql(&harness, tab, id).suggestion, None);
+    assert_eq!(
+        sql(&harness, tab, id).text,
+        "select 1;\n\ndelete from users;"
+    );
+    assert!(runs(&harness).is_empty());
+}
+
+#[test]
+fn the_buttons_do_what_the_keys_do() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    suggest(&mut harness, BLOCK);
+    harness.click("Discard");
+    assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+    assert_eq!(sql(&harness, tab, id).suggestion, None);
+    assert!(editor_has_keyboard(&harness, tab, id));
+
+    suggest(&mut harness, BLOCK);
+    harness.click("Accept");
+    assert_eq!(sql(&harness, tab, id).text, BOTH);
+    assert_eq!(sql(&harness, tab, id).suggestion, None);
+    assert!(runs(&harness).is_empty());
+    assert!(editor_has_keyboard(&harness, tab, id));
+
+    suggest(&mut harness, "select 3;");
+    harness.click("Accept and run");
+    let editor = sql(&harness, tab, id);
+    assert_eq!(editor.text, "select 1;\n\nselect 2;\n\nselect 3;");
+    assert_eq!(editor.suggestion, None);
+    assert_eq!(runs(&harness), [vec!["select 3".to_owned()]]);
+}
+
+#[test]
+fn undo_after_an_answer_takes_the_block_out_and_redo_puts_it_back() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    suggest(&mut harness, BLOCK);
+    assert_eq!(sql(&harness, tab, id).pending_block, None);
+    assert_eq!(sql(&harness, tab, id).text, BOTH);
+    harness.press(Key::Z, Modifiers::COMMAND);
+    assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+    // The block is one step: the next undo is of what was typed before.
+    harness.press(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
+    assert_eq!(sql(&harness, tab, id).text, BOTH);
+    harness.press(Key::Z, Modifiers::COMMAND);
+    assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+    harness.press(Key::Z, Modifiers::COMMAND);
+    assert_eq!(sql(&harness, tab, id).text, "");
+}
+
+#[test]
+fn undo_after_a_discard_brings_the_block_back_as_the_scripts_own() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    suggest(&mut harness, BLOCK);
+    harness.press(Key::Escape, Modifiers::NONE);
+    assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+    assert_eq!(sql(&harness, tab, id).pending_block, None);
+    harness.press(Key::Z, Modifiers::COMMAND);
+    let editor = sql(&harness, tab, id);
+    assert_eq!(editor.text, BOTH);
+    // Plain text: nothing is suggested, and no card shows.
+    assert_eq!(editor.suggestion, None);
+    assert!(!has_button(&mut harness, "Accept"));
+    // And the step before it is the block going in.
+    harness.press(Key::Z, Modifiers::COMMAND);
+    assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+}
+
+#[test]
+fn the_footer_says_what_was_sent_and_what_it_took() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let sent = Sent {
+        tables: vec![
+            tabletist_db::ObjectRef::new("main", "orders"),
+            tabletist_db::ObjectRef::new("main", "users"),
+        ],
+        ..Sent::default()
+    };
+    answered_with(&mut harness, answer_of(BLOCK, Vec::new(), false), sent);
+    assert!(says(&mut harness, "Claude · your API key"));
+    assert!(says(
+        &mut harness,
+        "2 tables, schema only · 912 tokens in · 1.2K out · 1.8 s"
+    ));
+    // Only while the block is suggested.
+    harness.click("Accept");
+    assert_eq!(sql(&harness, tab, id).suggestion, None);
+    assert!(!says(&mut harness, "Claude · your API key"));
+}
+
+#[test]
+fn esc_after_cmd_k_with_a_block_showing_closes_the_field_and_keeps_the_block() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    suggest(&mut harness, BLOCK);
+    // The key, and Esc in the very next frame: before the field drew.
+    harness.settle();
+    harness.frame(vec![crate::testing::key(Key::K, Modifiers::COMMAND)]);
+    harness.frame(vec![
+        crate::testing::release(Key::K, Modifiers::COMMAND),
+        crate::testing::key(Key::Escape, Modifiers::NONE),
+    ]);
+    harness.frame(vec![crate::testing::release(Key::Escape, Modifiers::NONE)]);
+    harness.settle();
+    let editor = sql(&harness, tab, id);
+    assert_eq!(editor.ask, None);
+    assert_eq!(editor.text, BOTH);
+    assert!(editor.suggested().is_some());
+    assert!(editor_has_keyboard(&harness, tab, id));
+
+    // And with frames between the two keys.
+    ask_key(&mut harness);
+    assert!(field_has_keyboard(&harness, tab, id));
+    harness.press(Key::Escape, Modifiers::NONE);
+    let editor = sql(&harness, tab, id);
+    assert_eq!(editor.ask, None);
+    assert_eq!(editor.text, BOTH);
+    assert!(editor.suggested().is_some());
+    // The next Esc is the block's.
+    harness.press(Key::Escape, Modifiers::NONE);
+    assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+}
+
+#[test]
+fn cmd_enter_in_the_ask_field_runs_nothing_and_sends_nothing() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    type_ask(&mut harness, "the orders");
+    for held in [Modifiers::COMMAND, Modifiers::COMMAND | Modifiers::SHIFT] {
+        harness.press(Key::Enter, held);
+        assert!(runs(&harness).is_empty());
+        assert!(asks(&harness).is_empty());
+        assert!(!sql(&harness, tab, id).is_running());
+    }
+    // The field is as it was.
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.phase, AskPhase::Typing);
+    assert_eq!(ask.line, "the orders");
+    assert!(field_has_keyboard(&harness, tab, id));
+    assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+
+    // With a block showing too: the field's, not the block's.
+    harness.press(Key::Escape, Modifiers::NONE);
+    suggest(&mut harness, BLOCK);
+    ask_key(&mut harness);
+    harness.press(Key::Enter, Modifiers::COMMAND);
+    assert!(runs(&harness).is_empty());
+    assert!(sql(&harness, tab, id).suggested().is_some());
 }

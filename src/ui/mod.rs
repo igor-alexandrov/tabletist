@@ -6,6 +6,7 @@
 pub mod about;
 pub mod agent_access;
 pub mod agents;
+pub mod ask;
 // Where agents can reach the app: elsewhere nothing of them shows, which
 // the last test of `agents` holds.
 #[cfg(test)]
@@ -6865,11 +6866,20 @@ value_tags   = true
             // The terminal's toolbar leads with its menus, the others'
             // with Run. On this connection, which opens read-only, the
             // switch's Read-write segment cannot be picked: the keyboard
-            // stops on it to read why.
+            // stops on it to read why. Ask comes after the buttons that
+            // run.
             let order: &[&str] = if look.terminal {
                 &["Limit", "Timeout", "Run", "Run all"]
             } else {
-                &["Run", "Run all", "Format", "Read-write", "Limit", "Timeout"]
+                &[
+                    "Run",
+                    "Run all",
+                    "Ask",
+                    "Format",
+                    "Read-write",
+                    "Limit",
+                    "Timeout",
+                ]
             };
             let role = if look.terminal {
                 egui::accesskit::Role::ComboBox

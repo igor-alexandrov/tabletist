@@ -619,6 +619,12 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 sql.suggested().is_some() && !sql.ask.as_ref().is_some_and(|ask| ask.focus)
             })
     });
+    // Its Ask field has the keyboard, or takes it as this frame is drawn.
+    let asking = sql.is_some_and(|(tab, id)| {
+        app.workspace(tab)
+            .and_then(|workspace| workspace.sql_tab(id))
+            .is_some_and(|sql| crate::ui::ask::has_keyboard(ctx, &app.look, tab, sql))
+    });
     // Space flips a boolean cell where the grid has the keys and the cell
     // can be edited. Everywhere else it is no key.
     let flips = object
@@ -845,8 +851,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             // Running works while typing: the editor never sees these. A
             // held chord runs once, or each repeat would cancel the run
             // before it.
+            // Not from the Ask field: the chords are taken there and run
+            // nothing, of the script or of a block.
             for (command, all) in [(Command::RunAll, true), (Command::RunStatement, false)] {
-                if on(input, command, Scope::SqlEditor).fresh {
+                if on(input, command, Scope::SqlEditor).fresh && !asking {
                     actions.push(Action::RunSql { tab, sql_tab, all });
                 }
             }

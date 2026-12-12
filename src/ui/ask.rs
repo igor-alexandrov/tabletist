@@ -1,0 +1,848 @@
+//! Ask, as the Mac's look draws it in a SQL editor: the toolbar's button,
+//! the field with its Context line and what it says of a request, the
+//! card under a suggested block, and what the footer says was sent. The
+//! field asks for what its keys and buttons do; nothing here sends a
+//! request or changes the script.
+
+use egui::{
+    Color32, CornerRadius, Frame, Id, Key, Margin, Modifiers, Rect, Response, Role, Sense, Shape,
+    Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+};
+
+use crate::app::ask::Listed;
+use crate::assistant::ask::{AskFailed, Assumed};
+use crate::assistant::provider::Failed;
+use crate::backend::{AskFailure, TestFailed};
+use crate::format::for_display;
+use crate::i18n::{Locale, Msgid, around, fill, gettext, msgid, ngettext};
+use crate::keymap::{Command, Layout, Scope, Written};
+use crate::model::{
+    Action, AskPhase, ConnTabId, SettingsPane, SqlTab, Suggestion, TabId, Workspace,
+};
+use crate::style::Icon;
+use crate::theme::{Look, Palette};
+use crate::typography::{Text, TextRole};
+use crate::ui::Paint;
+use crate::ui::focus::{self, Ring};
+use crate::ui::states::{self, Tone};
+use crate::ui::widgets::{self, ButtonSpec};
+
+/// What the field reads while it is empty, and its accessible name.
+const HINT: Msgid = msgid("Describe the query you want…");
+
+/// The field's corners, and the card's.
+const RADIUS: u8 = 10;
+
+/// The id of the Ask field of the SQL editor `id` in the connection tab
+/// `tab`: the keyboard is in the field while this has it.
+pub fn field_id(tab: ConnTabId, id: TabId) -> Id {
+    Id::unique(("ask-field", tab.0, id.0))
+}
+
+/// Whether the Ask field of `sql` has the keyboard, or takes it as this
+/// frame is drawn: Run's chords are not the script's then. Only where the
+/// field is drawn (`look`).
+pub fn has_keyboard(ctx: &egui::Context, look: &Look, tab: ConnTabId, sql: &SqlTab) -> bool {
+    let Some(ask) = &sql.ask else {
+        return false;
+    };
+    !look.terminal && (ask.focus || ctx.memory(|memory| memory.has_focus(field_id(tab, sql.id))))
+}
+
+/// The line round what stands on the accent's faintest tone: the card's,
+/// and an assumption's.
+fn edge(palette: &Palette) -> Color32 {
+    palette.window.lerp_to_gamma(palette.accent, 0.17)
+}
+
+/// The assistant's mark, `size` across at `center`: a star of four points
+/// and a small one beside it.
+fn mark(ui: &Ui, center: egui::Pos2, size: f32, color: Color32) {
+    // On a 24 point grid, as the icons are drawn.
+    const STARS: [[(f32, f32); 8]; 2] = [
+        [
+            (12.0, 3.0),
+            (13.8, 7.6),
+            (18.0, 9.0),
+            (13.8, 10.4),
+            (12.0, 15.0),
+            (10.2, 10.4),
+            (6.0, 9.0),
+            (10.2, 7.6),
+        ],
+        [
+            (19.0, 15.0),
+            (19.8, 17.2),
+            (22.0, 18.0),
+            (19.8, 18.8),
+            (19.0, 21.0),
+            (18.2, 18.8),
+            (16.0, 18.0),
+            (18.2, 17.2),
+        ],
+    ];
+    let scale = size / 24.0;
+    let stroke = Stroke::new(2.0 * scale, color);
+    for star in STARS {
+        let points = star
+            .iter()
+            .map(|(x, y)| center + vec2(x - 14.0, y - 12.0) * scale)
+            .collect();
+        ui.painter().add(Shape::closed_line(points, stroke));
+    }
+}
+
+/// The toolbar's Ask button: the assistant's mark, the word and the key
+/// that asks, on the accent's faint tone.
+pub(super) struct Button<'a> {
+    pub label: &'a str,
+    pub keys: Option<&'a Written>,
+}
+
+impl Button<'_> {
+    const PAD: f32 = 12.0;
+    const GAP: f32 = 6.0;
+    const MARK: f32 = 13.0;
+
+    fn text(&self, look: &Look, color: Color32) -> Text {
+        Text::one(look, widgets::body(look), self.label, color)
+    }
+
+    fn key_text(&self, look: &Look, color: Color32) -> Option<Text> {
+        let keys = self.keys.filter(|keys| !keys.is_empty())?;
+        Some(Text::one(look, TextRole::Shortcut, keys, color))
+    }
+
+    pub fn width(&self, ui: &Ui, look: &Look) -> f32 {
+        let placeholder = Color32::PLACEHOLDER;
+        let keys = self
+            .key_text(look, placeholder)
+            .map_or(0.0, |keys| Self::GAP + widgets::measure(ui, keys));
+        let word = widgets::measure(ui, self.text(look, placeholder));
+        (2.0 * Self::PAD + Self::MARK + Self::GAP + word + keys).ceil()
+    }
+
+    pub fn show_at(&self, ui: &mut Ui, rect: Rect, look: &Look, palette: &Palette) -> Response {
+        let response = ui.interact(rect, ui.scope_id().with("ask-button"), Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, self.label));
+        let fill = if response.is_pointer_button_down_on() {
+            palette.selection.lerp_to_gamma(palette.accent, 0.12)
+        } else if response.hovered() {
+            palette.selection
+        } else {
+            palette.accent_faint
+        };
+        let corner = CornerRadius::same(look.radius);
+        let line = palette.window.lerp_to_gamma(palette.accent, 0.45);
+        focus::hint(ui, &response, rect, Ring::Outer { radius: corner.nw });
+        ui.painter().rect_filled(rect, corner, fill);
+        ui.painter().rect_stroke(
+            rect,
+            corner,
+            Stroke::new(widgets::hairline(ui), line),
+            StrokeKind::Inside,
+        );
+        let ink = palette.accent_hover;
+        let y = rect.center().y;
+        let mut x = rect.left() + Self::PAD;
+        mark(ui, pos2(x + Self::MARK / 2.0, y), Self::MARK, ink);
+        x += Self::MARK + Self::GAP;
+        x += widgets::paint_text(ui, x, y, self.text(look, ink));
+        if let Some(keys) = self.key_text(look, palette.dim) {
+            widgets::paint_text(ui, x + Self::GAP, y, keys);
+        }
+        response
+    }
+}
+
+/// What a request that brought no statement says: a sentence, and under
+/// it what the provider, the database or the key's place said itself.
+struct Said {
+    sentence: String,
+    raw: Option<String>,
+    failed: bool,
+}
+
+/// The sentence for a provider that did not answer with a statement, and
+/// its own words where it gave any.
+fn provider_said(failed: &Failed) -> (Msgid, Option<&String>) {
+    match failed {
+        Failed::Refused { said } => (msgid("The provider refused the API key."), said.as_ref()),
+        Failed::Unreachable => (msgid("The provider could not be reached."), None),
+        Failed::TimedOut(_) => (msgid("The provider did not answer in time."), None),
+        Failed::Status { status: 429, said } => (
+            msgid("The provider's rate limit was reached. Try again in a moment."),
+            said.as_ref(),
+        ),
+        Failed::Status { said, .. } => {
+            (msgid("The provider answered with an error."), said.as_ref())
+        }
+        Failed::Unreadable => (msgid("The provider answered with an error."), None),
+    }
+}
+
+fn said(phase: &AskPhase, locale: Locale) -> Option<Said> {
+    let (sentence, raw) = match phase {
+        AskPhase::Typing | AskPhase::NotSetUp | AskPhase::Waiting { .. } => return None,
+        AskPhase::Said(text) => {
+            return Some(Said {
+                sentence: for_display(text.trim()),
+                raw: None,
+                failed: false,
+            });
+        }
+        AskPhase::Failed(failure) => match failure {
+            AskFailure::Key(TestFailed::Keyring(words) | TestFailed::Command(words)) => {
+                (msgid("The API key could not be read."), Some(words))
+            }
+            // The field says a missing key as "not set up": this is what
+            // is left to say where one reaches here all the same.
+            AskFailure::Key(TestFailed::NoKey) => (msgid("The API key could not be read."), None),
+            AskFailure::Key(TestFailed::Provider(failed))
+            | AskFailure::Ask(AskFailed::Provider(failed)) => provider_said(failed),
+            AskFailure::Ask(AskFailed::Declined) => {
+                (msgid("The assistant declined this request."), None)
+            }
+            AskFailure::Ask(AskFailed::CutOff) => (
+                msgid("The answer was cut off before it was finished."),
+                None,
+            ),
+            AskFailure::Ask(AskFailed::Shape) => (msgid("The answer could not be read."), None),
+            AskFailure::Schema(words) => {
+                (msgid("The tables' schema could not be read."), Some(words))
+            }
+            // A cancelled request gives the line back to type.
+            AskFailure::Cancelled => return None,
+        },
+    };
+    let raw = raw
+        .map(|raw| for_display(raw.trim()))
+        .filter(|raw| !raw.is_empty());
+    Some(Said {
+        sentence: sentence.say(locale).into_owned(),
+        raw,
+        failed: true,
+    })
+}
+
+/// What the band draws with, and whose field it is.
+struct Skin<'a> {
+    tab: ConnTabId,
+    id: TabId,
+    locale: Locale,
+    look: &'a Look,
+    palette: &'a Palette,
+}
+
+impl Skin<'_> {
+    fn say(&self, text: Msgid) -> String {
+        text.say(self.locale).into_owned()
+    }
+
+    fn close(&self) -> Action {
+        Action::CloseAsk {
+            tab: self.tab,
+            sql_tab: self.id,
+        }
+    }
+
+    /// Settings › AI assistant, and the field closed behind it.
+    fn set_up(&self) -> [Action; 2] {
+        [
+            Action::ShowSettingsPane(SettingsPane::Assistant),
+            self.close(),
+        ]
+    }
+
+    fn label(&self, ui: &mut Ui, role: TextRole, text: &str, color: Color32) -> Response {
+        Text::one(self.look, role, text, color)
+            .wrap(ui.available_width())
+            .layout(ui.ctx())
+            .label(ui)
+    }
+}
+
+/// The Ask field of the SQL editor `id`, at the top of `room`, while it
+/// is open: the line to type, the Context line under it, and under those
+/// what the field says (no provider is set up, a request failed, the
+/// assistant wrote no statement). Returns how much of `room`'s height it
+/// took, and what its keys and buttons ask for. The field edits its line
+/// in place. The terminal look draws none of it.
+pub(super) fn band(
+    ui: &mut Ui,
+    paint: Paint,
+    tab: ConnTabId,
+    id: TabId,
+    workspace: &mut Workspace,
+    room: Rect,
+) -> (f32, Vec<Action>) {
+    let Paint {
+        locale,
+        palette,
+        look,
+    } = paint;
+    let mut actions = Vec::new();
+    let open = workspace.sql_tab(id).is_some_and(|sql| sql.ask.is_some());
+    if look.terminal || !open {
+        return (0.0, actions);
+    }
+    // The names the tree has listed, as a request for the line would
+    // send them: read each frame, and nothing is asked of anyone.
+    let listed = Listed::of(workspace);
+    let Some(sql) = workspace.sql_tab_mut(id) else {
+        return (0.0, actions);
+    };
+    let again = sql.suggested().is_some();
+    let SqlTab {
+        ask,
+        text,
+        focus_editor,
+        ..
+    } = sql;
+    let Some(ask) = ask.as_mut() else {
+        return (0.0, actions);
+    };
+    let skin = Skin {
+        tab,
+        id,
+        locale,
+        look: &look,
+        palette: &palette,
+    };
+    let field = field_id(tab, id);
+    if std::mem::take(&mut ask.focus) {
+        // Before the field is added: what this frame types is its text
+        // already, and its Esc closes it. The script, asked to take the
+        // keyboard in the same frame (a tab just opened), leaves it.
+        *focus_editor = false;
+        ui.memory_mut(|memory| memory.request_focus(field));
+        ui.ctx().request_repaint();
+    }
+    // Enter and Esc are the field's while it has the keyboard, read
+    // before it: it keeps the keyboard through both. In the two frames
+    // after it took the keyboard egui still lets go of it on Esc, as the
+    // frame starts (the field's say on that starts a frame late): that
+    // Esc is the field's too.
+    let has_keys = ui.memory(|memory| {
+        memory.has_focus(field)
+            || (memory.had_focus_last_frame(field) && memory.focused().is_none())
+    });
+    if has_keys {
+        let (enter, escape) = ui.input_mut(|input| {
+            (
+                input.consume_key(Modifiers::NONE, Key::Enter),
+                input.consume_key(Modifiers::NONE, Key::Escape),
+            )
+        });
+        if escape {
+            actions.push(skin.close());
+        } else if enter {
+            match ask.phase {
+                AskPhase::NotSetUp => actions.extend(skin.set_up()),
+                AskPhase::Waiting { .. } => {}
+                AskPhase::Typing | AskPhase::Said(_) | AskPhase::Failed(_) => {
+                    actions.push(Action::SendAsk { tab, sql_tab: id });
+                }
+            }
+        }
+    }
+    // 16 at the sides and 12 over it, on the editor's ground.
+    let inner = Rect::from_min_max(
+        pos2(room.left() + 16.0, room.top() + 12.0),
+        pos2(room.right() - 16.0, room.bottom()),
+    );
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .id_salt(("ask-band", tab.0, id.0))
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    child.set_clip_rect(room.intersect(ui.clip_rect()));
+    child.spacing_mut().item_spacing = vec2(0.0, 0.0);
+    let ui = &mut child;
+
+    let top = ui.cursor().top();
+    let ground = ui.painter().add(Shape::Noop);
+    let response = line(ui, ask, again, &skin);
+    // Esc does not take the keyboard from the field: it is read above,
+    // and closes it. Tab moves on, as from any field.
+    ui.memory_mut(|memory| {
+        memory.set_focus_lock_filter(
+            field,
+            egui::EventFilter {
+                tab: false,
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: true,
+            },
+        );
+    });
+    // The tables the line and the script name, as the line stands now.
+    let lined = ask.phase != AskPhase::NotSetUp;
+    if lined {
+        let from = ui.cursor().top();
+        let ground = ui.painter().add(Shape::Noop);
+        context(ui, &listed, &ask.line, text, &skin);
+        let rect = Rect::from_min_max(
+            pos2(inner.left(), from),
+            pos2(inner.right(), ui.cursor().top()),
+        );
+        let corner = CornerRadius {
+            nw: 0,
+            ne: 0,
+            sw: RADIUS,
+            se: RADIUS,
+        };
+        ui.painter()
+            .set(ground, Shape::rect_filled(rect, corner, palette.panel));
+        widgets::hline(ui, rect.x_range(), from + 0.5, palette.surface_hover);
+    }
+    let bar = Rect::from_min_max(
+        pos2(inner.left(), top),
+        pos2(inner.right(), ui.cursor().top()),
+    );
+    let corner = CornerRadius::same(RADIUS);
+    ui.painter()
+        .set(ground, Shape::rect_filled(bar, corner, palette.window));
+    // With the keyboard, the accent's line, and its halo where the keys
+    // are shown: not where no provider is set up, whose field takes no
+    // line.
+    let line = match lined && response.has_focus() {
+        true => palette.accent,
+        false => palette.border,
+    };
+    ui.painter()
+        .rect_stroke(bar, corner, Stroke::new(1.0, line), StrokeKind::Inside);
+    let ring = match lined {
+        true => Ring::Field { radius: RADIUS },
+        false => Ring::Own,
+    };
+    focus::hint(ui, &response, bar, ring);
+
+    match &ask.phase {
+        AskPhase::NotSetUp => not_set_up(ui, &skin, &mut actions),
+        phase => {
+            if let Some(said) = said(phase, locale) {
+                says(ui, &said, &skin);
+            }
+        }
+    }
+    // The script keeps 8 over its first line: 10 under the band, as
+    // drawn. And the editor keeps a few lines whatever the band says.
+    let used = ui.min_rect().bottom() + 2.0 - room.top();
+    (used.min((room.height() - 120.0).max(0.0)), actions)
+}
+
+/// The field's first row: the assistant's mark, the line, and at its
+/// right what its keys do. While a request is out the mark is a spinner
+/// and the line is read, not typed. Returns the response of what has the
+/// keyboard there.
+fn line(ui: &mut Ui, ask: &mut crate::model::Ask, again: bool, skin: &Skin<'_>) -> Response {
+    let (look, palette, locale) = (skin.look, skin.palette, skin.locale);
+    let role = widgets::body(look);
+    let height = role.row_height(ui.ctx(), look.faces);
+    let (row, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height + 20.0), Sense::hover());
+    let y = row.center().y;
+    let left = row.left() + 12.0;
+    let waiting = matches!(ask.phase, AskPhase::Waiting { .. });
+    let spot = pos2(left + 7.5, y);
+    if waiting {
+        let ring = Rect::from_center_size(spot, vec2(12.0, 12.0));
+        states::spinner(ui, ring, palette.accent, palette);
+    } else {
+        let ink = match ask.phase {
+            AskPhase::NotSetUp => palette.faint,
+            _ => palette.accent,
+        };
+        mark(ui, spot, 15.0, ink);
+    }
+    // What the keys do, where there is room for it beside a line.
+    let layout = Layout::of(look);
+    let key = |keys: &'static str| crate::keymap::written(layout, keys);
+    let keys = match ask.phase {
+        AskPhase::NotSetUp => None,
+        AskPhase::Waiting { .. } => Some(msgid("writing… {esc}")),
+        _ if again => Some(msgid("{enter} ask again · {esc} close")),
+        _ => Some(msgid("{enter} ask · {esc} close")),
+    };
+    let keys = keys.map(|keys| {
+        fill(
+            &keys.say(locale),
+            &[("{enter}", &key("enter")), ("{esc}", &key("esc"))],
+        )
+    });
+    let mut right = row.right() - 12.0;
+    if let Some(keys) = keys {
+        let width = TextRole::FieldLabel.width(ui.ctx(), look.faces, &keys);
+        if right - width - 10.0 - (left + 25.0) >= 160.0 {
+            let text = Text::one(look, TextRole::FieldLabel, &keys, palette.dim);
+            widgets::paint_label(ui, right - width, y, text);
+            right -= width + 10.0;
+        }
+    }
+    let place = Rect::from_min_max(
+        pos2(left + 25.0, y - height / 2.0),
+        pos2(right.max(left + 25.0), y + height / 2.0),
+    );
+    let field = field_id(skin.tab, skin.id);
+    let hint = skin.say(HINT);
+    if waiting || ask.phase == AskPhase::NotSetUp {
+        // Read, not typed: it keeps the keyboard, for Esc.
+        let (words, ink) = match waiting {
+            true => (for_display(&ask.line), palette.text),
+            false => (hint, palette.faint),
+        };
+        let response = ui.interact(place, field, Sense::focusable_noninteractive());
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &words));
+        let text = Text::one(look, role, &words, ink).layout(ui.ctx());
+        text.paint_left(&ui.painter().with_clip_rect(place), place.left(), y);
+        return response;
+    }
+    let mut child = ui.new_child(UiBuilder::new().max_rect(place));
+    let placeholder = Text::one(look, role, &hint, palette.faint).layout(child.ctx());
+    let output = egui::TextEdit::singleline(&mut ask.line)
+        .id(field)
+        .font(role.font_id(look.faces))
+        .frame(Frame::NONE)
+        .margin(Margin::ZERO)
+        .desired_width(place.width())
+        .text_color(palette.text)
+        .hint_text(placeholder.galley)
+        .show(&mut child);
+    let response = output.response.response;
+    response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &hint));
+    response
+}
+
+/// The Context line: the tables whose columns a request for `line` over
+/// `script` would send, how many names go beside them, and what never
+/// goes.
+fn context(ui: &mut Ui, listed: &Listed, line: &str, script: &str, skin: &Skin<'_>) {
+    let (palette, locale) = (skin.palette, skin.locale);
+    let tables = listed.named(line, script);
+    let names = listed
+        .known
+        .len()
+        .min(crate::assistant::payload::MAX_NAMES)
+        .saturating_sub(tables.len());
+    let role = TextRole::Secondary;
+    Frame::new()
+        .inner_margin(Margin::symmetric(12, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+            ui.spacing_mut().interact_size.y = 20.0;
+            let row = ui.available_width();
+            ui.horizontal_wrapped(|ui| {
+                skin.label(ui, role, &skin.say(msgid("Context")), palette.dim);
+                for (object, _) in &tables {
+                    let name = match object.schema == listed.home {
+                        true => object.name.clone(),
+                        false => format!("{}.{}", object.schema, object.name),
+                    };
+                    let name = crate::format::display_safe(&name);
+                    Frame::new()
+                        .fill(palette.window)
+                        .stroke(Stroke::new(1.0, palette.border))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin::symmetric(7, 1))
+                        .show(ui, |ui| {
+                            skin.label(ui, TextRole::ValueTag, &name, palette.text);
+                        });
+                }
+                if names > 0 {
+                    let more = ngettext(locale, "+ {n} table name", "+ {n} table names", names)
+                        .replace("{n}", &crate::i18n::number(locale, names));
+                    skin.label(ui, role, &more, palette.secondary);
+                }
+                // A dot stays with what it comes before, on its row.
+                let never = msgid("hidden tables and masked values are never sent");
+                for (words, ink) in [
+                    (msgid("schema only"), palette.secondary),
+                    (never, palette.dim),
+                ] {
+                    let words = skin.say(words);
+                    let needs = role.width(ui.ctx(), skin.look.faces, &words) + 16.0;
+                    let wraps = needs > ui.available_size_before_wrap().x && needs <= row;
+                    if wraps {
+                        ui.end_row();
+                    }
+                    ui.horizontal(|ui| {
+                        // A row does not start with a dot.
+                        if !wraps {
+                            skin.label(ui, role, "·", palette.faint);
+                        }
+                        skin.label(ui, role, &words, ink);
+                    });
+                }
+            });
+        });
+}
+
+/// Under the field where no provider is set up: what Ask is, the way to
+/// Settings, and what works without it.
+fn not_set_up(ui: &mut Ui, skin: &Skin<'_>, actions: &mut Vec<Action>) {
+    let (look, palette) = (skin.look, skin.palette);
+    ui.add_space(12.0);
+    let title = msgid("Connect an AI provider to write queries in plain language");
+    skin.label(ui, TextRole::UiBodySemibold, &skin.say(title), palette.text);
+    ui.add_space(6.0);
+    let about = msgid(
+        "Add your Anthropic API key. Only the schema is sent unless you allow more for a \
+         connection. OpenAI and local models are coming soon.",
+    );
+    skin.label(ui, TextRole::UiBody, &skin.say(about), palette.secondary);
+    ui.add_space(12.0);
+    let (set_up, not_now) = (skin.say(msgid("Set up AI…")), skin.say(msgid("Not now")));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let primary = ButtonSpec::new(&set_up).primary().padding(14.0);
+        if primary.show(ui, 30.0, look, palette).clicked() {
+            actions.extend(skin.set_up());
+        }
+        let quiet = ButtonSpec::new(&not_now).quiet();
+        if quiet.show(ui, 30.0, look, palette).clicked() {
+            actions.push(skin.close());
+        }
+    });
+    ui.add_space(12.0);
+    let without = msgid("Explain and the plan tree work without AI.");
+    skin.label(ui, TextRole::Secondary, &skin.say(without), palette.dim);
+    ui.add_space(4.0);
+}
+
+/// Under the field: what came of a request that brought no statement.
+fn says(ui: &mut Ui, said: &Said, skin: &Skin<'_>) {
+    let (look, palette) = (skin.look, skin.palette);
+    ui.add_space(10.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if said.failed {
+            let ink = Tone::Danger.color(palette);
+            let role = widgets::body(look);
+            let line = role.row_height(ui.ctx(), look.faces);
+            let (rect, _) = ui.allocate_exact_size(vec2(14.0, line), Sense::hover());
+            Icon::CircleAlert
+                .image(ink, 14.0)
+                .paint_at(ui, Rect::from_center_size(rect.center(), vec2(14.0, 14.0)));
+        }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            skin.label(ui, widgets::body(look), &said.sentence, palette.text);
+            if let Some(raw) = &said.raw {
+                skin.label(ui, TextRole::Secondary, raw, palette.dim);
+            }
+        });
+    });
+    ui.add_space(4.0);
+}
+
+/// One assumption as its chip reads it: the request's words, what they
+/// were read as (`true`: in the code face), and for a guess that it is
+/// one.
+fn assumption(assumed: &Assumed, locale: Locale) -> Vec<(bool, String)> {
+    let phrase = for_display(assumed.phrase.trim());
+    let reading = for_display(assumed.reading.trim());
+    let mut pieces = Vec::new();
+    if phrase.is_empty() {
+        pieces.push((true, reading));
+    } else {
+        // Translators: {phrase} is a few words of the person's request,
+        // {reading} the column or condition they were read as.
+        let read = gettext(locale, "\"{phrase}\" → {reading}");
+        let (before, after) = around(&read, "{reading}");
+        pieces.push((false, before.replace("{phrase}", &phrase)));
+        pieces.push((true, reading));
+        pieces.push((false, after.replace("{phrase}", &phrase)));
+    }
+    if assumed.guess {
+        // Translators: {assumed} is what the assistant took for granted,
+        // such as "ebook" → kind = 'ebook'.
+        let guess = gettext(locale, "{assumed} · a guess: values are not sent");
+        let (before, after) = around(&guess, "{assumed}");
+        pieces.insert(0, (false, before.to_owned()));
+        pieces.push((false, after.to_owned()));
+    }
+    pieces.retain(|(_, text)| !text.is_empty());
+    pieces
+}
+
+/// The card under the block the assistant suggested: what the statement
+/// does, what was taken for granted, and Accept, Accept and run and
+/// Discard with their keys. Accept and run cannot be pressed for a block
+/// the assistant flagged as changing data. Returns what a button asks
+/// for.
+pub(super) fn card(
+    ui: &mut Ui,
+    paint: Paint,
+    tab: ConnTabId,
+    sql_tab: TabId,
+    suggestion: &Suggestion,
+) -> Vec<Action> {
+    let Paint {
+        locale,
+        palette,
+        look,
+    } = paint;
+    let skin = Skin {
+        tab,
+        id: sql_tab,
+        locale,
+        look: &look,
+        palette: &palette,
+    };
+    let mut actions = Vec::new();
+    Frame::new()
+        .fill(palette.accent_faint)
+        .stroke(Stroke::new(1.0, edge(&palette)))
+        .corner_radius(CornerRadius::same(RADIUS))
+        .inner_margin(Margin::symmetric(14, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = vec2(6.0, 8.0);
+            let says = for_display(suggestion.says.trim());
+            if !says.is_empty() {
+                skin.label(ui, widgets::body(&look), &says, palette.text);
+            }
+            if !suggestion.assumed.is_empty() {
+                let width = ui.available_width();
+                ui.spacing_mut().interact_size.y = 24.0;
+                ui.horizontal_wrapped(|ui| {
+                    let heading = skin.say(msgid("Assumed"));
+                    skin.label(ui, TextRole::Secondary, &heading, palette.dim);
+                    for assumed in &suggestion.assumed {
+                        chip(ui, assumed, width, &skin);
+                    }
+                });
+            }
+            ui.add_space(2.0);
+            buttons(ui, suggestion.changes_data, &skin, &mut actions);
+        });
+    actions
+}
+
+/// An assumption's chip, no wider than `width`: a guess on the warning's
+/// tone, in its ink.
+fn chip(ui: &mut Ui, assumed: &Assumed, width: f32, skin: &Skin<'_>) {
+    let (look, palette) = (skin.look, skin.palette);
+    let (fill, line, ink) = if assumed.guess {
+        (
+            Tone::Warning.fill(look, palette),
+            Tone::Warning.line(look, palette),
+            Tone::Warning.color(palette),
+        )
+    } else {
+        (palette.window, edge(palette), palette.text)
+    };
+    let mut text = Text::new(look);
+    for (code, piece) in assumption(assumed, skin.locale) {
+        let role = match code {
+            true => TextRole::MonoSecondary,
+            false => TextRole::Secondary,
+        };
+        text = text.add(role, &piece, ink);
+    }
+    let laid = text.wrap((width - 18.0).max(40.0)).layout(ui.ctx());
+    // A chip that does not fit beside the last starts a row.
+    if laid.width() + 18.0 > ui.available_size_before_wrap().x {
+        ui.end_row();
+    }
+    Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, line))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            laid.label(ui);
+        });
+}
+
+/// The card's buttons: Accept and Accept and run at the left, Discard at
+/// the right, or under them where the card is too narrow for one row.
+fn buttons(ui: &mut Ui, changes_data: bool, skin: &Skin<'_>, actions: &mut Vec<Action>) {
+    let (look, palette, tab, sql_tab) = (skin.look, skin.palette, skin.tab, skin.id);
+    let key = |command| crate::ui::keys::written_in(ui.ctx(), look, command, Scope::SqlEditor);
+    let keys = [
+        key(Command::AcceptAi),
+        key(Command::AcceptAiAndRun),
+        key(Command::DiscardAi),
+    ];
+    let labels = [
+        skin.say(msgid("Accept")),
+        skin.say(msgid("Accept and run")),
+        skin.say(msgid("Discard")),
+    ];
+    let reason = skin.say(msgid(
+        "This statement changes data. Accept it, then run it yourself.",
+    ));
+    let accept = ButtonSpec::new(&labels[0]).primary().shortcut(&keys[0]);
+    let run = ButtonSpec::new(&labels[1]).shortcut(&keys[1]);
+    let run = if changes_data {
+        run.disabled(&reason)
+    } else {
+        run
+    };
+    let discard = ButtonSpec::new(&labels[2]).quiet().shortcut(&keys[2]);
+    let widths = [
+        accept.width(ui, look),
+        run.width(ui, look),
+        discard.width(ui, look),
+    ];
+    let (gap, height) = (8.0, 28.0);
+    let room = ui.available_width();
+    let lead = widths[0] + gap + widths[1];
+    let one_row = lead + gap + widths[2] <= room;
+    let rows = if one_row { 1.0 } else { 2.0 };
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(room, rows * height + (rows - 1.0) * gap),
+        Sense::hover(),
+    );
+    let place = |x: f32, y: f32, width: f32| Rect::from_min_size(pos2(x, y), vec2(width, height));
+    let (left, top) = (rect.left(), rect.top());
+    if accept
+        .show_at(ui, place(left, top, widths[0]), look, palette)
+        .clicked()
+    {
+        let run = false;
+        actions.push(Action::AcceptAi { tab, sql_tab, run });
+    }
+    let beside = place(left + widths[0] + gap, top, widths[1]);
+    if run.show_at(ui, beside, look, palette).clicked() && !changes_data {
+        let run = true;
+        actions.push(Action::AcceptAi { tab, sql_tab, run });
+    }
+    let last = if one_row {
+        place(rect.right() - widths[2], top, widths[2])
+    } else {
+        place(left, top + height + gap, widths[2])
+    };
+    if discard.show_at(ui, last, look, palette).clicked() {
+        actions.push(Action::DiscardAi { tab, sql_tab });
+    }
+}
+
+/// What the footer says of the request that brought `suggestion`: whose
+/// key asked, and what went, what it cost and how long it took.
+pub(super) fn sent(suggestion: &Suggestion, locale: Locale) -> (String, String) {
+    let tables = suggestion.sent.tables.len();
+    let schema = ngettext(
+        locale,
+        "{n} table, schema only",
+        "{n} tables, schema only",
+        tables,
+    )
+    .replace("{n}", &crate::i18n::number(locale, tables));
+    let tokens = |count: u64| crate::i18n::numbers::compact_count(locale, count);
+    let facts = fill(
+        &gettext(locale, "{schema} · {in} tokens in · {out} out · {took}"),
+        &[
+            ("{schema}", &schema),
+            ("{in}", &tokens(suggestion.used.tokens_in)),
+            ("{out}", &tokens(suggestion.used.tokens_out)),
+            ("{took}", &crate::format::elapsed(locale, suggestion.took)),
+        ],
+    );
+    let whose = gettext(locale, "Claude · your API key").into_owned();
+    (whose, facts)
+}

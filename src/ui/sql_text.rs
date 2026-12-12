@@ -318,6 +318,39 @@ fn insert_completion(ctx: &egui::Context, id: Id, sql_tab: &mut SqlTab) -> bool 
     true
 }
 
+/// Makes what the app did to the script since the last frame (a block the
+/// assistant suggested put under it, or one taken out again) one step of
+/// the field's undo history (see `outside_edit`): `pending_block` is the
+/// script as it stood before. Undo takes a block out again, or brings a
+/// discarded one back as the script's own text, and redo does the other.
+/// Returns whether there was such a change.
+fn pending_block(ctx: &egui::Context, id: Id, sql_tab: &mut SqlTab) -> bool {
+    let Some(script) = sql_tab.pending_block.take() else {
+        return false;
+    };
+    if script == sql_tab.text {
+        return false;
+    }
+    let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    // Where the cursor stood in the script before: a field never focused
+    // has none, and its script's end stands for it.
+    let end = script.chars().count();
+    let before = state.cursor.char_range().map_or_else(
+        || CCursorRange::one(CCursor::new(end)),
+        |range| {
+            let at = |cursor: CCursor| CCursor::new(cursor.index.0.min(end));
+            CCursorRange::two(at(range.secondary), at(range.primary))
+        },
+    );
+    let at = sql_tab.go_to.unwrap_or(sql_tab.cursor);
+    let at = sql_tab.text.floor_char_boundary(at.min(sql_tab.text.len()));
+    let after = CCursorRange::one(CCursor::new(char_index(&sql_tab.text, at)));
+    let (before, after) = ((before, script), (after, sql_tab.text.clone()));
+    outside_edit(&mut state, ctx.input(|input| input.time), &before, &after);
+    egui::TextEdit::store_state(ctx, id, state);
+    true
+}
+
 /// Whether `event` is text typed into the field, as it takes it: it
 /// ignores an empty text and a line ending (Enter is a key), and an empty
 /// commit of an input method.
@@ -448,6 +481,11 @@ struct Edited {
     typed: bool,
     /// `:` typed in vim's normal or visual mode.
     prompt: bool,
+    /// The app changed the script since the last frame: a block the
+    /// assistant suggested went under it, or came out.
+    landed: bool,
+    /// What the card under a suggested block asks for.
+    asked: Vec<Action>,
     /// The field's own.
     response: egui::Response,
 }
@@ -582,7 +620,9 @@ pub fn show(
     let listing = sql_tab.completion.as_ref().is_some_and(|list| !list.accept);
     let hold_escape = listing || sql_tab.suggested().is_some();
     let field = shown.field((editor, &name), &gutter, dialect, hold_escape, false);
-    let (mut edited, place) = draw_text(ui, sql_tab, (&field, &gutter), locale);
+    let card = Some((tab, paint));
+    let (mut edited, place) = draw_text(ui, sql_tab, (&field, &gutter), locale, card);
+    actions.append(&mut edited.asked);
     // The open completion list, and the characters its word starts and
     // ends at. (After the field drew: a list whose row was accepted went
     // in there and is off the tab, so the one here is open.)
@@ -600,6 +640,20 @@ pub fn show(
     let starts = line_rows(&edited.galley);
     let statement = sql::statement_at(&parsed.statements, sql_tab.cursor)
         .and_then(|statement| edited.span(&starts, &statement_lines(statement)));
+    // The lines of the block the assistant suggested, and their rows.
+    // (The terminal look marks them its own way.)
+    let block = sql_tab
+        .suggested()
+        .filter(|_| !shown.look.terminal)
+        .and_then(|suggestion| {
+            let line_of = |byte: usize| {
+                let before = sql_tab.text.get(..byte)?;
+                Some(before.bytes().filter(|b| *b == b'\n').count() + 1)
+            };
+            let lines = line_of(suggestion.range.start)?..=line_of(suggestion.range.end)?;
+            let rows = edited.span(&starts, &lines)?;
+            Some((lines, rows))
+        });
     if edited.focused && tree_has_arrows {
         actions.push(Action::SqlEditorFocused { tab, sql_tab: id });
     }
@@ -624,6 +678,7 @@ pub fn show(
         cursor: cursor_line,
         error: error_line,
         statement,
+        block,
     };
     draw_lines(ui, &shown, &gutter, &place, &edited, &lines, false);
     actions
@@ -648,7 +703,7 @@ pub fn preview(
     let gutter = Gutter::new(ui, &shown.look, lines, shown.numbering.shown());
     let name = gettext(locale, "Editor preview");
     let field = shown.field((id, &name), &gutter, Dialect::Postgres, false, true);
-    let (edited, place) = draw_text(ui, sql_tab, (&field, &gutter), locale);
+    let (edited, place) = draw_text(ui, sql_tab, (&field, &gutter), locale, None);
     let starts = line_rows(&edited.galley);
     let (cursor_line, _) = sql_tab.line_col();
     let lines = Lines {
@@ -656,6 +711,7 @@ pub fn preview(
         cursor: cursor_line,
         error: None,
         statement: None,
+        block: None,
     };
     draw_lines(ui, &shown, &gutter, &place, &edited, &lines, true);
     // The rows as laid out, with the field's 8 above and under them.
@@ -672,12 +728,15 @@ pub fn preview_height(ui: &Ui, look: &Look, text: &str) -> f32 {
 }
 
 /// The editor's text field, scrolling beside the gutter, and the gutter's
-/// press (not the preview's).
+/// press (not the preview's). With `card` (the editor's connection tab,
+/// and what it draws with), the card of a block the assistant suggested
+/// stands under the script and scrolls with it.
 fn draw_text(
     ui: &mut Ui,
     sql_tab: &mut SqlTab,
     (field, gutter): (&Field<'_>, &Gutter),
     locale: Locale,
+    card: Option<(ConnTabId, Paint)>,
 ) -> (Edited, Place) {
     let pane = ui.max_rect();
     let editor = field.id;
@@ -692,7 +751,19 @@ fn draw_text(
     let scrolled = egui::ScrollArea::new([!field.wraps, true])
         .id_salt("scroll")
         .auto_shrink([false, false])
-        .show(&mut child, |ui| edit(ui, sql_tab, field));
+        .show(&mut child, |ui| {
+            let mut edited = edit(ui, sql_tab, field);
+            if let Some((tab, paint)) = card
+                && carded(sql_tab, field)
+            {
+                let across = egui::Rangef::new(
+                    text_pane.left() + f32::from(field.left),
+                    text_pane.right() - 16.0,
+                );
+                suggestion_card(ui, sql_tab, &mut edited, across, (tab, paint));
+            }
+            edited
+        });
     ui.data_mut(|data| data.insert_temp(editor, ScrollId(scrolled.id)));
     let mut edited = scrolled.inner;
     let place = Place {
@@ -740,14 +811,58 @@ fn draw_text(
     (edited, place)
 }
 
+/// Whether the card of a suggested block stands under `sql_tab`'s script
+/// in `field`: the field then ends at its last line, where it fills its
+/// pane else. Not in the terminal look, which draws the block its own
+/// way.
+fn carded(sql_tab: &SqlTab, field: &Field<'_>) -> bool {
+    !field.read_only && !field.look.terminal && sql_tab.suggested().is_some()
+}
+
+/// The card of the block the assistant suggested, under the script and
+/// `across` the pane: it stays put when a long line scrolls sideways. It
+/// is brought into view in the frame its block lands. What its buttons
+/// ask for goes to `edited`.
+fn suggestion_card(
+    ui: &mut Ui,
+    sql_tab: &SqlTab,
+    edited: &mut Edited,
+    across: egui::Rangef,
+    (tab, paint): (ConnTabId, Paint),
+) {
+    let Some(suggestion) = sql_tab.suggested() else {
+        return;
+    };
+    // 10 under the block's last line, and 12 under the card.
+    let under = edited.response.rect.bottom();
+    let place = Rect::from_x_y_ranges(across, egui::Rangef::new(under + 10.0, f32::INFINITY));
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("suggestion")
+            .max_rect(place)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    edited.asked = super::ask::card(&mut child, paint, tab, sql_tab.id, suggestion);
+    let drawn = child.min_rect();
+    // The scrolled content grows by the card: a sliver down its side.
+    let left = ui.max_rect().left();
+    let sliver = Rect::from_min_max(pos2(left, under), pos2(left + 1.0, drawn.bottom() + 12.0));
+    ui.allocate_rect(sliver, Sense::hover());
+    if edited.landed {
+        ui.scroll_to_rect(drawn.expand(8.0), None);
+    }
+}
+
 /// What the gutter and the bands mark: each line's first row, the
-/// cursor's line, the line of the last run's error, and the rows of the
-/// statement Run executes.
+/// cursor's line, the line of the last run's error, the rows of the
+/// statement Run executes, and the lines and rows of a block the
+/// assistant suggested.
 struct Lines<'a> {
     starts: &'a [usize],
     cursor: usize,
     error: Option<usize>,
     statement: Option<egui::Rangef>,
+    block: Option<(RangeInclusive<usize>, egui::Rangef)>,
 }
 
 /// Behind the text, the statement's band and bar and the cursor's line;
@@ -786,9 +901,19 @@ fn draw_lines(
         };
         behind.push(fill(across(pane.x_range(), y), color));
     }
+    // A suggested block's lines stand on the green of what is new, the
+    // gutter included, over the band and the cursor's line.
+    if let Some((_, y)) = &lines.block {
+        let wash = crate::ui::states::Tone::Success.fill(look, palette);
+        behind.push(fill(across(pane.x_range(), *y), wash));
+    }
+    let bar = egui::Rangef::new(pane.left() + gutter.bar.min, pane.left() + gutter.bar.max);
     if let Some(y) = lines.statement {
-        let bar = egui::Rangef::new(pane.left() + gutter.bar.min, pane.left() + gutter.bar.max);
         behind.push(fill(across(bar, y), bar_color(look, palette)));
+    }
+    // And its bar is green, whatever statement the cursor is in.
+    if let Some((_, y)) = &lines.block {
+        behind.push(fill(across(bar, *y), palette.success));
     }
     ui.painter().set(place.backdrop, Shape::Vec(behind));
     // The numbers of the rows in sight, where the gutter has numbers.
@@ -809,8 +934,14 @@ fn draw_lines(
             continue;
         };
         let line = line + 1;
+        let suggested = lines
+            .block
+            .as_ref()
+            .is_some_and(|(block, _)| block.contains(&line));
         let color = if lines.error == Some(line) {
             palette.danger
+        } else if suggested {
+            palette.success
         } else if line == lines.cursor {
             // The terminal's one absolute number stands out.
             if look.terminal {
@@ -1869,6 +2000,9 @@ fn edit(ui: &mut Ui, sql_tab: &mut SqlTab, field: &Field<'_>) -> Edited {
     // What waited from the frame before goes first.
     restore_later(ui, field);
     let inserted = insert_completion(ui.ctx(), field.id, sql_tab);
+    // A block put under the script, or taken out, since the last frame:
+    // one step of the undo history.
+    let landed = !field.read_only && pending_block(ui.ctx(), field.id, sql_tab);
     let focus = std::mem::take(&mut sql_tab.focus_editor);
     // Vim's normal and visual modes take the frame's keys before the
     // field, and the edits that follow, before Tab and the pairs read it.
@@ -1918,8 +2052,14 @@ fn edit(ui: &mut Ui, sql_tab: &mut SqlTab, field: &Field<'_>) -> Edited {
     let line = ui.fonts_mut(|fonts| fonts.row_height(&font)) + ui.spacing().extra_text_line_spacing;
     let (top, least_bottom) = (8.0, 8.0);
     let room = (ui.available_height() - top - least_bottom).max(line);
-    let rows = (room / line).floor();
-    let bottom = (least_bottom + room - rows * line).floor();
+    // With a suggested block's card under the script, the field ends at
+    // its last line: the card follows it.
+    let (rows, bottom) = if carded(sql_tab, field) {
+        (1.0, 0.0)
+    } else {
+        let rows = (room / line).floor();
+        (rows, (least_bottom + room - rows * line).floor())
+    };
     let margin = Margin {
         left: field.left,
         right: 16,
@@ -2097,6 +2237,8 @@ fn edit(ui: &mut Ui, sql_tab: &mut SqlTab, field: &Field<'_>) -> Edited {
     Edited {
         typed,
         prompt,
+        landed,
+        asked: Vec::new(),
         response: output.response.response.clone(),
         focused: output.response.has_focus(),
         origin: output.galley_pos,
