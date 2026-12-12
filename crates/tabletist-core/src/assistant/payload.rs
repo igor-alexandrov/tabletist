@@ -33,8 +33,9 @@ pub struct Table {
     pub structure: Structure,
 }
 
-/// What a request sends of the schema, and what it left out.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What a request sends of the schema, and what it left out. Its `Debug`
+/// prints the text's length, not the text.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Sent {
     /// The schema as the provider reads it.
     pub text: String,
@@ -47,6 +48,18 @@ pub struct Sent {
     /// Masked columns that went as name and type, as `table.column`, with
     /// the schema before it for a table outside the home schema.
     pub masked: Vec<String>,
+}
+
+impl std::fmt::Debug for Sent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sent")
+            .field("text", &self.text.len())
+            .field("tables", &self.tables.len())
+            .field("names", &self.names)
+            .field("left_out", &self.left_out.len())
+            .field("masked", &self.masked.len())
+            .finish()
+    }
 }
 
 /// The schema text of one request: the server, the names of `listed`, and

@@ -19,8 +19,11 @@ pub fn tables(request: &str, script: &str, known: &[ObjectRef]) -> Vec<ObjectRef
             for object in known {
                 let named = object.name.eq_ignore_ascii_case(&word.text)
                     && schema.is_none_or(|schema| object.schema.eq_ignore_ascii_case(schema));
-                if named && !chosen.contains(object) && chosen.len() < MAX_TABLES {
+                if named && !chosen.contains(object) {
                     chosen.push(object.clone());
+                    if chosen.len() == MAX_TABLES {
+                        return chosen;
+                    }
                 }
             }
         }
@@ -31,7 +34,8 @@ pub fn tables(request: &str, script: &str, known: &[ObjectRef]) -> Vec<ObjectRef
 /// A run of letters, digits and underscores.
 struct Word {
     text: String,
-    /// A dot follows the word at once.
+    /// A dot follows the word at once, and the next word follows the dot
+    /// at once: `audit.users`, not the full stop that ends a sentence.
     dotted: bool,
 }
 
@@ -39,22 +43,35 @@ fn words(text: &str) -> Vec<Word> {
     let mut words = Vec::new();
     let mut word = String::new();
     // The blank ends a word the text ends with.
-    for ch in text.chars().chain([' ']) {
-        if ch.is_alphanumeric() || ch == '_' {
+    let mut chars = text.chars().chain([' ']).peekable();
+    while let Some(ch) = chars.next() {
+        if in_word(ch) {
             word.push(ch);
         } else if !word.is_empty() {
             words.push(Word {
                 text: std::mem::take(&mut word),
-                dotted: ch == '.',
+                dotted: ch == '.' && chars.peek().is_some_and(|next| in_word(*next)),
             });
         }
     }
     words
 }
 
+fn in_word(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_stop_that_ends_a_sentence_is_no_schema() {
+        let known = [object("public", "customers"), object("public", "orders")];
+        let chosen = tables("Revenue per customers. Orders of this year", "", &known);
+        assert_eq!(chosen, known);
+        assert_eq!(tables("customers.", "", &known), known[..1]);
+    }
 
     fn object(schema: &str, name: &str) -> ObjectRef {
         ObjectRef::new(schema, name)
