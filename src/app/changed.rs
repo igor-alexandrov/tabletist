@@ -114,9 +114,22 @@ impl App {
         };
         let before = page.undo[at].1.clone();
         let written = match (row, before) {
-            (ChangedRow::Option(_), Before::Option(value)) => {
-                self.change_settings(|settings| value.set(settings))
+            // A pin is never listed in this run, and what it had is not
+            // kept: `Theme::Pinned` holds the theme's name, the value only
+            // that it was pinned. Its Undo would pin the theme Omarchy
+            // shows now. Run 2 lists a pin and keeps its name for Undo.
+            (
+                ChangedRow::Option(_),
+                Before::Option(crate::settings::OptionValue::Theme(
+                    crate::settings::ThemeChoice::Pinned,
+                )),
+            ) => {
+                debug_assert!(false, "a pinned theme has an Undo before run 2");
+                false
             }
+            // As the row's control sets it, with all that goes with it
+            // (Don't keep asks whether to delete what is kept).
+            (ChangedRow::Option(_), Before::Option(value)) => self.set_option(value),
             (ChangedRow::Key(key_row), Before::Keys(keys)) => {
                 // A key another row was given since the reset stays with it.
                 let next = self.settings.keys.restore_free(layout, key_row, &keys);
@@ -128,7 +141,8 @@ impl App {
                 false
             }
         };
-        // A write refused keeps its Undo.
+        // A write refused keeps its Undo. A question asked after the write
+        // (Don't keep's) does not: the value is back already.
         if written && let Some(page) = self.changed_page() {
             page.undo.retain(|(of, _)| *of != row);
         }

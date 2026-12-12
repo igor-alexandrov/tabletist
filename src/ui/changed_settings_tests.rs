@@ -624,3 +624,37 @@ fn reset_all_gives_two_rows_that_swapped_their_defaults_back() {
     assert!(!harness.app.keymap.changed(layout, one));
     assert!(!harness.app.keymap.changed(layout, other));
 }
+
+#[test]
+fn undo_sets_an_option_back_as_its_control_does() {
+    let question = |harness: &Harness| match &harness.app.dialog {
+        Some(Dialog::Settings(dialog)) => dialog.history_question,
+        _ => panic!("Settings is not open"),
+    };
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    harness.app.apply(Action::ShowSettings);
+    harness
+        .app
+        .apply(Action::SetOption(OptionValue::HistoryKeep(0)));
+    harness.app.apply(Action::AnswerHistoryQuestion(false));
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+    let row = ChangedRow::Option(OptionId::HistoryKeep);
+    harness.app.apply(Action::ResetChangedRow(row));
+    assert_eq!(
+        harness.app.settings.history_keep,
+        Settings::default().history_keep
+    );
+    assert_eq!(question(&harness), None);
+    // Back to Don't keep: it asks whether to delete what is kept, as the
+    // row's control does, and the Undo is spent.
+    harness.app.apply(Action::UndoChangedRow(row));
+    assert_eq!(harness.app.settings.history_keep, 0);
+    assert_eq!(
+        question(&harness),
+        Some(crate::model::HistoryQuestion::Forget)
+    );
+    assert!(page(&harness).undo.iter().all(|(of, _)| *of != row));
+}

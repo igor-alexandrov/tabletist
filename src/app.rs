@@ -3037,31 +3037,10 @@ impl App {
                     dialog.row = row;
                 }
             }
-            // A pin set from the window: the settings know no name for it.
-            Action::SetOption(crate::settings::OptionValue::Theme(
-                crate::settings::ThemeChoice::Pinned,
-            )) => self.pin_theme(),
-            // The server's switch, turned on: the person's own doing, as
-            // Turn on is, which keeps a change made outside that is held.
-            Action::SetOption(crate::settings::OptionValue::AgentsOn(true)) => {
-                self.turn_agents_on();
-            }
             Action::ResetChangedRow(row) => self.reset_changed_row(row),
             Action::UndoChangedRow(row) => self.undo_changed_row(row),
             Action::SetOption(value) => {
-                let value = value.for_look(&self.settings, self.look.terminal);
-                // Don't keep, from Settings: what is kept stays until the
-                // person says to delete it.
-                let forgets = matches!(value, crate::settings::OptionValue::HistoryKeep(0))
-                    && self.settings.history_keep > 0;
-                // A change refused keeps what is kept: nothing to delete.
-                let taken = self.change_settings(|settings| value.set(settings));
-                if forgets
-                    && taken
-                    && let Some(Dialog::Settings(dialog)) = &mut self.dialog
-                {
-                    dialog.history_question = Some(crate::model::HistoryQuestion::Forget);
-                }
+                self.set_option(value);
             }
             Action::ShowHistoryFromSettings => {
                 if !matches!(self.dialog, Some(Dialog::Settings(_))) {
@@ -6588,6 +6567,45 @@ impl App {
             self.save_connections();
         }
         self.check_agents();
+    }
+
+    /// An option set from the window or Settings, with what goes with it:
+    /// a pin is named, the server's switch turned on is the person's own
+    /// doing, and Don't keep asks whether to delete what is kept. Undo in
+    /// Settings › Changed sets an option back this way too. False where it
+    /// did not take: the file would be too long, or the administrator's
+    /// policy keeps the server off.
+    pub(crate) fn set_option(&mut self, value: crate::settings::OptionValue) -> bool {
+        use crate::settings::{OptionValue, ThemeChoice};
+        match value {
+            // A pin set from the window: the settings know no name for it.
+            OptionValue::Theme(ThemeChoice::Pinned) => {
+                self.pin_theme();
+                true
+            }
+            // The server's switch, turned on: the person's own doing, as
+            // Turn on is, which keeps a change made outside that is held.
+            OptionValue::AgentsOn(true) => {
+                self.turn_agents_on();
+                self.settings.mcp_enabled
+            }
+            value => {
+                let value = value.for_look(&self.settings, self.look.terminal);
+                // Don't keep, from Settings: what is kept stays until the
+                // person says to delete it.
+                let forgets =
+                    matches!(value, OptionValue::HistoryKeep(0)) && self.settings.history_keep > 0;
+                // A change refused keeps what is kept: nothing to delete.
+                let taken = self.change_settings(|settings| value.set(settings));
+                if forgets
+                    && taken
+                    && let Some(Dialog::Settings(dialog)) = &mut self.dialog
+                {
+                    dialog.history_question = Some(crate::model::HistoryQuestion::Forget);
+                }
+                taken
+            }
+        }
     }
 
     /// Turns the server on from the Agents tab: the person's own doing.
