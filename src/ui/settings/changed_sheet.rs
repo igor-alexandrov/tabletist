@@ -444,10 +444,11 @@ fn nothing_changed(ui: &mut Ui, limit: f32, skin: &Skin) {
     }
 }
 
-/// The defaults as `look` shows them, by `settings::shown`'s rules: a
-/// value that follows the look is the look's.
+/// The defaults as `look` sees them, as Settings › Changed compares them
+/// ([`crate::changed::Seen`]): a value that follows the look is the
+/// look's, and the look is the one the OS draws when none is chosen.
 pub(super) fn defaults_shown(look: &Look) -> Settings {
-    super::shown_in(&Settings::default(), look)
+    crate::changed::Seen::of(look).settled(&Settings::default())
 }
 
 /// `option`'s value in `settings`, in the words its control says it in:
@@ -587,6 +588,12 @@ mod tests {
         assert_eq!(say(OptionId::PageSize), "1,000");
         assert_eq!(say(OptionId::Keywords), "UPPERCASE");
         assert_eq!(say(OptionId::IdleDisconnect), "After 30 min");
-        assert_eq!(say(OptionId::Look), "Classic");
+        // The look the OS draws when none is chosen.
+        let own = if crate::settings::LookChoice::of_platform().terminal() {
+            "Omarchy"
+        } else {
+            "Classic"
+        };
+        assert_eq!(say(OptionId::Look), own);
     }
 }

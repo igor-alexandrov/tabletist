@@ -3,7 +3,7 @@
 
 use crate::keymap::{Keymap, Layout, Row};
 use crate::model::{SettingsPane, SettingsRow};
-use crate::settings::{OptionId, Settings};
+use crate::settings::{LookChoice, OptionId, Settings};
 
 /// A row of the Changed pane: an option, or a shortcut's row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,35 +53,61 @@ pub fn candidates(keymap: &Keymap, layout: Layout, terminal: bool) -> Vec<Change
     rows
 }
 
-/// Whether `row` differs from its default now, as the look (the terminal
-/// look where `terminal`) shows each: a value set to what the look has
-/// anyway, as Theme set to System, does not.
-pub fn differs(
+/// How the pane sees the settings: in the look drawn, with its keys and
+/// whether it is the terminal's, and with an unset look taken for `own`,
+/// the look the OS draws when none is chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seen {
+    pub layout: Layout,
+    pub terminal: bool,
+    pub own: LookChoice,
+}
+
+impl Seen {
+    /// In `look`, on the OS this build runs on.
+    pub fn of(look: &crate::theme::Look) -> Self {
+        Self {
+            layout: Layout::of(look),
+            terminal: look.terminal,
+            own: LookChoice::of_platform(),
+        }
+    }
+
+    /// `settings` as this sees them ([`Settings::seen_in`]).
+    pub fn settled(self, settings: &Settings) -> Settings {
+        settings.seen_in(self.terminal, self.layout, self.own)
+    }
+}
+
+/// Whether `row` differs from its default now, as `seen` shows each: a
+/// value set to what the look has anyway, as Theme set to System, does
+/// not. For one row; a list settles the settings once ([`differs_seen`]).
+pub fn differs(row: ChangedRow, settings: &Settings, keymap: &Keymap, seen: Seen) -> bool {
+    let now = seen.settled(settings);
+    let default = seen.settled(&Settings::default());
+    differs_seen(row, (&now, &default), keymap, seen.layout)
+}
+
+/// Whether `row` differs from its default now, where `now` and `default`
+/// are the settings and the defaults as the look sees them.
+pub fn differs_seen(
     row: ChangedRow,
-    settings: &Settings,
+    (now, default): (&Settings, &Settings),
     keymap: &Keymap,
     layout: Layout,
-    terminal: bool,
 ) -> bool {
     match row {
-        ChangedRow::Option(option) => {
-            let seen = |settings: &Settings| settings.seen_in(terminal, layout).value(option);
-            seen(settings) != seen(&Settings::default())
-        }
+        ChangedRow::Option(option) => now.value(option) != default.value(option),
         ChangedRow::Key(row) => keymap.changed(layout, row),
     }
 }
 
 /// The rows that differ now, in order.
-pub fn rows_now(
-    settings: &Settings,
-    keymap: &Keymap,
-    layout: Layout,
-    terminal: bool,
-) -> Vec<ChangedRow> {
-    candidates(keymap, layout, terminal)
+pub fn rows_now(settings: &Settings, keymap: &Keymap, seen: Seen) -> Vec<ChangedRow> {
+    let (now, default) = (seen.settled(settings), seen.settled(&Settings::default()));
+    candidates(keymap, seen.layout, seen.terminal)
         .into_iter()
-        .filter(|row| differs(*row, settings, keymap, layout, terminal))
+        .filter(|row| differs_seen(*row, (&now, &default), keymap, seen.layout))
         .collect()
 }
 
@@ -90,15 +116,15 @@ pub fn rows_now(
 pub fn listed(
     settings: &Settings,
     keymap: &Keymap,
-    layout: Layout,
-    terminal: bool,
+    seen: Seen,
     kept: &[ChangedRow],
 ) -> Vec<(ChangedRow, bool)> {
-    candidates(keymap, layout, terminal)
+    let (now, default) = (seen.settled(settings), seen.settled(&Settings::default()));
+    candidates(keymap, seen.layout, seen.terminal)
         .into_iter()
         .filter_map(|row| {
-            let now = differs(row, settings, keymap, layout, terminal);
-            (now || kept.contains(&row)).then_some((row, now))
+            let differs = differs_seen(row, (&now, &default), keymap, seen.layout);
+            (differs || kept.contains(&row)).then_some((row, differs))
         })
         .collect()
 }
@@ -133,10 +159,17 @@ mod tests {
         Keymap::with(Layout::Mac, &Default::default()).0
     }
 
+    /// The classic look on a Mac, whose own look is a classic one.
+    const MAC: Seen = Seen {
+        layout: Layout::Mac,
+        terminal: false,
+        own: LookChoice::Classic,
+    };
+
     #[test]
     fn nothing_differs_at_the_defaults() {
         let settings = Settings::default();
-        assert!(rows_now(&settings, &keymap(), Layout::Mac, false).is_empty());
+        assert!(rows_now(&settings, &keymap(), MAC).is_empty());
     }
 
     #[test]
@@ -144,7 +177,7 @@ mod tests {
         let mut settings = Settings::default();
         OptionValue::Timestamps(Timestamps::Full).set(&mut settings);
         OptionValue::PageSize(500).set(&mut settings);
-        let rows = rows_now(&settings, &keymap(), Layout::Mac, false);
+        let rows = rows_now(&settings, &keymap(), MAC);
         assert_eq!(
             rows,
             vec![
@@ -173,7 +206,7 @@ mod tests {
         let (keymap, _) = Keymap::with(Layout::Mac, &settings.keys);
         OptionValue::PageSize(500).set(&mut settings);
         OptionValue::Timestamps(Timestamps::Full).set(&mut settings);
-        let rows = rows_now(&settings, &keymap, Layout::Mac, false);
+        let rows = rows_now(&settings, &keymap, MAC);
         let at = |wanted: ChangedRow| rows.iter().position(|row| *row == wanted);
         let key = at(ChangedRow::Key(row)).expect("the shortcut is listed");
         let general = at(ChangedRow::Option(OptionId::PageSize)).unwrap();
@@ -251,48 +284,88 @@ mod tests {
     fn a_row_kept_from_this_visit_stays_listed_once_it_is_back() {
         let settings = Settings::default();
         let kept = [ChangedRow::Option(OptionId::PageSize)];
-        let rows = listed(&settings, &keymap(), Layout::Mac, false, &kept);
+        let rows = listed(&settings, &keymap(), MAC, &kept);
         assert_eq!(rows, vec![(ChangedRow::Option(OptionId::PageSize), false)]);
     }
 
     /// Whether `option` differs in `settings` on the classic look
-    /// (`terminal` false) or the terminal's.
-    fn option_differs(option: OptionId, settings: &Settings, terminal: bool) -> bool {
+    /// (`terminal` false) or the terminal's, on an OS whose own look is
+    /// `own`.
+    fn option_differs(
+        option: OptionId,
+        settings: &Settings,
+        (terminal, own): (bool, LookChoice),
+    ) -> bool {
         let layout = if terminal {
             Layout::Omarchy
         } else {
             Layout::Mac
         };
         let keymap = Keymap::with(layout, &Default::default()).0;
-        differs(
-            ChangedRow::Option(option),
-            settings,
-            &keymap,
+        let seen = Seen {
             layout,
             terminal,
-        )
+            own,
+        };
+        differs(ChangedRow::Option(option), settings, &keymap, seen)
     }
 
     #[test]
     fn a_value_set_to_what_the_look_shows_by_default_does_not_differ() {
+        let classic = (false, LookChoice::Classic);
         let mut settings = Settings::default();
         OptionValue::Theme(crate::settings::ThemeChoice::System).set(&mut settings);
-        assert!(!option_differs(OptionId::Theme, &settings, false));
+        assert!(!option_differs(OptionId::Theme, &settings, classic));
         OptionValue::Theme(crate::settings::ThemeChoice::Dark).set(&mut settings);
-        assert!(option_differs(OptionId::Theme, &settings, false));
+        assert!(option_differs(OptionId::Theme, &settings, classic));
 
         // The classic look's own case, set: the terminal's own is the
         // other one.
-        let classic = crate::settings::KeywordCase::of_look(false);
-        assert_ne!(classic, crate::settings::KeywordCase::of_look(true));
+        let case = crate::settings::KeywordCase::of_look(false);
+        assert_ne!(case, crate::settings::KeywordCase::of_look(true));
         let mut settings = Settings::default();
-        OptionValue::Keywords(Some(classic)).set(&mut settings);
-        assert!(!option_differs(OptionId::Keywords, &settings, false));
-        assert!(option_differs(OptionId::Keywords, &settings, true));
+        OptionValue::Keywords(Some(case)).set(&mut settings);
+        assert!(!option_differs(OptionId::Keywords, &settings, classic));
+        assert!(option_differs(
+            OptionId::Keywords,
+            &settings,
+            (true, LookChoice::Omarchy)
+        ));
+    }
 
-        let mut settings = Settings::default();
-        settings.look = Some(crate::settings::LookChoice::Classic);
-        assert!(!option_differs(OptionId::Look, &settings, false));
+    #[test]
+    fn a_look_differs_where_it_is_not_the_os_s_own() {
+        let set = |look| Settings {
+            look: Some(look),
+            ..Settings::default()
+        };
+        // On macOS and Windows, whose own look is a classic one.
+        let mac = (false, LookChoice::Classic);
+        assert!(!option_differs(
+            OptionId::Look,
+            &set(LookChoice::Classic),
+            mac
+        ));
+        assert!(option_differs(
+            OptionId::Look,
+            &set(LookChoice::Omarchy),
+            (true, LookChoice::Classic)
+        ));
+        // On Linux, whose own look is the terminal's.
+        let linux = (true, LookChoice::Omarchy);
+        assert!(!option_differs(
+            OptionId::Look,
+            &set(LookChoice::Omarchy),
+            linux
+        ));
+        assert!(option_differs(
+            OptionId::Look,
+            &set(LookChoice::Classic),
+            (false, LookChoice::Omarchy)
+        ));
+        // Unset, it is the OS's own wherever it is drawn.
+        assert!(!option_differs(OptionId::Look, &Settings::default(), mac));
+        assert!(!option_differs(OptionId::Look, &Settings::default(), linux));
     }
 
     #[test]

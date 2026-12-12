@@ -468,13 +468,13 @@ pub(super) fn shown(app: &App) -> Settings {
     settings
 }
 
-/// `settings` as `look` shows them, by [`shown`]'s rules but the server's
-/// switch, which is the app's: each value that follows the look settled
-/// to the look's, as Settings › Changed compares them
-/// ([`Settings::seen_in`]), and the look as it is drawn. What Settings ›
-/// Changed shows the defaults as, too.
+/// Returns `settings` as `look` shows them, by the rules of [`shown`] but
+/// for the server's switch, which is the app's. Each value that follows the
+/// look is settled to the look's, as Settings › Changed compares them
+/// ([`Settings::seen_in`]). The look is the one drawn, which the
+/// Interface row's control shows.
 pub(super) fn shown_in(settings: &Settings, look: &crate::theme::Look) -> Settings {
-    let mut settings = settings.seen_in(look.terminal, Layout::of(look));
+    let mut settings = crate::changed::Seen::of(look).settled(settings);
     settings.look = Some(LookChoice::of(look.terminal));
     settings
 }
@@ -563,8 +563,7 @@ fn sheet_asked<'a>(
         changed: crate::changed::listed(
             &app.settings,
             &app.keymap,
-            app.layout(),
-            app.look.terminal,
+            crate::changed::Seen::of(&app.look),
             &dialog.changed.kept,
         ),
     }

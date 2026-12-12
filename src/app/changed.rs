@@ -18,12 +18,7 @@ impl App {
 
     /// The rows that differ now, in this look.
     pub(crate) fn changed_rows(&self) -> Vec<ChangedRow> {
-        changed::rows_now(
-            &self.settings,
-            &self.keymap,
-            self.layout(),
-            self.look.terminal,
-        )
+        changed::rows_now(&self.settings, &self.keymap, changed::Seen::of(&self.look))
     }
 
     /// The page a visit to `pane` starts with: on Changed, what differs

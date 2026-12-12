@@ -358,12 +358,26 @@ fn reset_all_asks_in_the_footer_and_escape_answers_no() {
 #[test]
 fn reset_all_names_what_it_leaves() {
     let mut harness = changed_two();
-    harness
-        .app
-        .change_settings(|settings| settings.mcp_enabled = true);
+    // The look the OS does not draw by default, and the agents' server
+    // switch. On macOS and Windows that look is the terminal's, which has
+    // no Changed pane yet: the window is drawn as the Mac's again.
+    let other = match crate::settings::LookChoice::of_platform() {
+        crate::settings::LookChoice::Classic => crate::settings::LookChoice::Omarchy,
+        crate::settings::LookChoice::Omarchy => crate::settings::LookChoice::Classic,
+    };
+    harness.app.change_settings(|settings| {
+        settings.look = Some(other);
+        settings.mcp_enabled = true;
+    });
+    harness.set_look(Look::macos());
     harness.click("Reset all…");
-    assert!(harness.has("Agents stay as they are."));
+    assert!(harness.has("Look and Agents stay as they are."));
     assert!(harness.has("Reset 2 changed settings to their defaults?"));
+    harness.click("Reset 2");
+    let settings = &harness.app.settings;
+    assert_eq!(settings.page_size, Settings::default().page_size);
+    assert_eq!(settings.look, Some(other));
+    assert!(settings.mcp_enabled);
 }
 
 #[test]
