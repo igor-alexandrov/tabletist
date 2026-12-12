@@ -4572,7 +4572,11 @@ impl SettingsPane {
     /// Changed pane until a later run draws one.
     pub fn listed_in(terminal: bool) -> &'static [SettingsPane] {
         let all = Self::listed();
-        if terminal { &all[1..] } else { all }
+        if terminal {
+            all.strip_prefix(&[Self::Changed]).unwrap_or(all)
+        } else {
+            all
+        }
     }
 
     /// The pane's name, marked: the caller says it.

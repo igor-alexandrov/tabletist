@@ -67,7 +67,8 @@ pub fn rows_now(settings: &Settings, keymap: &Keymap, layout: Layout, terminal: 
 pub fn listed(
     settings: &Settings,
     keymap: &Keymap,
-    (layout, terminal): (Layout, bool),
+    layout: Layout,
+    terminal: bool,
     kept: &[ChangedRow],
 ) -> Vec<(ChangedRow, bool)> {
     candidates(keymap, layout, terminal)
@@ -138,10 +139,79 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_shortcut_is_listed_after_editor_s_options_and_before_agents_and_updates() {
+        let mut settings = Settings::default();
+        let keymap = keymap();
+        let row = keymap.rows(Layout::Mac)[0];
+        settings.keys = settings.keys.record(Layout::Mac, row, "f5");
+        let (keymap, _) = Keymap::with(Layout::Mac, &settings.keys);
+        OptionValue::PageSize(500).set(&mut settings);
+        OptionValue::Timestamps(Timestamps::Full).set(&mut settings);
+        let rows = rows_now(&settings, &keymap, Layout::Mac, false);
+        let at = |wanted: ChangedRow| rows.iter().position(|row| *row == wanted);
+        let key = at(ChangedRow::Key(row)).expect("the shortcut is listed");
+        let general = at(ChangedRow::Option(OptionId::PageSize)).unwrap();
+        assert!(general < key);
+        // Every option of the panes after Keyboard comes after it.
+        let after: Vec<OptionId> = [SettingsPane::Agents, SettingsPane::Updates]
+            .iter()
+            .flat_map(|pane| pane.sheet_options())
+            .collect();
+        for option in after {
+            if let Some(at) = at(ChangedRow::Option(option)) {
+                assert!(key < at);
+            }
+        }
+        // And the candidates have Editor's options before the shortcuts.
+        let candidates = candidates(&keymap, Layout::Mac, false);
+        let first_key = candidates.iter().position(|row| matches!(row, ChangedRow::Key(_))).unwrap();
+        let last_editor = SettingsPane::Editor
+            .sheet_options()
+            .into_iter()
+            .filter_map(|option| candidates.iter().position(|row| *row == ChangedRow::Option(option)))
+            .max()
+            .unwrap();
+        assert!(last_editor < first_key);
+        if let Some(agents) = SettingsPane::Agents
+            .sheet_options()
+            .into_iter()
+            .filter_map(|option| candidates.iter().position(|row| *row == ChangedRow::Option(option)))
+            .min()
+        {
+            assert!(first_key < agents);
+        }
+    }
+
+    #[test]
+    fn the_terminal_look_has_the_font_size_and_not_the_interface_scale() {
+        let rows = candidates(&keymap(), Layout::Mac, true);
+        assert!(rows.contains(&ChangedRow::Option(OptionId::FontSize)));
+        assert!(!rows.contains(&ChangedRow::Option(OptionId::InterfaceScale)));
+    }
+
+    #[test]
+    fn the_held_back_options_are_the_ones_the_pane_resets_leave() {
+        let mut left_out = Vec::new();
+        for pane in SettingsPane::listed() {
+            for option in pane.options() {
+                if !pane.reset_options().contains(option) {
+                    left_out.push(*option);
+                }
+            }
+        }
+        for option in &left_out {
+            assert!(HELD_BACK.contains(option), "{option:?} is left out of a reset");
+        }
+        for option in HELD_BACK {
+            assert!(left_out.contains(&option), "{option:?} is reset by a pane");
+        }
+    }
+
+    #[test]
     fn a_row_kept_from_this_visit_stays_listed_once_it_is_back() {
         let settings = Settings::default();
         let kept = [ChangedRow::Option(OptionId::PageSize)];
-        let rows = listed(&settings, &keymap(), (Layout::Mac, false), &kept);
+        let rows = listed(&settings, &keymap(), Layout::Mac, false, &kept);
         assert_eq!(rows, vec![(ChangedRow::Option(OptionId::PageSize), false)]);
     }
 
