@@ -468,11 +468,12 @@ pub(super) fn shown(app: &App) -> Settings {
     settings
 }
 
-/// Returns `settings` as `look` shows them, by the rules of [`shown`] but
-/// for the server's switch, which is the app's. Each value that follows the
-/// look is settled to the look's, as Settings › Changed compares them
-/// ([`Settings::seen_in`]). The look is the one drawn, which the
-/// Interface row's control shows.
+/// Returns `settings` as `look` shows them. It follows the rules of
+/// [`shown`], except for the agents' server switch, which only the app
+/// knows. Each value that follows the look is settled to the look's value,
+/// as Settings › Changed compares them (see [`Settings::seen_in`]). The
+/// look is the one drawn, because the Interface row's control shows that
+/// one.
 pub(super) fn shown_in(settings: &Settings, look: &crate::theme::Look) -> Settings {
     let mut settings = crate::changed::Seen::of(look).settled(settings);
     settings.look = Some(LookChoice::of(look.terminal));

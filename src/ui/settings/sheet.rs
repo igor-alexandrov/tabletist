@@ -34,9 +34,12 @@ const MARGIN: f32 = 40.0;
 const NAV: f32 = 210.0;
 const NAV_PAD: egui::Vec2 = vec2(10.0, 14.0);
 const NAV_ITEM: f32 = 28.0;
-/// What the rule under Changed adds between it and General: 6 over the
-/// rule, the rule, and 6 under it, beside the 2 between two items.
-const NAV_RULE: f32 = 6.0 + 1.0 + 6.0 + 2.0;
+/// How much further General is from Changed than one item is from the
+/// next: the rule between them, with 8 over it and 8 under it, less the 2
+/// that two items always have between them.
+const NAV_RULE: f32 = NAV_RULE_GAP + 1.0 + NAV_RULE_GAP - 2.0;
+/// From Changed to the rule under it, and from the rule to General.
+const NAV_RULE_GAP: f32 = 8.0;
 /// The count pill of Changed: its height, which is its least width, and
 /// the room at each side of its number.
 const PILL: f32 = 18.0;
@@ -435,7 +438,12 @@ fn nav(
             // The rule between Changed and the panes it gathers from, as
             // far in as the items' words.
             let across = egui::Rangef::new(item.left() + 8.0, item.right() - 8.0);
-            widgets::hline(ui, across, item.bottom() + 8.5, palette.outline);
+            widgets::hline(
+                ui,
+                across,
+                item.bottom() + NAV_RULE_GAP + 0.5,
+                palette.outline,
+            );
         }
         if pane == SettingsPane::Updates && offered {
             let dot =
@@ -464,7 +472,7 @@ fn count_pill(ui: &Ui, item: Rect, count: usize, skin: &Skin) {
         vec2(width, PILL),
     );
     ui.painter()
-        .rect_filled(pill, CornerRadius::same(9), palette.accent);
+        .rect_filled(pill, CornerRadius::from(PILL / 2.0), palette.accent);
     Text::one(look, role, &number, palette.on_accent)
         .layout(ui.ctx())
         .paint_center(ui.painter(), pill.center());
@@ -2454,10 +2462,11 @@ fn footer(
     }
 }
 
-/// What Settings › Changed's Reset all… asks: the question, which counts
-/// the rows of `listed` it resets, after the held-back options it leaves
-/// where any is changed, in the dim colour; and its yes, which counts
-/// them too.
+/// Returns what Settings › Changed's Reset all… asks, and the words of its
+/// yes. The question counts the rows of `listed` that Reset all resets.
+/// Where one of the options it leaves is changed, a sentence that says so
+/// comes before the question, in the dim colour. The yes counts the rows
+/// too.
 fn changed_question(
     listed: &[(crate::changed::ChangedRow, bool)],
     skin: &Skin,
