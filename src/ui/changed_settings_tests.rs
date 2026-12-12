@@ -115,3 +115,40 @@ fn cancel_leaves_everything_as_it_was() {
     harness.app.apply(Action::ConfirmResetSettings(false));
     assert_eq!(harness.app.settings.page_size, 500);
 }
+
+#[test]
+fn settings_opens_on_changed_when_something_differs_and_on_general_when_not() {
+    let shown = |harness: &Harness| match &harness.app.dialog {
+        Some(Dialog::Settings(dialog)) => dialog.pane,
+        _ => panic!("Settings is not open"),
+    };
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    harness.app.apply(Action::ShowSettings);
+    assert_eq!(shown(&harness), SettingsPane::General);
+    harness.app.apply(Action::CloseDialog);
+    harness
+        .app
+        .apply(Action::SetOption(OptionValue::PageSize(500)));
+    harness.app.apply(Action::ShowSettings);
+    assert_eq!(shown(&harness), SettingsPane::Changed);
+    assert_eq!(
+        page(&harness).kept,
+        vec![ChangedRow::Option(OptionId::PageSize)]
+    );
+    // The Omarchy look has no Changed pane until run 2.
+    harness.app.apply(Action::CloseDialog);
+    harness.set_look(Look::omarchy());
+    harness.app.apply(Action::ShowSettings);
+    assert_eq!(shown(&harness), SettingsPane::General);
+    // Asked for there, the pane is not shown either.
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+    assert_eq!(shown(&harness), SettingsPane::General);
+    harness.app.apply(Action::CloseDialog);
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+    assert!(harness.app.dialog.is_none());
+}

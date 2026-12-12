@@ -2849,7 +2849,23 @@ impl App {
             Action::ShowSettings => {
                 // Asked for while it is open, it stays as it is.
                 if self.settings_may_open() {
-                    self.dialog = Some(Dialog::Settings(Box::default()));
+                    // On what differs, where anything does. The terminal
+                    // look has no Changed pane yet (run 2).
+                    let now = self.changed_rows();
+                    let changed = !self.look.terminal && !now.is_empty();
+                    let dialog = crate::model::SettingsDialog {
+                        pane: if changed {
+                            crate::model::SettingsPane::Changed
+                        } else {
+                            crate::model::SettingsPane::General
+                        },
+                        changed: crate::model::ChangedPage {
+                            kept: if changed { now } else { Vec::new() },
+                            undo: Vec::new(),
+                        },
+                        ..Default::default()
+                    };
+                    self.dialog = Some(Dialog::Settings(Box::new(dialog)));
                     self.list_fonts();
                 }
             }
