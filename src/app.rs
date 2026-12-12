@@ -3013,6 +3013,9 @@ impl App {
             Action::SetOption(crate::settings::OptionValue::AgentsOn(true)) => {
                 self.turn_agents_on();
             }
+            // Task 5 handles these: until then the pane that sends them is
+            // not drawn.
+            Action::ResetChangedRow(_) | Action::UndoChangedRow(_) => {}
             Action::SetOption(value) => {
                 let value = value.for_look(&self.settings, self.look.terminal);
                 // Don't keep, from Settings: what is kept stays until the

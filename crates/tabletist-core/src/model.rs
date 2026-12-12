@@ -1280,6 +1280,10 @@ pub enum Action {
     SelectSettingsRow(usize),
     /// Set an option. Applied and saved at once.
     SetOption(crate::settings::OptionValue),
+    /// Settings › Changed: a row back to its default.
+    ResetChangedRow(crate::changed::ChangedRow),
+    /// Settings › Changed: Undo on a row just reset.
+    UndoChangedRow(crate::changed::ChangedRow),
     /// Open the settings file in the editor.
     EditSettingsFile,
     /// Show the settings file in the file manager.
@@ -4403,6 +4407,8 @@ pub struct SettingsDialog {
     /// The Omarchy pane's line the key is typed on is open: it has the
     /// keys until Enter or Esc.
     pub ai_key_open: bool,
+    /// The Changed pane's, for the visit it is shown in.
+    pub changed: ChangedPage,
 }
 
 impl SettingsDialog {
@@ -4423,6 +4429,23 @@ pub struct HelpSearch {
     pub search: String,
     /// A chord pressed in the field, to list what it does.
     pub found: Option<&'static str>,
+}
+
+/// What a row of Settings › Changed was before its reset: Undo sets it
+/// back.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Before {
+    Option(crate::settings::OptionValue),
+    /// Every shortcut line, from which the row's own are taken back.
+    Keys(crate::keymap::Overrides),
+}
+
+/// Settings › Changed, for one visit: the rows listed since it began,
+/// which stay listed once back at their defaults, and what Undo puts back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChangedPage {
+    pub kept: Vec<crate::changed::ChangedRow>,
+    pub undo: Vec<(crate::changed::ChangedRow, Before)>,
 }
 
 /// What the Keyboard pane lists, and what it records.
