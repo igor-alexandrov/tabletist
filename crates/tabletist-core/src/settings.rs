@@ -2345,7 +2345,9 @@ impl Settings {
     /// where it is not set (the stripes, the font's size, the editor's
     /// keys, its line numbers and keyword case, the grouping of numbers) is
     /// settled to the look's, and an unset look to `own`, the look the OS
-    /// draws when none is chosen. The theme is as the look reads it: the
+    /// draws when none is chosen. The classic look's data font named as the
+    /// face it draws by default is that default, unset; another bundled
+    /// face or an installed font keeps its name. The theme is as the look reads it: the
     /// classic look (`terminal` false) draws System, Light or Dark, a value
     /// of the terminal's being the system's, and the terminal look draws
     /// its pin, or else Omarchy's theme. A value set to what the look has
@@ -2360,6 +2362,12 @@ impl Settings {
         seen.keywords = Some(self.keywords_in(terminal));
         seen.group_digits = Some(self.grouped(layout));
         seen.look = Some(self.look.unwrap_or(own));
+        if !terminal
+            && crate::theme::DataFace::of(self.font.as_deref())
+                == Ok(crate::theme::DataFace::default())
+        {
+            seen.font = None;
+        }
         seen.theme = match (terminal, self.theme.mode()) {
             (true, _) if self.theme.pin().is_some() => self.theme.clone(),
             (true, _) => Theme::Omarchy,

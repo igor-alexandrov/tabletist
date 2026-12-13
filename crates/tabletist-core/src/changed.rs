@@ -337,6 +337,40 @@ mod tests {
     }
 
     #[test]
+    fn a_data_font_named_as_the_classic_look_s_own_face_does_not_differ() {
+        let classic = (false, LookChoice::Classic);
+        let named = |font: &str| Settings {
+            font: Some(font.to_owned()),
+            ..Settings::default()
+        };
+        // The face the classic look draws data in where none is named,
+        // whatever its case.
+        assert!(!option_differs(
+            OptionId::Font,
+            &named("IBM Plex Mono"),
+            classic
+        ));
+        assert!(!option_differs(
+            OptionId::Font,
+            &named("ibm plex mono"),
+            classic
+        ));
+        // The other bundled face, and an installed font, keep their names.
+        assert!(option_differs(
+            OptionId::Font,
+            &named("JetBrains Mono"),
+            classic
+        ));
+        assert!(option_differs(OptionId::Font, &named("Fira Code"), classic));
+        // The terminal look's font is a fontconfig name: it is as written.
+        assert!(option_differs(
+            OptionId::Font,
+            &named("IBM Plex Mono"),
+            (true, LookChoice::Omarchy)
+        ));
+    }
+
+    #[test]
     fn a_look_differs_where_it_is_not_the_os_s_own() {
         let set = |look| Settings {
             look: Some(look),
