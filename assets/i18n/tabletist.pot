@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-12 23:18-0500\n"
+"POT-Creation-Date: 2026-12-13 00:00-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -9308,11 +9308,6 @@ msgstr ""
 msgid "Changed · {n}"
 msgstr ""
 
-#: src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
-#, rust-format
-msgid "Changed, {n}"
-msgstr ""
-
 #: src/ui/settings/keyboard_sheet.rs
 msgid "Shortcuts shown"
 msgstr ""
@@ -10184,7 +10179,16 @@ msgstr[1] ""
 #: src/ui/settings/sheet.rs
 #, rust-format
 msgid "Reset {count}"
-msgstr ""
+msgid_plural "Reset {count}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Changed, {n}"
+msgid_plural "Changed, {n}"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/ui/settings/sheet.rs
 msgid "Language stays as it is."

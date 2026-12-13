@@ -403,8 +403,7 @@ fn nav(
         );
         let on = pane == shown;
         let name = if pane == SettingsPane::Changed && changed > 0 {
-            skin.say(msgid("Changed, {n}"))
-                .replace("{n}", &crate::i18n::number(skin.locale, changed))
+            changed_count_name(skin.locale, changed)
         } else {
             skin.say(pane.name())
         };
@@ -2504,8 +2503,16 @@ fn changed_question(
         asks.push((skin.say(left), palette.dim));
     }
     asks.push((question, palette.text));
-    let yes = skin.say(msgid("Reset {count}")).replace("{count}", &number);
+    let yes =
+        ngettext(skin.locale, "Reset {count}", "Reset {count}", count).replace("{count}", &number);
     (asks, yes)
+}
+
+/// The name a screen reader is told of Changed with `count` rows changed:
+/// the nav's item, and the Keyboard pane's segment.
+pub(super) fn changed_count_name(locale: Locale, count: usize) -> String {
+    ngettext(locale, "Changed, {n}", "Changed, {n}", count)
+        .replace("{n}", &crate::i18n::number(locale, count))
 }
 
 /// What Reset all… says it leaves of the `held` options, a whole sentence
@@ -2717,6 +2724,33 @@ fn cut_start(text: &str, fits: impl Fn(&str) -> bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_counts_of_changed_take_each_language_s_plural_forms() {
+        let reset = |locale, count: usize| {
+            ngettext(locale, "Reset {count}", "Reset {count}", count)
+                .replace("{count}", &count.to_string())
+        };
+        // Russian has three forms, Brazilian Portuguese two.
+        for count in [1, 3, 5] {
+            assert_eq!(
+                changed_count_name(Locale::Russian, count),
+                format!("Изменённые, {count}")
+            );
+            assert_eq!(reset(Locale::Russian, count), format!("Сбросить {count}"));
+        }
+        for count in [1, 2] {
+            assert_eq!(
+                changed_count_name(Locale::BrazilianPortuguese, count),
+                format!("Alterados, {count}")
+            );
+            assert_eq!(
+                reset(Locale::BrazilianPortuguese, count),
+                format!("Redefinir {count}")
+            );
+        }
+        assert_eq!(changed_count_name(Locale::English, 1), "Changed, 1");
+    }
 
     #[test]
     fn a_path_too_long_for_its_room_is_cut_at_its_start() {
