@@ -73,6 +73,8 @@ mod env_tests;
 pub mod every_row_prompt;
 #[cfg(test)]
 mod every_row_tests;
+#[cfg(test)]
+mod explain_button_tests;
 pub mod export;
 #[cfg(test)]
 mod export_path_tests;

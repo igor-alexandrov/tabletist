@@ -874,6 +874,25 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                     actions.push(Action::RunSql { tab, sql_tab, all });
                 }
             }
+            // Explain: the mode picked last, and Explain analyze whatever
+            // was picked. A held chord runs once, as Run's does. The app
+            // sends nothing off PostgreSQL.
+            if on(input, Command::Explain, Scope::SqlEditor).fresh {
+                actions.push(Action::Explain {
+                    tab,
+                    sql_tab,
+                    how: None,
+                });
+            }
+            if on(input, Command::ExplainAnalyze, Scope::SqlEditor).fresh {
+                let how = Some(tabletist_db::plan::Explain::Analyze);
+                actions.push(Action::Explain { tab, sql_tab, how });
+            }
+            // The menu of the two modes, in the looks that have a chord
+            // for it: macOS opens it from its ▾.
+            if on(input, Command::OpenExplainMenu, Scope::SqlEditor).fresh {
+                actions.push(Action::OpenExplainMenu { tab, sql_tab });
+            }
             // Ask, with the keyboard in the script and the assistant on:
             // anywhere else the chord is the pane's or the field's own
             // (Omarchy's `ctrl+k` goes a pane up, and deletes to a
