@@ -6469,7 +6469,7 @@ impl SqlRun {
         }
         match self.mode {
             tabletist_db::ScriptMode::ReadOnly => true,
-            tabletist_db::ScriptMode::Write => {
+            tabletist_db::ScriptMode::Write | tabletist_db::ScriptMode::WriteRolledBack => {
                 self.outcome.rollback_warning.is_none()
                     && matches!(
                         self.outcome.end,
@@ -6866,7 +6866,9 @@ impl SqlTab {
         let caps = self.caps();
         let chosen = match mode {
             tabletist_db::ScriptMode::Write => RunMode::ReadWrite,
-            tabletist_db::ScriptMode::ReadOnly => self.mode,
+            tabletist_db::ScriptMode::ReadOnly | tabletist_db::ScriptMode::WriteRolledBack => {
+                self.mode
+            }
         };
         self.start_run_with(request, statements, (mode, chosen), caps, None)
     }
@@ -7812,7 +7814,9 @@ mod tests {
         let on = Some(RanOn(here()));
         let chosen = match mode {
             tabletist_db::ScriptMode::Write => RunMode::ReadWrite,
-            tabletist_db::ScriptMode::ReadOnly => RunMode::ReadOnly,
+            tabletist_db::ScriptMode::ReadOnly | tabletist_db::ScriptMode::WriteRolledBack => {
+                RunMode::ReadOnly
+            }
         };
         let _ = sql.start_run_with(request, statements, (mode, chosen), caps, on);
         let outcome = crate::fixtures::script_outcome(outcomes);

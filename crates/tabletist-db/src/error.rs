@@ -325,6 +325,20 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_in_a_run_that_is_rolled_back_says_so() {
+        let refused = Error::Refused {
+            line: 1,
+            what: "COMMIT".into(),
+            mode: ScriptMode::WriteRolledBack,
+        };
+        assert_eq!(
+            refused.to_string(),
+            "line 1: Tabletist runs the statement in a transaction of its own and rolls it back, \
+             so COMMIT is not allowed"
+        );
+    }
+
+    #[test]
     fn leaving_the_transaction_counts_as_a_lost_connection() {
         assert!(Error::LeftTransaction.is_connection_lost());
         assert!(!Error::ReadOnly.is_connection_lost());
