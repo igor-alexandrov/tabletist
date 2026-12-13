@@ -1111,3 +1111,65 @@ fn a_shortcut_s_caps_record_nothing_while_reset_all_asks() {
     harness.click(&caps);
     assert!(recording(&harness));
 }
+
+#[test]
+fn a_row_too_narrow_for_its_label_beside_its_control_is_stacked() {
+    // The sheet at its least width, as in a window narrower than 610
+    // points: the smallest window at a large interface scale.
+    let open = |size: egui::Vec2| {
+        let mut harness = Harness::with_size(size);
+        harness.set_look(Look::macos());
+        harness.app.apply(Action::SetOption(OptionValue::OnLaunch(
+            crate::settings::Launch::Connections,
+        )));
+        harness.app.apply(Action::ShowSettings);
+        harness.settle();
+        harness
+    };
+    let places = |harness: &mut Harness| {
+        let label = "On launch";
+        let tree = harness.settle();
+        let rect = |node: &egui::accesskit::Node| {
+            node.bounds().map(|rect| {
+                egui::Rect::from_min_max(
+                    egui::pos2(rect.x0 as f32, rect.y0 as f32),
+                    egui::pos2(rect.x1 as f32, rect.y1 as f32),
+                )
+            })
+        };
+        let named = |node: &egui::accesskit::Node| {
+            node.label() == Some(label) || node.value() == Some(label)
+        };
+        let menu = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| named(node) && node.role() == egui::accesskit::Role::ComboBox)
+            .and_then(|(_, node)| rect(node))
+            .expect("the row's menu");
+        let words = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| named(node) && node.role() != egui::accesskit::Role::ComboBox)
+            .and_then(|(_, node)| rect(node))
+            .expect("the row's label");
+        let reset = crate::testing::labels(&tree)
+            .into_iter()
+            .find(|name| name.starts_with("Reset On launch to "))
+            .and_then(|name| crate::testing::bounds(&tree, &name, egui::accesskit::Role::Button))
+            .expect("the row's reset");
+        (words, menu, reset)
+    };
+    let mut harness = open(egui::vec2(600.0, 700.0));
+    let (words, menu, reset) = places(&mut harness);
+    assert!(!words.intersects(menu), "{words:?} {menu:?}");
+    // The label on a line of its own, the menu and the reset on the next.
+    assert!(words.bottom() <= menu.top(), "{words:?} {menu:?}");
+    assert!(menu.right() <= reset.left(), "{menu:?} {reset:?}");
+    assert!((menu.center().y - reset.center().y).abs() < 2.0);
+    assert!(!harness.has("Value"));
+    // Where there is room, the columns stay: the label beside its menu.
+    let mut harness = open(egui::vec2(1280.0, 800.0));
+    let (words, menu, _) = places(&mut harness);
+    assert!(words.right() <= menu.left(), "{words:?} {menu:?}");
+    assert!(harness.has("Value"));
+}
