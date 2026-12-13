@@ -103,6 +103,12 @@ back.
 
 ## Plans
 
+On a PostgreSQL connection, the toolbar's **Explain** button explains the statement at the cursor. Its face names the mode picked last: **Explain analyze** runs the statement, measures it and rolls it back; **Explain** shows the planner's estimates and runs nothing. Its ▾ opens a menu of the two.
+
+:look[Cmd/Ctrl+E (`ctrl+e` in the Omarchy look) runs the mode picked last, and Cmd+Option+E (Ctrl+Alt+E on Windows and Linux) runs Explain analyze. In the Omarchy look `ctrl+shift+e` opens the menu, and the status line says MENU while it is open: `j`/`k` move, `enter` picks and `esc` closes.]{all}:look[:key[Cmd+E] runs the mode picked last, and :key[Cmd+Alt+E] runs Explain analyze.]{mac}:look[:key[Ctrl+E] runs the mode picked last, and :key[Ctrl+Alt+E] runs Explain analyze.]{win linux}:look[`ctrl+e` runs the mode picked last, and `ctrl+shift+e` opens the menu. While it is open the status line says MENU: `j`/`k` move, `enter` picks and `esc` closes.]{omarchy}
+
+Explain analyze runs the statement in a read-only transaction, whatever the tab's switch says. A statement that writes is refused there, and its error shows in Messages.
+
 Run an `EXPLAIN` on PostgreSQL and Results shows the plan as a tree in place of its rows. Each line is one operation, with the time it took itself, its children's left out and its loops counted. With plain `EXPLAIN`, nothing runs, and each line shows its cost instead.
 
 The operation that takes the most is marked in red with its share ("92% of time"). An estimate that is ten times off or more, either way, is marked in yellow ("152× off"). Branches that take little start folded.
