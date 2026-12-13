@@ -2529,12 +2529,12 @@ fn held_back_words(held: &[OptionId]) -> Vec<Msgid> {
     match window[..] {
         [] => {}
         [Language] => words.push(msgid("Language stays as it is.")),
-        [Look] => words.push(msgid("Look stays as it is.")),
+        [Look] => words.push(msgid("Interface stays as it is.")),
         [AgentsOn] => words.push(msgid("Agents stay as they are.")),
-        [Language, Look] => words.push(msgid("Language and Look stay as they are.")),
+        [Language, Look] => words.push(msgid("Language and Interface stay as they are.")),
         [Language, AgentsOn] => words.push(msgid("Language and Agents stay as they are.")),
-        [Look, AgentsOn] => words.push(msgid("Look and Agents stay as they are.")),
-        _ => words.push(msgid("Language, Look and Agents stay as they are.")),
+        [Look, AgentsOn] => words.push(msgid("Interface and Agents stay as they are.")),
+        _ => words.push(msgid("Language, Interface and Agents stay as they are.")),
     }
     if held.contains(&HistoryKeep) {
         words.push(msgid("Query history stays as it is."));
@@ -2762,19 +2762,22 @@ mod tests {
         );
         for (options, words) in [
             (&[Language][..], "Language stays as it is."),
-            (&[Look], "Look stays as it is."),
+            (&[Look], "Interface stays as it is."),
             (&[AgentsOn], "Agents stay as they are."),
-            (&[Language, Look], "Language and Look stay as they are."),
+            (
+                &[Language, Look],
+                "Language and Interface stay as they are.",
+            ),
             (
                 &[Language, AgentsOn],
                 "Language and Agents stay as they are.",
             ),
-            (&[Look, AgentsOn], "Look and Agents stay as they are."),
+            (&[Look, AgentsOn], "Interface and Agents stay as they are."),
             // In the order the pane lists them, whatever the rows'.
-            (&[AgentsOn, Look], "Look and Agents stay as they are."),
+            (&[AgentsOn, Look], "Interface and Agents stay as they are."),
             (
                 &[Language, Look, AgentsOn],
-                "Language, Look and Agents stay as they are.",
+                "Language, Interface and Agents stay as they are.",
             ),
         ] {
             assert_eq!(said(options), vec![msgid(words)], "{options:?}");

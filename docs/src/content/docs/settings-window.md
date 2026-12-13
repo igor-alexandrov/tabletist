@@ -6,7 +6,7 @@ description: Every option of the Settings window, pane by pane, with its choices
 :key[Mod+,]{omarchy="Ctrl+,"} opens Settings. Changes apply right away. This page lists
 every option of the window, with its choices and its default.
 
-:look[On macOS and Windows Settings opens on **Changed** when an option or a shortcut differs from its default, and on **General** when none does. The Omarchy look has no Changed pane yet, and opens on General.]{all}:look[Settings opens on **Changed** when an option or a shortcut differs from its default, and on **General** when none does.]{mac win linux}:look[Settings opens on **General**. The Omarchy look has no Changed pane yet.]{omarchy}
+:look[In the macOS, Windows and Linux classic looks Settings opens on **Changed** when an option or a shortcut differs from its default, and on **General** when none does. The Omarchy look has no Changed pane yet, and opens on General.]{all}:look[Settings opens on **Changed** when an option or a shortcut differs from its default, and on **General** when none does.]{mac win linux}:look[Settings opens on **General**. The Omarchy look has no Changed pane yet.]{omarchy}
 Opened for a pane, it shows that one whatever differs: **Check for
 Updates…** shows Updates, a History tab's link shows Editor, an agent's
 tab shows Agents, and quick open the pane of the option it found.
@@ -14,7 +14,7 @@ tab shows Agents, and quick open the pane of the option it found.
 ::::look{mac win linux all}
 ### The Changed pane
 
-:look[On macOS and Windows, **Changed**]{mac win all}:look[**Changed**]{linux}
+:look[In the macOS, Windows and Linux classic looks, **Changed**]{all}:look[**Changed**]{mac win linux}
 stands first in the list of panes, with how many rows differ. It lists
 every option and shortcut that differs from its default, from all panes,
 each under its pane's name and a link that opens that pane. A row has

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 00:19-0500\n"
+"POT-Creation-Date: 2026-12-13 00:24-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -10411,11 +10411,19 @@ msgid "Installed"
 msgstr "Установлено"
 
 #: src/ui/settings/sheet.rs
+msgid "Interface and Agents stay as they are."
+msgstr "Интерфейс и агенты остаются как есть."
+
+#: src/ui/settings/sheet.rs
+msgid "Interface stays as it is."
+msgstr "Интерфейс остаётся как есть."
+
+#: src/ui/settings/sheet.rs
 msgid "Language and Agents stay as they are."
 msgstr "Язык и агенты остаются как есть."
 
 #: src/ui/settings/sheet.rs
-msgid "Language and Look stay as they are."
+msgid "Language and Interface stay as they are."
 msgstr "Язык и интерфейс остаются как есть."
 
 #: src/ui/settings/sheet.rs
@@ -10423,7 +10431,7 @@ msgid "Language stays as it is."
 msgstr "Язык остаётся как есть."
 
 #: src/ui/settings/sheet.rs
-msgid "Language, Look and Agents stay as they are."
+msgid "Language, Interface and Agents stay as they are."
 msgstr "Язык, интерфейс и агенты остаются как есть."
 
 #: src/ui/settings/sheet.rs
@@ -10441,14 +10449,6 @@ msgstr "В начале"
 #: src/ui/settings/sheet.rs
 msgid "Light"
 msgstr "Светлая"
-
-#: src/ui/settings/sheet.rs
-msgid "Look and Agents stay as they are."
-msgstr "Интерфейс и агенты остаются как есть."
-
-#: src/ui/settings/sheet.rs
-msgid "Look stays as it is."
-msgstr "Интерфейс остаётся как есть."
 
 #: src/ui/settings/sheet.rs
 msgid "Omarchy"

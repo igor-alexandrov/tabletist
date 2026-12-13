@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 00:19-0500\n"
+"POT-Creation-Date: 2026-12-13 00:24-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -10195,7 +10195,7 @@ msgid "Language stays as it is."
 msgstr ""
 
 #: src/ui/settings/sheet.rs
-msgid "Look stays as it is."
+msgid "Interface stays as it is."
 msgstr ""
 
 #: src/ui/settings/sheet.rs
@@ -10203,7 +10203,7 @@ msgid "Agents stay as they are."
 msgstr ""
 
 #: src/ui/settings/sheet.rs
-msgid "Language and Look stay as they are."
+msgid "Language and Interface stay as they are."
 msgstr ""
 
 #: src/ui/settings/sheet.rs
@@ -10211,11 +10211,11 @@ msgid "Language and Agents stay as they are."
 msgstr ""
 
 #: src/ui/settings/sheet.rs
-msgid "Look and Agents stay as they are."
+msgid "Interface and Agents stay as they are."
 msgstr ""
 
 #: src/ui/settings/sheet.rs
-msgid "Language, Look and Agents stay as they are."
+msgid "Language, Interface and Agents stay as they are."
 msgstr ""
 
 #: src/ui/settings/sheet.rs
