@@ -5803,9 +5803,12 @@ impl App {
                 self.refuse_unknown_zone(&mut settings, self.settings.tz.clone());
                 // Settings › Changed keeps listing, for its visit, what
                 // differed before an edit made outside. Undo is for the
-                // pane's own changes: none is recorded.
+                // pane's own changes: none is recorded, and a row the edit
+                // changes loses its own.
                 self.keep_changed_rows();
+                let reloaded = self.before_reload();
                 self.apply_settings(settings);
+                self.after_reload(reloaded);
             }
             // What the person turned on in the file and does not get is
             // said. The backend logs the rest.

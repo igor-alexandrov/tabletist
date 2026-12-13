@@ -1011,3 +1011,69 @@ fn an_undo_that_would_put_nothing_back_is_kept() {
             .any(|(of, _)| *of == ChangedRow::Key(row))
     );
 }
+
+/// `harness`'s settings changed by `change`, as an edit made outside writes
+/// them to the file, read.
+fn edited_outside(harness: &mut Harness, change: impl FnOnce(&mut Settings)) {
+    let mut settings = harness.app.settings.clone();
+    change(&mut settings);
+    harness
+        .app
+        .apply(Action::Backend(crate::backend::Event::SettingsFile {
+            text: settings.to_toml(),
+            own: false,
+        }));
+    harness.settle();
+}
+
+fn asking(harness: &Harness) -> bool {
+    match &harness.app.dialog {
+        Some(Dialog::Settings(dialog)) => dialog.resetting,
+        _ => panic!("Settings is not open"),
+    }
+}
+
+#[test]
+fn an_edit_made_outside_that_changes_what_reset_all_resets_puts_its_question_away() {
+    let mut harness = changed_two();
+    harness.click("Reset all…");
+    assert!(harness.has("Reset 2 changed settings to their defaults?"));
+    // A value changed, still away from its default: the same rows.
+    edited_outside(&mut harness, |settings| settings.page_size = 2_000);
+    assert!(asking(&harness));
+    assert!(harness.has("Reset 2 changed settings to their defaults?"));
+    // One set back: the question named it, and goes.
+    edited_outside(&mut harness, |settings| {
+        settings.timestamps = Settings::default().timestamps;
+    });
+    assert!(!asking(&harness));
+    assert!(!harness.has("Reset 2 changed settings to their defaults?"));
+    assert_eq!(harness.app.settings.page_size, 2_000);
+    // Asked again, it names the rows of now.
+    harness.click("Reset all…");
+    assert!(harness.has("Reset 1 changed setting to its default?"));
+}
+
+#[test]
+fn an_edit_made_outside_spends_the_undo_of_a_row_it_changes() {
+    let mut harness = changed_two();
+    let size = ChangedRow::Option(OptionId::PageSize);
+    let stamps = ChangedRow::Option(OptionId::Timestamps);
+    harness.app.apply(Action::ResetChangedRow(size));
+    harness.app.apply(Action::ResetChangedRow(stamps));
+    let undone = |harness: &Harness, row| page(harness).undo.iter().any(|(of, _)| *of == row);
+    assert!(undone(&harness, size) && undone(&harness, stamps));
+    edited_outside(&mut harness, |settings| settings.page_size = 2_000);
+    assert!(!undone(&harness, size));
+    // A row the edit left as it was keeps its Undo.
+    assert!(undone(&harness, stamps));
+    // Back at the default from the file: no Undo of 500 comes back.
+    edited_outside(&mut harness, |settings| {
+        settings.page_size = Settings::default().page_size;
+    });
+    assert!(!undone(&harness, size));
+    assert_eq!(
+        harness.app.settings.page_size,
+        Settings::default().page_size
+    );
+}

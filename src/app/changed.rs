@@ -86,6 +86,62 @@ impl App {
         }
     }
 
+    /// What a row has now, as the pane compares it: an option's value as
+    /// the look shows it, a shortcut row's keys.
+    fn row_value(&self, row: ChangedRow) -> RowValue {
+        match row {
+            ChangedRow::Option(option) => {
+                let seen = changed::Seen::of(&self.look).settled(&self.changed_settings());
+                RowValue::Option(seen.value(option))
+            }
+            ChangedRow::Key(key_row) => RowValue::Keys(self.keymap.keys_of(self.layout(), key_row)),
+        }
+    }
+
+    /// Before an edit made outside is applied, while the pane shows: what
+    /// Reset all would reset, and what each row with an Undo has.
+    pub(crate) fn before_reload(&mut self) -> Option<Reloaded> {
+        let undone: Vec<ChangedRow> = self
+            .changed_page()?
+            .undo
+            .iter()
+            .map(|(row, _)| *row)
+            .collect();
+        Some(Reloaded {
+            resettable: changed::resettable(&self.changed_rows()),
+            undone: undone
+                .into_iter()
+                .map(|row| (row, self.row_value(row)))
+                .collect(),
+        })
+    }
+
+    /// Once it is applied: a row it changed loses its Undo, which would put
+    /// back what the row had before an older change. Reset all…'s question,
+    /// where the edit changed what it would reset, is put away: it named
+    /// other rows. Asked again, it names those of now.
+    pub(crate) fn after_reload(&mut self, before: Option<Reloaded>) {
+        let Some(before) = before else {
+            return;
+        };
+        let stale: Vec<ChangedRow> = before
+            .undone
+            .into_iter()
+            .filter(|(row, was)| self.row_value(*row) != *was)
+            .map(|(row, _)| row)
+            .collect();
+        let resettable = changed::resettable(&self.changed_rows());
+        if let Some(page) = self.changed_page() {
+            page.undo.retain(|(row, _)| !stale.contains(row));
+        }
+        if resettable != before.resettable
+            && let Some(Dialog::Settings(dialog)) = &mut self.dialog
+            && dialog.pane == SettingsPane::Changed
+        {
+            dialog.resetting = false;
+        }
+    }
+
     pub(crate) fn reset_changed_row(&mut self, row: ChangedRow) {
         if self.changed_page().is_none() {
             return;
@@ -207,4 +263,19 @@ impl App {
             settings.keys = keys;
         });
     }
+}
+
+/// What a row has, as Settings › Changed compares it across an edit made
+/// outside.
+#[derive(PartialEq)]
+enum RowValue {
+    Option(crate::settings::OptionValue),
+    Keys(Vec<&'static str>),
+}
+
+/// What the pane had before an edit made outside: the rows Reset all would
+/// reset, and what each row with an Undo had.
+pub(crate) struct Reloaded {
+    resettable: Vec<ChangedRow>,
+    undone: Vec<(ChangedRow, RowValue)>,
 }
