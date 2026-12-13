@@ -1077,3 +1077,37 @@ fn an_edit_made_outside_spends_the_undo_of_a_row_it_changes() {
         Settings::default().page_size
     );
 }
+
+#[test]
+fn a_shortcut_s_caps_record_nothing_while_reset_all_asks() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    let layout = harness.app.layout();
+    let rows = harness.app.keymap.rows(layout);
+    let (row, _) = free_rows(&harness, &rows);
+    let next = harness.app.settings.keys.record(layout, row, "f5");
+    harness.app.change_settings(|settings| settings.keys = next);
+    harness.app.apply(Action::ShowSettings);
+    let tree = harness.settle();
+    let caps = crate::testing::labels(&tree)
+        .into_iter()
+        .find(|label| {
+            label.starts_with("Shortcut for ") && label.ends_with("Press Return to record.")
+        })
+        .expect("the row's caps");
+    let recording = |harness: &Harness| match &harness.app.dialog {
+        Some(Dialog::Settings(dialog)) => dialog.keyboard.recording.is_some(),
+        _ => panic!("Settings is not open"),
+    };
+    harness.click("Reset all…");
+    harness.click(&caps);
+    assert!(!recording(&harness));
+    assert!(asking(&harness));
+    // Esc answers the question, and is not recorded.
+    harness.press(egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!asking(&harness));
+    assert!(harness.app.keymap.keys_of(layout, row).contains(&"f5"));
+    // Once it is answered, the caps record again.
+    harness.click(&caps);
+    assert!(recording(&harness));
+}
