@@ -215,15 +215,7 @@ Each run ships alone and gets its own plan.
 
 ## Notes
 
-1. **Open, each needs Igor's yes** (drawn on the boards, not yet
-   answered):
-   - schema only as the default, with stats and sample rows per connection
-     and never on production;
-   - assistant requests as rows in the Agents tab's Log;
-   - the policy keys `[assistant] allowed` and `send_max`, which the
-     managed-policy spec does not have;
-   - Redis without Ask, and the plan in plain words on PostgreSQL only;
-   - "Accept and run" for reads.
+1. **The five choices once open here are answered**: see decision 7.
 2. **The Ask board's right-hand "Assistant · this tab only" panel** (the
    thread of earlier requests with "Try next") is on `MacAiAsk` and in no
    run above. It is left for after run 6 unless Igor wants it sooner.
@@ -260,3 +252,27 @@ Each run ships alone and gets its own plan.
    schema, not the script. Rationale: Igor, 2026-12-13, "Keep sending it",
    to a review of PR 447 that asked for the script to stay local unless
    opted in.
+7. **The five open choices are settled as drawn.** Schema only by
+   default, with column stats and sample rows turned on per connection
+   and never on production; assistant requests are rows in the Agents
+   tab's one Log; the managed policy gains `[assistant] allowed` and
+   `send_max` (run 5); Redis has no Ask, and the plan in plain words is
+   PostgreSQL only; "Accept and run" is offered for reads. Rationale:
+   Igor, 2026-12-13, yes to each after PR 447 merged.
+8. **PR 447's thirteen departures from the boards are kept, and the
+   boards follow the build.** In short: the names of the schema's other
+   tables (up to 200, hidden ones left out) go with every request; the
+   Log rows and "What is sent?" wait for 1c; "Accept and run", Run and
+   Run all leave out a block whose answer flags `changes_data`; typing
+   in the script accepts a block, undo ends it; Omarchy's ctrl+k does
+   nothing while a block shows, and opens `ask>` in every mode while the
+   assistant is on; requests use `max_tokens` 8000, a 120 s timeout, no
+   `effort` and no `thinking`; the keys file may rebind `ask_ai` only;
+   "Ask AI" sits in the native menu after Format SQL; the classic and
+   Omarchy details listed in PR 447 (Ask after Run all, "Tab", "1.2K",
+   13 px field, "writing… esc cancel", Enter opening Settings, no
+   "Rules." note; the sentence's own case, the not-set-up text over
+   `ask>`, `sent:` counting table names, the absolute `+ N`); the
+   Context line's "about N table names" while a hidden or masked rule is
+   in force; an answer never takes the keyboard from another field.
+   Rationale: Igor, 2026-12-13, "Keep it" to each.
