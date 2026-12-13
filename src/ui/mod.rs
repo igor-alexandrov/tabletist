@@ -15399,6 +15399,25 @@ value_tags   = true
         }
     }
 
+    #[test]
+    fn a_colour_its_column_lists_is_a_swatch_in_the_grid_and_the_row_panel() {
+        for look in Look::ALL {
+            let (mut harness, tab, id) = covers_in(look);
+            let workspace = harness.app.workspace_mut(tab).unwrap();
+            let object = workspace.object_tab_mut(id).unwrap();
+            let column = &mut object.structure.value.as_mut().unwrap().columns[2];
+            column.allowed_values = Some(vec!["#3a7bd5".into()]);
+            let page = object.rows.value.as_mut().unwrap();
+            page.rows[0][2] = tabletist_db::Value::Text("#3a7bd5".into());
+            workspace.row_panel = true;
+            select(&mut harness, tab, id, (0, 2));
+            harness.settle();
+            let blue = egui::Color32::from_rgb(0x3a, 0x7b, 0xd5);
+            let swatches = harness.fills.iter().filter(|(_, fill)| *fill == blue);
+            assert_eq!(swatches.count(), 2, "{}", look.name);
+        }
+    }
+
     /// The covers with `created_at` a column of times, in `look`.
     fn stamped_in(look: Look) -> (Harness, ConnTabId, TabId) {
         let (mut harness, tab, id) = covers_in(look);
