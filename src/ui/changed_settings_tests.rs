@@ -169,10 +169,21 @@ fn a_reset_that_cannot_go_all_the_way_still_has_an_undo() {
             .iter()
             .any(|(of, _)| *of == ChangedRow::Key(row))
     );
-    harness
-        .app
-        .apply(Action::UndoChangedRow(ChangedRow::Key(row)));
+    // The row still differs: its keys stay shown, not what it is back to,
+    // and its Undo is offered.
+    let tree = harness.settle();
+    assert!(
+        !crate::testing::labels(&tree)
+            .iter()
+            .any(|label| label.starts_with("Back to")),
+        "{:?}",
+        crate::testing::labels(&tree)
+    );
+    harness.click("Undo");
     assert!(harness.app.keymap.keys_of(layout, row).contains(&"f5"));
+    // The default the other row was given stays with it.
+    assert!(harness.app.keymap.keys_of(layout, other).contains(&default));
+    assert!(!harness.app.keymap.keys_of(layout, row).contains(&default));
 }
 
 #[test]

@@ -317,10 +317,23 @@ fn back_cells(
         .replace("{default}", default);
     let back = Text::one(look, TextRole::Secondary, &back, palette.dim).layout(ui.ctx());
     write(ui, at.value, middle, &back);
-    // Undo has nothing to put back, or Reset all… asks: none while the
-    // question is open, as the reset buttons.
+    undo_link(ui, rect, row, context, actions);
+}
+
+/// At the row's end, Undo, where it has what the row had: none while
+/// Reset all… asks, as the reset buttons. Whether it is drawn.
+fn undo_link(
+    ui: &Ui,
+    rect: Rect,
+    row: ChangedRow,
+    context: &RowContext,
+    actions: &mut Vec<Action>,
+) -> bool {
+    let skin = context.skin;
+    let Skin { look, palette, .. } = *skin;
+    let middle = rect.center().y;
     if context.dialog.resetting || !context.dialog.changed.undo.iter().any(|(of, _)| *of == row) {
-        return;
+        return false;
     }
     let undo = skin.say(msgid("Undo"));
     let width = TextRole::Secondary
@@ -336,6 +349,7 @@ fn back_cells(
         actions.push(Action::UndoChangedRow(row));
         keyboard_next(ui, Due::Reset(row));
     }
+    true
 }
 
 /// Where the keyboard goes once a row's reset or Undo is done: the button
@@ -530,7 +544,10 @@ fn key_row(ui: &mut Ui, (row, now): (Row, bool), context: &RowContext, actions: 
             widgets::announce(ui, caps, &spoken);
         }
     }
-    if now {
+    // A reset that could not go all the way, where another row holds a
+    // default key, leaves the row changed: its keys stay shown, and its
+    // Undo is where its reset button was.
+    if now && !undo_link(ui, rect, item, context, actions) {
         let named = crate::i18n::fill(
             &skin.say(msgid("Reset {name} to {keys}")),
             &[("{name}", &name), ("{keys}", &spoken)],
