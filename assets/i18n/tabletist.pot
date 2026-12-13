@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 00:00-0500\n"
+"POT-Creation-Date: 2026-12-13 00:19-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -10216,6 +10216,10 @@ msgstr ""
 
 #: src/ui/settings/sheet.rs
 msgid "Language, Look and Agents stay as they are."
+msgstr ""
+
+#: src/ui/settings/sheet.rs
+msgid "Query history stays as it is."
 msgstr ""
 
 #: src/ui/settings/sheet.rs

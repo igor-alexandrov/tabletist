@@ -33,8 +33,9 @@ takes its Undo away.
 
 **Reset all…** asks first, and says how many rows it resets. It leaves
 **Language**, **Interface** and **Let agents use Tabletist** as they are,
-as each pane's Reset to defaults does, and the question says so when one
-of them differs. Each row it resets stays listed with its Undo. An edit
+as each pane's Reset to defaults does, and **Keep query history** too:
+brought down, it would delete saved queries. The question says so when
+one of them differs, and each keeps its own reset button. Each row it resets stays listed with its Undo. An edit
 of the settings file that changes which rows it would reset puts the
 question away; ask again to see the rows of now.
 

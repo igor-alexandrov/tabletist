@@ -2499,7 +2499,7 @@ fn changed_question(
     )
     .replace("{count}", &number);
     let mut asks = Vec::new();
-    if let Some(left) = held_back_words(&crate::changed::held_back(&now)) {
+    for left in held_back_words(&crate::changed::held_back(&now)) {
         asks.push((skin.say(left), palette.dim));
     }
     asks.push((question, palette.text));
@@ -2515,20 +2515,31 @@ pub(super) fn changed_count_name(locale: Locale, count: usize) -> String {
         .replace("{n}", &crate::i18n::number(locale, count))
 }
 
-/// What Reset all… says it leaves of the `held` options, a whole sentence
-/// for each set of them: none where it leaves none.
-fn held_back_words(held: &[OptionId]) -> Option<Msgid> {
-    use OptionId::{AgentsOn, Language, Look};
-    Some(match held {
-        [] => return None,
-        [Language] => msgid("Language stays as it is."),
-        [Look] => msgid("Look stays as it is."),
-        [AgentsOn] => msgid("Agents stay as they are."),
-        [Language, Look] => msgid("Language and Look stay as they are."),
-        [Language, AgentsOn] => msgid("Language and Agents stay as they are."),
-        [Look, AgentsOn] => msgid("Look and Agents stay as they are."),
-        _ => msgid("Language, Look and Agents stay as they are."),
-    })
+/// What Reset all… says it leaves of the `held` options: a whole sentence
+/// for each set of the language, the look and the agents' switch, then
+/// one of its own for the query history. None where it leaves none.
+fn held_back_words(held: &[OptionId]) -> Vec<Msgid> {
+    use OptionId::{AgentsOn, HistoryKeep, Language, Look};
+    let window: Vec<OptionId> = held
+        .iter()
+        .copied()
+        .filter(|option| *option != HistoryKeep)
+        .collect();
+    let mut words = Vec::new();
+    match window[..] {
+        [] => {}
+        [Language] => words.push(msgid("Language stays as it is.")),
+        [Look] => words.push(msgid("Look stays as it is.")),
+        [AgentsOn] => words.push(msgid("Agents stay as they are.")),
+        [Language, Look] => words.push(msgid("Language and Look stay as they are.")),
+        [Language, AgentsOn] => words.push(msgid("Language and Agents stay as they are.")),
+        [Look, AgentsOn] => words.push(msgid("Look and Agents stay as they are.")),
+        _ => words.push(msgid("Language, Look and Agents stay as they are.")),
+    }
+    if held.contains(&HistoryKeep) {
+        words.push(msgid("Query history stays as it is."));
+    }
+    words
 }
 
 /// The Keyboard pane's footer: where the editor's vim keys are set, with a
@@ -2728,7 +2739,7 @@ mod tests {
     #[test]
     fn reset_all_says_which_held_back_options_it_leaves() {
         use crate::changed::{ChangedRow, held_back};
-        use OptionId::{AgentsOn, Language, Look, PageSize};
+        use OptionId::{AgentsOn, HistoryKeep, Language, Look, PageSize};
         let said = |options: &[OptionId]| {
             let mut rows: Vec<ChangedRow> =
                 options.iter().copied().map(ChangedRow::Option).collect();
@@ -2736,7 +2747,19 @@ mod tests {
             rows.push(ChangedRow::Option(PageSize));
             held_back_words(&held_back(&rows))
         };
-        assert_eq!(said(&[]), None);
+        assert_eq!(said(&[]), Vec::<Msgid>::new());
+        // The query history has a sentence of its own, after the others'.
+        assert_eq!(
+            said(&[HistoryKeep]),
+            vec![msgid("Query history stays as it is.")]
+        );
+        assert_eq!(
+            said(&[HistoryKeep, Language]),
+            vec![
+                msgid("Language stays as it is."),
+                msgid("Query history stays as it is.")
+            ]
+        );
         for (options, words) in [
             (&[Language][..], "Language stays as it is."),
             (&[Look], "Look stays as it is."),
@@ -2754,7 +2777,7 @@ mod tests {
                 "Language, Look and Agents stay as they are.",
             ),
         ] {
-            assert_eq!(said(options), Some(msgid(words)), "{options:?}");
+            assert_eq!(said(options), vec![msgid(words)], "{options:?}");
         }
     }
 

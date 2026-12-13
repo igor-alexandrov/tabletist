@@ -388,6 +388,28 @@ fn reset_all_names_what_it_leaves() {
 }
 
 #[test]
+fn reset_all_leaves_how_much_query_history_is_kept() {
+    // Brought down to its default, the history's limit would delete saved
+    // queries no Undo brings back: Reset all says it leaves it, and does.
+    let mut harness = changed_two();
+    harness
+        .app
+        .apply(Action::SetOption(OptionValue::HistoryKeep(10_000)));
+    harness.settle();
+    harness.click("Reset all…");
+    assert!(harness.has("Query history stays as it is."));
+    assert!(harness.has("Reset 2 changed settings to their defaults?"));
+    harness.click("Reset 2");
+    assert_eq!(harness.app.settings.history_keep, 10_000);
+    assert_eq!(
+        harness.app.settings.page_size,
+        Settings::default().page_size
+    );
+    // Its own row still lists it, and resets it.
+    assert!(harness.has("Keep query history"));
+}
+
+#[test]
 fn a_shortcut_row_records_a_new_key() {
     let mut harness = Harness::new();
     harness.set_look(Look::macos());

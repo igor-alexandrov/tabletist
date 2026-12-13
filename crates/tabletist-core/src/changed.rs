@@ -132,10 +132,17 @@ pub fn listed(
         .collect()
 }
 
-/// The options Reset all leaves as they are, as every pane's Reset to
-/// defaults does: each would change the whole window, or end agents'
-/// sessions.
-const HELD_BACK: [OptionId; 3] = [OptionId::Language, OptionId::Look, OptionId::AgentsOn];
+/// The options Reset all leaves as they are. The first three every pane's
+/// Reset to defaults leaves too: each would change the whole window, or
+/// end agents' sessions. The last, how much query history is kept, only
+/// Reset all leaves: brought down to its default it would delete saved
+/// queries, which no Undo brings back. Its own row resets it.
+const HELD_BACK: [OptionId; 4] = [
+    OptionId::Language,
+    OptionId::Look,
+    OptionId::AgentsOn,
+    OptionId::HistoryKeep,
+];
 
 /// Of `rows`, those Reset all resets.
 pub fn resettable(rows: &[ChangedRow]) -> Vec<ChangedRow> {
@@ -340,8 +347,13 @@ mod tests {
                 "{option:?} is left out of a reset"
             );
         }
+        // Editor's reset brings the history's down too; Reset all, which
+        // resets more at once, does not.
         for option in HELD_BACK {
-            assert!(left_out.contains(&option), "{option:?} is reset by a pane");
+            assert!(
+                left_out.contains(&option) || option == OptionId::HistoryKeep,
+                "{option:?} is reset by a pane"
+            );
         }
     }
 

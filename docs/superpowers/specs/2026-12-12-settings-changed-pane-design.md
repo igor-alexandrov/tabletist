@@ -159,7 +159,13 @@ As MacSettingsChanged shows:
     When any of the three is listed, the question names those in a line
     under it: "Language and Look stay as they are." Each keeps its own
     reset button.
-  - When the three are the only changed rows, Reset all… is disabled.
+  - Reset all also leaves how much query history is kept (Igor,
+    2026-12-13): brought down to its default it would delete saved
+    queries, which no Undo brings back. Editor's own Reset to defaults
+    still resets it. When it is listed, the question adds "Query history
+    stays as it is." Its row keeps its own reset button.
+  - When the held-back options are the only changed rows, Reset all… is
+    disabled.
   - The buttons: **Cancel** and a danger **Reset N**. Esc or a click
     outside the sheet answers Cancel.
   - Yes sets every other listed option to its default and resets every
@@ -299,3 +305,6 @@ Igor answered three questions on 2026-12-12:
 2. Reset all… leaves the language, the look and the agents' server switch
    alone, as the pane resets do.
 3. Options a look has no control for are left out of that look's list.
+
+On 2026-12-13, after review, Igor added: Reset all… also leaves how much
+query history is kept.

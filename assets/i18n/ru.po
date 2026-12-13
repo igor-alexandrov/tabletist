@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 00:00-0500\n"
+"POT-Creation-Date: 2026-12-13 00:19-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -10478,6 +10478,10 @@ msgstr "Или: каждую неделю · только по запросу"
 #: src/ui/settings/sheet.rs src/ui/settings/terminal.rs
 msgid "Preview"
 msgstr "Предпросмотр"
+
+#: src/ui/settings/sheet.rs
+msgid "Query history stays as it is."
+msgstr "История запросов остаётся как есть."
 
 #: src/ui/settings/sheet.rs
 msgid "Read-only transaction"
