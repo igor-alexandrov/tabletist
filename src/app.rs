@@ -8452,15 +8452,7 @@ impl App {
                 .into_iter()
                 .collect();
         }
-        // A block the assistant suggested and flagged as changing data is
-        // not the person's to run until they accepted it: Run and Run all
-        // leave it out, as Accept and run does.
-        if let Some(block) = sql.suggested().filter(|block| block.changes_data) {
-            // By where its text ends: a comment the script ends with is
-            // the start of the block's statement, and the `;` put after a
-            // script that had none stands inside what was added.
-            statements.retain(|statement| statement.range.end <= block.added.start);
-        }
+        statements.retain(|statement| !unaccepted(sql, statement));
         if statements.is_empty() {
             return;
         }
@@ -8502,7 +8494,11 @@ impl App {
         // The statement at the caret, as Run picks it: a selection and the
         // whole-tab setting are Run's, and Explain explains one statement.
         let statements = tabletist_db::sql::statements(dialect, &sql.text);
-        let Some(statement) = tabletist_db::sql::statement_at(&statements, sql.cursor).cloned()
+        // Nor one in a block not accepted yet, as Run leaves it out:
+        // Explain analyze runs it.
+        let Some(statement) = tabletist_db::sql::statement_at(&statements, sql.cursor)
+            .filter(|statement| !unaccepted(sql, statement))
+            .cloned()
         else {
             return;
         };
@@ -8527,7 +8523,9 @@ impl App {
     }
 
     /// Opens the Explain button's menu over the editor, its keys on the
-    /// mode in use. Not while another dialog is open, nor off PostgreSQL.
+    /// mode in use. Not while another dialog is open, nor off PostgreSQL,
+    /// nor while the editor's read-write run is in flight: a pick would
+    /// run nothing then.
     fn open_explain_menu(&mut self, tab: ConnTabId, id: TabId) {
         if self.dialog.is_some() {
             return;
@@ -8542,7 +8540,7 @@ impl App {
         else {
             return;
         };
-        let Some(sql) = workspace.sql_tab_mut(id) else {
+        let Some(sql) = workspace.sql_tab_mut(id).filter(|sql| !sql.is_writing()) else {
             return;
         };
         sql.explain_open = Some(crate::model::ExplainOpen::Menu);
@@ -8590,9 +8588,12 @@ impl App {
         if workspace.run_mode(sql) != RunMode::ReadWrite || !sql.ran_this_text() {
             return;
         }
+        // Never a run from the Explain button: its statements are the
+        // EXPLAIN sent, and Explain analyze's, sent to write, would commit
+        // what it explained.
         let Some(run) = sql
             .last_run()
-            .filter(|run| run.mode == tabletist_db::ScriptMode::ReadOnly)
+            .filter(|run| run.mode == tabletist_db::ScriptMode::ReadOnly && run.explain.is_none())
         else {
             return;
         };
@@ -10469,6 +10470,17 @@ fn files_path(text: &str) -> Option<tabletist_db::files::Source> {
         Some(_) => tabletist_db::files::Source::Files(vec![path]),
         None => tabletist_db::files::Source::Folder(path),
     })
+}
+
+/// Whether `statement` stands in a block the assistant suggested and
+/// flagged as changing data, which is not the person's to run until they
+/// accepted it: Run, Run all and Explain leave it out, as Accept and run
+/// does. By where its text ends: a comment the script ends with is the
+/// start of the block's statement, and the `;` put after a script that had
+/// none stands inside what was added.
+fn unaccepted(sql: &SqlTab, statement: &tabletist_db::sql::Statement) -> bool {
+    sql.suggested()
+        .is_some_and(|block| block.changes_data && statement.range.end > block.added.start)
 }
 
 /// `text` with every byte outside `range` blanked, but its line breaks: the
@@ -16394,6 +16406,24 @@ masked = ["orders.email"]
             harness.app.said.as_deref(),
             Some("This statement is already an EXPLAIN: run it with Run")
         );
+    }
+
+    #[test]
+    fn run_again_sends_nothing_after_an_explain() {
+        use crate::testing::{refused_write, script_outcome};
+        // The run sent `EXPLAIN (ANALYZE, BUFFERS) SELECT setval(…)`:
+        // sent again to write, it would commit what the function writes.
+        let mut harness = Harness::new();
+        let (tab, id) = writable_sql(&mut harness);
+        harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+        set_mode(&mut harness, tab, id, RunMode::ReadWrite);
+        type_sql(&mut harness, tab, id, "SELECT setval('ids', 9)", 0);
+        explain(&mut harness, tab, id, None);
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        let sent = harness.app.backend.sent.len();
+        harness.app.apply(Action::RunSqlAgain { tab, sql_tab: id });
+        assert_eq!(runs_since(&harness, sent), 0);
+        assert!(harness.app.dialog.is_none());
     }
 
     #[test]

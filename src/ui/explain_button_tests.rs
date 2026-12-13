@@ -334,3 +334,185 @@ fn an_explains_error_is_placed_in_the_editors_statement() {
         );
     }
 }
+
+/// Ctrl+Alt as Windows reports it, which is AltGr there too.
+const CTRL_ALT: Modifiers = Modifiers {
+    alt: true,
+    ctrl: true,
+    shift: false,
+    mac_cmd: false,
+    command: true,
+};
+
+/// The runs sent so far.
+fn runs(harness: &Harness) -> usize {
+    let sent = harness.app.backend.sent.iter();
+    sent.filter(|command| matches!(command, Sent::RunSql { .. }))
+        .count()
+}
+
+#[test]
+fn altgr_e_types_its_character_and_explains_nothing() {
+    // Windows reports AltGr as Ctrl+Alt: AltGr+E types € on German and
+    // French keyboards and ę on Polish ones, as the same frame's text.
+    let (mut harness, tab) = editor(Look::standard(), "SELECT 1");
+    let before = runs(&harness);
+    harness.frame(vec![
+        crate::testing::key(Key::E, CTRL_ALT),
+        egui::Event::Text("€".into()),
+    ]);
+    harness.frame(vec![crate::testing::release(Key::E, CTRL_ALT)]);
+    harness.settle();
+    assert_eq!(runs(&harness), before);
+    let workspace = harness.app.workspace(tab).unwrap();
+    let id = workspace.active_tab.unwrap();
+    assert_eq!(workspace.sql_tab(id).unwrap().text, "SELECT 1€");
+    // On a keyboard where the chord types nothing, it is Explain analyze.
+    harness.press(Key::E, CTRL_ALT);
+    assert_eq!(sent_text(&harness), "EXPLAIN (ANALYZE, BUFFERS) SELECT 1€");
+}
+
+#[test]
+fn the_menu_picks_the_row_it_shows_after_moves_in_one_frame() {
+    // k on the first row stays on it, and j then goes to the second: the
+    // menu's row is the second, and Enter picks it.
+    let (mut harness, tab) = editor(Look::omarchy(), "SELECT 1");
+    let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+    harness
+        .app
+        .apply(Action::OpenExplainMenu { tab, sql_tab: id });
+    harness.settle();
+    harness.frame(vec![
+        egui::Event::Text("k".into()),
+        egui::Event::Text("j".into()),
+    ]);
+    harness.settle();
+    assert!(matches!(
+        &harness.app.dialog,
+        Some(Dialog::ExplainMenu(menu)) if menu.lit == 1
+    ));
+    harness.press(Key::Enter, Modifiers::NONE);
+    harness.settle();
+    assert_eq!(harness.app.explain, Explain::Estimate);
+    assert_eq!(sent_text(&harness), "EXPLAIN SELECT 1");
+}
+
+#[test]
+fn the_chevron_is_disabled_with_the_face() {
+    // A read-write run in flight: a new run would cancel it, and neither
+    // half of the button runs anything.
+    for look in Look::ALL {
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        let tab = harness.connect_fake_as(false);
+        harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+        harness.press(Key::T, Modifiers::COMMAND);
+        harness.frame(vec![egui::Event::Paste(
+            "DELETE FROM users WHERE id = 1".into(),
+        )]);
+        harness.settle();
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        harness.app.apply(Action::SetSqlMode {
+            tab,
+            sql_tab: id,
+            mode: crate::model::RunMode::ReadWrite,
+        });
+        harness.app.apply(Action::RunSql {
+            tab,
+            sql_tab: id,
+            all: false,
+        });
+        let before = runs(&harness);
+        let mode = if look.terminal {
+            "explain mode"
+        } else {
+            "Explain mode"
+        };
+        let tree = harness.settle();
+        let chevron = node(&tree, mode, egui::accesskit::Role::Button).unwrap();
+        let (_, chevron) = tree.nodes.iter().find(|(id, _)| *id == chevron).unwrap();
+        assert!(chevron.is_disabled(), "{}", look.name);
+        harness.click(mode);
+        harness.settle();
+        assert!(harness.app.dialog.is_none(), "{}", look.name);
+        // Nor does the menu's chord open it.
+        harness
+            .app
+            .apply(Action::OpenExplainMenu { tab, sql_tab: id });
+        assert!(harness.app.dialog.is_none(), "{}", look.name);
+        assert_eq!(runs(&harness), before, "{}", look.name);
+    }
+}
+
+#[test]
+fn a_run_after_an_explain_is_named_as_any_run() {
+    for look in Look::ALL {
+        let chord = if look.terminal {
+            Modifiers::CTRL
+        } else {
+            Modifiers::COMMAND
+        };
+        let (mut harness, _tab) = editor(look, "SELECT 1");
+        harness.press(Key::E, chord);
+        harness.answer_sql(
+            Ok(crate::testing::script_outcome(vec![plan_rows(ANALYZE)])),
+            None,
+        );
+        harness.press(Key::Enter, chord);
+        assert_eq!(sent_text(&harness), "SELECT 1", "{}", look.name);
+        harness.answer_sql(
+            Ok(crate::testing::script_outcome(vec![
+                crate::testing::rows_outcome(1),
+            ])),
+            None,
+        );
+        let said = if look.terminal {
+            "statement at line 1 · 14 ms"
+        } else {
+            "Statement at line 1 · 14 ms"
+        };
+        assert!(
+            shows(&mut harness, said),
+            "{}: {:?}",
+            look.name,
+            harness.painted
+        );
+        // The button's face still names its mode, but no line names the
+        // run by it.
+        let painted = &harness.painted;
+        assert!(
+            !painted
+                .iter()
+                .any(|(text, _)| text.to_lowercase().contains("explain analyze ·")),
+            "{}: {painted:?}",
+            look.name
+        );
+    }
+}
+
+#[test]
+fn an_explains_error_in_the_words_put_before_it_is_placed_at_its_line() {
+    // PostgreSQL's 5 is in "EXPLAIN (ANALYZE, BUFFERS) ", which the
+    // editor does not hold: the line is the statement's own.
+    let failed = tabletist_db::StatementOutcome::Error {
+        error: tabletist_db::Error::Query {
+            code: Some("42601".into()),
+            message: "syntax error".into(),
+            detail: None,
+            hint: None,
+            named: Box::default(),
+        },
+        position: Some(5),
+    };
+    let (mut harness, _tab) = editor(Look::macos(), "\nSELECT 1");
+    harness.press(Key::E, Modifiers::COMMAND);
+    harness.answer_sql(Ok(crate::testing::script_outcome(vec![failed])), None);
+    let tree = harness.settle();
+    let labels = crate::testing::labels(&tree);
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.starts_with("Line 2: syntax error")),
+        "{labels:?}"
+    );
+}

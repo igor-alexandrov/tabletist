@@ -105,21 +105,19 @@ pub fn show(
     );
     let face = Rect::from_min_max(rect.min, pos2(chevron.left(), rect.bottom()));
     keep_anchor(ui.ctx(), chevron);
+    // The ▾ with the face: a mode picked while neither can run would run
+    // nothing, and change the face for later.
     let enabled = split.disabled.is_none();
-    let face_sense = if enabled {
+    let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let face_response = ui.interact(face, Id::unique(("explain-face", tab.0, id.0)), face_sense);
-    let chevron_response = ui.interact(
-        chevron,
-        Id::unique(("explain-menu", tab.0, id.0)),
-        Sense::click(),
-    );
+    let face_response = ui.interact(face, Id::unique(("explain-face", tab.0, id.0)), sense);
+    let chevron_response = ui.interact(chevron, Id::unique(("explain-menu", tab.0, id.0)), sense);
     face_response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, split.face));
     let mode_name = look.label(&gettext(locale, "Explain mode"));
-    chevron_response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &mode_name));
+    chevron_response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &mode_name));
     let painter = ui.painter();
     let corner: u8 = if look.terminal { 3 } else { 8 };
     let border = if look.terminal {
@@ -167,7 +165,12 @@ pub fn show(
         widgets::paint_text(ui, x, center, key_text);
     }
     if look.terminal {
-        let glyph = Text::one(look, TextRole::OBody, "▾", palette.secondary);
+        let glyph_ink = if enabled {
+            palette.secondary
+        } else {
+            palette.dim
+        };
+        let glyph = Text::one(look, TextRole::OBody, "▾", glyph_ink);
         widgets::paint_text(ui, chevron.left() + 7.0, center, glyph);
     } else {
         Icon::ChevronDown.image(palette.dim, 10.0).paint_at(
@@ -226,7 +229,10 @@ pub fn keys(ctx: &egui::Context, paint: Paint, open: &ExplainMenu) -> Vec<Action
     let mut lit = open.lit;
     let last = ExplainMenu::ROWS.len() - 1;
     let (mut picked, mut closed) = (None, false);
-    let mut moved = 0isize;
+    // Each step as it came: the app stops each at the menu's ends as `lit`
+    // does here, where a sum of them would land elsewhere (k on the first
+    // row, then j).
+    let mut steps = Vec::new();
     ctx.input_mut(|input| {
         let held = input.modifiers;
         input.events.retain(|event| {
@@ -269,14 +275,11 @@ pub fn keys(ctx: &egui::Context, paint: Paint, open: &ExplainMenu) -> Vec<Action
                 }
             };
             lit = lit.saturating_add_signed(step).min(last);
-            moved += step;
+            steps.push(step);
             false
         });
     });
-    let mut actions = Vec::new();
-    if moved != 0 {
-        actions.push(Action::MoveInExplainMenu(moved));
-    }
+    let mut actions: Vec<Action> = steps.into_iter().map(Action::MoveInExplainMenu).collect();
     if let Some(row) = picked {
         actions.push(Action::PickExplain(ExplainMenu::ROWS[row]));
     } else if closed {

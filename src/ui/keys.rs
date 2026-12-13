@@ -884,7 +884,15 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                     how: None,
                 });
             }
-            if on(input, Command::ExplainAnalyze, Scope::SqlEditor).fresh {
+            // Not a chord that typed: Windows reports AltGr as Ctrl+Alt,
+            // and AltGr+E types € on German and French keyboards and ę on
+            // Polish ones. Its character comes in the same frame, as text
+            // the editor still gets.
+            let typed = input
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Text(_)));
+            if on(input, Command::ExplainAnalyze, Scope::SqlEditor).fresh && !typed {
                 let how = Some(tabletist_db::plan::Explain::Analyze);
                 actions.push(Action::Explain { tab, sql_tab, how });
             }
