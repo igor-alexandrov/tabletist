@@ -1771,7 +1771,7 @@ value_tags   = true
             for text in [
                 "STARTUP",
                 "Restore tabs and filters",
-                "Per connection, including sort and hidden columns",
+                "Per connection: sort, hidden columns, SQL scripts",
             ] {
                 assert!(harness.has(text), "{text}");
             }

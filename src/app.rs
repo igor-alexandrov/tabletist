@@ -46,6 +46,7 @@ mod menu;
 mod null_block_tests;
 mod quick_open;
 mod redis;
+mod scripts;
 mod source_names;
 #[cfg(test)]
 mod startup_tests;
@@ -237,6 +238,9 @@ pub struct App {
     /// not be read, when no window could be open and the file would lose
     /// every connection's tables.
     writes_session: bool,
+    /// The SQL editors kept for the next launch, and for the next time a
+    /// closed connection opens: `scripts.json`.
+    scripts_kept: scripts::Kept,
     /// What was opened lately on each connection: `recents.json`.
     pub recents: crate::recents::Recents,
     /// Each open connection's index of its objects, for quick open and the
@@ -479,6 +483,7 @@ impl App {
         };
         let (table_lists, table_lists_unread) = load_table_lists(&dirs.table_lists_file());
         let session = crate::session::Session::load(&dirs.session_file());
+        let scripts_kept = scripts::Kept::of(crate::scripts::Scripts::load(&dirs.scripts_file()));
         let export = crate::export::Options::load(&dirs.export_options_file());
         let recents = crate::recents::Recents::load(&dirs.recents_file());
         let updates = crate::update::Updates {
@@ -532,6 +537,7 @@ impl App {
             focused: true,
             session,
             writes_session,
+            scripts_kept,
             recents,
             indexes: Default::default(),
             scripts: Default::default(),
@@ -3618,6 +3624,8 @@ impl App {
                     if self.session.forget(&id) {
                         self.save_session();
                     }
+                    // And its SQL editors, with their text.
+                    self.forget_scripts(&id);
                     // And what was opened lately on it.
                     if self.recents.clear(&id.0) {
                         self.save_recents();
@@ -4010,6 +4018,7 @@ impl App {
             return;
         }
         let kept = self.keep_tabs(tab);
+        self.leave_scripts(tab);
         self.close_editors(tab);
         if let Some(entry) = self.tabs.iter_mut().find(|t| t.id == tab) {
             entry.content = ConnTabContent::Picker(PickerState::default());
@@ -4046,6 +4055,7 @@ impl App {
             ConnTabContent::Picker(_) => None,
         };
         let closes_window = self.keep_tabs(id);
+        self.leave_scripts(id);
         self.close_editors(id);
         self.tabs.remove(index);
         if self.tabs.is_empty() {
@@ -4080,12 +4090,15 @@ impl App {
             self.relaunch = Some(crate::update::relaunch::Relaunch::take(&path));
             self.open_last_session();
             self.relaunch = None;
-            self.relaunch_windows.clear();
         }
         let on_launch = match relaunched {
             true => crate::settings::Launch::Connections,
             false => self.settings.on_launch.clone(),
         };
+        // What was open and does not open now waits for its connection.
+        if on_launch != crate::settings::Launch::Restore {
+            self.claim_scripts(&[]);
+        }
         match on_launch {
             crate::settings::Launch::Restore => self.open_last_session(),
             crate::settings::Launch::Connections => {}
@@ -4171,6 +4184,19 @@ impl App {
                 active = Some(self.tabs.len() - 1 - base);
             }
         }
+        // Before any connects: the one in front goes first.
+        let opening: Vec<_> = windows
+            .iter()
+            .filter_map(|(tab, saved, kept)| {
+                let saved = saved.as_ref()?;
+                let database = match kept {
+                    Some(kept) => kept.database.clone(),
+                    None => crate::session::database_of(&saved.spec),
+                };
+                Some((*tab, saved.id.clone(), database))
+            })
+            .collect();
+        self.claim_scripts(&opening);
         let active = active.unwrap_or(0);
         self.active = base + active;
         if active < windows.len() {
@@ -4389,12 +4415,16 @@ impl App {
         // that what the window just had is what reopens, if this connection
         // was it.
         let replaced = self.keep_tabs(tab);
+        self.leave_scripts(tab);
         // What the window last had, or else the connection's window: its
         // row panel as it was left, and its tables, where the settings
         // reopen them and they are of the database it opens on. A window
         // as it was at quit is on the database it was on, whatever the
         // settings reopen.
         let tables_back = !matches!(reopen, Reopen::Nothing);
+        // What its closed windows had is for one opened on the connection.
+        let takes_closed = matches!(reopen, Reopen::Connection);
+        let conn = saved.id.clone();
         let kept = match reopen {
             Reopen::Nothing | Reopen::Connection => {
                 self.session.connections.get(&saved.id.0).cloned()
@@ -4423,7 +4453,7 @@ impl App {
         if let Some(kept) = tables {
             self.reopen_tabs(tab, &kept);
         }
-        if let Some(window) = self.relaunch_windows.remove(&tab) {
+        if let Some(window) = self.take_scripts(tab, &conn, takes_closed) {
             self.reopen_editors(tab, window);
         }
         if replaced {
@@ -4460,45 +4490,6 @@ impl App {
                 .map(|object| Tab::Object(Box::new(object))),
         );
         workspace.active_tab = active;
-    }
-
-    /// Puts the SQL editors a restart to update kept in `tab`'s window,
-    /// each in its place among the tables, with its number, its text and
-    /// its mode, and the tab that was in front in front again. The new
-    /// ones count on from the last.
-    fn reopen_editors(&mut self, tab: ConnTabId, window: crate::update::relaunch::Window) {
-        let (limit, timeout) = (self.settings.sql_limit, self.settings.sql_timeout());
-        let mut editors = window.editors;
-        editors.sort_by_key(|editor| editor.at);
-        let ids: Vec<TabId> = editors.iter().map(|_| TabId(self.next_id())).collect();
-        let Some(workspace) = self.workspace_mut(tab) else {
-            return;
-        };
-        for (editor, id) in editors.into_iter().zip(ids) {
-            let sql = workspace.push_sql_tab(id, limit, timeout);
-            sql.mode = match editor.writes {
-                true => RunMode::ReadWrite,
-                false => RunMode::ReadOnly,
-            };
-            sql.number = editor.number;
-            sql.replace_text(editor.text);
-            workspace.next_query = workspace.next_query.max(editor.number.saturating_add(1));
-            // Pushed at the end: moved to its place.
-            if let Some(pushed) = workspace.tabs.pop() {
-                let at = editor.at.min(workspace.tabs.len());
-                workspace.tabs.insert(at, pushed);
-            }
-        }
-        let front = window
-            .front
-            .and_then(|at| workspace.tabs.get(at))
-            .map(Tab::id);
-        if let Some(front) = front {
-            workspace.active_tab = Some(front);
-        }
-        if workspace.active_tab.is_none() {
-            workspace.active_tab = workspace.tabs.first().map(Tab::id);
-        }
     }
 
     /// Reads the table in front of each window that was reopened and not
@@ -5706,7 +5697,10 @@ impl App {
             }
             Event::SecretStored { request, result } => self.secret_stored(request, result),
             Event::Saved { path, result } => {
-                if let Err(error) = result {
+                let told = path != self.dirs.scripts_file() || self.scripts_saved(result.is_err());
+                if let Err(error) = result
+                    && told
+                {
                     self.notice = Some(format!("Could not save {}: {error}.", path.display()));
                 }
             }
@@ -9890,6 +9884,10 @@ impl App {
         if let Some(wait) = self.tick_updates() {
             ctx.request_repaint_after(wait);
         }
+        // A window that is hidden as the person stops typing too.
+        if let Some(wait) = self.tick_scripts(std::time::Instant::now()) {
+            ctx.request_repaint_after(wait);
+        }
         self.say_updates(ctx);
     }
 
@@ -10123,6 +10121,10 @@ impl App {
         // closing has nothing else to do.
         if self.closing {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        // What was typed in this frame.
+        if let Some(wait) = self.tick_scripts(std::time::Instant::now()) {
+            ui.ctx().request_repaint_after(wait);
         }
         // After the frame drew them for the last time.
         for (tab, id) in self.closed_editors.drain(..) {

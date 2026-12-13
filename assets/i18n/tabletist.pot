@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 09:05-0500\n"
+"POT-Creation-Date: 2026-12-13 17:11-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2851,6 +2851,11 @@ msgstr ""
 
 #: src/app/redis.rs
 msgid "Key copied"
+msgstr ""
+
+#: src/app/scripts.rs
+#, rust-format
+msgid "Query {n} is over 1 MB: it will not be kept when Tabletist quits."
 msgstr ""
 
 #: src/app/updates.rs
@@ -9815,7 +9820,7 @@ msgid "Size"
 msgstr ""
 
 #: src/ui/settings/mod.rs
-msgid "Per connection, including sort and hidden columns"
+msgid "Per connection: sort, hidden columns, SQL scripts"
 msgstr ""
 
 #: src/ui/settings/mod.rs

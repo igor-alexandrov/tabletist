@@ -405,6 +405,8 @@ pub enum StateFile {
     ExportOptions(std::collections::BTreeMap<String, serde_json::Value>),
     /// The connection tabs open, and each connection's tables.
     Session(crate::session::Session),
+    /// The SQL editors kept, with their text.
+    Scripts(crate::scripts::Scripts),
     /// What was opened lately on each connection.
     Recents(crate::recents::Recents),
     /// What the checks for updates found.
@@ -430,6 +432,7 @@ impl StateFile {
             Self::TableLists(lists) => crate::util::save_json(path, lists),
             Self::ExportOptions(options) => crate::util::save_json(path, options),
             Self::Session(session) => session.save(path),
+            Self::Scripts(scripts) => scripts.save(path),
             Self::Recents(recents) => recents.save(path),
             Self::Updates(seen) => crate::util::save_json(path, seen),
             Self::Relaunch(Some(relaunch)) => crate::util::save_json(path, relaunch),

@@ -228,6 +228,28 @@ Ask needs the assistant set up in
 there the line says so and offers the pane. With the assistant switched
 off there is no Ask, and a Redis connection has none.
 
+## What is kept
+
+You do not have to save a script. When Tabletist quits, its SQL editors
+are kept with their text, their number, whether they were read-write and
+their place among the tabs, and they come back when the window does.
+Scripts are also written while you type, so a crash costs the last two
+seconds at most. A connection you closed gives its editors back the next
+time you open it.
+
+Nothing runs when an editor comes back. Results are not kept, and neither
+is a suggestion of Ask you had not accepted. On production an editor comes
+back read-only, and on a connection that opens read-only its runs are.
+
+A script over 1 MB is not kept. Tabletist says so once, when the script
+gets that long.
+
+Scripts are kept on this computer, in
+[`scripts.json`](/tabletist/files-and-command-line/), which only your
+account can read. They can hold passwords and customers' data that you
+typed. Deleting a connection deletes its scripts. **Settings › General ›
+Restore tabs and filters**, turned off, keeps none and deletes those kept.
+
 ## History
 
 Each connection window has a **History** tab: every statement run on the

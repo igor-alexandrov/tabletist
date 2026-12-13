@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 09:05-0500\n"
+"POT-Creation-Date: 2026-12-13 17:11-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -2898,6 +2898,11 @@ msgstr "Ключ скопирован"
 #: src/app/redis.rs
 msgid "Value copied"
 msgstr "Значение скопировано"
+
+#: src/app/scripts.rs
+#, rust-format
+msgid "Query {n} is over 1 MB: it will not be kept when Tabletist quits."
+msgstr "Запрос {n} больше 1 МБ: он не сохранится при выходе из Tabletist."
 
 #: src/app/updates.rs src/ui/settings/updates_terminal.rs
 #, rust-format
@@ -10238,16 +10243,16 @@ msgid "Or: show Connections · open a chosen connection"
 msgstr "Или: показать подключения · открыть выбранное подключение"
 
 #: src/ui/settings/mod.rs
-msgid "Per connection, including sort and hidden columns"
-msgstr "Для каждого подключения, включая сортировку и скрытые столбцы"
-
-#: src/ui/settings/mod.rs
 msgid ""
 "Per connection, on this computer: SQL editor, grid saves, filters and agent "
 "runs. Results are never stored."
 msgstr ""
 "Для каждого подключения, на этом компьютере: редактор SQL, сохранения из "
 "таблицы, фильтры и запуски агентов. Результаты не хранятся."
+
+#: src/ui/settings/mod.rs
+msgid "Per connection: sort, hidden columns, SQL scripts"
+msgstr "Для каждого подключения: сортировка, скрытые столбцы, скрипты SQL"
 
 #: src/ui/settings/mod.rs
 msgid "Production always uses the full tint"

@@ -7025,6 +7025,20 @@ impl SqlTab {
             .filter(|suggestion| suggestion.with == self.text)
     }
 
+    /// The script as the person has it: the text without a block the
+    /// assistant suggested that is not accepted yet, as a run leaves it
+    /// out. What is kept of the editor once it closes: opened again, it
+    /// would not know the block from the rest.
+    pub fn script(&self) -> std::borrow::Cow<'_, str> {
+        let added = self.suggested().map(|block| block.added.clone());
+        let parts = added
+            .and_then(|added| Some((self.text.get(..added.start)?, self.text.get(added.end..)?)));
+        match parts {
+            Some((before, after)) => format!("{before}{after}").into(),
+            None => self.text.as_str().into(),
+        }
+    }
+
     /// Makes `text` the whole script, as the app does when it fills an
     /// editor. A suggested block was of the script before, and so was
     /// what waited for the editor's undo history: both go.
