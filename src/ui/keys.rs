@@ -617,7 +617,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // still where the Ask field was), and in the next, where egui lets go
     // of the keyboard on Esc before the editor's say on that key is read
     // (it is read a frame late). Discarding gives the editor the
-    // keyboard again.
+    // keyboard again. Not while the keyboard is somewhere else (the `:`
+    // prompt, another field): the script does not take it from there, and
+    // Esc and Tab are that field's.
     let suggesting = sql.filter(|&(tab, id)| {
         let editor = crate::ui::sql_text::editor_id(tab, id);
         let let_go =
@@ -625,7 +627,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         app.workspace(tab)
             .and_then(|workspace| workspace.sql_tab(id))
             .is_some_and(|sql| {
-                let landing = sql.focus_editor || let_go;
+                let takes = (sql.focus_editor || sql.pending_block.is_some())
+                    && crate::ui::sql_text::keyboard_is_free(ctx, tab, id);
+                let landing = takes || let_go;
                 sql.suggested().is_some()
                     && !sql.ask.as_ref().is_some_and(|ask| ask.focus)
                     && (in_editor.is_some() || (landing && app.dialog.is_none()))
@@ -2887,7 +2891,23 @@ fn was_editing_id() -> egui::Id {
 /// outside it.
 pub fn after_frame(ctx: &egui::Context) {
     let editing = ctx.text_edit_focused();
-    ctx.data_mut(|data| data.insert_temp(was_editing_id(), editing));
+    let had = ctx.memory(|memory| memory.focused());
+    ctx.data_mut(|data| {
+        data.insert_temp(was_editing_id(), editing);
+        data.insert_temp(had_keyboard_id(), had);
+    });
+}
+
+fn had_keyboard_id() -> egui::Id {
+    egui::Id::unique("had-keyboard")
+}
+
+/// What had the keyboard once the last frame was drawn: egui takes it
+/// away on Escape before the next frame reads anything, so the keyboard
+/// being nowhere now does not say it was nowhere as the key was pressed.
+pub(crate) fn had_keyboard(ctx: &egui::Context) -> Option<egui::Id> {
+    ctx.data(|data| data.get_temp::<Option<egui::Id>>(had_keyboard_id()))
+        .flatten()
 }
 
 /// The commands of the letters every look reads before anything else

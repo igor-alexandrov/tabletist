@@ -122,6 +122,31 @@ pub fn editor_id(tab: ConnTabId, id: TabId) -> Id {
     Id::unique(("sql-text", tab.0, id.0))
 }
 
+/// Whether the keyboard is the script's to take for a block that lands
+/// under it, in the editor `id` of the tab `tab`: it is nowhere, in the
+/// script already, or in the editor's Ask field, which the block's
+/// answer closes. Anywhere else the person is typing (the `:` prompt,
+/// quick open, a filter), and it stays there: so where it was there as
+/// the last frame ended, and this frame's Esc took it away. Nor under a
+/// dialog, which keeps the keyboard from what is behind it.
+pub(crate) fn keyboard_is_free(ctx: &egui::Context, tab: ConnTabId, id: TabId) -> bool {
+    let (editor, ask) = (editor_id(tab, id), super::ask::field_id(tab, id));
+    let ours =
+        |focused: Option<Id>| focused.is_none_or(|focused| focused == editor || focused == ask);
+    let before = crate::ui::keys::had_keyboard(ctx);
+    ctx.memory(|memory| {
+        ours(memory.focused()) && ours(before) && memory.top_modal_layer().is_none()
+    })
+}
+
+/// Whether a block that landed under `sql`'s script since its editor last
+/// drew brings the keyboard to the script as the editor draws it: where
+/// the keyboard is free to take (`keyboard_is_free`). The block's keys
+/// are its own from that frame on.
+pub(crate) fn block_takes_keyboard(ctx: &egui::Context, tab: ConnTabId, sql: &SqlTab) -> bool {
+    sql.pending_block.is_some() && sql.suggested().is_some() && keyboard_is_free(ctx, tab, sql.id)
+}
+
 /// The scroll area of an editor, kept under the editor's id so `forget`
 /// finds it.
 #[derive(Clone, Copy)]
@@ -637,6 +662,12 @@ pub fn show(
     };
     let editor = editor_id(tab, id);
     let name = gettext(locale, "SQL");
+    // A block that landed since the last frame brings the keyboard to the
+    // script, unless the person is typing somewhere else: there the block
+    // lands and shows, and the keyboard stays.
+    if block_takes_keyboard(ui.ctx(), tab, sql_tab) {
+        sql_tab.focus_editor = true;
+    }
     // An open completion list takes Esc: the editor keeps the keyboard.
     // Not one whose row this frame inserts: Esc is the editor's again.
     // So does a block the assistant suggested, which Esc discards.

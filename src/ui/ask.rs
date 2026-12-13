@@ -561,9 +561,9 @@ fn line(ui: &mut Ui, ask: &mut crate::model::Ask, again: bool, skin: &Skin<'_>) 
 }
 
 /// How many names go beside the Context line's tables, as the line says
-/// it: the count, or about that many where a setting hides tables, since
-/// what is hidden for what it reads is not known before the request is
-/// sent.
+/// it: the count, or about that many where a setting hides tables or
+/// masks columns, since what the session keeps to itself then is not
+/// known before the request is sent.
 fn names_beside(context: &Context, locale: Locale) -> Option<String> {
     let names = context.names;
     let more = match context.exact {
@@ -1035,7 +1035,8 @@ fn block_keys(ui: &Ui, changes_data: bool, skin: &Skin<'_>) -> Vec<(Written, Str
 /// in place, and over it what the field says (no provider is set up, a
 /// request failed, the assistant wrote no statement). While a block is
 /// suggested, the `ask>` line reads the request the block answers, and
-/// the row over it names the block's keys. Returns how much of the pane's
+/// the row over it names the block's keys while the script has the
+/// keyboard. Returns how much of the pane's
 /// height the rows take, from its bottom, and what the field's keys ask
 /// for. The other looks draw none of it.
 pub(super) fn terminal_rows(
@@ -1051,7 +1052,7 @@ pub(super) fn terminal_rows(
         look,
     } = paint;
     let mut actions = Vec::new();
-    if !look.terminal || pane.height() < ASK_ROW {
+    if !look.terminal {
         return (0.0, actions);
     }
     let skin = Skin {
@@ -1061,6 +1062,11 @@ pub(super) fn terminal_rows(
         look: &look,
         palette: &palette,
     };
+    // Whether the script has the keyboard, or takes it as this frame is
+    // drawn.
+    let in_script = sql.focus_editor
+        || crate::ui::sql_text::block_takes_keyboard(ui.ctx(), tab, sql)
+        || ui.memory(|memory| memory.has_focus(crate::ui::sql_text::editor_id(tab, sql.id)));
     // The request a suggested block answers, where no field is open.
     let answered = sql
         .suggested()
@@ -1082,7 +1088,13 @@ pub(super) fn terminal_rows(
                 None => Over::Nothing,
             },
         },
-        (None, Some((_, changes_data))) => Over::Keys(block_keys(ui, *changes_data, &skin)),
+        // The block's keys are said while they are the block's: with
+        // the keyboard in the script, or on its way there. From Results
+        // or the tree they do nothing to it.
+        (None, Some((_, changes_data))) => match in_script {
+            true => Over::Keys(block_keys(ui, *changes_data, &skin)),
+            false => Over::Nothing,
+        },
         (None, None) => return (0.0, actions),
     };
     if let Some(ask) = ask.as_mut() {
@@ -1118,7 +1130,9 @@ pub(super) fn terminal_rows(
             widgets::announce(ui, place.shrink2(vec2(0.0, 8.0)), laid.galley.text());
         }
     }
-    (ASK_ROW + above, actions)
+    // A pane shorter than the line shows what it has room for of it: the
+    // line is open all the same, and its keys are read.
+    ((ASK_ROW + above).min(pane.height().max(0.0)), actions)
 }
 
 /// The `ask>` the line starts with, in `ink`. Returns where its text

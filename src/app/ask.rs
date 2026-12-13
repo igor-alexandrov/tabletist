@@ -104,8 +104,10 @@ impl Listed {
 /// them. Worked out as the request is (`send_ask`, `payload::schema`),
 /// with what the person's and the administrator's settings hide by name
 /// left out. What is hidden for what it reads (a view over a hidden
-/// table) only the session knows as it sends, so the count is not exact
-/// while a setting hides anything.
+/// table), and what a session that guards anything keeps to itself (a
+/// system schema's names, a relation it cannot read into), only the
+/// session knows as it sends: the count is not exact while a setting
+/// hides a table or masks a column.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Context {
     /// The schema bare names are read in: a table of it is shown by its
@@ -114,7 +116,8 @@ pub struct Context {
     pub tables: Vec<ObjectRef>,
     /// The names that go beside `tables`.
     pub names: usize,
-    /// Whether no setting hides a table: the count is the count.
+    /// Whether no setting hides a table or masks a column: the count is
+    /// the count.
     pub exact: bool,
 }
 
@@ -148,7 +151,9 @@ impl Context {
             home: listed.home.clone(),
             tables,
             names,
-            exact: !sources.hides_anything(),
+            // The session drops names whenever it guards anything, a
+            // masked column alone too.
+            exact: !sources.guards_anything(),
         }
     }
 }
@@ -200,8 +205,13 @@ pub(crate) type ContextKept = std::sync::Arc<(ContextOf, Context)>;
 
 /// Puts the assistant's statement under `sql`'s script as a block of its
 /// own: after an empty line, or alone in an empty script. A block still
-/// suggested is the script's from here on.
-fn put_block(sql: &mut SqlTab, answered: AskAnswered) {
+/// suggested is the script's from here on. Under an editor that is
+/// `shown` the keyboard is not asked for: the editor takes it as it draws
+/// the block, where it is free to take
+/// (`sql_text::block_takes_keyboard`), and leaves it where the person is
+/// typing somewhere else. One behind another tab takes it when its tab
+/// comes to the front.
+fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool) {
     let AskAnswered { answer, sent, took } = answered;
     let before = sql.text.clone();
     let from = sql.text.len();
@@ -232,7 +242,9 @@ fn put_block(sql: &mut SqlTab, answered: AskAnswered) {
     sql.ask = None;
     sql.cursor = start;
     sql.go_to = Some(start);
-    sql.focus_editor = true;
+    if !shown {
+        sql.focus_editor = true;
+    }
     sql.completion = None;
     sql.completion_wanted = None;
 }
@@ -262,7 +274,15 @@ impl App {
         if !self.workspace(tab).is_some_and(offered) {
             return;
         }
-        if self.sql_tab_mut(tab, id).is_none() {
+        let terminal = self.look.terminal;
+        let Some(sql) = self.sql_tab_mut(tab, id) else {
+            return;
+        };
+        // The terminal look's line shows the request a block answers
+        // while the block is suggested: there is no asking again there
+        // until the block is accepted or dropped. Nothing changes, and
+        // the key is not looked for.
+        if terminal && sql.suggested().is_some() {
             return;
         }
         self.know_of_ai_key();
@@ -270,16 +290,9 @@ impl App {
             true => AskPhase::NotSetUp,
             false => AskPhase::Typing,
         };
-        let terminal = self.look.terminal;
         let Some(sql) = self.sql_tab_mut(tab, id) else {
             return;
         };
-        // The terminal look's line shows the request a block answers
-        // while the block is suggested: there is no asking again there
-        // until the block is accepted or dropped.
-        if terminal && sql.suggested().is_some() {
-            return;
-        }
         sql.completion = None;
         sql.completion_wanted = None;
         match &mut sql.ask {
@@ -460,17 +473,19 @@ impl App {
                     if *waited == request
             )
         };
-        let workspaces = self
-            .tabs
-            .iter_mut()
-            .filter_map(|tab| match &mut tab.content {
-                crate::model::ConnTabContent::Workspace(workspace) => Some(workspace),
-                _ => None,
-            });
-        let Some(sql) = workspaces
-            .flat_map(|workspace| workspace.sql_tabs_mut())
-            .find(waits)
-        else {
+        // With whether its editor is the one on screen: the tab in front
+        // of the window's tab in front.
+        let front = self.active_tab_id();
+        let found = self.tabs.iter_mut().find_map(|tab| {
+            let crate::model::ConnTabContent::Workspace(workspace) = &mut tab.content else {
+                return None;
+            };
+            let active = workspace.active_tab;
+            let sql = workspace.sql_tabs_mut().find(waits)?;
+            let shown = tab.id == front && active == Some(sql.id);
+            Some((sql, shown))
+        });
+        let Some((sql, shown)) = found else {
             return;
         };
         let phase = match result {
@@ -478,7 +493,7 @@ impl App {
                 AskPhase::Said(answered.answer.says)
             }
             Ok(answered) => {
-                put_block(sql, answered);
+                put_block(sql, answered, shown);
                 return;
             }
             Err(AskFailure::Key(TestFailed::NoKey)) => AskPhase::NotSetUp,
@@ -891,6 +906,25 @@ mod tests {
         let kept = Context::of(&listed, &sources, line, script);
         assert_eq!(kept.tables, [main("payments"), main("users")]);
         assert_eq!((kept.names, kept.exact), (0, false));
+        // A masked column and no hidden table: the session guards the
+        // connection all the same, and drops the names only it knows
+        // (a system schema's, a relation it cannot read into). Every
+        // table of the line is shown, and the count is not said exact.
+        let masks = Sources {
+            person: Source {
+                tables: Tables::All,
+                masked: vec![ColumnName {
+                    schema: None,
+                    table: "users".into(),
+                    column: "email".into(),
+                }],
+            },
+            administrator: Vec::new(),
+            policy_unread: false,
+        };
+        let masked = Context::of(&listed, &masks, line, script);
+        assert_eq!(masked.tables, open.tables);
+        assert_eq!((masked.names, masked.exact), (1, false));
     }
 
     #[test]
@@ -926,6 +960,7 @@ mod tests {
     #[test]
     fn an_answer_lands_under_the_script_and_the_script_is_untouched() {
         let (mut harness, tab, id) = editor();
+        sql_mut(&mut harness, tab, id).focus_editor = false;
         suggested(&mut harness, tab, id, "select 1;", "select 2;", false);
 
         let editor = sql(&harness, tab, id);
@@ -943,10 +978,12 @@ mod tests {
         assert_eq!(suggestion.used.tokens_out, 40);
         assert_eq!(suggestion.took, Duration::from_millis(1_200));
         // The field is gone, the cursor goes to the block, and the editor
-        // is handed the script as it was, for its undo history.
+        // is handed the script as it was, for its undo history. The
+        // keyboard is not asked for: the editor takes it or leaves it
+        // as it draws the block, by where it is then.
         assert_eq!(editor.ask, None);
         assert_eq!(editor.go_to, Some(suggestion.range.start));
-        assert!(editor.focus_editor);
+        assert!(!editor.focus_editor);
         assert_eq!(editor.pending_block.as_deref(), Some("select 1;"));
         // Neither prints the script, the block or the assistant's words.
         let printed = format!("{editor:?}");

@@ -522,7 +522,14 @@ fn ctrl_k_while_a_block_shows_does_nothing_in_omarchy() {
         let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
         vim_mode(&mut harness, inserting);
         suggest(&mut harness, BLOCK);
+        // The settings name another place for the key since the last
+        // look: an Ask that opened would look there.
+        harness.app.settings.ai_key_from = crate::settings::AiKeyFrom::Command;
+        harness.app.settings.ai_key_command = vec!["pass".into(), "ai".into()];
+        let before = harness.app.backend.sent.len();
         ask_key(&mut harness);
+        // Nothing is sent: no look for a key, and no request.
+        assert_eq!(harness.app.backend.sent.len(), before);
         let editor = sql(&harness, tab, id);
         assert_eq!(editor.ask, None, "inserting: {inserting}");
         assert_eq!(editor.text, BOTH, "inserting: {inserting}");
@@ -1879,4 +1886,224 @@ fn cmd_enter_in_the_ask_field_runs_nothing_and_sends_nothing() {
     harness.press(Key::Enter, Modifiers::COMMAND);
     assert!(runs(&harness).is_empty());
     assert!(sql(&harness, tab, id).suggested().is_some());
+}
+
+/// The answer to the Ask that is out comes in as the backend's: `block`,
+/// with no frame drawn after it.
+fn land(harness: &mut Harness, block: &str) {
+    let (session, request, _) = asks(harness).pop().expect("an Ask was sent");
+    harness.app.apply(Action::Backend(Event::Asked {
+        session,
+        request,
+        result: Ok(AskAnswered {
+            answer: answer_of(block, Vec::new(), false),
+            sent: Sent::default(),
+            took: Duration::from_millis(1_800),
+        }),
+    }));
+}
+
+/// A click in the script, which takes the keyboard from wherever it is.
+fn click_the_script(harness: &mut Harness) {
+    let tree = harness.settle();
+    let script =
+        crate::testing::bounds(&tree, "SQL", Role::MultilineTextInput).expect("the script's field");
+    let at = script.center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.frame(vec![egui::Event::PointerMoved(at)]);
+    harness.frame(vec![press(true)]);
+    harness.frame(vec![press(false)]);
+    harness.settle();
+}
+
+/// A letter's key going down with what it types, and coming up, with no
+/// frame before it.
+fn letter(harness: &mut Harness, key: Key, text: &str) {
+    harness.frame(vec![
+        crate::testing::key(key, Modifiers::NONE),
+        egui::Event::Text(text.into()),
+    ]);
+    harness.frame(vec![crate::testing::release(key, Modifiers::NONE)]);
+}
+
+/// Omarchy, an Ask out and the `:` prompt open with `x` typed in it.
+fn asked_with_the_prompt_open() -> (Harness, ConnTabId, TabId) {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    vim_mode(&mut harness, false);
+    type_ask(&mut harness, "the second one");
+    harness.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(asks(&harness).len(), 1);
+    // Back to the script, and from it to the prompt.
+    click_the_script(&mut harness);
+    assert!(editor_has_keyboard(&harness, tab, id));
+    letter(&mut harness, Key::Colon, ":");
+    harness.settle();
+    letter(&mut harness, Key::X, "x");
+    harness.settle();
+    let command = harness.app.workspace(tab).unwrap().command.clone();
+    assert_eq!(command.as_deref(), Some("x"));
+    assert!(!editor_has_keyboard(&harness, tab, id));
+    assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+    (harness, tab, id)
+}
+
+/// The answer comes in while the person types somewhere else: the block
+/// lands and shows, and the keyboard stays where it is. What is typed
+/// next is no vim command on the script.
+#[test]
+fn an_answer_does_not_take_the_keyboard_from_omarchys_prompt() {
+    let (mut harness, tab, id) = asked_with_the_prompt_open();
+    land(&mut harness, BLOCK);
+    letter(&mut harness, Key::X, "x");
+    letter(&mut harness, Key::X, "x");
+    harness.settle();
+    let command = harness.app.workspace(tab).unwrap().command.clone();
+    assert_eq!(command.as_deref(), Some("xxx"));
+    assert!(!editor_has_keyboard(&harness, tab, id));
+    let editor = sql(&harness, tab, id);
+    assert_eq!(editor.text, BOTH);
+    assert!(editor.suggested().is_some());
+    assert_eq!(editor.ask, None);
+    // The block shows, with the request it answers.
+    assert!(says(&mut harness, "Counts the orders of each user."));
+    assert!(says(&mut harness, "the second one"));
+
+    // Esc in the frame the block lands in is the prompt's: it closes the
+    // prompt, and the block stays.
+    let (mut harness, tab, id) = asked_with_the_prompt_open();
+    land(&mut harness, BLOCK);
+    harness.frame(vec![crate::testing::key(Key::Escape, Modifiers::NONE)]);
+    harness.frame(vec![crate::testing::release(Key::Escape, Modifiers::NONE)]);
+    harness.settle();
+    assert_eq!(harness.app.workspace(tab).unwrap().command, None);
+    let editor = sql(&harness, tab, id);
+    assert_eq!(editor.text, BOTH);
+    assert!(editor.suggested().is_some());
+    // And Tab there accepts nothing.
+    let (mut harness, tab, id) = asked_with_the_prompt_open();
+    land(&mut harness, BLOCK);
+    harness.frame(vec![crate::testing::key(Key::Tab, Modifiers::NONE)]);
+    harness.frame(vec![crate::testing::release(Key::Tab, Modifiers::NONE)]);
+    harness.settle();
+    let editor = sql(&harness, tab, id);
+    assert_eq!(editor.text, BOTH);
+    assert!(editor.suggested().is_some());
+}
+
+/// The classic look: quick open is a dialog with a field of its own, and
+/// an answer that comes in under it leaves its field the keyboard.
+#[test]
+fn an_answer_does_not_take_the_keyboard_from_quick_open() {
+    let query = |harness: &Harness| match &harness.app.dialog {
+        Some(Dialog::QuickOpen(quick)) => Some(quick.query.clone()),
+        _ => None,
+    };
+    let quick_has_keyboard = |harness: &Harness| {
+        let field = crate::ui::quick_open::field_id();
+        harness.ctx.memory(|memory| memory.has_focus(field))
+    };
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    type_ask(&mut harness, "the second one");
+    harness.press(Key::Enter, Modifiers::NONE);
+    harness.press(Key::P, Modifiers::COMMAND);
+    harness.frame(vec![egui::Event::Text("us".into())]);
+    harness.settle();
+    assert_eq!(query(&harness).as_deref(), Some("us"));
+    assert!(quick_has_keyboard(&harness));
+
+    land(&mut harness, BLOCK);
+    harness.frame(vec![egui::Event::Text("e".into())]);
+    harness.frame(vec![egui::Event::Text("r".into())]);
+    harness.frame(vec![egui::Event::Text("s".into())]);
+    harness.settle();
+    assert_eq!(query(&harness).as_deref(), Some("users"));
+    assert!(quick_has_keyboard(&harness));
+    assert!(!editor_has_keyboard(&harness, tab, id));
+    let editor = sql(&harness, tab, id);
+    assert_eq!(editor.text, BOTH);
+    assert!(editor.suggested().is_some());
+
+    // Esc closes quick open, and the block stays; the next is the
+    // block's, once the script has the keyboard.
+    harness.press(Key::Escape, Modifiers::NONE);
+    assert!(harness.app.dialog.is_none());
+    assert_eq!(sql(&harness, tab, id).text, BOTH);
+    assert!(sql(&harness, tab, id).suggested().is_some());
+}
+
+/// A pane too short for the `ask>` line still has it: its keys are read,
+/// and Esc closes it. The window gets shorter until the editor's pane is
+/// a few points tall.
+#[test]
+fn the_ask_line_of_a_very_short_pane_still_takes_esc() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    for height in (100..=400).rev().step_by(20) {
+        harness.size.y = height as f32;
+        harness.settle();
+        assert!(editor_has_keyboard(&harness, tab, id), "{height}");
+        ask_key(&mut harness);
+        assert!(asking(&harness, tab, id), "{height}");
+        harness.press(Key::Escape, Modifiers::NONE);
+        assert_eq!(sql(&harness, tab, id).ask, None, "{height}");
+        assert!(editor_has_keyboard(&harness, tab, id), "{height}");
+        assert_eq!(sql(&harness, tab, id).text, SCRIPT, "{height}");
+    }
+}
+
+/// The row of a block's keys says them while they are the block's: with
+/// the keyboard in Results they are not, and the row is not drawn. The
+/// line goes on reading the request.
+#[test]
+fn the_hint_row_names_the_blocks_keys_only_while_the_script_has_the_keyboard() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    accept_and_run_key(&mut harness);
+    harness.answer_sql(Ok(script_outcome(vec![rows_outcome(3)])), None);
+    harness.settle();
+    suggest(&mut harness, BLOCK);
+    assert!(says(&mut harness, "tab accept"));
+    assert!(says(&mut harness, "esc drop"));
+    // Down to the rows.
+    harness.press(Key::J, ctrl());
+    assert!(!editor_has_keyboard(&harness, tab, id));
+    assert!(sql(&harness, tab, id).suggested().is_some());
+    let accept_and_run = accept_and_run_hint(&harness);
+    for text in ["tab accept", &accept_and_run, "esc drop"] {
+        assert!(!says(&mut harness, text), "{text}");
+    }
+    assert!(says(&mut harness, "the second one"));
+    // And up again.
+    harness.press(Key::K, ctrl());
+    assert!(editor_has_keyboard(&harness, tab, id));
+    assert_eq!(sql(&harness, tab, id).ask, None);
+    for text in ["tab accept", &accept_and_run, "esc drop"] {
+        assert!(says(&mut harness, text), "{text}");
+    }
+    // From the rows Esc is not the block's, as the row no longer says.
+    harness.press(Key::J, ctrl());
+    harness.press(Key::Escape, Modifiers::NONE);
+    assert_eq!(sql(&harness, tab, id).text, BOTH);
+    assert!(sql(&harness, tab, id).suggested().is_some());
+}
+
+/// With the assistant off the key is the editor's own, as it was before
+/// there was an assistant: while typing, it deletes to the line's end.
+#[test]
+fn with_the_assistant_off_ctrl_k_deletes_to_the_lines_end_in_omarchy() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, "select 1;\nselect 2;");
+    harness.app.settings.ai_enabled = false;
+    vim_mode(&mut harness, true);
+    put_cursor(&mut harness, tab, id, 3);
+    let before = harness.app.backend.sent.len();
+    ask_key(&mut harness);
+    let editor = sql(&harness, tab, id);
+    assert_eq!(editor.text, "sel\nselect 2;");
+    assert_eq!(editor.ask, None);
+    assert!(editor_has_keyboard(&harness, tab, id));
+    assert!(harness.vim_inserting());
+    assert_eq!(harness.app.backend.sent.len(), before);
 }
