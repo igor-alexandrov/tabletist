@@ -3,10 +3,13 @@
 //! own time or cost, the node that takes most of it, and estimates that
 //! are far off.
 
+mod explain;
 mod json;
 mod text;
 
 use crate::{ColumnMeta, Dialect, Value};
+
+pub use explain::{Explain, explained, is_explain};
 
 /// How far off an estimate must be, either way, to be marked.
 pub const FAR_OFF: f64 = 10.0;

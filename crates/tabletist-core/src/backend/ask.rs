@@ -1,0 +1,856 @@
+//! An Ask on a session: the tables it names are described on the tab's
+//! own connection, the hidden and masked rules are applied, and the
+//! request goes to the provider off the session, which runs its next
+//! command meanwhile.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tabletist_db::agent::Sources;
+use tabletist_db::{Connection, Dialect, Error, ObjectKind, ObjectRef, Structure};
+use tokio::sync::oneshot;
+
+use super::assistant::{KeyFrom, Source, TestFailed, logged};
+use super::{Event, Outbox, RequestId, Running, SessionId, lock};
+use crate::assistant::ask::{self, Answer, AskFailed, Asked};
+use crate::assistant::context::MAX_TABLES;
+use crate::assistant::payload::{self, Sent, Server, Table};
+use crate::assistant::provider::Failed;
+use crate::secrets::Keyring;
+
+/// What an Ask sends and where: all of a [`super::Command::Ask`] but its
+/// session and its request. `Debug` is written by hand and prints neither
+/// the script, nor the person's words, nor a name of the schema, nor the
+/// words of the key's command.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AskJob {
+    /// The provider's base URL.
+    pub base: String,
+    /// Where the key is read from, here: the window never holds it.
+    pub from: KeyFrom,
+    /// The model's id.
+    pub model: String,
+    /// The engine's name as the person reads it: "PostgreSQL", "MariaDB".
+    pub engine: String,
+    /// The server's version, where it is known.
+    pub version: Option<String>,
+    /// The schema bare names are read in.
+    pub home: String,
+    /// The tables whose names go with the request.
+    pub listed: Vec<ObjectRef>,
+    /// The tables the request names: each is described here, on the
+    /// session, unless it is hidden. [`MAX_TABLES`] at most are.
+    pub tables: Vec<(ObjectRef, ObjectKind)>,
+    /// What is hidden from agents and masked for them on this connection:
+    /// the assistant is told no more than they are.
+    pub sources: Sources,
+    /// What the editor holds.
+    pub script: String,
+    /// The person's words.
+    pub text: String,
+}
+
+impl std::fmt::Debug for AskJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let from = match &self.from {
+            KeyFrom::Keyring => "keyring",
+            KeyFrom::Command(_) => "command",
+        };
+        f.debug_struct("AskJob")
+            .field("base", &self.base)
+            .field("from", &from)
+            .field("model", &self.model)
+            .field("engine", &self.engine)
+            .field("version", &self.version)
+            .field("listed", &self.listed.len())
+            .field("tables", &self.tables.len())
+            .field("script_bytes", &self.script.len())
+            .field("text_bytes", &self.text.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a good Ask brought. Its `Debug` prints no text: the answer's and
+/// the schema's print theirs by length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskAnswered {
+    /// The statement, and what the assistant says of it.
+    pub answer: Answer,
+    /// What went of the schema, and what was left out.
+    pub sent: Sent,
+    /// How long the provider took to answer: its call alone, without the
+    /// catalog's reads and the key's before it.
+    pub took: Duration,
+}
+
+/// Why an Ask brought no answer. It never holds the key, the request or
+/// the script.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AskFailure {
+    /// No key could be read. Nothing was sent.
+    Key(TestFailed),
+    /// The schema could not be put together: the connection has no SQL,
+    /// the hidden rules need a look, a table could not be described, or
+    /// the session is gone. In the database's words, or the rules'.
+    /// Nothing was sent.
+    Schema(String),
+    /// The provider did not answer with a statement.
+    Ask(AskFailed),
+    /// A Cancel stopped it. A request already sent is not taken back, and
+    /// its answer is dropped.
+    Cancelled,
+}
+
+impl AskFailure {
+    /// What an Ask that ended in `error` on its session answers.
+    pub(super) fn of(error: &Error) -> Self {
+        match error {
+            Error::Cancelled => Self::Cancelled,
+            error => Self::Schema(error.to_string()),
+        }
+    }
+}
+
+/// What the log says of a failed Ask. A database's words are left out,
+/// which can quote what it holds, and a key command's, as a Test's are.
+fn said(failure: &AskFailure) -> String {
+    match failure {
+        AskFailure::Key(failed) => format!("Key({})", logged(failed)),
+        AskFailure::Schema(_) => "Schema (details left out)".into(),
+        AskFailure::Ask(_) | AskFailure::Cancelled => format!("{failure:?}"),
+    }
+}
+
+/// The requests the provider is being asked, and the keyring their keys
+/// are read from. Shared by the worker, which cancels, and every session.
+#[derive(Clone)]
+pub(super) struct Asks {
+    keyring: Keyring,
+    /// Dropping a request's sender stops waiting for its answer.
+    waiting: Arc<Mutex<Waiting>>,
+}
+
+type Waiting = HashMap<(SessionId, RequestId), oneshot::Sender<()>>;
+
+impl Asks {
+    pub(super) fn new(keyring: Keyring) -> Self {
+        Self {
+            keyring,
+            waiting: Arc::default(),
+        }
+    }
+
+    /// The user's Cancel of `request`, where the provider is being asked:
+    /// its answer is no longer waited for.
+    pub(super) fn stop(&self, session: SessionId, request: RequestId) {
+        lock(&self.waiting).remove(&(session, request));
+    }
+
+    /// `session` closed: none of its requests is waited for any longer,
+    /// and one whose key has not come yet asks the provider nothing.
+    pub(super) fn close(&self, session: SessionId) {
+        lock(&self.waiting).retain(|(own, _), _| *own != session);
+    }
+
+    /// Notes that the provider is being asked. What comes back resolves
+    /// once a Cancel stops the wait.
+    fn start(&self, session: SessionId, request: RequestId) -> oneshot::Receiver<()> {
+        let (stop, stopped) = oneshot::channel();
+        lock(&self.waiting).insert((session, request), stop);
+        stopped
+    }
+
+    /// The wait for `request` is over. Whether it ended unstopped: its
+    /// answer is told only then.
+    fn end(&self, session: SessionId, request: RequestId) -> bool {
+        lock(&self.waiting).remove(&(session, request)).is_some()
+    }
+}
+
+/// The SQL dialect's name as the model is told it. A MariaDB server
+/// speaks MySQL's dialect to the app, and its own to whoever writes for
+/// it: `engine`, the name the person reads, says which of the two it is.
+fn told(dialect: Dialect, engine: &str) -> &'static str {
+    match dialect {
+        Dialect::Postgres => "PostgreSQL",
+        Dialect::MySql if engine.to_ascii_lowercase().contains("mariadb") => "MariaDB",
+        Dialect::MySql => "MySQL",
+        Dialect::Sqlite => "SQLite",
+        Dialect::BigQuery => "BigQuery",
+        Dialect::DuckDb => "DuckDB",
+    }
+}
+
+/// The request as the provider gets it, and what it holds of the schema.
+/// The rules are read before anything is described and fail closed, as
+/// for an agent: where they need a look, nothing is sent. A hidden table
+/// is not described at all.
+async fn prepared(connection: &Connection, job: &AskJob) -> Result<(Asked, Sent), Error> {
+    let dialect = connection
+        .dialect()
+        .ok_or(Error::Unsupported("this connection has no SQL"))?;
+    let hidden = connection.agent_hidden(&job.sources).await?;
+    hidden.check_settings().map_err(Error::Agent)?;
+    let mut tables = Vec::new();
+    let mut described = 0;
+    for (object, kind) in &job.tables {
+        // `payload::schema` notes a hidden table as left out and reads
+        // nothing of it: it takes no other table's place among the
+        // `MAX_TABLES` described.
+        let structure = match hidden.hides(&object.schema, &object.name) {
+            true => Structure::default(),
+            false if described == MAX_TABLES => break,
+            false => {
+                described += 1;
+                connection.describe(object).await?
+            }
+        };
+        tables.push(Table {
+            object: object.clone(),
+            kind: *kind,
+            structure,
+        });
+    }
+    let server = Server {
+        engine: &job.engine,
+        version: job.version.as_deref(),
+        home: &job.home,
+    };
+    let sent = payload::schema(&server, &job.listed, &tables, &hidden);
+    let asked = Asked {
+        model: job.model.clone(),
+        schema: sent.text.clone(),
+        dialect: told(dialect, &job.engine),
+        script: job.script.clone(),
+        request: job.text.clone(),
+    };
+    Ok((asked, sent))
+}
+
+/// Runs the session's part of an Ask, and starts the provider's: the
+/// catalog is read here, in the session's turn, and the key is read and
+/// the provider asked on a task of its own, so the session is free for
+/// its next command while the answer is waited for. Answered with one
+/// [`Event::Asked`], from here or from that task. What comes back is the
+/// error that lost the session, if one did.
+pub(super) async fn run(
+    connection: &Connection,
+    running: &Mutex<Running>,
+    asks: &Asks,
+    outbox: &Outbox,
+    (session, request): (SessionId, RequestId),
+    job: &AskJob,
+) -> Option<Error> {
+    let outbox = outbox.clone();
+    let answer = move |result: Result<AskAnswered, AskFailure>| {
+        if let Err(failure) = &result {
+            log::info!("an Ask brought no answer: {}", said(failure));
+        }
+        outbox.emit(Event::Asked {
+            session,
+            request,
+            result,
+        });
+    };
+    let (asked, sent) = match prepared(connection, job).await {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            answer(Err(AskFailure::of(&error)));
+            return error.is_connection_lost().then_some(error);
+        }
+    };
+    // A Cancel that came while the catalog was read may have stopped
+    // nothing, a read it finds cheap being left to end: it is seen here.
+    // Checked and noted under the session's lock, which a Cancel takes
+    // before it looks among the waiting: it finds the request running
+    // here, or waiting there, and never neither. A session closed
+    // meanwhile takes no Cancel any more, so its Ask stops here too:
+    // nothing is sent for a tab that is gone.
+    let stopped = {
+        let running = lock(running);
+        match running.closed || running.cancelled.contains(&request) {
+            true => None,
+            false => Some(asks.start(session, request)),
+        }
+    };
+    let Some(stopped) = stopped else {
+        answer(Err(AskFailure::Cancelled));
+        return None;
+    };
+    let source = Source::of(job.from.clone(), &asks.keyring);
+    let base = job.base.clone();
+    let asks = asks.clone();
+    tokio::spawn(async move {
+        let call = async move {
+            let key = source.key().await.map_err(AskFailure::Key)?;
+            let called = tokio::task::spawn_blocking(move || {
+                let started = Instant::now();
+                let answer = ask::ask(&base, &key, &asked, ask::TIMEOUT);
+                (answer, started.elapsed())
+            });
+            let (answer, took) = called
+                .await
+                .map_err(|_| AskFailure::Ask(AskFailed::Provider(Failed::Unreadable)))?;
+            let answer = answer.map_err(AskFailure::Ask)?;
+            Ok(AskAnswered { answer, sent, took })
+        };
+        // A Cancel ends the wait, not the call: the blocking HTTP request
+        // runs on to its answer or its timeout on the blocking pool, and
+        // what it brings is dropped.
+        let result = tokio::select! {
+            biased;
+            _ = stopped => None,
+            result = call => Some(result),
+        };
+        // One answer, whichever came first: an answer that ends as its
+        // Cancel arrives is told only if the wait was still on.
+        match result {
+            Some(result) if asks.end(session, request) => answer(result),
+            _ => answer(Err(AskFailure::Cancelled)),
+        }
+    });
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    use serde_json::json;
+    use tabletist_db::agent::{Sources, Tables};
+    use tabletist_db::{
+        Access, ConnectSpec, Dialect, Error, HostKeys, ObjectKind, ObjectRef, Secrets,
+    };
+
+    use super::*;
+    use crate::assistant::KEY_ACCOUNT;
+    use crate::assistant::ask::{Answer, Assumed, Used};
+    use crate::assistant::payload::Sent;
+    use crate::assistant::provider::tests::base;
+    use crate::backend::{AssistantCommand, AssistantEvent, Backend, Command, Waker};
+    use crate::secrets::{Keyring, SecretString};
+    use crate::update::check::tests::{ok, serve_once};
+
+    const WAIT: Duration = Duration::from_secs(20);
+
+    const KEY: &str = "sk-ant-api03-abcdef4f2a";
+
+    const ONE: &str = r#"{"sql":"select count(*) from books;","says":"Counts the books.","assumed":[],"changes_data":false}"#;
+
+    /// A 200's body that says `text` and ends its turn.
+    fn said(text: &str) -> String {
+        json!({
+            "content": [{"type": "text", "text": text}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 10, "output_tokens": 40}
+        })
+        .to_string()
+    }
+
+    /// A session on the Bookshop in a SQLite file, and a backend whose
+    /// keyring holds nothing.
+    fn connected() -> (tempfile::TempDir, Backend, SessionId) {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("bookshop.db");
+        tabletist_db::fixtures::write_sqlite_bookshop(&file).unwrap();
+        let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+        let session = SessionId(1);
+        backend.send(Command::Connect {
+            session,
+            request: RequestId(1),
+            spec: ConnectSpec::sqlite(file),
+            secrets: Secrets::default(),
+            password_command: None,
+            host_keys: HostKeys::default(),
+            access: Access::ReadOnly,
+            attach: Vec::new(),
+        });
+        assert!(matches!(backend.wait(WAIT), Some(Event::Connected { .. })));
+        (folder, backend, session)
+    }
+
+    /// Keeps [`KEY`] in the backend's keyring.
+    fn keep_key(backend: &mut Backend) {
+        backend.send(Command::Assistant(AssistantCommand::Keep {
+            asked: 1,
+            key: Some(SecretString(KEY.into())),
+        }));
+        let kept = backend.wait(WAIT);
+        assert!(
+            matches!(
+                kept,
+                Some(Event::Assistant(AssistantEvent::Kept {
+                    result: Ok(()),
+                    ..
+                }))
+            ),
+            "{kept:?}"
+        );
+    }
+
+    fn table(name: &str) -> ObjectRef {
+        ObjectRef::new("main", name)
+    }
+
+    /// An Ask about `tables` of the Bookshop, of the provider at `base`,
+    /// with the keyring's key and nothing hidden.
+    fn job(base: &str, tables: &[&str]) -> AskJob {
+        AskJob {
+            base: base.into(),
+            from: KeyFrom::Keyring,
+            model: "claude-opus-5-5".into(),
+            engine: "SQLite".into(),
+            version: Some("3.46.0".into()),
+            home: "main".into(),
+            listed: ["books", "customers", "orders"].map(table).to_vec(),
+            tables: tables
+                .iter()
+                .map(|name| (table(name), ObjectKind::Table))
+                .collect(),
+            sources: Sources::default(),
+            script: "select 2;".into(),
+            text: "how many are there".into(),
+        }
+    }
+
+    fn ask(session: SessionId, request: u64, job: AskJob) -> Command {
+        Command::Ask {
+            session,
+            request: RequestId(request),
+            ask: Box::new(job),
+        }
+    }
+
+    type Asked = (RequestId, Result<AskAnswered, AskFailure>);
+
+    /// Every answer to an Ask that comes within `wait`.
+    fn answers(backend: &mut Backend, wait: Duration) -> Vec<Asked> {
+        let deadline = Instant::now() + wait;
+        let mut answers = Vec::new();
+        while Instant::now() < deadline {
+            for event in backend.poll() {
+                if let Event::Asked {
+                    request, result, ..
+                } = event
+                {
+                    answers.push((request, result));
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        answers
+    }
+
+    /// The next answer to an Ask.
+    fn answer(backend: &mut Backend) -> Asked {
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            let mut answers = answers(backend, Duration::from_millis(20));
+            if let Some(answer) = answers.pop() {
+                assert!(answers.is_empty(), "more than one answer: {answers:?}");
+                return answer;
+            }
+        }
+        panic!("no answer");
+    }
+
+    /// A provider's address that must see no request.
+    fn unreached() -> (String, TcpListener) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        (base, listener)
+    }
+
+    fn assert_unreached(listener: &TcpListener) {
+        let seen = listener.accept().map(|_| ()).unwrap_err();
+        assert_eq!(seen.kind(), std::io::ErrorKind::WouldBlock);
+    }
+
+    #[test]
+    fn an_ask_sends_the_schema_of_the_named_table_and_answers() {
+        let wait = Duration::from_millis(100);
+        let (url, server) = serve_once(ok(&said(ONE)), wait);
+        let (_folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        backend.send(ask(session, 2, job(&base(&url), &["books"])));
+        let (request, result) = answer(&mut backend);
+        assert_eq!(request, RequestId(2));
+        let answered = result.unwrap();
+        assert_eq!(answered.answer.sql, "select count(*) from books;");
+        assert_eq!(answered.answer.says, "Counts the books.");
+        assert_eq!(
+            answered.answer.used,
+            Used {
+                tokens_in: 10,
+                tokens_out: 40
+            }
+        );
+        assert_eq!(answered.sent.tables, vec![table("books")]);
+        // Customers and orders, beside the table asked for.
+        assert_eq!(answered.sent.names, 2);
+        assert!(answered.sent.left_out.is_empty());
+        // The provider's call alone, which the stub held for `wait`.
+        assert!(answered.took >= wait, "{:?}", answered.took);
+        let sent = server.join().unwrap();
+        assert_eq!(sent[0], "POST /v1/messages HTTP/1.1");
+        assert!(
+            sent.iter()
+                .any(|line| line.to_lowercase() == format!("x-api-key: {KEY}")),
+            "{sent:?}"
+        );
+        let body: serde_json::Value = serde_json::from_str(sent.last().unwrap()).unwrap();
+        assert_eq!(body["model"], "claude-opus-5-5");
+        let instructions = body["system"][0]["text"].as_str().unwrap();
+        assert!(
+            instructions.contains("Write one SQLite statement"),
+            "{instructions}"
+        );
+        let schema = body["system"][1]["text"].as_str().unwrap();
+        assert_eq!(schema, answered.sent.text);
+        assert!(schema.starts_with("engine: SQLite 3.46.0\n"), "{schema}");
+        assert!(
+            schema.contains("table names: books, customers, orders\n"),
+            "{schema}"
+        );
+        assert!(schema.contains("\ntable main.books\n"), "{schema}");
+        assert!(schema.contains("  title "), "{schema}");
+        // Only the table asked for is described.
+        assert!(!schema.contains("table main.customers"), "{schema}");
+        assert_eq!(
+            body["messages"][0]["content"],
+            "Script:\nselect 2;\n\nRequest: how many are there"
+        );
+    }
+
+    #[test]
+    fn a_hidden_table_never_reaches_the_provider() {
+        let (url, server) = serve_once(ok(&said(ONE)), Duration::ZERO);
+        let (_folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        let hides = Tables::AllExcept(vec!["customers".parse().unwrap()]);
+        let job = AskJob {
+            sources: Sources::person(hides, Vec::new()),
+            ..job(&base(&url), &["orders", "customers"])
+        };
+        backend.send(ask(session, 2, job));
+        let (_, result) = answer(&mut backend);
+        let answered = result.unwrap();
+        assert_eq!(answered.sent.tables, vec![table("orders")]);
+        assert_eq!(answered.sent.left_out, vec![table("customers")]);
+        // Books alone, beside the orders.
+        assert_eq!(answered.sent.names, 1);
+        let sent = server.join().unwrap();
+        let body = sent.last().unwrap();
+        assert!(body.contains("table main.orders"), "{body}");
+        // Not as a table, not among the names, not as the target of the
+        // orders' key.
+        assert!(!body.contains("customers"), "{body}");
+    }
+
+    #[test]
+    fn hidden_rules_that_need_a_look_answer_without_a_request() {
+        let (base, listener) = unreached();
+        let (_folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        // No table of that name: a rule meant to hide one hides nothing.
+        let hides = Tables::AllExcept(vec!["custmers".parse().unwrap()]);
+        let job = AskJob {
+            sources: Sources::person(hides, Vec::new()),
+            ..job(&base, &["customers"])
+        };
+        backend.send(ask(session, 2, job));
+        let (_, result) = answer(&mut backend);
+        let Err(AskFailure::Schema(said)) = result else {
+            panic!("not refused: {result:?}");
+        };
+        assert!(said.contains("custmers"), "{said}");
+        assert_unreached(&listener);
+    }
+
+    #[test]
+    fn a_policy_that_could_not_be_read_answers_without_a_request() {
+        let (base, listener) = unreached();
+        let (_folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        // No rule is among the sources: the ones that hide are unread.
+        let job = AskJob {
+            sources: Sources {
+                policy_unread: true,
+                ..Sources::default()
+            },
+            ..job(&base, &["customers"])
+        };
+        backend.send(ask(session, 2, job));
+        let (_, result) = answer(&mut backend);
+        let refused = tabletist_db::agent::Refusal::PolicyNeedsFixing.to_string();
+        assert_eq!(result.unwrap_err(), AskFailure::Schema(refused));
+        assert_unreached(&listener);
+    }
+
+    #[test]
+    fn a_table_that_cannot_be_described_answers_without_a_request() {
+        let (base, listener) = unreached();
+        let (_folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        backend.send(ask(session, 2, job(&base, &["books", "no_such_table"])));
+        let (_, result) = answer(&mut backend);
+        assert!(matches!(result, Err(AskFailure::Schema(_))), "{result:?}");
+        assert_unreached(&listener);
+    }
+
+    #[test]
+    fn no_key_answers_without_a_request() {
+        let (base, listener) = unreached();
+        let (_folder, mut backend, session) = connected();
+        backend.send(ask(session, 2, job(&base, &["books"])));
+        let (request, result) = answer(&mut backend);
+        assert_eq!(request, RequestId(2));
+        assert_eq!(result, Err(AskFailure::Key(TestFailed::NoKey)));
+        // A command of no words prints no key either.
+        let job = AskJob {
+            from: KeyFrom::Command(Vec::new()),
+            ..job(&base, &["books"])
+        };
+        backend.send(ask(session, 3, job));
+        let (_, result) = answer(&mut backend);
+        assert_eq!(result, Err(AskFailure::Key(TestFailed::NoKey)));
+        assert_unreached(&listener);
+    }
+
+    #[test]
+    fn a_cancelled_ask_answers_cancelled_once() {
+        let held = Duration::from_millis(1_000);
+        let (url, server) = serve_once(ok(&said(ONE)), held);
+        let (_folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        let sent_at = Instant::now();
+        backend.send(ask(session, 2, job(&base(&url), &["books"])));
+        // Long enough for the request to reach the provider, which holds
+        // its answer.
+        std::thread::sleep(Duration::from_millis(400));
+        backend.send(Command::Cancel {
+            session,
+            request: RequestId(2),
+        });
+        let (request, result) = answer(&mut backend);
+        assert_eq!(request, RequestId(2));
+        assert_eq!(result, Err(AskFailure::Cancelled));
+        assert!(sent_at.elapsed() < held, "the cancel waited for the answer");
+        // The provider's answer comes after the cancel, and says nothing.
+        let late = answers(&mut backend, held + Duration::from_millis(300));
+        assert!(late.is_empty(), "{late:?}");
+        assert!(
+            server.is_finished(),
+            "the request never reached the provider"
+        );
+        server.join().unwrap();
+        // The session is free meanwhile and after: it answers the next.
+        backend.send(Command::ListSchemas {
+            session,
+            request: RequestId(3),
+        });
+        let listed = backend.wait(WAIT);
+        assert!(
+            matches!(listed, Some(Event::Schemas { result: Ok(_), .. })),
+            "{listed:?}"
+        );
+    }
+
+    #[test]
+    fn a_closed_session_no_longer_waits_for_its_answer() {
+        let held = Duration::from_millis(1_000);
+        let (url, server) = serve_once(ok(&said(ONE)), held);
+        let (_folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        let sent_at = Instant::now();
+        backend.send(ask(session, 2, job(&base(&url), &["books"])));
+        // Long enough for the request to reach the provider, which holds
+        // its answer.
+        std::thread::sleep(Duration::from_millis(400));
+        backend.send(Command::Close { session });
+        let (request, result) = answer(&mut backend);
+        assert_eq!(request, RequestId(2));
+        assert_eq!(result, Err(AskFailure::Cancelled));
+        assert!(sent_at.elapsed() < held, "the close waited for the answer");
+        // The provider's answer comes after the close, and says nothing.
+        let late = answers(&mut backend, held + Duration::from_millis(300));
+        assert!(late.is_empty(), "{late:?}");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn an_ask_cancelled_while_the_catalog_was_read_asks_nobody() {
+        let (base, listener) = unreached();
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("bookshop.db");
+        tabletist_db::fixtures::write_sqlite_bookshop(&file).unwrap();
+        let (events, received) = mpsc::channel();
+        let outbox = Outbox {
+            events,
+            waker: Waker::default(),
+        };
+        let keyring = Keyring::memory();
+        keyring.write(KEY_ACCOUNT, SecretString(KEY.into()));
+        let asks = Asks::new(keyring);
+        // A Cancel found the request running and stopped no read of it.
+        let running = Mutex::new(Running {
+            request: Some(RequestId(2)),
+            cancelled: vec![RequestId(2)],
+            ..Running::default()
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let connection = Connection::connect_with(
+                &ConnectSpec::sqlite(file),
+                &Secrets::default(),
+                &HostKeys::default(),
+                Access::ReadOnly,
+            )
+            .await
+            .unwrap();
+            let ids = (SessionId(1), RequestId(2));
+            let lost = run(
+                &connection,
+                &running,
+                &asks,
+                &outbox,
+                ids,
+                &job(&base, &["books"]),
+            )
+            .await;
+            assert!(lost.is_none());
+            connection.close().await.unwrap();
+        });
+        let said: Vec<Event> = received.try_iter().collect();
+        assert!(
+            matches!(
+                said.as_slice(),
+                [Event::Asked {
+                    request: RequestId(2),
+                    result: Err(AskFailure::Cancelled),
+                    ..
+                }]
+            ),
+            "{said:?}"
+        );
+        assert!(lock(&asks.waiting).is_empty());
+        assert_unreached(&listener);
+    }
+
+    #[test]
+    fn the_session_runs_its_next_command_while_the_provider_is_asked() {
+        let held = Duration::from_millis(600);
+        let (url, server) = serve_once(ok(&said(ONE)), held);
+        let (_folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        backend.send(ask(session, 2, job(&base(&url), &["books"])));
+        backend.send(Command::ListSchemas {
+            session,
+            request: RequestId(3),
+        });
+        // The schemas come first: the session did not wait for the answer.
+        let first = backend.wait(WAIT);
+        assert!(
+            matches!(first, Some(Event::Schemas { result: Ok(_), .. })),
+            "{first:?}"
+        );
+        let (_, result) = answer(&mut backend);
+        assert!(result.is_ok(), "{result:?}");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn an_ask_stopped_in_the_queue_is_cancelled_and_one_on_a_lost_session_says_so() {
+        let (events, received) = mpsc::channel();
+        let outbox = Outbox {
+            events,
+            waker: Waker::default(),
+        };
+        let command = || ask(SessionId(1), 2, job("http://127.0.0.1:1", &["books"]));
+        crate::backend::skip(&outbox, command());
+        crate::backend::fail(&outbox, command(), Error::ConnectionLost("gone".into()));
+        let mut results = received.try_iter().map(|event| match event {
+            Event::Asked {
+                session: SessionId(1),
+                request: RequestId(2),
+                result,
+            } => result,
+            other => panic!("not an Ask's answer: {other:?}"),
+        });
+        assert_eq!(results.next(), Some(Err(AskFailure::Cancelled)));
+        let Some(Err(AskFailure::Schema(said))) = results.next() else {
+            panic!("the lost session said nothing");
+        };
+        assert!(said.contains("gone"), "{said}");
+        assert_eq!(results.next(), None);
+    }
+
+    #[test]
+    fn the_model_is_told_the_dialect_and_mariadb_where_the_engine_is_one() {
+        assert_eq!(told(Dialect::Postgres, "PostgreSQL"), "PostgreSQL");
+        assert_eq!(told(Dialect::MySql, "MySQL"), "MySQL");
+        assert_eq!(told(Dialect::MySql, "MariaDB"), "MariaDB");
+        assert_eq!(told(Dialect::Sqlite, "SQLite"), "SQLite");
+        assert_eq!(told(Dialect::BigQuery, "BigQuery"), "BigQuery");
+        assert_eq!(told(Dialect::DuckDb, "Files"), "DuckDB");
+        // Only a server that speaks MySQL's dialect can be a MariaDB.
+        assert_eq!(told(Dialect::Postgres, "MariaDB"), "PostgreSQL");
+    }
+
+    #[test]
+    fn an_ask_and_its_answer_print_without_their_texts() {
+        let command = ask(
+            SessionId(1),
+            7,
+            AskJob {
+                from: KeyFrom::Command(vec!["op".into(), "read".into(), "secret_zero".into()]),
+                script: "select secret_one from ledgers".into(),
+                text: "secret_two per month".into(),
+                ..job("http://127.0.0.1:1", &["secret_table"])
+            },
+        );
+        let printed = format!("{command:?}");
+        // What may be logged is still there.
+        assert!(printed.contains("RequestId(7)"), "{printed}");
+        assert!(printed.contains("claude-opus-5-5"), "{printed}");
+        assert!(!printed.contains("secret"), "{printed}");
+        assert!(!printed.contains("ledgers"), "{printed}");
+
+        let event = Event::Asked {
+            session: SessionId(1),
+            request: RequestId(7),
+            result: Ok(AskAnswered {
+                answer: Answer {
+                    sql: "select secret_three".into(),
+                    says: "secret_four".into(),
+                    assumed: vec![Assumed {
+                        phrase: "secret_five".into(),
+                        reading: "secret_six".into(),
+                        guess: true,
+                    }],
+                    changes_data: false,
+                    used: Used::default(),
+                },
+                sent: Sent {
+                    text: "table main.secret_seven\n".into(),
+                    tables: vec![table("secret_seven")],
+                    names: 1,
+                    left_out: vec![table("secret_eight")],
+                    masked: vec!["secret_seven.secret_nine".into()],
+                },
+                took: Duration::from_millis(1_800),
+            }),
+        };
+        let printed = format!("{event:?}");
+        assert!(printed.contains("RequestId(7)"), "{printed}");
+        assert!(printed.contains("1.8s"), "{printed}");
+        assert!(!printed.contains("secret"), "{printed}");
+    }
+}

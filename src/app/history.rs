@@ -570,7 +570,7 @@ impl App {
                     Source::Sql | Source::Filter | Source::Agent | Source::Export => sql,
                 };
                 if let Some(editor) = self.sql_tab_mut(tab, id) {
-                    editor.text = sql;
+                    editor.replace_text(sql);
                     if read_only {
                         editor.mode = RunMode::ReadOnly;
                     }
@@ -730,7 +730,7 @@ impl App {
             return;
         };
         if let Some(editor) = self.sql_tab_mut(tab, id) {
-            editor.text = sql;
+            editor.replace_text(sql);
             editor.cursor = 0;
             if guarded {
                 editor.mode = RunMode::ReadOnly;

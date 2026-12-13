@@ -3,7 +3,8 @@
 //!
 //! The crate writes to a connected database in two places:
 //! [`Connection::write`], which saves edited rows, and
-//! [`Connection::run_script`] in [`ScriptMode::Write`]. Both only on a
+//! [`Connection::run_script`] in [`ScriptMode::Write`] (and in
+//! [`ScriptMode::WriteRolledBack`], which is always rolled back). Both only on a
 //! session opened [`Access::Writable`]. Everything else stays fenced there
 //! as on a read-only session: row fetches, counts and lookups run in read-only
 //! transactions (on SQLite under `query_only`), and a script run in
@@ -83,7 +84,8 @@ pub use write::{
 };
 
 /// Whether a session may write. [`Connection::write`] and a script run in
-/// [`ScriptMode::Write`] are the calls that do, and both are refused on a
+/// [`ScriptMode::Write`] (and [`ScriptMode::WriteRolledBack`], which is
+/// always rolled back) are the calls that do, and both are refused on a
 /// read-only session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Access {
@@ -270,8 +272,11 @@ impl Connection {
     /// transaction is read-only and always rolled back. In
     /// [`ScriptMode::Write`] it is read-write, committed when every
     /// statement succeeded and rolled back otherwise; the outcome's `end`
-    /// says which. A `Write` run on a session opened
-    /// [`Access::ReadOnly`] is [`Error::ReadOnly`], with nothing sent.
+    /// says which. In [`ScriptMode::WriteRolledBack`] it is read-write and
+    /// always rolled back; only PostgreSQL runs it, and every other session
+    /// answers [`Error::Unsupported`] with nothing sent. A `Write` or
+    /// `WriteRolledBack` run on a session opened [`Access::ReadOnly`] is
+    /// [`Error::ReadOnly`], with nothing sent.
     ///
     /// Refuses the whole script, running nothing, when a statement could
     /// leave the transaction (see [`sql::refusal`]). `stop` ends the run
@@ -284,8 +289,24 @@ impl Connection {
         mode: ScriptMode,
         stop: &StopFlag,
     ) -> Result<ScriptOutcome> {
-        if mode == ScriptMode::Write && self.access == Access::ReadOnly {
+        let writes = match mode {
+            ScriptMode::ReadOnly => false,
+            ScriptMode::Write | ScriptMode::WriteRolledBack => true,
+        };
+        if writes && self.access == Access::ReadOnly {
             return Err(Error::ReadOnly);
+        }
+        if mode == ScriptMode::WriteRolledBack {
+            match self.driver() {
+                Driver::Postgres => {}
+                Driver::MySql
+                | Driver::Sqlite
+                | Driver::BigQuery
+                | Driver::Redis
+                | Driver::Files => {
+                    return Err(Error::Unsupported(script::ROLLED_BACK_WRITES));
+                }
+            }
         }
         let dialect = self.sql_dialect()?;
         for statement in statements {
@@ -346,6 +367,9 @@ impl Connection {
     /// database says where it comes from, answers [`agent::MASKED`] in
     /// every row, and is marked so ([`agent::Answer::masked`]).
     ///
+    /// Where the administrator's policy could not be read
+    /// ([`agent::Sources::policy_unread`]) every read is refused.
+    ///
     /// The future must be awaited to its end, as [`Self::run_script`]'s.
     pub async fn run_agent_read(
         &self,
@@ -358,6 +382,11 @@ impl Connection {
             return Err(Error::query(
                 "the statement was checked for another kind of database",
             ));
+        }
+        // No rule of a policy that could not be read is among the
+        // sources, so no engine's check would stop the read.
+        if sources.policy_unread {
+            return Err(Error::Agent(agent::Refusal::PolicyNeedsFixing));
         }
         let (outcome, masked) = match &self.inner {
             Inner::Sqlite(conn) => conn.run_read(read, limits, sources, stop).await,

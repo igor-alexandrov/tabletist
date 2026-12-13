@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-12 10:08-0500\n"
+"POT-Creation-Date: 2026-12-13 09:05-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1922,7 +1922,7 @@ msgstr ""
 msgid "Run without timeout"
 msgstr ""
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/menu.rs
 msgid "Ask AI"
 msgstr ""
 
@@ -3436,7 +3436,7 @@ msgstr ""
 msgid "Described"
 msgstr ""
 
-#: src/ui/agents.rs
+#: src/ui/agents.rs src/ui/ask.rs
 #, rust-format
 msgid "{n} table"
 msgid_plural "{n} tables"
@@ -3587,6 +3587,256 @@ msgstr ""
 
 #: src/ui/agents.rs
 msgid "No calls on this connection yet."
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Describe the query you want…"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "The provider refused the API key."
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "The provider could not be reached."
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "The provider did not answer in time."
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "The provider's rate limit was reached. Try again in a moment."
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "The provider answered with an error."
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "The API key could not be read."
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "The assistant declined this request."
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "The answer was cut off before it was finished."
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "The answer could not be read."
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "The tables' schema could not be read."
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "writing… {esc} cancel"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{enter} ask again · {esc} close"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{enter} ask · {esc} close"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "+ {n} table name"
+msgid_plural "+ {n} table names"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "+ about {n} table name"
+msgid_plural "+ about {n} table names"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+msgid "Context"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "hidden tables and masked values are never sent"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "schema only"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Connect an AI provider to write queries in plain language"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid ""
+"Add your Anthropic API key. Your request, the editor's script and the schema "
+"are sent, never rows of your tables. OpenAI and local models are coming soon."
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Not now"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Set up AI…"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Explain and the plan tree work without AI."
+msgstr ""
+
+#. Translators: {phrase} is a few words of the person's request,
+#. {reading} the column or condition they were read as.
+#: src/ui/ask.rs
+#, rust-format
+msgid "\"{phrase}\" → {reading}"
+msgstr ""
+
+#. Translators: {assumed} is what the assistant took for granted,
+#. such as "ebook" → kind = 'ebook'.
+#: src/ui/ask.rs
+#, rust-format
+msgid "{assumed} · a guess: values are not sent"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Assumed"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Accept"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Accept and run"
+msgstr ""
+
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "Discard"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "This statement changes data. Accept it, then run it yourself."
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} table, schema only"
+msgid_plural "{n} tables, schema only"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} table name"
+msgid_plural "{n} table names"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{names}, schema only"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{tables} and {names}, schema only"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{schema} · {in} tokens in · {out} out · {took}"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Claude · your API key"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "no ai provider yet"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid ""
+"add your anthropic key in settings › ai assistant. your request, the "
+"editor's script and the schema are sent, never rows of your tables."
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "open settings"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "not now"
+msgstr ""
+
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "accept"
+msgstr ""
+
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "accept + run"
+msgstr ""
+
+#. Translators: a key hint, what Esc does to a statement the AI
+#. assistant suggested: takes it out of the script.
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "drop"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "asking… {esc} cancel"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "guess: {reading} · values are not sent, check it"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "assumed: {reading}"
+msgstr ""
+
+#. Translators: {phrase} is a few words of the person's
+#. request, {reading} the column or condition they were
+#. read as.
+#: src/ui/ask.rs
+#, rust-format
+msgid "assumed: {phrase} → {reading}"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "schema of {n} table"
+msgid_plural "schema of {n} tables"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{tables} and {names}"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "sent: {what} · {tokens} tokens"
 msgstr ""
 
 #: src/ui/attach_list.rs
@@ -11101,6 +11351,14 @@ msgstr ""
 
 #: src/ui/sql_editor.rs
 msgid "Run"
+msgstr ""
+
+#: src/ui/sql_editor.rs
+msgid "Ask"
+msgstr ""
+
+#: src/ui/sql_editor.rs
+msgid "Ask in plain language"
 msgstr ""
 
 #: src/ui/sql_editor.rs

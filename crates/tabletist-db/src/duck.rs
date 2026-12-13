@@ -2344,6 +2344,9 @@ impl Adapter for Conn {
             ScriptMode::ReadOnly => {}
             ScriptMode::Write if self.access == Access::Writable => {}
             ScriptMode::Write => return Err(Error::ReadOnly),
+            ScriptMode::WriteRolledBack => {
+                return Err(Error::Unsupported(crate::script::ROLLED_BACK_WRITES));
+            }
         }
         let stop = stop.clone();
         let interrupt = Arc::clone(&self.interrupt);

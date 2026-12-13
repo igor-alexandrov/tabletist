@@ -4204,3 +4204,46 @@ async fn a_key_column_named_user_is_offered_for_deleting() {
         Ok(())
     );
 }
+
+#[tokio::test]
+async fn a_rolled_back_write_run_is_refused_off_postgres_with_nothing_sent() {
+    let (connection, _dir) = fixture_as(Access::Writable).await;
+    let statements = tabletist_db::sql::statements(Dialect::Sqlite, "DELETE FROM users");
+    let refused = connection
+        .run_script(
+            &statements,
+            10,
+            ScriptMode::WriteRolledBack,
+            &StopFlag::new(),
+        )
+        .await;
+    assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
+    let counted = connection
+        .run_script(
+            &tabletist_db::sql::statements(Dialect::Sqlite, "SELECT count(*) FROM users"),
+            10,
+            ScriptMode::ReadOnly,
+            &StopFlag::new(),
+        )
+        .await
+        .unwrap();
+    let StatementOutcome::Rows { rows, .. } = &counted.results[0].outcome else {
+        panic!("{counted:?}");
+    };
+    assert_ne!(rows[0][0], Value::Int(0), "nothing was deleted");
+}
+
+#[tokio::test]
+async fn a_rolled_back_write_run_is_refused_on_a_read_only_session() {
+    let (connection, _dir) = fixture().await;
+    let statements = tabletist_db::sql::statements(Dialect::Sqlite, "SELECT 1");
+    let refused = connection
+        .run_script(
+            &statements,
+            10,
+            ScriptMode::WriteRolledBack,
+            &StopFlag::new(),
+        )
+        .await;
+    assert!(matches!(refused, Err(Error::ReadOnly)), "{refused:?}");
+}

@@ -64,6 +64,17 @@ impl Assistant {
         self.hint.is_some() && !matches!(self.phase, Phase::Failed(_) | Phase::Keyring(_))
     }
 
+    /// Whether the keyring is where the key is read from, a look there
+    /// has answered, and it found none: nothing is being kept or tested,
+    /// and the keyring did not refuse to say. A key a command prints is
+    /// never known to be missing: a look does not run the command.
+    pub fn lacks_key(&self) -> bool {
+        self.from == Some(KeyFrom::Keyring)
+            && self.looked.is_none()
+            && self.hint.is_none()
+            && self.phase == Phase::Idle
+    }
+
     /// Nothing is known of a key any more, and no answer under way is
     /// taken.
     fn forget(&mut self) {
@@ -77,7 +88,7 @@ impl Assistant {
 
 impl App {
     /// Where the settings say the key is read from.
-    fn key_from(&self) -> KeyFrom {
+    pub(super) fn key_from(&self) -> KeyFrom {
         match self.settings.ai_key_from {
             AiKeyFrom::Keyring => KeyFrom::Keyring,
             AiKeyFrom::Command => KeyFrom::Command(self.settings.ai_key_command.clone()),
@@ -109,6 +120,22 @@ impl App {
             self.assistant.from = Some(from);
         }
         self.assistant.shown = true;
+        self.look_for_ai_key();
+    }
+
+    /// Looks for the key where nothing has looked yet, or where the
+    /// settings name another place for it since the last look: what was
+    /// known was the other key's. The SQL editor's Ask field calls it as
+    /// it opens.
+    pub(super) fn know_of_ai_key(&mut self) {
+        let from = self.key_from();
+        if self.assistant.from.as_ref() == Some(&from) {
+            return;
+        }
+        if self.assistant.from.is_some() {
+            self.assistant.forget();
+        }
+        self.assistant.from = Some(from);
         self.look_for_ai_key();
     }
 
