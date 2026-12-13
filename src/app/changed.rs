@@ -98,7 +98,12 @@ impl App {
                 let seen = changed::Seen::of(&self.look).settled(&self.changed_settings());
                 RowValue::Option(seen.value(option))
             }
-            ChangedRow::Key(key_row) => RowValue::Keys(self.keymap.keys_of(self.layout(), key_row)),
+            // Its keys here, and its lines in every layout: an Undo puts
+            // back all of them, so an edit of any of them takes it away.
+            ChangedRow::Key(key_row) => RowValue::Keys(
+                self.keymap.keys_of(self.layout(), key_row),
+                self.settings.keys.lines_of(key_row),
+            ),
         }
     }
 
@@ -196,10 +201,23 @@ impl App {
                 self.change_settings(|settings| settings.keys = next)
             }
         };
+        // A reset that changed nothing, as a second one of a shortcut row
+        // another row holds a default key of does, keeps the Undo of the
+        // first: what the row had before it.
+        let changed = match &before {
+            Before::Option(was) => match row {
+                ChangedRow::Option(option) => *was != self.settings.value(option),
+                ChangedRow::Key(_) => true,
+            },
+            Before::Keys(was) => *was != self.settings.keys,
+        };
         // The write records the Undo of a row that stops differing. A
         // shortcut row can still differ after its reset, where another row
         // has taken one of its default keys: its Undo is kept here.
-        if written && let Some(page) = self.changed_page() {
+        if written
+            && changed
+            && let Some(page) = self.changed_page()
+        {
             page.undo.retain(|(of, _)| *of != row);
             page.undo.push((row, before));
         }
@@ -324,7 +342,10 @@ impl App {
 #[derive(PartialEq)]
 enum RowValue {
     Option(crate::settings::OptionValue),
-    Keys(Vec<&'static str>),
+    Keys(
+        Vec<&'static str>,
+        (Vec<crate::keymap::Bind>, Vec<crate::keymap::Unbind>),
+    ),
 }
 
 /// What the pane had before an edit made outside: the rows Reset all would

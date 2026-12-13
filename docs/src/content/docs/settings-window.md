@@ -29,7 +29,8 @@ until you show another pane: dimmed, with what it is back to and
 another row was given is reset as far as it can go: those keys stay with
 that row, the shortcut keeps its other keys, and **Undo** stands where
 its reset button was. An edit of the settings file that changes a row
-takes its Undo away.
+takes its Undo away; for a shortcut, a change to its keys in any look
+does.
 
 :::caution
 Where **Keep query history** keeps more than its default, or is Don't

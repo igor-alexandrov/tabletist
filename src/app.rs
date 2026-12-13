@@ -2952,6 +2952,8 @@ impl App {
                         // Another pane ends a visit to Changed, and a
                         // recording made on it.
                         dialog.changed = visit;
+                        // The question was about the other pane's options.
+                        dialog.history_question = None;
                         dialog.keyboard.recording = None;
                     }
                     if let Some(at) = pane.rows().iter().position(|at| *at == row) {

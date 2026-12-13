@@ -630,6 +630,39 @@ impl Overrides {
         next
     }
 
+    /// Every line of `row`, in any layout: its binds, and the unbinds of
+    /// its defaults of each layout. What an Undo of its reset puts back,
+    /// and so what an edit made outside may not change for that Undo to
+    /// stand.
+    pub fn lines_of(&self, row: Row) -> (Vec<Bind>, Vec<Unbind>) {
+        let binds = self
+            .binds
+            .iter()
+            .filter(|bind| Self::of_row(bind, row))
+            .cloned()
+            .collect();
+        let olds: Vec<(Layout, &'static str)> = [Layout::Mac, Layout::Windows, Layout::Omarchy]
+            .into_iter()
+            .flat_map(|layout| {
+                defaults(layout, row)
+                    .into_iter()
+                    .map(move |keys| (layout, keys))
+            })
+            .collect();
+        let unbinds = self
+            .unbinds
+            .iter()
+            .filter(|unbind| {
+                unbind.scope == row.scope
+                    && olds
+                        .iter()
+                        .any(|(layout, old)| same_keys(*layout, old, unbind.keys))
+            })
+            .cloned()
+            .collect();
+        (binds, unbinds)
+    }
+
     /// `restore`, but with no line the keymap refuses now
     /// that it took in `before`: a key another row was given since the
     /// reset stays with that row, as with `reset_free`.

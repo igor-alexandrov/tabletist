@@ -365,6 +365,8 @@ pub(super) fn show(
     {
         actions.push(if resetting {
             Action::ConfirmResetSettings(false)
+        } else if dialog.history_question.is_some() {
+            Action::AnswerHistoryQuestion(false)
         } else if dialog.keyboard.resetting {
             Action::AskResetAllKeys(false)
         } else {
@@ -2324,18 +2326,31 @@ fn changed_asks(dialog: &SettingsDialog, answers: &Asked, skin: &Skin) -> Option
             color,
         });
     }
-    let Some(crate::model::HistoryQuestion::Shorten { keep, undo }) = dialog.history_question
-    else {
-        return None;
-    };
-    Some(ChangedAsks {
-        question: shorten_question(skin.look, skin.locale, keep),
-        yes: skin.say(shorten_yes(undo)),
-        no,
-        under: skin.say(SHORTEN_LOSS),
-        color: skin.palette.text,
-    })
+    match dialog.history_question? {
+        crate::model::HistoryQuestion::Shorten { keep, undo } => Some(ChangedAsks {
+            question: shorten_question(skin.look, skin.locale, keep),
+            yes: skin.say(shorten_yes(undo)),
+            no,
+            under: skin.say(SHORTEN_LOSS),
+            color: skin.palette.text,
+        }),
+        // An Undo back to Don't keep asks as its control does, and wraps
+        // as the others here do where it does not fit beside its answers.
+        crate::model::HistoryQuestion::Forget => Some(ChangedAsks {
+            question: skin.say(FORGET_QUESTION),
+            yes: skin.say(msgid("Delete")),
+            no: skin.say(msgid("Keep")),
+            under: String::new(),
+            color: skin.palette.dim,
+        }),
+        // Clear history… is the Editor pane's alone.
+        crate::model::HistoryQuestion::ClearAll => None,
+    }
 }
+
+/// What Don't keep asks of what the history kept.
+const FORGET_QUESTION: Msgid =
+    msgid("History is off. Delete the statements it kept on this computer?");
 
 /// The line under Settings › Changed's question, where it has one: where
 /// it starts, and its words, wrapped to what is left of the footer's
@@ -2473,9 +2488,7 @@ fn footer(
                 msgid("Keep"),
             ),
             crate::model::HistoryQuestion::Forget => (
-                skin.say(msgid(
-                    "History is off. Delete the statements it kept on this computer?",
-                )),
+                skin.say(FORGET_QUESTION),
                 msgid("Delete"),
                 msgid("Keep"),
             ),

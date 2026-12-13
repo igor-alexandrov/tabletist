@@ -2,6 +2,7 @@
 //! Reset all, and the pane Settings opens on.
 
 use crate::changed::ChangedRow;
+use crate::keymap::{Keymap, Layout};
 use crate::model::{Action, ChangedPage, Dialog, SettingsPane};
 use crate::settings::{OptionId, OptionValue, Settings, Timestamps};
 use crate::testing::Harness;
@@ -202,6 +203,10 @@ fn an_option_set_back_to_its_default_by_its_control_has_an_undo() {
 #[test]
 fn reset_all_resets_every_listed_row_but_the_language_the_look_and_the_switch() {
     let mut harness = changed_two();
+    let language = crate::settings::Language::Fixed(crate::i18n::Locale::Russian);
+    harness
+        .app
+        .change_settings(|settings| settings.language = language);
     harness
         .app
         .change_settings(|settings| settings.look = Some(crate::settings::LookChoice::Omarchy));
@@ -215,7 +220,8 @@ fn reset_all_resets_every_listed_row_but_the_language_the_look_and_the_switch() 
     assert_eq!(settings.page_size, Settings::default().page_size);
     assert_eq!(settings.timestamps, Settings::default().timestamps);
     assert!(!harness.app.keymap.changed(layout, row));
-    // The look stays as the person set it.
+    // The language and the look stay as the person set them.
+    assert_eq!(settings.language, language);
     assert!(settings.look.is_some());
     // The rows stay listed, and each one reset has an Undo: Reset all
     // leaves one per row, on purpose.
@@ -237,6 +243,7 @@ fn cancel_leaves_everything_as_it_was() {
     harness.app.apply(Action::ResetSettings);
     harness.app.apply(Action::ConfirmResetSettings(false));
     assert_eq!(harness.app.settings.page_size, 500);
+    assert_eq!(harness.app.settings.timestamps, Timestamps::Full);
 }
 
 #[test]
@@ -358,6 +365,7 @@ fn reset_all_asks_in_the_footer_and_escape_answers_no() {
     assert!(harness.has("Reset 2 changed settings to their defaults?"));
     harness.press(egui::Key::Escape, egui::Modifiers::NONE);
     assert_eq!(harness.app.settings.page_size, 500);
+    assert_eq!(harness.app.settings.timestamps, Timestamps::Full);
     assert!(!harness.has("Reset 2 changed settings to their defaults?"));
     harness.click("Reset all…");
     harness.click("Reset 2");
@@ -601,7 +609,7 @@ fn shown_pane(harness: &Harness) -> SettingsPane {
 
 #[test]
 fn reset_all_leaves_the_lines_of_a_row_this_layout_has_none_of() {
-    use crate::keymap::{Keymap, Layout, Overrides};
+    use crate::keymap::Overrides;
     let mut harness = Harness::new();
     harness.set_look(Look::macos());
     let layout = harness.app.layout();
@@ -635,9 +643,12 @@ fn reset_all_leaves_the_lines_of_a_row_this_layout_has_none_of() {
             .keys
             .binds
             .iter()
-            .any(|bind| bind.command == elsewhere.command && bind.scope == elsewhere.scope)
+            .filter(|bind| bind.command == elsewhere.command && bind.scope == elsewhere.scope)
+            .cloned()
+            .collect::<Vec<_>>()
     };
-    assert!(theirs(&harness));
+    let before = theirs(&harness);
+    assert!(before.iter().any(|bind| bind.keys == "f8"), "{before:?}");
     harness.app.apply(Action::ShowSettings);
     harness.app.apply(Action::ResetSettings);
     harness.app.apply(Action::ConfirmResetSettings(true));
@@ -645,7 +656,11 @@ fn reset_all_leaves_the_lines_of_a_row_this_layout_has_none_of() {
         !harness.app.keymap.changed(layout, row),
         "the listed row is reset"
     );
-    assert!(theirs(&harness), "the other layout's row keeps its line");
+    assert_eq!(
+        theirs(&harness),
+        before,
+        "the other layout's row keeps its line"
+    );
 }
 
 /// Two rows of one scope with one default key each, and the keys with each
@@ -1410,10 +1425,194 @@ fn an_undo_that_keeps_fewer_queries_asks_first() {
     assert_eq!(question(&harness), None);
     assert!(!trimmed(&harness));
     assert!(page(&harness).undo.iter().any(|(of, _)| *of == row));
-    // Undo, answered: it is undone, and the history trimmed.
+    // Undo, answered in the footer: it is undone, and the history
+    // trimmed.
     harness.app.apply(Action::UndoChangedRow(row));
-    harness.app.apply(Action::AnswerHistoryQuestion(true));
+    harness.click_lowest("Undo");
     assert_eq!(question(&harness), None);
     assert_eq!(harness.app.settings.history_keep, 100);
     assert!(trimmed(&harness));
+}
+
+/// Settings on Changed with 10,000 statements kept, asked whether a reset
+/// of Keep query history may keep fewer.
+fn asked_to_shorten() -> Harness {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    harness
+        .app
+        .apply(Action::SetOption(OptionValue::HistoryKeep(10_000)));
+    harness.app.apply(Action::ShowSettings);
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+    harness.settle();
+    let row = ChangedRow::Option(OptionId::HistoryKeep);
+    harness.app.apply(Action::ResetChangedRow(row));
+    harness.settle();
+    harness
+}
+
+fn history_question(harness: &Harness) -> Option<crate::model::HistoryQuestion> {
+    match &harness.app.dialog {
+        Some(Dialog::Settings(dialog)) => dialog.history_question,
+        _ => panic!("Settings is not open"),
+    }
+}
+
+#[test]
+fn escape_answers_the_history_question_no_and_leaves_settings_open() {
+    let mut harness = asked_to_shorten();
+    assert!(history_question(&harness).is_some());
+    harness.press(egui::Key::Escape, egui::Modifiers::NONE);
+    assert_eq!(history_question(&harness), None);
+    assert_eq!(harness.app.settings.history_keep, 10_000);
+    assert_eq!(
+        page(&harness).kept,
+        vec![ChangedRow::Option(OptionId::HistoryKeep)]
+    );
+}
+
+#[test]
+fn showing_another_pane_s_setting_puts_the_history_question_away() {
+    let mut harness = asked_to_shorten();
+    harness.app.apply(Action::ShowSetting(OptionId::PageSize));
+    assert_eq!(history_question(&harness), None);
+    harness.app.apply(Action::AnswerHistoryQuestion(true));
+    assert_eq!(harness.app.settings.history_keep, 10_000);
+}
+
+#[test]
+fn an_undo_back_to_don_t_keep_asks_whole_in_a_narrow_window() {
+    let question = "History is off. Delete the statements it kept on this computer?";
+    let row = ChangedRow::Option(OptionId::HistoryKeep);
+    for width in [1280.0, 720.0] {
+        let mut harness = Harness::with_size(egui::vec2(width, 700.0));
+        harness.set_look(Look::macos());
+        harness
+            .app
+            .apply(Action::SetOption(OptionValue::HistoryKeep(0)));
+        harness.app.apply(Action::AnswerHistoryQuestion(false));
+        harness.app.apply(Action::ShowSettings);
+        harness
+            .app
+            .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+        harness.app.apply(Action::ResetChangedRow(row));
+        harness.app.apply(Action::AnswerHistoryQuestion(true));
+        harness.app.apply(Action::UndoChangedRow(row));
+        assert_eq!(
+            history_question(&harness),
+            Some(crate::model::HistoryQuestion::Forget)
+        );
+        harness.settle();
+        let (_, keep, _) = harness
+            .clipped_text
+            .iter()
+            .find(|(text, ..)| text == "Keep")
+            .expect("Keep")
+            .clone();
+        let about = "Every setting that differs from its default, from all panes. Change one here or reset it.";
+        let (_, pane, _) = harness
+            .clipped_text
+            .iter()
+            .find(|(text, ..)| text == about)
+            .expect("the pane's words")
+            .clone();
+        let (text, place, clip) = harness
+            .clipped_text
+            .iter()
+            .find(|(text, ..)| text.contains(question))
+            .expect("the question")
+            .clone();
+        assert!(clip.contains_rect(place), "{width}: {text} at {place:?}");
+        assert!(
+            place.left() >= pane.left() - 1.0 && place.right() <= keep.right() + 1.0,
+            "{width}: {text} at {place:?}, the footer from {pane:?} to {keep:?}"
+        );
+    }
+}
+
+#[test]
+fn a_second_reset_that_changes_nothing_keeps_the_first_undo() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    let layout = harness.app.layout();
+    let (one, _, next) = swapped_rows(&harness);
+    harness
+        .app
+        .change_settings(|settings| settings.keys = next.clone());
+    harness.app.apply(Action::ShowSettings);
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+    let row = ChangedRow::Key(one);
+    harness.app.apply(Action::ResetChangedRow(row));
+    // Its default key is the other row's: it still differs.
+    assert!(harness.app.keymap.changed(layout, one));
+    let after = harness.app.settings.keys.clone();
+    harness.app.apply(Action::ResetChangedRow(row));
+    assert_eq!(harness.app.settings.keys, after, "nothing more to reset");
+    // Undo puts back what it had before the first reset.
+    harness.app.apply(Action::UndoChangedRow(row));
+    assert_eq!(
+        harness.app.keymap.keys_of(layout, one),
+        Keymap::with(layout, &next).0.keys_of(layout, one)
+    );
+}
+
+#[test]
+fn an_edit_made_outside_of_another_layout_s_line_takes_a_shortcut_s_undo_away() {
+    use crate::keymap::Overrides;
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    let layout = harness.app.layout();
+    let defaults = Keymap::default();
+    // A row whose Omarchy keys an unbind takes and whose Mac keys it
+    // leaves, and that takes F5 here.
+    let row = defaults
+        .rows(layout)
+        .into_iter()
+        .find(|row| {
+            let unbound = Overrides::default().unbind(Layout::Omarchy, *row);
+            let recorded = Overrides::default().record(layout, *row, "f5");
+            Keymap::with(layout, &unbound).0.keys_of(layout, *row) == defaults.keys_of(layout, *row)
+                && Keymap::with(Layout::Omarchy, &unbound)
+                    .0
+                    .keys_of(Layout::Omarchy, *row)
+                    != defaults.keys_of(Layout::Omarchy, *row)
+                && Keymap::with(layout, &recorded).1.is_empty()
+        })
+        .expect("a row with keys of Omarchy's own");
+    let next = harness.app.settings.keys.record(layout, row, "f5");
+    harness.app.change_settings(|settings| settings.keys = next);
+    harness.app.apply(Action::ShowSettings);
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+    let changed = ChangedRow::Key(row);
+    harness.app.apply(Action::ResetChangedRow(changed));
+    assert!(page(&harness).undo.iter().any(|(of, _)| *of == changed));
+    // The file, with the row's Omarchy keys unbound: the Mac's are as
+    // they were.
+    let reset = harness.app.settings.keys.clone();
+    let edited = reset.unbind(Layout::Omarchy, row);
+    harness
+        .app
+        .change_settings(|settings| settings.keys = edited.clone());
+    let text = harness.app.settings_file.text.clone();
+    harness
+        .app
+        .change_settings(|settings| settings.keys = reset);
+    let before = harness.app.keymap.keys_of(layout, row);
+    harness
+        .app
+        .apply(Action::Backend(crate::backend::Event::SettingsFile {
+            text,
+            own: false,
+        }));
+    harness.settle();
+    assert_eq!(harness.app.settings.keys, edited);
+    assert_eq!(harness.app.keymap.keys_of(layout, row), before);
+    // Undo would put back the lines it had in every layout: it is gone.
+    assert!(page(&harness).undo.iter().all(|(of, _)| *of != changed));
 }
