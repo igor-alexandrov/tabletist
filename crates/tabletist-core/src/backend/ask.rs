@@ -4,11 +4,13 @@
 //! command meanwhile.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tabletist_db::agent::Sources;
 use tabletist_db::{Connection, Dialect, Error, ObjectKind, ObjectRef, Structure};
+use tabletist_mcp::{Entry, Log};
 use tokio::sync::oneshot;
 
 use super::assistant::{KeyFrom, Source, TestFailed, logged};
@@ -22,7 +24,7 @@ use crate::secrets::Keyring;
 /// What an Ask sends and where: all of a [`super::Command::Ask`] but its
 /// session and its request. `Debug` is written by hand and prints neither
 /// the script, nor the person's words, nor a name of the schema, nor the
-/// words of the key's command.
+/// words of the key's command, nor the connection's name.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AskJob {
     /// The provider's base URL.
@@ -49,6 +51,10 @@ pub struct AskJob {
     pub script: String,
     /// The person's words.
     pub text: String,
+    /// The agents' log every request is written to, where there is one.
+    pub log: Option<PathBuf>,
+    /// The connection's id and its name, as a log row names it.
+    pub connection: (String, String),
 }
 
 impl std::fmt::Debug for AskJob {
@@ -67,6 +73,8 @@ impl std::fmt::Debug for AskJob {
             .field("tables", &self.tables.len())
             .field("script_bytes", &self.script.len())
             .field("text_bytes", &self.text.len())
+            .field("log", &self.log.is_some())
+            .field("connection", &self.connection.0)
             .finish_non_exhaustive()
     }
 }
@@ -91,10 +99,13 @@ pub enum AskFailure {
     /// No key could be read. Nothing was sent.
     Key(TestFailed),
     /// The schema could not be put together: the connection has no SQL,
-    /// the hidden rules need a look, a table could not be described, or
-    /// the session is gone. In the database's words, or the rules'.
-    /// Nothing was sent.
+    /// a table could not be described, or the session is gone. In the
+    /// database's words. Nothing was sent.
     Schema(String),
+    /// The hidden rules need a look, or could not be read: they fail
+    /// closed, as for an agent. In the rules' words, which can name a
+    /// table. Nothing was sent.
+    Refused(String),
     /// The provider did not answer with a statement.
     Ask(AskFailed),
     /// A Cancel stopped it. A request already sent is not taken back, and
@@ -107,6 +118,7 @@ impl AskFailure {
     pub(super) fn of(error: &Error) -> Self {
         match error {
             Error::Cancelled => Self::Cancelled,
+            Error::Agent(refusal) => Self::Refused(refusal.to_string()),
             error => Self::Schema(error.to_string()),
         }
     }
@@ -118,6 +130,7 @@ fn said(failure: &AskFailure) -> String {
     match failure {
         AskFailure::Key(failed) => format!("Key({})", logged(failed)),
         AskFailure::Schema(_) => "Schema (details left out)".into(),
+        AskFailure::Refused(_) => "Refused (details left out)".into(),
         AskFailure::Ask(_) | AskFailure::Cancelled => format!("{failure:?}"),
     }
 }
@@ -129,6 +142,9 @@ pub(super) struct Asks {
     keyring: Keyring,
     /// Dropping a request's sender stops waiting for its answer.
     waiting: Arc<Mutex<Waiting>>,
+    /// The agents' log, once a request has been written to it, and its
+    /// file.
+    log: Arc<Mutex<Option<(PathBuf, Log)>>>,
 }
 
 type Waiting = HashMap<(SessionId, RequestId), oneshot::Sender<()>>;
@@ -138,6 +154,27 @@ impl Asks {
         Self {
             keyring,
             waiting: Arc::default(),
+            log: Arc::default(),
+        }
+    }
+
+    /// The log at `file`, opened the first time it is asked for and kept.
+    /// A log that cannot be opened is said in the app's own log and
+    /// skipped: a request is never held back by it. It blocks on the disk.
+    fn log(&self, file: &Path) -> Option<Log> {
+        let mut kept = lock(&self.log);
+        if let Some((_, log)) = kept.as_ref().filter(|(at, _)| at == file) {
+            return Some(log.clone());
+        }
+        match Log::open(file) {
+            Ok(opened) => {
+                *kept = Some((file.to_path_buf(), opened.log.clone()));
+                Some(opened.log)
+            }
+            Err(error) => {
+                log::warn!("the agents' log could not be opened: {error}");
+                None
+            }
         }
     }
 
@@ -179,6 +216,122 @@ fn told(dialect: Dialect, engine: &str) -> &'static str {
         Dialect::Sqlite => "SQLite",
         Dialect::BigQuery => "BigQuery",
         Dialect::DuckDb => "DuckDB",
+    }
+}
+
+/// The log's row for a request: the person's words and the statement
+/// that came back, never the script or the schema's text. The facts the
+/// log has no column for go in `params`, as JSON.
+fn entry(
+    job: &AskJob,
+    session: SessionId,
+    at_ms: i64,
+    result: &Result<AskAnswered, AskFailure>,
+    took: Duration,
+) -> Entry {
+    let (answered, outcome, message) = match result {
+        Ok(answered) => (Some(answered), "ok", None),
+        Err(AskFailure::Cancelled) => (None, "cancelled", None),
+        Err(AskFailure::Refused(_)) => (
+            None,
+            "refused",
+            Some("the hidden rules need a look".to_owned()),
+        ),
+        Err(failure) => (None, "error", Some(said(failure))),
+    };
+    // As the schema's text names them: bare in the home schema.
+    let named = |object: &ObjectRef| match object.schema == job.home {
+        true => object.name.clone(),
+        false => format!("{}.{}", object.schema, object.name),
+    };
+    let params = answered.map(|answered| {
+        serde_json::json!({
+            "tables": answered.sent.tables.iter().map(named).collect::<Vec<_>>(),
+            "names": answered.sent.names,
+            "model": job.model,
+            "tokens": {
+                "in": answered.answer.used.tokens_in,
+                "out": answered.answer.used.tokens_out,
+            },
+        })
+        .to_string()
+    });
+    Entry {
+        at_ms,
+        session: session.0.to_string(),
+        agent: "Assistant".into(),
+        project: None,
+        transport: "app".into(),
+        connection_id: Some(job.connection.0.clone()),
+        connection: Some(job.connection.1.clone()),
+        tool: "ask".into(),
+        sql: answered
+            .map(|answered| answered.answer.sql.clone())
+            .filter(|sql| !sql.is_empty()),
+        params,
+        request: Some(job.text.clone()),
+        result: outcome.into(),
+        code: None,
+        message,
+        ran_as: None,
+        rows: None,
+        matched: None,
+        columns: answered.map(|answered| answered.sent.tables.len() as i64),
+        bytes: None,
+        masked: answered
+            .filter(|answered| !answered.sent.masked.is_empty())
+            .map(|answered| serde_json::json!(answered.sent.masked).to_string()),
+        took_ms: Some(i64::try_from(took.as_millis()).unwrap_or(i64::MAX)),
+    }
+}
+
+/// Who tells a request's answer: the log's row is written first, so that
+/// a Log view read again on [`Event::Asked`] finds it.
+struct Teller {
+    asks: Asks,
+    outbox: Outbox,
+    ids: (SessionId, RequestId),
+    job: AskJob,
+    /// When the request came, in milliseconds of Unix time.
+    at_ms: i64,
+    started: Instant,
+}
+
+impl Teller {
+    async fn tell(&self, result: Result<AskAnswered, AskFailure>) {
+        if let Err(failure) = &result {
+            log::info!("an Ask brought no answer: {}", said(failure));
+        }
+        self.record(&result).await;
+        let (session, request) = self.ids;
+        self.outbox.emit(Event::Asked {
+            session,
+            request,
+            result,
+        });
+    }
+
+    /// Writes the request's row, where there is a log. A row that could
+    /// not be written is said in the app's own log, by the log's error,
+    /// which names the file and never the request.
+    async fn record(&self, result: &Result<AskAnswered, AskFailure>) {
+        let Some(file) = self.job.log.clone() else {
+            return;
+        };
+        let asks = self.asks.clone();
+        let Ok(Some(log)) = tokio::task::spawn_blocking(move || asks.log(&file)).await else {
+            return;
+        };
+        let row = entry(
+            &self.job,
+            self.ids.0,
+            self.at_ms,
+            result,
+            self.started.elapsed(),
+        );
+        if let Err(error) = log.record(row).await {
+            log::warn!("an Ask could not be written to the agents' log: {error}");
+        }
     }
 }
 
@@ -242,21 +395,23 @@ pub(super) async fn run(
     (session, request): (SessionId, RequestId),
     job: &AskJob,
 ) -> Option<Error> {
-    let outbox = outbox.clone();
-    let answer = move |result: Result<AskAnswered, AskFailure>| {
-        if let Err(failure) = &result {
-            log::info!("an Ask brought no answer: {}", said(failure));
-        }
-        outbox.emit(Event::Asked {
-            session,
-            request,
-            result,
+    let at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
         });
+    let teller = Teller {
+        asks: asks.clone(),
+        outbox: outbox.clone(),
+        ids: (session, request),
+        job: job.clone(),
+        at_ms,
+        started: Instant::now(),
     };
     let (asked, sent) = match prepared(connection, job).await {
         Ok(prepared) => prepared,
         Err(error) => {
-            answer(Err(AskFailure::of(&error)));
+            teller.tell(Err(AskFailure::of(&error))).await;
             return error.is_connection_lost().then_some(error);
         }
     };
@@ -275,7 +430,7 @@ pub(super) async fn run(
         }
     };
     let Some(stopped) = stopped else {
-        answer(Err(AskFailure::Cancelled));
+        teller.tell(Err(AskFailure::Cancelled)).await;
         return None;
     };
     let source = Source::of(job.from.clone(), &asks.keyring);
@@ -306,8 +461,8 @@ pub(super) async fn run(
         // One answer, whichever came first: an answer that ends as its
         // Cancel arrives is told only if the wait was still on.
         match result {
-            Some(result) if asks.end(session, request) => answer(result),
-            _ => answer(Err(AskFailure::Cancelled)),
+            Some(result) if asks.end(session, request) => teller.tell(result).await,
+            _ => teller.tell(Err(AskFailure::Cancelled)).await,
         }
     });
     None
@@ -413,7 +568,25 @@ mod tests {
             sources: Sources::default(),
             script: "select 2;".into(),
             text: "how many are there".into(),
+            log: None,
+            connection: ("c1".into(), "Bookshop".into()),
         }
+    }
+
+    /// Every row of the agents' log at `file`, the newest first.
+    fn read_log(file: &std::path::Path) -> Vec<Entry> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let log = Log::open_to_read(file).unwrap().expect("no log");
+            let page = log
+                .page(tabletist_mcp::LogFilter::default(), None, 10)
+                .await
+                .unwrap();
+            page.calls.into_iter().map(|logged| logged.entry).collect()
+        })
     }
 
     fn ask(session: SessionId, request: u64, job: AskJob) -> Command {
@@ -558,17 +731,27 @@ mod tests {
         keep_key(&mut backend);
         // No table of that name: a rule meant to hide one hides nothing.
         let hides = Tables::AllExcept(vec!["custmers".parse().unwrap()]);
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("agents.sqlite3");
         let job = AskJob {
             sources: Sources::person(hides, Vec::new()),
+            log: Some(file.clone()),
             ..job(&base, &["customers"])
         };
         backend.send(ask(session, 2, job));
         let (_, result) = answer(&mut backend);
-        let Err(AskFailure::Schema(said)) = result else {
+        let Err(AskFailure::Refused(said)) = result else {
             panic!("not refused: {result:?}");
         };
         assert!(said.contains("custmers"), "{said}");
         assert_unreached(&listener);
+        // A row all the same, which says why and names no table.
+        let rows = read_log(&file);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].result, "refused");
+        assert_eq!(rows[0].sql, None);
+        assert_eq!(rows[0].params, None);
+        assert!(!format!("{:?}", rows[0]).contains("custmers"), "{rows:?}");
     }
 
     #[test]
@@ -587,7 +770,7 @@ mod tests {
         backend.send(ask(session, 2, job));
         let (_, result) = answer(&mut backend);
         let refused = tabletist_db::agent::Refusal::PolicyNeedsFixing.to_string();
-        assert_eq!(result.unwrap_err(), AskFailure::Schema(refused));
+        assert_eq!(result.unwrap_err(), AskFailure::Refused(refused));
         assert_unreached(&listener);
     }
 
@@ -790,6 +973,97 @@ mod tests {
         };
         assert!(said.contains("gone"), "{said}");
         assert_eq!(results.next(), None);
+    }
+
+    #[test]
+    fn an_answered_ask_is_a_row_of_the_log_without_the_script() {
+        let (url, server) = serve_once(ok(&said(ONE)), Duration::ZERO);
+        let (folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        let file = folder.path().join("agents.sqlite3");
+        let job = AskJob {
+            text: "one".into(),
+            script: "-- private notes".into(),
+            log: Some(file.clone()),
+            connection: ("c1".into(), "Bookshop".into()),
+            ..job(&base(&url), &["books"])
+        };
+        backend.send(ask(session, 2, job));
+        let (_, result) = answer(&mut backend);
+        assert!(result.is_ok(), "{result:?}");
+        server.join().unwrap();
+        // Written before the answer was told: a Log view read again on it
+        // finds the row.
+        let rows = read_log(&file);
+        assert_eq!(rows.len(), 1);
+        let entry = &rows[0];
+        assert_eq!(entry.agent, "Assistant");
+        assert_eq!(entry.tool, "ask");
+        assert_eq!(entry.transport, "app");
+        assert_eq!(entry.request.as_deref(), Some("one"));
+        assert_eq!(entry.sql.as_deref(), Some("select count(*) from books;"));
+        assert_eq!(entry.result, "ok");
+        assert_eq!(entry.message, None);
+        assert_eq!(entry.connection_id.as_deref(), Some("c1"));
+        assert_eq!(entry.connection.as_deref(), Some("Bookshop"));
+        assert!(entry.took_ms.is_some());
+        let params: serde_json::Value =
+            serde_json::from_str(entry.params.as_deref().unwrap()).unwrap();
+        assert_eq!(params["tables"], json!(["books"]));
+        assert_eq!(params["names"], 2);
+        assert_eq!(params["model"], "claude-opus-5-5");
+        assert_eq!(params["tokens"], json!({"in": 10, "out": 40}));
+        let printed = format!("{entry:?}");
+        assert!(!printed.contains("private notes"), "{printed}");
+        // Nor the schema's text.
+        assert!(!printed.contains("title"), "{printed}");
+        assert!(!printed.contains(KEY), "{printed}");
+    }
+
+    #[test]
+    fn a_cancelled_ask_is_a_cancelled_row() {
+        let held = Duration::from_millis(1_000);
+        let (url, server) = serve_once(ok(&said(ONE)), held);
+        let (folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        let file = folder.path().join("agents.sqlite3");
+        let job = AskJob {
+            log: Some(file.clone()),
+            ..job(&base(&url), &["books"])
+        };
+        backend.send(ask(session, 2, job));
+        // Long enough for the request to reach the provider, which holds
+        // its answer.
+        std::thread::sleep(Duration::from_millis(400));
+        backend.send(Command::Cancel {
+            session,
+            request: RequestId(2),
+        });
+        let (_, result) = answer(&mut backend);
+        assert_eq!(result, Err(AskFailure::Cancelled));
+        let rows = read_log(&file);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].result, "cancelled");
+        assert_eq!(rows[0].sql, None);
+        assert_eq!(rows[0].message, None);
+        assert_eq!(rows[0].request.as_deref(), Some("how many are there"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_log_that_cannot_be_opened_holds_no_answer_back() {
+        let (url, server) = serve_once(ok(&said(ONE)), Duration::ZERO);
+        let (folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        // A folder where the file should be.
+        let job = AskJob {
+            log: Some(folder.path().to_path_buf()),
+            ..job(&base(&url), &["books"])
+        };
+        backend.send(ask(session, 2, job));
+        let (_, result) = answer(&mut backend);
+        assert!(result.is_ok(), "{result:?}");
+        server.join().unwrap();
     }
 
     #[test]

@@ -409,6 +409,8 @@ impl App {
             sources,
             script: sql.text.clone(),
             text: line.clone(),
+            log: Some(self.dirs.agents_log_file()),
+            connection: (workspace.conn_id.0.clone(), workspace.name.clone()),
         };
         let session = workspace.session;
         let request = RequestId(self.next_id());
@@ -877,6 +879,14 @@ mod tests {
         assert_eq!(job.from, KeyFrom::Keyring);
         assert_eq!(job.script, "select * from users;");
         assert_eq!(job.text, "the orders of each user");
+        // Written to the agents' log, under the connection's id and name.
+        assert_eq!(job.log, Some(harness.app.dirs.agents_log_file()));
+        let workspace = harness.app.workspace(tab).unwrap();
+        assert_eq!(
+            job.connection,
+            (workspace.conn_id.0.clone(), workspace.name.clone())
+        );
+        assert!(!job.connection.0.is_empty());
         assert!(matches!(
             phase(&harness, tab, id),
             Some(AskPhase::Waiting { request: waits, .. }) if *waits == request
