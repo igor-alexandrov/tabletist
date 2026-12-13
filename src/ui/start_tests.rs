@@ -414,7 +414,7 @@ fn a_closed_sql_editor_with_a_script_is_a_recent_that_opens_again() {
         .active_sql_tab()
         .expect("the editor is open again");
     assert_eq!(sql.text, script);
-    assert!(workspace.recent_sql.is_empty());
+    assert!(workspace.closed.is_empty());
     assert!(!harness.has("No table open"));
 }
 

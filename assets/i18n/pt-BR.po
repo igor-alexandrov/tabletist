@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 17:11-0500\n"
+"POT-Creation-Date: 2026-12-13 17:16-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -2811,6 +2811,10 @@ msgid "Reload schema"
 msgstr "Recarregar esquema"
 
 #: src/app/commands.rs
+msgid "Reopen closed tab"
+msgstr "Reabrir aba fechada"
+
+#: src/app/commands.rs
 msgid "Show row panel"
 msgstr "Mostrar painel da linha"
 
@@ -3064,6 +3068,10 @@ msgstr "Refazer"
 #: src/menu.rs
 msgid "Reload Schema"
 msgstr "Recarregar esquema"
+
+#: src/menu.rs
+msgid "Reopen Closed Tab"
+msgstr "Reabrir aba fechada"
 
 #: src/menu.rs
 msgid "Review Pending SQL"

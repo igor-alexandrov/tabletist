@@ -1400,12 +1400,16 @@ fn a_picker_with_only_sql_recents_lists_the_largest_tables() {
         .app
         .workspace_mut(tab)
         .unwrap()
-        .recent_sql
-        .push(crate::model::ClosedSql {
-            number: 1,
-            text: "select 1".into(),
-            mode: crate::model::RunMode::default(),
-            opened: 0,
+        .closed
+        .push(crate::model::ClosedTab {
+            at: 0,
+            what: crate::model::ClosedWhat::Sql(crate::model::ClosedSql {
+                number: 1,
+                text: "select 1".into(),
+                mode: crate::model::RunMode::default(),
+                opened: 0,
+                cleared: false,
+            }),
         });
     assert!(
         harness

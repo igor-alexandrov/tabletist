@@ -250,6 +250,18 @@ account can read. They can hold passwords and customers' data that you
 typed. Deleting a connection deletes its scripts. **Settings › General ›
 Restore tabs and filters**, turned off, keeps none and deletes those kept.
 
+## Reopen a closed tab
+
+:look[Cmd/Ctrl+Shift+T]{all}:look[:key[Mod+Shift+T]]{mac win linux}:look[:key[Ctrl+Shift+T], or :key[u] on the start screen,]{omarchy} brings back the last tab you
+closed in the window, where it was: a SQL editor with its script and its
+mode, or a table or view with its view, sort and filter. Press it again
+for the one before.:look[ On macOS and Windows it is **File › Reopen Closed Tab** too, and in the classic looks `> Reopen closed tab` in quick open. In the Omarchy look `u` on the start screen does it as well.]{all}:look[ **File › Reopen Closed Tab** and `> Reopen closed tab` in quick open do the same.]{mac win}:look[ `> Reopen closed tab` in quick open does the same.]{linux}
+
+Tabletist remembers the last 20 editors with a script and the last 20
+tables and views of each window, until it quits. Close the connection and
+they are there again when you open it. Edits you discarded to close a
+table do not come back, and nothing runs but the table's own read.
+
 ## History
 
 Each connection window has a **History** tab: every statement run on the

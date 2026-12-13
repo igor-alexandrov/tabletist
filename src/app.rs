@@ -18,10 +18,10 @@ use crate::edit::EditorPlace;
 use crate::i18n::Locale;
 use crate::model::{Action, ConnTab, ConnTabContent, ConnTabId, PickerState};
 use crate::model::{
-    Advance, CellPos, Completion, ConnectionForm, Dialog, Fetch, FilterBar, FilterRow, Found, Held,
-    HostKeyPrompt, LeavePrompt, ObjectTab, ObjectView, Pane, PasswordPrompt, PickTarget, Reach,
-    ResultPane, RunMode, SecretKind, SessionStatus, SqlTab, StartRecent, Tab, TabId, TestState,
-    TextPrint, Tree, TreeKey, TreeNode, Wanted, Workspace,
+    Advance, CellPos, ClosedWhat, Completion, ConnectionForm, Dialog, Fetch, FilterBar, FilterRow,
+    Found, Held, HostKeyPrompt, LeavePrompt, ObjectTab, ObjectView, Pane, PasswordPrompt,
+    PickTarget, Reach, ResultPane, RunMode, SecretKind, SessionStatus, SqlTab, StartRecent, Tab,
+    TabId, TestState, TextPrint, Tree, TreeKey, TreeNode, Wanted, Workspace,
 };
 use crate::paths::AppDirs;
 use crate::secrets::{SecretString, password_account, ssh_account};
@@ -29,6 +29,7 @@ use crate::settings::{Loaded, Settings, SettingsFile, Source};
 use crate::style;
 use crate::theme::{self, Catalog, Palette};
 
+mod closed;
 mod commands;
 mod editing;
 mod export;
@@ -241,6 +242,9 @@ pub struct App {
     /// The SQL editors kept for the next launch, and for the next time a
     /// closed connection opens: `scripts.json`.
     scripts_kept: scripts::Kept,
+    /// The tabs closed in the windows that closed since, by connection,
+    /// for the next window of it.
+    closed_tabs: HashMap<crate::connections::ConnectionId, Vec<crate::model::ClosedTab>>,
     /// What was opened lately on each connection: `recents.json`.
     pub recents: crate::recents::Recents,
     /// Each open connection's index of its objects, for quick open and the
@@ -538,6 +542,7 @@ impl App {
             session,
             writes_session,
             scripts_kept,
+            closed_tabs: HashMap::new(),
             recents,
             indexes: Default::default(),
             scripts: Default::default(),
@@ -1635,20 +1640,9 @@ impl App {
                     && let Some(index) = workspace.tabs.iter().position(|t| t.id() == id)
                 {
                     let closed = workspace.tabs.remove(index);
-                    // An editor with a script is offered again on the
-                    // start screen; an empty one has nothing to offer.
-                    if let Some(sql) = closed.as_sql().filter(|sql| !sql.text.trim().is_empty()) {
-                        workspace.recent_sql.insert(
-                            0,
-                            crate::model::ClosedSql {
-                                number: sql.number,
-                                text: sql.text.clone(),
-                                mode: sql.mode,
-                                opened: sql.opened,
-                            },
-                        );
-                        workspace.recent_sql.truncate(crate::recents::KEPT);
-                    }
+                    // Offered again by Reopen closed tab, and an editor
+                    // on the start screen too.
+                    workspace.remember_closed(&closed, index);
                     let session = workspace.session;
                     let editor = closed.as_sql().map(|sql| (tab, sql.id));
                     if workspace.active_tab == Some(id) {
@@ -1859,13 +1853,19 @@ impl App {
                             pin: true,
                         });
                     }
-                    Some(StartRecent::Sql { closed, .. }) => self.reopen_sql(tab, closed),
+                    Some(StartRecent::Sql { closed, .. }) => self.reopen_closed(tab, closed),
                     None => {}
                 }
             }
             Action::ClearRecents(tab) => {
                 let Some(conn) = self.workspace_mut(tab).map(|workspace| {
-                    workspace.recent_sql.clear();
+                    // Off the list alone: a script costs a key to get back.
+                    for closed in &mut workspace.closed {
+                        match &mut closed.what {
+                            ClosedWhat::Sql(sql) => sql.cleared = true,
+                            ClosedWhat::Object { .. } => {}
+                        }
+                    }
                     workspace.conn_id.0.clone()
                 }) else {
                     return;
@@ -2541,6 +2541,7 @@ impl App {
             Action::NewSqlTab(tab) => {
                 self.new_sql_tab(tab);
             }
+            Action::ReopenClosedTab(tab) => self.reopen_closed_tab(tab),
             Action::ShowAgents(tab) => self.show_agents(tab),
             action @ (Action::KeyboardSearch(_)
             | Action::KeyboardFind(_)
@@ -3626,6 +3627,7 @@ impl App {
                     }
                     // And its SQL editors, with their text.
                     self.forget_scripts(&id);
+                    self.closed_tabs.remove(&id);
                     // And what was opened lately on it.
                     if self.recents.clear(&id.0) {
                         self.save_recents();
@@ -4019,6 +4021,7 @@ impl App {
         }
         let kept = self.keep_tabs(tab);
         self.leave_scripts(tab);
+        self.leave_closed_tabs(tab);
         self.close_editors(tab);
         if let Some(entry) = self.tabs.iter_mut().find(|t| t.id == tab) {
             entry.content = ConnTabContent::Picker(PickerState::default());
@@ -4056,6 +4059,7 @@ impl App {
         };
         let closes_window = self.keep_tabs(id);
         self.leave_scripts(id);
+        self.leave_closed_tabs(id);
         self.close_editors(id);
         self.tabs.remove(index);
         if self.tabs.is_empty() {
@@ -4416,6 +4420,7 @@ impl App {
         // was it.
         let replaced = self.keep_tabs(tab);
         self.leave_scripts(tab);
+        self.leave_closed_tabs(tab);
         // What the window last had, or else the connection's window: its
         // row panel as it was left, and its tables, where the settings
         // reopen them and they are of the database it opens on. A window
@@ -4449,6 +4454,9 @@ impl App {
         workspace.zone = zone;
         workspace.tree.flat = flat;
         workspace.row_panel = row_panel;
+        if tables_back {
+            workspace.closed = self.closed_tabs.remove(&conn).unwrap_or_default();
+        }
         entry.content = ConnTabContent::Workspace(Box::new(workspace));
         if let Some(kept) = tables {
             self.reopen_tabs(tab, &kept);
@@ -6215,18 +6223,17 @@ impl App {
                 })
             })
             .collect();
-        rows.extend(
-            workspace
-                .recent_sql
-                .iter()
-                .enumerate()
-                .map(|(closed, sql)| StartRecent::Sql {
+        rows.extend(workspace.closed.iter().enumerate().filter_map(
+            |(closed, tab)| match &tab.what {
+                ClosedWhat::Sql(sql) if !sql.cleared => Some(StartRecent::Sql {
                     closed,
                     number: sql.number,
                     comment: crate::recents::first_comment(&sql.text),
                     opened: sql.opened,
                 }),
-        );
+                ClosedWhat::Sql(_) | ClosedWhat::Object { .. } => None,
+            },
+        ));
         rows.sort_by_key(|row| std::cmp::Reverse(row.opened()));
         rows.truncate(crate::recents::SHOWN);
         rows
@@ -6286,32 +6293,6 @@ impl App {
             .into_iter()
             .partition(|found| found.kind == ObjectKind::Table);
         tables.into_iter().chain(views).collect()
-    }
-
-    /// Opens the start screen's SQL recent at `closed`: an editor with
-    /// the script the closed one had, which then is no recent any more.
-    fn reopen_sql(&mut self, tab: ConnTabId, closed: usize) {
-        let Some(kept) = self
-            .workspace(tab)
-            .and_then(|workspace| workspace.recent_sql.get(closed).cloned())
-        else {
-            return;
-        };
-        let Some(id) = self.new_sql_tab(tab) else {
-            return;
-        };
-        if let Some(workspace) = self.workspace_mut(tab) {
-            workspace.recent_sql.remove(closed);
-            // It is the editor it was, by its number too: the one the new
-            // editor took goes back.
-            workspace.next_query -= 1;
-            if let Some(sql) = workspace.sql_tab_mut(id) {
-                sql.replace_text(kept.text);
-                sql.opened = kept.opened;
-                sql.number = kept.number;
-                sql.mode = kept.mode;
-            }
-        }
     }
 
     /// Opens a new SQL editor on `tab` that reads `object`'s first rows:

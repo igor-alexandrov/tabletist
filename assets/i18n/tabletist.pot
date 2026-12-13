@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 17:11-0500\n"
+"POT-Creation-Date: 2026-12-13 17:16-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2754,6 +2754,10 @@ msgid "Export {table}…"
 msgstr ""
 
 #: src/app/commands.rs
+msgid "Reopen closed tab"
+msgstr ""
+
+#: src/app/commands.rs
 msgid "Filter rows"
 msgstr ""
 
@@ -2915,6 +2919,10 @@ msgstr ""
 
 #: src/menu.rs
 msgid "Close Tab"
+msgstr ""
+
+#: src/menu.rs
+msgid "Reopen Closed Tab"
 msgstr ""
 
 #: src/menu.rs

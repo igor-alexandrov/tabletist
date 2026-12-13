@@ -34,6 +34,8 @@ mod calendar_tests;
 pub mod cancel_export;
 pub mod cell_editor;
 #[cfg(test)]
+mod closed_tab_tests;
+#[cfg(test)]
 mod comment_tests;
 #[cfg(test)]
 mod complete_tests;

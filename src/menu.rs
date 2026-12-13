@@ -107,6 +107,7 @@ pub fn bar(platform: Platform) -> Vec<Menu> {
         Run(C::CloseConnection),
         Sep,
         Run(C::CloseTab),
+        Run(C::ReopenClosedTab),
     ];
     if !mac {
         file.extend([Sep, Run(C::Settings), Sep, Item::Exit]);
@@ -213,6 +214,7 @@ pub fn title(item: Item, on: bool) -> Msgid {
             C::EditConnection => msgid("Edit Connection"),
             C::CloseConnection => msgid("Close Connection"),
             C::CloseTab => msgid("Close Tab"),
+            C::ReopenClosedTab => msgid("Reopen Closed Tab"),
             C::Export => msgid("Export…"),
             C::ExportTable => msgid("Export a Table…"),
             C::Settings => msgid("Settings…"),
