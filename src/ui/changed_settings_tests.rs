@@ -887,3 +887,37 @@ fn the_data_font_s_size_is_listed_and_reset_as_a_row_of_its_own() {
     harness.click(&reset);
     assert_eq!(harness.app.settings.font_size, None);
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn a_server_turned_on_in_the_file_and_held_is_not_counted() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    let text = Settings {
+        mcp_enabled: true,
+        ..harness.app.settings.clone()
+    }
+    .to_toml();
+    harness
+        .app
+        .apply(Action::Backend(crate::backend::Event::SettingsFile {
+            text,
+            own: false,
+        }));
+    assert!(harness.app.settings.mcp_enabled);
+    assert!(!harness.app.agents_on(), "the turn-on is held");
+    // The switch shows Off, its default: nothing differs.
+    harness.app.apply(Action::ShowSettings);
+    assert_eq!(shown_pane(&harness), SettingsPane::General);
+    assert!(harness.has("Changed"));
+    assert!(!harness.has("Changed, 1"));
+    harness.app.apply(Action::CloseDialog);
+    // Kept, the server is on: its switch is listed.
+    let held = harness.app.agents_held.clone();
+    harness.app.apply(Action::KeepAgentChanges(held));
+    assert!(harness.app.agents_on());
+    harness.app.apply(Action::ShowSettings);
+    assert_eq!(shown_pane(&harness), SettingsPane::Changed);
+    assert!(harness.has("Changed, 1"));
+    assert!(harness.has("Open Agents"));
+}

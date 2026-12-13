@@ -562,7 +562,7 @@ fn sheet_asked<'a>(
         path: path_shown(app),
         interrupted,
         changed: crate::changed::listed(
-            &app.settings,
+            &app.changed_settings(),
             &app.keymap,
             crate::changed::Seen::of(&app.look),
             &dialog.changed.kept,

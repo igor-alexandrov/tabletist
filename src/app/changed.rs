@@ -16,9 +16,19 @@ impl App {
         }
     }
 
+    /// The settings as the Changed pane compares them: the agents' server
+    /// switch as the app has it, as its control shows it. A turn-on in the
+    /// file that the app holds leaves it Off.
+    pub(crate) fn changed_settings(&self) -> crate::settings::Settings {
+        let mut settings = self.settings.clone();
+        settings.mcp_enabled = self.agents_on();
+        settings
+    }
+
     /// The rows that differ now, in this look.
     pub(crate) fn changed_rows(&self) -> Vec<ChangedRow> {
-        changed::rows_now(&self.settings, &self.keymap, changed::Seen::of(&self.look))
+        let settings = self.changed_settings();
+        changed::rows_now(&settings, &self.keymap, changed::Seen::of(&self.look))
     }
 
     /// The page a visit to `pane` starts with: on Changed, what differs
@@ -49,7 +59,7 @@ impl App {
                 page.kept.push(*row);
             }
         }
-        Some((now, self.settings.clone()))
+        Some((now, self.changed_settings()))
     }
 
     /// After a write: every row that differed before it and no longer does
