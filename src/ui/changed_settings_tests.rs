@@ -808,3 +808,26 @@ fn an_edit_made_outside_keeps_the_visit_s_rows_listed() {
     assert!(page(&harness).kept.contains(&indent));
     assert!(harness.has("Changed, 1"));
 }
+
+#[test]
+fn the_ai_assistant_s_switch_is_listed_under_its_pane_and_resets() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    harness
+        .app
+        .apply(Action::SetOption(OptionValue::AiEnabled(false)));
+    harness.app.apply(Action::ShowSettings);
+    harness.settle();
+    let Some(Dialog::Settings(dialog)) = &harness.app.dialog else {
+        panic!("Settings is not open")
+    };
+    assert_eq!(dialog.pane, SettingsPane::Changed);
+    assert!(harness.has("Changed, 1"));
+    assert!(harness.has("Open AI assistant"));
+    harness.click("Reset Use the AI assistant to On");
+    assert!(harness.app.settings.ai_enabled);
+    assert!(harness.has("Undo"));
+    // The key and the model are no settings with a default: the pane
+    // lists none of them, and Reset all leaves them as a reset does.
+    assert!(!harness.has("API key"));
+}
