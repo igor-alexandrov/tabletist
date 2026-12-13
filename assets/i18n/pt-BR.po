@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-12 15:07-0500\n"
+"POT-Creation-Date: 2026-12-13 00:24-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3672,12 +3672,12 @@ msgstr "Aceitar e executar"
 
 #: src/ui/ask.rs
 msgid ""
-"Add your Anthropic API key. Only the schema is sent unless you allow more "
-"for a connection. OpenAI and local models are coming soon."
+"Add your Anthropic API key. Your request, the editor's script and the schema "
+"are sent, never rows of your tables. OpenAI and local models are coming soon."
 msgstr ""
-"Adicione a sua chave de API da Anthropic. Só o esquema é enviado, a menos "
-"que você permita mais para uma conexão. OpenAI e modelos locais chegam em "
-"breve."
+"Adicione a sua chave de API da Anthropic. São enviados o seu pedido, o "
+"script do editor e o esquema, nunca as linhas das suas tabelas. OpenAI e "
+"modelos locais chegam em breve."
 
 #: src/ui/ask.rs
 msgid "Assumed"
@@ -3773,11 +3773,12 @@ msgstr "aceitar + executar"
 
 #: src/ui/ask.rs
 msgid ""
-"add your anthropic key in settings › ai assistant. only the schema is sent "
-"unless you allow more for a connection."
+"add your anthropic key in settings › ai assistant. your request, the "
+"editor's script and the schema are sent, never rows of your tables."
 msgstr ""
-"adicione a sua chave da anthropic em configurações › assistente de ia. só o "
-"esquema é enviado, a menos que você permita mais para uma conexão."
+"adicione a sua chave da anthropic em configurações › assistente de ia. são "
+"enviados o seu pedido, o script do editor e o esquema, nunca as linhas das "
+"suas tabelas."
 
 #: src/ui/ask.rs
 #, rust-format

@@ -115,6 +115,9 @@ pub fn schema(
             object.schema,
             object.name
         ));
+        // A view that reads a masked column may show it under any name:
+        // none of its columns says what its values are.
+        let reads_masked = hidden.reads_masked(&object.schema, &object.name).is_some();
         for column in &table.structure.columns {
             let masked = hidden
                 .masks(Some(&object.schema), &object.name, &column.name)
@@ -134,7 +137,7 @@ pub fn schema(
                 text.push_str(" masked");
                 sent.masked
                     .push(format!("{}.{}", named(object), column.name));
-            } else {
+            } else if !reads_masked {
                 if let Some(default) = &column.default {
                     text.push_str(&format!(" default {}", words(default)));
                 }
@@ -340,6 +343,49 @@ mod tests {
         );
         assert!(!sent.text.contains("paid"), "{}", sent.text);
         assert_eq!(sent.masked, ["orders.email", "orders.status"]);
+    }
+
+    #[test]
+    fn a_view_that_reads_a_masked_column_says_nothing_of_its_values() {
+        let relation = |name: &str, reads: &[&str]| Relation {
+            schema: "public".into(),
+            name: name.into(),
+            depends_on: reads
+                .iter()
+                .map(|read| ("public".into(), (*read).into()))
+                .collect(),
+            opaque: false,
+            part: false,
+            view: !reads.is_empty(),
+        };
+        let catalog = Catalog {
+            relations: vec![relation("orders", &[]), relation("buyers", &["orders"])],
+            columns: ["id", "status"]
+                .map(|column| ("public".into(), "orders".into(), column.into()))
+                .into(),
+            ..Catalog::default()
+        };
+        let masked = ["orders.status".parse().unwrap()];
+        let hidden = Hidden::masking(Dialect::Postgres, &catalog, &Tables::default(), &masked);
+        let mut buyers = table(
+            "public",
+            "buyers",
+            &[("id", "bigint"), ("state", "order_state")],
+        );
+        buyers.kind = ObjectKind::View;
+        buyers.structure.columns[1].default = Some("'new'".into());
+        buyers.structure.columns[1].allowed_values = Some(vec!["new".into(), "paid".into()]);
+        buyers.structure.columns[1].comment = Some("paid once the money is in".into());
+        let sent = schema(&server(), &[], &[buyers], &hidden);
+        // The view's column is not the masked one by its name, and what
+        // it holds is that one's values.
+        assert!(
+            sent.text.contains("  state order_state not null\n"),
+            "{}",
+            sent.text
+        );
+        assert!(!sent.text.contains("paid"), "{}", sent.text);
+        assert!(!sent.text.contains("'new'"), "{}", sent.text);
     }
 
     #[test]

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-12 15:07-0500\n"
+"POT-Creation-Date: 2026-12-13 00:24-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3680,8 +3680,8 @@ msgstr ""
 
 #: src/ui/ask.rs
 msgid ""
-"Add your Anthropic API key. Only the schema is sent unless you allow more "
-"for a connection. OpenAI and local models are coming soon."
+"Add your Anthropic API key. Your request, the editor's script and the schema "
+"are sent, never rows of your tables. OpenAI and local models are coming soon."
 msgstr ""
 
 #: src/ui/ask.rs
@@ -3770,8 +3770,8 @@ msgstr ""
 
 #: src/ui/ask.rs
 msgid ""
-"add your anthropic key in settings › ai assistant. only the schema is sent "
-"unless you allow more for a connection."
+"add your anthropic key in settings › ai assistant. your request, the "
+"editor's script and the schema are sent, never rows of your tables."
 msgstr ""
 
 #: src/ui/ask.rs

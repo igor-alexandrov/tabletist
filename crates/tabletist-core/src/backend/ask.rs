@@ -147,6 +147,12 @@ impl Asks {
         lock(&self.waiting).remove(&(session, request));
     }
 
+    /// `session` closed: none of its requests is waited for any longer,
+    /// and one whose key has not come yet asks the provider nothing.
+    pub(super) fn close(&self, session: SessionId) {
+        lock(&self.waiting).retain(|(own, _), _| *own != session);
+    }
+
     /// Notes that the provider is being asked. What comes back resolves
     /// once a Cancel stops the wait.
     fn start(&self, session: SessionId, request: RequestId) -> oneshot::Receiver<()> {
@@ -187,12 +193,18 @@ async fn prepared(connection: &Connection, job: &AskJob) -> Result<(Asked, Sent)
     let hidden = connection.agent_hidden(&job.sources).await?;
     hidden.check_settings().map_err(Error::Agent)?;
     let mut tables = Vec::new();
-    for (object, kind) in job.tables.iter().take(MAX_TABLES) {
+    let mut described = 0;
+    for (object, kind) in &job.tables {
         // `payload::schema` notes a hidden table as left out and reads
-        // nothing of it.
+        // nothing of it: it takes no other table's place among the
+        // `MAX_TABLES` described.
         let structure = match hidden.hides(&object.schema, &object.name) {
             true => Structure::default(),
-            false => connection.describe(object).await?,
+            false if described == MAX_TABLES => break,
+            false => {
+                described += 1;
+                connection.describe(object).await?
+            }
         };
         tables.push(Table {
             object: object.clone(),
@@ -646,6 +658,28 @@ mod tests {
             matches!(listed, Some(Event::Schemas { result: Ok(_), .. })),
             "{listed:?}"
         );
+    }
+
+    #[test]
+    fn a_closed_session_no_longer_waits_for_its_answer() {
+        let held = Duration::from_millis(1_000);
+        let (url, server) = serve_once(ok(&said(ONE)), held);
+        let (_folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        let sent_at = Instant::now();
+        backend.send(ask(session, 2, job(&base(&url), &["books"])));
+        // Long enough for the request to reach the provider, which holds
+        // its answer.
+        std::thread::sleep(Duration::from_millis(400));
+        backend.send(Command::Close { session });
+        let (request, result) = answer(&mut backend);
+        assert_eq!(request, RequestId(2));
+        assert_eq!(result, Err(AskFailure::Cancelled));
+        assert!(sent_at.elapsed() < held, "the close waited for the answer");
+        // The provider's answer comes after the close, and says nothing.
+        let late = answers(&mut backend, held + Duration::from_millis(300));
+        assert!(late.is_empty(), "{late:?}");
+        server.join().unwrap();
     }
 
     #[test]

@@ -956,8 +956,8 @@ fn not_set_up_offers_settings_and_set_up_ai_opens_the_assistants_pane() {
     );
     for text in [
         "Connect an AI provider to write queries in plain language",
-        "Add your Anthropic API key. Only the schema is sent unless you allow more for a \
-         connection. OpenAI and local models are coming soon.",
+        "Add your Anthropic API key. Your request, the editor's script and the schema are \
+         sent, never rows of your tables. OpenAI and local models are coming soon.",
         "Explain and the plan tree work without AI.",
     ] {
         assert!(says(&mut harness, text), "{text}");
@@ -976,6 +976,26 @@ fn not_set_up_offers_settings_and_set_up_ai_opens_the_assistants_pane() {
         Some(Dialog::Settings(dialog)) if dialog.pane == SettingsPane::Assistant
     ));
     assert_eq!(sql(&harness, tab, id).ask, None);
+}
+
+#[test]
+fn a_held_enter_does_not_send_again_a_request_that_failed() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    type_ask(&mut harness, "the orders");
+    let enter = || vec![crate::testing::key(Key::Enter, Modifiers::NONE)];
+    harness.frame(enter());
+    assert_eq!(asks(&harness).len(), 1);
+    // The provider refuses while the key is still down.
+    sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().phase =
+        AskPhase::Failed(AskFailure::Ask(AskFailed::Declined));
+    for _ in 0..3 {
+        harness.frame(enter());
+    }
+    assert_eq!(asks(&harness).len(), 1);
+    // Let go and pressed again, it is sent again.
+    harness.frame(vec![crate::testing::release(Key::Enter, Modifiers::NONE)]);
+    harness.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(asks(&harness).len(), 2);
 }
 
 #[test]
@@ -1432,8 +1452,8 @@ fn enter_on_not_set_up_opens_settings() {
     );
     for text in [
         "no ai provider yet",
-        "add your anthropic key in settings › ai assistant. only the schema is sent unless you \
-         allow more for a connection.",
+        "add your anthropic key in settings › ai assistant. your request, the editor's script \
+         and the schema are sent, never rows of your tables.",
         "enter open settings   esc not now",
     ] {
         assert!(says(&mut harness, text), "{text}");

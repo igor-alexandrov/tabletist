@@ -11,7 +11,6 @@ use egui::{
     Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 
-use crate::app::App;
 use crate::app::ask::{Context, ContextKept};
 use crate::assistant::ask::{AskFailed, Assumed};
 use crate::assistant::provider::Failed;
@@ -54,20 +53,17 @@ pub fn has_keyboard(ctx: &egui::Context, tab: ConnTabId, sql: &SqlTab) -> bool {
 /// What the Context line of the Ask field of the SQL editor `id` says
 /// this frame, kept from frame to frame: it is worked out again only when
 /// the line, the script, the tree or what agents are kept from is
-/// another. None where the line shows no table and no count, and in the
-/// terminal look, whose field has no such line.
+/// another. `work_out` is the app's `ask_context`, handed what was kept.
+/// None where the line shows no table and no count.
 pub(super) fn context_of(
-    app: &App,
     ctx: &egui::Context,
     tab: ConnTabId,
     id: TabId,
+    work_out: impl FnOnce(Option<ContextKept>) -> Option<ContextKept>,
 ) -> Option<ContextKept> {
     let slot = field_id(tab, id).with("context");
     let kept = ctx.data(|data| data.get_temp::<ContextKept>(slot));
-    let now = match app.look.terminal {
-        true => None,
-        false => app.ask_context(tab, id, kept),
-    };
+    let now = work_out(kept);
     ctx.data_mut(|data| match &now {
         Some(now) => {
             data.insert_temp(slot, now.clone());
@@ -306,8 +302,9 @@ fn field_keys(
     if std::mem::take(&mut ask.focus) {
         // Before the field is added: what this frame types is its text
         // already, and its Esc closes it. The script, asked to take the
-        // keyboard in the same frame (a tab just opened), leaves it.
-        *focus_editor = false;
+        // keyboard in the same frame (a tab just opened), leaves it: its
+        // one-time request is met here, and taken.
+        let _ = std::mem::take(focus_editor);
         ui.memory_mut(|memory| memory.request_focus(field));
         ui.ctx().request_repaint();
     }
@@ -324,9 +321,23 @@ fn field_keys(
     if !has_keys || egui::Popup::is_any_open(ui.ctx()) {
         return;
     }
+    // A held Enter is the field's too, and asks for nothing: a request
+    // that failed while the key was down is not sent again by it.
+    let pressed = |event: &egui::Event| {
+        matches!(
+            event,
+            egui::Event::Key {
+                key: Key::Enter,
+                pressed: true,
+                repeat: false,
+                ..
+            }
+        )
+    };
     let (enter, escape) = ui.input_mut(|input| {
+        let fresh = input.events.iter().any(pressed);
         (
-            input.consume_key(Modifiers::NONE, Key::Enter),
+            input.consume_key(Modifiers::NONE, Key::Enter) && fresh,
             input.consume_key(Modifiers::NONE, Key::Escape),
         )
     });
@@ -414,7 +425,12 @@ pub(super) fn band(
             .max_rect(inner)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    child.set_clip_rect(room.intersect(ui.clip_rect()));
+    // The editor keeps a few lines whatever the band says: the band is
+    // cut where the height it may return ends, and draws nothing over
+    // the script.
+    let most = (room.height() - 120.0).max(0.0);
+    let own = Rect::from_min_max(room.min, pos2(room.right(), room.top() + most));
+    child.set_clip_rect(own.intersect(ui.clip_rect()));
     child.spacing_mut().item_spacing = vec2(0.0, 0.0);
     let ui = &mut child;
 
@@ -473,9 +489,9 @@ pub(super) fn band(
         }
     }
     // The script keeps 8 over its first line: 10 under the band, as
-    // drawn. And the editor keeps a few lines whatever the band says.
+    // drawn.
     let used = ui.min_rect().bottom() + 2.0 - room.top();
-    (used.min((room.height() - 120.0).max(0.0)), actions)
+    (used.min(most), actions)
 }
 
 /// The field's first row: the assistant's mark, the line, and at its
@@ -648,8 +664,8 @@ fn not_set_up(ui: &mut Ui, skin: &Skin<'_>, actions: &mut Vec<Action>) {
     skin.label(ui, TextRole::UiBodySemibold, &skin.say(title), palette.text);
     ui.add_space(6.0);
     let about = msgid(
-        "Add your Anthropic API key. Only the schema is sent unless you allow more for a \
-         connection. OpenAI and local models are coming soon.",
+        "Add your Anthropic API key. Your request, the editor's script and the schema are \
+         sent, never rows of your tables. OpenAI and local models are coming soon.",
     );
     skin.label(ui, TextRole::UiBody, &skin.say(about), palette.secondary);
     ui.add_space(12.0);
@@ -988,8 +1004,8 @@ fn terminal_not_set_up(skin: &Skin<'_>) -> Vec<Text> {
     let key = |keys: &'static str| crate::keymap::written(layout, keys);
     let title = skin.say(msgid("no ai provider yet"));
     let about = skin.say(msgid(
-        "add your anthropic key in settings › ai assistant. only the schema is sent unless you \
-         allow more for a connection.",
+        "add your anthropic key in settings › ai assistant. your request, the editor's script \
+         and the schema are sent, never rows of your tables.",
     ));
     let keys = key_hint(
         Text::new(look),

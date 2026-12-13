@@ -2769,7 +2769,8 @@ impl App {
             | Action::SendAsk { .. }
             | Action::CloseAsk { .. }
             | Action::AcceptAi { .. }
-            | Action::DiscardAi { .. } => self.ask_action(action),
+            | Action::DiscardAi { .. }
+            | Action::SuggestionTypedOver { .. } => self.ask_action(action),
             Action::FormatSql { tab, sql_tab } => {
                 if let Some(sql) = self.sql_tab_mut(tab, sql_tab) {
                     sql.format = true;
@@ -8438,6 +8439,12 @@ impl App {
                 .cloned()
                 .into_iter()
                 .collect();
+        }
+        // A block the assistant suggested and flagged as changing data is
+        // not the person's to run until they accepted it: Run and Run all
+        // leave it out, as Accept and run does.
+        if let Some(block) = sql.suggested().filter(|block| block.changes_data) {
+            statements.retain(|statement| statement.range.start < block.added.start);
         }
         if statements.is_empty() {
             return;

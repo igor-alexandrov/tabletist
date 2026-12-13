@@ -1117,6 +1117,13 @@ pub enum Action {
         tab: ConnTabId,
         sql_tab: TabId,
     },
+    /// The editor's script is no longer the one its suggested block was
+    /// put under (a letter, an undo, a redo): the block is the script's
+    /// from here on, and no suggestion.
+    SuggestionTypedOver {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
     /// The Limit menu: this editor's row limit, and the one new editors get.
     SetSqlLimit {
         tab: ConnTabId,

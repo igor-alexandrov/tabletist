@@ -88,8 +88,17 @@ impl Listed {
     /// The tables `line` and `script` name, the line's first: the ones
     /// whose columns a request for `line` sends, and the ones the field's
     /// Context line shows while the line is typed.
-    pub fn named(&self, line: &str, script: &str) -> Vec<(ObjectRef, ObjectKind)> {
-        context::tables(line, script, &self.names())
+    /// A table `sources` hide by its name is among them, for the session
+    /// to note as left out, and takes no other's place among the most
+    /// that go.
+    pub fn named(
+        &self,
+        line: &str,
+        script: &str,
+        sources: &Sources,
+    ) -> Vec<(ObjectRef, ObjectKind)> {
+        let counts = |object: &ObjectRef| !sources.hides_by_name(&object.schema, &object.name);
+        context::tables(line, script, &self.names(), counts)
             .into_iter()
             .filter_map(|object| {
                 let mut known = self.known.iter();
@@ -134,7 +143,7 @@ impl Context {
         let shown = |object: &ObjectRef| !sources.hides_by_name(&object.schema, &object.name);
         // The request picks among every name and the session drops the
         // hidden ones: so does this.
-        let named = listed.named(line, script).into_iter();
+        let named = listed.named(line, script, sources).into_iter();
         let tables: Vec<ObjectRef> = named
             .map(|(object, _)| object)
             .filter(|object| shown(object))
@@ -204,21 +213,26 @@ impl ContextOf {
 pub(crate) type ContextKept = std::sync::Arc<(ContextOf, Context)>;
 
 /// Puts the assistant's statement under `sql`'s script as a block of its
-/// own: after an empty line, or alone in an empty script. A block still
+/// own: after an empty line, or alone in an empty script. Under a script
+/// whose last statement has no `;` (`unterminated`) one goes on a line of
+/// its own first, so the block is a statement of its own to Run and Run
+/// all; discarding the block takes it out with it. A block still
 /// suggested is the script's from here on. Under an editor that is
 /// `shown` the keyboard is not asked for: the editor takes it as it draws
 /// the block, where it is free to take
 /// (`sql_text::block_takes_keyboard`), and leaves it where the person is
 /// typing somewhere else. One behind another tab takes it when its tab
 /// comes to the front.
-fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool) {
+fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool, unterminated: bool) {
     let AskAnswered { answer, sent, took } = answered;
     let before = sql.text.clone();
     let from = sql.text.len();
-    let gap = match &sql.text {
-        text if text.is_empty() => "",
-        text if text.ends_with('\n') => "\n",
-        _ => "\n\n",
+    let gap = match (&sql.text, unterminated) {
+        (text, _) if text.is_empty() => "",
+        (text, true) if text.ends_with('\n') => ";\n\n",
+        (_, true) => "\n;\n\n",
+        (text, false) if text.ends_with('\n') => "\n",
+        (_, false) => "\n\n",
     };
     sql.text.push_str(gap);
     let start = sql.text.len();
@@ -258,6 +272,13 @@ impl App {
             Action::CloseAsk { tab, sql_tab } => self.close_ask(tab, sql_tab),
             Action::AcceptAi { tab, sql_tab, run } => self.accept_ai(tab, sql_tab, run),
             Action::DiscardAi { tab, sql_tab } => self.discard_ai(tab, sql_tab),
+            Action::SuggestionTypedOver { tab, sql_tab } => {
+                if let Some(sql) = self.sql_tab_mut(tab, sql_tab)
+                    && sql.suggested().is_none()
+                {
+                    sql.suggestion = None;
+                }
+            }
             _ => {}
         }
     }
@@ -370,7 +391,7 @@ impl App {
         let named = workspace.server_version.value.as_deref();
         let engine = engine_name(Engine::of(workspace.driver, named));
         let listed = Listed::of(workspace);
-        let tables = listed.named(line, &sql.text);
+        let tables = listed.named(line, &sql.text, &sources);
         let (home, listed) = (listed.home.clone(), listed.names());
         let job = AskJob {
             base: self.assistant_url.clone(),
@@ -481,11 +502,18 @@ impl App {
                 return None;
             };
             let active = workspace.active_tab;
+            let dialect = workspace.driver.dialect();
             let sql = workspace.sql_tabs_mut().find(waits)?;
             let shown = tab.id == front && active == Some(sql.id);
-            Some((sql, shown))
+            // Whether the script's last statement has no `;` after it.
+            let unterminated = dialect.is_some_and(|dialect| {
+                let statements = tabletist_db::sql::statements(dialect, &sql.text);
+                let open = |last: &tabletist_db::sql::Statement| last.end == last.range.end;
+                statements.last().is_some_and(open)
+            });
+            Some((sql, shown, unterminated))
         });
-        let Some((sql, shown)) = found else {
+        let Some((sql, shown, unterminated)) = found else {
             return;
         };
         let phase = match result {
@@ -493,7 +521,7 @@ impl App {
                 AskPhase::Said(answered.answer.says)
             }
             Ok(answered) => {
-                put_block(sql, answered, shown);
+                put_block(sql, answered, shown, unterminated);
                 return;
             }
             Err(AskFailure::Key(TestFailed::NoKey)) => AskPhase::NotSetUp,
@@ -1367,6 +1395,60 @@ mod tests {
         assert_eq!(editor.text, "select 1;\n\ndelete from users;");
         assert!(runs(&harness).is_empty());
         assert!(!editor.is_running());
+    }
+
+    #[test]
+    fn run_and_run_all_leave_out_a_waiting_block_flagged_as_changing_data() {
+        let (mut harness, tab, id) = editor();
+        suggested(
+            &mut harness,
+            tab,
+            id,
+            "select 1;",
+            "delete from users;",
+            true,
+        );
+        // The cursor is in the block: Run finds nothing of the person's.
+        let run = |all| Action::RunSql {
+            tab,
+            sql_tab: id,
+            all,
+        };
+        harness.app.apply(run(false));
+        assert!(runs(&harness).is_empty());
+        harness.app.apply(run(true));
+        assert_eq!(runs(&harness), [["select 1"]]);
+        // The block still waits for its answer.
+        assert!(sql(&harness, tab, id).suggested().is_some());
+    }
+
+    #[test]
+    fn a_block_under_a_script_with_no_semicolon_is_a_statement_of_its_own() {
+        for (script, with) in [
+            ("select 1", "select 1\n;\n\nselect 2;"),
+            ("select 1 -- one\n", "select 1 -- one\n;\n\nselect 2;"),
+            // A comment alone is no statement to end.
+            ("-- notes", "-- notes\n\nselect 2;"),
+        ] {
+            let (mut harness, tab, id) = editor();
+            suggested(&mut harness, tab, id, script, "select 2;", false);
+            assert_eq!(sql(&harness, tab, id).text, with);
+            harness.app.apply(Action::DiscardAi { tab, sql_tab: id });
+            assert_eq!(sql(&harness, tab, id).text, script);
+        }
+        let (mut harness, tab, id) = editor();
+        suggested(&mut harness, tab, id, "select 1", "select 2;", false);
+        harness.app.apply(Action::AcceptAi {
+            tab,
+            sql_tab: id,
+            run: false,
+        });
+        harness.app.apply(Action::RunSql {
+            tab,
+            sql_tab: id,
+            all: true,
+        });
+        assert_eq!(runs(&harness), [["select 1", "select 2"]]);
     }
 
     #[test]

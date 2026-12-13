@@ -2659,6 +2659,8 @@ impl Worker {
                 }
             }
             Command::Close { session } => {
+                // An Ask that waits for its key or its answer is over.
+                self.asks.close(session);
                 if let Some(handle) = self.sessions.remove(&session) {
                     // A cancel stops one statement at most, and none when
                     // it arrives between two: a script must not run the

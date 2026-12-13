@@ -622,6 +622,7 @@ impl Shown {
             pairs: self.pairs,
             vim: self.vim,
             read_only,
+            takes_keyboard: false,
         }
     }
 }
@@ -665,18 +666,26 @@ pub fn show(
     // A block that landed since the last frame brings the keyboard to the
     // script, unless the person is typing somewhere else: there the block
     // lands and shows, and the keyboard stays.
-    if block_takes_keyboard(ui.ctx(), tab, sql_tab) {
-        sql_tab.focus_editor = true;
-    }
+    let takes_keyboard = block_takes_keyboard(ui.ctx(), tab, sql_tab);
     // An open completion list takes Esc: the editor keeps the keyboard.
     // Not one whose row this frame inserts: Esc is the editor's again.
     // So does a block the assistant suggested, which Esc discards.
     let listing = sql_tab.completion.as_ref().is_some_and(|list| !list.accept);
     let hold_escape = listing || sql_tab.suggested().is_some();
-    let field = shown.field((editor, &name), &gutter, dialect, hold_escape, false);
+    let mut field = shown.field((editor, &name), &gutter, dialect, hold_escape, false);
+    field.takes_keyboard = takes_keyboard;
     let card = Some((tab, paint));
     let (mut edited, place) = draw_text(ui, sql_tab, (&field, &gutter), locale, card);
     actions.append(&mut edited.asked);
+    // A script the field or vim's keys wrote this frame (a letter, an
+    // undo, a redo) is no longer the one the block was put under: the
+    // block is the script's from here on. The app drops the suggestion
+    // as this frame ends, before a redo could write the same text again
+    // and bring it back as one; until then `suggested` shows none.
+    let moved_on = |suggestion: &crate::model::Suggestion| suggestion.with != sql_tab.text;
+    if sql_tab.suggestion.as_ref().is_some_and(moved_on) {
+        actions.push(Action::SuggestionTypedOver { tab, sql_tab: id });
+    }
     // The open completion list, and the characters its word starts and
     // ends at. (After the field drew: a list whose row was accepted went
     // in there and is off the tab, so the one here is open.)
@@ -1141,6 +1150,9 @@ struct Field<'a> {
     vim: bool,
     /// The preview's: the text cannot change, and Tab moves on.
     read_only: bool,
+    /// The field takes the keyboard as this frame draws it, as it does
+    /// where the tab asked it to (`SqlTab::focus_editor`).
+    takes_keyboard: bool,
 }
 
 /// How Format writes, as the settings have it in `look`: its keyword case
@@ -2073,7 +2085,7 @@ fn edit(ui: &mut Ui, sql_tab: &mut SqlTab, field: &Field<'_>) -> Edited {
     // A block put under the script, or taken out, since the last frame:
     // one step of the undo history.
     let landed = !field.read_only && pending_block(ui.ctx(), field.id, sql_tab);
-    let focus = std::mem::take(&mut sql_tab.focus_editor);
+    let focus = std::mem::take(&mut sql_tab.focus_editor) || field.takes_keyboard;
     // Vim's normal and visual modes take the frame's keys before the
     // field, and the edits that follow, before Tab and the pairs read it.
     // Its history starts at the script the editor first shows.
@@ -2176,14 +2188,6 @@ fn edit(ui: &mut Ui, sql_tab: &mut SqlTab, field: &Field<'_>) -> Edited {
         .layouter(&mut layouter)
         .show(ui);
     ui.visuals_mut().text_cursor.stroke = caret_stroke;
-    // A script the field or vim's keys wrote this frame (a letter, an
-    // undo, a redo) is no longer the one the block was put under: the
-    // block is the script's from here on, and a redo that writes the same
-    // text again brings it back as text, never as a suggestion.
-    let moved_on = |suggestion: &crate::model::Suggestion| suggestion.with != sql_tab.text;
-    if !field.read_only && sql_tab.suggestion.as_ref().is_some_and(moved_on) {
-        sql_tab.suggestion = None;
-    }
     // The preview shows vim's cursor without the keyboard too: the mode
     // the keybindings give.
     if block && (output.response.has_focus() || field.read_only) {
@@ -2659,6 +2663,7 @@ mod tests {
                     pairs: false,
                     vim: false,
                     read_only: false,
+                    takes_keyboard: false,
                     style: sql::format::Style::default(),
                     // A tab character: what Tab put in before the setting.
                     indent: Indent::Tab,
