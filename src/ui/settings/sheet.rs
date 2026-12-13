@@ -2726,6 +2726,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reset_all_says_which_held_back_options_it_leaves() {
+        use crate::changed::{ChangedRow, held_back};
+        use OptionId::{AgentsOn, Language, Look, PageSize};
+        let said = |options: &[OptionId]| {
+            let mut rows: Vec<ChangedRow> =
+                options.iter().copied().map(ChangedRow::Option).collect();
+            // A row Reset all resets is no part of it.
+            rows.push(ChangedRow::Option(PageSize));
+            held_back_words(&held_back(&rows))
+        };
+        assert_eq!(said(&[]), None);
+        for (options, words) in [
+            (&[Language][..], "Language stays as it is."),
+            (&[Look], "Look stays as it is."),
+            (&[AgentsOn], "Agents stay as they are."),
+            (&[Language, Look], "Language and Look stay as they are."),
+            (
+                &[Language, AgentsOn],
+                "Language and Agents stay as they are.",
+            ),
+            (&[Look, AgentsOn], "Look and Agents stay as they are."),
+            // In the order the pane lists them, whatever the rows'.
+            (&[AgentsOn, Look], "Look and Agents stay as they are."),
+            (
+                &[Language, Look, AgentsOn],
+                "Language, Look and Agents stay as they are.",
+            ),
+        ] {
+            assert_eq!(said(options), Some(msgid(words)), "{options:?}");
+        }
+    }
+
+    #[test]
     fn the_counts_of_changed_take_each_language_s_plural_forms() {
         let reset = |locale, count: usize| {
             ngettext(locale, "Reset {count}", "Reset {count}", count)
