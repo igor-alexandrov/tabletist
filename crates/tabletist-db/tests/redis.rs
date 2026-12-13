@@ -133,12 +133,10 @@ async fn an_acl_user_without_scan_is_told() {
 
 #[tokio::test]
 async fn nothing_listening_is_a_refusal() {
-    // Bound and never listening. A listener dropped here could still answer:
-    // a server another test is starting holds a copy of it for a moment.
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let port = socket.local_addr().unwrap().port();
-    let error = open(&ConnectSpec::redis("127.0.0.1", port), &Secrets::default())
+    // Port 1, which no system hands out. A listener bound and dropped here
+    // for its port could still answer: a server another test is starting
+    // holds a copy of it for a moment.
+    let error = open(&ConnectSpec::redis("127.0.0.1", 1), &Secrets::default())
         .await
         .err()
         .unwrap();
