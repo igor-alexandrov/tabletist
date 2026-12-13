@@ -669,6 +669,66 @@ impl Overrides {
         next
     }
 
+    /// `restore_free`, but a key of `row`'s that a row of `takeable` holds
+    /// as its default is taken back: that default is unbound. Undo after
+    /// Reset all gave two rows that had swapped their keys their defaults
+    /// back: each holds the other's key only for that reset, and a row
+    /// that holds it by a line of its own, given it since, keeps it.
+    pub fn restore_taking(
+        &self,
+        layout: Layout,
+        row: Row,
+        before: &Overrides,
+        takeable: &[Row],
+    ) -> Self {
+        let mut taking = self.clone();
+        for _ in 0..=takeable.len() {
+            let next = taking.restore(layout, row, before);
+            let (_, refused) = Keymap::with(layout, &next);
+            let mut took = false;
+            for refusal in &refused {
+                let (Line::Bind(index), Why::Taken(holder)) = (refusal.line, &refusal.why) else {
+                    continue;
+                };
+                let Some(bind) = next.binds.get(index) else {
+                    continue;
+                };
+                if !Self::of_row(bind, row)
+                    || !takeable.contains(holder)
+                    || fixed(layout, *holder).is_some()
+                {
+                    continue;
+                }
+                // Its default, not a key a line of its own gives it.
+                let Some(default) = defaults(layout, *holder)
+                    .into_iter()
+                    .find(|default| same_keys(layout, default, bind.keys))
+                else {
+                    continue;
+                };
+                let own = next.binds.iter().any(|line| {
+                    Self::of_row(line, *holder) && same_keys(layout, line.keys, default)
+                });
+                let unbound = taking.unbinds.iter().any(|unbind| {
+                    unbind.scope == holder.scope && same_keys(layout, unbind.keys, default)
+                });
+                if own || unbound {
+                    continue;
+                }
+                taking.unbinds.push(Unbind {
+                    scope: holder.scope,
+                    table: holder.scope.table(layout),
+                    keys: default,
+                });
+                took = true;
+            }
+            if !took {
+                break;
+            }
+        }
+        taking.restore_free(layout, row, before)
+    }
+
     /// The overrides with `keys` recorded for `row`, where `other` has
     /// them: an exchange. `other` loses `keys` and gets the keys `row` had
     /// of their kind in their place; its other keys stay. The line of `row`
@@ -855,6 +915,47 @@ mod tests {
             reset.restore_free(layout, one, &before),
             reset.restore(layout, one, &before)
         );
+    }
+
+    #[test]
+    fn restore_taking_takes_a_default_back_only_from_a_row_it_may() {
+        let layout = Layout::Mac;
+        let (keymap, _) = Keymap::with(layout, &Overrides::default());
+        // A free row, and a row whose one default key is given to it.
+        let mut free = keymap.rows(layout).into_iter().filter(|row| {
+            let (_, refused) =
+                Keymap::with(layout, &Overrides::default().record(layout, *row, "f8"));
+            refused.is_empty()
+        });
+        let one = free.next().unwrap();
+        let holder = free
+            .find(|holder| {
+                let [key] = defaults(layout, *holder)[..] else {
+                    return false;
+                };
+                let given = Overrides::default()
+                    .unbind(layout, *holder)
+                    .record(layout, one, key);
+                Keymap::with(layout, &given).1.is_empty()
+            })
+            .expect("a row with one default key that can be given");
+        let key = defaults(layout, holder)[0];
+        let before = Overrides::default()
+            .unbind(layout, holder)
+            .record(layout, one, key);
+        let now = Overrides::default();
+        // Not takeable: the holder keeps its default, as `restore_free`.
+        assert_eq!(
+            now.restore_taking(layout, one, &before, &[]),
+            now.restore_free(layout, one, &before)
+        );
+        // Takeable: the key is the first row's again, and the holder's
+        // default unbound.
+        let taken = now.restore_taking(layout, one, &before, &[holder]);
+        let (after, refused) = Keymap::with(layout, &taken);
+        assert!(refused.is_empty(), "{refused:?}");
+        assert_eq!(after.keys_of(layout, one), [key]);
+        assert!(!after.keys_of(layout, holder).contains(&key));
     }
 
     /// The Connections list reads its group keys as typed letters only, so

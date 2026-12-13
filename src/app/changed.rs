@@ -123,6 +123,16 @@ impl App {
             return;
         };
         let before = page.undo[at].1.clone();
+        // The other shortcut rows with an Undo: each is at its default for
+        // this visit's reset of it, and gives a key of it back.
+        let takeable: Vec<crate::keymap::Row> = page
+            .undo
+            .iter()
+            .filter_map(|(of, _)| match of {
+                ChangedRow::Key(key_row) if *of != row => Some(*key_row),
+                _ => None,
+            })
+            .collect();
         let written = match (row, before) {
             // A pin is never listed in this run, and what it had is not
             // kept: `Theme::Pinned` holds the theme's name, the value only
@@ -141,9 +151,13 @@ impl App {
             // (Don't keep asks whether to delete what is kept).
             (ChangedRow::Option(_), Before::Option(value)) => self.set_option(value),
             (ChangedRow::Key(key_row), Before::Keys(keys)) => {
-                // A key another row was given since the reset stays with it.
-                let next = self.settings.keys.restore_free(layout, key_row, &keys);
-                self.change_settings(|settings| settings.keys = next)
+                // A key another row was given since the reset stays with
+                // it. An Undo that would put nothing back is kept.
+                let next = self
+                    .settings
+                    .keys
+                    .restore_taking(layout, key_row, &keys, &takeable);
+                next != self.settings.keys && self.change_settings(|settings| settings.keys = next)
             }
             // A row's Undo always holds what its own kind of row had.
             _ => {

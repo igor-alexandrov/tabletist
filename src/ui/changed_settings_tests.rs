@@ -595,10 +595,15 @@ fn reset_all_leaves_the_lines_of_a_row_this_layout_has_none_of() {
     assert!(theirs(&harness), "the other layout's row keeps its line");
 }
 
-#[test]
-fn reset_all_gives_two_rows_that_swapped_their_defaults_back() {
-    let mut harness = Harness::new();
-    harness.set_look(Look::macos());
+/// Two rows of one scope with one default key each, and the keys with each
+/// given the other's.
+fn swapped_rows(
+    harness: &Harness,
+) -> (
+    crate::keymap::Row,
+    crate::keymap::Row,
+    crate::keymap::Overrides,
+) {
     let layout = harness.app.layout();
     let rows = harness.app.keymap.rows(layout);
     // Two rows of one scope with one key each, each given the other's.
@@ -625,7 +630,15 @@ fn reset_all_gives_two_rows_that_swapped_their_defaults_back() {
             refused.is_empty() && keymap.changed(layout, *one) && keymap.changed(layout, *other)
         })
         .expect("two rows that swap");
-    let next = swapped(one, other);
+    (one, other, swapped(one, other))
+}
+
+#[test]
+fn reset_all_gives_two_rows_that_swapped_their_defaults_back() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    let layout = harness.app.layout();
+    let (one, other, next) = swapped_rows(&harness);
     harness.app.change_settings(|settings| settings.keys = next);
     assert!(harness.app.keymap.changed(layout, one));
     assert!(harness.app.keymap.changed(layout, other));
@@ -931,4 +944,70 @@ fn a_server_turned_on_in_the_file_and_held_is_not_counted() {
     assert_eq!(shown_pane(&harness), SettingsPane::Changed);
     assert!(harness.has("Changed, 1"));
     assert!(harness.has("Open Agents"));
+}
+
+#[test]
+fn undo_after_reset_all_gives_two_swapped_rows_their_keys_back() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    let layout = harness.app.layout();
+    let (one, other, next) = swapped_rows(&harness);
+    let mine = crate::keymap::defaults(layout, one)[0];
+    let theirs = crate::keymap::defaults(layout, other)[0];
+    harness.app.change_settings(|settings| settings.keys = next);
+    harness.app.apply(Action::ShowSettings);
+    harness.app.apply(Action::ResetSettings);
+    harness.app.apply(Action::ConfirmResetSettings(true));
+    assert!(!harness.app.keymap.changed(layout, one));
+    assert!(!harness.app.keymap.changed(layout, other));
+    // The first takes its key back from the other, which is at its
+    // default only for the reset: the other differs again.
+    harness
+        .app
+        .apply(Action::UndoChangedRow(ChangedRow::Key(one)));
+    assert_eq!(harness.app.keymap.keys_of(layout, one), [theirs]);
+    assert!(harness.app.keymap.changed(layout, other));
+    assert!(
+        page(&harness)
+            .undo
+            .iter()
+            .all(|(of, _)| *of != ChangedRow::Key(one))
+    );
+    // Its Undo is offered, though it differs, and puts its key back.
+    harness
+        .app
+        .apply(Action::UndoChangedRow(ChangedRow::Key(other)));
+    assert_eq!(harness.app.keymap.keys_of(layout, one), [theirs]);
+    assert_eq!(harness.app.keymap.keys_of(layout, other), [mine]);
+    assert!(page(&harness).undo.is_empty());
+}
+
+#[test]
+fn an_undo_that_would_put_nothing_back_is_kept() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    let layout = harness.app.layout();
+    let rows = harness.app.keymap.rows(layout);
+    let (row, other) = free_rows(&harness, &rows);
+    let next = harness.app.settings.keys.record(layout, row, "f5");
+    harness.app.change_settings(|settings| settings.keys = next);
+    harness.app.apply(Action::ShowSettings);
+    harness
+        .app
+        .apply(Action::ResetChangedRow(ChangedRow::Key(row)));
+    // F5 is given to another row since: it stays with that row, and the
+    // Undo, which puts nothing back, stays.
+    let next = harness.app.settings.keys.record(layout, other, "f5");
+    harness.app.change_settings(|settings| settings.keys = next);
+    let keys = harness.app.settings.keys.clone();
+    harness
+        .app
+        .apply(Action::UndoChangedRow(ChangedRow::Key(row)));
+    assert_eq!(harness.app.settings.keys, keys);
+    assert!(
+        page(&harness)
+            .undo
+            .iter()
+            .any(|(of, _)| *of == ChangedRow::Key(row))
+    );
 }
