@@ -1577,7 +1577,6 @@ pub(super) fn segment_value(option: OptionId, index: usize) -> OptionValue {
     }
 }
 
-/// How much query history is kept, as its menu writes it.
 /// What a reset of Keep query history that keeps fewer loses: the line
 /// under its question.
 pub(super) const SHORTEN_LOSS: Msgid = msgid("The older ones are deleted for good.");
@@ -1600,6 +1599,7 @@ pub(super) fn shorten_question(look: &Look, locale: Locale, keep: u32) -> String
     .replace("{n}", &crate::i18n::number(locale, u64::from(keep)))
 }
 
+/// How much query history is kept, as its menu writes it.
 pub(super) fn history_words(keep: u32, skin: &Skin) -> String {
     match keep {
         0 => skin.say(msgid("Don't keep")),
