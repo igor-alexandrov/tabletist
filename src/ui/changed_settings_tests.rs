@@ -716,7 +716,14 @@ fn undo_sets_an_option_back_as_its_control_does() {
         .app
         .apply(Action::ShowSettingsPane(SettingsPane::Changed));
     let row = ChangedRow::Option(OptionId::HistoryKeep);
+    // What Don't keep left may be more than the default keeps: asked.
     harness.app.apply(Action::ResetChangedRow(row));
+    assert_eq!(harness.app.settings.history_keep, 0);
+    assert_eq!(
+        question(&harness),
+        Some(crate::model::HistoryQuestion::Shorten)
+    );
+    harness.app.apply(Action::AnswerHistoryQuestion(true));
     assert_eq!(
         harness.app.settings.history_keep,
         Settings::default().history_keep
@@ -1253,9 +1260,8 @@ fn a_reset_that_keeps_fewer_queries_asks_first() {
     // Asked: nothing is trimmed or set yet, and Cancel leaves it all.
     harness.app.apply(Action::ResetChangedRow(row));
     harness.settle();
-    assert!(harness.has(
-        "Keep only the last 1,000 queries of each connection? The older ones are deleted, and Undo can't bring them back."
-    ));
+    assert!(harness.has("Keep only the last 1,000 queries of each connection?"));
+    assert!(harness.has("The older ones are deleted, and Undo can't bring them back."));
     assert_eq!(harness.app.settings.history_keep, 10_000);
     assert!(!trimmed(&harness));
     harness.click("Cancel");
@@ -1273,4 +1279,47 @@ fn a_reset_that_keeps_fewer_queries_asks_first() {
     );
     assert!(trimmed(&harness));
     assert!(page(&harness).undo.iter().any(|(of, _)| *of == row));
+}
+
+#[test]
+fn the_history_question_is_read_whole_in_a_narrow_window() {
+    let question = "Keep only the last 1,000 queries of each connection?";
+    let loss = "The older ones are deleted, and Undo can't bring them back.";
+    let row = ChangedRow::Option(OptionId::HistoryKeep);
+    for width in [1280.0, 720.0, 560.0] {
+        let mut harness = Harness::with_size(egui::vec2(width, 700.0));
+        harness.set_look(Look::macos());
+        harness
+            .app
+            .apply(Action::SetOption(OptionValue::HistoryKeep(10_000)));
+        harness.app.apply(Action::ShowSettings);
+        harness
+            .app
+            .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+        harness.settle();
+        harness.app.apply(Action::ResetChangedRow(row));
+        let tree = harness.settle();
+        let label = egui::accesskit::Role::Label;
+        // The pane's left edge, which its title and its footer start from.
+        let about = "Every setting that differs from its default, from all panes. Change one here or reset it.";
+        let pane = crate::testing::bounds(&tree, about, label)
+            .expect("the pane's words")
+            .left();
+        let said: Vec<String> = crate::testing::labels(&tree)
+            .into_iter()
+            .filter(|text| text.contains(question) || text.contains(loss))
+            .collect();
+        let all = said.join(" ");
+        assert!(
+            all.contains(question) && all.contains(loss),
+            "{width}: {said:?}"
+        );
+        for text in &said {
+            let place = crate::testing::bounds(&tree, text, label).expect("its place");
+            assert!(
+                place.left() >= pane - 1.0 && place.right() <= width,
+                "{width}: {text} at {place:?}, the pane from {pane}"
+            );
+        }
+    }
 }

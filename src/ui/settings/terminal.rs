@@ -333,7 +333,11 @@ fn history_question(
         )),
         // Asked from Settings › Changed alone, which this look lists not.
         crate::model::HistoryQuestion::Shorten => {
-            super::sheet::shorten_question(skin.look, skin.locale)
+            let loss = skin.say(super::sheet::SHORTEN_LOSS);
+            format!(
+                "{} {loss}",
+                super::sheet::shorten_question(skin.look, skin.locale)
+            )
         }
     };
     let mut left = rect.left() + 12.0;

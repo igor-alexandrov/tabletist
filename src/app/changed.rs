@@ -146,11 +146,17 @@ impl App {
         if self.changed_page().is_none() {
             return;
         }
-        // Fewer statements kept deletes the older ones, which the row's
-        // Undo cannot bring back: it asks first, as Don't keep does.
-        let keep = crate::settings::Settings::default().history_keep;
+        // A reset that keeps fewer statements than are kept deletes the
+        // older ones, which the row's Undo cannot bring back: it asks
+        // first, as Don't keep does.
+        // From Don't keep too: what was kept before stays until the
+        // person says to delete it, and may be more than the default.
+        let (keep, now) = (
+            crate::settings::Settings::default().history_keep,
+            self.settings.history_keep,
+        );
         if row == ChangedRow::Option(crate::settings::OptionId::HistoryKeep)
-            && keep < self.settings.history_keep
+            && (now == 0 || keep < now)
         {
             if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
                 dialog.resetting = false;

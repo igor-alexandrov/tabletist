@@ -32,9 +32,10 @@ its reset button was. An edit of the settings file that changes a row
 takes its Undo away.
 
 :::caution
-Where **Keep query history** keeps more than its default, its reset
-button asks first: the older statements of each connection are deleted,
-and **Undo** sets the number back, not them.
+Where **Keep query history** keeps more than its default, or is Don't
+keep, its reset button asks first: the statements of each connection
+past the default's number are deleted, and **Undo** sets the number
+back, not them.
 :::
 
 **Reset all…** asks first, and says how many rows it resets. It leaves

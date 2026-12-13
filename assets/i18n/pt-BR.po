@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 08:51-0500\n"
+"POT-Creation-Date: 2026-12-13 09:06-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -10287,18 +10287,10 @@ msgstr "A interface fica como está."
 
 #: src/ui/settings/sheet.rs
 #, rust-format
-msgid ""
-"Keep only the last {n} query of each connection? The older ones are deleted, "
-"and Undo can't bring them back."
-msgid_plural ""
-"Keep only the last {n} queries of each connection? The older ones are "
-"deleted, and Undo can't bring them back."
-msgstr[0] ""
-"Manter só a última {n} consulta de cada conexão? As mais antigas são "
-"apagadas, e Desfazer não as traz de volta."
-msgstr[1] ""
-"Manter só as últimas {n} consultas de cada conexão? As mais antigas são "
-"apagadas, e Desfazer não as traz de volta."
+msgid "Keep only the last {n} query of each connection?"
+msgid_plural "Keep only the last {n} queries of each connection?"
+msgstr[0] "Manter só a última {n} consulta de cada conexão?"
+msgstr[1] "Manter só as últimas {n} consultas de cada conexão?"
 
 #: src/ui/settings/sheet.rs
 msgid "Language and Agents stay as they are."
@@ -10469,6 +10461,10 @@ msgid ""
 msgstr ""
 "O editor SQL: como as consultas são executadas, como a digitação se comporta "
 "e o que é lembrado."
+
+#: src/ui/settings/sheet.rs
+msgid "The older ones are deleted, and Undo can't bring them back."
+msgstr "As mais antigas são apagadas, e Desfazer não as traz de volta."
 
 #: src/ui/settings/sheet.rs
 msgid ""

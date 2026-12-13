@@ -164,10 +164,13 @@ As MacSettingsChanged shows:
     queries, which no Undo brings back. Editor's own Reset to defaults
     still resets it. When it is listed, the question adds "Query history
     stays as it is." Its row keeps its own reset button, which asks first
-    where it would keep fewer than now, in the footer as Don't keep does:
-    "Keep only the last 1,000 queries of each connection? The older ones
-    are deleted, and Undo can't bring them back." with a danger **Reset**
-    and **Cancel** (review on #448, 2026-12-13).
+    where it would keep fewer than now, or from Don't keep (what that
+    left may be more than the default), in the footer as Don't keep does:
+    "Keep only the last 1,000 queries of each connection?" with a danger
+    **Reset** and **Cancel**, and under it "The older ones are deleted,
+    and Undo can't bring them back." Where the question and its answers
+    do not fit side by side, the question goes under them too, wrapped
+    (reviews on #448, 2026-12-13).
   - When the held-back options are the only changed rows, Reset all… is
     disabled.
   - The buttons: **Cancel** and a danger **Reset N**. Esc or a click

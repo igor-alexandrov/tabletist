@@ -224,9 +224,10 @@ pub(super) fn show(
             // for the sheet takes from the rows, which scroll, and the
             // footer stays.
             let ignored = ignored_lines(ui, asked.ignored, pane.width(), skin);
-            let held = held_back_line(ui, dialog, asked, pane.x_range(), skin);
+            let held = changed_asks(dialog, asked, skin)
+                .and_then(|asks| under_line(ui, &asks, pane.x_range(), skin));
             let foot = footer_height(ui, ignored.as_ref(), skin)
-                + held.as_ref().map_or(0.0, |(_, held)| HELD_GAP + held.height().ceil());
+                + held.as_ref().map_or(0.0, |under| HELD_GAP + under.laid.height().ceil());
             let limit = room.top() + height - foot;
             let builder = egui::UiBuilder::new().id_salt("content").max_rect(pane);
             let mut pane = ui.new_child(builder.layout(egui::Layout::top_down(egui::Align::Min)));
@@ -1577,17 +1578,22 @@ pub(super) fn segment_value(option: OptionId, index: usize) -> OptionValue {
 }
 
 /// How much query history is kept, as its menu writes it.
+/// What a reset of Keep query history that keeps fewer loses: the line
+/// under its question.
+pub(super) const SHORTEN_LOSS: Msgid =
+    msgid("The older ones are deleted, and Undo can't bring them back.");
+
 /// Settings › Changed's question before a reset of Keep query history
 /// that keeps fewer statements than now.
 pub(super) fn shorten_question(look: &Look, locale: Locale) -> String {
     let keep = Settings::default().history_keep;
     look.label(&ngettext(
-            locale,
-            "Keep only the last {n} query of each connection? The older ones are deleted, and Undo can't bring them back.",
-            "Keep only the last {n} queries of each connection? The older ones are deleted, and Undo can't bring them back.",
-            keep,
-        ))
-        .replace("{n}", &crate::i18n::number(locale, u64::from(keep)))
+        locale,
+        "Keep only the last {n} query of each connection?",
+        "Keep only the last {n} queries of each connection?",
+        keep,
+    ))
+    .replace("{n}", &crate::i18n::number(locale, u64::from(keep)))
 }
 
 pub(super) fn history_words(keep: u32, skin: &Skin) -> String {
@@ -2281,34 +2287,76 @@ fn reset_question(pane: SettingsPane) -> Msgid {
     }
 }
 
-/// The gap between Settings › Changed's Reset all question and the line
-/// under it that says what it leaves.
+/// The gap between Settings › Changed's question and the line under it.
 const HELD_GAP: f32 = 4.0;
 
-/// While Settings › Changed's Reset all… asks, and leaves an option that
-/// differs, the line under its question that says so: where it starts,
-/// under the question's first word, and its words, dim, wrapped to what
-/// is left of the footer's `across`.
-fn held_back_line(
-    ui: &Ui,
-    dialog: &SettingsDialog,
-    answers: &Asked,
-    across: egui::Rangef,
-    skin: &Skin,
-) -> Option<(f32, Laid)> {
-    if !(dialog.resetting && dialog.pane == SettingsPane::Changed) {
+/// What Settings › Changed asks in the footer, where it asks: the
+/// question, its two answers, and what the line under it says, in its
+/// colour.
+struct ChangedAsks {
+    question: String,
+    yes: String,
+    no: String,
+    under: String,
+    color: egui::Color32,
+}
+
+/// Reset all…'s question, with what it leaves under it, dim; or, before a
+/// reset of Keep query history deletes older statements, that question,
+/// with what is lost under it.
+fn changed_asks(dialog: &SettingsDialog, answers: &Asked, skin: &Skin) -> Option<ChangedAsks> {
+    if dialog.pane != SettingsPane::Changed {
         return None;
     }
-    let (question, yes, held) = changed_question(&answers.changed, skin);
-    if held.is_empty() {
-        return None;
+    let no = skin.say(msgid("Cancel"));
+    if dialog.resetting {
+        let (question, yes, held) = changed_question(&answers.changed, skin);
+        let (under, color) = (held.join(" "), skin.palette.dim);
+        return Some(ChangedAsks {
+            question,
+            yes,
+            no,
+            under,
+            color,
+        });
     }
+    (dialog.history_question == Some(crate::model::HistoryQuestion::Shorten)).then(|| ChangedAsks {
+        question: shorten_question(skin.look, skin.locale),
+        yes: skin.say(msgid("Reset")),
+        no,
+        under: skin.say(SHORTEN_LOSS),
+        color: skin.palette.text,
+    })
+}
+
+/// The line under Settings › Changed's question, where it has one: where
+/// it starts, and its words, wrapped to what is left of the footer's
+/// `across`. Where the question and its answers fit side by side it
+/// starts under the question's first word. Where they do not, the
+/// question is in it too, from the footer's left, and its answers stand
+/// alone above it.
+struct Under {
+    start: f32,
+    laid: Laid,
+    whole: bool,
+}
+
+fn under_line(ui: &Ui, asks: &ChangedAsks, across: egui::Rangef, skin: &Skin) -> Option<Under> {
     let role = TextRole::Secondary;
     let width = |text: &str| role.width(ui.ctx(), skin.look.faces, text).ceil();
-    let row = width(&question) + width(&yes) + width(&skin.say(msgid("Cancel"))) + 2.0 * FOOT_GAP;
-    let start = (across.max - row).max(across.min);
-    let text = Text::one(skin.look, role, &held.join(" "), skin.palette.dim);
-    Some((start, text.wrap(across.max - start).layout(ui.ctx())))
+    let row = width(&asks.question) + width(&asks.yes) + width(&asks.no) + 2.0 * FOOT_GAP;
+    let whole = row > across.span();
+    let (start, words, color) = if whole {
+        let words = [asks.question.as_str(), asks.under.as_str()].join(" ");
+        (across.min, words.trim_end().to_owned(), skin.palette.text)
+    } else if asks.under.is_empty() {
+        return None;
+    } else {
+        (across.max - row, asks.under.clone(), asks.color)
+    };
+    let text = Text::one(skin.look, role, &words, color);
+    let laid = text.wrap(across.max - start).layout(ui.ctx());
+    Some(Under { start, laid, whole })
 }
 
 /// The footer, in `rect` under the content: where the settings file is
@@ -2321,7 +2369,7 @@ fn footer(
     rect: Rect,
     dialog: &SettingsDialog,
     answers: &Asked,
-    (ignored, held): (Option<&Laid>, Option<&(f32, Laid)>),
+    (ignored, held): (Option<&Laid>, Option<&Under>),
     skin: &Skin,
     actions: &mut Vec<Action>,
 ) {
@@ -2343,8 +2391,9 @@ fn footer(
     }
     let line = role.row_height(ui.ctx(), look.faces);
     let middle = top + line / 2.0;
-    if let Some((start, held)) = held {
-        write(ui, *start, top + line + HELD_GAP + held.middle(), held);
+    if let Some(under) = held {
+        let laid = &under.laid;
+        write(ui, under.start, top + line + HELD_GAP + laid.middle(), laid);
     }
 
     // Whether the question stood here in the frame before and is answered
@@ -2402,6 +2451,9 @@ fn footer(
             palette.accent,
             Some(Action::ConfirmResetSettings(false)),
         ));
+        if held.is_some_and(|under| under.whole) {
+            parts.retain(|(_, _, linked)| linked.is_some());
+        }
         parts
     } else if let Some(question) = question {
         let (asks, yes, no) = match question {
@@ -2423,7 +2475,7 @@ fn footer(
                 (shorten_question(skin.look, skin.locale), msgid("Reset"), msgid("Cancel"))
             }
         };
-        vec![
+        let mut parts = vec![
             (asks, palette.text, None),
             (
                 skin.say(yes),
@@ -2435,7 +2487,13 @@ fn footer(
                 palette.accent,
                 Some(Action::AnswerHistoryQuestion(false)),
             ),
-        ]
+        ];
+        // Too narrow for the question beside its answers: it is the line
+        // under them.
+        if held.is_some_and(|under| under.whole) {
+            parts.retain(|(_, _, linked)| linked.is_some());
+        }
+        parts
     } else {
         let mut links = vec![
             (
