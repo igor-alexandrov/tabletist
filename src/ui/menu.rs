@@ -114,6 +114,7 @@ pub struct Item<'a> {
     badge: Option<crate::env::Environment>,
     below: Option<&'a str>,
     radio: bool,
+    column: Option<f32>,
 }
 
 impl<'a> Item<'a> {
@@ -133,6 +134,7 @@ impl<'a> Item<'a> {
             badge: None,
             below: None,
             radio: false,
+            column: None,
         }
     }
 
@@ -221,6 +223,13 @@ impl<'a> Item<'a> {
         self
     }
 
+    /// The row's name takes at least `width` points, so the notes of rows
+    /// given the same width start at one x.
+    pub fn column(mut self, width: f32) -> Self {
+        self.column = Some(width);
+        self
+    }
+
     /// Shown, and not to be picked: `reason` says why, to a screen reader,
     /// under the pointer and while the keyboard is on the row. A row that
     /// cannot be picked stays in its menu, so the menu says what there is
@@ -266,7 +275,7 @@ impl<'a> Item<'a> {
             };
             DETAIL_GAP + words + measure(note, key.as_str())
         });
-        let own = measure(role, self.text);
+        let own = measure(role, self.text).max(self.column.unwrap_or(0.0));
         let after = self
             .note
             .map_or(0.0, |words| shape.gap + measure(note, words));
@@ -1244,5 +1253,37 @@ mod tests {
         assert!(harness.painted_rect("●").is_some());
         assert!(harness.painted_rect("○").is_some());
         assert!(harness.painted_rect("✓").is_none());
+    }
+
+    #[test]
+    fn notes_given_one_column_start_at_one_x() {
+        let look = Look::omarchy();
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        let palette = harness.app.palette;
+        let notes = |harness: &mut Harness, column: Option<f32>| {
+            harness.frame_with(|ui| {
+                let aligned = |item: super::Item<'static>| match column {
+                    Some(width) => item.column(width),
+                    None => item,
+                };
+                aligned(super::Item::choice("Explain analyze", true).note("runs it"))
+                    .show(ui, &look, &palette);
+                aligned(super::Item::choice("Explain", false).note("estimates only"))
+                    .show(ui, &look, &palette);
+            });
+            (
+                harness.painted_rect("runs it").unwrap().left(),
+                harness.painted_rect("estimates only").unwrap().left(),
+            )
+        };
+        let (first, second) = notes(&mut harness, None);
+        assert!(
+            (first - second).abs() > 1.0,
+            "without a column the notes follow their names"
+        );
+        let wide = harness.painted_rect("Explain analyze").unwrap().width();
+        let (first, second) = notes(&mut harness, Some(wide));
+        assert!((first - second).abs() < 0.5, "{first} and {second}");
     }
 }
