@@ -177,6 +177,8 @@ pub mod settings;
 mod settings_access_tests;
 pub mod sidebar;
 #[cfg(test)]
+mod sidebar_find_tests;
+#[cfg(test)]
 mod source_names_tests;
 pub mod sql_complete;
 pub mod sql_editor;
@@ -727,7 +729,7 @@ mod tests {
                         let filter = node.role() == egui::accesskit::Role::TextInput
                             && node.placeholder() == Some("filter objects");
                         let find = node.role() == egui::accesskit::Role::Button
-                            && node.label() == Some("Find any object…");
+                            && node.label() == Some("Find any object");
                         filter || find
                     }),
                     "the sidebar filter is missing in {} at {size:?}",
@@ -8277,21 +8279,24 @@ value_tags   = true
 
     /// Drags the sidebar's edge as far right as it goes.
     fn widen_sidebar(harness: &mut Harness) {
-        let filter = |harness: &mut Harness| {
+        let edge = |harness: &mut Harness| {
             let tree = harness.settle();
             let filter = crate::testing::bounds(&tree, "Filter", egui::accesskit::Role::TextInput);
-            let find = || {
+            // macOS and Windows: Reload, the header's last control.
+            let reload = || {
                 let role = egui::accesskit::Role::Button;
-                crate::testing::bounds(&tree, "Find any object…", role)
+                crate::testing::bounds(&tree, "Reload objects", role)
             };
-            filter.or_else(find).expect("the sidebar's field")
+            filter
+                .or_else(reload)
+                .expect("the sidebar's rightmost control")
         };
-        let before = filter(harness);
-        // The edge is a few points right of the filter field.
+        let before = edge(harness);
+        // The edge is a few points right of the filter field, or of Reload.
         for step in 0..40 {
             let at = egui::pos2(before.right() + step as f32, before.bottom() + 150.0);
             drag(harness, at, at + egui::vec2(600.0, 0.0));
-            if filter(harness).right() > before.right() + 100.0 {
+            if edge(harness).right() > before.right() + 100.0 {
                 return;
             }
         }
@@ -13764,7 +13769,7 @@ value_tags   = true
         }
         // The tree and the grid are one stop each: the arrows move in them.
         for expected in [
-            "Find any object…",
+            "Find any object",
             "Objects",
             "Rows",
             "Count",
@@ -13926,12 +13931,12 @@ value_tags   = true
             let forward: Vec<String> = (0..6)
                 .map(|_| step(&mut harness, Modifiers::NONE))
                 .collect();
-            // The sidebar's field: the terminal look's filter, the
-            // others' way into quick open.
+            // The sidebar's stop: the terminal look's filter, the
+            // others' find button.
             let field = if look.terminal {
                 "Filter"
             } else {
-                "Find any object…"
+                "Find any object"
             };
             assert_eq!(
                 forward,

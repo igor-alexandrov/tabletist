@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 00:24-0500\n"
+"POT-Creation-Date: 2026-12-13 09:05-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1285,7 +1285,7 @@ msgstr "Фильтровать объекты боковой панели"
 msgid "Filter with a WHERE line"
 msgstr "Фильтровать строкой WHERE"
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/sidebar.rs
 msgid "Find any object"
 msgstr "Найти любой объект"
 
@@ -11610,10 +11610,6 @@ msgid "Copy name"
 msgstr "Копировать имя"
 
 #: src/ui/sidebar.rs
-msgid "Find any object…"
-msgstr "Найти любой объект…"
-
-#: src/ui/sidebar.rs
 msgid "Import comes after Export"
 msgstr "Импорт появится после экспорта"
 
@@ -11676,6 +11672,10 @@ msgstr "В этой базе данных нет схем, которые вам
 #: src/ui/sidebar.rs
 msgid "filter objects"
 msgstr "фильтр объектов"
+
+#: src/ui/sidebar.rs
+msgid "find any object"
+msgstr "найти любой объект"
 
 #: src/ui/sidebar.rs
 msgid "hide"

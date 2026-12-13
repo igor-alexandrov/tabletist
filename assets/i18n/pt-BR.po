@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 00:24-0500\n"
+"POT-Creation-Date: 2026-12-13 09:05-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1285,7 +1285,7 @@ msgstr "Filtrar os objetos da barra lateral"
 msgid "Filter with a WHERE line"
 msgstr "Filtrar com uma expressão WHERE"
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/sidebar.rs
 msgid "Find any object"
 msgstr "Localizar qualquer objeto"
 
@@ -11476,10 +11476,6 @@ msgid "Copy name"
 msgstr "Copiar nome"
 
 #: src/ui/sidebar.rs
-msgid "Find any object…"
-msgstr "Localizar qualquer objeto…"
-
-#: src/ui/sidebar.rs
 msgid "Import comes after Export"
 msgstr "A importação vem depois da exportação"
 
@@ -11542,6 +11538,10 @@ msgstr "Este banco de dados não tem esquemas que você possa ver."
 #: src/ui/sidebar.rs
 msgid "filter objects"
 msgstr "filtrar objetos"
+
+#: src/ui/sidebar.rs
+msgid "find any object"
+msgstr "localizar qualquer objeto"
 
 #: src/ui/sidebar.rs
 msgid "hide"
