@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 00:24-0500\n"
+"POT-Creation-Date: 2026-12-13 08:51-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -10417,6 +10417,24 @@ msgstr "Интерфейс и агенты остаются как есть."
 #: src/ui/settings/sheet.rs
 msgid "Interface stays as it is."
 msgstr "Интерфейс остаётся как есть."
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid ""
+"Keep only the last {n} query of each connection? The older ones are deleted, "
+"and Undo can't bring them back."
+msgid_plural ""
+"Keep only the last {n} queries of each connection? The older ones are "
+"deleted, and Undo can't bring them back."
+msgstr[0] ""
+"Оставить только последний {n} запрос каждого подключения? Более старые "
+"удаляются, и «Отменить» их не вернёт."
+msgstr[1] ""
+"Оставить только последние {n} запроса каждого подключения? Более старые "
+"удаляются, и «Отменить» их не вернёт."
+msgstr[2] ""
+"Оставить только последние {n} запросов каждого подключения? Более старые "
+"удаляются, и «Отменить» их не вернёт."
 
 #: src/ui/settings/sheet.rs
 msgid "Language and Agents stay as they are."

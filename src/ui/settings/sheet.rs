@@ -1577,6 +1577,19 @@ pub(super) fn segment_value(option: OptionId, index: usize) -> OptionValue {
 }
 
 /// How much query history is kept, as its menu writes it.
+/// Settings › Changed's question before a reset of Keep query history
+/// that keeps fewer statements than now.
+pub(super) fn shorten_question(look: &Look, locale: Locale) -> String {
+    let keep = Settings::default().history_keep;
+    look.label(&ngettext(
+            locale,
+            "Keep only the last {n} query of each connection? The older ones are deleted, and Undo can't bring them back.",
+            "Keep only the last {n} queries of each connection? The older ones are deleted, and Undo can't bring them back.",
+            keep,
+        ))
+        .replace("{n}", &crate::i18n::number(locale, u64::from(keep)))
+}
+
 pub(super) fn history_words(keep: u32, skin: &Skin) -> String {
     match keep {
         0 => skin.say(msgid("Don't keep")),
@@ -2391,27 +2404,34 @@ fn footer(
         ));
         parts
     } else if let Some(question) = question {
-        let (asks, yes) = match question {
+        let (asks, yes, no) = match question {
             crate::model::HistoryQuestion::ClearAll => (
-                msgid(
+                skin.say(msgid(
                     "Clear the history of every connection? This can't be undone. It holds the values typed into grid saves.",
-                ),
+                )),
                 msgid("Clear history"),
+                msgid("Keep"),
             ),
             crate::model::HistoryQuestion::Forget => (
-                msgid("History is off. Delete the statements it kept on this computer?"),
+                skin.say(msgid(
+                    "History is off. Delete the statements it kept on this computer?",
+                )),
                 msgid("Delete"),
+                msgid("Keep"),
             ),
+            crate::model::HistoryQuestion::Shorten => {
+                (shorten_question(skin.look, skin.locale), msgid("Reset"), msgid("Cancel"))
+            }
         };
         vec![
-            (skin.say(asks), palette.text, None),
+            (asks, palette.text, None),
             (
                 skin.say(yes),
                 palette.danger,
                 Some(Action::AnswerHistoryQuestion(true)),
             ),
             (
-                skin.say(msgid("Keep")),
+                skin.say(no),
                 palette.accent,
                 Some(Action::AnswerHistoryQuestion(false)),
             ),

@@ -3062,8 +3062,15 @@ impl App {
                     Some(Dialog::Settings(dialog)) => dialog.history_question.take(),
                     _ => None,
                 };
-                if asked.is_some() && clear {
-                    self.clear_history(None);
+                match asked {
+                    Some(crate::model::HistoryQuestion::Shorten) if clear => {
+                        let row = crate::changed::ChangedRow::Option(
+                            crate::settings::OptionId::HistoryKeep,
+                        );
+                        self.reset_changed_row_now(row);
+                    }
+                    Some(_) if clear => self.clear_history(None),
+                    _ => {}
                 }
             }
             Action::EditSettingsFile => {

@@ -163,7 +163,11 @@ As MacSettingsChanged shows:
     2026-12-13): brought down to its default it would delete saved
     queries, which no Undo brings back. Editor's own Reset to defaults
     still resets it. When it is listed, the question adds "Query history
-    stays as it is." Its row keeps its own reset button.
+    stays as it is." Its row keeps its own reset button, which asks first
+    where it would keep fewer than now, in the footer as Don't keep does:
+    "Keep only the last 1,000 queries of each connection? The older ones
+    are deleted, and Undo can't bring them back." with a danger **Reset**
+    and **Cancel** (review on #448, 2026-12-13).
   - When the held-back options are the only changed rows, Reset all… is
     disabled.
   - The buttons: **Cancel** and a danger **Reset N**. Esc or a click

@@ -1223,3 +1223,54 @@ fn a_row_too_narrow_for_its_label_beside_its_control_is_stacked() {
     assert!(words.right() <= menu.left(), "{words:?} {menu:?}");
     assert!(harness.has("Value"));
 }
+
+#[test]
+fn a_reset_that_keeps_fewer_queries_asks_first() {
+    use crate::backend::{Command, HistoryCommand};
+    let question = |harness: &Harness| match &harness.app.dialog {
+        Some(Dialog::Settings(dialog)) => dialog.history_question,
+        _ => panic!("Settings is not open"),
+    };
+    let trimmed = |harness: &Harness| {
+        harness
+            .app
+            .backend
+            .sent
+            .iter()
+            .any(|command| matches!(command, Command::History(HistoryCommand::Trim { .. })))
+    };
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    harness
+        .app
+        .apply(Action::SetOption(OptionValue::HistoryKeep(10_000)));
+    harness.app.apply(Action::ShowSettings);
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+    harness.app.backend.sent.clear();
+    let row = ChangedRow::Option(OptionId::HistoryKeep);
+    // Asked: nothing is trimmed or set yet, and Cancel leaves it all.
+    harness.app.apply(Action::ResetChangedRow(row));
+    harness.settle();
+    assert!(harness.has(
+        "Keep only the last 1,000 queries of each connection? The older ones are deleted, and Undo can't bring them back."
+    ));
+    assert_eq!(harness.app.settings.history_keep, 10_000);
+    assert!(!trimmed(&harness));
+    harness.click("Cancel");
+    assert_eq!(question(&harness), None);
+    assert_eq!(harness.app.settings.history_keep, 10_000);
+    assert!(!trimmed(&harness));
+    // Reset: the default is kept from now on, and the row has its Undo.
+    harness.app.apply(Action::ResetChangedRow(row));
+    harness.settle();
+    harness.click("Reset");
+    assert_eq!(question(&harness), None);
+    assert_eq!(
+        harness.app.settings.history_keep,
+        Settings::default().history_keep
+    );
+    assert!(trimmed(&harness));
+    assert!(page(&harness).undo.iter().any(|(of, _)| *of == row));
+}

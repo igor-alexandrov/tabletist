@@ -4517,6 +4517,10 @@ pub enum HistoryQuestion {
     ClearAll,
     /// Don't keep was chosen: delete what is kept?
     Forget,
+    /// Settings › Changed's reset of Keep query history would keep fewer
+    /// than now: the older statements are deleted, which the row's Undo
+    /// does not bring back. Reset it?
+    Shorten,
 }
 
 /// A pane of the Settings window.

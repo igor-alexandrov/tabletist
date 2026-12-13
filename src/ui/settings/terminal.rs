@@ -324,14 +324,18 @@ fn history_question(
         .rect_filled(rect, CornerRadius::ZERO, palette.panel);
     widgets::hline(ui, rect.x_range(), rect.top() + 0.5, palette.outline);
     let y = rect.top() + 1.0 + FOOTER / 2.0;
-    let asks = skin.say(match question {
-        crate::model::HistoryQuestion::ClearAll => {
-            msgid("clear the history of every connection? this can't be undone")
+    let asks = match question {
+        crate::model::HistoryQuestion::ClearAll => skin.say(msgid(
+            "clear the history of every connection? this can't be undone",
+        )),
+        crate::model::HistoryQuestion::Forget => skin.say(msgid(
+            "history is off · delete the statements it kept on this computer?",
+        )),
+        // Asked from Settings › Changed alone, which this look lists not.
+        crate::model::HistoryQuestion::Shorten => {
+            super::sheet::shorten_question(skin.look, skin.locale)
         }
-        crate::model::HistoryQuestion::Forget => {
-            msgid("history is off · delete the statements it kept on this computer?")
-        }
-    });
+    };
     let mut left = rect.left() + 12.0;
     left += widgets::paint_label(
         ui,

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 00:24-0500\n"
+"POT-Creation-Date: 2026-12-13 08:51-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -10062,6 +10062,17 @@ msgstr ""
 #: src/ui/settings/sheet.rs
 msgid "Tint + stripe"
 msgstr ""
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid ""
+"Keep only the last {n} query of each connection? The older ones are deleted, "
+"and Undo can't bring them back."
+msgid_plural ""
+"Keep only the last {n} queries of each connection? The older ones are "
+"deleted, and Undo can't bring them back."
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/ui/settings/sheet.rs src/ui/settings/terminal.rs
 msgid "Don't keep"

@@ -31,6 +31,12 @@ that row, the shortcut keeps its other keys, and **Undo** stands where
 its reset button was. An edit of the settings file that changes a row
 takes its Undo away.
 
+:::caution
+Where **Keep query history** keeps more than its default, its reset
+button asks first: the older statements of each connection are deleted,
+and **Undo** sets the number back, not them.
+:::
+
 **Reset all…** asks first, and says how many rows it resets. It leaves
 **Language**, **Interface** and **Let agents use Tabletist** as they are,
 as each pane's Reset to defaults does, and **Keep query history** too:
