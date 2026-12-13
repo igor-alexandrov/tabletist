@@ -6,6 +6,43 @@ description: Every option of the Settings window, pane by pane, with its choices
 :key[Mod+,]{omarchy="Ctrl+,"} opens Settings. Changes apply right away. This page lists
 every option of the window, with its choices and its default.
 
+:look[On macOS and Windows Settings opens on **Changed** when an option or a shortcut differs from its default, and on **General** when none does. The Omarchy look has no Changed pane yet, and opens on General.]{all}:look[Settings opens on **Changed** when an option or a shortcut differs from its default, and on **General** when none does.]{mac win linux}:look[Settings opens on **General**. The Omarchy look has no Changed pane yet.]{omarchy}
+Opened for a pane, it shows that one whatever differs: **Check for
+Updates…** shows Updates, a History tab's link shows Editor, an agent's
+tab shows Agents, and quick open the pane of the option it found.
+
+::::look{mac win linux all}
+### The Changed pane
+
+:look[On macOS and Windows, **Changed**]{mac win all}:look[**Changed**]{linux}
+stands first in the list of panes, with how many rows differ. It lists
+every option and shortcut that differs from its default, from all panes,
+each under its pane's name and a link that opens that pane. A row has
+its control, as its own pane has it, its default, and a button that
+resets it. An option set to what the look shows anyway, such as Theme
+set to System, does not differ. The data font's face and its size are a
+row each; Windows, which offers no face, lists the size alone.
+
+A row you reset, or set back to its default by its control, stays listed
+until you show another pane: dimmed, with what it is back to and
+**Undo**, which puts back what it had. A shortcut whose default keys
+another row was given is reset as far as it can go: those keys stay with
+that row, the shortcut keeps its other keys, and **Undo** stands where
+its reset button was. An edit of the settings file that changes a row
+takes its Undo away.
+
+**Reset all…** asks first, and says how many rows it resets. It leaves
+**Language**, **Interface** and **Let agents use Tabletist** as they are,
+as each pane's Reset to defaults does, and the question says so when one
+of them differs. Each row it resets stays listed with its Undo. An edit
+of the settings file that changes which rows it would reset puts the
+question away; ask again to see the rows of now.
+
+In a narrow window the Default column goes first, and the reset button's
+name says the default; narrower still, each row puts its label on a
+line of its own, over its control and its reset button.
+::::
+
 <a class="shot" href="/tabletist/assets/images/macos-settings.webp"><img src="/tabletist/assets/images/macos-settings.webp" alt="The Settings window with its General options" width="2560" height="1600" loading="lazy"></a>
 
 | Option | Choices | Default |
