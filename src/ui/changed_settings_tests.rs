@@ -1616,3 +1616,52 @@ fn an_edit_made_outside_of_another_layout_s_line_takes_a_shortcut_s_undo_away() 
     // Undo would put back the lines it had in every layout: it is gone.
     assert!(page(&harness).undo.iter().all(|(of, _)| *of != changed));
 }
+
+#[test]
+fn an_edit_made_outside_of_how_much_history_is_kept_puts_its_question_away() {
+    let from_disk = |harness: &mut Harness, text: String| {
+        harness
+            .app
+            .apply(Action::Backend(crate::backend::Event::SettingsFile {
+                text,
+                own: false,
+            }));
+        harness.settle();
+    };
+    let row = ChangedRow::Option(OptionId::HistoryKeep);
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    harness
+        .app
+        .apply(Action::SetOption(OptionValue::HistoryKeep(100)));
+    harness
+        .app
+        .apply(Action::SetOption(OptionValue::PageSize(500)));
+    harness.app.apply(Action::ShowSettings);
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+    harness.app.apply(Action::ResetChangedRow(row));
+    let text = |harness: &mut Harness, change: fn(&mut Settings)| {
+        let was = harness.app.settings.clone();
+        harness.app.change_settings(change);
+        let text = harness.app.settings_file.text.clone();
+        harness
+            .app
+            .change_settings(|settings| *settings = was.clone());
+        text
+    };
+    // Another row changed outside: the Undo's question stands.
+    harness.app.apply(Action::UndoChangedRow(row));
+    assert!(history_question(&harness).is_some());
+    let other = text(&mut harness, |settings| settings.page_size = 250);
+    from_disk(&mut harness, other);
+    assert!(history_question(&harness).is_some());
+    // How much is kept changed outside: the question is put away, and an
+    // answer changes nothing.
+    let kept = text(&mut harness, |settings| settings.history_keep = 10_000);
+    from_disk(&mut harness, kept);
+    assert_eq!(history_question(&harness), None);
+    harness.app.apply(Action::AnswerHistoryQuestion(true));
+    assert_eq!(harness.app.settings.history_keep, 10_000);
+}

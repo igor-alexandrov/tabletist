@@ -122,13 +122,16 @@ impl App {
                 .into_iter()
                 .map(|row| (row, self.row_value(row)))
                 .collect(),
+            history_keep: self.settings.history_keep,
         })
     }
 
     /// Once it is applied: a row it changed loses its Undo, which would put
     /// back what the row had before an older change. Reset all…'s question,
     /// where the edit changed what it would reset, is put away: it named
-    /// other rows. Asked again, it names those of now.
+    /// other rows. Asked again, it names those of now. So is the history's
+    /// question where the edit changed how much is kept: it was asked of
+    /// the number before.
     pub(crate) fn after_reload(&mut self, before: Option<Reloaded>) {
         let Some(before) = before else {
             return;
@@ -148,6 +151,15 @@ impl App {
             && dialog.pane == SettingsPane::Changed
         {
             dialog.resetting = false;
+        }
+        if self.settings.history_keep != before.history_keep
+            && let Some(Dialog::Settings(dialog)) = &mut self.dialog
+            && matches!(
+                dialog.history_question,
+                Some(crate::model::HistoryQuestion::Shorten { .. })
+            )
+        {
+            dialog.history_question = None;
         }
     }
 
@@ -353,4 +365,6 @@ enum RowValue {
 pub(crate) struct Reloaded {
     resettable: Vec<ChangedRow>,
     undone: Vec<(ChangedRow, RowValue)>,
+    /// How many statements the history kept.
+    history_keep: u32,
 }

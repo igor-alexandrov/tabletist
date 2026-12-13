@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 16:26-0500\n"
+"POT-Creation-Date: 2026-12-13 16:48-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -10409,6 +10409,10 @@ msgid "Reset every option on this tab?"
 msgstr ""
 
 #: src/ui/settings/sheet.rs
+msgid "History is off. Delete the statements it kept on this computer?"
+msgstr ""
+
+#: src/ui/settings/sheet.rs
 msgid "Also in the menu: Tabletist › Check for Updates…"
 msgstr ""
 
@@ -10416,10 +10420,6 @@ msgstr ""
 msgid ""
 "Clear the history of every connection? This can't be undone. It holds the "
 "values typed into grid saves."
-msgstr ""
-
-#: src/ui/settings/sheet.rs
-msgid "History is off. Delete the statements it kept on this computer?"
 msgstr ""
 
 #: src/ui/settings/sheet.rs
