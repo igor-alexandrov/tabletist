@@ -187,6 +187,39 @@ too once you moved in the list or asked for it. When the list opened by
 itself and its row is only a guess (it does not begin with what you
 typed), or is what you typed already, :key[Enter] stays a line break.
 
+## Ask
+
+**Ask**:look[ (Cmd/Ctrl+K; Ctrl+K in the Omarchy look)]{all}:look[ (:key[Mod+K])]{mac win linux}:look[ (:key[Ctrl+K], with the keyboard in the script)]{omarchy} opens a line :look[under the toolbar (in the Omarchy look, an `ask>` line at the foot of the editor)]{all}:look[under the toolbar]{mac win linux}:look[at the foot of the editor, `ask>`,]{omarchy} where you describe the
+query you want in plain words. :key[Enter] sends it to the assistant, and :key[Esc]
+closes the line, or cancels a request that is still out. The answer is
+written under your script as a block marked in green, with a sentence
+saying what it does and what the assistant assumed. A reading that is
+only a guess is marked as one. Nothing runs by itself, and the script
+you had is not changed.
+
+:look[On macOS, Windows and Linux a **Context** line under the field names the tables your words and your script mention.]{all}:look[A **Context** line under the field names the tables your words and your script mention.]{mac win linux} What is sent is the schema only: the columns, types and keys of the tables
+you name, and the names of the schema's other tables, up to 200. Rows
+and values are never sent, and neither is a table
+[hidden from agents](/tabletist/agents/) or the labels of a masked
+column. :look[The footer says what went and what it took (on macOS, Windows and Linux; the card under the block says so in the Omarchy look).]{all}:look[The footer says what went and what it took.]{mac win linux}:look[The card under the block says what went.]{omarchy} When the administrator's policy or the
+connection's own settings cannot be read, nothing is sent.
+
+With a block showing:
+
+| Keys | Do |
+| --- | --- |
+| :key[Tab] | Accept: the block becomes part of the script |
+| :look[Cmd/Ctrl+Enter]{all}:look[:key[Mod+Enter]]{mac win linux}:look[:key[Ctrl+Enter]]{omarchy} | Accept and run the block alone, in the tab's own mode, row limit and timeout. Off for a statement the assistant says changes data: accept it, then run it yourself |
+| :key[Esc] | Discard: the script is as it was |
+
+Typing in the script accepts the block too, and one undo takes it out
+again. :look[The card's **Accept**, **Accept and run** and **Discard** do the same (on macOS, Windows and Linux).]{all}:look[The card's **Accept**, **Accept and run** and **Discard** do the same.]{mac win linux}
+
+Ask needs the assistant set up in
+[Settings › AI assistant](/tabletist/settings-window/): until a key is
+there the line says so and offers the pane. With the assistant switched
+off there is no Ask, and a Redis connection has none.
+
 ## History
 
 Each connection window has a **History** tab: every statement run on the
