@@ -251,3 +251,8 @@ Each run ships alone and gets its own plan.
    typed. Rationale: standing rule; the app never leans on a classifier.
 5. **Nothing here decides by a statement's name.** Rationale: Igor,
    2026-11-11: "We will not rely on statement names. Never."
+6. **Ask sends the whole script in the editor with the request.** A value
+   the script holds goes with it; the hidden and masked rules bind the
+   schema, not the script. Rationale: Igor, 2026-12-13, "Keep sending it",
+   to a review of PR 447 that asked for the script to stay local unless
+   opted in.
