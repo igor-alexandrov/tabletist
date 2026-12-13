@@ -214,10 +214,12 @@ fn put_block(sql: &mut SqlTab, answered: AskAnswered) {
     let start = sql.text.len();
     sql.text.push_str(&answer.sql);
     let end = sql.text.len();
+    let asked = sql.ask.take().map(|ask| ask.line).unwrap_or_default();
     sql.suggestion = Some(Suggestion {
         range: start..end,
         added: from..end,
         with: sql.text.clone(),
+        asked,
         says: answer.says,
         assumed: answer.assumed,
         changes_data: answer.changes_data,
@@ -250,7 +252,8 @@ impl App {
 
     /// Opens the field, or gives the keyboard to one that is open. Not
     /// where the assistant is off, nor on a connection without SQL
-    /// (Redis). The key is looked for where nothing has looked yet, and
+    /// (Redis), nor in the terminal look while a block is suggested. The
+    /// key is looked for where nothing has looked yet, and
     /// an open field that waits for a line, or says no key is set up,
     /// says what is known of the key now: one may have been set up in
     /// Settings since.
@@ -267,9 +270,16 @@ impl App {
             true => AskPhase::NotSetUp,
             false => AskPhase::Typing,
         };
+        let terminal = self.look.terminal;
         let Some(sql) = self.sql_tab_mut(tab, id) else {
             return;
         };
+        // The terminal look's line shows the request a block answers
+        // while the block is suggested: there is no asking again there
+        // until the block is accepted or dropped.
+        if terminal && sql.suggested().is_some() {
+            return;
+        }
         sql.completion = None;
         sql.completion_wanted = None;
         match &mut sql.ask {
@@ -927,6 +937,7 @@ mod tests {
         assert_eq!(suggestion.added, 9..end);
         assert_eq!(suggestion.with, editor.text);
         assert_eq!(suggestion.says, "What it does.");
+        assert_eq!(suggestion.asked, "the second one");
         assert!(!suggestion.changes_data);
         assert_eq!(suggestion.sent.names, 3);
         assert_eq!(suggestion.used.tokens_out, 40);
@@ -942,6 +953,7 @@ mod tests {
         assert!(!printed.contains("select 1"), "{printed}");
         assert!(!printed.contains("select 2"), "{printed}");
         assert!(!printed.contains("What it does"), "{printed}");
+        assert!(!printed.contains("the second one"), "{printed}");
     }
 
     #[test]

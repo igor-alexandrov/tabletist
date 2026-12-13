@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-12 14:47-0500\n"
+"POT-Creation-Date: 2026-12-12 15:07-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3762,6 +3762,81 @@ msgstr ""
 
 #: src/ui/ask.rs
 msgid "Claude · your API key"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "no ai provider yet"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid ""
+"add your anthropic key in settings › ai assistant. only the schema is sent "
+"unless you allow more for a connection."
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "open settings"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "not now"
+msgstr ""
+
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "accept"
+msgstr ""
+
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "accept + run"
+msgstr ""
+
+#. Translators: a key hint, what Esc does to a statement the AI
+#. assistant suggested: takes it out of the script.
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "drop"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "asking… {esc} cancel"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "guess: {reading} · values are not sent, check it"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "assumed: {reading}"
+msgstr ""
+
+#. Translators: {phrase} is a few words of the person's
+#. request, {reading} the column or condition they were
+#. read as.
+#: src/ui/ask.rs
+#, rust-format
+msgid "assumed: {phrase} → {reading}"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "schema of {n} table"
+msgid_plural "schema of {n} tables"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{tables} and {names}"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "sent: {what} · {tokens} tokens"
 msgstr ""
 
 #: src/ui/attach_list.rs

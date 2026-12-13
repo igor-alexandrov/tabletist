@@ -440,6 +440,22 @@ struct Gutter {
 }
 
 impl Gutter {
+    /// This gutter with room for the `+ ` the terminal look writes before
+    /// the number of a suggested block's line, where the numbers' column
+    /// has none to spare.
+    fn wider(self, ui: &Ui, look: &Look, lines: usize) -> Self {
+        let digits = lines.max(1).ilog10() as usize + 1;
+        let digit = role(look).width(ui.ctx(), look.faces, "0");
+        let needs = ((digits + 2) as f32 * digit + 8.0).ceil();
+        let more = (needs - self.numbers_right).max(0.0);
+        Self {
+            numbers_right: self.numbers_right + more,
+            bar: egui::Rangef::new(self.bar.min + more, self.bar.max + more),
+            width: self.width + more,
+            text_left: self.text_left,
+        }
+    }
+
     /// macOS: 52 pt of numbers ending 12 pt before a 4 pt bar, then 14 pt.
     /// The terminal: 48, 10, a 3 pt bar and 12. The numbers' column grows
     /// with the digits of `lines`. Without numbers (`numbered` false), the
@@ -611,7 +627,14 @@ pub fn show(
     let id = sql_tab.id;
     let mut actions = Vec::new();
     let lines = sql_tab.text.bytes().filter(|b| *b == b'\n').count() + 1;
+    // Omarchy marks a suggested block's lines with `+` before their
+    // numbers: the gutter keeps room for it.
+    let marks = shown.look.terminal && shown.numbering.shown() && sql_tab.suggested().is_some();
     let gutter = Gutter::new(ui, &shown.look, lines, shown.numbering.shown());
+    let gutter = match marks {
+        true => gutter.wider(ui, &shown.look, lines),
+        false => gutter,
+    };
     let editor = editor_id(tab, id);
     let name = gettext(locale, "SQL");
     // An open completion list takes Esc: the editor keeps the keyboard.
@@ -641,19 +664,15 @@ pub fn show(
     let statement = sql::statement_at(&parsed.statements, sql_tab.cursor)
         .and_then(|statement| edited.span(&starts, &statement_lines(statement)));
     // The lines of the block the assistant suggested, and their rows.
-    // (The terminal look marks them its own way.)
-    let block = sql_tab
-        .suggested()
-        .filter(|_| !shown.look.terminal)
-        .and_then(|suggestion| {
-            let line_of = |byte: usize| {
-                let before = sql_tab.text.get(..byte)?;
-                Some(before.bytes().filter(|b| *b == b'\n').count() + 1)
-            };
-            let lines = line_of(suggestion.range.start)?..=line_of(suggestion.range.end)?;
-            let rows = edited.span(&starts, &lines)?;
-            Some((lines, rows))
-        });
+    let block = sql_tab.suggested().and_then(|suggestion| {
+        let line_of = |byte: usize| {
+            let before = sql_tab.text.get(..byte)?;
+            Some(before.bytes().filter(|b| *b == b'\n').count() + 1)
+        };
+        let lines = line_of(suggestion.range.start)?..=line_of(suggestion.range.end)?;
+        let rows = edited.span(&starts, &lines)?;
+        Some((lines, rows))
+    });
     if edited.focused && tree_has_arrows {
         actions.push(Action::SqlEditorFocused { tab, sql_tab: id });
     }
@@ -756,10 +775,15 @@ fn draw_text(
             if let Some((tab, paint)) = card
                 && carded(sql_tab, field)
             {
-                let across = egui::Rangef::new(
-                    text_pane.left() + f32::from(field.left),
-                    text_pane.right() - 16.0,
-                );
+                // Under the text; the terminal look's stands 12 in from
+                // the pane's sides, under the gutter too.
+                let across = match field.look.terminal {
+                    true => egui::Rangef::new(pane.left() + 12.0, pane.right() - 12.0),
+                    false => egui::Rangef::new(
+                        text_pane.left() + f32::from(field.left),
+                        text_pane.right() - 16.0,
+                    ),
+                };
                 suggestion_card(ui, sql_tab, &mut edited, across, (tab, paint));
             }
             edited
@@ -813,10 +837,9 @@ fn draw_text(
 
 /// Whether the card of a suggested block stands under `sql_tab`'s script
 /// in `field`: the field then ends at its last line, where it fills its
-/// pane else. Not in the terminal look, which draws the block its own
-/// way.
+/// pane else.
 fn carded(sql_tab: &SqlTab, field: &Field<'_>) -> bool {
-    !field.read_only && !field.look.terminal && sql_tab.suggested().is_some()
+    !field.read_only && sql_tab.suggested().is_some()
 }
 
 /// The card of the block the assistant suggested, under the script and
@@ -833,20 +856,29 @@ fn suggestion_card(
     let Some(suggestion) = sql_tab.suggested() else {
         return;
     };
-    // 10 under the block's last line, and 12 under the card.
+    // 10 under the block's last line, and 12 under the card; the
+    // terminal look's 4 and 4.
+    let (over, below) = match paint.look.terminal {
+        true => (4.0, 4.0),
+        false => (10.0, 12.0),
+    };
     let under = edited.response.rect.bottom();
-    let place = Rect::from_x_y_ranges(across, egui::Rangef::new(under + 10.0, f32::INFINITY));
+    let place = Rect::from_x_y_ranges(across, egui::Rangef::new(under + over, f32::INFINITY));
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .id_salt("suggestion")
             .max_rect(place)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
+    // It may reach under the gutter, which the text is cut at.
+    let clip = ui.clip_rect();
+    let reach = egui::Rangef::new(clip.left().min(across.min), clip.right());
+    child.set_clip_rect(Rect::from_x_y_ranges(reach, clip.y_range()));
     edited.asked = super::ask::card(&mut child, paint, tab, sql_tab.id, suggestion);
     let drawn = child.min_rect();
     // The scrolled content grows by the card: a sliver down its side.
     let left = ui.max_rect().left();
-    let sliver = Rect::from_min_max(pos2(left, under), pos2(left + 1.0, drawn.bottom() + 12.0));
+    let sliver = Rect::from_min_max(pos2(left, under), pos2(left + 1.0, drawn.bottom() + below));
     ui.allocate_rect(sliver, Sense::hover());
     if edited.landed {
         ui.scroll_to_rect(drawn.expand(8.0), None);
@@ -956,11 +988,18 @@ fn draw_lines(
         };
         let relative = shown.numbering == crate::settings::LineNumbers::Relative;
         let number = gutter_number(line, lines.cursor, relative);
+        // Omarchy writes a suggested line as one added, by its own
+        // number: counted from the cursor's line, the block's numbers
+        // would not read as one run.
+        let number = match suggested && look.terminal {
+            true => format!("+ {line}"),
+            false => number.to_string(),
+        };
         widgets::paint_text_right(
             ui,
             pane.left() + gutter.numbers_right,
             top + row.height() / 2.0,
-            Text::one(look, role(look), &number.to_string(), color),
+            Text::one(look, role(look), &number, color),
         );
     }
 }

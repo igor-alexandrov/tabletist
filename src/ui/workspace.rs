@@ -3586,6 +3586,16 @@ fn status_line(
             if completing {
                 editor_hints.insert(0, (&complete_key, &*words[5], true));
             }
+            // The `ask>` line has the keyboard: none of the script's keys
+            // do anything from it, and the line's own (Enter and Esc) are
+            // said where it says anything of them.
+            let asking = workspace
+                .active_tab
+                .and_then(|id| workspace.sql_tab(id))
+                .is_some_and(|sql| super::ask::has_keyboard(ui.ctx(), tab, sql));
+            if asking {
+                editor_hints.clear();
+            }
             // The Structure view's keys: a row's do nothing on it.
             let structure_words = [
                 pmsgid("key hint", "column"),

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-12 14:47-0500\n"
+"POT-Creation-Date: 2026-12-12 15:07-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3773,12 +3773,85 @@ msgid "This statement changes data. Accept it, then run it yourself."
 msgstr "Этот запрос меняет данные. Примите его и выполните сами."
 
 #: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "accept"
+msgstr "принять"
+
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "accept + run"
+msgstr "принять + выполнить"
+
+#: src/ui/ask.rs
+msgid ""
+"add your anthropic key in settings › ai assistant. only the schema is sent "
+"unless you allow more for a connection."
+msgstr ""
+"добавьте ключ anthropic в настройки › ии-помощник. отправляется только "
+"схема, пока вы не разрешите больше для подключения."
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "asking… {esc} cancel"
+msgstr "запрос… {esc} отмена"
+
+#. Translators: {phrase} is a few words of the person's
+#. request, {reading} the column or condition they were
+#. read as.
+#: src/ui/ask.rs
+#, rust-format
+msgid "assumed: {phrase} → {reading}"
+msgstr "допущение: {phrase} → {reading}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "assumed: {reading}"
+msgstr "допущение: {reading}"
+
+#. Translators: a key hint, what Esc does to a statement the AI
+#. assistant suggested: takes it out of the script.
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "drop"
+msgstr "убрать"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "guess: {reading} · values are not sent, check it"
+msgstr "догадка: {reading} · значения не отправляются, проверьте"
+
+#: src/ui/ask.rs
 msgid "hidden tables and masked values are never sent"
 msgstr "скрытые таблицы и маскированные значения никогда не отправляются"
 
 #: src/ui/ask.rs
+msgid "no ai provider yet"
+msgstr "провайдер ии ещё не подключён"
+
+#: src/ui/ask.rs
+msgid "not now"
+msgstr "не сейчас"
+
+#: src/ui/ask.rs
+msgid "open settings"
+msgstr "открыть настройки"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "schema of {n} table"
+msgid_plural "schema of {n} tables"
+msgstr[0] "схема {n} таблицы"
+msgstr[1] "схема {n} таблиц"
+msgstr[2] "схема {n} таблиц"
+
+#: src/ui/ask.rs
 msgid "schema only"
 msgstr "только схема"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "sent: {what} · {tokens} tokens"
+msgstr "отправлено: {what} · токенов: {tokens}"
 
 #: src/ui/ask.rs
 #, rust-format
@@ -3827,6 +3900,11 @@ msgstr[2] "{n} таблиц, только схема"
 #, rust-format
 msgid "{schema} · {in} tokens in · {out} out · {took}"
 msgstr "{schema} · токенов: {in} на вход · {out} на выход · {took}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{tables} and {names}"
+msgstr "{tables}, {names}"
 
 #: src/ui/ask.rs
 #, rust-format

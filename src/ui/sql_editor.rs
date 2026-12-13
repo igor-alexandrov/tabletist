@@ -94,7 +94,7 @@ pub fn show(
     let editor = Rect::from_min_size(room.min, vec2(room.width(), editor_height(split, shared)));
     let divider = Rect::from_min_size(editor.left_bottom(), vec2(room.width(), band));
     let results = Rect::from_min_max(divider.left_bottom(), room.max);
-    let mut pane = |rect: Rect, salt: &str| {
+    let pane = |ui: &mut Ui, rect: Rect, salt: &str| {
         // An id of its own: one counted from the parent's widgets would
         // change when the row panel appears beside the panes, and the
         // widgets in them would lose the keyboard focus with it.
@@ -109,7 +109,12 @@ pub fn show(
     };
     let tree_has_arrows = workspace.pane == crate::model::Pane::Tree;
     if let Some(sql) = workspace.sql_tab_mut(id) {
-        let mut child = pane(editor, "sql-text");
+        // Omarchy: the `ask>` line and what stands over it are the last
+        // rows of the editor's pane.
+        let (rows, asked) = super::ask::terminal_rows(ui, paint, tab, sql, editor);
+        actions.extend(asked);
+        let editor = editor.with_max_y(editor.bottom() - rows);
+        let mut child = pane(ui, editor, "sql-text");
         let asked = super::sql_text::show(
             &mut child,
             paint,
@@ -122,7 +127,7 @@ pub fn show(
         actions.extend(asked);
     }
     if let Some(sql) = workspace.sql_tab(id) {
-        let mut child = pane(results, "sql-results");
+        let mut child = pane(ui, results, "sql-results");
         let asked =
             super::sql_results::show(&mut child, paint, tab, workspace, sql, settings, keymap);
         actions.extend(asked);

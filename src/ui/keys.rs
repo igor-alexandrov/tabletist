@@ -635,7 +635,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     let asking = sql.is_some_and(|(tab, id)| {
         app.workspace(tab)
             .and_then(|workspace| workspace.sql_tab(id))
-            .is_some_and(|sql| crate::ui::ask::has_keyboard(ctx, &app.look, tab, sql))
+            .is_some_and(|sql| crate::ui::ask::has_keyboard(ctx, tab, sql))
     });
     // Space flips a boolean cell where the grid has the keys and the cell
     // can be edited. Everywhere else it is no key.

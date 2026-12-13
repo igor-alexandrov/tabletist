@@ -6900,6 +6900,9 @@ pub struct Suggestion {
     pub added: std::ops::Range<usize>,
     /// The script as it was with the block in, to notice typing.
     pub with: String,
+    /// The request the block answers, as the field's line read when it
+    /// was sent.
+    pub asked: String,
     /// What the statement does, in the assistant's words.
     pub says: String,
     /// What the assistant took for granted.
@@ -6921,6 +6924,7 @@ impl std::fmt::Debug for Suggestion {
             .field("range", &self.range)
             .field("added", &self.added)
             .field("with_bytes", &self.with.len())
+            .field("asked_bytes", &self.asked.len())
             .field("says_bytes", &self.says.len())
             .field("assumed", &self.assumed.len())
             .field("changes_data", &self.changes_data)
