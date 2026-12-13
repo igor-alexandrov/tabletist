@@ -197,11 +197,14 @@ saying what it does and what the assistant assumed. A reading that is
 only a guess is marked as one. Nothing runs by itself, and the script
 you had is not changed.
 
-:look[On macOS, Windows and Linux a **Context** line under the field names the tables your words and your script mention.]{all}:look[A **Context** line under the field names the tables your words and your script mention.]{mac win linux} What is sent is the schema only: the columns, types and keys of the tables
-you name, and the names of the schema's other tables, up to 200. Rows
-and values are never sent, and neither is a table
-[hidden from agents](/tabletist/agents/) or the labels of a masked
-column. :look[The footer says what went and what it took (on macOS, Windows and Linux; the card under the block says so in the Omarchy look).]{all}:look[The footer says what went and what it took.]{mac win linux}:look[The card under the block says what went.]{omarchy} When the administrator's policy or the
+:look[On macOS, Windows and Linux a **Context** line under the field names the tables your words and your script mention.]{all}:look[A **Context** line under the field names the tables your words and your script mention.]{mac win linux} What is sent is your request, the whole script in the editor, and the
+schema: the columns and keys of the tables you name, and the names of
+the schema's other tables, up to 200. A column goes with its name, its
+type, its default, the values it may hold and its comment. Rows are
+never sent, so a value goes only where your request or your script
+holds it. A table [hidden from agents](/tabletist/agents/) is not sent,
+and a masked column goes as its name and type alone, without its
+default, its values or its comment. :look[The footer says what went and what it took (on macOS, Windows and Linux; the card under the block says so in the Omarchy look).]{all}:look[The footer says what went and what it took.]{mac win linux}:look[The card under the block says what went.]{omarchy} When the administrator's policy or the
 connection's own settings cannot be read, nothing is sent.
 
 With a block showing:
@@ -211,6 +214,11 @@ With a block showing:
 | :key[Tab] | Accept: the block becomes part of the script |
 | :look[Cmd/Ctrl+Enter]{all}:look[:key[Mod+Enter]]{mac win linux}:look[:key[Ctrl+Enter]]{omarchy} | Accept and run the block alone, in the tab's own mode, row limit and timeout. Off for a statement the assistant says changes data: accept it, then run it yourself |
 | :key[Esc] | Discard: the script is as it was |
+
+While a block the assistant says changes data is waiting, **Run** and
+**Run all** leave it out. Where the last statement of your script has
+no `;`, one goes on a line of its own before the block, and comes out
+with it when you discard.
 
 Typing in the script accepts the block too, and one undo takes it out
 again. :look[The card's **Accept**, **Accept and run** and **Discard** do the same (on macOS, Windows and Linux).]{all}:look[The card's **Accept**, **Accept and run** and **Discard** do the same.]{mac win linux}
