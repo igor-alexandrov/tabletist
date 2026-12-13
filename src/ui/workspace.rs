@@ -337,6 +337,7 @@ fn sql_editor(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId, sql_tab: TabId) 
             (tab, sql_tab),
             workspace,
             &app.settings,
+            app.explain,
             &app.keymap,
             context.as_deref().map(|(_, context)| context),
         );

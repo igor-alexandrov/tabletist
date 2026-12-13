@@ -5,8 +5,8 @@ use tabletist_db::Driver;
 use tabletist_db::plan::Explain;
 
 use crate::backend::Command as Sent;
-use crate::model::{ConnTabId, Dialog};
-use crate::testing::{Harness, last_sent};
+use crate::model::{Action, ConnTabId, Dialog};
+use crate::testing::{Harness, last_sent, node};
 use crate::theme::Look;
 
 /// A SQL editor on PostgreSQL in `look` with `text` typed, the script
@@ -48,4 +48,117 @@ fn the_explain_keys_run_it_and_open_the_menu() {
     harness.press(Key::E, Modifiers::CTRL | Modifiers::SHIFT);
     harness.settle();
     assert!(matches!(harness.app.dialog, Some(Dialog::ExplainMenu(_))));
+}
+
+fn shows(harness: &mut Harness, text: &str) -> bool {
+    let tree = harness.settle();
+    harness.painted.iter().any(|(painted, _)| painted == text)
+        || node(&tree, text, egui::accesskit::Role::Button).is_some()
+}
+
+#[test]
+fn the_face_names_the_mode_picked_last_and_runs_it() {
+    for look in Look::ALL {
+        let (mut harness, _tab) = editor(look, "SELECT 1");
+        let face = |name: &str| {
+            if look.terminal {
+                name.to_lowercase()
+            } else {
+                name.to_owned()
+            }
+        };
+        assert!(
+            shows(&mut harness, &face("Explain analyze")),
+            "{}",
+            look.name
+        );
+        harness.app.explain = Explain::Estimate;
+        assert!(shows(&mut harness, &face("Explain")), "{}", look.name);
+        harness.click(&face("Explain"));
+        harness.settle();
+        assert_eq!(sent_text(&harness), "EXPLAIN SELECT 1", "{}", look.name);
+    }
+}
+
+#[test]
+fn there_is_no_button_off_postgres() {
+    for look in Look::ALL {
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        let _tab = harness.connect_fake();
+        harness.press(Key::T, Modifiers::COMMAND);
+        harness.settle();
+        assert!(!harness.has("Explain analyze") && !harness.has("explain analyze"));
+    }
+}
+
+#[test]
+fn the_menu_opens_from_its_chevron_and_picks_by_click_and_by_key() {
+    for look in Look::ALL {
+        let (mut harness, _tab) = editor(look, "SELECT 1");
+        let said = |text: &str| {
+            if look.terminal {
+                text.to_lowercase()
+            } else {
+                text.to_owned()
+            }
+        };
+        harness.click(&said("Explain mode"));
+        harness.settle();
+        assert!(
+            matches!(harness.app.dialog, Some(Dialog::ExplainMenu(_))),
+            "{}",
+            look.name
+        );
+        if look.terminal {
+            assert!(shows(&mut harness, "runs it · rolled back"));
+            assert!(shows(&mut harness, "estimates only · nothing runs"));
+            // The notes stand in one column, after names of two widths.
+            let left = |text: &str| harness.painted_rect(text).unwrap().left();
+            let (first, second) = (
+                left("runs it · rolled back"),
+                left("estimates only · nothing runs"),
+            );
+            assert!((first - second).abs() < 0.5, "{first} and {second}");
+            // j, then enter: the second row runs.
+            harness.frame(vec![egui::Event::Text("j".into())]);
+            harness.press(Key::Enter, Modifiers::NONE);
+        } else {
+            assert!(shows(
+                &mut harness,
+                "Runs it, measures time and rows, rolls it back."
+            ));
+            assert!(shows(&mut harness, "Estimates only. Nothing runs."));
+            // As the look writes ⌘E: Windows' is Ctrl+E.
+            let key = if look.name == Look::macos().name {
+                "⌘E"
+            } else {
+                "Ctrl+E"
+            };
+            let foot = format!("{key} runs the one with the check.");
+            assert!(shows(&mut harness, &foot), "{}", look.name);
+            harness.click("Explain");
+        }
+        harness.settle();
+        assert!(harness.app.dialog.is_none(), "{}", look.name);
+        assert_eq!(harness.app.explain, Explain::Estimate, "{}", look.name);
+        assert_eq!(sent_text(&harness), "EXPLAIN SELECT 1", "{}", look.name);
+    }
+}
+
+#[test]
+fn esc_closes_the_menu_and_runs_nothing() {
+    for look in Look::ALL {
+        let (mut harness, tab) = editor(look, "SELECT 1");
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        harness
+            .app
+            .apply(Action::OpenExplainMenu { tab, sql_tab: id });
+        harness.settle();
+        let sent = harness.app.backend.sent.len();
+        harness.press(Key::Escape, Modifiers::NONE);
+        harness.settle();
+        assert!(harness.app.dialog.is_none(), "{}", look.name);
+        assert_eq!(harness.app.backend.sent.len(), sent, "{}", look.name);
+    }
 }
