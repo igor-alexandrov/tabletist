@@ -8776,6 +8776,42 @@ value_tags   = true
     }
 
     #[test]
+    fn a_css_colour_function_shows_a_swatch_beside_its_text_as_stored() {
+        let mut harness = Harness::new();
+        harness.connect_fake();
+        harness.click("users");
+        let mut page = crate::testing::page(4, false);
+        let colors = [
+            ("rgb(58 123 213)", [58, 123, 213, 255]),
+            ("HSLA(270, 50%, 40%, 0.5)", [102, 51, 153, 128]),
+            ("oklch(50% 0.2 270deg)", [59, 81, 211, 255]),
+        ];
+        for (row, (text, _)) in colors.iter().enumerate() {
+            page.rows[row][1] = tabletist_db::Value::Text((*text).into());
+        }
+        // One that only holds a colour is text alone.
+        page.rows[3][1] = tabletist_db::Value::Text("on rgb(1 2 3)".into());
+        harness.answer_rows(page);
+        let swatches = |harness: &Harness, [r, g, b, a]: [u8; 4]| {
+            let color = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+            harness
+                .fills
+                .iter()
+                .filter(|(_, fill)| *fill == color)
+                .count()
+        };
+        harness.settle();
+        for (text, color) in colors {
+            assert_eq!(swatches(&harness, color), 1, "the grid's {text}");
+            assert!(harness.painted_color(text).is_some(), "{text} as stored");
+        }
+        assert_eq!(swatches(&harness, [1, 2, 3, 255]), 0);
+        harness.click("Row 3");
+        harness.settle();
+        assert_eq!(swatches(&harness, colors[2].1), 2, "and the row panel's");
+    }
+
+    #[test]
     fn a_huge_single_line_value_is_collapsed_in_the_row_panel() {
         let mut harness = Harness::new();
         harness.connect_fake();
