@@ -366,7 +366,7 @@ impl App {
             _ => {
                 let refused = Refusal::PolicyNeedsFixing.to_string();
                 if let Some(ask) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut()) {
-                    ask.phase = AskPhase::Failed(AskFailure::Schema(refused));
+                    ask.phase = AskPhase::Failed(AskFailure::Refused(refused));
                 }
                 return;
             }
@@ -1114,7 +1114,7 @@ mod tests {
         let refused = Refusal::PolicyNeedsFixing.to_string();
         assert_eq!(
             phase(&harness, tab, id),
-            Some(&AskPhase::Failed(AskFailure::Schema(refused)))
+            Some(&AskPhase::Failed(AskFailure::Refused(refused)))
         );
         // The line stays, and Enter again is refused again.
         harness.app.apply(Action::SendAsk { tab, sql_tab: id });
@@ -1138,7 +1138,7 @@ mod tests {
         assert!(asks(&harness).is_empty());
         assert!(matches!(
             phase(&harness, tab, id),
-            Some(AskPhase::Failed(AskFailure::Schema(_)))
+            Some(AskPhase::Failed(AskFailure::Refused(_)))
         ));
     }
 
