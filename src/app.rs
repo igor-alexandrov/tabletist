@@ -8444,9 +8444,10 @@ impl App {
         // not the person's to run until they accepted it: Run and Run all
         // leave it out, as Accept and run does.
         if let Some(block) = sql.suggested().filter(|block| block.changes_data) {
-            // By where it ends: a comment the script ends with is the
-            // start of the block's statement.
-            statements.retain(|statement| statement.end <= block.added.start);
+            // By where its text ends: a comment the script ends with is
+            // the start of the block's statement, and the `;` put after a
+            // script that had none stands inside what was added.
+            statements.retain(|statement| statement.range.end <= block.added.start);
         }
         if statements.is_empty() {
             return;

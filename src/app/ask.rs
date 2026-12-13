@@ -1420,6 +1420,19 @@ mod tests {
         assert_eq!(runs(&harness), [["select 1"]]);
         // The block still waits for its answer.
         assert!(sql(&harness, tab, id).suggested().is_some());
+        // A script with no `;` of its own still runs: the one put after
+        // it is the block's.
+        let (mut harness, tab, id) = editor();
+        suggested(
+            &mut harness,
+            tab,
+            id,
+            "select 1",
+            "delete from users;",
+            true,
+        );
+        harness.app.apply(run(true));
+        assert_eq!(runs(&harness), [["select 1"]]);
         // A comment the script ends with joins the block's statement,
         // which is the block's all the same.
         for script in ["-- inspect users", "select 1;\n-- inspect users"] {
