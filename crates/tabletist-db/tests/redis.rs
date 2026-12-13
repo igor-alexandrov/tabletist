@@ -2,7 +2,6 @@
 //! (`fixtures::redis_server`), seeded with the Bookshop's keys. Without the
 //! binary each test prints "skipped" and passes.
 
-use std::net::TcpListener;
 use std::time::Duration;
 
 use tabletist_db::fixtures::redis_server::TestServer;
@@ -134,10 +133,11 @@ async fn an_acl_user_without_scan_is_told() {
 
 #[tokio::test]
 async fn nothing_listening_is_a_refusal() {
-    let port = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    // Bound and never listening. A listener dropped here could still answer:
+    // a server another test is starting holds a copy of it for a moment.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = socket.local_addr().unwrap().port();
     let error = open(&ConnectSpec::redis("127.0.0.1", port), &Secrets::default())
         .await
         .err()
