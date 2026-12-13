@@ -465,15 +465,12 @@ pub(super) fn band(
     let corner = CornerRadius::same(RADIUS);
     ui.painter()
         .set(ground, Shape::rect_filled(bar, corner, palette.window));
-    // With the keyboard, the accent's line, and its halo where the keys
-    // are shown: not where no provider is set up, whose field takes no
-    // line.
-    let line = match lined && response.has_focus() {
-        true => palette.accent,
-        false => palette.border,
-    };
+    // The field's own border. With the keyboard shown, `focus` draws the
+    // accent's edge and its halo over it: not where no provider is set
+    // up, whose field takes no line.
+    let border = Stroke::new(1.0, palette.border);
     ui.painter()
-        .rect_stroke(bar, corner, Stroke::new(1.0, line), StrokeKind::Inside);
+        .rect_stroke(bar, corner, border, StrokeKind::Inside);
     let ring = match lined {
         true => Ring::Field { radius: RADIUS },
         false => Ring::Own,
