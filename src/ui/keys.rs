@@ -607,6 +607,40 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             enter_breaks: list.enter_is_a_line_break(&sql.text),
         })
     });
+    // Its suggested block, while the script is still the one the block was
+    // put under: one the script has moved on from has no keys. Nor has
+    // one whose Ask field is about to take the keyboard: Enter and Esc
+    // are the field's then (with the keyboard in the field, the editor
+    // does not have it).
+    // A block that has just landed has its keys as well, while the script
+    // takes the keyboard: in the frame it is asked to (the keyboard is
+    // still where the Ask field was), and in the next, where egui lets go
+    // of the keyboard on Esc before the editor's say on that key is read
+    // (it is read a frame late). Discarding gives the editor the
+    // keyboard again. Not while the keyboard is somewhere else (the `:`
+    // prompt, another field): the script does not take it from there, and
+    // Esc and Tab are that field's.
+    let suggesting = sql.filter(|&(tab, id)| {
+        let editor = crate::ui::sql_text::editor_id(tab, id);
+        let let_go =
+            ctx.memory(|memory| memory.had_focus_last_frame(editor) && memory.focused().is_none());
+        app.workspace(tab)
+            .and_then(|workspace| workspace.sql_tab(id))
+            .is_some_and(|sql| {
+                let takes = (sql.focus_editor || sql.pending_block.is_some())
+                    && crate::ui::sql_text::keyboard_is_free(ctx, tab, id);
+                let landing = takes || let_go;
+                sql.suggested().is_some()
+                    && !sql.ask.as_ref().is_some_and(|ask| ask.focus)
+                    && (in_editor.is_some() || (landing && app.dialog.is_none()))
+            })
+    });
+    // Its Ask field has the keyboard, or takes it as this frame is drawn.
+    let asking = sql.is_some_and(|(tab, id)| {
+        app.workspace(tab)
+            .and_then(|workspace| workspace.sql_tab(id))
+            .is_some_and(|sql| crate::ui::ask::has_keyboard(ctx, tab, sql))
+    });
     // Space flips a boolean cell where the grid has the keys and the cell
     // can be edited. Everywhere else it is no key.
     let flips = object
@@ -814,6 +848,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         if let Some(editor) = in_editor {
             completion_keys(input, editor, completing, (keymap, layout), &mut actions);
         }
+        // Then the suggested block's, which the list's keys come before:
+        // the editor's own Tab, Run and Esc come after them.
+        if let Some(editor) = suggesting {
+            suggestion_keys(input, editor, (keymap, layout), &mut actions);
+        }
         // The foreign key picker's keys, by the same rule.
         if let Some((tab, id)) = picking {
             picker_keys(input, (tab, id), (keymap, layout), &mut actions);
@@ -828,10 +867,22 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             // Running works while typing: the editor never sees these. A
             // held chord runs once, or each repeat would cancel the run
             // before it.
+            // Not from the Ask field: the chords are taken there and run
+            // nothing, of the script or of a block.
             for (command, all) in [(Command::RunAll, true), (Command::RunStatement, false)] {
-                if on(input, command, Scope::SqlEditor).fresh {
+                if on(input, command, Scope::SqlEditor).fresh && !asking {
                     actions.push(Action::RunSql { tab, sql_tab, all });
                 }
+            }
+            // Ask, with the keyboard in the script and the assistant on:
+            // anywhere else the chord is the pane's or the field's own
+            // (Omarchy's `ctrl+k` goes a pane up, and deletes to a
+            // line's end). A fresh press: held, it asks once.
+            if in_editor.is_some()
+                && app.settings.ai_enabled
+                && on(input, Command::AskAi, Scope::SqlEditor).fresh
+            {
+                actions.push(Action::AskAi { tab, sql_tab });
             }
             // The chord that formats the script, in the looks that have
             // one: Omarchy's key is a letter, read with the letters.
@@ -1941,6 +1992,35 @@ fn completion_keys(
     }
 }
 
+/// The keys of the block the assistant suggested under the script of
+/// `editor`, which has the keyboard: accept, accept and run, discard.
+/// Which keys is the keymap's to say. They are taken from the frame, held
+/// or not, so the editor never reads them as its Tab, its Run or its Esc;
+/// a fresh press alone acts, or a held key would go on to the editor once
+/// the block is gone.
+fn suggestion_keys(
+    input: &mut egui::InputState,
+    (tab, sql_tab): (ConnTabId, TabId),
+    (keymap, layout): (&Keymap, Layout),
+    actions: &mut Vec<Action>,
+) {
+    let mut fresh =
+        |command: Command| asked(input, keymap, layout, command, Scope::SqlEditor, false).fresh;
+    // Accept and run first: of two in a frame, the plain accept would
+    // leave nothing to run.
+    if fresh(Command::AcceptAiAndRun) {
+        let run = true;
+        actions.push(Action::AcceptAi { tab, sql_tab, run });
+    }
+    if fresh(Command::AcceptAi) {
+        let run = false;
+        actions.push(Action::AcceptAi { tab, sql_tab, run });
+    }
+    if fresh(Command::DiscardAi) {
+        actions.push(Action::DiscardAi { tab, sql_tab });
+    }
+}
+
 /// Whether `event` puts text into the field that has the keyboard: typed
 /// text, as the SQL editor takes it, or a paste.
 fn inserts_text(event: &egui::Event) -> bool {
@@ -2811,7 +2891,23 @@ fn was_editing_id() -> egui::Id {
 /// outside it.
 pub fn after_frame(ctx: &egui::Context) {
     let editing = ctx.text_edit_focused();
-    ctx.data_mut(|data| data.insert_temp(was_editing_id(), editing));
+    let had = ctx.memory(|memory| memory.focused());
+    ctx.data_mut(|data| {
+        data.insert_temp(was_editing_id(), editing);
+        data.insert_temp(had_keyboard_id(), had);
+    });
+}
+
+fn had_keyboard_id() -> egui::Id {
+    egui::Id::unique("had-keyboard")
+}
+
+/// What had the keyboard once the last frame was drawn: egui takes it
+/// away on Escape before the next frame reads anything, so the keyboard
+/// being nowhere now does not say it was nowhere as the key was pressed.
+pub(crate) fn had_keyboard(ctx: &egui::Context) -> Option<egui::Id> {
+    ctx.data(|data| data.get_temp::<Option<egui::Id>>(had_keyboard_id()))
+        .flatten()
 }
 
 /// The commands of the letters every look reads before anything else

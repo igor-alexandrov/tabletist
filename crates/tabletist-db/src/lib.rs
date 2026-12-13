@@ -367,6 +367,9 @@ impl Connection {
     /// database says where it comes from, answers [`agent::MASKED`] in
     /// every row, and is marked so ([`agent::Answer::masked`]).
     ///
+    /// Where the administrator's policy could not be read
+    /// ([`agent::Sources::policy_unread`]) every read is refused.
+    ///
     /// The future must be awaited to its end, as [`Self::run_script`]'s.
     pub async fn run_agent_read(
         &self,
@@ -379,6 +382,11 @@ impl Connection {
             return Err(Error::query(
                 "the statement was checked for another kind of database",
             ));
+        }
+        // No rule of a policy that could not be read is among the
+        // sources, so no engine's check would stop the read.
+        if sources.policy_unread {
+            return Err(Error::Agent(agent::Refusal::PolicyNeedsFixing));
         }
         let (outcome, masked) = match &self.inner {
             Inner::Sqlite(conn) => conn.run_read(read, limits, sources, stop).await,

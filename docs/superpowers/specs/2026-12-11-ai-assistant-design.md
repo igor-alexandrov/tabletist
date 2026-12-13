@@ -132,8 +132,11 @@ rendered.
 
 ### What may be sent
 
-- **Schema** (tables, columns, types, keys) is always what Ask sends, and
-  the only thing by default.
+- **Schema** (tables, columns, types, keys), the request as typed and
+  **the whole script in the editor** are what Ask sends by default
+  (decision 6). The script goes as it stands: a value or a name written
+  in it goes with it, a hidden table's name and a masked column's value
+  among them.
 - **Query plans** and **error text** are sent when the person asks about
   one. On production, literal values in a plan and quoted values in an
   error are replaced with `$1, $2…` before sending.
@@ -144,7 +147,8 @@ rendered.
   tables hidden from agents, and the values of masked columns (a masked
   column's name and type are sent). The same hidden and masked rules that
   bind agents bind the assistant; one function builds the payload and
-  applies them.
+  applies them. They bind what the app reads from the database, not what
+  the person wrote in the request or the script.
 - Every request, with exactly what was attached, is a row in the Agents
   tab's Log under "Assistant".
 - The managed policy can turn the assistant off for a rule, or cap what is
@@ -251,3 +255,8 @@ Each run ships alone and gets its own plan.
    typed. Rationale: standing rule; the app never leans on a classifier.
 5. **Nothing here decides by a statement's name.** Rationale: Igor,
    2026-11-11: "We will not rely on statement names. Never."
+6. **Ask sends the whole script in the editor with the request.** A value
+   the script holds goes with it; the hidden and masked rules bind the
+   schema, not the script. Rationale: Igor, 2026-12-13, "Keep sending it",
+   to a review of PR 447 that asked for the script to stay local unless
+   opted in.

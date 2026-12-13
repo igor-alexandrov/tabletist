@@ -401,6 +401,7 @@ impl Live {
             // scenes are of a SQL database: no Redis.
             Command::StopCheck { .. }
             | Command::DescribeResultTable { .. }
+            | Command::Ask { .. }
             | Command::Redis { .. }
             | Command::Close { .. }
             | Command::Cancel { .. }

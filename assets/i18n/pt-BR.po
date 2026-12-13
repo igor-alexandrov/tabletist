@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-11 15:06-0500\n"
+"POT-Creation-Date: 2026-12-13 00:24-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -804,7 +804,7 @@ msgstr "Permitir gravações ou executar novamente"
 msgid "Apply large editor"
 msgstr "Aplicar o editor grande"
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/menu.rs
 msgid "Ask AI"
 msgstr "Perguntar à IA"
 
@@ -3622,7 +3622,7 @@ msgid_plural "{n} connections"
 msgstr[0] "{n} conexão"
 msgstr[1] "{n} conexões"
 
-#: src/ui/agents.rs
+#: src/ui/agents.rs src/ui/ask.rs
 #, rust-format
 msgid "{n} table"
 msgid_plural "{n} tables"
@@ -3640,6 +3640,263 @@ msgstr[1] "{n} tabelas descritas"
 #, rust-format
 msgid "{what} returned"
 msgstr "retornou {what}"
+
+#. Translators: {phrase} is a few words of the person's request,
+#. {reading} the column or condition they were read as.
+#: src/ui/ask.rs
+#, rust-format
+msgid "\"{phrase}\" → {reading}"
+msgstr "“{phrase}” → {reading}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "+ about {n} table name"
+msgid_plural "+ about {n} table names"
+msgstr[0] "+ cerca de {n} nome de tabela"
+msgstr[1] "+ cerca de {n} nomes de tabelas"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "+ {n} table name"
+msgid_plural "+ {n} table names"
+msgstr[0] "+ {n} nome de tabela"
+msgstr[1] "+ {n} nomes de tabelas"
+
+#: src/ui/ask.rs
+msgid "Accept"
+msgstr "Aceitar"
+
+#: src/ui/ask.rs
+msgid "Accept and run"
+msgstr "Aceitar e executar"
+
+#: src/ui/ask.rs
+msgid ""
+"Add your Anthropic API key. Your request, the editor's script and the schema "
+"are sent, never rows of your tables. OpenAI and local models are coming soon."
+msgstr ""
+"Adicione a sua chave de API da Anthropic. São enviados o seu pedido, o "
+"script do editor e o esquema, nunca as linhas das suas tabelas. OpenAI e "
+"modelos locais chegam em breve."
+
+#: src/ui/ask.rs
+msgid "Assumed"
+msgstr "Suposições"
+
+#: src/ui/ask.rs
+msgid "Claude · your API key"
+msgstr "Claude · sua chave de API"
+
+#: src/ui/ask.rs
+msgid "Connect an AI provider to write queries in plain language"
+msgstr "Conecte um provedor de IA para escrever consultas em linguagem natural"
+
+#: src/ui/ask.rs
+msgid "Context"
+msgstr "Contexto"
+
+#: src/ui/ask.rs
+msgid "Describe the query you want…"
+msgstr "Descreva a consulta que você quer…"
+
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "Discard"
+msgstr "Descartar"
+
+#: src/ui/ask.rs
+msgid "Explain and the plan tree work without AI."
+msgstr "O Explain e a árvore do plano funcionam sem IA."
+
+#: src/ui/ask.rs
+msgid "Not now"
+msgstr "Agora não"
+
+#: src/ui/ask.rs
+msgid "Set up AI…"
+msgstr "Configurar IA…"
+
+#: src/ui/ask.rs
+msgid "The API key could not be read."
+msgstr "Não foi possível ler a chave de API."
+
+#: src/ui/ask.rs
+msgid "The answer could not be read."
+msgstr "Não foi possível ler a resposta."
+
+#: src/ui/ask.rs
+msgid "The answer was cut off before it was finished."
+msgstr "A resposta foi cortada antes de terminar."
+
+#: src/ui/ask.rs
+msgid "The assistant declined this request."
+msgstr "O assistente recusou este pedido."
+
+#: src/ui/ask.rs
+msgid "The provider answered with an error."
+msgstr "O provedor respondeu com um erro."
+
+#: src/ui/ask.rs
+msgid "The provider could not be reached."
+msgstr "Não foi possível alcançar o provedor."
+
+#: src/ui/ask.rs
+msgid "The provider did not answer in time."
+msgstr "O provedor não respondeu a tempo."
+
+#: src/ui/ask.rs
+msgid "The provider refused the API key."
+msgstr "O provedor recusou a chave de API."
+
+#: src/ui/ask.rs
+msgid "The provider's rate limit was reached. Try again in a moment."
+msgstr ""
+"O limite de requisições do provedor foi atingido. Tente de novo em instantes."
+
+#: src/ui/ask.rs
+msgid "The tables' schema could not be read."
+msgstr "Não foi possível ler o esquema das tabelas."
+
+#: src/ui/ask.rs
+msgid "This statement changes data. Accept it, then run it yourself."
+msgstr "Esta instrução altera dados. Aceite e depois execute você mesmo."
+
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "accept"
+msgstr "aceitar"
+
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "accept + run"
+msgstr "aceitar + executar"
+
+#: src/ui/ask.rs
+msgid ""
+"add your anthropic key in settings › ai assistant. your request, the "
+"editor's script and the schema are sent, never rows of your tables."
+msgstr ""
+"adicione a sua chave da anthropic em configurações › assistente de ia. são "
+"enviados o seu pedido, o script do editor e o esquema, nunca as linhas das "
+"suas tabelas."
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "asking… {esc} cancel"
+msgstr "perguntando… {esc} cancelar"
+
+#. Translators: {phrase} is a few words of the person's
+#. request, {reading} the column or condition they were
+#. read as.
+#: src/ui/ask.rs
+#, rust-format
+msgid "assumed: {phrase} → {reading}"
+msgstr "suposição: {phrase} → {reading}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "assumed: {reading}"
+msgstr "suposição: {reading}"
+
+#. Translators: a key hint, what Esc does to a statement the AI
+#. assistant suggested: takes it out of the script.
+#: src/ui/ask.rs
+msgctxt "a suggested statement"
+msgid "drop"
+msgstr "descartar"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "guess: {reading} · values are not sent, check it"
+msgstr "palpite: {reading} · os valores não são enviados, confira"
+
+#: src/ui/ask.rs
+msgid "hidden tables and masked values are never sent"
+msgstr "tabelas ocultas e valores mascarados nunca são enviados"
+
+#: src/ui/ask.rs
+msgid "no ai provider yet"
+msgstr "nenhum provedor de ia ainda"
+
+#: src/ui/ask.rs
+msgid "not now"
+msgstr "agora não"
+
+#: src/ui/ask.rs
+msgid "open settings"
+msgstr "abrir configurações"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "schema of {n} table"
+msgid_plural "schema of {n} tables"
+msgstr[0] "esquema de {n} tabela"
+msgstr[1] "esquema de {n} tabelas"
+
+#: src/ui/ask.rs
+msgid "schema only"
+msgstr "só o esquema"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "sent: {what} · {tokens} tokens"
+msgstr "enviado: {what} · {tokens} tokens"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "writing… {esc} cancel"
+msgstr "escrevendo… {esc} cancelar"
+
+#. Translators: {assumed} is what the assistant took for granted,
+#. such as "ebook" → kind = 'ebook'.
+#: src/ui/ask.rs
+#, rust-format
+msgid "{assumed} · a guess: values are not sent"
+msgstr "{assumed} · um palpite: os valores não são enviados"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{enter} ask again · {esc} close"
+msgstr "{enter} perguntar de novo · {esc} fechar"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{enter} ask · {esc} close"
+msgstr "{enter} perguntar · {esc} fechar"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{names}, schema only"
+msgstr "{names}, só o esquema"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} table name"
+msgid_plural "{n} table names"
+msgstr[0] "{n} nome de tabela"
+msgstr[1] "{n} nomes de tabelas"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} table, schema only"
+msgid_plural "{n} tables, schema only"
+msgstr[0] "{n} tabela, só o esquema"
+msgstr[1] "{n} tabelas, só o esquema"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{schema} · {in} tokens in · {out} out · {took}"
+msgstr "{schema} · {in} tokens de entrada · {out} de saída · {took}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{tables} and {names}"
+msgstr "{tables} e {names}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{tables} and {names}, schema only"
+msgstr "{tables} e {names}, só o esquema"
 
 #: src/ui/attach_list.rs
 #, rust-format
@@ -11349,6 +11606,14 @@ msgid "A run that changes data is committed when every statement succeeds."
 msgstr ""
 "Uma execução que altera dados recebe commit quando todas as instruções dão "
 "certo."
+
+#: src/ui/sql_editor.rs
+msgid "Ask"
+msgstr "Perguntar"
+
+#: src/ui/sql_editor.rs
+msgid "Ask in plain language"
+msgstr "Perguntar em linguagem natural"
 
 #: src/ui/sql_editor.rs
 msgid "Every query runs in a read-only transaction that is rolled back"

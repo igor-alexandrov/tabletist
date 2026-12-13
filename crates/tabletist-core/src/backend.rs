@@ -19,6 +19,7 @@ use crate::connections::SavedConnections;
 use crate::secrets::{Keyring, SecretString};
 
 mod agents;
+mod ask;
 mod assistant;
 pub mod attach;
 pub mod export;
@@ -30,6 +31,7 @@ pub use agents::{
     Agentable, AgentsCommand, AgentsEvent, AppGateway, LOG_PAGE, LeftOut, agent_names, agentable,
     reach_attachments, reaching,
 };
+pub use ask::{AskAnswered, AskFailure, AskJob};
 pub use assistant::{AssistantCommand, AssistantEvent, KeyFrom, TestFailed, Tested};
 pub use history::{HistoryCommand, HistoryEvent};
 pub use redis::{RedisAnswer, RedisAsk};
@@ -64,7 +66,8 @@ pub struct SessionId(pub u64);
 pub struct RequestId(pub u64);
 
 /// What the UI asks the backend to do. `Secrets` prints as `Secrets { .. }`,
-/// and a script's statements print without their text.
+/// a script's statements print without their text, and an Ask without
+/// its script and its words.
 #[derive(Debug)]
 pub enum Command {
     Connect {
@@ -238,6 +241,18 @@ pub enum Command {
         /// The transaction the script runs in: read-only and rolled back,
         /// or read-write and committed when every statement succeeded.
         mode: ScriptMode,
+    },
+    /// Ask the assistant for a statement (see [`AskJob`]): the tables the
+    /// request names are described on this session, in its turn as a
+    /// `Describe` is, and the request is then sent to the provider while
+    /// the session runs its next command. Answered with one
+    /// [`Event::Asked`]. A `Cancel` stops it wherever it is: in the queue,
+    /// reading the catalog, or waiting for the provider, whose answer is
+    /// then dropped.
+    Ask {
+        session: SessionId,
+        request: RequestId,
+        ask: Box<AskJob>,
     },
     /// The server's name and version, for the SQL editor's footer.
     ServerVersion {
@@ -602,6 +617,14 @@ pub enum Event {
         result: Result<ScriptOutcome, Error>,
         /// Who stopped the run, when a stop ended it.
         cancel: Option<CancelReason>,
+    },
+    /// An `Ask` ended: the assistant's answer, or why there is none. One
+    /// a Cancel stopped is [`AskFailure::Cancelled`], and nothing follows
+    /// it.
+    Asked {
+        session: SessionId,
+        request: RequestId,
+        result: Result<AskAnswered, AskFailure>,
     },
     ServerVersion {
         session: SessionId,
@@ -2318,6 +2341,8 @@ struct Worker {
     /// The checks in full that Files Tests run, by their Test: aborting
     /// one drops its session, which stops DuckDB's statement.
     checks: HashMap<RequestId, tokio::task::AbortHandle>,
+    /// The Asks whose answer the provider still owes, of every session.
+    asks: ask::Asks,
     #[cfg(test)]
     watched: Watched,
 }
@@ -2327,6 +2352,7 @@ impl Worker {
         let (ready, ready_rx) = tokio_mpsc::unbounded_channel();
         let worker = Self {
             agents: agents::Agents::new(keyring.clone()),
+            asks: ask::Asks::new(keyring.clone()),
             outbox,
             keyring,
             saves: Saves::default(),
@@ -2431,6 +2457,7 @@ impl Worker {
                 let outbox = self.outbox.clone();
                 let ready = self.ready.clone();
                 let keyring = self.keyring.clone();
+                let asks = self.asks.clone();
                 tokio::spawn(async move {
                     let started = tokio::time::Instant::now();
                     let filled =
@@ -2470,6 +2497,7 @@ impl Worker {
                             commands,
                             stopped,
                             Arc::clone(&running),
+                            asks,
                             outbox,
                         ));
                         (
@@ -2667,6 +2695,11 @@ impl Worker {
                         fail(&self.outbox, command, lost());
                     }
                 }
+                // An Ask that waits for its key or its answer is over.
+                // After the session is marked closed: one still reading
+                // the catalog sees that as it comes to wait, under the
+                // same lock, and waits for nothing.
+                self.asks.close(session);
             }
             Command::Cancel { session, request } => {
                 if let Some(handle) = self.sessions.get(&session) {
@@ -2686,6 +2719,12 @@ impl Worker {
                         waiting.insert(at, rest);
                     }
                 }
+                // An Ask past its session's part waits for the provider,
+                // and is stopped there, whatever became of its session.
+                // After the session's own cancel: an Ask that moves on
+                // between the two is found by one of them (see
+                // `ask::run`).
+                self.asks.stop(session, request);
             }
             Command::LoadSecret { request, account } => {
                 // Queued on the keyring thread now, so it runs after any
@@ -2924,6 +2963,7 @@ fn session_of(command: &Command) -> SessionId {
         | Command::Write { session, .. }
         | Command::ListDatabases { session, .. }
         | Command::RunSql { session, .. }
+        | Command::Ask { session, .. }
         | Command::ServerVersion { session, .. }
         | Command::SessionZone { session, .. }
         | Command::Redis { session, .. } => *session,
@@ -3001,6 +3041,7 @@ fn requests_of(command: &Command) -> Vec<RequestId> {
         | Command::Write { request, .. }
         | Command::ListDatabases { request, .. }
         | Command::RunSql { request, .. }
+        | Command::Ask { request, .. }
         | Command::ServerVersion { request, .. }
         | Command::SessionZone { request, .. }
         | Command::Redis { request, .. } => vec![*request],
@@ -3150,6 +3191,13 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
             result: Err(error),
             cancel: None,
         },
+        Command::Ask {
+            session, request, ..
+        } => Event::Asked {
+            session,
+            request,
+            result: Err(AskFailure::of(&error)),
+        },
         Command::ServerVersion { session, request } => Event::ServerVersion {
             session,
             request,
@@ -3297,6 +3345,7 @@ async fn run_session(
     commands: tokio_mpsc::UnboundedReceiver<Command>,
     mut stop: tokio::sync::oneshot::Receiver<()>,
     running: Arc<Mutex<Running>>,
+    asks: ask::Asks,
     outbox: Outbox,
 ) {
     let mut end = SessionEnd::new(session, Arc::clone(&running), commands, outbox.clone());
@@ -3367,6 +3416,7 @@ async fn run_session(
                         | Command::Open { .. }
                         | Command::ReadDdl { .. }
                         | Command::Lookup { .. }
+                        | Command::Ask { .. }
                 );
             }
             skipped
@@ -3599,6 +3649,21 @@ async fn run_session(
                     cancel,
                 });
                 lost
+            }
+            Command::Ask {
+                session,
+                request,
+                ask,
+            } => {
+                ask::run(
+                    &connection,
+                    &running,
+                    &asks,
+                    &outbox,
+                    (*session, *request),
+                    ask,
+                )
+                .await
             }
             Command::ServerVersion { session, request } => {
                 let result = connection.server_version().await;
@@ -5452,6 +5517,7 @@ mod tests {
                 commands,
                 stopped,
                 Arc::clone(&handle.running),
+                ask::Asks::new(Keyring::memory()),
                 outbox.clone(),
             ));
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -6065,6 +6131,7 @@ mod tests {
                 commands,
                 stopped,
                 Arc::clone(&running),
+                ask::Asks::new(Keyring::memory()),
                 outbox,
             ));
             drop(queue);
@@ -6118,6 +6185,7 @@ mod tests {
             commands,
             stopped,
             Arc::clone(&handle.running),
+            ask::Asks::new(Keyring::memory()),
             outbox,
         ));
         (dir, handle, task)
@@ -8597,6 +8665,7 @@ mod tests {
                 commands,
                 stopped,
                 Arc::clone(&handle.running),
+                ask::Asks::new(Keyring::memory()),
                 outbox,
             ));
             // The loop ends by itself: nobody closed the session.
