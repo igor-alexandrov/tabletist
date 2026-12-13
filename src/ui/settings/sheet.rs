@@ -1660,6 +1660,19 @@ fn font_menu(
     });
 }
 
+/// The data font's control on Settings › Changed, which lists the size as
+/// a row of its own: the face's menu alone.
+pub(super) fn face_control(
+    ui: &mut Ui,
+    settings: &Settings,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    let name = said(ui.ctx(), skin.look, skin.locale, label(OptionId::Font));
+    let width = ui.available_width().clamp(FONT_MENU_MIN, FONT_MENU);
+    font_menu(ui, (&name, width, None), settings, skin, actions);
+}
+
 /// The interface scale: a menu of every scale, each with the size of the
 /// body text it comes to (`125% · 16 px text`), read out in words (`125
 /// percent, 16 pixel text`).

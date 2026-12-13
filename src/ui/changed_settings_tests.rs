@@ -831,3 +831,59 @@ fn the_ai_assistant_s_switch_is_listed_under_its_pane_and_resets() {
     // lists none of them, and Reset all leaves them as a reset does.
     assert!(!harness.has("API key"));
 }
+
+#[test]
+fn the_data_font_s_size_is_listed_and_reset_as_a_row_of_its_own() {
+    let size = crate::settings::FontSizes::of(false).all()[0];
+    let open = |look: Look| {
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        harness
+            .app
+            .apply(Action::SetOption(OptionValue::FontSize(Some(size))));
+        harness.app.apply(Action::SetOption(OptionValue::Font(Some(
+            "JetBrains Mono".to_owned(),
+        ))));
+        harness.app.apply(Action::ShowSettings);
+        harness.settle();
+        harness
+    };
+    let resets = |harness: &mut Harness, what: &str| {
+        let tree = harness.settle();
+        crate::testing::labels(&tree)
+            .into_iter()
+            .filter(|label| label.starts_with(&format!("Reset {what} to ")))
+            .count()
+    };
+    // macOS: the face and the size, each a row, each with its control.
+    let mut harness = open(Look::macos());
+    assert!(harness.has("Changed, 2"));
+    assert_eq!(resets(&mut harness, "Data font"), 1);
+    assert_eq!(resets(&mut harness, "Data font size"), 1);
+    let tree = harness.settle();
+    let menus = tree
+        .nodes
+        .iter()
+        .filter(|(_, node)| {
+            node.role() == egui::accesskit::Role::ComboBox && node.label() == Some("Data font size")
+        })
+        .count();
+    assert_eq!(menus, 1, "the face's row has no size menu of its own");
+    // Reset all resets the size with the rest.
+    harness.click("Reset all…");
+    harness.click("Reset 2");
+    assert_eq!(harness.app.settings.font_size, None);
+    assert_eq!(harness.app.settings.font, None);
+    // Windows draws data in the interface's face: the size alone.
+    let mut harness = open(Look::standard());
+    assert!(harness.has("Changed, 1"));
+    assert_eq!(resets(&mut harness, "Data font"), 0);
+    assert_eq!(resets(&mut harness, "Data font size"), 1);
+    let tree = harness.settle();
+    let reset = crate::testing::labels(&tree)
+        .into_iter()
+        .find(|label| label.starts_with("Reset Data font size to "))
+        .unwrap();
+    harness.click(&reset);
+    assert_eq!(harness.app.settings.font_size, None);
+}

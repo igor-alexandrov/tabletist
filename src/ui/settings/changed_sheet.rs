@@ -433,13 +433,14 @@ fn option_row(
         .max_rect(place)
         .layout(egui::Layout::left_to_right(egui::Align::Center));
     let mut cell = ui.new_child(builder);
-    super::sheet::control(
-        &mut cell,
-        (option, None),
-        &context.asked.shown,
-        skin,
-        actions,
-    );
+    let shown = &context.asked.shown;
+    // The data font's size is a row of its own here: the face's row has
+    // its menu alone.
+    if option == OptionId::Font {
+        super::sheet::face_control(&mut cell, shown, skin, actions);
+    } else {
+        super::sheet::control(&mut cell, (option, None), shown, skin, actions);
+    }
     let width = cell.min_rect().width();
     context.widest.set(context.widest.get().max(width));
     // Tab reaches a control of a row scrolled out of view: the row comes

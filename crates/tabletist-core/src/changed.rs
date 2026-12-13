@@ -23,31 +23,37 @@ impl ChangedRow {
 }
 
 /// The options the look's own pane has a control for, in its order: the
-/// sheet's rows (macOS, Windows) or the terminal screen's.
-fn options_of(pane: SettingsPane, terminal: bool) -> Vec<OptionId> {
-    if terminal {
-        pane.rows()
+/// sheet's rows (macOS, Windows) or the terminal screen's. The sheet's
+/// data font row has the face's menu and the size's beside it: here each
+/// is a row of its own. Windows draws data in the interface's face, and
+/// has the size's alone.
+fn options_of(pane: SettingsPane, seen: Seen) -> Vec<OptionId> {
+    if seen.terminal {
+        return pane
+            .rows()
             .iter()
             .filter_map(|row| SettingsRow::option(*row))
-            .collect()
-    } else {
-        pane.sheet_options()
+            .collect();
     }
+    pane.sheet_options()
+        .into_iter()
+        .flat_map(|option| match option {
+            OptionId::Font if seen.face => vec![OptionId::Font, OptionId::FontSize],
+            OptionId::Font => vec![OptionId::FontSize],
+            option => vec![option],
+        })
+        .collect()
 }
 
 /// Every row the pane could list, in order: General's, Appearance's and
 /// Editor's options, the shortcuts, then Agents' and Updates' options.
-fn candidates(keymap: &Keymap, layout: Layout, terminal: bool) -> Vec<ChangedRow> {
+fn candidates(keymap: &Keymap, seen: Seen) -> Vec<ChangedRow> {
     let mut rows = Vec::new();
     for pane in SettingsPane::listed() {
         if *pane == SettingsPane::Keyboard {
-            rows.extend(keymap.rows(layout).into_iter().map(ChangedRow::Key));
+            rows.extend(keymap.rows(seen.layout).into_iter().map(ChangedRow::Key));
         } else {
-            rows.extend(
-                options_of(*pane, terminal)
-                    .into_iter()
-                    .map(ChangedRow::Option),
-            );
+            rows.extend(options_of(*pane, seen).into_iter().map(ChangedRow::Option));
         }
     }
     rows
@@ -55,12 +61,15 @@ fn candidates(keymap: &Keymap, layout: Layout, terminal: bool) -> Vec<ChangedRow
 
 /// How the pane sees the settings: in the look drawn, with its keys and
 /// whether it is the terminal's, and with an unset look taken for `own`,
-/// the look the OS draws when none is chosen.
+/// the look the OS draws when none is chosen. `face` is whether the look
+/// lets the data's face be picked: macOS's draws data in a face of its
+/// own, Windows's in the interface's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Seen {
     pub layout: Layout,
     pub terminal: bool,
     pub own: LookChoice,
+    pub face: bool,
 }
 
 impl Seen {
@@ -70,6 +79,7 @@ impl Seen {
             layout: Layout::of(look),
             terminal: look.terminal,
             own: LookChoice::of_platform(),
+            face: !look.terminal && look.faces.typeface == crate::theme::Typeface::Plex,
         }
     }
 
@@ -98,7 +108,7 @@ fn differs_seen(
 /// The rows that differ now, in order.
 pub fn rows_now(settings: &Settings, keymap: &Keymap, seen: Seen) -> Vec<ChangedRow> {
     let (now, default) = (seen.settled(settings), seen.settled(&Settings::default()));
-    candidates(keymap, seen.layout, seen.terminal)
+    candidates(keymap, seen)
         .into_iter()
         .filter(|row| differs_seen(*row, (&now, &default), keymap, seen.layout))
         .collect()
@@ -113,7 +123,7 @@ pub fn listed(
     kept: &[ChangedRow],
 ) -> Vec<(ChangedRow, bool)> {
     let (now, default) = (seen.settled(settings), seen.settled(&Settings::default()));
-    candidates(keymap, seen.layout, seen.terminal)
+    candidates(keymap, seen)
         .into_iter()
         .filter_map(|row| {
             let differs = differs_seen(row, (&now, &default), keymap, seen.layout);
@@ -167,6 +177,22 @@ mod tests {
         layout: Layout::Mac,
         terminal: false,
         own: LookChoice::Classic,
+        face: true,
+    };
+
+    /// The classic look on Windows, which has no menu of faces.
+    const WINDOWS: Seen = Seen {
+        layout: Layout::Windows,
+        face: false,
+        ..MAC
+    };
+
+    /// The terminal look on Linux.
+    const OMARCHY: Seen = Seen {
+        layout: Layout::Omarchy,
+        terminal: true,
+        own: LookChoice::Omarchy,
+        face: false,
     };
 
     #[test]
@@ -193,11 +219,41 @@ mod tests {
 
     #[test]
     fn an_option_the_look_has_no_control_for_is_left_out() {
-        // The sheet has no row for the terminal's font size.
+        // The terminal screen has no row for the cursor's line.
         assert!(
-            !candidates(&keymap(), Layout::Mac, false)
-                .contains(&ChangedRow::Option(OptionId::FontSize))
+            !candidates(&keymap(), OMARCHY).contains(&ChangedRow::Option(OptionId::HighlightLine))
         );
+        assert!(candidates(&keymap(), MAC).contains(&ChangedRow::Option(OptionId::HighlightLine)));
+    }
+
+    #[test]
+    fn the_data_font_s_size_is_a_row_of_its_own_and_windows_has_no_face() {
+        let options = |seen: Seen| -> Vec<OptionId> {
+            candidates(&keymap(), seen)
+                .into_iter()
+                .filter_map(|row| match row {
+                    ChangedRow::Option(option) => Some(option),
+                    ChangedRow::Key(_) => None,
+                })
+                .collect()
+        };
+        let mac = options(MAC);
+        let font = mac.iter().position(|option| *option == OptionId::Font);
+        let size = mac.iter().position(|option| *option == OptionId::FontSize);
+        assert_eq!(size, font.map(|font| font + 1), "{mac:?}");
+        let windows = options(WINDOWS);
+        assert!(windows.contains(&OptionId::FontSize));
+        assert!(!windows.contains(&OptionId::Font));
+        // A size set away from the look's own is listed, and Reset all
+        // resets it.
+        let mut settings = Settings::default();
+        let size = crate::settings::FontSizes::of(false).all()[0];
+        OptionValue::FontSize(Some(size)).set(&mut settings);
+        for seen in [MAC, WINDOWS] {
+            let rows = rows_now(&settings, &keymap(), seen);
+            assert_eq!(rows, vec![ChangedRow::Option(OptionId::FontSize)]);
+            assert_eq!(resettable(&rows), rows);
+        }
     }
 
     #[test]
@@ -225,7 +281,7 @@ mod tests {
             }
         }
         // And the candidates have Editor's options before the shortcuts.
-        let candidates = candidates(&keymap, Layout::Mac, false);
+        let candidates = candidates(&keymap, MAC);
         let first_key = candidates
             .iter()
             .position(|row| matches!(row, ChangedRow::Key(_)))
@@ -257,7 +313,13 @@ mod tests {
 
     #[test]
     fn the_terminal_look_has_the_font_size_and_not_the_interface_scale() {
-        let rows = candidates(&keymap(), Layout::Mac, true);
+        let rows = candidates(
+            &keymap(),
+            Seen {
+                terminal: true,
+                ..MAC
+            },
+        );
         assert!(rows.contains(&ChangedRow::Option(OptionId::FontSize)));
         assert!(!rows.contains(&ChangedRow::Option(OptionId::InterfaceScale)));
     }
@@ -309,6 +371,7 @@ mod tests {
             layout,
             terminal,
             own,
+            face: !terminal,
         };
         differs(ChangedRow::Option(option), settings, &keymap, seen)
     }
