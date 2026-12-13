@@ -3550,7 +3550,40 @@ fn status_line(
                 .into_iter()
                 .map(|(command, word)| (key(command), word.say(locale)))
                 .collect();
-            let mut editor_hints: Vec<widgets::Hint<'_>> = if plan_mode.is_some() {
+            // The Explain menu, open over the editor, has the keys.
+            let explain_open = workspace.active_sql_tab().and_then(|sql| sql.explain_open);
+            let menu_pairs: Vec<(Command, Msgid)> = match explain_open {
+                Some(crate::model::ExplainOpen::Menu) => vec![
+                    (
+                        Command::MoveInExplainMenu,
+                        // Translators: a key hint, what j/k do in the
+                        // Explain menu: move between its modes.
+                        msgid("move"),
+                    ),
+                    (
+                        Command::PickExplain,
+                        // Translators: a key hint: runs the Explain mode
+                        // highlighted in the menu.
+                        msgid("pick"),
+                    ),
+                    (
+                        Command::CloseExplainMenu,
+                        // Translators: a key hint: closes the Explain menu.
+                        msgid("close"),
+                    ),
+                ],
+                None => Vec::new(),
+            };
+            let menu_hints: Vec<(crate::keymap::Written, std::borrow::Cow<'_, str>)> = menu_pairs
+                .into_iter()
+                .map(|(command, word)| (key(command), word.say(locale)))
+                .collect();
+            let mut editor_hints: Vec<widgets::Hint<'_>> = if explain_open.is_some() {
+                menu_hints
+                    .iter()
+                    .map(|(key, word)| -> widgets::Hint<'_> { (key, &**word, true) })
+                    .collect()
+            } else if plan_mode.is_some() {
                 plan_hints
                     .iter()
                     .map(|(key, word)| -> widgets::Hint<'_> { (key, &**word, true) })
@@ -3574,6 +3607,8 @@ fn status_line(
                 ]
             };
             match (plan_mode, result_keys) {
+                // The menu's are its own: no more.
+                _ if explain_open.is_some() => {}
                 // A plan's are as the board has them: no more.
                 (Some(_), _) => {}
                 (None, true) => {
@@ -3848,7 +3883,18 @@ fn status_line(
                 };
                 let summary_width = measure(&summary);
                 let mut left = rect.left() + 12.0;
-                if let Some(mode) =
+                if let Some(open) = explain_open {
+                    // The menu has the keys, not the script: its mode
+                    // names it, in the accent as the plan's is.
+                    let label = match open {
+                        // Translators: the terminal status line's mode
+                        // while the Explain menu is open, in capitals as
+                        // vim's modes are.
+                        crate::model::ExplainOpen::Menu => msgid("MENU").say(locale),
+                    };
+                    let text = Text::one(&look, TextRole::OModeLine, &label, palette.accent);
+                    left += widgets::paint_label(ui, left, y, text) + gap;
+                } else if let Some(mode) =
                     vim_mode.and_then(|mode| mode.label().map(|label| (mode, label)))
                 {
                     let (mode, label) = mode;

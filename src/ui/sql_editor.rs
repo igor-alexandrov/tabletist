@@ -1329,6 +1329,21 @@ fn run_summary(sql: &SqlTab, locale: Locale, lower: bool) -> Option<String> {
         let StatementOutcome::Rows { rows, .. } = &result.outcome else {
             return None;
         };
+        // A run from the Explain button says its mode, and Explain analyze
+        // that it was rolled back.
+        if let Some(explained) = sql.last_run().and_then(|run| run.explain.as_ref()) {
+            let took = format::elapsed(locale, result.elapsed);
+            let said = match explained.how {
+                tabletist_db::plan::Explain::Analyze => crate::i18n::fill(
+                    &gettext(locale, "Explain analyze · {took} · rolled back"),
+                    &[("{took}", &took)],
+                ),
+                tabletist_db::plan::Explain::Estimate => {
+                    crate::i18n::fill(&gettext(locale, "Explain · {took}"), &[("{took}", &took)])
+                }
+            };
+            return Some(if lower { said.to_lowercase() } else { said });
+        }
         // A plan's lines are no rows to count: it is said as a plan.
         if sql.shown_plan().is_some() {
             let took = format::elapsed(locale, result.elapsed);
@@ -1393,6 +1408,11 @@ fn end_note(sql: &SqlTab, locale: Locale) -> Option<String> {
         RunMode::ReadOnly => msgid("Read-only"),
         RunMode::ReadWrite => msgid("Read-write"),
     };
+    // A run from the Explain button says only the switch: its summary
+    // says what became of it.
+    if run.explain.is_some() {
+        return Some(chosen.say(locale).into_owned());
+    }
     Some(format!(
         "{} · {}",
         chosen.say(locale),
@@ -1547,7 +1567,11 @@ pub fn status_summary(workspace: &Workspace, locale: Locale) -> Option<String> {
             .replace("{column}", &column.to_string()),
     ];
     parts.extend(run_summary(sql, locale, true));
-    if let Some(run) = sql.last_run().filter(|_| ran(sql)) {
+    // A run from the Explain button: its summary says it already.
+    if let Some(run) = sql
+        .last_run()
+        .filter(|run| ran(sql) && run.explain.is_none())
+    {
         parts.push(end_words(run).say(locale).into_owned());
     }
     Some(parts.join(" · "))

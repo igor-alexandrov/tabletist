@@ -162,3 +162,175 @@ fn esc_closes_the_menu_and_runs_nothing() {
         assert_eq!(harness.app.backend.sent.len(), sent, "{}", look.name);
     }
 }
+
+const ANALYZE: &str = include_str!("../../crates/tabletist-db/fixtures/plans/analyze.txt");
+const ESTIMATE: &str = include_str!("../../crates/tabletist-db/fixtures/plans/estimate.txt");
+
+fn plan_rows(text: &str) -> tabletist_db::StatementOutcome {
+    tabletist_db::StatementOutcome::Rows {
+        columns: vec![tabletist_db::ColumnMeta {
+            name: "QUERY PLAN".to_owned(),
+            type_name: "text".to_owned(),
+            kind: tabletist_db::ValueKind::Text,
+        }],
+        rows: text
+            .lines()
+            .map(|line| vec![tabletist_db::Value::Text(line.into())])
+            .collect(),
+        truncated: false,
+        origins: Vec::new(),
+    }
+}
+
+#[test]
+fn a_run_from_the_button_is_named_by_its_mode() {
+    for look in Look::ALL {
+        let said = |text: &str| {
+            if look.terminal {
+                text.to_lowercase()
+            } else {
+                text.to_owned()
+            }
+        };
+        let explain = if look.terminal {
+            Modifiers::CTRL
+        } else {
+            Modifiers::COMMAND
+        };
+        let (mut harness, _tab) = editor(look, "SELECT 1");
+        harness.press(Key::E, explain);
+        harness.answer_sql(
+            Ok(crate::testing::script_outcome(vec![plan_rows(ANALYZE)])),
+            None,
+        );
+        // 14 ms: every fixture statement takes that long.
+        assert!(
+            shows(
+                &mut harness,
+                &said("Explain analyze · statement at line 1 · 14 ms · rolled back")
+            ),
+            "{}: {:?}",
+            look.name,
+            harness.painted
+        );
+        if look.terminal {
+            assert!(
+                shows(
+                    &mut harness,
+                    "ln 1:9 · explain analyze · 14 ms · rolled back"
+                ),
+                "{:?}",
+                harness.painted
+            );
+        } else {
+            assert!(
+                shows(&mut harness, "Explain analyze · 14 ms · rolled back"),
+                "{}: {:?}",
+                look.name,
+                harness.painted
+            );
+            assert!(shows(&mut harness, "Read-only"), "{}", look.name);
+        }
+        harness.app.explain = Explain::Estimate;
+        harness.press(Key::E, explain);
+        harness.answer_sql(
+            Ok(crate::testing::script_outcome(vec![plan_rows(ESTIMATE)])),
+            None,
+        );
+        assert!(
+            shows(&mut harness, &said("Explain · statement at line 1 · 14 ms")),
+            "{}: {:?}",
+            look.name,
+            harness.painted
+        );
+    }
+}
+
+#[test]
+fn a_write_explained_before_the_ask_shows_postgres_words_and_no_card() {
+    // On a connection that writes, in a Read-write tab: the card would
+    // offer to run it again to write, which would commit the UPDATE.
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    let tab = harness.connect_fake_as(false);
+    harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+    harness.press(Key::T, Modifiers::COMMAND);
+    harness.frame(vec![egui::Event::Paste(
+        "UPDATE users SET name = 'x'".into(),
+    )]);
+    harness.settle();
+    let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+    harness.app.apply(Action::SetSqlMode {
+        tab,
+        sql_tab: id,
+        mode: crate::model::RunMode::ReadWrite,
+    });
+    harness.press(Key::E, Modifiers::COMMAND);
+    harness.answer_sql(
+        Ok(crate::testing::script_outcome(vec![
+            crate::testing::refused_write(),
+        ])),
+        None,
+    );
+    // PostgreSQL's words are in Messages.
+    assert!(shows(
+        &mut harness,
+        "cannot execute UPDATE in a read-only transaction"
+    ));
+    for offer in [
+        "Run in a read-write transaction",
+        "Allow writes in this tab",
+        "Edit connection",
+    ] {
+        assert!(!harness.has(offer), "{offer}");
+    }
+}
+
+#[test]
+fn the_terminal_mode_line_says_menu_while_the_menu_is_open() {
+    let (mut harness, tab) = editor(Look::omarchy(), "SELECT 1");
+    let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+    harness
+        .app
+        .apply(Action::OpenExplainMenu { tab, sql_tab: id });
+    assert!(shows(&mut harness, "MENU"), "{:?}", harness.painted);
+    assert!(shows(&mut harness, "j/k move"), "{:?}", harness.painted);
+}
+
+#[test]
+fn an_explains_error_is_placed_in_the_editors_statement() {
+    // "EXPLAIN (ANALYZE, BUFFERS) " is 27 characters: PostgreSQL's 35 is
+    // column 8 of the statement as the editor holds it.
+    let failed = tabletist_db::StatementOutcome::Error {
+        error: tabletist_db::Error::Query {
+            code: Some("42703".into()),
+            message: "column \"nope\" does not exist".into(),
+            detail: None,
+            hint: None,
+            named: Box::default(),
+        },
+        position: Some(35),
+    };
+    for look in Look::ALL {
+        let (mut harness, _tab) = editor(look, "SELECT nope");
+        let explain = if look.terminal {
+            Modifiers::CTRL
+        } else {
+            Modifiers::COMMAND
+        };
+        harness.press(Key::E, explain);
+        harness.answer_sql(
+            Ok(crate::testing::script_outcome(vec![failed.clone()])),
+            None,
+        );
+        let tree = harness.settle();
+        let labels = crate::testing::labels(&tree);
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.starts_with("Line 1, col 8: column")),
+            "{}: {labels:?}",
+            look.name
+        );
+    }
+}
