@@ -1067,6 +1067,23 @@ pub enum Action {
         sql_tab: TabId,
         all: bool,
     },
+    /// Explain the statement at the editor's caret: as `how` says (⌥⌘E is
+    /// always `Analyze`), or in the mode picked last (⌘E, the button's face).
+    Explain {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        how: Option<tabletist_db::plan::Explain>,
+    },
+    /// Open the Explain button's menu: its ▾, `ctrl+shift+e`.
+    OpenExplainMenu {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Move the menu's keys by this many rows.
+    MoveInExplainMenu(isize),
+    /// Pick a mode in the menu: it closes, the mode is the face's from now
+    /// on, and it runs.
+    PickExplain(tabletist_db::plan::Explain),
     /// The card of a refused write: run the statements of the editor's
     /// last run again, in a read-write transaction.
     RunSqlAgain {
@@ -3886,6 +3903,8 @@ pub enum Dialog {
     GroupList(Box<GroupList>),
     /// The Copy as menu: ⌥⌘C, `gy`, or the row panel's Copy row ▾.
     CopyAs(Box<CopyAsMenu>),
+    /// The Explain button's menu of its two modes.
+    ExplainMenu(Box<ExplainMenu>),
     /// The Export sheet (the terminal look's float) over a table's tab.
     Export(Box<crate::export_sheet::ExportSheet>),
     /// The terminal look's `:export cancel` with two or more exports
@@ -3979,6 +3998,23 @@ pub struct CopyAsMenu {
     pub pick: CopyPick,
     /// The row the keyboard is on, of [`CopyHow::MENU`].
     pub lit: usize,
+}
+
+/// The Explain button's menu, open over a SQL editor.
+#[derive(Debug)]
+pub struct ExplainMenu {
+    pub tab: ConnTabId,
+    pub id: TabId,
+    /// The row the keyboard is on, of [`ExplainMenu::ROWS`].
+    pub lit: usize,
+}
+
+impl ExplainMenu {
+    /// The menu's rows, in the boards' order.
+    pub const ROWS: [tabletist_db::plan::Explain; 2] = [
+        tabletist_db::plan::Explain::Analyze,
+        tabletist_db::plan::Explain::Estimate,
+    ];
 }
 
 /// The terminal look's box of what agents may do on a saved connection.
