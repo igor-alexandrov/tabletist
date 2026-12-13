@@ -167,8 +167,9 @@ As MacSettingsChanged shows:
     where it would keep fewer than now, or from Don't keep (what that
     left may be more than the default), in the footer as Don't keep does:
     "Keep only the last 1,000 queries of each connection?" with a danger
-    **Reset** and **Cancel**, and under it "The older ones are deleted,
-    and Undo can't bring them back." Where the question and its answers
+    **Reset** and **Cancel**, and under it "The older ones are deleted for
+    good." Its Undo asks the same where it would put back a smaller number
+    than now, with **Undo** for Reset. Where the question and its answers
     do not fit side by side, the question goes under them too, wrapped
     (reviews on #448, 2026-12-13).
   - When the held-back options are the only changed rows, Reset all… is

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 16:13-0500\n"
+"POT-Creation-Date: 2026-12-13 16:26-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3107,7 +3107,7 @@ msgstr "Trocar banco de dados"
 msgid "Tabletist"
 msgstr "Tabletist"
 
-#: src/menu.rs src/ui/settings/changed_sheet.rs
+#: src/menu.rs src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
 msgid "Undo"
 msgstr "Desfazer"
 
@@ -10720,8 +10720,8 @@ msgstr ""
 "e o que é lembrado."
 
 #: src/ui/settings/sheet.rs
-msgid "The older ones are deleted, and Undo can't bring them back."
-msgstr "As mais antigas são apagadas, e Desfazer não as traz de volta."
+msgid "The older ones are deleted for good."
+msgstr "As mais antigas são apagadas para sempre."
 
 #: src/ui/settings/sheet.rs
 msgid ""

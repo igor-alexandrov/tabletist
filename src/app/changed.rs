@@ -5,6 +5,10 @@ use crate::app::App;
 use crate::changed::{self, ChangedRow};
 use crate::model::{Before, ChangedPage, Dialog, SettingsPane};
 
+/// The row of Keep query history, whose reset and Undo can delete
+/// statements.
+const HISTORY_ROW: ChangedRow = ChangedRow::Option(crate::settings::OptionId::HistoryKeep);
+
 impl App {
     /// The Changed page of the open Settings, while it shows that pane.
     fn changed_page(&mut self) -> Option<&mut ChangedPage> {
@@ -146,25 +150,30 @@ impl App {
         if self.changed_page().is_none() {
             return;
         }
-        // A reset that keeps fewer statements than are kept deletes the
-        // older ones, which the row's Undo cannot bring back: it asks
-        // first, as Don't keep does.
-        // From Don't keep too: what was kept before stays until the
-        // person says to delete it, and may be more than the default.
-        let (keep, now) = (
-            crate::settings::Settings::default().history_keep,
-            self.settings.history_keep,
-        );
-        if row == ChangedRow::Option(crate::settings::OptionId::HistoryKeep)
-            && (now == 0 || keep < now)
-        {
-            if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
-                dialog.resetting = false;
-                dialog.history_question = Some(crate::model::HistoryQuestion::Shorten);
-            }
+        let keep = crate::settings::Settings::default().history_keep;
+        if row == HISTORY_ROW && self.trims_history(keep) {
+            self.ask_to_shorten(keep, false);
             return;
         }
         self.reset_changed_row_now(row);
+    }
+
+    /// Whether keeping `keep` statements of each connection from now on
+    /// deletes some that are kept, which nothing brings back: fewer than
+    /// now, or after Don't keep, which leaves what was kept before until
+    /// the person says to delete it.
+    fn trims_history(&self, keep: u32) -> bool {
+        let now = self.settings.history_keep;
+        keep > 0 && (now == 0 || keep < now)
+    }
+
+    /// A reset of Keep query history, or its Undo, that would delete
+    /// statements asks first, as Don't keep does.
+    fn ask_to_shorten(&mut self, keep: u32, undo: bool) {
+        if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
+            dialog.resetting = false;
+            dialog.history_question = Some(crate::model::HistoryQuestion::Shorten { keep, undo });
+        }
     }
 
     /// The reset of `row`, asked or not to be asked.
@@ -197,6 +206,25 @@ impl App {
     }
 
     pub(crate) fn undo_changed_row(&mut self, row: ChangedRow) {
+        if row == HISTORY_ROW {
+            let undone = self.changed_page().and_then(|page| {
+                page.undo
+                    .iter()
+                    .find(|(of, _)| *of == row)
+                    .map(|(_, before)| before.clone())
+            });
+            if let Some(Before::Option(crate::settings::OptionValue::HistoryKeep(keep))) = undone
+                && self.trims_history(keep)
+            {
+                self.ask_to_shorten(keep, true);
+                return;
+            }
+        }
+        self.undo_changed_row_now(row);
+    }
+
+    /// The Undo of `row`, asked or not to be asked.
+    pub(crate) fn undo_changed_row_now(&mut self, row: ChangedRow) {
         let layout = self.layout();
         let Some(page) = self.changed_page() else {
             return;

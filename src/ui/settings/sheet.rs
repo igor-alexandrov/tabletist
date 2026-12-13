@@ -1580,13 +1580,17 @@ pub(super) fn segment_value(option: OptionId, index: usize) -> OptionValue {
 /// How much query history is kept, as its menu writes it.
 /// What a reset of Keep query history that keeps fewer loses: the line
 /// under its question.
-pub(super) const SHORTEN_LOSS: Msgid =
-    msgid("The older ones are deleted, and Undo can't bring them back.");
+pub(super) const SHORTEN_LOSS: Msgid = msgid("The older ones are deleted for good.");
 
-/// Settings › Changed's question before a reset of Keep query history
-/// that keeps fewer statements than now.
-pub(super) fn shorten_question(look: &Look, locale: Locale) -> String {
-    let keep = Settings::default().history_keep;
+/// The answer that goes ahead, where Keep query history would keep fewer:
+/// what was pressed.
+fn shorten_yes(undo: bool) -> Msgid {
+    if undo { msgid("Undo") } else { msgid("Reset") }
+}
+
+/// Settings › Changed's question before a reset of Keep query history, or
+/// its Undo, that keeps `keep` statements, fewer than now.
+pub(super) fn shorten_question(look: &Look, locale: Locale, keep: u32) -> String {
     look.label(&ngettext(
         locale,
         "Keep only the last {n} query of each connection?",
@@ -2320,9 +2324,13 @@ fn changed_asks(dialog: &SettingsDialog, answers: &Asked, skin: &Skin) -> Option
             color,
         });
     }
-    (dialog.history_question == Some(crate::model::HistoryQuestion::Shorten)).then(|| ChangedAsks {
-        question: shorten_question(skin.look, skin.locale),
-        yes: skin.say(msgid("Reset")),
+    let Some(crate::model::HistoryQuestion::Shorten { keep, undo }) = dialog.history_question
+    else {
+        return None;
+    };
+    Some(ChangedAsks {
+        question: shorten_question(skin.look, skin.locale, keep),
+        yes: skin.say(shorten_yes(undo)),
         no,
         under: skin.say(SHORTEN_LOSS),
         color: skin.palette.text,
@@ -2471,9 +2479,11 @@ fn footer(
                 msgid("Delete"),
                 msgid("Keep"),
             ),
-            crate::model::HistoryQuestion::Shorten => {
-                (shorten_question(skin.look, skin.locale), msgid("Reset"), msgid("Cancel"))
-            }
+            crate::model::HistoryQuestion::Shorten { keep, undo } => (
+                shorten_question(skin.look, skin.locale, keep),
+                shorten_yes(undo),
+                msgid("Cancel"),
+            ),
         };
         let mut parts = vec![
             (asks, palette.text, None),

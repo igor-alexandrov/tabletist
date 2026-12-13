@@ -3071,11 +3071,15 @@ impl App {
                     _ => None,
                 };
                 match asked {
-                    Some(crate::model::HistoryQuestion::Shorten) if clear => {
+                    Some(crate::model::HistoryQuestion::Shorten { undo, .. }) if clear => {
                         let row = crate::changed::ChangedRow::Option(
                             crate::settings::OptionId::HistoryKeep,
                         );
-                        self.reset_changed_row_now(row);
+                        if undo {
+                            self.undo_changed_row_now(row);
+                        } else {
+                            self.reset_changed_row_now(row);
+                        }
                     }
                     Some(_) if clear => self.clear_history(None),
                     _ => {}

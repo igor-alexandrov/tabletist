@@ -4552,10 +4552,11 @@ pub enum HistoryQuestion {
     ClearAll,
     /// Don't keep was chosen: delete what is kept?
     Forget,
-    /// Settings › Changed's reset of Keep query history would keep fewer
-    /// than now: the older statements are deleted, which the row's Undo
-    /// does not bring back. Reset it?
-    Shorten,
+    /// Settings › Changed's reset of Keep query history, or its Undo,
+    /// would keep `keep` statements of each connection, fewer than are
+    /// kept: the older ones are deleted, which nothing brings back. Reset
+    /// it, or undo it?
+    Shorten { keep: u32, undo: bool },
 }
 
 /// A pane of the Settings window.

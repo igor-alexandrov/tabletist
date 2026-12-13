@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 16:13-0500\n"
+"POT-Creation-Date: 2026-12-13 16:26-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3105,7 +3105,7 @@ msgstr "Сменить базу данных"
 msgid "Tabletist"
 msgstr "Tabletist"
 
-#: src/menu.rs src/ui/settings/changed_sheet.rs
+#: src/menu.rs src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
 msgid "Undo"
 msgstr "Отменить"
 
@@ -10858,8 +10858,8 @@ msgstr ""
 "Редактор SQL: как выполняются запросы, как работает ввод и что запоминается."
 
 #: src/ui/settings/sheet.rs
-msgid "The older ones are deleted, and Undo can't bring them back."
-msgstr "Более старые удаляются, и «Отменить» их не вернёт."
+msgid "The older ones are deleted for good."
+msgstr "Более старые удаляются насовсем."
 
 #: src/ui/settings/sheet.rs
 msgid ""

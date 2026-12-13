@@ -287,7 +287,8 @@ fn changed_is_the_first_item_of_the_nav_and_says_its_count() {
     harness.app.apply(Action::ResetSettings);
     harness.app.apply(Action::ConfirmResetSettings(true));
     // With nothing changed, it is named without a count.
-    assert!(harness.has("Changed"));
+    let tree = harness.settle();
+    assert!(crate::testing::bounds(&tree, "Changed", role).is_some());
     assert!(!harness.has("Changed, 2"));
 }
 
@@ -480,7 +481,9 @@ fn theme_picked_back_to_system_stops_counting_and_has_an_undo() {
         crate::settings::ThemeChoice::System,
     )));
     // The file says `system`, which the look draws by default.
-    assert!(harness.has("Changed"));
+    let tree = harness.settle();
+    let button = egui::accesskit::Role::Button;
+    assert!(crate::testing::bounds(&tree, "Changed", button).is_some());
     assert!(!harness.has("Changed, 1"));
     let row = ChangedRow::Option(OptionId::Theme);
     assert!(page(&harness).undo.iter().any(|(of, _)| *of == row));
@@ -721,7 +724,10 @@ fn undo_sets_an_option_back_as_its_control_does() {
     assert_eq!(harness.app.settings.history_keep, 0);
     assert_eq!(
         question(&harness),
-        Some(crate::model::HistoryQuestion::Shorten)
+        Some(crate::model::HistoryQuestion::Shorten {
+            keep: Settings::default().history_keep,
+            undo: false
+        })
     );
     harness.app.apply(Action::AnswerHistoryQuestion(true));
     assert_eq!(
@@ -1261,7 +1267,7 @@ fn a_reset_that_keeps_fewer_queries_asks_first() {
     harness.app.apply(Action::ResetChangedRow(row));
     harness.settle();
     assert!(harness.has("Keep only the last 1,000 queries of each connection?"));
-    assert!(harness.has("The older ones are deleted, and Undo can't bring them back."));
+    assert!(harness.has("The older ones are deleted for good."));
     assert_eq!(harness.app.settings.history_keep, 10_000);
     assert!(!trimmed(&harness));
     harness.click("Cancel");
@@ -1284,7 +1290,7 @@ fn a_reset_that_keeps_fewer_queries_asks_first() {
 #[test]
 fn the_history_question_is_read_whole_in_a_narrow_window() {
     let question = "Keep only the last 1,000 queries of each connection?";
-    let loss = "The older ones are deleted, and Undo can't bring them back.";
+    let loss = "The older ones are deleted for good.";
     let row = ChangedRow::Option(OptionId::HistoryKeep);
     for width in [1280.0, 720.0, 560.0] {
         let mut harness = Harness::with_size(egui::vec2(width, 700.0));
@@ -1305,6 +1311,7 @@ fn the_history_question_is_read_whole_in_a_narrow_window() {
         let pane = crate::testing::bounds(&tree, about, label)
             .expect("the pane's words")
             .left();
+        // A screen reader is told all of it.
         let said: Vec<String> = crate::testing::labels(&tree)
             .into_iter()
             .filter(|text| text.contains(question) || text.contains(loss))
@@ -1314,12 +1321,99 @@ fn the_history_question_is_read_whole_in_a_narrow_window() {
             all.contains(question) && all.contains(loss),
             "{width}: {said:?}"
         );
-        for text in &said {
-            let place = crate::testing::bounds(&tree, text, label).expect("its place");
+        // And all of it is painted, uncut, inside the footer: from the
+        // pane's left to Cancel's right, which ends the footer.
+        let (_, cancel, _) = harness
+            .clipped_text
+            .iter()
+            .find(|(text, ..)| text == "Cancel")
+            .expect("Cancel");
+        let right = cancel.right();
+        let painted: Vec<_> = harness
+            .clipped_text
+            .iter()
+            .filter(|(text, ..)| text.contains(question) || text.contains(loss))
+            .collect();
+        let all = painted
+            .iter()
+            .map(|(text, ..)| text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            all.contains(question) && all.contains(loss),
+            "{width}: {painted:?}"
+        );
+        for (text, place, clip) in painted {
             assert!(
-                place.left() >= pane - 1.0 && place.right() <= width,
-                "{width}: {text} at {place:?}, the pane from {pane}"
+                clip.contains_rect(*place),
+                "{width}: {text} at {place:?}, cut to {clip:?}"
+            );
+            assert!(
+                place.left() >= pane - 1.0 && place.right() <= right + 1.0,
+                "{width}: {text} at {place:?}, the footer from {pane} to {right}"
             );
         }
     }
+}
+
+#[test]
+fn an_undo_that_keeps_fewer_queries_asks_first() {
+    use crate::backend::{Command, HistoryCommand};
+    let question = |harness: &Harness| match &harness.app.dialog {
+        Some(Dialog::Settings(dialog)) => dialog.history_question,
+        _ => panic!("Settings is not open"),
+    };
+    let trimmed = |harness: &Harness| {
+        harness
+            .app
+            .backend
+            .sent
+            .iter()
+            .any(|command| matches!(command, Command::History(HistoryCommand::Trim { .. })))
+    };
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    harness
+        .app
+        .apply(Action::SetOption(OptionValue::HistoryKeep(100)));
+    harness.app.apply(Action::ShowSettings);
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+    // Up to the default keeps more: nothing to ask.
+    let row = ChangedRow::Option(OptionId::HistoryKeep);
+    harness.app.apply(Action::ResetChangedRow(row));
+    assert_eq!(question(&harness), None);
+    assert_eq!(
+        harness.app.settings.history_keep,
+        Settings::default().history_keep
+    );
+    // Back down deletes what was kept since: asked, and Cancel keeps it
+    // all, the Undo with it.
+    harness.app.backend.sent.clear();
+    harness.app.apply(Action::UndoChangedRow(row));
+    harness.settle();
+    assert_eq!(
+        question(&harness),
+        Some(crate::model::HistoryQuestion::Shorten {
+            keep: 100,
+            undo: true
+        })
+    );
+    assert!(harness.has("Keep only the last 100 queries of each connection?"));
+    assert_eq!(
+        harness.app.settings.history_keep,
+        Settings::default().history_keep
+    );
+    assert!(!trimmed(&harness));
+    harness.click("Cancel");
+    assert_eq!(question(&harness), None);
+    assert!(!trimmed(&harness));
+    assert!(page(&harness).undo.iter().any(|(of, _)| *of == row));
+    // Undo, answered: it is undone, and the history trimmed.
+    harness.app.apply(Action::UndoChangedRow(row));
+    harness.app.apply(Action::AnswerHistoryQuestion(true));
+    assert_eq!(question(&harness), None);
+    assert_eq!(harness.app.settings.history_keep, 100);
+    assert!(trimmed(&harness));
 }

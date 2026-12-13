@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 16:13-0500\n"
+"POT-Creation-Date: 2026-12-13 16:26-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3017,7 +3017,7 @@ msgstr ""
 msgid "Exit"
 msgstr ""
 
-#: src/menu.rs src/ui/settings/changed_sheet.rs
+#: src/menu.rs src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
 msgid "Undo"
 msgstr ""
 
@@ -10314,7 +10314,7 @@ msgid "Tint + stripe"
 msgstr ""
 
 #: src/ui/settings/sheet.rs
-msgid "The older ones are deleted, and Undo can't bring them back."
+msgid "The older ones are deleted for good."
 msgstr ""
 
 #: src/ui/settings/sheet.rs

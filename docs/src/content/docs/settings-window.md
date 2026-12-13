@@ -35,7 +35,8 @@ takes its Undo away.
 Where **Keep query history** keeps more than its default, or is Don't
 keep, its reset button asks first: the statements of each connection
 past the default's number are deleted, and **Undo** sets the number
-back, not them.
+back, not them. Its **Undo** asks too where it would keep fewer than
+now.
 :::
 
 **Reset all…** asks first, and says how many rows it resets. It leaves

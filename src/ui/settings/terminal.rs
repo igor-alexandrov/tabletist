@@ -332,11 +332,11 @@ fn history_question(
             "history is off · delete the statements it kept on this computer?",
         )),
         // Asked from Settings › Changed alone, which this look lists not.
-        crate::model::HistoryQuestion::Shorten => {
+        crate::model::HistoryQuestion::Shorten { keep, .. } => {
             let loss = skin.say(super::sheet::SHORTEN_LOSS);
             format!(
                 "{} {loss}",
-                super::sheet::shorten_question(skin.look, skin.locale)
+                super::sheet::shorten_question(skin.look, skin.locale, keep)
             )
         }
     };
