@@ -368,11 +368,23 @@ impl<'a> Item<'a> {
         let mark = rect.left() + shape.inset;
         if look.terminal {
             let glyph = if self.radio {
-                Some(if current {
-                    ("●", palette.accent)
+                if current {
+                    Some(("●", palette.accent))
                 } else {
-                    ("○", palette.dim)
-                })
+                    // The bundled terminal face has `●` and no `○`: where
+                    // the font lacks it, the ring is drawn, as wide as the
+                    // dot's ink.
+                    let ring = super::workspace::drawable(ui, TextRole::OBody, look, &["○"]);
+                    if ring.is_none() {
+                        let size = TextRole::OBody.font_id(look.faces).size;
+                        painter.circle_stroke(
+                            pos2(mark + shape.gutter / 2.0, center),
+                            size * 0.3 - 0.5,
+                            egui::Stroke::new(1.0, palette.dim),
+                        );
+                    }
+                    ring.map(|ring| (ring, palette.dim))
+                }
             } else if current {
                 super::workspace::drawable(ui, TextRole::OBody, look, CURRENT)
                     .map(|glyph| (glyph, palette.success))
@@ -1251,8 +1263,14 @@ mod tests {
                 .show(ui, &look, &palette);
         });
         assert!(harness.painted_rect("●").is_some());
-        assert!(harness.painted_rect("○").is_some());
         assert!(harness.painted_rect("✓").is_none());
+        // Every word painted is one the terminal's font can draw: its
+        // bundled face has no `○`, which showed as a box.
+        let font = crate::typography::TextRole::OBody.font_id(look.faces);
+        for (text, _) in &harness.painted {
+            let has = harness.ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, text));
+            assert!(has, "{text:?} has a glyph the font lacks");
+        }
     }
 
     #[test]

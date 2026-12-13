@@ -317,35 +317,44 @@ pub fn show_menu(
     let area = Area::new(Id::unique("explain-menu"))
         .order(Order::Foreground)
         .kind(egui::UiKind::Menu)
-        .fixed_pos(pos2(
-            (anchor.right() - width).max(0.0),
-            anchor.bottom() + 4.0,
-        ))
+        // Hung from the ▾'s right edge, growing to the left as wide as
+        // its rows need.
+        .pivot(egui::Align2::RIGHT_TOP)
+        .fixed_pos(pos2(anchor.right(), anchor.bottom() + 4.0))
+        // Measured at its width, not egui's default 600: the title's and
+        // the foot's rules take the room there is.
+        .default_width(width)
         .show(ctx, |ui| {
-            menu::frame(&look, &palette).show(ui, |ui| {
+            let frame = menu::frame(&look, &palette);
+            let inner = width - frame.total_margin().sum().x;
+            frame.show(ui, |ui| {
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                ui.set_min_width(width);
-                if look.terminal {
-                    title_line(ui, paint);
-                }
-                let analyze_key = crate::ui::keys::written(ctx, &look, Command::ExplainAnalyze);
-                for (index, how) in ExplainMenu::ROWS.into_iter().enumerate() {
-                    let words = say(does(how, look.terminal));
-                    let mut item = menu::Item::choice(&names[index], how == picked)
-                        .kept_out(index == open.lit);
-                    item = if look.terminal {
-                        item.radio().note(&words).column(widest)
-                    } else {
-                        item.below(&words)
-                    };
-                    if how == Explain::Analyze && !look.terminal {
-                        item = item.detail(analyze_key.as_str());
+                // The rows are lit across it.
+                ui.set_min_width(inner);
+                let justified = egui::Layout::top_down_justified(egui::Align::LEFT);
+                ui.with_layout(justified, |ui| {
+                    if look.terminal {
+                        title_line(ui, paint);
                     }
-                    if item.show(ui, &look, &palette).clicked() {
-                        actions.push(Action::PickExplain(how));
+                    let analyze_key = crate::ui::keys::written(ctx, &look, Command::ExplainAnalyze);
+                    for (index, how) in ExplainMenu::ROWS.into_iter().enumerate() {
+                        let words = say(does(how, look.terminal));
+                        let mut item = menu::Item::choice(&names[index], how == picked)
+                            .kept_out(index == open.lit);
+                        item = if look.terminal {
+                            item.radio().note(&words).column(widest)
+                        } else {
+                            item.below(&words)
+                        };
+                        if how == Explain::Analyze && !look.terminal {
+                            item = item.detail(analyze_key.as_str());
+                        }
+                        if item.show(ui, &look, &palette).clicked() {
+                            actions.push(Action::PickExplain(how));
+                        }
                     }
-                }
-                foot_line(ui, paint);
+                    foot_line(ui, paint);
+                });
             });
             let place = ui.min_rect();
             widgets::announce(ui, place, &say(msgid("Explain mode")));

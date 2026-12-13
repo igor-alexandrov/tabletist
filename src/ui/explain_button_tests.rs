@@ -516,3 +516,36 @@ fn an_explains_error_in_the_words_put_before_it_is_placed_at_its_line() {
         "{labels:?}"
     );
 }
+
+#[test]
+fn the_menu_hangs_under_its_button_its_rows_lit_across_it() {
+    use egui::accesskit::Role;
+    for look in Look::ALL {
+        let (mut harness, _tab) = editor(look, "SELECT 1");
+        let mode = if look.terminal {
+            "explain mode"
+        } else {
+            "Explain mode"
+        };
+        let tree = harness.settle();
+        let chevron = crate::testing::bounds(&tree, mode, Role::Button).unwrap();
+        harness.click(mode);
+        let tree = harness.settle();
+        let menu = crate::testing::bounds(&tree, mode, Role::Label).unwrap();
+        // Its right edge is the ▾'s, and it grows to the left.
+        assert!(
+            (menu.right() - chevron.right()).abs() < 1.0,
+            "{}: {menu:?} under {chevron:?}",
+            look.name
+        );
+        // As wide as its rows need, and no wider: the rows are lit
+        // across it.
+        let estimate = if look.terminal { "explain" } else { "Explain" };
+        let row = crate::testing::bounds(&tree, estimate, Role::Button).unwrap();
+        assert!(
+            row.width() > menu.width() - 12.0,
+            "{}: {row:?} in {menu:?}",
+            look.name
+        );
+    }
+}
