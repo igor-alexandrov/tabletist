@@ -2311,13 +2311,13 @@ fn results(ui: &mut Ui, run: &SqlRun, place: &Place<'_>, env: &Env<'_>, actions:
     });
     // The grid asks for the cells in view only.
     // A secondary click's menu: Copy, Copy as ›, Copy rows as TSV, Export
-    // selection….
+    // selection…. A result has no filter bar to put a cell's value in.
     let paint = crate::ui::Paint {
         locale,
         palette: *palette,
         look: *look,
     };
-    let menu_rows = |ui: &mut egui::Ui| crate::ui::copy_as::context_rows(ui, paint, true);
+    let menu_rows = |ui: &mut egui::Ui, _| crate::ui::copy_as::context_rows(ui, paint, true, None);
     let output = grid::show(
         &mut child,
         id,

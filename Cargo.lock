@@ -6883,6 +6883,7 @@ dependencies = [
  "anyhow",
  "apple-native-keyring-store",
  "directories",
+ "duckdb",
  "egui",
  "fastframe-i18n",
  "fastframe-theme",

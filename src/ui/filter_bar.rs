@@ -3,8 +3,9 @@
 
 use tabletist_db::FilterOp;
 
+use crate::cell_filter::Unfit;
 use crate::format::display_safe;
-use crate::i18n::{Msgid, gettext, msgid};
+use crate::i18n::{Locale, Msgid, gettext, msgid};
 use crate::model::{Action, ConnTabId, ObjectTab};
 use crate::style::Icon;
 use crate::ui::Paint;
@@ -39,6 +40,30 @@ pub fn op_label(op: FilterOp) -> Msgid {
         FilterOp::In => msgid("in (a, b, …)"),
         FilterOp::IsNull => msgid("is NULL"),
         FilterOp::IsNotNull => msgid("is not NULL"),
+    }
+}
+
+/// A condition in words: "kind = print", "kind is NULL".
+pub fn said(column: &str, op: FilterOp, value: &str, locale: Locale) -> String {
+    let op_said = op_label(op).say(locale);
+    if op.takes_value() {
+        format!("{column} {op_said} {value}")
+    } else {
+        format!("{column} {op_said}")
+    }
+}
+
+/// Why a cell's value cannot be filtered by.
+pub fn unfit_text(unfit: Unfit) -> Msgid {
+    match unfit {
+        Unfit::Unsaved => msgid("Save or discard this cell's change first"),
+        Unfit::NewRow => msgid("This row is not saved yet"),
+        Unfit::Empty => msgid("A filter cannot look for empty text: use Raw WHERE"),
+        Unfit::Spaces => msgid("A filter drops the spaces around a value: use Raw WHERE"),
+        Unfit::TooLarge => msgid("Values over 256 KiB cannot be filtered by"),
+        Unfit::Inexact => msgid("This value cannot be matched exactly"),
+        Unfit::Untyped => msgid("Numbers in a column with no number type cannot be matched"),
+        Unfit::Type => msgid("A filter cannot compare values of this type"),
     }
 }
 

@@ -2317,6 +2317,18 @@ fn editing_keys(
             refused = delete_selected(workspace, &app.look, app.locale, tab, id, actions);
             return;
         }
+        // The table filtered by the cursor's cell. A fresh press: what a
+        // held one repeats on is no longer there.
+        for (command, other) in [
+            (Command::FilterByValue, false),
+            (Command::FilterOutValue, true),
+        ] {
+            if field.is_none() && on(input, command, Scope::Grid, true).fresh {
+                let skin = (&app.look, app.locale);
+                refused = filter_by_cell(workspace, skin, (tab, id), other, actions);
+                return;
+            }
+        }
         let cell = crate::model::CellPos {
             row: selected.row,
             col: field.unwrap_or(selected.col),
@@ -2535,6 +2547,36 @@ fn copy_plain(
     }
 }
 
+/// Filters the table `id` by the cursor's cell, or with `other` leaves its
+/// value out, as the grid's menu does. Returns why not, to be said, where
+/// the value cannot be filtered by.
+fn filter_by_cell(
+    workspace: &Workspace,
+    (look, locale): (&crate::theme::Look, crate::i18n::Locale),
+    (tab, id): (ConnTabId, TabId),
+    other: bool,
+    actions: &mut Vec<Action>,
+) -> Option<String> {
+    let object = workspace.object_tab(id)?;
+    let dialect = workspace.driver.dialect()?;
+    let cells = &object.edits.cells;
+    let offer = crate::cell_filter::offer(object.page()?, cells, dialect, object.selection?)?;
+    match offer.condition(other) {
+        Ok(condition) => {
+            actions.push(Action::FilterByValue {
+                tab,
+                object_tab: id,
+                condition,
+            });
+            None
+        }
+        Err(unfit) => {
+            let why = crate::ui::filter_bar::unfit_text(unfit).say(locale);
+            Some(look.label(&why))
+        }
+    }
+}
+
 /// Whether a visual selection holds `command` back: what changes or
 /// follows one cell or one row, and what copies one row. The moves, the
 /// inspector's show and hide, a save, a discard, Review SQL, a reload, the
@@ -2561,6 +2603,8 @@ fn held_back(command: Command) -> bool {
             | Command::PutRowAbove
             | Command::DeleteRow
             | Command::OpenReferencedRow
+            | Command::FilterByValue
+            | Command::FilterOutValue
             | Command::ShowSavedRow
             | Command::BooleanCycle
     )
@@ -3993,6 +4037,16 @@ fn letters(
                         actions.push(Action::OpenHolders { tab, id, row });
                     }
                     None => actions.push(Action::FollowSelectedKey { tab, object_tab }),
+                }
+            }
+            // The table filtered by the cursor's cell, or without it.
+            (Some(command @ (Command::FilterByValue | Command::FilterOutValue)), Some(id))
+                if rows_show && !tree && field.is_none() =>
+            {
+                let other = command == Command::FilterOutValue;
+                let skin = (&app.look, app.locale);
+                if let Some(why) = filter_by_cell(workspace, skin, (tab, id), other, actions) {
+                    crate::ui::toast::say(ctx, &why);
                 }
             }
             // The Structure view's cursor, and the column under it as
