@@ -1420,6 +1420,15 @@ mod tests {
         assert_eq!(runs(&harness), [["select 1"]]);
         // The block still waits for its answer.
         assert!(sql(&harness, tab, id).suggested().is_some());
+        // A comment the script ends with joins the block's statement,
+        // which is the block's all the same.
+        for script in ["-- inspect users", "select 1;\n-- inspect users"] {
+            let (mut harness, tab, id) = editor();
+            suggested(&mut harness, tab, id, script, "delete from users;", true);
+            harness.app.apply(run(true));
+            let ran: Vec<String> = runs(&harness).concat();
+            assert!(!ran.iter().any(|text| text.contains("delete")), "{ran:?}");
+        }
     }
 
     #[test]

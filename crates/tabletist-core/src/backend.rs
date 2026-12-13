@@ -2659,8 +2659,6 @@ impl Worker {
                 }
             }
             Command::Close { session } => {
-                // An Ask that waits for its key or its answer is over.
-                self.asks.close(session);
                 if let Some(handle) = self.sessions.remove(&session) {
                     // A cancel stops one statement at most, and none when
                     // it arrives between two: a script must not run the
@@ -2697,6 +2695,11 @@ impl Worker {
                         fail(&self.outbox, command, lost());
                     }
                 }
+                // An Ask that waits for its key or its answer is over.
+                // After the session is marked closed: one still reading
+                // the catalog sees that as it comes to wait, under the
+                // same lock, and waits for nothing.
+                self.asks.close(session);
             }
             Command::Cancel { session, request } => {
                 if let Some(handle) = self.sessions.get(&session) {

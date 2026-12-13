@@ -125,7 +125,7 @@ pub fn schema(
             text.push_str(&format!(
                 "  {} {}",
                 column.name,
-                type_of(&column.type_name, masked)
+                type_of(&column.type_name, masked || reads_masked)
             ));
             if !column.nullable {
                 text.push_str(" not null");
@@ -386,6 +386,15 @@ mod tests {
         );
         assert!(!sent.text.contains("paid"), "{}", sent.text);
         assert!(!sent.text.contains("'new'"), "{}", sent.text);
+        // Nor does the type MySQL writes the values into.
+        let mut buyers = table("public", "buyers", &[("state", "enum('new','paid')")]);
+        buyers.kind = ObjectKind::View;
+        let sent = schema(&server(), &[], &[buyers], &hidden);
+        assert!(
+            sent.text.contains("  state enum not null\n"),
+            "{}",
+            sent.text
+        );
     }
 
     #[test]
