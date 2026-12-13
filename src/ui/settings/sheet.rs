@@ -224,7 +224,9 @@ pub(super) fn show(
             // for the sheet takes from the rows, which scroll, and the
             // footer stays.
             let ignored = ignored_lines(ui, asked.ignored, pane.width(), skin);
-            let foot = footer_height(ui, ignored.as_ref(), skin);
+            let held = held_back_line(ui, dialog, asked, pane.x_range(), skin);
+            let foot = footer_height(ui, ignored.as_ref(), skin)
+                + held.as_ref().map_or(0.0, |(_, held)| HELD_GAP + held.height().ceil());
             let limit = room.top() + height - foot;
             let builder = egui::UiBuilder::new().id_salt("content").max_rect(pane);
             let mut pane = ui.new_child(builder.layout(egui::Layout::top_down(egui::Align::Min)));
@@ -335,7 +337,8 @@ pub(super) fn show(
                 pos2(room.left() + NAV, bottom - foot),
                 pos2(room.right(), bottom),
             );
-            footer(ui, under, dialog, asked, ignored.as_ref(), skin, actions);
+            let laid = (ignored.as_ref(), held.as_ref());
+            footer(ui, under, dialog, asked, laid, skin, actions);
             let side = Rect::from_min_max(room.min, pos2(room.left() + NAV, bottom));
             // The sheet's own corners, inside its border.
             let radius = skin.look.dialog_radius.saturating_sub(1);
@@ -2265,15 +2268,47 @@ fn reset_question(pane: SettingsPane) -> Msgid {
     }
 }
 
+/// The gap between Settings › Changed's Reset all question and the line
+/// under it that says what it leaves.
+const HELD_GAP: f32 = 4.0;
+
+/// While Settings › Changed's Reset all… asks, and leaves an option that
+/// differs, the line under its question that says so: where it starts,
+/// under the question's first word, and its words, dim, wrapped to what
+/// is left of the footer's `across`.
+fn held_back_line(
+    ui: &Ui,
+    dialog: &SettingsDialog,
+    answers: &Asked,
+    across: egui::Rangef,
+    skin: &Skin,
+) -> Option<(f32, Laid)> {
+    if !(dialog.resetting && dialog.pane == SettingsPane::Changed) {
+        return None;
+    }
+    let (question, yes, held) = changed_question(&answers.changed, skin);
+    if held.is_empty() {
+        return None;
+    }
+    let role = TextRole::Secondary;
+    let width = |text: &str| role.width(ui.ctx(), skin.look.faces, text).ceil();
+    let row = width(&question) + width(&yes) + width(&skin.say(msgid("Cancel"))) + 2.0 * FOOT_GAP;
+    let start = (across.max - row).max(across.min);
+    let text = Text::one(skin.look, role, &held.join(" "), skin.palette.dim);
+    Some((start, text.wrap(across.max - start).layout(ui.ctx())))
+}
+
 /// The footer, in `rect` under the content: where the settings file is
 /// and, at the right, what can be done with it. While the pane shown asks
-/// it, the question Reset to defaults asks stands where those links were.
+/// it, the question Reset to defaults asks stands where those links were,
+/// over what Settings › Changed's leaves where it leaves any. `laid` is
+/// what it says of ignored lines, and that line under the question.
 fn footer(
     ui: &Ui,
     rect: Rect,
     dialog: &SettingsDialog,
     answers: &Asked,
-    ignored: Option<&Laid>,
+    (ignored, held): (Option<&Laid>, Option<&(f32, Laid)>),
     skin: &Skin,
     actions: &mut Vec<Action>,
 ) {
@@ -2293,7 +2328,11 @@ fn footer(
         write(ui, left, top + ignored.middle(), ignored);
         top += ignored.height() + WARNING_GAP;
     }
-    let middle = top + role.row_height(ui.ctx(), look.faces) / 2.0;
+    let line = role.row_height(ui.ctx(), look.faces);
+    let middle = top + line / 2.0;
+    if let Some((start, held)) = held {
+        write(ui, *start, top + line + HELD_GAP + held.middle(), held);
+    }
 
     // Whether the question stood here in the frame before and is answered
     // now. Noted in every frame that asks, and read once.
@@ -2331,17 +2370,15 @@ fn footer(
     // what it says, in its colour, and what a press does where it is a
     // link.
     let parts: Vec<(String, egui::Color32, Option<Action>)> = if let Some(pane) = asking {
+        // What Settings › Changed's leaves is the line under it.
         let (asks, yes) = match pane {
-            SettingsPane::Changed => changed_question(&answers.changed, skin),
-            _ => (
-                vec![(skin.say(reset_question(pane)), palette.text)],
-                skin.say(msgid("Reset")),
-            ),
+            SettingsPane::Changed => {
+                let (question, yes, _) = changed_question(&answers.changed, skin);
+                (question, yes)
+            }
+            _ => (skin.say(reset_question(pane)), skin.say(msgid("Reset"))),
         };
-        let mut parts: Vec<_> = asks
-            .into_iter()
-            .map(|(text, color)| (text, color, None))
-            .collect();
+        let mut parts = vec![(asks, palette.text, None)];
         parts.push((
             yes,
             palette.danger,
@@ -2474,16 +2511,14 @@ fn footer(
     }
 }
 
-/// Returns what Settings › Changed's Reset all… asks, and the words of its
-/// yes. The question counts the rows of `listed` that Reset all resets.
-/// Where one of the options it leaves is changed, a sentence that says so
-/// comes before the question, in the dim colour. The yes counts the rows
-/// too.
+/// Returns what Settings › Changed's Reset all… asks, the words of its
+/// yes, and the sentences that say which of the options it leaves are
+/// changed (none where none is). The question and the yes count the rows
+/// of `listed` that Reset all resets.
 fn changed_question(
     listed: &[(crate::changed::ChangedRow, bool)],
     skin: &Skin,
-) -> (Vec<(String, egui::Color32)>, String) {
-    let palette = skin.palette;
+) -> (String, String, Vec<String>) {
     let now: Vec<crate::changed::ChangedRow> = listed
         .iter()
         .filter(|(_, now)| *now)
@@ -2498,14 +2533,13 @@ fn changed_question(
         count,
     )
     .replace("{count}", &number);
-    let mut asks = Vec::new();
-    for left in held_back_words(&crate::changed::held_back(&now)) {
-        asks.push((skin.say(left), palette.dim));
-    }
-    asks.push((question, palette.text));
+    let held = held_back_words(&crate::changed::held_back(&now))
+        .into_iter()
+        .map(|left| skin.say(left))
+        .collect();
     let yes =
         ngettext(skin.locale, "Reset {count}", "Reset {count}", count).replace("{count}", &number);
-    (asks, yes)
+    (question, yes, held)
 }
 
 /// The name a screen reader is told of Changed with `count` rows changed:

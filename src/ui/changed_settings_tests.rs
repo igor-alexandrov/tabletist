@@ -410,6 +410,38 @@ fn reset_all_leaves_how_much_query_history_is_kept() {
 }
 
 #[test]
+fn what_reset_all_leaves_is_said_on_a_line_under_its_question() {
+    let mut harness = changed_two();
+    harness
+        .app
+        .change_settings(|settings| settings.mcp_enabled = true);
+    harness.click("Reset all…");
+    let tree = harness.settle();
+    let label = egui::accesskit::Role::Label;
+    let question =
+        crate::testing::bounds(&tree, "Reset 2 changed settings to their defaults?", label)
+            .expect("the question");
+    let held =
+        crate::testing::bounds(&tree, "Agents stay as they are.", label).expect("what it leaves");
+    // Under the question, from where it starts: not on its line.
+    assert!(
+        held.top() >= question.bottom(),
+        "{held:?} under {question:?}"
+    );
+    assert!(
+        (held.left() - question.left()).abs() < 1.0,
+        "{held:?} from {question:?}"
+    );
+    // Nothing it leaves, nothing under it: the footer keeps its one line.
+    harness.click("Cancel");
+    harness
+        .app
+        .change_settings(|settings| settings.mcp_enabled = false);
+    harness.click("Reset all…");
+    assert!(!harness.has("Agents stay as they are."));
+}
+
+#[test]
 fn a_shortcut_row_records_a_new_key() {
     let mut harness = Harness::new();
     harness.set_look(Look::macos());
