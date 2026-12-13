@@ -737,7 +737,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // keyboard is: a character typed with no text field holding the
     // keyboard asks for the search field, and is left in the frame for it
     // to read. So the keyboard can stay in the sidebar until a letter is
-    // typed. The sidebar's search field keeps what is typed on it: it is
+    // typed. The sidebar's find button keeps what is typed on it: it is
     // quick open's way in, and takes it there.
     // Keys held with Cmd, Ctrl or Alt are shortcuts, and bring no
     // character. A space alone is no search: Space presses the focused
@@ -747,7 +747,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     if on_start_screen
         && !app.look.terminal
         && !ctx.text_edit_focused()
-        && !ctx.memory(|memory| memory.has_focus(crate::ui::sidebar::find_field_id(active)))
+        && !ctx.memory(|memory| memory.has_focus(crate::ui::sidebar::find_button_id(active)))
         && typed_chars(ctx).into_iter().any(|char| {
             !char.is_whitespace()
                 && window_letter(&app.keymap, app.layout(), scopes, char).is_none()

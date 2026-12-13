@@ -82,7 +82,7 @@ fn regions_id() -> Id {
 pub enum Region {
     /// The connection bar: Connections, then a chip for each connection.
     Header,
-    /// The sidebar's filter.
+    /// The sidebar's filter or find button.
     Search,
     /// The object tree.
     Tree,

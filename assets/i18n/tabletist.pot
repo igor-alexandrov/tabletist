@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 09:12-0500\n"
+"POT-Creation-Date: 2026-12-13 16:13-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -901,7 +901,7 @@ msgstr ""
 msgid "Close the groups"
 msgstr ""
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/sidebar.rs
 msgid "Find any object"
 msgstr ""
 
@@ -11280,10 +11280,6 @@ msgid "download again"
 msgstr ""
 
 #: src/ui/sidebar.rs
-msgid "Find any object…"
-msgstr ""
-
-#: src/ui/sidebar.rs
 msgid "mview"
 msgstr ""
 
@@ -11313,6 +11309,10 @@ msgstr ""
 
 #: src/ui/sidebar.rs
 msgid "hide"
+msgstr ""
+
+#: src/ui/sidebar.rs
+msgid "find any object"
 msgstr ""
 
 #: src/ui/sidebar.rs

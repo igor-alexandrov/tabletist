@@ -297,9 +297,69 @@ fn at_the_narrowest_the_schema_picker_keeps_clear_of_the_header_s_buttons() {
             picker.right() < buttons,
             "{name}: {picker:?} under {buttons}"
         );
+        // Nor under the find button, where it still shows.
+        let find = crate::testing::bounds(&tree, "Find any object", egui::accesskit::Role::Button);
+        if let Some(find) = find {
+            assert!(
+                picker.right() <= find.left(),
+                "{name}: {picker:?} under {find:?}"
+            );
+        }
         let node = crate::testing::node(&tree, "Schema", role).unwrap();
         let (_, picker) = tree.nodes.iter().find(|(id, _)| *id == node).unwrap();
         assert_eq!(picker.description(), Some("dev"), "{name}");
+    }
+}
+
+/// A production schema keeps its badge at the sidebar's default width:
+/// the find button gives way first, its keycap and then itself, and the
+/// menu keeps clear of what is left of it.
+#[test]
+fn a_production_schema_keeps_its_badge_beside_the_find_button() {
+    for look in [Look::macos(), Look::standard()] {
+        let name = look.name;
+        let mut harness = Harness::with_size(egui::vec2(1200.0, 800.0));
+        harness.set_look(look);
+        let id = bookshop(&mut harness);
+        let tab = opened(&mut harness, &id);
+        harness.app.apply(Action::ShowSchema {
+            tab,
+            schema: "bookshop_production".into(),
+        });
+        if let Command::ListObjects {
+            session,
+            request,
+            schema,
+        } = last_sent(&harness.app)
+        {
+            let (session, request, schema) = (*session, *request, schema.clone());
+            harness.app.apply(Action::Backend(Event::Objects {
+                session,
+                request,
+                schema,
+                result: Ok(Vec::new()),
+            }));
+        }
+        let tree = harness.settle();
+        let badge = Environment::Production.label(Platform::of(&look));
+        assert!(
+            harness.painted.iter().any(|(text, _)| *text == badge),
+            "{name}: no {badge} badge in {:?}",
+            harness.painted
+        );
+        let role = egui::accesskit::Role::ComboBox;
+        let picker = crate::testing::bounds(&tree, "Schema", role).unwrap();
+        let find = crate::testing::bounds(&tree, "Find any object", egui::accesskit::Role::Button);
+        if let Some(find) = find {
+            assert!(
+                picker.right() <= find.left(),
+                "{name}: {picker:?} under {find:?}"
+            );
+            assert!(
+                find.width() < 28.5,
+                "{name}: the keycap stayed beside a production badge: {find:?}"
+            );
+        }
     }
 }
 
