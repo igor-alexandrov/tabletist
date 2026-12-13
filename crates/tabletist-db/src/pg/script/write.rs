@@ -1,6 +1,7 @@
 //! A SQL editor script that writes, on PostgreSQL: one read-write
 //! transaction, the guard's savepoint before every statement, a commit when
-//! every statement succeeded, and the session put back afterwards.
+//! every statement succeeded (never in [`ScriptMode::WriteRolledBack`],
+//! which always rolls back), and the session put back afterwards.
 
 use super::super::session_setup;
 use super::{
@@ -10,13 +11,15 @@ use crate::pg::query_error;
 use crate::script::{cannot_start, cleanup_failed, retry_cancelled};
 use crate::{Access, Error, Result, ScriptEnd, ScriptMode, ScriptOutcome, StopFlag};
 
-/// See [`crate::Connection::run_script`], for [`ScriptMode::Write`].
+/// See [`crate::Connection::run_script`], for [`ScriptMode::Write`] and
+/// [`ScriptMode::WriteRolledBack`].
 ///
 /// The future must be awaited to its end, as the read-only run's.
 pub(super) async fn run(
     client: &tokio_postgres::Client,
     texts: &[String],
     limit: usize,
+    mode: ScriptMode,
     stop: &StopFlag,
 ) -> Result<ScriptOutcome> {
     let mut outcome = ScriptOutcome::default();
@@ -24,7 +27,6 @@ pub(super) async fn run(
         // A lost session ends the run here: nothing to close.
         Ok(Tx::Open) => {
             let flights = Flights::default();
-            let mode = ScriptMode::Write;
             match statements(
                 client,
                 texts,
@@ -54,10 +56,10 @@ pub(super) async fn run(
         Err(error) => {
             stop.finish();
             rollback(client).await.ok();
-            return Err(cannot_start(ScriptMode::Write, &error));
+            return Err(cannot_start(mode, &error));
         }
     };
-    close(client, tx, stop, outcome).await
+    close(client, tx, stop, outcome, mode).await
 }
 
 /// Starts the script's transaction and sets the guard's savepoint (see
@@ -95,9 +97,10 @@ async fn confirm(client: &tokio_postgres::Client) -> Result<Tx> {
     }
 }
 
-/// Ends the run: commits when every statement succeeded, the transaction
-/// is still the script's own and no stop came, and rolls back otherwise;
-/// then puts the session back.
+/// Ends the run: commits when the mode commits (`Write`), every statement
+/// succeeded, the transaction is still the script's own and no stop came,
+/// and rolls back otherwise; then puts the session back. A
+/// `WriteRolledBack` run always rolls back.
 ///
 /// `Err` is a run whose end is not known, or a script that left its
 /// transaction. Either closes the session (they count as a lost
@@ -107,11 +110,18 @@ async fn close(
     tx: Tx,
     stop: &StopFlag,
     mut outcome: ScriptOutcome,
+    mode: ScriptMode,
 ) -> Result<ScriptOutcome> {
+    let commits = match mode {
+        ScriptMode::Write => true,
+        ScriptMode::WriteRolledBack => false,
+        // `Conn::script` runs a read-only run elsewhere.
+        ScriptMode::ReadOnly => false,
+    };
     // A run that will not commit runs nothing more of the script: the
     // backend is told to stop repeating its cancel before the check, which
     // one that is on its way can still land on.
-    let committing = tx == Tx::Open && outcome.succeeded() && !stop.is_stopped();
+    let committing = commits && tx == Tx::Open && outcome.succeeded() && !stop.is_stopped();
     if !committing {
         stop.finish();
     }
@@ -147,8 +157,9 @@ async fn close(
             // Stopped after the last statement.
             _ if stopped => outcome.stopped = true,
             // Every statement ran, and still the transaction failed: said
-            // rather than a run that ends rolled back without a word.
-            Ok(Tx::Aborted) => {
+            // rather than a run that ends rolled back without a word. A run
+            // that never commits has nothing to say of it.
+            Ok(Tx::Aborted) if commits => {
                 outcome.end = ScriptEnd::CommitFailed {
                     error: Error::query("the transaction failed before it could be committed"),
                     committed: 0,
@@ -166,7 +177,7 @@ async fn close(
     };
     match (tx, rolled_back) {
         (Ok(Tx::Left), _) => Err(Error::LeftTransaction),
-        (Err(error), _) | (_, Err(error)) => Err(cleanup_failed(ScriptMode::Write, &error)),
+        (Err(error), _) | (_, Err(error)) => Err(cleanup_failed(mode, &error)),
         (Ok(_), Ok(())) => Ok(outcome.put_back(put_back(client).await)),
     }
 }
@@ -297,6 +308,7 @@ mod tests {
             Tx::Open,
             &StopFlag::new(),
             ScriptOutcome::default(),
+            ScriptMode::Write,
         )
         .await
         .unwrap();
@@ -325,9 +337,15 @@ mod tests {
             .unwrap();
         let stop = StopFlag::new();
         stop.stop();
-        let outcome = close(&client, Tx::Open, &stop, ScriptOutcome::default())
-            .await
-            .unwrap();
+        let outcome = close(
+            &client,
+            Tx::Open,
+            &stop,
+            ScriptOutcome::default(),
+            ScriptMode::Write,
+        )
+        .await
+        .unwrap();
         assert!(outcome.stopped);
         assert_eq!(outcome.end, ScriptEnd::RolledBack);
         assert!(stop.is_finishing());

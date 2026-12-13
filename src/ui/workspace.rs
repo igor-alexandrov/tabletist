@@ -323,15 +323,20 @@ fn object_tabs(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
 /// the editor edits its tab's text in place.
 fn sql_editor(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId, sql_tab: TabId) {
     let paint = super::Paint::of(app);
+    // The terminal look's field has no Context line.
+    let context = super::ask::context_of(ui.ctx(), tab, sql_tab, |kept| match app.look.terminal {
+        true => None,
+        false => app.ask_context(tab, sql_tab, kept),
+    });
     if let Some(workspace) = crate::app::workspace_in_mut(&mut app.tabs, tab) {
         let asked = super::sql_editor::show(
             ui,
             paint,
-            tab,
-            sql_tab,
+            (tab, sql_tab),
             workspace,
             &app.settings,
             &app.keymap,
+            context.as_deref().map(|(_, context)| context),
         );
         app.actions.extend(asked);
     }
@@ -3585,6 +3590,16 @@ fn status_line(
             if completing {
                 editor_hints.insert(0, (&complete_key, &*words[5], true));
             }
+            // The `ask>` line has the keyboard: none of the script's keys
+            // do anything from it, and the line's own (Enter and Esc) are
+            // said where it says anything of them.
+            let asking = workspace
+                .active_tab
+                .and_then(|id| workspace.sql_tab(id))
+                .is_some_and(|sql| super::ask::has_keyboard(ui.ctx(), tab, sql));
+            if asking {
+                editor_hints.clear();
+            }
             // The Structure view's keys: a row's do nothing on it.
             let structure_words = [
                 pmsgid("key hint", "column"),
@@ -3852,8 +3867,9 @@ fn status_line(
                     left += widgets::paint_label(ui, left, y, text) + gap;
                 }
                 // A visual selection of the result: its mode, its size and
-                // its keys, in place of the editor's.
-                if let Some((visual, held)) = &editing.visual {
+                // its keys, in place of the editor's. Not while the `ask>`
+                // line has the keyboard: none of them does anything there.
+                if let Some((visual, held)) = editing.visual.as_ref().filter(|_| !asking) {
                     let mode = visual.mode().say(locale);
                     let mode = Text::one(&look, TextRole::OModeLine, &mode, palette.magenta);
                     left += widgets::paint_label(ui, left, y, mode) + gap;

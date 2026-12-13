@@ -120,16 +120,35 @@ async fn printed(words: &[String]) -> Result<String, TestFailed> {
     usable(&key)
 }
 
-/// Where a Test's key is read from, once the keyring's read is queued.
-enum Source {
+/// Where a request's key is read from, once the keyring's read is queued.
+pub(super) enum Source {
     Keyring(Pending<Option<String>>),
     Command(Vec<String>),
 }
 
-/// What the log says of a failed Test. A command's words are left out:
-/// they hold what it wrote to stderr, which may name the person's
-/// account or echo the key.
-fn logged(failed: &TestFailed) -> String {
+impl Source {
+    /// Queues the keyring's read, where the key is kept there: reads and
+    /// writes of the keyring run in the order they were asked.
+    pub(super) fn of(from: KeyFrom, keyring: &Keyring) -> Self {
+        match from {
+            KeyFrom::Keyring => Self::Keyring(keyring.read(KEY_ACCOUNT)),
+            KeyFrom::Command(words) => Self::Command(words),
+        }
+    }
+
+    /// The key as it is sent, or why there is none.
+    pub(super) async fn key(self) -> Result<String, TestFailed> {
+        match self {
+            Self::Keyring(pending) => kept(pending).await,
+            Self::Command(words) => printed(&words).await,
+        }
+    }
+}
+
+/// What the log says of a key that could not be read or was not taken. A
+/// command's words are left out: they hold what it wrote to stderr, which
+/// may name the person's account or echo the key.
+pub(super) fn logged(failed: &TestFailed) -> String {
     match failed {
         TestFailed::Command(_) => "TestFailed::Command (details left out)".into(),
         failed => format!("{failed:?}"),
@@ -183,16 +202,9 @@ pub(super) fn handle(command: AssistantCommand, keyring: &Keyring, outbox: &supe
             from,
             timeout,
         } => {
-            let source = match from {
-                KeyFrom::Keyring => Source::Keyring(keyring.read(KEY_ACCOUNT)),
-                KeyFrom::Command(words) => Source::Command(words),
-            };
+            let source = Source::of(from, keyring);
             tokio::spawn(async move {
-                let key = match source {
-                    Source::Keyring(pending) => kept(pending).await,
-                    Source::Command(words) => printed(&words).await,
-                };
-                let result = match key {
+                let result = match source.key().await {
                     Err(failed) => Err(failed),
                     Ok(key) => tokio::task::spawn_blocking(move || {
                         provider::models(&base, &key, timeout)

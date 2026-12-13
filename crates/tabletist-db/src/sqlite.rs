@@ -151,6 +151,10 @@ fn begin(connection: &rusqlite::Connection, mode: ScriptMode) -> Result<()> {
     let sql = match mode {
         ScriptMode::ReadOnly => "BEGIN DEFERRED",
         ScriptMode::Write => "PRAGMA query_only = OFF; BEGIN IMMEDIATE",
+        // `Connection::run_script` refuses it before it comes here.
+        ScriptMode::WriteRolledBack => {
+            return Err(Error::Unsupported(crate::script::ROLLED_BACK_WRITES));
+        }
     };
     connection.execute_batch(sql).map_err(map_error)
 }
@@ -405,7 +409,7 @@ fn statements(
         if connection.is_autocommit() {
             return Err(match mode {
                 ScriptMode::ReadOnly => Error::LeftReadOnly,
-                ScriptMode::Write => Error::LeftTransaction,
+                ScriptMode::Write | ScriptMode::WriteRolledBack => Error::LeftTransaction,
             });
         }
         // A run that writes has `query_only` off itself.
@@ -2705,6 +2709,9 @@ mod tests {
                 let script: Vec<String> = match mode {
                     ScriptMode::ReadOnly => vec![text.to_owned()],
                     ScriptMode::Write => vec![probe.to_owned(), text.to_owned()],
+                    ScriptMode::WriteRolledBack => {
+                        unreachable!("the test runs ReadOnly and Write")
+                    }
                 };
                 let outcome = conn
                     .run_script(script, 10, mode, &StopFlag::new())

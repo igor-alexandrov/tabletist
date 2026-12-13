@@ -1,5 +1,8 @@
 //! The AI assistant: what the app sends to a provider and reads back.
 
+pub mod ask;
+pub mod context;
+pub mod payload;
 pub mod provider;
 
 /// The model asked when the settings name none.

@@ -805,6 +805,7 @@ async fn a_rule_hides_and_masks_beside_the_person(connection: &Connection, on: &
             Tables::AllExcept(vec![named("customers")]),
             &["orders.email"],
         )],
+        policy_unread: false,
     };
     let refused = |name: &str, through: Option<&str>, by: By| {
         Error::Agent(Refusal::TableHidden {
@@ -877,6 +878,7 @@ async fn a_rule_hides_and_masks_beside_the_person(connection: &Connection, on: &
             Tables::Only(vec![named("books"), named("orders")]),
             &[],
         )],
+        policy_unread: false,
     };
     let found = count(sourced(connection, &only, "SELECT count(*) FROM books").await);
     assert_eq!(found, Ok(vec![vec![Value::Int(12)]]), "{on}");
@@ -896,6 +898,7 @@ async fn a_rule_hides_and_masks_beside_the_person(connection: &Connection, on: &
         let sources = Sources {
             person: Source::default(),
             administrator: vec![stale],
+            policy_unread: false,
         };
         let found = sourced(connection, &sources, "SELECT count(*) FROM books").await;
         assert_eq!(found, Err(Error::Agent(Refusal::PolicyNeedsFixing)), "{on}");
@@ -906,6 +909,20 @@ async fn a_rule_hides_and_masks_beside_the_person(connection: &Connection, on: &
             "{on}"
         );
     }
+    // So does a policy that could not be read, which has no rule to hide
+    // or mask anything by.
+    let unread = Sources {
+        policy_unread: true,
+        ..Sources::default()
+    };
+    let found = sourced(connection, &unread, "SELECT count(*) FROM books").await;
+    assert_eq!(found, Err(Error::Agent(Refusal::PolicyNeedsFixing)), "{on}");
+    let hidden = connection.agent_hidden(&unread).await.unwrap();
+    assert_eq!(
+        hidden.check_settings(),
+        Err(Refusal::PolicyNeedsFixing),
+        "{on}"
+    );
     // A stale Only entry stops nothing.
     let sources = Sources {
         person: Source::default(),
@@ -913,6 +930,7 @@ async fn a_rule_hides_and_masks_beside_the_person(connection: &Connection, on: &
             Tables::Only(vec![named("books"), named("ledger")]),
             &[],
         )],
+        policy_unread: false,
     };
     let found = count(sourced(connection, &sources, "SELECT count(*) FROM books").await);
     assert_eq!(found, Ok(vec![vec![Value::Int(12)]]), "{on}");

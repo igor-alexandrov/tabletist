@@ -490,9 +490,13 @@ fn wait_out(harness: &mut Harness) {
 #[test]
 fn a_command_not_built_yet_is_marked_after_its_name() {
     let mut harness = keyboard(Look::macos());
-    harness.app.apply(Action::KeyboardSearch("ask ai".into()));
+    harness
+        .app
+        .apply(Action::KeyboardSearch("explain analyze".into()));
     harness.settle();
-    let name = harness.painted_rect("Ask AI").expect("Ask AI");
+    let name = harness
+        .painted_rect("Explain analyze")
+        .expect("Explain analyze");
     let note = harness.painted_rect("Not built yet").expect("the note");
     // The row's scope, not the Editor pane's name in the sidebar.
     let scope = harness
@@ -509,9 +513,13 @@ fn a_command_not_built_yet_is_marked_after_its_name() {
     assert!(harness.painted_rect("Not built yet").is_none());
 
     let mut harness = keyboard(Look::omarchy());
-    harness.app.apply(Action::KeyboardSearch("ask ai".into()));
+    harness
+        .app
+        .apply(Action::KeyboardSearch("explain analyze".into()));
     harness.settle();
-    let name = harness.painted_rect("ask ai").expect("ask ai");
+    let name = harness
+        .painted_rect("explain analyze")
+        .expect("explain analyze");
     let note = harness.painted_rect("not built yet").expect("the note");
     assert!(name.right() < note.left());
 }
@@ -743,7 +751,7 @@ fn the_keys_lines_never_change_the_settings() {
             assert_ne!(*path, harness.app.dirs.settings_file());
             assert!(text.contains("# [keys.grid]\n"));
             assert!(text.contains("# \"dd\" = \"delete_row\"\n"));
-            assert!(text.contains("# \"ctrl+k\" = \"ask_ai\"  # not built yet\n"));
+            assert!(text.contains("# \"ctrl+k\" = \"ask_ai\"\n"));
         }
         other => panic!("{other:?}"),
     }
@@ -773,7 +781,7 @@ fn the_cheat_sheet_lists_the_groups_with_their_keys_as_the_look_writes_them() {
     assert!(sheet.contains("| Format SQL or JSON | Editor | F5 (changed) |\n"));
     assert!(sheet.contains("| Find any object | Global | ⌘P |\n"));
     assert!(sheet.contains("| Compare with previous run (not built yet) | Editor | Not set |\n"));
-    assert!(sheet.contains("| Ask AI (not built yet) | Editor | ⌘K |\n"));
+    assert!(sheet.contains("| Ask AI | Editor | ⌘K |\n"));
     let omarchy = crate::app::cheat_sheet(&crate::keymap::Keymap::default(), Layout::Omarchy);
     assert!(omarchy.contains("| Delete row | grid | dd |\n"));
     assert!(omarchy.contains("\n## edit\n"));

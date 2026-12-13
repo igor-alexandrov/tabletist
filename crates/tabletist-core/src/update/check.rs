@@ -188,7 +188,8 @@ pub(crate) mod tests {
     use crate::fixtures::RELEASE;
 
     /// Answers one request on a local port with `answer`, after `wait`,
-    /// and gives back the request's lines, the request line first.
+    /// and gives back the request's lines, the request line first and,
+    /// for a request that declares a length, its body last.
     pub(crate) fn serve_once(answer: String, wait: Duration) -> (String, JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!(
@@ -206,6 +207,18 @@ pub(crate) mod tests {
                     break;
                 }
                 head.push(line.trim_end().to_owned());
+            }
+            // A request that says how long its body is has it read, as
+            // the last element.
+            let length = head.iter().find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().ok())?
+            });
+            if let Some(length) = length {
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                head.push(String::from_utf8(body).unwrap());
             }
             std::thread::sleep(wait);
             // The client may have given up by now.

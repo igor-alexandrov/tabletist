@@ -14,7 +14,8 @@ pub const VERSION: &str = "2026-10-21";
 /// How long the Test waits for its answer, all told.
 pub const TIMEOUT: Duration = Duration::from_secs(15);
 
-/// The largest answer read: more than any list of models holds.
+/// The largest answer read: more than any list of models or any answer
+/// of a request's tokens holds.
 const LIMIT: u64 = 1024 * 1024;
 
 /// A model the key may ask.
@@ -73,28 +74,65 @@ struct Said {
 /// request that proves a key, with no tokens spent. Blocks for up to
 /// `timeout`.
 pub fn models(base: &str, key: &str, timeout: Duration) -> Result<Vec<Model>, Failed> {
-    // A key that is empty or holds anything but visible ASCII is not one
-    // the provider issues. Sent, it would fail as a malformed header and
-    // read as "unreachable", so it is refused here, unsent.
-    if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
+    if !sendable(key) {
         return Err(Failed::Refused { said: None });
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let response = agent(timeout)
+        .get(format!("{base}/v1/models?limit=100"))
+        .header("x-api-key", key)
+        .header("anthropic-version", VERSION)
+        .call()
+        .map_err(|error| unsent(&error, timeout))?;
+    let (status, body) = read(response, timeout)?;
+    match status {
+        200 => serde_json::from_slice::<List>(&body)
+            .map(|list| {
+                let mut models = list.data;
+                for model in &mut models {
+                    if model.name.is_empty() {
+                        model.name = model.id.clone();
+                    }
+                }
+                models
+            })
+            .map_err(|_| Failed::Unreadable),
+        status => Err(refused(status, &body)),
+    }
+}
+
+/// Whether `key` can go in a header. A key that is empty or holds
+/// anything but visible ASCII is not one the provider issues. Sent, it
+/// would fail as a malformed header and read as "unreachable", so its
+/// request is refused unsent.
+pub(super) fn sendable(key: &str) -> bool {
+    !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+/// What every request to the provider is made with: a status is an answer
+/// to read, and the whole of it has `timeout`.
+pub(super) fn agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
         .http_status_as_error(false)
         // The key goes to the provider's address and no other.
         .max_redirects(0)
         .timeout_global(Some(timeout))
         .build()
-        .into();
-    let response = agent
-        .get(format!("{base}/v1/models?limit=100"))
-        .header("x-api-key", key)
-        .header("anthropic-version", VERSION)
-        .call()
-        .map_err(|error| match error {
-            ureq::Error::Timeout(_) => Failed::TimedOut(timeout),
-            _ => Failed::Unreachable,
-        })?;
+        .into()
+}
+
+/// Why a request brought no response.
+pub(super) fn unsent(error: &ureq::Error, timeout: Duration) -> Failed {
+    match error {
+        ureq::Error::Timeout(_) => Failed::TimedOut(timeout),
+        _ => Failed::Unreachable,
+    }
+}
+
+/// A response's status and its body, [`LIMIT`] bytes of it at most.
+pub(super) fn read(
+    response: ureq::http::Response<ureq::Body>,
+    timeout: Duration,
+) -> Result<(u16, Vec<u8>), Failed> {
     let status = response.status().as_u16();
     let mut body = Vec::new();
     response
@@ -114,28 +152,18 @@ pub fn models(base: &str, key: &str, timeout: Duration) -> Result<Vec<Model>, Fa
                 _ => Failed::Unreachable,
             }
         })?;
-    let said = || {
-        serde_json::from_slice::<Refusal>(&body)
-            .ok()
-            .and_then(|refusal| cap(&refusal.error.message))
-    };
+    Ok((status, body))
+}
+
+/// What a status other than 200 comes to, with the provider's words where
+/// its body gave any.
+pub(super) fn refused(status: u16, body: &[u8]) -> Failed {
+    let said = serde_json::from_slice::<Refusal>(body)
+        .ok()
+        .and_then(|refusal| cap(&refusal.error.message));
     match status {
-        200 => serde_json::from_slice::<List>(&body)
-            .map(|list| {
-                let mut models = list.data;
-                for model in &mut models {
-                    if model.name.is_empty() {
-                        model.name = model.id.clone();
-                    }
-                }
-                models
-            })
-            .map_err(|_| Failed::Unreadable),
-        401 | 403 => Err(Failed::Refused { said: said() }),
-        status => Err(Failed::Status {
-            status,
-            said: said(),
-        }),
+        401 | 403 => Failed::Refused { said },
+        status => Failed::Status { status, said },
     }
 }
 
@@ -161,7 +189,7 @@ fn cap(said: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::update::check::tests::{ok, serve_once};
     use std::time::Duration;
@@ -173,9 +201,9 @@ mod tests {
 
     /// An address nothing listens on: port 1 is below the ephemeral range,
     /// so no parallel test's port 0 bind is ever handed it.
-    const NOTHING: &str = "http://127.0.0.1:1";
+    pub(crate) const NOTHING: &str = "http://127.0.0.1:1";
 
-    fn answer(status: &str, body: &str) -> String {
+    pub(crate) fn answer(status: &str, body: &str) -> String {
         format!(
             "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
@@ -183,7 +211,7 @@ mod tests {
     }
 
     /// The server's address without `serve_once`'s GitHub path.
-    fn base(url: &str) -> String {
+    pub(crate) fn base(url: &str) -> String {
         url.split("/repos/").next().unwrap().to_owned()
     }
 

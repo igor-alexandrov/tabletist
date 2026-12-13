@@ -2,7 +2,7 @@
 //! hand, the guard's savepoint around every statement, and the close that
 //! asks the server where the session stands. This file is the run that
 //! only reads, in a read-only transaction that is rolled back; `write` is
-//! the run that commits.
+//! the run that commits, or that is always rolled back.
 
 use std::time::{Duration, Instant};
 
@@ -37,8 +37,11 @@ impl Conn {
         stop: &StopFlag,
     ) -> Result<ScriptOutcome> {
         let client = self.client.lock().await;
-        if mode == ScriptMode::Write {
-            return write::run(&client, texts, limit as usize, stop).await;
+        match mode {
+            ScriptMode::ReadOnly => {}
+            ScriptMode::Write | ScriptMode::WriteRolledBack => {
+                return write::run(&client, texts, limit as usize, mode, stop).await;
+            }
         }
         let (outcome, _) = read_only(&client, texts, limit as usize, stop, None, None).await?;
         Ok(outcome)

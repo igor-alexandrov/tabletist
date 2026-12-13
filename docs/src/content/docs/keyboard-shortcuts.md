@@ -63,7 +63,7 @@ its name or its group, or by its keys when you type them (`ctrl+r`) or
 press them in it with :look[Mod, Ctrl or Alt]{all}:look[:key[Cmd], :key[Ctrl] or :key[Alt]]{mac}:look[:key[Ctrl] or :key[Alt]]{win linux} held, and **Changed** lists the keys you changed. **Export cheat sheet**
 saves the keys in force as a Markdown file.
 
-A few commands are not built yet, among them Ask AI, Explain and Commit:
+A few commands are not built yet, among them Explain and Commit:
 the pane lists them with the keys they will have, marked **Not built
 yet**, and those keys do nothing until the command is built. You can
 still change them. The cheat sheet marks them too.
@@ -243,6 +243,8 @@ look. The Omarchy look has [its own](/tabletist/keyboard-shortcuts/#editing-in-t
 | Mod+Shift+Enter | Run all |
 | Mod+. | Cancel the run |
 | Mod+Shift+F | Format |
+| Mod+K | [Ask](/tabletist/sql-editor/#ask): describe a query in plain words. In its line, Enter sends and Esc closes |
+| Tab; Mod+Enter; Esc | With a suggested block showing: accept it; accept and run it alone; discard it |
 | Tab, Shift+Tab | Indent, outdent: at the cursor, or every line of the selection |
 | Mod+Shift+M | Switch between read-only and read-write runs |
 | Mod+Alt+C | [Copy as](/tabletist/browsing-data/#copying): the cells picked in the result, in a format |
@@ -621,6 +623,8 @@ A save can ask you something first. Each question has its own keys:
 | vim's keys | In normal and visual mode: moves, `d` `c` `y`, `p`, `u` and Ctrl+R, `v` and `V`, as the [SQL editor guide](/tabletist/sql-editor/#vim) lists them |
 | Ctrl+J | Give the keyboard to the results. Ctrl+K gives it back to the script |
 | `]e`, `[e` | Put the cursor where the last run's error is, while the script is the one that ran |
+| Ctrl+K | With the keyboard in the script: [Ask](/tabletist/sql-editor/#ask). In the `ask>` line, Enter sends and Esc closes |
+| Tab; Ctrl+Enter; Esc | With a suggested block showing: accept it; accept and run it alone; discard it |
 | `=` | Format, with the keyboard out of the text. In normal mode, `==` formats the statement at the cursor and `gg=G` all of it |
 | Tab, Shift+Tab | Indent, outdent, in the text: at the cursor, or every line of the selection |
 | `:ro`, `:rw` | Read-only and read-write runs, from normal mode or with the keyboard out of the text |

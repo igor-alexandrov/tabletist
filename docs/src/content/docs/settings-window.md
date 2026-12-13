@@ -143,7 +143,8 @@ models it asks, the provider's API key, and the model. It uses your own
 account with the provider, and the `[ai]` keys of the
 [settings file](/tabletist/settings-file/) hold what it sets. The key
 itself is never in that file: it is kept in the system's keyring:look[ (the Keychain on macOS)]{mac all}.
-The key is set up and tested whether the switch is on or off.
+The key is set up and tested whether the switch is on or off. With the switch
+off, the SQL editor has no [Ask](/tabletist/sql-editor/#ask).
 
 | Option | Choices | Default |
 | --- | --- | --- |

@@ -35,6 +35,7 @@ mod editing;
 mod export;
 mod history;
 pub use export::{ExportFacts, ResultFacts};
+pub(crate) mod ask;
 mod assistant;
 mod key_picker;
 mod keyboard;
@@ -1113,6 +1114,7 @@ impl App {
         self.apply_action(action);
         self.stop_stale_check();
         self.follow_assistant_pane();
+        self.follow_suggestions();
     }
 
     /// Stops the check in full a Files Test started, once the dialog no
@@ -2764,6 +2766,12 @@ impl App {
                     sql.completion_wanted = None;
                 }
             }
+            Action::AskAi { .. }
+            | Action::SendAsk { .. }
+            | Action::CloseAsk { .. }
+            | Action::AcceptAi { .. }
+            | Action::DiscardAi { .. }
+            | Action::SuggestionTypedOver { .. } => self.ask_action(action),
             Action::FormatSql { tab, sql_tab } => {
                 if let Some(sql) = self.sql_tab_mut(tab, sql_tab) {
                     sql.format = true;
@@ -4502,7 +4510,7 @@ impl App {
                 false => RunMode::ReadOnly,
             };
             sql.number = editor.number;
-            sql.text = editor.text;
+            sql.replace_text(editor.text);
             workspace.next_query = workspace.next_query.max(editor.number.saturating_add(1));
             // Pushed at the end: moved to its place.
             if let Some(pushed) = workspace.tabs.pop() {
@@ -5946,7 +5954,10 @@ impl App {
             } => self.written(session, request, result),
             Event::History(event) => self.history_event(event),
             Event::Updates(event) => self.updates_event(event),
-            Event::Assistant(event) => self.assistant_event(event),
+            Event::Assistant(event) => {
+                self.assistant_event(event);
+                self.asks_follow_the_key();
+            }
             Event::SqlRan {
                 session,
                 request,
@@ -6019,6 +6030,13 @@ impl App {
             // The deleting slice sends `DescribeResultTable` after a run and
             // reads this answer; nothing sends it yet.
             Event::ResultTable { .. } => {}
+            // Its field is found by the request: the session may have
+            // been replaced since.
+            Event::Asked {
+                session: _,
+                request,
+                result,
+            } => self.asked(request, result),
         }
     }
 
@@ -6330,7 +6348,7 @@ impl App {
             // editor took goes back.
             workspace.next_query -= 1;
             if let Some(sql) = workspace.sql_tab_mut(id) {
-                sql.text = kept.text;
+                sql.replace_text(kept.text);
                 sql.opened = kept.opened;
                 sql.number = kept.number;
                 sql.mode = kept.mode;
@@ -6359,7 +6377,7 @@ impl App {
                 dialect.ident(&object.name)
             );
             if let Some(sql) = workspace.sql_tab_mut(id) {
-                sql.text = format!("SELECT * FROM {name} LIMIT {limit}");
+                sql.replace_text(format!("SELECT * FROM {name} LIMIT {limit}"));
             }
         }
     }
@@ -8237,7 +8255,7 @@ impl App {
             return;
         };
         if let Some(editor) = self.sql_tab_mut(target, id) {
-            editor.text = text;
+            editor.replace_text(text);
             editor.mode = crate::model::RunMode::ReadOnly;
         }
         self.apply(Action::ActivateConnTab(target));
@@ -8500,6 +8518,15 @@ impl App {
                 .into_iter()
                 .collect();
         }
+        // A block the assistant suggested and flagged as changing data is
+        // not the person's to run until they accepted it: Run and Run all
+        // leave it out, as Accept and run does.
+        if let Some(block) = sql.suggested().filter(|block| block.changes_data) {
+            // By where its text ends: a comment the script ends with is
+            // the start of the block's statement, and the `;` put after a
+            // script that had none stands inside what was added.
+            statements.retain(|statement| statement.range.end <= block.added.start);
+        }
         if statements.is_empty() {
             return;
         }
@@ -8626,7 +8653,9 @@ impl App {
         }
         let wide = match mode {
             tabletist_db::ScriptMode::Write => self.wide_statements(tab, &statements),
-            tabletist_db::ScriptMode::ReadOnly => Vec::new(),
+            tabletist_db::ScriptMode::ReadOnly | tabletist_db::ScriptMode::WriteRolledBack => {
+                Vec::new()
+            }
         };
         if wide.is_empty() {
             self.send_run(tab, id, statements, mode, caps);
@@ -8796,9 +8825,11 @@ impl App {
         // What the switch shows, which the footer names after the run.
         let chosen = match mode {
             tabletist_db::ScriptMode::Write => RunMode::ReadWrite,
-            tabletist_db::ScriptMode::ReadOnly => workspace
-                .sql_tab(id)
-                .map_or(RunMode::ReadOnly, |sql| workspace.run_mode(sql)),
+            tabletist_db::ScriptMode::ReadOnly | tabletist_db::ScriptMode::WriteRolledBack => {
+                workspace
+                    .sql_tab(id)
+                    .map_or(RunMode::ReadOnly, |sql| workspace.run_mode(sql))
+            }
         };
         let Some(sql) = workspace.sql_tab_mut(id) else {
             return;
@@ -9335,7 +9366,7 @@ impl App {
             .workspace_mut(tab)
             .and_then(|workspace| workspace.sql_tab_mut(sql_id))
         {
-            sql.text = text;
+            sql.replace_text(text);
         }
     }
 
