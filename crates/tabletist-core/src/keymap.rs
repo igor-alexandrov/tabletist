@@ -289,6 +289,8 @@ pub enum When {
     DeletingConnection,
     /// The Copy as menu is open: its letters pick a format.
     CopyAs,
+    /// The Explain button's menu is open: its keys move, pick and close.
+    ExplainMenu,
     /// The database menu is open: the keys of its rows.
     DatabaseMenu,
     /// The Export sheet (the terminal look's float) is open.
@@ -743,6 +745,7 @@ commands! {
     RunAll = "run_all",
     Explain = "explain",
     ExplainAnalyze = "explain_analyze",
+    OpenExplainMenu = "open_explain_menu",
     ComparePreviousRun = "compare_previous_run",
     CancelQuery = "cancel_query",
     FocusResults = "focus_results",
@@ -792,6 +795,9 @@ commands! {
     LeaveStay = "leave_stay",
     RunEveryRow = "run_every_row",
     CancelEveryRow = "cancel_every_row",
+    MoveInExplainMenu = "move_in_explain_menu",
+    PickExplain = "pick_explain",
+    CloseExplainMenu = "close_explain_menu",
     ConflictOverwrite = "conflict_overwrite",
     ConflictUseServer = "conflict_use_server",
     ConflictKeepMine = "conflict_keep_mine",
@@ -1298,8 +1304,9 @@ impl Command {
             C::OutdentLines => info(msgid("Outdent"), "", Sql),
             C::RunStatement => info(msgid("Run statement"), "Run statement", Sql),
             C::RunAll => info(msgid("Run all"), "Run all", Sql),
-            C::Explain => info(msgid("Explain"), "Explain", Sql).reserved(),
-            C::ExplainAnalyze => info(msgid("Explain analyze"), "Explain analyze", Sql).reserved(),
+            C::Explain => info(msgid("Explain"), "Explain", Sql),
+            C::ExplainAnalyze => info(msgid("Explain analyze"), "Explain analyze", Sql),
+            C::OpenExplainMenu => info(msgid("Open the Explain menu"), "Explain", Sql),
             C::ComparePreviousRun => info(
                 msgid("Compare with previous run"),
                 "Compare with previous run",
@@ -1370,6 +1377,9 @@ impl Command {
                 Prompts,
             ),
             C::CancelEveryRow => info(msgid("Cancel a run that changes every row"), "", Prompts),
+            C::MoveInExplainMenu => info(msgid("Move in the Explain menu"), "", Prompts),
+            C::PickExplain => info(msgid("Run the highlighted Explain mode"), "", Prompts),
+            C::CloseExplainMenu => info(msgid("Close the Explain menu"), "", Prompts),
             C::ConflictOverwrite => info(msgid("Overwrite"), "", Prompts),
             C::ConflictUseServer => info(msgid("Use the server's values"), "", Prompts),
             C::ConflictKeepMine => info(msgid("Keep mine and reload"), "", Prompts),
@@ -2823,6 +2833,13 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("cmd+alt+e")]).any(),
             NONE,
         ),
+        // The menu of the two modes. macOS opens it from its ▾ alone.
+        bind(
+            C::OpenExplainMenu,
+            SQL_EDITOR,
+            NONE,
+            keys(&[k("ctrl+shift+e")]),
+        ),
         bind(C::ComparePreviousRun, SQL_EDITOR, NONE, NONE),
         bind(
             C::CancelQuery,
@@ -3058,6 +3075,28 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("n"), k("N"), k("esc")]).shown("N"),
         )
         .when(When::EveryRow),
+        // The Explain menu: the boards' `j/k move · enter pick · esc close`.
+        bind(
+            C::MoveInExplainMenu,
+            PROMPT,
+            keys(&[k("up"), k("down")]),
+            keys(&[k("j"), k("k"), k("up"), k("down")]).shown("j/k"),
+        )
+        .when(When::ExplainMenu),
+        bind(
+            C::PickExplain,
+            PROMPT,
+            keys(&[k("enter")]),
+            keys(&[k("enter")]),
+        )
+        .when(When::ExplainMenu),
+        bind(
+            C::CloseExplainMenu,
+            PROMPT,
+            keys(&[k("esc")]),
+            keys(&[k("esc")]),
+        )
+        .when(When::ExplainMenu),
         bind(C::ConflictOverwrite, PROMPT, NONE, keys(&[k("o")])).when(When::Conflict),
         bind(C::ConflictUseServer, PROMPT, NONE, keys(&[k("s")])).when(When::Conflict),
         bind(
@@ -5697,6 +5736,23 @@ mod tests {
     }
 
     #[test]
+    fn explain_and_its_menu_have_their_keys() {
+        let keymap = Keymap::default();
+        let mac = |command| keymap.label(Layout::Mac, command);
+        let omarchy = |command| keymap.label(Layout::Omarchy, command);
+        assert!(Command::Explain.info().built);
+        assert!(Command::ExplainAnalyze.info().built);
+        assert_eq!(mac(Command::Explain), "⌘E");
+        assert_eq!(mac(Command::ExplainAnalyze), "⌥⌘E");
+        assert_eq!(omarchy(Command::Explain), "ctrl+e");
+        assert_eq!(omarchy(Command::OpenExplainMenu), "ctrl+shift+e");
+        assert_eq!(omarchy(Command::MoveInExplainMenu), "j/k");
+        assert_eq!(omarchy(Command::PickExplain), "enter");
+        assert_eq!(omarchy(Command::CloseExplainMenu), "esc");
+        assert_eq!(mac(Command::PickExplain), "↩");
+    }
+
+    #[test]
     fn the_settled_keys_are_the_ones_bound() {
         let keymap = Keymap::default();
         let mac = |command| keymap.label(Layout::Mac, command);
@@ -6311,14 +6367,15 @@ mod tests {
                 key: Key::F
             })
         );
-        // Not built yet: Explain has a chord on the Mac and shows none.
-        assert!(!Command::Explain.info().built);
+        // Not built yet: Redo one cell has a chord on the Mac and
+        // shows none.
+        assert!(!Command::RedoCell.info().built);
         assert!(
             keymap
-                .of(Command::Explain)
+                .of(Command::RedoCell)
                 .any(|binding| !binding.mac.chords.is_empty())
         );
-        assert_eq!(keymap.menu_key(Command::Explain, Layout::Mac), None);
+        assert_eq!(keymap.menu_key(Command::RedoCell, Layout::Mac), None);
         // No key on the Mac.
         assert_eq!(keymap.menu_key(Command::CheckForUpdates, Layout::Mac), None);
         // Nor one the item runs from anywhere: Switch database's ⇧⌘D is a
