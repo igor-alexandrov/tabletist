@@ -1154,8 +1154,8 @@ steps = [{ hold = 1 }]
                 "no command is called \"no_such\"",
             ),
             (
-                "{ command = \"reopen_closed_tab\" }",
-                "reopen_closed_tab is not built yet",
+                "{ command = \"explain_analyze\" }",
+                "explain_analyze is not built yet",
             ),
             (
                 "{ command = \"filter_bar\", key = \"f5\" }",

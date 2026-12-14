@@ -80,7 +80,7 @@ impl Scripts {
 /// review, which the key shows and hides by turns; and its Agents shows
 /// the Agents tab, which the key does but where History has an agent's
 /// statement picked (there it shows that call).
-pub const RUNNABLE: [Command; 33] = [
+pub const RUNNABLE: [Command; 34] = [
     Command::NewSqlTab,
     Command::SwitchDatabase,
     Command::ShowAgents,
@@ -100,6 +100,7 @@ pub const RUNNABLE: [Command; 33] = [
     Command::SmallerText,
     Command::DefaultTextSize,
     Command::CloseTab,
+    Command::ReopenClosedTab,
     Command::NextTab,
     Command::PreviousTab,
     Command::FilterBar,
@@ -268,6 +269,15 @@ impl App {
                     msgid("Close tab"),
                     in_front()?,
                     vec![Action::CloseTab { tab, id }],
+                )
+            }
+            // The last one closed, where one is left to bring back.
+            Command::ReopenClosedTab => {
+                let closed = &workspace.closed[workspace.last_closed()?];
+                (
+                    msgid("Reopen closed tab"),
+                    About::Tab(closed.name()),
+                    vec![Action::ReopenClosedTab(tab)],
                 )
             }
             Command::NextTab | Command::PreviousTab => {

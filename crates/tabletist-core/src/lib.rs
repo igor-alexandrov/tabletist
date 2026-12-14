@@ -41,6 +41,7 @@ pub mod plan_view;
 pub mod recents;
 pub mod relay;
 pub mod review;
+pub mod scripts;
 pub mod search;
 pub mod secrets;
 pub mod selection;

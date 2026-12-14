@@ -969,6 +969,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         if in_workspace && on(input, Command::NewSqlTab, Scope::Global).count > 0 {
             actions.push(Action::NewSqlTab(active));
         }
+        if in_workspace && on(input, Command::ReopenClosedTab, Scope::Global).count > 0 {
+            actions.push(Action::ReopenClosedTab(active));
+        }
         // Where agents can reach the app: nothing of them shows elsewhere.
         if in_workspace
             && crate::endpoint::AVAILABLE
@@ -3884,6 +3887,9 @@ fn letters(
             }
             // The start screen's letters: its actions, by their keys.
             (Some(Command::NewSqlTab), _) if start => actions.push(Action::NewSqlTab(tab)),
+            (Some(Command::ReopenClosedTab), _) if start => {
+                actions.push(Action::ReopenClosedTab(tab));
+            }
             (Some(Command::EditConnection), _) if start => {
                 if let Some(conn) = app
                     .workspace(tab)

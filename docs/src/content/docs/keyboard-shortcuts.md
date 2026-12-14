@@ -123,6 +123,7 @@ In the connection dialog:
 | Mod+Alt+A | Show the Agents tab |
 | Mod+Y | Show the [History tab](/tabletist/sql-editor/#history). Not while you type in a text field, where it is redo |
 | Mod+W | Close the tab |
+| Mod+Shift+T | [Reopen the last closed tab](/tabletist/sql-editor/#reopen-a-closed-tab), and pressed again the one before it |
 | Mod+Shift+[ and ] | Previous and next tab |
 | F6, Shift+F6 | Next and previous part of the window |
 | Mod+, | Settings |
@@ -310,6 +311,7 @@ second Esc gives the keyboard back.
 | Ctrl+Shift+1 to 9, Ctrl+Tab, Ctrl+Shift+Tab | Switch connection |
 | Ctrl+Shift+W | Close the connection |
 | Ctrl+T | New SQL editor |
+| Ctrl+Shift+T | [Reopen the last closed tab](/tabletist/sql-editor/#reopen-a-closed-tab), and pressed again the one before it |
 | Ctrl+Shift+D | Switch database, where the server has another. In its menu Ctrl+Enter opens the database in a new window instead |
 | Alt+1 to 9 | Go to that tab |
 | Ctrl+Shift+[ and ] | Previous and next tab |
@@ -440,6 +442,7 @@ lights, and Ctrl+H puts it back.
 | `1` to `9` | Open that row |
 | `/` | Search the tables and views; type to filter |
 | `t` | New SQL editor |
+| `u` | [Reopen the last closed tab](/tabletist/sql-editor/#reopen-a-closed-tab) |
 | `d` | Switch database, where the server has another |
 | `e` | Edit the connection |
 | `a` | Show the Agents tab |

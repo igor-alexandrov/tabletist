@@ -439,7 +439,8 @@ fn windows_of(open: &[serde_json::Value], windows: &serde_json::Value) -> Vec<Op
 
 impl Kept {
     /// The table tabs of `workspace`, in strip order, and which was in
-    /// front. SQL editors and the Agents tab are not kept.
+    /// front. The SQL editors are `scripts.json`'s (`crate::scripts`), and
+    /// the Agents tab is not kept.
     pub fn of(workspace: &Workspace) -> Self {
         let objects: Vec<&ObjectTab> = workspace.object_tabs().collect();
         Self {

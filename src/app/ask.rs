@@ -1013,6 +1013,11 @@ mod tests {
         assert_eq!(editor.go_to, Some(suggestion.range.start));
         assert!(!editor.focus_editor);
         assert_eq!(editor.pending_block.as_deref(), Some("select 1;"));
+        // What is kept of the editor is the script alone: opened again,
+        // it would not know the block, and a run would take it too.
+        assert_eq!(editor.script(), "select 1;");
+        let kept = crate::scripts::Window::of(harness.app.workspace(tab).unwrap());
+        assert_eq!(kept.editors[0].text, "select 1;");
         // Neither prints the script, the block or the assistant's words.
         let printed = format!("{editor:?}");
         assert!(!printed.contains("select 1"), "{printed}");

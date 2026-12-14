@@ -168,6 +168,14 @@ impl AppDirs {
         self.state.join("session.json")
     }
 
+    /// The SQL editors, with their text: those of the windows open, and
+    /// those of the windows closed since their connection last opened.
+    /// Written while the person types and at quit, and deleted where there
+    /// is none to keep.
+    pub fn scripts_file(&self) -> PathBuf {
+        self.state.join("scripts.json")
+    }
+
     /// What was opened lately on each saved connection, for the start
     /// screen. Of this computer, and written when something opens, when
     /// Clear is pressed, when an object listed no more is dropped, and when
