@@ -8291,11 +8291,10 @@ impl Workspace {
     pub fn forget_session_requests(&mut self) {
         for sql in self.sql_tabs_mut() {
             sql.abandon_run();
-            // "What is sent?" read on the old session: its answer would
-            // be that session's. It closes, to be asked again.
-            if sql.reading().is_some()
-                && let Some(ask) = sql.ask.as_mut()
-            {
+            // "What is sent?" read on the old session, being read or shown:
+            // its answer is that session's, and a database switch makes it
+            // another database's. It closes, to be asked again.
+            if let Some(ask) = sql.ask.as_mut() {
                 ask.sent = None;
             }
         }

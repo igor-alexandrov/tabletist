@@ -2091,6 +2091,24 @@ mod tests {
     }
 
     #[test]
+    fn switching_the_database_closes_the_what_is_sent_shown() {
+        let (mut harness, tab, id) = editor();
+        let request = show(&mut harness, tab, id, "the orders");
+        came(&mut harness, request, Ok(previewed("{}")));
+        assert!(matches!(
+            sent_of(&harness, tab, id),
+            Some(WhatIsSent::Shown { .. })
+        ));
+        harness.app.apply(Action::SwitchDatabase {
+            tab,
+            database: "other".into(),
+        });
+        // What it showed, and what Copy full payload would copy, was the
+        // other database's.
+        assert_eq!(sent_of(&harness, tab, id), None);
+    }
+
+    #[test]
     fn a_cancelled_preview_closes_what_is_sent_quietly() {
         let (mut harness, tab, id) = editor();
         let request = show(&mut harness, tab, id, "the orders");
