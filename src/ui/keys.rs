@@ -3593,6 +3593,8 @@ fn letters(
                             | Command::AddRowAbove
                             | Command::PutRow
                             | Command::PutRowAbove
+                            | Command::FilterByValue
+                            | Command::FilterOutValue
                     )
             )
         })
@@ -4039,9 +4041,11 @@ fn letters(
                     None => actions.push(Action::FollowSelectedKey { tab, object_tab }),
                 }
             }
-            // The table filtered by the cursor's cell, or without it.
+            // The table filtered by the cursor's cell, or without it. Not
+            // in a frame that moves the cursor or edits: the condition is
+            // of the cell as the frame finds it.
             (Some(command @ (Command::FilterByValue | Command::FilterOutValue)), Some(id))
-                if rows_show && !tree && field.is_none() =>
+                if rows_show && !tree && field.is_none() && alone && actions.is_empty() =>
             {
                 let other = command == Command::FilterOutValue;
                 let skin = (&app.look, app.locale);

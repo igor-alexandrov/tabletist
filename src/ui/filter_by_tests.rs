@@ -338,3 +338,40 @@ fn a_visual_selection_holds_the_keys_back() {
     type_key(&mut harness, Key::F, "f");
     assert!(object(&harness, tab, id).filter.rows.is_empty());
 }
+
+/// Keys that come in one frame with a move or an edit filter by nothing:
+/// the cell the frame leaves is not the one they were typed at, and one it
+/// changes no longer holds what it did. On their own they filter.
+#[test]
+fn keys_that_share_a_frame_with_a_move_or_an_edit_filter_nothing() {
+    let letters = |harness: &mut Harness, typed: &[(Key, &str)]| {
+        harness.settle();
+        let events = typed.iter().flat_map(|(key, text)| {
+            let press = crate::testing::key(*key, Modifiers::NONE);
+            [press, egui::Event::Text((*text).into())]
+        });
+        harness.frame(events.collect());
+        harness.settle();
+    };
+    let (g, f) = ((Key::G, "g"), (Key::F, "f"));
+    for first in [(Key::J, "j"), (Key::X, "x")] {
+        let (mut harness, tab, id) = covers_in(Look::omarchy());
+        select(&mut harness, tab, id, (1, KIND));
+        let before = fetches(&harness);
+        letters(&mut harness, &[first, g, f]);
+        assert!(
+            object(&harness, tab, id).filter.rows.is_empty(),
+            "{first:?}"
+        );
+        assert!(harness.app.dialog.is_none(), "{first:?}");
+        assert_eq!(fetches(&harness), before, "{first:?}");
+    }
+    let (mut harness, tab, id) = covers_in(Look::omarchy());
+    select(&mut harness, tab, id, (1, KIND));
+    letters(&mut harness, &[g, f]);
+    filtered(
+        &harness,
+        (tab, id),
+        &[filter("kind", FilterOp::Eq, "ebook")],
+    );
+}
