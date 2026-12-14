@@ -224,8 +224,9 @@ fn types_the_bar_cannot_compare_are_refused() {
     }
 }
 
-/// Filters `table` by every cell of it that offers one: `=` finds the cell's
-/// row, and `≠` every row but those. Its first column is the row's `id`.
+/// Filters `table` by every cell of it that offers one: `=` finds the rows
+/// that hold the cell's value and no other, and `≠` every other row that
+/// holds one. Its first column is the row's `id`.
 /// Returns the columns with a value that is refused.
 async fn filter_by_each(connection: &Connection, table: &ObjectRef) -> Vec<String> {
     let dialect = connection.dialect().unwrap();
@@ -233,8 +234,8 @@ async fn filter_by_each(connection: &Connection, table: &ObjectRef) -> Vec<Strin
     let page = connection.fetch_rows(&all).await.unwrap();
     assert!(page.rows.len() > 1, "{table:?} has rows to tell apart");
     let mut refused = Vec::new();
-    for (at, row) in page.rows.iter().enumerate() {
-        for (column, value) in page.columns.iter().zip(row) {
+    for row in &page.rows {
+        for (col, (column, value)) in page.columns.iter().zip(row).enumerate() {
             if value.is_null() {
                 continue;
             }
@@ -247,8 +248,9 @@ async fn filter_by_each(connection: &Connection, table: &ObjectRef) -> Vec<Strin
                     continue;
                 }
             };
-            let mut found = [false; 2];
-            for (index, op) in [FilterOp::Eq, FilterOp::Ne].into_iter().enumerate() {
+            // As text: a NaN is no other's equal as a value.
+            let same = |other: &Value| plain_text(other) == plain_text(value);
+            for op in [FilterOp::Eq, FilterOp::Ne] {
                 let mut query = all.clone();
                 query.filters = vec![Filter {
                     column: column.name.clone(),
@@ -259,10 +261,15 @@ async fn filter_by_each(connection: &Connection, table: &ObjectRef) -> Vec<Strin
                     Ok(page) => page.rows,
                     Err(error) => panic!("{} {op:?} {held}: {error}", column.name),
                 };
-                found[index] = rows.iter().any(|other| other[0] == page.rows[at][0]);
+                let holding = page.rows.iter().filter(|other| {
+                    !other[col].is_null() && same(&other[col]) == (op == FilterOp::Eq)
+                });
+                let expected: Vec<String> = holding.map(|row| plain_text(&row[0])).collect();
+                let mut found: Vec<String> = rows.iter().map(|row| plain_text(&row[0])).collect();
+                found.sort();
+                let said = format!("{} ({}) {op:?} {held}", column.name, column.type_name);
+                assert_eq!(found, expected, "{dialect:?}: {said}");
             }
-            let said = format!("{} ({}) = {held}", column.name, column.type_name);
-            assert_eq!(found, [true, false], "{dialect:?}: {said}");
         }
     }
     refused
