@@ -1488,7 +1488,7 @@ pub(super) fn terminal_rows(
                 ask,
                 script: text.as_str(),
             };
-            terminal_sent_card(&sending, &skin)
+            terminal_sent_card(ui.ctx(), &sending, &skin)
         }
         (Some(ask), _) => match &ask.phase {
             AskPhase::NotSetUp => Over::Lines {
@@ -1555,65 +1555,27 @@ pub(super) fn terminal_rows(
     ((ASK_ROW + above).min(pane.height().max(0.0)), actions)
 }
 
-/// Omarchy's "what is sent" card reads its own keys before the field
-/// does. A fresh `y` that types a `y`, and nothing else in its frame,
-/// copies the body it shows and types nothing in the line, and held it
-/// does nothing more; any other press is the line's, whose change closes
-/// the card, as one while the card reads or says why it could not. Its Esc is the field's
+/// Omarchy's "what is sent" card closes where the `ask>` line under it
+/// has let go of the keyboard (it went to the script): its keys are no
+/// one's then. Its copy key is the keymap's (`keys::sent_card_keys`),
+/// read before the line's letters; its Esc is the field's
 /// (`field_keys`), which closes the card and keeps the keyboard in the
-/// line. Where the line has let go of the keyboard (it went to the
-/// script), the card's keys are no one's: it closes.
+/// line.
 fn sent_keys(ui: &Ui, ask: &crate::model::Ask, skin: &Skin<'_>, actions: &mut Vec<Action>) {
-    let Some(sent) = &ask.sent else {
+    if ask.sent.is_none() {
         return;
-    };
+    }
     let field = field_id(skin.tab, skin.id);
     let held = ui.memory(|memory| memory.has_focus(field) || memory.had_focus_last_frame(field));
     if !held && !ask.focus {
         actions.push(skin.close_what_is_sent());
-        return;
-    }
-    if !matches!(sent, WhatIsSent::Shown { .. }) || !has_keys(ui, field) {
-        return;
-    }
-    let copy = ui.input_mut(|input| {
-        // The key down, and whether it is the first of a held key.
-        let down = input.events.iter().find_map(|event| match event {
-            egui::Event::Key {
-                key: Key::Y,
-                pressed: true,
-                repeat,
-                modifiers,
-                ..
-            } if modifiers.is_none() => Some(!*repeat),
-            _ => None,
-        });
-        let mut texts = input.events.iter().filter_map(|event| match event {
-            egui::Event::Text(text) => Some(text.as_str()),
-            _ => None,
-        });
-        let typed_y = texts.next() == Some("y") && texts.next().is_none();
-        // A held y is the card's too, and does nothing: it neither copies
-        // again nor types in the request.
-        let Some(fresh) = down.filter(|_| typed_y) else {
-            return false;
-        };
-        input.consume_key(Modifiers::NONE, Key::Y);
-        input
-            .events
-            .retain(|event| !matches!(event, egui::Event::Text(_)));
-        fresh
-    });
-    if copy {
-        let (tab, sql_tab) = (skin.tab, skin.id);
-        actions.push(Action::CopyAskPayload { tab, sql_tab });
     }
 }
 
 /// Omarchy's "what is sent" card over the `ask>` line: what the request
 /// would send (`+`, in green) and what it would not (`-`, muted), or that
 /// the schema is read, or why it could not be; and the keys under it.
-fn terminal_sent_card(sending: &Sending<'_>, skin: &Skin<'_>) -> Over {
+fn terminal_sent_card(ctx: &egui::Context, sending: &Sending<'_>, skin: &Skin<'_>) -> Over {
     let (look, palette, locale) = (skin.look, skin.palette, skin.locale);
     let role = TextRole::OBody;
     let layout = Layout::of(look);
@@ -1659,10 +1621,9 @@ fn terminal_sent_card(sending: &Sending<'_>, skin: &Skin<'_>) -> Over {
                     false => Text::one(look, role, &format!("- {line}"), palette.dim),
                 });
             }
-            keys.push((
-                crate::keymap::written(layout, "y"),
-                skin.say(msgid("copy full payload")),
-            ));
+            let copy =
+                crate::ui::keys::written_in(ctx, look, Command::CopyAskPayload, Scope::Prompt);
+            keys.push((copy.to_string(), skin.say(msgid("copy full payload"))));
             lines
         }
     };

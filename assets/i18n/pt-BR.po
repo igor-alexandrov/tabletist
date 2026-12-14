@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 10:38-0500\n"
+"POT-Creation-Date: 2026-12-14 13:40-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1055,6 +1055,10 @@ msgstr "Copiar os valores das células"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Copy column names"
 msgstr "Copiar os nomes das colunas"
+
+#: crates/tabletist-core/src/keymap.rs src/ui/ask.rs
+msgid "Copy full payload"
+msgstr "Copiar o pedido inteiro"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Copy in the highlighted format"
@@ -3767,10 +3771,6 @@ msgstr "Conecte um provedor de IA para escrever consultas em linguagem natural"
 #: src/ui/ask.rs
 msgid "Context"
 msgstr "Contexto"
-
-#: src/ui/ask.rs
-msgid "Copy full payload"
-msgstr "Copiar o pedido inteiro"
 
 #: src/ui/ask.rs
 msgid "Describe the query you want…"

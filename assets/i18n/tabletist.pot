@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 10:38-0500\n"
+"POT-Creation-Date: 2026-12-14 13:40-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1950,6 +1950,10 @@ msgstr ""
 msgid "What is sent?"
 msgstr ""
 
+#: crates/tabletist-core/src/keymap.rs src/ui/ask.rs
+msgid "Copy full payload"
+msgstr ""
+
 #: crates/tabletist-core/src/keymap.rs
 msgid "Confirm production write"
 msgstr ""
@@ -3743,10 +3747,6 @@ msgstr ""
 #: src/ui/ask.rs
 #, rust-format
 msgid "≈ {tokens} tokens"
-msgstr ""
-
-#: src/ui/ask.rs
-msgid "Copy full payload"
 msgstr ""
 
 #. Translators: {model} is the AI model's name, such as
