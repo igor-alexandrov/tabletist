@@ -117,7 +117,12 @@ impl TestServer {
         let _ = std::fs::create_dir_all(&dir);
         let log = dir.join("redis.log");
         // The server appends: a killed run's log would say ready at once.
-        let _ = std::fs::remove_file(&log);
+        if let Err(error) = std::fs::remove_file(&log)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            println!("skipped: an old redis.log cannot be removed ({error})");
+            return None;
+        }
         let spawned = Command::new(binary())
             .args(["--port", &port.to_string(), "--bind", "127.0.0.1"])
             .args(["--save", "", "--appendonly", "no", "--protected-mode", "no"])
