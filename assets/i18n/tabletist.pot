@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 09:05-0500\n"
+"POT-Creation-Date: 2026-12-13 17:06-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3400,6 +3400,10 @@ msgstr ""
 msgid "Rows themselves are not logged."
 msgstr ""
 
+#: src/ui/agents.rs
+msgid "The editor's script and the schema text are not logged."
+msgstr ""
+
 #: src/ui/agents.rs src/ui/ddl.rs src/ui/history.rs
 msgid "Open in SQL editor"
 msgstr ""
@@ -3488,6 +3492,30 @@ msgstr ""
 #: src/ui/agents.rs src/ui/connect_dialog/sheet.rs
 #: src/ui/connect_dialog/terminal.rs src/ui/workspace.rs
 msgid "Project"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Columns sent"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Names beside"
+msgstr ""
+
+#. Translators: the tokens a request to the assistant sent and got
+#. back: "912 in · 204 out".
+#: src/ui/agents.rs
+#, rust-format
+msgid "{in} in · {out} out"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Tokens"
+msgstr ""
+
+#: src/ui/agents.rs src/ui/settings/assistant.rs
+#: src/ui/settings/assistant_terminal.rs
+msgid "Model"
 msgstr ""
 
 #: src/ui/agents.rs
@@ -9365,10 +9393,6 @@ msgstr ""
 
 #: src/ui/settings/assistant.rs
 msgid "API key status"
-msgstr ""
-
-#: src/ui/settings/assistant.rs src/ui/settings/assistant_terminal.rs
-msgid "Model"
 msgstr ""
 
 #: src/ui/settings/assistant.rs

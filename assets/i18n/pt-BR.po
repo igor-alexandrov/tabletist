@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 09:05-0500\n"
+"POT-Creation-Date: 2026-12-13 17:06-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3230,6 +3230,10 @@ msgid "Code"
 msgstr "Código"
 
 #: src/ui/agents.rs
+msgid "Columns sent"
+msgstr "Colunas enviadas"
+
+#: src/ui/agents.rs
 msgid "Connection"
 msgstr "Conexão"
 
@@ -3260,6 +3264,15 @@ msgstr "Log"
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 msgid "Masked"
 msgstr "Mascaradas"
+
+#: src/ui/agents.rs src/ui/settings/assistant.rs
+#: src/ui/settings/assistant_terminal.rs
+msgid "Model"
+msgstr "Modelo"
+
+#: src/ui/agents.rs
+msgid "Names beside"
+msgstr "Nomes de outras tabelas"
 
 #: src/ui/agents.rs
 #, rust-format
@@ -3404,6 +3417,10 @@ msgid "The agent server is off"
 msgstr "O servidor de agentes está desativado"
 
 #: src/ui/agents.rs
+msgid "The editor's script and the schema text are not logged."
+msgstr "O script do editor e o texto do esquema não são registrados."
+
+#: src/ui/agents.rs
 msgid "The log could not be read:"
 msgstr "Não foi possível ler o log:"
 
@@ -3414,6 +3431,10 @@ msgstr "Esta conexão"
 #: src/ui/agents.rs src/ui/history.rs
 msgid "Time"
 msgstr "Hora"
+
+#: src/ui/agents.rs
+msgid "Tokens"
+msgstr "Tokens"
 
 #: src/ui/agents.rs src/ui/history.rs
 msgid "Took"
@@ -3576,6 +3597,13 @@ msgstr "tempo esgotado"
 #, rust-format
 msgid "{agent} on {connection}"
 msgstr "{agent} em {connection}"
+
+#. Translators: the tokens a request to the assistant sent and got
+#. back: "912 in · 204 out".
+#: src/ui/agents.rs
+#, rust-format
+msgid "{in} in · {out} out"
+msgstr "{in} de entrada · {out} de saída"
 
 #: src/ui/agents.rs
 #, rust-format
@@ -9550,10 +9578,6 @@ msgstr "Docker Model Runner, Ollama · nada sai deste computador"
 #: src/ui/settings/assistant.rs
 msgid "Local model"
 msgstr "Modelo local"
-
-#: src/ui/settings/assistant.rs src/ui/settings/assistant_terminal.rs
-msgid "Model"
-msgstr "Modelo"
 
 #: src/ui/settings/assistant.rs
 msgid "No API key yet"

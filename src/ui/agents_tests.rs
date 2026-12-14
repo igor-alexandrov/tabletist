@@ -1246,6 +1246,158 @@ fn omarchys_enter_shows_the_calls_pane_esc_closes_it_and_o_opens_its_statement()
     );
 }
 
+/// A request to the assistant on `tab`'s connection, as the app writes
+/// its row: answered with a statement, two tables' columns sent.
+fn assistant_entry(harness: &Harness, tab: ConnTabId) -> tabletist_mcp::Entry {
+    let conn = harness.app.workspace(tab).unwrap().conn_id.0.clone();
+    tabletist_mcp::Entry {
+        at_ms: 1_791_880_990_000,
+        session: "app-7".into(),
+        agent: "Assistant".into(),
+        transport: "app".into(),
+        connection_id: Some(conn),
+        connection: Some("Fixture · dev".into()),
+        tool: "ask".into(),
+        sql: Some("SELECT name FROM publishers".into()),
+        params: Some(
+            serde_json::json!({
+                "model": "claude-opus-5-5",
+                "tables": ["book_covers", "publishers"],
+                "names": 14,
+                "tokens": { "in": 912, "out": 204 },
+            })
+            .to_string(),
+        ),
+        request: Some("ebook covers  per\npublisher".into()),
+        result: "ok".into(),
+        masked: Some(r#"["orders.email"]"#.into()),
+        took_ms: Some(1_812),
+        ..tabletist_mcp::Entry::default()
+    }
+}
+
+/// Puts `entry` at the top of `tab`'s Log as call 6, and selects it with
+/// its pane open.
+fn select_logged(harness: &mut Harness, tab: ConnTabId, entry: tabletist_mcp::Entry) {
+    let log = &mut harness
+        .app
+        .workspace_mut(tab)
+        .unwrap()
+        .agents_tab_mut()
+        .unwrap()
+        .log;
+    log.calls.insert(0, tabletist_mcp::Logged { id: 6, entry });
+    log.selected = Some(6);
+    log.details_open = true;
+    harness.settle();
+}
+
+#[test]
+fn an_assistant_row_shows_its_words_and_its_pane_what_was_sent() {
+    for look in looks() {
+        let (mut harness, tab) = on_the_log(look);
+        // Wide enough for the list to show the words whole beside the
+        // pane.
+        harness.size = egui::vec2(1600.0, 800.0);
+        let entry = assistant_entry(&harness, tab);
+        select_logged(&mut harness, tab, entry);
+        let name = look.name;
+        // The list's request is the person's words, not the statement;
+        // the pane has both.
+        let words = "ebook covers per publisher";
+        let painted = |harness: &Harness, text: &str| {
+            harness
+                .text_rects
+                .iter()
+                .filter(|(painted, _)| painted == text)
+                .count()
+        };
+        assert_eq!(painted(&harness, words), 1, "{name}");
+        assert!(
+            harness
+                .painted_rect("ebook covers  per\npublisher")
+                .is_some(),
+            "{name}"
+        );
+        assert!(
+            harness
+                .painted_rect("SELECT name FROM publishers")
+                .is_some(),
+            "{name}"
+        );
+        for (label, value) in [
+            ("Columns sent", "book_covers, publishers"),
+            ("Names beside", "14"),
+            ("Masked", "orders.email"),
+            ("Tokens", "912 in · 204 out"),
+            ("Model", "claude-opus-5-5"),
+            ("Took", "1,812 ms"),
+        ] {
+            assert!(
+                harness.painted_rect(&look.label(label)).is_some(),
+                "{label} {name}"
+            );
+            assert!(harness.painted_rect(value).is_some(), "{value} {name}");
+        }
+        assert!(
+            harness
+                .painted_rect(
+                    &look.label("The editor's script and the schema text are not logged.")
+                )
+                .is_some(),
+            "{name}"
+        );
+        assert!(
+            harness
+                .painted_rect(&look.label("Open in SQL editor"))
+                .is_some(),
+            "{name}"
+        );
+        // Not a call of an agent's: no values, no role, and no rows.
+        for left_out in ["Params", "Ran as", "Rows themselves are not logged."] {
+            assert!(
+                harness.painted_rect(&look.label(left_out)).is_none(),
+                "{left_out} {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_assistant_row_that_failed_says_its_code_and_opens_nothing() {
+    for look in looks() {
+        let (mut harness, tab) = on_the_log(look);
+        let mut entry = assistant_entry(&harness, tab);
+        entry.result = "error".into();
+        entry.code = Some("timed_out".into());
+        entry.sql = None;
+        entry.masked = None;
+        // A row whose params are not JSON says nothing of them.
+        entry.params = Some("{\"model\": ".into());
+        select_logged(&mut harness, tab, entry);
+        let name = look.name;
+        assert!(
+            harness.painted_rect(&look.label("Code")).is_some(),
+            "{name}"
+        );
+        assert!(harness.painted_rect("timed_out").is_some(), "{name}");
+        for left_out in ["Columns sent", "Model", "Params", "Open in SQL editor"] {
+            assert!(
+                harness.painted_rect(&look.label(left_out)).is_none(),
+                "{left_out} {name}"
+            );
+        }
+        assert!(
+            harness
+                .painted_rect(
+                    &look.label("The editor's script and the schema text are not logged.")
+                )
+                .is_some(),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn export_sends_the_logs_filter_to_the_save_dialog_in_both_looks() {
     for look in looks() {
