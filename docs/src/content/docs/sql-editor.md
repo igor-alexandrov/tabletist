@@ -205,7 +205,10 @@ never sent, so a value goes only where your request or your script
 holds it. A table [hidden from agents](/tabletist/agents/) is not sent,
 and a masked column goes as its name and type alone, without its
 default, its values or its comment. :look[The footer says what went and what it took (on macOS, Windows and Linux; the card under the block says so in the Omarchy look).]{all}:look[The footer says what went and what it took.]{mac win linux}:look[The card under the block says what went.]{omarchy} When the administrator's policy or the
-connection's own settings cannot be read, nothing is sent.
+connection's own settings cannot be read, nothing is sent. Every request
+is a row of the [Agents Log](/tabletist/agents/#the-assistants-requests)
+under **Assistant**, with your words and the suggested statement, never
+the script.
 
 With a block showing:
 

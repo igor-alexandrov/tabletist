@@ -366,7 +366,7 @@ impl App {
             _ => {
                 let refused = Refusal::PolicyNeedsFixing.to_string();
                 if let Some(ask) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut()) {
-                    ask.phase = AskPhase::Failed(AskFailure::Schema(refused));
+                    ask.phase = AskPhase::Failed(AskFailure::Refused(refused));
                 }
                 return;
             }
@@ -409,6 +409,9 @@ impl App {
             sources,
             script: sql.text.clone(),
             text: line.clone(),
+            log: Some(self.dirs.agents_log_file()),
+            log_days: self.managed.log_days(self.settings.mcp_log_days),
+            connection: (workspace.conn_id.0.clone(), workspace.name.clone()),
         };
         let session = workspace.session;
         let request = RequestId(self.next_id());
@@ -485,8 +488,13 @@ impl App {
     /// whichever tab it is on: a request's id is never another's, and the
     /// session it was sent on may have been replaced since (a tab closed
     /// while idle connects again as a new one). Nobody's where its tab is
-    /// gone, or where the field closed or asked again since.
-    pub(super) fn asked(&mut self, request: RequestId, result: Result<AskAnswered, AskFailure>) {
+    /// gone, or where the field closed or asked again since. The id of
+    /// the connection whose field it found.
+    pub(super) fn asked(
+        &mut self,
+        request: RequestId,
+        result: Result<AskAnswered, AskFailure>,
+    ) -> Option<String> {
         let waits = |sql: &&mut SqlTab| {
             matches!(
                 &sql.ask,
@@ -503,6 +511,7 @@ impl App {
             };
             let active = workspace.active_tab;
             let dialect = workspace.driver.dialect();
+            let conn = workspace.conn_id.0.clone();
             let sql = workspace.sql_tabs_mut().find(waits)?;
             let shown = tab.id == front && active == Some(sql.id);
             // Whether the script's last statement has no `;` after it.
@@ -511,18 +520,16 @@ impl App {
                 let open = |last: &tabletist_db::sql::Statement| last.end == last.range.end;
                 statements.last().is_some_and(open)
             });
-            Some((sql, shown, unterminated))
+            Some((conn, sql, shown, unterminated))
         });
-        let Some((sql, shown, unterminated)) = found else {
-            return;
-        };
+        let (conn, sql, shown, unterminated) = found?;
         let phase = match result {
             Ok(answered) if answered.answer.sql.trim().is_empty() => {
                 AskPhase::Said(answered.answer.says)
             }
             Ok(answered) => {
                 put_block(sql, answered, shown, unterminated);
-                return;
+                return Some(conn);
             }
             Err(AskFailure::Key(TestFailed::NoKey)) => AskPhase::NotSetUp,
             // Stopped from elsewhere while the field is open: the line is
@@ -533,6 +540,7 @@ impl App {
         if let Some(ask) = &mut sql.ask {
             ask.phase = phase;
         }
+        Some(conn)
     }
 
     /// Closes the field and gives the keys back to the editor. A request
@@ -877,6 +885,14 @@ mod tests {
         assert_eq!(job.from, KeyFrom::Keyring);
         assert_eq!(job.script, "select * from users;");
         assert_eq!(job.text, "the orders of each user");
+        // Written to the agents' log, under the connection's id and name.
+        assert_eq!(job.log, Some(harness.app.dirs.agents_log_file()));
+        let workspace = harness.app.workspace(tab).unwrap();
+        assert_eq!(
+            job.connection,
+            (workspace.conn_id.0.clone(), workspace.name.clone())
+        );
+        assert!(!job.connection.0.is_empty());
         assert!(matches!(
             phase(&harness, tab, id),
             Some(AskPhase::Waiting { request: waits, .. }) if *waits == request
@@ -1109,7 +1125,7 @@ mod tests {
         let refused = Refusal::PolicyNeedsFixing.to_string();
         assert_eq!(
             phase(&harness, tab, id),
-            Some(&AskPhase::Failed(AskFailure::Schema(refused)))
+            Some(&AskPhase::Failed(AskFailure::Refused(refused)))
         );
         // The line stays, and Enter again is refused again.
         harness.app.apply(Action::SendAsk { tab, sql_tab: id });
@@ -1133,7 +1149,7 @@ mod tests {
         assert!(asks(&harness).is_empty());
         assert!(matches!(
             phase(&harness, tab, id),
-            Some(AskPhase::Failed(AskFailure::Schema(_)))
+            Some(AskPhase::Failed(AskFailure::Refused(_)))
         ));
     }
 

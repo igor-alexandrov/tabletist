@@ -3251,6 +3251,10 @@ msgid "Code"
 msgstr "Код"
 
 #: src/ui/agents.rs
+msgid "Columns sent"
+msgstr "Отправлены столбцы"
+
+#: src/ui/agents.rs
 msgid "Connection"
 msgstr "Подключение"
 
@@ -3281,6 +3285,15 @@ msgstr "Журнал"
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 msgid "Masked"
 msgstr "Маскированные"
+
+#: src/ui/agents.rs src/ui/settings/assistant.rs
+#: src/ui/settings/assistant_terminal.rs
+msgid "Model"
+msgstr "Модель"
+
+#: src/ui/agents.rs
+msgid "Names beside"
+msgstr "Имён других таблиц"
 
 #: src/ui/agents.rs
 #, rust-format
@@ -3426,6 +3439,10 @@ msgid "The agent server is off"
 msgstr "Сервер агентов выключен"
 
 #: src/ui/agents.rs
+msgid "The editor's script and the schema text are not logged."
+msgstr "Скрипт редактора и текст схемы в журнал не записываются."
+
+#: src/ui/agents.rs
 msgid "The log could not be read:"
 msgstr "Не удалось прочитать журнал:"
 
@@ -3436,6 +3453,10 @@ msgstr "Это подключение"
 #: src/ui/agents.rs src/ui/history.rs
 msgid "Time"
 msgstr "Время"
+
+#: src/ui/agents.rs
+msgid "Tokens"
+msgstr "Токены"
 
 #: src/ui/agents.rs src/ui/history.rs
 msgid "Took"
@@ -3601,6 +3622,13 @@ msgstr "тайм-аут"
 #, rust-format
 msgid "{agent} on {connection}"
 msgstr "{agent} в {connection}"
+
+#. Translators: the tokens a request to the assistant sent and got
+#. back: "912 in · 204 out".
+#: src/ui/agents.rs
+#, rust-format
+msgid "{in} in · {out} out"
+msgstr "{in} на вход · {out} на выход"
 
 #: src/ui/agents.rs
 #, rust-format
@@ -9742,10 +9770,6 @@ msgstr "Docker Model Runner, Ollama · ничего не покидает это
 #: src/ui/settings/assistant.rs
 msgid "Local model"
 msgstr "Локальная модель"
-
-#: src/ui/settings/assistant.rs src/ui/settings/assistant_terminal.rs
-msgid "Model"
-msgstr "Модель"
 
 #: src/ui/settings/assistant.rs
 msgid "No API key yet"

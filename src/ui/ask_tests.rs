@@ -1074,6 +1074,11 @@ fn each_failure_has_its_sentence_and_the_providers_words() {
             Some("no such table: covers"),
         ),
         (
+            AskPhase::Failed(AskFailure::Refused("the rules name custmers".into())),
+            "The tables' schema could not be read.",
+            Some("the rules name custmers"),
+        ),
+        (
             AskPhase::Said("There is no table of weather.".into()),
             "There is no table of weather.",
             None,

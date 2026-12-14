@@ -270,6 +270,17 @@ ran yourself, marked as an agent's. History keeps none of what the agent
 sent: its entry links to the call here, and **Show in Agents Log** opens
 this view with the call selected.
 
+### The assistant's requests
+
+Each request to the AI assistant ([Ask](/tabletist/sql-editor/) in the
+SQL editor) is a row of the log too, under the agent **Assistant** and the
+tool `ask`, however it ended: answered (**ok**), failed, refused by the
+hidden rules, or cancelled. Its row shows your words; its details show
+the statement the assistant suggested, the tables whose columns were sent,
+how many other tables' names went beside them, the masked columns, the
+tokens, the model and how long it took. The editor's script and the
+schema's text are sent with a request but are not logged.
+
 ### Filter the calls
 
 The bar narrows the list: **This connection** or **All connections**, one
@@ -308,7 +319,7 @@ column names first. Each call has:
 | `at`, `at_ms` | When the call came, as RFC 3339 in UTC and in milliseconds since 1970 |
 | `session`, `agent`, `project`, `transport` | Who called: the session, the agent as it names itself, its project, and how it connected |
 | `connection_id`, `connection` | The connection, by its id and by its name then |
-| `tool`, `sql`, `params`, `request` | What was asked: the statement and its values (as JSON), or the tables asked for |
+| `tool`, `sql`, `params`, `request` | What was asked: the statement and its values (as JSON), or the tables asked for. For the assistant's `ask`, `request` is your words, `sql` the suggested statement, and `params` the model, the tables sent, the names beside them and the tokens (as JSON) |
 | `result`, `code`, `message` | How it ended, the refusal's code, and its sentence |
 | `ran_as`, `rows`, `matched`, `columns`, `bytes`, `masked`, `took_ms` | How it ran, what it returned, the columns masked (as JSON), and how long it took |
 

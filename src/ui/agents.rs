@@ -1413,10 +1413,14 @@ fn log_view(
                     }
                 }
                 let at = crate::clock::of_millis(entry.at_ms);
-                let asked = entry
-                    .sql
-                    .as_deref()
-                    .or(entry.request.as_deref())
+                // The assistant's row is the person's words, as they wrote
+                // them; an agent's, the statement it ran.
+                let assistant = entry.tool == "ask";
+                let asked = match assistant {
+                    true => entry.request.as_deref(),
+                    false => entry.sql.as_deref().or(entry.request.as_deref()),
+                };
+                let asked = asked
                     .map(|asked| {
                         let start: String = asked.chars().take(400).collect();
                         start.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -1442,7 +1446,11 @@ fn log_view(
                 }
                 texts.extend([
                     (entry.tool.clone(), body, palette.text),
-                    (asked.clone(), mono, palette.text),
+                    (
+                        asked.clone(),
+                        if assistant { body } else { mono },
+                        palette.text,
+                    ),
                     (number(entry.rows), small, palette.secondary),
                     (number(entry.took_ms), small, palette.secondary),
                     (word.clone(), small, color),
@@ -1522,7 +1530,9 @@ fn closed(ui: &egui::Ui, look: &Look) -> bool {
 /// called and when, the request (a statement in its dialect's colours, or
 /// the tables asked for), and what it came to, line by line; that rows are
 /// never logged; and Open in SQL editor where it has a statement, off for
-/// a connection deleted since. What was asked of it.
+/// a connection deleted since. A request to the assistant shows the
+/// person's words over the statement that came back, and says what the
+/// log leaves out of it. What was asked of it.
 fn log_pane(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -1563,7 +1573,16 @@ fn log_pane(
                 .wrap(width)
                 .layout(ui.ctx())
                 .label(ui);
-            // The statement, as it ran.
+            // The person's words, as they asked.
+            if entry.tool == "ask"
+                && let Some(words) = &entry.request
+            {
+                Text::one(look, body, words, palette.text)
+                    .wrap(width)
+                    .layout(ui.ctx())
+                    .label(ui);
+            }
+            // The statement, as it ran or as it came back.
             if let Some(sql) = &entry.sql {
                 let frame = egui::Frame::new()
                     .fill(palette.window)
@@ -1608,8 +1627,15 @@ fn log_pane(
                         .label(ui);
                 });
             }
-            if entry.tool == "run_query" {
-                let note = gettext(locale, "Rows themselves are not logged.");
+            let note = match entry.tool.as_str() {
+                "run_query" => Some(gettext(locale, "Rows themselves are not logged.")),
+                "ask" => Some(gettext(
+                    locale,
+                    "The editor's script and the schema text are not logged.",
+                )),
+                _ => None,
+            };
+            if let Some(note) = note {
                 Text::one(look, small, &look.label(&note), palette.dim)
                     .wrap(width)
                     .layout(ui.ctx())
@@ -1633,8 +1659,12 @@ fn log_pane(
 
 /// What a call came to, line by line, as the pane says it: its values, the
 /// tables asked for, what it returned, the columns masked, how it ran and
-/// for how long; or why it ended as it did; and the agent's project.
+/// for how long; or why it ended as it did; and the agent's project. A
+/// request to the assistant says its own.
 fn log_facts(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> Vec<(String, String)> {
+    if entry.tool == "ask" {
+        return assistant_facts(entry, locale);
+    }
     // A phrase from `ngettext` with its count put in.
     let count = |phrase: std::borrow::Cow<'static, str>, n: i64| {
         phrase.replace("{n}", &crate::i18n::number(locale, n))
@@ -1725,6 +1755,78 @@ fn log_facts(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> Vec<(
     }
     if let Some(project) = &entry.project {
         facts.push((say(msgid("Project")), project.clone()));
+    }
+    facts
+}
+
+/// What a request to the assistant sent and came to, line by line: the
+/// tables whose columns went, how many names went beside them, the
+/// columns masked, the tokens each way, the model, why it failed and how
+/// long it took. The facts the log has no column for are in `params`, as
+/// JSON; one that is not says none of them.
+fn assistant_facts(
+    entry: &tabletist_mcp::Entry,
+    locale: crate::i18n::Locale,
+) -> Vec<(String, String)> {
+    let say = |text: Msgid| text.say(locale).into_owned();
+    let params = entry
+        .params
+        .as_deref()
+        .and_then(|params| serde_json::from_str::<serde_json::Value>(params).ok())
+        .unwrap_or_default();
+    let mut facts = Vec::new();
+    let tables: Vec<&str> = params["tables"]
+        .as_array()
+        .map(|tables| {
+            tables
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !tables.is_empty() {
+        facts.push((say(msgid("Columns sent")), tables.join(", ")));
+    }
+    if let Some(names) = params["names"].as_u64() {
+        facts.push((
+            say(msgid("Names beside")),
+            crate::i18n::number(locale, names),
+        ));
+    }
+    let masked = entry
+        .masked
+        .as_deref()
+        .and_then(|masked| serde_json::from_str::<Vec<String>>(masked).ok())
+        .filter(|masked| !masked.is_empty());
+    if let Some(masked) = masked {
+        facts.push((say(msgid("Masked")), masked.join(", ")));
+    }
+    let tokens = &params["tokens"];
+    if let (Some(sent), Some(back)) = (tokens["in"].as_u64(), tokens["out"].as_u64()) {
+        let count = |n: u64| crate::i18n::numbers::compact_count(locale, n);
+        // Translators: the tokens a request to the assistant sent and got
+        // back: "912 in · 204 out".
+        let both = gettext(locale, "{in} in · {out} out");
+        let both = crate::i18n::fill(&both, &[("{in}", &count(sent)), ("{out}", &count(back))]);
+        facts.push((say(msgid("Tokens")), both));
+    }
+    if let Some(model) = params["model"].as_str() {
+        facts.push((say(msgid("Model")), model.to_owned()));
+    }
+    if entry.result != "ok" {
+        if let Some(message) = &entry.message {
+            let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
+            facts.push((say(msgid("Why")), message));
+        }
+        if let Some(code) = &entry.code {
+            facts.push((say(msgid("Code")), code.clone()));
+        }
+    }
+    if let Some(took) = entry.took_ms {
+        facts.push((
+            say(msgid("Took")),
+            crate::i18n::numbers::millis(locale, took),
+        ));
     }
     facts
 }

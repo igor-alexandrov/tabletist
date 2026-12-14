@@ -232,7 +232,7 @@ fn said(phase: &AskPhase, locale: Locale) -> Option<Said> {
                 None,
             ),
             AskFailure::Ask(AskFailed::Shape) => (msgid("The answer could not be read."), None),
-            AskFailure::Schema(words) => {
+            AskFailure::Schema(words) | AskFailure::Refused(words) => {
                 (msgid("The tables' schema could not be read."), Some(words))
             }
             // A cancelled request gives the line back to type.

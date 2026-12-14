@@ -3194,13 +3194,15 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
             result: Err(error),
             cancel: None,
         },
+        // Its row in the agents' log is written before it is told.
         Command::Ask {
-            session, request, ..
-        } => Event::Asked {
             session,
             request,
-            result: Err(AskFailure::of(&error)),
-        },
+            ask,
+        } => {
+            ask::unrun(outbox, (session, request), &ask, AskFailure::of(&error));
+            return;
+        }
         Command::ServerVersion { session, request } => Event::ServerVersion {
             session,
             request,
