@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 17:06-0500\n"
+"POT-Creation-Date: 2026-12-14 07:08-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1256,6 +1256,14 @@ msgstr "Расширить выделение вверх"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Filter bar"
 msgstr "Панель фильтра"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Filter by the cell's value"
+msgstr "Фильтровать по значению ячейки"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Filter out the cell's value"
+msgstr "Исключить фильтром значение ячейки"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Filter the connections"
@@ -5539,6 +5547,13 @@ msgstr "Копировать строки как TSV"
 msgid "Export selection…"
 msgstr "Экспортировать выделение…"
 
+#. Translators: a row of the grid's menu. {condition} is what it adds
+#. to the filter bar: "kind = print", "kind is NULL".
+#: src/ui/copy_as.rs
+#, rust-format
+msgid "Filter by {condition}"
+msgstr "Фильтр: {condition}"
+
 #. Translators: what joins the filters a page matches none of:
 #. "None matches title = A and price > 2.".
 #. Translators: what joins the last two tables of a list:
@@ -6963,6 +6978,19 @@ msgstr "отсутствует"
 msgid "+ Condition"
 msgstr "+ Условие"
 
+#: src/ui/filter_bar.rs
+msgid "A filter cannot compare values of this type"
+msgstr "Фильтр не может сравнивать значения этого типа"
+
+#: src/ui/filter_bar.rs
+msgid "A filter cannot look for empty text: use Raw WHERE"
+msgstr "Фильтр не может искать пустой текст: используйте WHERE вручную"
+
+#: src/ui/filter_bar.rs
+msgid "A filter drops the spaces around a value: use Raw WHERE"
+msgstr ""
+"Фильтр отбрасывает пробелы по краям значения: используйте WHERE вручную"
+
 #: src/ui/filter_bar.rs src/ui/start.rs
 msgid "Clear"
 msgstr "Очистить"
@@ -6976,6 +7004,10 @@ msgid "Filter operator"
 msgstr "Оператор фильтра"
 
 #: src/ui/filter_bar.rs
+msgid "Numbers in a column with no number type cannot be matched"
+msgstr "Числа в столбце без числового типа нельзя сравнить"
+
+#: src/ui/filter_bar.rs
 msgid "Raw WHERE"
 msgstr "WHERE вручную"
 
@@ -6983,9 +7015,25 @@ msgstr "WHERE вручную"
 msgid "Remove condition"
 msgstr "Убрать условие"
 
+#: src/ui/filter_bar.rs
+msgid "Save or discard this cell's change first"
+msgstr "Сначала сохраните или отмените изменение этой ячейки"
+
+#: src/ui/filter_bar.rs
+msgid "This row is not saved yet"
+msgstr "Эта строка ещё не сохранена"
+
+#: src/ui/filter_bar.rs
+msgid "This value cannot be matched exactly"
+msgstr "Это значение нельзя сравнить точно"
+
 #: src/ui/filter_bar.rs src/ui/redis.rs
 msgid "Value"
 msgstr "Значение"
+
+#: src/ui/filter_bar.rs
+msgid "Values over 256 KiB cannot be filtered by"
+msgstr "По значениям больше 256 КиБ нельзя фильтровать"
 
 #: src/ui/filter_bar.rs
 msgid "contains"

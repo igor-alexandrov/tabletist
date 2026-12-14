@@ -1431,16 +1431,8 @@ impl App {
                 index,
             } => {
                 if let Some(object) = self.object_tab_mut(tab, object_tab) {
-                    let mut rows: Vec<FilterRow> = object
-                        .query
-                        .filters
-                        .iter()
-                        .map(|filter| FilterRow {
-                            column: filter.column.clone(),
-                            op: filter.op,
-                            value: filter.value.clone(),
-                        })
-                        .collect();
+                    let mut rows: Vec<FilterRow> =
+                        object.query.filters.iter().map(FilterRow::of).collect();
                     let raw = object.query.raw_where.is_some();
                     if index < rows.len() {
                         rows.remove(index);
@@ -3209,6 +3201,26 @@ impl App {
                 }
             }
             Action::ApplyFilters { tab, object_tab } => self.apply_filters(tab, object_tab),
+            Action::FilterByValue {
+                tab,
+                object_tab,
+                condition,
+            } => {
+                let Some(object) = self.object_tab_mut(tab, object_tab) else {
+                    return;
+                };
+                let bar = object.filtered_by(&condition);
+                let anew = object.filters_anew(&bar);
+                object.filter = bar;
+                // Filtered so already: the bar shows it, and nothing is
+                // read again.
+                if anew {
+                    self.apply_filters(tab, object_tab);
+                }
+                if let Some(workspace) = self.workspace_mut(tab) {
+                    workspace.pane = Pane::Grid;
+                }
+            }
             Action::ClearFilters { tab, object_tab } => {
                 if let Some(object) = self.object_tab_mut(tab, object_tab) {
                     object.filter = FilterBar::default();
@@ -3220,9 +3232,7 @@ impl App {
             // bar retries the same page.
             Action::RetryRows { tab, object_tab } => {
                 let bar_changed = self.object_tab_mut(tab, object_tab).is_some_and(|object| {
-                    let (filters, raw_where) = object.filter.to_query();
-                    object.filter.open
-                        && (filters != object.query.filters || raw_where != object.query.raw_where)
+                    object.filter.open && object.filters_anew(&object.filter)
                 });
                 if bar_changed {
                     self.apply_filters(tab, object_tab);

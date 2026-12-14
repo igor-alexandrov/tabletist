@@ -117,7 +117,11 @@ pub struct Picked<'a> {
 
 /// The rows of a grid's menu: drawn while it is open, and what was picked.
 #[derive(Clone, Copy)]
-pub struct Menu<'a>(pub &'a dyn Fn(&mut Ui) -> Option<crate::ui::copy_as::Chosen>);
+pub struct Menu<'a>(
+    /// Draws the rows, for the cell that was clicked: by its place, and
+    /// `None` for a click on a row's number.
+    pub &'a dyn Fn(&mut Ui, Option<CellPos>) -> Option<crate::ui::copy_as::Chosen>,
+);
 
 impl std::fmt::Debug for Menu<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -918,6 +922,7 @@ pub fn show<'a>(
             }
         };
         let drag_id = id.with("drag-over");
+        let menu_id = id.with("menu-cell");
         virtual_rows(ui, row_count, row_height, |ui, row| {
             // A row takes a click and a drag, not the Tab key: the grid is
             // the stop.
@@ -982,6 +987,13 @@ pub fn show<'a>(
             if response.secondary_clicked()
                 && let Some(pointer) = pressed
             {
+                // The menu is of this cell, also where it stands in a
+                // larger selection.
+                let cell = (!on_number(pointer)).then(|| CellPos {
+                    row,
+                    col: under(pointer).col,
+                });
+                ui.data_mut(|data| data.insert_temp(menu_id, cell));
                 if on_number(pointer) {
                     if !ranged {
                         output.row_clicked = Some((row, crate::selection::RowClick::Only));
@@ -997,8 +1009,11 @@ pub fn show<'a>(
                 }
             }
             if let Some(menu) = picked.menu
-                && let Some(chosen) =
-                    crate::ui::menu::context(&response, look, palette, menu.0).flatten()
+                && let Some(chosen) = crate::ui::menu::context(&response, look, palette, |ui| {
+                    let cell = ui.data(|data| data.get_temp::<Option<CellPos>>(menu_id));
+                    menu.0(ui, cell.flatten())
+                })
+                .flatten()
             {
                 output.chosen = Some(chosen);
             }
