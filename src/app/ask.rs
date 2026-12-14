@@ -50,6 +50,14 @@ pub(crate) fn offered(settings: &Settings, workspace: &Workspace) -> bool {
     settings.ai_enabled && workspace.driver.dialect().is_some()
 }
 
+/// The model a request goes to: the one Settings names, or the default.
+pub(crate) fn model_of(settings: &Settings) -> String {
+    settings
+        .ai_model
+        .clone()
+        .unwrap_or_else(|| crate::assistant::DEFAULT_MODEL.to_owned())
+}
+
 /// What the tree has listed on a connection, as a request reads it.
 pub(crate) struct Listed {
     /// The schema bare names are read in.
@@ -60,7 +68,7 @@ pub(crate) struct Listed {
 }
 
 /// The schema bare names are read in on `workspace`'s connection.
-fn home_of(workspace: &Workspace) -> String {
+pub(crate) fn home_of(workspace: &Workspace) -> String {
     workspace
         .bare_schema()
         .map(str::to_owned)
@@ -440,11 +448,7 @@ impl App {
         let job = AskJob {
             base: self.assistant_url.clone(),
             from: self.key_from(),
-            model: self
-                .settings
-                .ai_model
-                .clone()
-                .unwrap_or_else(|| crate::assistant::DEFAULT_MODEL.to_owned()),
+            model: model_of(&self.settings),
             engine: engine.to_owned(),
             version: named.and_then(|named| version_of(named, engine)),
             home,

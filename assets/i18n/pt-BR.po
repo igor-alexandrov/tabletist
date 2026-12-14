@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 10:28-0500\n"
+"POT-Creation-Date: 2026-12-14 10:40-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -2258,7 +2258,7 @@ msgstr "Usar a coluna como rótulo"
 msgid "Use the server's values"
 msgstr "Usar os valores do servidor"
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/ask.rs
 msgid "What is sent?"
 msgstr "O que é enviado?"
 
@@ -3738,6 +3738,13 @@ msgstr ""
 "script do editor e o esquema, nunca as linhas das suas tabelas. OpenAI e "
 "modelos locais chegam em breve."
 
+#. Translators: {model} is the AI model's name, such as
+#. claude-opus-5-5.
+#: src/ui/ask.rs
+#, rust-format
+msgid "Anthropic · {model}"
+msgstr "Anthropic · {model}"
+
 #: src/ui/ask.rs
 msgid "Assumed"
 msgstr "Suposições"
@@ -3746,6 +3753,13 @@ msgstr "Suposições"
 msgid "Claude · your API key"
 msgstr "Claude · sua chave de API"
 
+#. Translators: {tables} is a list of tables, each with how many
+#. of its columns go: book_covers (6), publishers (4).
+#: src/ui/ask.rs
+#, rust-format
+msgid "Columns of {tables}"
+msgstr "Colunas de {tables}"
+
 #: src/ui/ask.rs
 msgid "Connect an AI provider to write queries in plain language"
 msgstr "Conecte um provedor de IA para escrever consultas em linguagem natural"
@@ -3753,6 +3767,10 @@ msgstr "Conecte um provedor de IA para escrever consultas em linguagem natural"
 #: src/ui/ask.rs
 msgid "Context"
 msgstr "Contexto"
+
+#: src/ui/ask.rs
+msgid "Copy full payload"
+msgstr "Copiar o pedido inteiro"
 
 #: src/ui/ask.rs
 msgid "Describe the query you want…"
@@ -3767,9 +3785,35 @@ msgstr "Descartar"
 msgid "Explain and the plan tree work without AI."
 msgstr "O Explain e a árvore do plano funcionam sem IA."
 
+#. Translators: {tables} is a list of tables hidden from agents.
+#: src/ui/ask.rs
+#, rust-format
+msgid "Hidden from agents: {tables} · left out"
+msgstr "Ocultas dos agentes: {tables} · ficam de fora"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Masked: {columns} · name and type only, never values"
+msgstr "Mascaradas: {columns} · só nome e tipo, nunca valores"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Names of {n} other table"
+msgid_plural "Names of {n} other tables"
+msgstr[0] "Nome de {n} outra tabela"
+msgstr[1] "Nomes de {n} outras tabelas"
+
 #: src/ui/ask.rs
 msgid "Not now"
 msgstr "Agora não"
+
+#: src/ui/ask.rs
+msgid "Reading the schema…"
+msgstr "Lendo o esquema…"
+
+#: src/ui/ask.rs
+msgid "Rows, column stats, results, credentials, host · never"
+msgstr "Linhas, estatísticas de colunas, resultados, credenciais, host · nunca"
 
 #: src/ui/ask.rs
 msgid "Set up AI…"
@@ -3790,6 +3834,13 @@ msgstr "A resposta foi cortada antes de terminar."
 #: src/ui/ask.rs
 msgid "The assistant declined this request."
 msgstr "O assistente recusou este pedido."
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "The editor's script · {n} line"
+msgid_plural "The editor's script · {n} lines"
+msgstr[0] "O script do editor · {n} linha"
+msgstr[1] "O script do editor · {n} linhas"
 
 #: src/ui/ask.rs
 msgid "The provider answered with an error."
@@ -3817,8 +3868,16 @@ msgid "The tables' schema could not be read."
 msgstr "Não foi possível ler o esquema das tabelas."
 
 #: src/ui/ask.rs
+msgid "This request will send"
+msgstr "Este pedido vai enviar"
+
+#: src/ui/ask.rs
 msgid "This statement changes data. Accept it, then run it yourself."
 msgstr "Esta instrução altera dados. Aceite e depois execute você mesmo."
+
+#: src/ui/ask.rs
+msgid "Your request"
+msgstr "Seu pedido"
 
 #: src/ui/ask.rs
 msgctxt "a suggested statement"
@@ -3956,6 +4015,12 @@ msgstr "{tables} e {names}"
 #, rust-format
 msgid "{tables} and {names}, schema only"
 msgstr "{tables} e {names}, só o esquema"
+
+#. Translators: {tokens} is a count shortened as "1.1K".
+#: src/ui/ask.rs
+#, rust-format
+msgid "≈ {tokens} tokens"
+msgstr "≈ {tokens} tokens"
 
 #: src/ui/attach_list.rs
 #, rust-format

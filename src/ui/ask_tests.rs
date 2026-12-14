@@ -2237,3 +2237,163 @@ fn the_what_is_sent_key_works_from_the_field_only() {
         );
     }
 }
+
+/// What the session would send for the board's request: two tables' columns,
+/// 14 names beside them, a table left out and a column masked, and a body
+/// of 4,400 bytes (about 1.1K tokens).
+fn board_previewed() -> crate::backend::Previewed {
+    crate::backend::Previewed {
+        sent: Sent {
+            tables: vec![
+                tabletist_db::ObjectRef::new("main", "book_covers"),
+                tabletist_db::ObjectRef::new("main", "publishers"),
+            ],
+            columns: vec![6, 4],
+            names: 14,
+            left_out: vec![tabletist_db::ObjectRef::new("main", "customers")],
+            masked: vec!["orders.email".into()],
+            ..Sent::default()
+        },
+        payload: "x".repeat(4_400),
+    }
+}
+
+/// The session answers the Preview `request` of the active tab.
+fn previewed_as(
+    harness: &mut Harness,
+    request: crate::backend::RequestId,
+    result: Result<crate::backend::Previewed, AskFailure>,
+) {
+    let tab = harness.app.active_tab_id();
+    let session = harness.app.workspace(tab).unwrap().session;
+    harness.app.apply(Action::Backend(Event::Previewed {
+        session,
+        request,
+        result,
+    }));
+    harness.settle();
+}
+
+/// Types `line` in the field, asks what it would send with the look's
+/// key, and returns the request the Preview went as.
+fn what_is_sent_of(harness: &mut Harness, line: &str) -> crate::backend::RequestId {
+    type_ask(harness, line);
+    let before = harness.app.backend.sent.len();
+    what_is_sent_key(harness);
+    let [request] = previews_since(harness, before)[..] else {
+        panic!("no preview");
+    };
+    request
+}
+
+#[test]
+fn the_context_line_offers_what_is_sent() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    type_ask(&mut harness, "covers");
+    assert!(has_button(&mut harness, "What is sent?"));
+    let before = harness.app.backend.sent.len();
+    harness.click("What is sent?");
+    let [request] = previews_since(&harness, before)[..] else {
+        panic!("no preview");
+    };
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(
+        ask.sent,
+        Some(crate::model::WhatIsSent::Reading { request })
+    );
+    assert!(says(&mut harness, "Reading the schema…"));
+    // A second click on the link closes it.
+    harness.click("What is sent?");
+    assert_eq!(sql(&harness, tab, id).ask.as_ref().unwrap().sent, None);
+    assert!(!says(&mut harness, "Reading the schema…"));
+}
+
+#[test]
+fn what_is_sent_lists_what_goes_and_what_is_left_out() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    assert!(says(&mut harness, "Reading the schema…"));
+    assert!(!says(&mut harness, "This request will send"));
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    for text in [
+        "This request will send",
+        "≈ 1.1K tokens",
+        "Your request",
+        "The editor's script · 1 line",
+        "Columns of book_covers (6), publishers (4)",
+        "Names of 14 other tables",
+        "Hidden from agents: customers · left out",
+        "Masked: orders.email · name and type only, never values",
+        "Rows, column stats, results, credentials, host · never",
+        "Anthropic · claude-opus-5-5",
+    ] {
+        assert!(says(&mut harness, text), "{text}");
+    }
+    assert!(has_button(&mut harness, "Copy full payload"));
+    assert!(!says(&mut harness, "Reading the schema…"));
+    // The field keeps the keyboard, and its Esc closes what is sent alone.
+    assert!(asking(&harness, tab, id));
+    harness.press(Key::Escape, Modifiers::NONE);
+    let ask = sql(&harness, tab, id)
+        .ask
+        .as_ref()
+        .expect("the field stays");
+    assert_eq!(ask.sent, None);
+    assert!(!says(&mut harness, "This request will send"));
+
+    // One the session could not prepare says why, as the field does.
+    what_is_sent_key(&mut harness);
+    let request = previews_since(&harness, 0).pop().unwrap();
+    let failure = AskFailure::Schema("no such table: covers".into());
+    previewed_as(&mut harness, request, Err(failure));
+    assert!(says(&mut harness, "The tables' schema could not be read."));
+    assert!(says(&mut harness, "no such table: covers"));
+    assert!(!has_button(&mut harness, "Copy full payload"));
+}
+
+#[test]
+fn what_is_sent_leaves_out_the_rows_of_what_does_not_go() {
+    let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, "");
+    let request = what_is_sent_of(&mut harness, "covers");
+    let previewed = crate::backend::Previewed {
+        sent: Sent::default(),
+        payload: "{}".into(),
+    };
+    previewed_as(&mut harness, request, Ok(previewed));
+    assert!(says(&mut harness, "Your request"));
+    assert!(says(&mut harness, "≈ 0 tokens"));
+    let tree = harness.settle();
+    let labels = labels(&tree);
+    for start in [
+        "The editor's script",
+        "Columns of",
+        "Names of",
+        "Hidden",
+        "Masked",
+    ] {
+        assert!(
+            !labels.iter().any(|label| label.starts_with(start)),
+            "{start}"
+        );
+    }
+    assert!(says(
+        &mut harness,
+        "Rows, column stats, results, credentials, host · never"
+    ));
+}
+
+#[test]
+fn copy_full_payload_copies_and_toasts() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    let previewed = board_previewed();
+    let body = previewed.payload.clone();
+    previewed_as(&mut harness, request, Ok(previewed));
+    harness.click("Copy full payload");
+    harness.settle();
+    assert_eq!(harness.copied.as_deref(), Some(body.as_str()));
+    assert!(says(&mut harness, "Copied the request"));
+    // It stays shown.
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert!(matches!(ask.sent, Some(crate::model::WhatIsSent::Shown(_))));
+}

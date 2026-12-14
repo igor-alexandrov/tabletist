@@ -86,7 +86,10 @@ pub fn show(
     // open, then the editor takes its share, the band follows it, and
     // the results take the rest.
     let mut room = ui.available_rect_before_wrap();
-    let (asks, asked) = super::ask::band(ui, paint, (tab, id), workspace, context, room);
+    // What "What is sent?" says beside what the session prepared.
+    let about = super::ask::About::of(workspace, id, settings);
+    let about = about.as_ref();
+    let (asks, asked) = super::ask::band(ui, paint, (tab, id), workspace, context, room, about);
     actions.extend(asked);
     room.min.y += asks;
     let band = splitter_height(&look);

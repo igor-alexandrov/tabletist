@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 10:28-0500\n"
+"POT-Creation-Date: 2026-12-14 10:40-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1946,7 +1946,7 @@ msgstr ""
 msgid "Discard AI"
 msgstr ""
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/ask.rs
 msgid "What is sent?"
 msgstr ""
 
@@ -3729,6 +3729,71 @@ msgstr ""
 
 #: src/ui/ask.rs
 msgid "schema only"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Reading the schema…"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "This request will send"
+msgstr ""
+
+#. Translators: {tokens} is a count shortened as "1.1K".
+#: src/ui/ask.rs
+#, rust-format
+msgid "≈ {tokens} tokens"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Copy full payload"
+msgstr ""
+
+#. Translators: {model} is the AI model's name, such as
+#. claude-opus-5-5.
+#: src/ui/ask.rs
+#, rust-format
+msgid "Anthropic · {model}"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Your request"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "The editor's script · {n} line"
+msgid_plural "The editor's script · {n} lines"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Translators: {tables} is a list of tables, each with how many
+#. of its columns go: book_covers (6), publishers (4).
+#: src/ui/ask.rs
+#, rust-format
+msgid "Columns of {tables}"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Names of {n} other table"
+msgid_plural "Names of {n} other tables"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Translators: {tables} is a list of tables hidden from agents.
+#: src/ui/ask.rs
+#, rust-format
+msgid "Hidden from agents: {tables} · left out"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Masked: {columns} · name and type only, never values"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Rows, column stats, results, credentials, host · never"
 msgstr ""
 
 #: src/ui/ask.rs
