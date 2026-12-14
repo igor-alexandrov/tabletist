@@ -16,6 +16,7 @@ use crate::style::Icon;
 use crate::theme::{Look, Palette};
 use crate::typography::{Text, TextRole};
 use crate::ui::Paint;
+use crate::ui::explain_button;
 use crate::ui::focus;
 use crate::ui::menu;
 use crate::ui::widgets::{self, ButtonSpec};
@@ -61,12 +62,15 @@ fn split_at(height: f32, room: f32) -> Option<f32> {
 /// `tab`, and returns what it asks for, in the order its toolbar, editor,
 /// results and splitter ask. The editor edits the tab's text in place.
 /// `context` is what the Ask field's Context line says, while it is open.
+/// `explain` is the Explain mode picked last: the Explain button's face.
+#[allow(clippy::too_many_arguments)] // one call site; the pieces are unrelated
 pub fn show(
     ui: &mut Ui,
     paint: Paint,
     (tab, id): (ConnTabId, TabId),
     workspace: &mut Workspace,
     settings: &Settings,
+    explain: tabletist_db::plan::Explain,
     keymap: &Keymap,
     context: Option<&crate::app::ask::Context>,
 ) -> Vec<Action> {
@@ -75,7 +79,7 @@ pub fn show(
         palette,
         look,
     } = paint;
-    let mut actions = toolbar(ui, paint, tab, id, workspace, settings);
+    let mut actions = toolbar(ui, paint, tab, id, workspace, settings, explain);
     if !look.terminal {
         footer(ui, paint, tab, id, workspace, settings);
     }
@@ -359,6 +363,9 @@ struct Bar<'a> {
     mode: RunMode,
     /// Whether the switch changes that, or why the editor cannot write.
     writes: Result<(), NoWrites>,
+    /// The Explain button's face, where the editor has one (PostgreSQL),
+    /// as the look writes it.
+    explain: Option<&'a str>,
     locale: Locale,
     look: &'a Look,
     palette: &'a Palette,
@@ -373,6 +380,7 @@ fn toolbar(
     id: TabId,
     workspace: &Workspace,
     settings: &Settings,
+    explain: tabletist_db::plan::Explain,
 ) -> Vec<Action> {
     let Paint {
         locale,
@@ -402,6 +410,7 @@ fn toolbar(
         full: timeout_text(secs, false, &look, locale),
         short: timeout_text(secs, true, &look, locale),
     };
+    let explain_face = look.label(&explain_button::name(explain).say(locale));
     let bar = Bar {
         tab,
         id,
@@ -422,6 +431,7 @@ fn toolbar(
         asks: crate::app::ask::offered(settings, workspace),
         mode,
         writes,
+        explain: workspace.explains().then_some(explain_face.as_str()),
         locale,
         look: &look,
         palette: &palette,
@@ -836,6 +846,35 @@ fn run_button(
     }
 }
 
+/// The Explain button in `rect`: its face explains, its ▾ opens the menu.
+/// The face waits while a read-write run is in flight, as Run does.
+fn explain_pressed(
+    ui: &mut Ui,
+    rect: Rect,
+    split: &explain_button::Split<'_>,
+    bar: &Bar<'_>,
+    actions: &mut Vec<Action>,
+) {
+    let waits = WRITING.say(bar.locale);
+    let split = explain_button::Split {
+        disabled: bar.writing.then_some(&*waits),
+        ..*split
+    };
+    let place = (bar.tab, bar.id);
+    match explain_button::show(ui, rect, &split, place, bar.look, bar.palette, bar.locale) {
+        Some(explain_button::Pressed::Face) => actions.push(Action::Explain {
+            tab: bar.tab,
+            sql_tab: bar.id,
+            how: None,
+        }),
+        Some(explain_button::Pressed::Menu) => actions.push(Action::OpenExplainMenu {
+            tab: bar.tab,
+            sql_tab: bar.id,
+        }),
+        None => {}
+    }
+}
+
 /// macOS: Run and Run all, Ask where it is offered, a divider and Format;
 /// at the right the Read-only or Read-write switch, then the Limit and
 /// Timeout menus.
@@ -895,6 +934,18 @@ fn mac_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Action>
     let menu_sizes = shapes.map(|shape| menu_widths(ui, shape, bar));
     let widths = [false, true].map(|keys| buttons(keys).map(|b| b.width(ui, look)));
     let ask_widths = [false, true].map(|keys| ask(keys).width(ui, look));
+    // The Explain button, after Run all: its key goes with the others'.
+    let explain_key = crate::ui::keys::written(ui.ctx(), look, Command::Explain);
+    let explain_split = |keys: bool| {
+        bar.explain.map(|face| explain_button::Split {
+            face,
+            key: keys.then_some(&explain_key),
+            disabled: None,
+        })
+    };
+    let explain_widths = [false, true].map(|keys| {
+        explain_split(keys).map_or(0.0, |split| 8.0 + explain_button::width(ui, &split, look))
+    });
     let room = right - left;
     // The divider before Format: a rule 20 tall with 4 at its sides.
     let divider = 4.0 + 1.0 + 4.0;
@@ -913,7 +964,8 @@ fn mac_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Action>
         let switch = if switch { note_width + 8.0 } else { 0.0 };
         let between = if shapes[shape].chevron { 16.0 } else { 8.0 };
         let menus = menu_sizes[shape].iter().sum::<f32>();
-        run + 8.0 + all + asks + format + between + switch + menus + 8.0
+        let explains = explain_widths[usize::from(keys)];
+        run + 8.0 + all + explains + asks + format + between + switch + menus + 8.0
     };
     let fit = [
         (0, true, true, true, true),
@@ -938,11 +990,18 @@ fn mac_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Action>
     let all_place = place(run_place.right() + 8.0, all_width);
     run_button(ui, run, run_place, false, bar, actions);
     run_button(ui, all, all_place, true, bar, actions);
+    let mut after = all_place.right();
+    if let Some(split) = explain_split(keys) {
+        let width = explain_widths[usize::from(keys)] - 8.0;
+        let explain_place = place(after + 8.0, width);
+        explain_pressed(ui, explain_place, &split, bar, actions);
+        after = explain_place.right();
+    }
     let Some((shape, switched, _, formats, asks)) = fit else {
         return;
     };
     // Ask, after the buttons that run and before the divider.
-    let mut lead = all_place.right();
+    let mut lead = after;
     if asks && bar.asks {
         let ask_place = place(lead + 8.0, ask_widths[usize::from(keys)]);
         let response = ask(keys).show_at(ui, ask_place, look, palette);
@@ -1050,9 +1109,22 @@ fn terminal_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Ac
     // Each width is measured once.
     let menu_sizes = shapes.map(|shape| menu_widths(ui, shape, bar));
     let run_widths = [false, true].map(|keys| buttons(keys).map(|b| b.width(ui, look)));
+    // The Explain button, rightmost after `run all`.
+    let explain_key = crate::ui::keys::written(ui.ctx(), look, Command::Explain);
+    let explain_split = |keys: bool| {
+        bar.explain.map(|face| explain_button::Split {
+            face,
+            key: keys.then_some(&explain_key),
+            disabled: None,
+        })
+    };
+    let explain_widths = [false, true].map(|keys| {
+        explain_split(keys).map_or(0.0, |split| 14.0 + explain_button::width(ui, &split, look))
+    });
     let room = right - left;
     let needs = |shape: usize, keys: bool, note: bool, title: bool| {
-        let buttons: f32 = run_widths[usize::from(keys)].iter().sum();
+        let buttons: f32 =
+            run_widths[usize::from(keys)].iter().sum::<f32>() + explain_widths[usize::from(keys)];
         let title = if title { title_width + 14.0 } else { 0.0 };
         let note = if note { note_width + dot } else { 0.0 };
         title + note + menu_sizes[shape].iter().sum::<f32>() + dot + 14.0 + buttons + 14.0
@@ -1071,6 +1143,12 @@ fn terminal_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Ac
     // menus, so the Tab key and screen readers meet the bar from left to
     // right.
     let mut x = right;
+    let explain_place = explain_split(keys).map(|split| {
+        let width = explain_widths[usize::from(keys)] - 14.0;
+        let place = Rect::from_min_size(pos2(x - width, center - 13.0), vec2(width, 26.0));
+        x -= width + 14.0;
+        (place, split)
+    });
     let mut places = [Rect::NOTHING; 2];
     for (place, width) in places.iter_mut().zip(run_widths[usize::from(keys)]).rev() {
         *place = Rect::from_min_size(pos2(x - width, center - 13.0), vec2(width, 26.0));
@@ -1120,6 +1198,9 @@ fn terminal_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Ac
     }
     for ((button, place), all) in buttons(keys).into_iter().zip(places).zip([false, true]) {
         run_button(ui, button, place, all, bar, actions);
+    }
+    if let Some((place, split)) = explain_place {
+        explain_pressed(ui, place, &split, bar, actions);
     }
 }
 
@@ -1248,6 +1329,21 @@ fn run_summary(sql: &SqlTab, locale: Locale, lower: bool) -> Option<String> {
         let StatementOutcome::Rows { rows, .. } = &result.outcome else {
             return None;
         };
+        // A run from the Explain button says its mode, and Explain analyze
+        // that it was rolled back.
+        if let Some(explained) = sql.last_run().and_then(|run| run.explain.as_ref()) {
+            let took = format::elapsed(locale, result.elapsed);
+            let said = match explained.how {
+                tabletist_db::plan::Explain::Analyze => crate::i18n::fill(
+                    &gettext(locale, "Explain analyze · {took} · rolled back"),
+                    &[("{took}", &took)],
+                ),
+                tabletist_db::plan::Explain::Estimate => {
+                    crate::i18n::fill(&gettext(locale, "Explain · {took}"), &[("{took}", &took)])
+                }
+            };
+            return Some(if lower { said.to_lowercase() } else { said });
+        }
         // A plan's lines are no rows to count: it is said as a plan.
         if sql.shown_plan().is_some() {
             let took = format::elapsed(locale, result.elapsed);
@@ -1312,6 +1408,11 @@ fn end_note(sql: &SqlTab, locale: Locale) -> Option<String> {
         RunMode::ReadOnly => msgid("Read-only"),
         RunMode::ReadWrite => msgid("Read-write"),
     };
+    // A run from the Explain button says only the switch: its summary
+    // says what became of it.
+    if run.explain.is_some() {
+        return Some(chosen.say(locale).into_owned());
+    }
     Some(format!(
         "{} · {}",
         chosen.say(locale),
@@ -1466,7 +1567,11 @@ pub fn status_summary(workspace: &Workspace, locale: Locale) -> Option<String> {
             .replace("{column}", &column.to_string()),
     ];
     parts.extend(run_summary(sql, locale, true));
-    if let Some(run) = sql.last_run().filter(|_| ran(sql)) {
+    // A run from the Explain button: its summary says it already.
+    if let Some(run) = sql
+        .last_run()
+        .filter(|run| ran(sql) && run.explain.is_none())
+    {
         parts.push(end_words(run).say(locale).into_owned());
     }
     Some(parts.join(" · "))

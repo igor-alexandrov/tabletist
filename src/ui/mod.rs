@@ -73,6 +73,9 @@ mod env_tests;
 pub mod every_row_prompt;
 #[cfg(test)]
 mod every_row_tests;
+pub mod explain_button;
+#[cfg(test)]
+mod explain_button_tests;
 pub mod export;
 #[cfg(test)]
 mod export_path_tests;
@@ -268,6 +271,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let asked = copy_as::keys(ui.ctx(), Paint::of(app), open);
         app.actions.extend(asked);
     }
+    // And the Explain menu's.
+    if let Some(Dialog::ExplainMenu(open)) = &app.dialog {
+        let asked = explain_button::keys(ui.ctx(), Paint::of(app), open);
+        app.actions.extend(asked);
+    }
     // And the `:export cancel` picker's.
     if let Some(Dialog::CancelExport(picker)) = &app.dialog {
         let rows = app.cancel_rows(picker);
@@ -403,6 +411,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.actions.extend(asked);
     } else {
         copy_as::fold(ui.ctx());
+    }
+    if let Some(Dialog::ExplainMenu(open)) = &app.dialog {
+        let asked = explain_button::show_menu(&ui.ctx().clone(), paint, open, app.explain);
+        app.actions.extend(asked);
     }
     let said = app.export_said.take();
     if let Some(Dialog::Export(sheet)) = &app.dialog {

@@ -355,17 +355,34 @@ fn head(sql: &SqlTab, state: &State<'_>, env: &Env<'_>) -> Head {
                 _ => None,
             }),
         info: result.map(|(statement, result)| {
+            // A run from the Explain button is named by its mode.
+            let explained = match state {
+                State::Ran(run) => run.explain.as_ref().map(|explained| explained.how),
+                _ => None,
+            };
             env.said(|words| {
-                let at = if sql.shown_plan().is_some() {
-                    msgid("Plan · statement at line {line}")
-                } else {
-                    msgid("Statement at line {line}")
-                };
-                format!(
-                    "{} · {}",
-                    words.fill(at, &[("{line}", &statement.first_line.to_string())]),
-                    format::elapsed(words.locale, result.elapsed)
-                )
+                let line = statement.first_line.to_string();
+                let took = format::elapsed(words.locale, result.elapsed);
+                match explained {
+                    // Whole phrases: a translation orders them as it
+                    // needs.
+                    Some(tabletist_db::plan::Explain::Analyze) => words.fill(
+                        msgid("Explain analyze · statement at line {line} · {took} · rolled back"),
+                        &[("{line}", &line), ("{took}", &took)],
+                    ),
+                    Some(tabletist_db::plan::Explain::Estimate) => words.fill(
+                        msgid("Explain · statement at line {line} · {took}"),
+                        &[("{line}", &line), ("{took}", &took)],
+                    ),
+                    None => {
+                        let at = if sql.shown_plan().is_some() {
+                            msgid("Plan · statement at line {line}")
+                        } else {
+                            msgid("Statement at line {line}")
+                        };
+                        format!("{} · {took}", words.fill(at, &[("{line}", &line)]))
+                    }
+                }
             })
         }),
         running,
@@ -1231,9 +1248,18 @@ fn statement_message(run: &SqlRun, index: usize, driver: Driver, words: Words) -
             Message::new(at, text, Tone::Plain)
         }
         StatementOutcome::Error { error, position } => {
-            let at = match position {
-                Some(position) => {
-                    let (line, column) = statement.line_col(*position);
+            // An explain's position is counted in what was sent: the
+            // editor's statement under the words put before it.
+            let placed = match &run.explain {
+                Some(explained) => position
+                    .zip(driver.dialect())
+                    .and_then(|(at, dialect)| explained.how.in_statement(dialect, at))
+                    .map(|at| (&explained.statement, at)),
+                None => position.map(|at| (statement, at)),
+            };
+            let at = match placed {
+                Some((statement, position)) => {
+                    let (line, column) = statement.line_col(position);
                     words.fill(
                         msgid("Line {line}, col {column}:"),
                         &[
@@ -1698,10 +1724,12 @@ struct Blocked<'a> {
 
 /// The write a database refused in the editor's last run, when that run
 /// was read-only. In a run sent to write a read-only error (a standby, a
-/// role made read-only) is a statement's error like any other.
+/// role made read-only) is a statement's error like any other. Never after
+/// a run from the Explain button: the card sends the run again to write,
+/// and would commit an Explain analyze of a write.
 fn blocked<'a>(workspace: &'a Workspace, sql: &'a SqlTab) -> Option<Blocked<'a>> {
     use tabletist_db::sql::{StatementKind, kind};
-    let run = sql.last_run()?;
+    let run = sql.last_run().filter(|run| run.explain.is_none())?;
     if run.mode != ScriptMode::ReadOnly {
         return None;
     }

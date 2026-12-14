@@ -1786,12 +1786,16 @@ msgstr ""
 msgid "Run all"
 msgstr ""
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/explain_button.rs
 msgid "Explain"
 msgstr ""
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/explain_button.rs
 msgid "Explain analyze"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Open the Explain menu"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
@@ -1976,6 +1980,18 @@ msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Cancel a run that changes every row"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Move in the Explain menu"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Run the highlighted Explain mode"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Close the Explain menu"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs src/ui/conflict_prompt.rs
@@ -2681,6 +2697,10 @@ msgstr ""
 
 #: src/app.rs
 msgid "It can use the connections you allow agents. Review shows what it does."
+msgstr ""
+
+#: src/app.rs
+msgid "This statement is already an EXPLAIN: run it with Run"
 msgstr ""
 
 #: src/app.rs
@@ -4009,8 +4029,9 @@ msgstr ""
 msgid "one key picks"
 msgstr ""
 
-#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/group_list.rs
-#: src/ui/help.rs src/ui/quick_open.rs src/ui/review.rs
+#. Translators: a key hint: closes the Explain menu.
+#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/explain_button.rs
+#: src/ui/group_list.rs src/ui/help.rs src/ui/quick_open.rs src/ui/review.rs
 #: src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "close"
 msgstr ""
@@ -4545,8 +4566,11 @@ msgstr ""
 msgid "Kind"
 msgstr ""
 
+#. Translators: a key hint: runs the Explain mode
+#. highlighted in the menu.
 #: src/ui/connect_dialog/files.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/export.rs src/ui/quick_open.rs
+#: src/ui/explain_button.rs src/ui/export.rs src/ui/quick_open.rs
+#: src/ui/workspace.rs
 msgid "pick"
 msgstr ""
 
@@ -6218,6 +6242,51 @@ msgstr ""
 msgid "yes"
 msgstr ""
 
+#: src/ui/explain_button.rs
+msgid "Runs it, measures time and rows, rolls it back."
+msgstr ""
+
+#: src/ui/explain_button.rs
+msgid "Estimates only. Nothing runs."
+msgstr ""
+
+#. Translators: the terminal's Explain menu, after "explain analyze".
+#: src/ui/explain_button.rs
+msgid "runs it · rolled back"
+msgstr ""
+
+#. Translators: the terminal's Explain menu, after "explain".
+#: src/ui/explain_button.rs
+msgid "estimates only · nothing runs"
+msgstr ""
+
+#: src/ui/explain_button.rs
+msgid "Explain mode"
+msgstr ""
+
+#: src/ui/explain_button.rs
+msgid "Explain the statement at the cursor"
+msgstr ""
+
+#. Translators: a key hint, what j/k do in the
+#. Explain menu: move between its modes.
+#: src/ui/explain_button.rs src/ui/group_list.rs src/ui/pane_hints.rs
+#: src/ui/picker.rs src/ui/plan_view.rs src/ui/quick_open.rs
+#: src/ui/settings/terminal.rs src/ui/sql_complete.rs src/ui/start.rs
+#: src/ui/workspace.rs
+msgid "move"
+msgstr ""
+
+#: src/ui/explain_button.rs
+#, rust-format
+msgid "{key} runs the ● one"
+msgstr ""
+
+#: src/ui/explain_button.rs
+#, rust-format
+msgid "{key} runs the one with the check."
+msgstr ""
+
 #: src/ui/export.rs
 msgid "Run and export"
 msgstr ""
@@ -6855,12 +6924,6 @@ msgstr ""
 
 #: src/ui/filter_bar.rs src/ui/start.rs
 msgid "Clear"
-msgstr ""
-
-#: src/ui/group_list.rs src/ui/pane_hints.rs src/ui/picker.rs
-#: src/ui/plan_view.rs src/ui/quick_open.rs src/ui/settings/terminal.rs
-#: src/ui/sql_complete.rs src/ui/start.rs src/ui/workspace.rs
-msgid "move"
 msgstr ""
 
 #: src/ui/help.rs src/ui/start.rs src/ui/workspace.rs
@@ -11451,6 +11514,16 @@ msgstr ""
 
 #: src/ui/sql_editor.rs
 #, rust-format
+msgid "Explain analyze · {took} · rolled back"
+msgstr ""
+
+#: src/ui/sql_editor.rs
+#, rust-format
+msgid "Explain · {took}"
+msgstr ""
+
+#: src/ui/sql_editor.rs
+#, rust-format
 msgid "Plan · {took}"
 msgstr ""
 
@@ -11505,6 +11578,16 @@ msgstr ""
 #: src/ui/sql_results.rs
 #, rust-format
 msgid "Run a statement with {keys}"
+msgstr ""
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Explain analyze · statement at line {line} · {took} · rolled back"
+msgstr ""
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Explain · statement at line {line} · {took}"
 msgstr ""
 
 #: src/ui/sql_results.rs
@@ -12329,6 +12412,13 @@ msgstr ""
 
 #: src/ui/workspace.rs
 msgid "calls"
+msgstr ""
+
+#. Translators: the terminal status line's mode
+#. while the Explain menu is open, in capitals as
+#. vim's modes are.
+#: src/ui/workspace.rs
+msgid "MENU"
 msgstr ""
 
 #. Translators: the terminal status line's mode while a

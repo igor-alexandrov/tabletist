@@ -532,6 +532,21 @@ fn status_line(harness: &Harness) -> Vec<String> {
 }
 
 #[test]
+fn ctrl_shift_e_opens_the_explain_menu_from_the_plan_too() {
+    // As `ctrl+e` explains from there: the keys away from the script.
+    let (mut harness, _tab) = explained(Harness::new(), Look::omarchy(), plan_rows(ANALYZE, false));
+    harness.press(Key::J, Modifiers::CTRL);
+    harness.settle();
+    assert!(!harness.ctx.text_edit_focused());
+    harness.press(Key::E, Modifiers::CTRL | Modifiers::SHIFT);
+    harness.settle();
+    assert!(matches!(
+        harness.app.dialog,
+        Some(crate::model::Dialog::ExplainMenu(_))
+    ));
+}
+
+#[test]
 fn the_terminal_status_line_has_a_plan_mode_of_its_own() {
     let (mut harness, _tab) = explained(Harness::new(), Look::omarchy(), plan_rows(ANALYZE, false));
     // The script's line offers the way down to the plan.

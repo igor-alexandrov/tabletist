@@ -221,6 +221,9 @@ pub struct App {
     /// What the toast, or the terminal look's status line, says next: the
     /// frame says it (`ui::show`).
     pub said: Option<String>,
+    /// The Explain mode picked last in the Explain button's menu: what the
+    /// face names and ⌘E runs, in every editor, until the app quits.
+    pub explain: tabletist_db::plan::Explain,
     /// The keys each Redis connection's database held when it was last
     /// probed (a Test, or its window), for the Connections list. Never
     /// saved: a count goes stale.
@@ -536,6 +539,7 @@ impl App {
             export_said: None,
             to_clipboard: None,
             said: None,
+            explain: tabletist_db::plan::Explain::default(),
             redis_keys: std::collections::HashMap::new(),
             offer: None,
             focused: true,
@@ -2718,6 +2722,26 @@ impl App {
                 }
                 self.run_sql(tab, sql_tab, all);
             }
+            Action::Explain { tab, sql_tab, how } => {
+                if let Some(sql) = self.sql_tab_mut(tab, sql_tab) {
+                    sql.completion = None;
+                    sql.completion_wanted = None;
+                }
+                self.explain_statement(tab, sql_tab, how);
+            }
+            Action::OpenExplainMenu { tab, sql_tab } => self.open_explain_menu(tab, sql_tab),
+            Action::MoveInExplainMenu(step) => {
+                if let Some(Dialog::ExplainMenu(menu)) = &mut self.dialog {
+                    let last = crate::model::ExplainMenu::ROWS.len() - 1;
+                    menu.lit = menu.lit.saturating_add_signed(step).min(last);
+                }
+            }
+            Action::PickExplain(how) => {
+                if let Some((tab, id)) = self.close_explain_menu() {
+                    self.explain = how;
+                    self.explain_statement(tab, id, Some(how));
+                }
+            }
             Action::RunSqlAgain { tab, sql_tab } => self.run_sql_again(tab, sql_tab),
             Action::ShowAllRows { tab, sql_tab } => self.show_all_rows(tab, sql_tab),
             Action::RunWithoutTimeout { tab, sql_tab } => self.run_without_timeout(tab, sql_tab),
@@ -3661,9 +3685,12 @@ impl App {
                 }
             }
             Action::CloseDialog => {
-                // Any dialog goes. The conflict question leaves its line
-                // for the rows it did not get an answer for.
-                if let Some(Dialog::Conflict(prompt)) = self.dialog.take() {
+                // The Explain menu tells its editor it closed. Any other
+                // dialog goes. The conflict question leaves its line for
+                // the rows it did not get an answer for.
+                if self.close_explain_menu().is_none()
+                    && let Some(Dialog::Conflict(prompt)) = self.dialog.take()
+                {
                     self.conflict_unanswered(&prompt);
                 }
             }
@@ -8432,21 +8459,114 @@ impl App {
                 .into_iter()
                 .collect();
         }
-        // A block the assistant suggested and flagged as changing data is
-        // not the person's to run until they accepted it: Run and Run all
-        // leave it out, as Accept and run does.
-        if let Some(block) = sql.suggested().filter(|block| block.changes_data) {
-            // By where its text ends: a comment the script ends with is
-            // the start of the block's statement, and the `;` put after a
-            // script that had none stands inside what was added.
-            statements.retain(|statement| statement.range.end <= block.added.start);
-        }
+        statements.retain(|statement| !unaccepted(sql, statement));
         if statements.is_empty() {
             return;
         }
         let mode = script_mode(workspace.run_mode(sql), dialect, &statements);
         let caps = sql.caps();
         self.send_or_ask(tab, id, statements, mode, caps);
+    }
+
+    /// Explains the statement at the editor's caret as `how` asks, or in
+    /// the mode picked last. Only on PostgreSQL, whose plans the plan view
+    /// reads, and only what Run would send now: a connected session, no
+    /// read-write run in flight, no question open. Explain analyze runs
+    /// it read-only whatever the tab's switch says. PostgreSQL refuses a
+    /// write there (SQLSTATE 25006), and the app asks before running it
+    /// again (step 3). Plain Explain never runs it. Neither takes a row
+    /// limit; both keep the tab's timeout.
+    fn explain_statement(
+        &mut self,
+        tab: ConnTabId,
+        id: TabId,
+        how: Option<tabletist_db::plan::Explain>,
+    ) {
+        let how = how.unwrap_or(self.explain);
+        let Some(workspace) = self.workspace(tab) else {
+            return;
+        };
+        if !workspace.takes_commands() || !workspace.explains() || self.dialog.is_some() {
+            return;
+        }
+        let Some(dialect) = workspace.driver.dialect() else {
+            return;
+        };
+        let Some(sql) = workspace.sql_tab(id) else {
+            return;
+        };
+        if sql.is_writing() {
+            return;
+        }
+        // The statement at the caret, as Run picks it: a selection and the
+        // whole-tab setting are Run's, and Explain explains one statement.
+        let statements = tabletist_db::sql::statements(dialect, &sql.text);
+        // Nor one in a block not accepted yet, as Run leaves it out:
+        // Explain analyze runs it.
+        let Some(statement) = tabletist_db::sql::statement_at(&statements, sql.cursor)
+            .filter(|statement| !unaccepted(sql, statement))
+            .cloned()
+        else {
+            return;
+        };
+        if tabletist_db::plan::is_explain(dialect, &statement.text) {
+            let said = crate::i18n::gettext(
+                self.locale,
+                "This statement is already an EXPLAIN: run it with Run",
+            );
+            self.said = Some(said.into_owned());
+            return;
+        }
+        let Some(sent) = tabletist_db::plan::explained(dialect, &statement, how) else {
+            return;
+        };
+        let caps = crate::model::RunCaps {
+            limit: u32::MAX,
+            timeout: sql.timeout,
+        };
+        let explained = crate::model::Explained { how, statement };
+        let mode = tabletist_db::ScriptMode::ReadOnly;
+        self.send_run_as(tab, id, vec![sent], mode, caps, Some(explained));
+    }
+
+    /// Opens the Explain button's menu over the editor, its keys on the
+    /// mode in use. Not while another dialog is open, nor off PostgreSQL,
+    /// nor while the editor's read-write run is in flight: a pick would
+    /// run nothing then.
+    fn open_explain_menu(&mut self, tab: ConnTabId, id: TabId) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let lit = crate::model::ExplainMenu::ROWS
+            .iter()
+            .position(|how| *how == self.explain)
+            .unwrap_or(0);
+        let Some(workspace) = self
+            .workspace_mut(tab)
+            .filter(|workspace| workspace.explains())
+        else {
+            return;
+        };
+        if workspace.sql_tab(id).is_none_or(|sql| sql.is_writing()) {
+            return;
+        }
+        self.dialog = Some(Dialog::ExplainMenu(Box::new(crate::model::ExplainMenu {
+            tab,
+            id,
+            lit,
+        })));
+    }
+
+    /// Closes the Explain menu, if it is open. Returns the menu's tab and
+    /// editor.
+    fn close_explain_menu(&mut self) -> Option<(ConnTabId, TabId)> {
+        let Some(Dialog::ExplainMenu(menu)) = self
+            .dialog
+            .take_if(|dialog| matches!(dialog, Dialog::ExplainMenu(_)))
+        else {
+            return None;
+        };
+        Some((menu.tab, menu.id))
     }
 
     /// The card's "Run in a read-write transaction": sends the statements
@@ -8471,9 +8591,12 @@ impl App {
         if workspace.run_mode(sql) != RunMode::ReadWrite || !sql.ran_this_text() {
             return;
         }
+        // Never a run from the Explain button: its statements are the
+        // EXPLAIN sent, and Explain analyze's, sent to write, would commit
+        // what it explained.
         let Some(run) = sql
             .last_run()
-            .filter(|run| run.mode == tabletist_db::ScriptMode::ReadOnly)
+            .filter(|run| run.mode == tabletist_db::ScriptMode::ReadOnly && run.explain.is_none())
         else {
             return;
         };
@@ -8719,6 +8842,20 @@ impl App {
         mode: tabletist_db::ScriptMode,
         caps: crate::model::RunCaps,
     ) {
+        self.send_run_as(tab, id, statements, mode, caps, None);
+    }
+
+    /// [`Self::send_run`], explaining `explained` where it is given: then
+    /// `statements` is the one statement sent, wrapped in `EXPLAIN`.
+    fn send_run_as(
+        &mut self,
+        tab: ConnTabId,
+        id: TabId,
+        statements: Vec<tabletist_db::sql::Statement>,
+        mode: tabletist_db::ScriptMode,
+        caps: crate::model::RunCaps,
+        explained: Option<crate::model::Explained>,
+    ) {
         self.wake(tab);
         // A connect again that has to ask for a secret first is not sent
         // yet: the run is not sent before it, and Run can be pressed again.
@@ -8748,7 +8885,13 @@ impl App {
         let Some(sql) = workspace.sql_tab_mut(id) else {
             return;
         };
-        let superseded = sql.start_run_with(request, statements.clone(), (mode, chosen), caps, on);
+        let superseded = match explained {
+            Some(explained) => match statements.first().cloned() {
+                Some(sent) => sql.start_explain(request, sent, explained, (mode, chosen), caps, on),
+                None => return,
+            },
+            None => sql.start_run_with(request, statements.clone(), (mode, chosen), caps, on),
+        };
         // The session runs one thing at a time: the run still going must
         // stop before this one can start.
         self.cancel(session, superseded);
@@ -10330,6 +10473,17 @@ fn files_path(text: &str) -> Option<tabletist_db::files::Source> {
         Some(_) => tabletist_db::files::Source::Files(vec![path]),
         None => tabletist_db::files::Source::Folder(path),
     })
+}
+
+/// Whether `statement` stands in a block the assistant suggested and
+/// flagged as changing data, which is not the person's to run until they
+/// accepted it: Run, Run all and Explain leave it out, as Accept and run
+/// does. By where its text ends: a comment the script ends with is the
+/// start of the block's statement, and the `;` put after a script that had
+/// none stands inside what was added.
+fn unaccepted(sql: &SqlTab, statement: &tabletist_db::sql::Statement) -> bool {
+    sql.suggested()
+        .is_some_and(|block| block.changes_data && statement.range.end > block.added.start)
 }
 
 /// `text` with every byte outside `range` blanked, but its line breaks: the
@@ -16171,6 +16325,157 @@ masked = ["orders.email"]
         let editor = sql(&harness, tab, id);
         assert_eq!(editor.run.pending, Some(third), "still running");
         assert_eq!(editor.dims(), (2, 3));
+    }
+
+    use tabletist_db::plan::Explain;
+
+    /// A SQL editor on PostgreSQL with `text` typed, its cursor at `cursor`.
+    fn postgres_sql(harness: &mut Harness, text: &str, cursor: usize) -> (ConnTabId, TabId) {
+        let (tab, id) = new_sql(harness);
+        harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+        type_sql(harness, tab, id, text, cursor);
+        (tab, id)
+    }
+
+    fn explain(harness: &mut Harness, tab: ConnTabId, id: TabId, how: Option<Explain>) {
+        harness.app.apply(Action::Explain {
+            tab,
+            sql_tab: id,
+            how,
+        });
+    }
+
+    /// The newest run's statements' texts, its mode and its limit.
+    fn sent_run(harness: &Harness) -> (Vec<String>, tabletist_db::ScriptMode, u32) {
+        match last_sent(&harness.app) {
+            Command::RunSql {
+                statements,
+                mode,
+                limit,
+                ..
+            } => (
+                statements
+                    .iter()
+                    .map(|statement| statement.text.clone())
+                    .collect(),
+                *mode,
+                *limit,
+            ),
+            other => panic!("expected RunSql, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn explain_sends_the_statement_at_the_caret_in_the_mode_picked_last() {
+        let mut harness = Harness::new();
+        let (tab, id) = postgres_sql(&mut harness, "SELECT 1;\nSELECT 2;", 12);
+        explain(&mut harness, tab, id, None);
+        // Explain analyze at first, read-only, with no row limit.
+        assert_eq!(
+            sent_run(&harness),
+            (
+                vec!["EXPLAIN (ANALYZE, BUFFERS) SELECT 2".to_owned()],
+                tabletist_db::ScriptMode::ReadOnly,
+                u32::MAX
+            )
+        );
+        harness.answer_sql(Ok(script_outcome(vec![rows_outcome(1)])), None);
+        // A pick in the menu runs that mode, and ⌘E repeats it.
+        harness
+            .app
+            .apply(Action::OpenExplainMenu { tab, sql_tab: id });
+        harness.app.apply(Action::PickExplain(Explain::Estimate));
+        assert_eq!(sent_run(&harness).0, ["EXPLAIN SELECT 2"]);
+        assert!(harness.app.dialog.is_none(), "the pick closes the menu");
+        harness.answer_sql(Ok(script_outcome(vec![rows_outcome(1)])), None);
+        explain(&mut harness, tab, id, None);
+        assert_eq!(sent_run(&harness).0, ["EXPLAIN SELECT 2"]);
+        harness.answer_sql(Ok(script_outcome(vec![rows_outcome(1)])), None);
+        // ⌥⌘E is Explain analyze whatever was picked, and keeps the pick.
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        assert_eq!(
+            sent_run(&harness).0,
+            ["EXPLAIN (ANALYZE, BUFFERS) SELECT 2"]
+        );
+        assert_eq!(harness.app.explain, Explain::Estimate);
+    }
+
+    #[test]
+    fn explain_runs_read_only_in_a_read_write_tab_with_the_tabs_timeout() {
+        let mut harness = Harness::new();
+        let tab = harness.connect_fake_as(false);
+        harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+        harness.app.apply(Action::NewSqlTab(tab));
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        type_sql(&mut harness, tab, id, "UPDATE users SET name = 'x'", 0);
+        harness.app.apply(Action::SetSqlMode {
+            tab,
+            sql_tab: id,
+            mode: RunMode::ReadWrite,
+        });
+        explain(&mut harness, tab, id, None);
+        let Command::RunSql { mode, timeout, .. } = last_sent(&harness.app) else {
+            panic!("expected RunSql");
+        };
+        assert_eq!(*mode, tabletist_db::ScriptMode::ReadOnly);
+        assert_eq!(*timeout, sql(&harness, tab, id).timeout);
+    }
+
+    #[test]
+    fn explain_sends_nothing_off_postgres_or_for_an_explain() {
+        let mut harness = Harness::new();
+        // The fixture connection is SQLite.
+        let (tab, id) = new_sql(&mut harness);
+        type_sql(&mut harness, tab, id, "SELECT 1", 0);
+        let sent = harness.app.backend.sent.len();
+        explain(&mut harness, tab, id, None);
+        assert_eq!(runs_since(&harness, sent), 0);
+        let (tab, id) = postgres_sql(&mut harness, "explain analyze SELECT 1", 0);
+        let sent = harness.app.backend.sent.len();
+        explain(&mut harness, tab, id, None);
+        assert_eq!(runs_since(&harness, sent), 0);
+        assert_eq!(
+            harness.app.said.as_deref(),
+            Some("This statement is already an EXPLAIN: run it with Run")
+        );
+    }
+
+    #[test]
+    fn run_again_sends_nothing_after_an_explain() {
+        use crate::testing::{refused_write, script_outcome};
+        // The run sent `EXPLAIN (ANALYZE, BUFFERS) SELECT setval(…)`:
+        // sent again to write, it would commit what the function writes.
+        let mut harness = Harness::new();
+        let (tab, id) = writable_sql(&mut harness);
+        harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+        set_mode(&mut harness, tab, id, RunMode::ReadWrite);
+        type_sql(&mut harness, tab, id, "SELECT setval('ids', 9)", 0);
+        explain(&mut harness, tab, id, None);
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        let sent = harness.app.backend.sent.len();
+        harness.app.apply(Action::RunSqlAgain { tab, sql_tab: id });
+        assert_eq!(runs_since(&harness, sent), 0);
+        assert!(harness.app.dialog.is_none());
+    }
+
+    #[test]
+    fn the_explain_menu_moves_and_closes() {
+        let mut harness = Harness::new();
+        let (tab, id) = postgres_sql(&mut harness, "SELECT 1", 0);
+        harness
+            .app
+            .apply(Action::OpenExplainMenu { tab, sql_tab: id });
+        let lit = |harness: &Harness| match &harness.app.dialog {
+            Some(Dialog::ExplainMenu(menu)) => Some(menu.lit),
+            _ => None,
+        };
+        // The keys start on the mode in use.
+        assert_eq!(lit(&harness), Some(0));
+        harness.app.apply(Action::MoveInExplainMenu(1));
+        harness.app.apply(Action::MoveInExplainMenu(1));
+        assert_eq!(lit(&harness), Some(1), "two rows");
+        harness.app.apply(Action::CloseDialog);
+        assert_eq!(lit(&harness), None);
     }
 
     #[test]

@@ -1067,6 +1067,23 @@ pub enum Action {
         sql_tab: TabId,
         all: bool,
     },
+    /// Explain the statement at the editor's caret: as `how` says (⌥⌘E is
+    /// always `Analyze`), or in the mode picked last (⌘E, the button's face).
+    Explain {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        how: Option<tabletist_db::plan::Explain>,
+    },
+    /// Open the Explain button's menu: its ▾, `ctrl+shift+e`.
+    OpenExplainMenu {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Move the menu's keys by this many rows.
+    MoveInExplainMenu(isize),
+    /// Pick a mode in the menu: it closes, the mode is the face's from now
+    /// on, and it runs.
+    PickExplain(tabletist_db::plan::Explain),
     /// The card of a refused write: run the statements of the editor's
     /// last run again, in a read-write transaction.
     RunSqlAgain {
@@ -3886,6 +3903,8 @@ pub enum Dialog {
     GroupList(Box<GroupList>),
     /// The Copy as menu: ⌥⌘C, `gy`, or the row panel's Copy row ▾.
     CopyAs(Box<CopyAsMenu>),
+    /// The Explain button's menu of its two modes.
+    ExplainMenu(Box<ExplainMenu>),
     /// The Export sheet (the terminal look's float) over a table's tab.
     Export(Box<crate::export_sheet::ExportSheet>),
     /// The terminal look's `:export cancel` with two or more exports
@@ -3979,6 +3998,23 @@ pub struct CopyAsMenu {
     pub pick: CopyPick,
     /// The row the keyboard is on, of [`CopyHow::MENU`].
     pub lit: usize,
+}
+
+/// The Explain button's menu, open over a SQL editor.
+#[derive(Debug)]
+pub struct ExplainMenu {
+    pub tab: ConnTabId,
+    pub id: TabId,
+    /// The row the keyboard is on, of [`ExplainMenu::ROWS`].
+    pub lit: usize,
+}
+
+impl ExplainMenu {
+    /// The menu's rows, in the boards' order.
+    pub const ROWS: [tabletist_db::plan::Explain; 2] = [
+        tabletist_db::plan::Explain::Analyze,
+        tabletist_db::plan::Explain::Estimate,
+    ];
 }
 
 /// The terminal look's box of what agents may do on a saved connection.
@@ -6545,16 +6581,19 @@ pub struct SqlRun {
     /// The shown result (the last that returned rows) read as a plan,
     /// once, since views ask every frame.
     pub plan: tabletist_db::plan::ResultPlan,
+    /// What the run explained, for a run from the Explain button.
+    pub explain: Option<Explained>,
 }
 
 impl SqlRun {
     fn new(
-        (statements, mode, chosen, caps, on): (
+        (statements, mode, chosen, caps, on, explain): (
             Vec<tabletist_db::sql::Statement>,
             tabletist_db::ScriptMode,
             RunMode,
             RunCaps,
             Option<RanOn>,
+            Option<Explained>,
         ),
         outcome: tabletist_db::ScriptOutcome,
         cancel: Option<crate::backend::CancelReason>,
@@ -6568,9 +6607,18 @@ impl SqlRun {
                 let tabletist_db::StatementOutcome::Error { position, .. } = &result.outcome else {
                     return None;
                 };
+                // An explain's position is counted in what was sent: the
+                // editor's statement under the words put before it.
+                let (statement, position) = match &explain {
+                    Some(explained) => (
+                        &explained.statement,
+                        position.and_then(|at| explained.how.in_statement(dialect, at)),
+                    ),
+                    None => (statement, *position),
+                };
                 Some(match position {
                     Some(position) => {
-                        let (line, column) = statement.line_col(*position);
+                        let (line, column) = statement.line_col(position);
                         (line, Some(column))
                     }
                     None => (statement.first_line, None),
@@ -6602,6 +6650,7 @@ impl SqlRun {
             caps,
             on,
             plan,
+            explain,
         }
     }
 
@@ -6670,6 +6719,25 @@ impl TextPrint {
     }
 }
 
+/// What a run from the Explain button explains: the mode, and the
+/// statement as the editor holds it. The run's own statement is the one
+/// sent, wrapped in `EXPLAIN`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Explained {
+    pub how: tabletist_db::plan::Explain,
+    pub statement: tabletist_db::sql::Statement,
+}
+
+/// The Explain button's menu or its question, open over a SQL editor:
+/// what its footer and the terminal's mode line say meanwhile. Read off
+/// the dialog, never kept beside it: a dialog that takes its place leaves
+/// nothing behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExplainOpen {
+    /// The menu of the two modes.
+    Menu,
+}
+
 /// A SQL editor run the backend has not answered yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunInFlight {
@@ -6687,6 +6755,8 @@ pub struct RunInFlight {
     pub started: std::time::Instant,
     /// The editor's text when the run started.
     pub text: TextPrint,
+    /// What a run from the Explain button explains; `None` for any other.
+    pub explain: Option<Explained>,
 }
 
 /// How a completion list was asked for.
@@ -7226,7 +7296,27 @@ impl SqlTab {
             on,
             started: std::time::Instant::now(),
             text: TextPrint::of(&self.text),
+            explain: None,
         });
+        superseded
+    }
+
+    /// [`Self::start_run_with`] for a run from the Explain button: `sent`,
+    /// the statement wrapped in `EXPLAIN`, explaining `explained`.
+    #[must_use]
+    pub fn start_explain(
+        &mut self,
+        request: RequestId,
+        sent: tabletist_db::sql::Statement,
+        explained: Explained,
+        (mode, chosen): (tabletist_db::ScriptMode, RunMode),
+        caps: RunCaps,
+        on: Option<RanOn>,
+    ) -> Option<RequestId> {
+        let superseded = self.start_run_with(request, vec![sent], (mode, chosen), caps, on);
+        if let Some(run) = &mut self.in_flight {
+            run.explain = Some(explained);
+        }
         superseded
     }
 
@@ -7253,7 +7343,16 @@ impl SqlTab {
             self.run.loaded = None;
         }
         let ran = in_flight
-            .map(|run| (run.statements, run.mode, run.chosen, run.caps, run.on))
+            .map(|run| {
+                (
+                    run.statements,
+                    run.mode,
+                    run.chosen,
+                    run.caps,
+                    run.on,
+                    run.explain,
+                )
+            })
             .unwrap_or_default();
         self.run.finish(
             request,
@@ -7369,13 +7468,17 @@ impl SqlTab {
     /// the editor holds the text that ran, no run is in flight and the tab
     /// is on `on`, the connection and database the run went to: what
     /// would be sent is then what the editor shows, where it was answered.
+    /// Never for a run from the Explain button: sent again under the tab's
+    /// switch, an Explain analyze of a write would commit.
     pub fn cut_statement(
         &self,
         on: &tabletist_db::ConnectSpec,
     ) -> Option<&tabletist_db::sql::Statement> {
         let run = self
             .last_run()
-            .filter(|run| self.ran_this_text() && run.ran_on(on))?;
+            .filter(|run| self.ran_this_text() && run.ran_on(on))
+            // A run from the Explain button is sent again by the button.
+            .filter(|run| run.explain.is_none())?;
         if run.mode != tabletist_db::ScriptMode::ReadOnly {
             return None;
         }
@@ -7393,10 +7496,14 @@ impl SqlTab {
     /// The run Run without timeout sends again: the last one, where the
     /// timeout stopped it and nothing of it was written. Only while the
     /// editor holds the text that ran, no run is in flight and the tab is
-    /// on `on`, as [`Self::cut_statement`].
+    /// on `on`, as [`Self::cut_statement`]. Never for a run from the
+    /// Explain button: sent again under the tab's switch, an Explain
+    /// analyze of a write would commit.
     pub fn timed_out_run(&self, on: &tabletist_db::ConnectSpec) -> Option<&SqlRun> {
         self.last_run()
             .filter(|run| self.ran_this_text() && run.ran_on(on))
+            // A run from the Explain button is sent again by the button.
+            .filter(|run| run.explain.is_none())
             .filter(|run| matches!(run.cancel, Some(crate::backend::CancelReason::Timeout(_))))
             .filter(|run| run.nothing_written())
     }
@@ -7564,6 +7671,20 @@ impl Workspace {
             self.zone.as_ref()
         } else {
             None
+        }
+    }
+
+    /// Whether the SQL editors of this workspace have the Explain button:
+    /// PostgreSQL's plans are the ones the plan view reads. MySQL and
+    /// SQLite plans are later issues.
+    pub fn explains(&self) -> bool {
+        match self.driver {
+            tabletist_db::Driver::Postgres => true,
+            tabletist_db::Driver::MySql
+            | tabletist_db::Driver::Sqlite
+            | tabletist_db::Driver::BigQuery
+            | tabletist_db::Driver::Redis
+            | tabletist_db::Driver::Files => false,
         }
     }
 
@@ -8199,6 +8320,109 @@ mod tests {
         sql
     }
 
+    /// A tab of PostgreSQL text whose run of the statement at line 2
+    /// explained it as `how` and came back with `outcomes`.
+    fn explained_run(
+        how: tabletist_db::plan::Explain,
+        outcomes: Vec<tabletist_db::StatementOutcome>,
+        cancel: Option<crate::backend::CancelReason>,
+    ) -> SqlTab {
+        use tabletist_db::Dialect::Postgres;
+        let text = "SELECT 1;\nSELECT nme FROM books;";
+        let mut sql = SqlTab::new(TabId(1), 1, 1_000, Some(Duration::from_secs(30)));
+        sql.text = text.into();
+        sql.cursor = text.len();
+        let all = tabletist_db::sql::statements(Postgres, text);
+        let statement = tabletist_db::sql::statement_at(&all, sql.cursor)
+            .cloned()
+            .unwrap();
+        let sent = tabletist_db::plan::explained(Postgres, &statement, how).unwrap();
+        let request = crate::backend::RequestId(9);
+        let _ = sql.start_explain(
+            request,
+            sent,
+            Explained { how, statement },
+            (tabletist_db::ScriptMode::ReadOnly, RunMode::ReadOnly),
+            RunCaps {
+                limit: u32::MAX,
+                timeout: Some(Duration::from_secs(30)),
+            },
+            Some(RanOn(here())),
+        );
+        let outcome = crate::fixtures::script_outcome(outcomes);
+        assert!(sql.finish_run(request, Ok(outcome), cancel, Postgres));
+        sql
+    }
+
+    #[test]
+    fn an_explains_error_marks_the_statement_in_the_editor() {
+        use tabletist_db::plan::Explain;
+        // PostgreSQL counts in what was sent: "nme" is 8 characters into
+        // the statement, after the 27 of "EXPLAIN (ANALYZE, BUFFERS) ".
+        let error = crate::fixtures::error_outcome("column \"nme\" does not exist", Some(27 + 8));
+        let sql = explained_run(Explain::Analyze, vec![error], None);
+        assert_eq!(sql.last_run().unwrap().error_mark, Some((2, Some(8))));
+        // One inside the words put before it marks the statement's line.
+        let early = crate::fixtures::error_outcome("syntax error", Some(3));
+        let sql = explained_run(Explain::Estimate, vec![early], None);
+        assert_eq!(sql.last_run().unwrap().error_mark, Some((2, None)));
+    }
+
+    #[test]
+    fn an_explain_run_is_offered_neither_show_all_nor_run_without_timeout() {
+        use tabletist_db::plan::Explain;
+        let cut = crate::fixtures::cut_outcome(3);
+        let sql = explained_run(Explain::Estimate, vec![cut], None);
+        assert_eq!(sql.cut_statement(&here()), None);
+        let timeout = Some(crate::backend::CancelReason::Timeout(Duration::from_secs(
+            30,
+        )));
+        let sql = explained_run(
+            Explain::Analyze,
+            vec![tabletist_db::StatementOutcome::Cancelled],
+            timeout,
+        );
+        assert!(sql.timed_out_run(&here()).is_none());
+    }
+
+    #[test]
+    fn a_run_says_what_it_explained() {
+        use tabletist_db::plan::Explain;
+        let sql = explained_run(
+            Explain::Analyze,
+            vec![crate::fixtures::rows_outcome(1)],
+            None,
+        );
+        let run = sql.last_run().unwrap();
+        assert_eq!(
+            run.explain.as_ref().map(|explained| explained.how),
+            Some(Explain::Analyze)
+        );
+        assert_eq!(
+            run.statements[0].text,
+            "EXPLAIN (ANALYZE, BUFFERS) SELECT nme FROM books"
+        );
+    }
+
+    #[test]
+    fn only_postgres_explains() {
+        let mut workspace = crate::fixtures::workspace();
+        for driver in [
+            tabletist_db::Driver::Postgres,
+            tabletist_db::Driver::MySql,
+            tabletist_db::Driver::Sqlite,
+            tabletist_db::Driver::BigQuery,
+            tabletist_db::Driver::Redis,
+            tabletist_db::Driver::Files,
+        ] {
+            workspace.driver = driver;
+            assert_eq!(
+                workspace.explains(),
+                driver == tabletist_db::Driver::Postgres
+            );
+        }
+    }
+
     #[test]
     fn a_finished_run_reads_its_shown_result_as_a_plan_once() {
         let mut sql = SqlTab::new(TabId(1), 1, 1_000, None);
@@ -8372,6 +8596,7 @@ mod tests {
             caps: RunCaps::default(),
             on: None,
             plan: Default::default(),
+            explain: None,
         };
         let partly = |committed| ScriptEnd::Partly { committed };
         assert!(run(ScriptMode::ReadOnly, ScriptEnd::RolledBack, None).nothing_written());
