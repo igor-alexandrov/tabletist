@@ -298,6 +298,16 @@ impl App {
             {
                 Vec::new()
             }
+            // Filtered so already: the page stays.
+            Action::FilterByValue {
+                tab,
+                object_tab,
+                condition,
+            } if object(*tab, *object_tab)
+                .is_none_or(|object| !object.filters_anew(&object.filtered_by(condition))) =>
+            {
+                Vec::new()
+            }
             Action::Connect { conn, .. } if self.connections.get(conn).is_none() => Vec::new(),
             Action::NextPage { tab, object_tab }
             | Action::PrevPage { tab, object_tab }
@@ -308,6 +318,9 @@ impl App {
             | Action::ApplyFilters { tab, object_tab }
             | Action::ClearFilters { tab, object_tab }
             | Action::DropFilter {
+                tab, object_tab, ..
+            }
+            | Action::FilterByValue {
                 tab, object_tab, ..
             }
             | Action::RetryRows { tab, object_tab }

@@ -1418,6 +1418,15 @@ pub enum Action {
         tab: ConnTabId,
         object_tab: TabId,
     },
+    /// Put `condition` into the filter bar, open it, and query with it: a
+    /// cell's value, from the grid's menu or its key. It carries the
+    /// condition, not the cell: it can wait for an answer about pending
+    /// changes, and the page may be another by then.
+    FilterByValue {
+        tab: ConnTabId,
+        object_tab: TabId,
+        condition: FilterRow,
+    },
     /// Drop every condition, close the bar, and query everything.
     ClearFilters {
         tab: ConnTabId,
@@ -5522,20 +5531,7 @@ impl FilterBar {
     /// The filters and raw WHERE the bar describes. Rows without a column,
     /// or without a value for an operator that needs one, are skipped.
     pub fn to_query(&self) -> (Vec<Filter>, Option<String>) {
-        let filters = self
-            .rows
-            .iter()
-            .filter(|row| !row.column.is_empty())
-            .filter(|row| {
-                matches!(row.op, FilterOp::IsNull | FilterOp::IsNotNull)
-                    || !row.value.trim().is_empty()
-            })
-            .map(|row| Filter {
-                column: row.column.clone(),
-                op: row.op,
-                value: row.value.trim().to_owned(),
-            })
-            .collect();
+        let filters = self.rows.iter().filter_map(FilterRow::filter).collect();
         let raw = self.raw_text.trim();
         (
             filters,
@@ -5544,7 +5540,60 @@ impl FilterBar {
     }
 }
 
+impl FilterRow {
+    /// A condition the table is filtered by, as the bar shows it.
+    pub fn of(filter: &Filter) -> Self {
+        Self {
+            column: filter.column.clone(),
+            op: filter.op,
+            value: filter.value.clone(),
+        }
+    }
+
+    /// The condition as the query takes it. `None` without a column, or
+    /// without a value for an operator that needs one.
+    pub fn filter(&self) -> Option<Filter> {
+        let value = self.value.trim();
+        let says = !self.op.takes_value() || !value.is_empty();
+        (says && !self.column.is_empty()).then(|| Filter {
+            column: self.column.clone(),
+            op: self.op,
+            value: value.to_owned(),
+        })
+    }
+}
+
 impl ObjectTab {
+    /// The filter bar with `condition` added to it, open. An open bar's
+    /// rows stay as they read, but for those that say nothing. A closed
+    /// one's are what the table is filtered by: what was typed there and
+    /// never applied is out of sight, and must not be applied with it.
+    /// What the bar says already is not said twice.
+    pub fn filtered_by(&self, condition: &FilterRow) -> FilterBar {
+        let mut bar = self.filter.clone();
+        if !bar.open {
+            bar.rows = self.query.filters.iter().map(FilterRow::of).collect();
+            bar.raw = self.query.raw_where.is_some();
+            if let Some(raw) = &self.query.raw_where {
+                bar.raw_text.clone_from(raw);
+            }
+        }
+        bar.rows.retain(|row| row.filter().is_some());
+        let added = condition.filter();
+        if !bar.rows.iter().any(|row| row.filter() == added) {
+            bar.rows.push(condition.clone());
+        }
+        bar.open = true;
+        bar.focus = false;
+        bar
+    }
+
+    /// Whether `bar` asks for other rows than the table is filtered to.
+    pub fn filters_anew(&self, bar: &FilterBar) -> bool {
+        let (filters, raw_where) = bar.to_query();
+        filters != self.query.filters || raw_where != self.query.raw_where
+    }
+
     /// The file a Files table's rows could not be read from, and why, while
     /// that error is on screen: what the partial banner says and mends.
     pub fn file_failure(&self) -> Option<&tabletist_db::files::Failure> {

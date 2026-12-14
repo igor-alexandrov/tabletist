@@ -869,11 +869,12 @@ mod tests {
             mac,
             &binds(vec![bind(
                 Scope::Global,
-                "cmd+shift+f",
+                "cmd+shift+enter",
                 Command::FindObject,
             )]),
         );
-        assert_eq!(refused[0].why, Why::Taken(format));
+        let run_all = row(Command::RunAll, Scope::SqlEditor);
+        assert_eq!(refused[0].why, Why::Taken(run_all));
     }
 
     #[test]

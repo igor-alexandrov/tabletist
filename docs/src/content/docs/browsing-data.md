@@ -80,6 +80,26 @@ id > 10 AND name LIKE 'A%'
 
 On MySQL, a raw WHERE reads `"..."` as a string, and names take backticks.
 
+### Filter by a cell's value
+
+Right-click a cell and pick **Filter by** to filter the table by what it
+holds. The menu writes out the two conditions it can add: equal to the value
+(`kind = print`) or not equal to it (`kind ≠ print`), and for a NULL
+`is NULL` or `is not NULL`. From the keyboard,
+:key[Mod+Shift+F]{omarchy="`gf`"} filters by the selected cell's value and
+:key[Mod+Alt+F]{omarchy="`gF`"} leaves that value out.
+
+The condition joins the ones you have set, and the filter bar opens with it,
+so you can change it or remove it there. It takes the value as the database
+holds it: a timestamp with its fraction, though the grid shows it to the
+second. `≠` leaves out the rows that hold NULL as well.
+
+Some cells cannot be filtered by, and the menu says why: one with a change
+you have not saved, text that is empty or has spaces around it, a value over
+256 KiB, JSON, and types the database cannot compare with text. SQLite's
+`REAL` and MySQL's `FLOAT` columns, and BigQuery's `TIMESTAMP` outside 2006
+to 2037, also refuse the values that would not be matched exactly. Use **Raw WHERE** for those.
+
 ## The row panel
 
 Select a row and the panel on the right shows every one of its fields,

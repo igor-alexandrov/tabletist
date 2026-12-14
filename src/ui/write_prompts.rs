@@ -98,6 +98,7 @@ fn doing(held: &Held) -> Msgid {
             Action::ApplyFilters { .. }
             | Action::ClearFilters { .. }
             | Action::DropFilter { .. }
+            | Action::FilterByValue { .. }
             | Action::FollowForeignKey { .. }
             | Action::OpenFiltered { .. } => msgid("filtering with pending edits"),
             Action::SwitchDatabase { .. } => msgid("switching database with pending edits"),
@@ -140,6 +141,7 @@ fn before_title(held: &Held, save: bool, locale: Locale) -> std::borrow::Cow<'st
             Action::ApplyFilters { .. }
             | Action::ClearFilters { .. }
             | Action::DropFilter { .. }
+            | Action::FilterByValue { .. }
             | Action::FollowForeignKey { .. }
             | Action::OpenFiltered { .. } => either(
                 gettext(locale, "Save {changes} before filtering?"),
