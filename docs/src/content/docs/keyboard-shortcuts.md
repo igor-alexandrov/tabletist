@@ -247,6 +247,7 @@ look. The Omarchy look has [its own](/tabletist/keyboard-shortcuts/#editing-in-t
 | Mod+. | Cancel the run |
 | Mod+Shift+F | Format |
 | Mod+K | [Ask](/tabletist/sql-editor/#ask): describe a query in plain words. In its line, Enter sends and Esc closes |
+| Mod+G | In Ask's line: What is sent? |
 | Tab; Mod+Enter; Esc | With a suggested block showing: accept it; accept and run it alone; discard it |
 | Tab, Shift+Tab | Indent, outdent: at the cursor, or every line of the selection |
 | Mod+Shift+M | Switch between read-only and read-write runs |
@@ -630,6 +631,7 @@ A save can ask you something first. Each question has its own keys:
 | Ctrl+J | Give the keyboard to the results. Ctrl+K gives it back to the script |
 | `]e`, `[e` | Put the cursor where the last run's error is, while the script is the one that ran |
 | Ctrl+K | With the keyboard in the script: [Ask](/tabletist/sql-editor/#ask). In the `ask>` line, Enter sends and Esc closes |
+| Ctrl+G | In the `ask>` line: what is sent. Over it, `y` copies the full payload and Esc goes back to the line |
 | Tab; Ctrl+Enter; Esc | With a suggested block showing: accept it; accept and run it alone; discard it |
 | `=` | Format, with the keyboard out of the text. In normal mode, `==` formats the statement at the cursor and `gg=G` all of it |
 | Tab, Shift+Tab | Indent, outdent, in the text: at the cursor, or every line of the selection |
