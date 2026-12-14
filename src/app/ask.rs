@@ -495,6 +495,7 @@ impl App {
         let to = SentTo {
             model: job.model.clone(),
             home: job.home.clone(),
+            script: (!job.script.is_empty()).then(|| job.script.lines().count()),
         };
         let request = RequestId(self.next_id());
         self.backend.send(Command::Preview {
@@ -1782,11 +1783,12 @@ mod tests {
     }
 
     /// Where the editor's request goes, as it is prepared on the fixture:
-    /// the default model, and SQLite's `main`.
+    /// the default model, SQLite's `main`, and no script.
     fn prepared_for() -> crate::model::SentTo {
         crate::model::SentTo {
             model: crate::assistant::DEFAULT_MODEL.into(),
             home: "main".into(),
+            script: None,
         }
     }
 
@@ -1878,11 +1880,16 @@ mod tests {
             ]
         );
         assert!(asks(&harness).is_empty());
+        // Its one line of script.
+        let to = crate::model::SentTo {
+            script: Some(1),
+            ..prepared_for()
+        };
         assert_eq!(
             sent_of(&harness, tab, id),
             Some(&WhatIsSent::Reading {
                 request,
-                to: prepared_for()
+                to: to.clone()
             })
         );
         // The field still waits for its line: nothing was asked.
@@ -1893,7 +1900,7 @@ mod tests {
             sent_of(&harness, tab, id),
             Some(&WhatIsSent::Shown {
                 previewed: previewed("{\"model\": \"m\"}"),
-                to: prepared_for()
+                to: to.clone()
             })
         );
         // What failed is said in its place.
@@ -2010,6 +2017,38 @@ mod tests {
             sent_of(&harness, tab, id),
             Some(WhatIsSent::Shown { .. })
         ));
+    }
+
+    #[test]
+    fn what_is_sent_counts_the_script_as_it_was_prepared() {
+        let (mut harness, tab, id) = editor();
+        sql_mut(&mut harness, tab, id).text = "select 1;\nselect 2;\nselect 3;".into();
+        let request = show(&mut harness, tab, id, "the orders");
+        // Formatted while the session reads: what Copy gives is the
+        // script as it went.
+        sql_mut(&mut harness, tab, id).text = "select 1; select 2; select 3;".into();
+        came(&mut harness, request, Ok(previewed("{}")));
+        let Some(WhatIsSent::Shown { to, .. }) = sent_of(&harness, tab, id) else {
+            panic!("not shown");
+        };
+        assert_eq!(to.script, Some(3));
+    }
+
+    #[test]
+    fn closing_the_tab_cancels_the_what_is_sent_it_reads() {
+        let (mut harness, tab, id) = editor();
+        let request = show(&mut harness, tab, id, "the orders");
+        harness.app.apply(Action::CloseTab { tab, id });
+        assert!(cancelled(&harness).contains(&request));
+    }
+
+    #[test]
+    fn a_new_session_closes_the_what_is_sent_the_old_one_read() {
+        let (mut harness, tab, id) = editor();
+        let _ = show(&mut harness, tab, id, "the orders");
+        let workspace = harness.app.workspace_mut(tab).unwrap();
+        workspace.forget_session_requests();
+        assert_eq!(sent_of(&harness, tab, id), None);
     }
 
     #[test]

@@ -2586,11 +2586,39 @@ fn a_held_y_on_the_card_copies_once_and_types_nothing() {
     ));
 }
 
+#[test]
+fn a_held_y_whose_repeats_come_in_one_frame_types_nothing() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    let down = || {
+        vec![
+            crate::testing::key(Key::Y, Modifiers::NONE),
+            egui::Event::Text("y".into()),
+        ]
+    };
+    harness.frame(down());
+    harness.settle();
+    harness.copied = None;
+    // A slow frame: two repeats of the held key, each with its y.
+    harness.frame([down(), down()].concat());
+    harness.frame(vec![crate::testing::release(Key::Y, Modifiers::NONE)]);
+    harness.settle();
+    assert_eq!(harness.copied, None);
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.line, "covers");
+    assert!(matches!(
+        ask.sent,
+        Some(crate::model::WhatIsSent::Shown { .. })
+    ));
+}
+
 /// Where the editor's request goes, as it is prepared on the fixture:
 /// the default model, and SQLite's `main`.
 fn prepared_for() -> crate::model::SentTo {
     crate::model::SentTo {
         model: crate::assistant::DEFAULT_MODEL.into(),
         home: "main".into(),
+        script: Some(1),
     }
 }

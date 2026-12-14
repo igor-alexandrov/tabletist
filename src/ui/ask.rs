@@ -426,10 +426,7 @@ pub(super) fn band(
     };
     let again = sql.suggested().is_some();
     let SqlTab {
-        ask,
-        focus_editor,
-        text,
-        ..
+        ask, focus_editor, ..
     } = sql;
     let Some(ask) = ask.as_mut() else {
         return (0.0, actions);
@@ -475,10 +472,7 @@ pub(super) fn band(
     if lined {
         let from = ui.cursor().top();
         let ground = ui.painter().add(Shape::Noop);
-        let sending = Sending {
-            ask: &*ask,
-            script: text.as_str(),
-        };
+        let sending = Sending { ask: &*ask };
         context_line(ui, context, &sending, &skin, &mut actions);
         let rect = Rect::from_min_max(
             pos2(inner.left(), from),
@@ -696,10 +690,9 @@ fn context_line(
 }
 
 /// What "What is sent?" draws with besides what the session prepared:
-/// the field and the editor's script.
+/// the field.
 struct Sending<'a> {
     ask: &'a crate::model::Ask,
-    script: &'a str,
 }
 
 impl Sending<'_> {
@@ -708,9 +701,9 @@ impl Sending<'_> {
     fn rows(&self, previewed: &Previewed, to: &SentTo, skin: &Skin<'_>) -> Vec<Goes> {
         let home = to.home.as_str();
         let request = !self.ask.line.trim().is_empty();
-        // The script goes as it stands, where there is one.
-        let script = (!self.script.is_empty()).then(|| self.script.lines().count());
-        what_goes(previewed, request, script, home, skin)
+        // The script as it went when the request was prepared: one
+        // formatted since is not what Copy gives.
+        what_goes(previewed, request, to.script, home, skin)
     }
 }
 
@@ -1477,17 +1470,11 @@ pub(super) fn terminal_rows(
         .suggested()
         .map(|suggestion| (for_display(&suggestion.asked), suggestion.changes_data));
     let SqlTab {
-        ask,
-        focus_editor,
-        text,
-        ..
+        ask, focus_editor, ..
     } = sql;
     let over = match (ask.as_ref(), &answered) {
         (Some(ask), _) if ask.sent.is_some() => {
-            let sending = Sending {
-                ask,
-                script: text.as_str(),
-            };
+            let sending = Sending { ask };
             terminal_sent_card(ui.ctx(), &sending, &skin)
         }
         (Some(ask), _) => match &ask.phase {
