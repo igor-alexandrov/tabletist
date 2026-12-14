@@ -487,8 +487,13 @@ impl App {
     /// whichever tab it is on: a request's id is never another's, and the
     /// session it was sent on may have been replaced since (a tab closed
     /// while idle connects again as a new one). Nobody's where its tab is
-    /// gone, or where the field closed or asked again since.
-    pub(super) fn asked(&mut self, request: RequestId, result: Result<AskAnswered, AskFailure>) {
+    /// gone, or where the field closed or asked again since. The id of
+    /// the connection whose field it found.
+    pub(super) fn asked(
+        &mut self,
+        request: RequestId,
+        result: Result<AskAnswered, AskFailure>,
+    ) -> Option<String> {
         let waits = |sql: &&mut SqlTab| {
             matches!(
                 &sql.ask,
@@ -505,6 +510,7 @@ impl App {
             };
             let active = workspace.active_tab;
             let dialect = workspace.driver.dialect();
+            let conn = workspace.conn_id.0.clone();
             let sql = workspace.sql_tabs_mut().find(waits)?;
             let shown = tab.id == front && active == Some(sql.id);
             // Whether the script's last statement has no `;` after it.
@@ -513,18 +519,16 @@ impl App {
                 let open = |last: &tabletist_db::sql::Statement| last.end == last.range.end;
                 statements.last().is_some_and(open)
             });
-            Some((sql, shown, unterminated))
+            Some((conn, sql, shown, unterminated))
         });
-        let Some((sql, shown, unterminated)) = found else {
-            return;
-        };
+        let (conn, sql, shown, unterminated) = found?;
         let phase = match result {
             Ok(answered) if answered.answer.sql.trim().is_empty() => {
                 AskPhase::Said(answered.answer.says)
             }
             Ok(answered) => {
                 put_block(sql, answered, shown, unterminated);
-                return;
+                return Some(conn);
             }
             Err(AskFailure::Key(TestFailed::NoKey)) => AskPhase::NotSetUp,
             // Stopped from elsewhere while the field is open: the line is
@@ -535,6 +539,7 @@ impl App {
         if let Some(ask) = &mut sql.ask {
             ask.phase = phase;
         }
+        Some(conn)
     }
 
     /// Closes the field and gives the keys back to the editor. A request
