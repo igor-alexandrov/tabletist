@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 07:08-0500\n"
+"POT-Creation-Date: 2026-12-14 10:22-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2734,6 +2734,10 @@ msgid "statement"
 msgid_plural "statements"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/app/ask.rs
+msgid "Copied the request"
+msgstr ""
 
 #: src/app/commands.rs src/ui/start.rs
 msgid "New SQL query"

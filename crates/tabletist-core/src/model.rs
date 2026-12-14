@@ -1107,6 +1107,23 @@ pub enum Action {
         tab: ConnTabId,
         sql_tab: TabId,
     },
+    /// "What is sent?": the session works out what the Ask field's line
+    /// would send, and sends nothing.
+    ShowWhatIsSent {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Close "What is sent?".
+    CloseWhatIsSent {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Copy the request body "What is sent?" shows: the body alone, never
+    /// the key.
+    CopyAskPayload {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
     /// Keep the suggested block as part of the script, and with `run`,
     /// run it alone, unless the assistant flagged it as changing data.
     AcceptAi {
@@ -6954,6 +6971,8 @@ pub struct Ask {
     pub phase: AskPhase,
     /// Take the keyboard on the next frame.
     pub focus: bool,
+    /// "What is sent?", while it shows.
+    pub sent: Option<WhatIsSent>,
 }
 
 impl std::fmt::Debug for Ask {
@@ -6962,7 +6981,32 @@ impl std::fmt::Debug for Ask {
             .field("line_bytes", &self.line.len())
             .field("phase", &self.phase)
             .field("focus", &self.focus)
+            .field("sent", &self.sent)
             .finish()
+    }
+}
+
+/// "What is sent?" for the field's line as it was when it was asked for.
+/// `Debug` is written by hand and prints the variant's name alone: what
+/// is shown holds the request, the script and the schema.
+#[derive(Clone, PartialEq, Eq)]
+pub enum WhatIsSent {
+    /// The session is preparing it.
+    Reading {
+        request: RequestId,
+    },
+    Shown(crate::backend::Previewed),
+    /// The session could not prepare it: its sentence.
+    Failed(crate::backend::AskFailure),
+}
+
+impl std::fmt::Debug for WhatIsSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Reading { .. } => "Reading",
+            Self::Shown(_) => "Shown",
+            Self::Failed(_) => "Failed",
+        })
     }
 }
 

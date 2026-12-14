@@ -2132,3 +2132,48 @@ fn with_the_assistant_off_ctrl_k_deletes_to_the_lines_end_in_omarchy() {
     assert!(harness.vim_inserting());
     assert_eq!(harness.app.backend.sent.len(), before);
 }
+
+/// Whether "What is sent?" was asked of the session since `before`
+/// commands were sent.
+fn previews_since(harness: &Harness, before: usize) -> Vec<crate::backend::RequestId> {
+    let sent = harness.app.backend.sent[before..].iter();
+    sent.filter_map(|command| match command {
+        Command::Preview { request, .. } => Some(*request),
+        _ => None,
+    })
+    .collect()
+}
+
+#[test]
+fn typing_in_the_line_closes_what_is_sent() {
+    for look in looks() {
+        let terminal = look.terminal;
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, SCRIPT);
+        type_ask(&mut harness, "covers");
+        let before = harness.app.backend.sent.len();
+        harness
+            .app
+            .apply(Action::ShowWhatIsSent { tab, sql_tab: id });
+        let [request] = previews_since(&harness, before)[..] else {
+            panic!("no preview, terminal: {terminal}");
+        };
+        let session = harness.app.workspace(tab).unwrap().session;
+        harness.app.apply(Action::Backend(Event::Previewed {
+            session,
+            request,
+            result: Ok(crate::backend::Previewed {
+                sent: Sent::default(),
+                payload: "{}".into(),
+            }),
+        }));
+        harness.settle();
+        let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert!(ask.sent.is_some(), "terminal: {terminal}");
+        // It was for the line as it stood.
+        harness.frame(vec![egui::Event::Text(" per kind".into())]);
+        harness.settle();
+        let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert_eq!(ask.line, "covers per kind", "terminal: {terminal}");
+        assert_eq!(ask.sent, None, "terminal: {terminal}");
+    }
+}

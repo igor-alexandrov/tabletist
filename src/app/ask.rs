@@ -11,10 +11,15 @@ use tabletist_db::{ObjectKind, ObjectRef};
 
 use super::App;
 use crate::assistant::context;
-use crate::backend::{AskAnswered, AskFailure, AskJob, Command, RequestId, TestFailed};
+use crate::backend::{
+    AskAnswered, AskFailure, AskJob, Command, Previewed, RequestId, SessionId, TestFailed,
+};
+use crate::i18n::gettext;
 use crate::json_part::Engine;
 use crate::managed::Managed;
-use crate::model::{Action, Ask, AskPhase, ConnTabId, SqlTab, Suggestion, TabId, Workspace};
+use crate::model::{
+    Action, Ask, AskPhase, ConnTabId, SqlTab, Suggestion, TabId, WhatIsSent, Workspace,
+};
 use crate::settings::Settings;
 
 /// The engine's name as the person reads it.
@@ -279,6 +284,9 @@ impl App {
                     sql.suggestion = None;
                 }
             }
+            Action::ShowWhatIsSent { tab, sql_tab } => self.show_what_is_sent(tab, sql_tab),
+            Action::CloseWhatIsSent { tab, sql_tab } => self.close_what_is_sent(tab, sql_tab),
+            Action::CopyAskPayload { tab, sql_tab } => self.copy_ask_payload(tab, sql_tab),
             _ => {}
         }
     }
@@ -328,6 +336,7 @@ impl App {
                     line: String::new(),
                     phase,
                     focus: true,
+                    sent: None,
                 });
             }
         }
@@ -345,10 +354,6 @@ impl App {
         let Some(workspace) = self.workspace(tab) else {
             return;
         };
-        // Nothing of it without SQL (Redis).
-        if workspace.driver.dialect().is_none() {
-            return;
-        }
         let ask = workspace.sql_tab(id).and_then(|sql| sql.ask.as_ref());
         let sends = ask.is_some_and(|ask| match ask.phase {
             AskPhase::Waiting { .. } | AskPhase::NotSetUp => false,
@@ -359,34 +364,73 @@ impl App {
         if !sends {
             return;
         }
+        let (session, job) = match self.ask_job(tab, id) {
+            Ok(prepared) => prepared,
+            Err(Some(refused)) => {
+                if let Some(ask) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut()) {
+                    ask.phase = AskPhase::Failed(refused);
+                }
+                return;
+            }
+            Err(None) => return,
+        };
+        // What it would send no longer shows once it is sent.
+        self.close_what_is_sent(tab, id);
+        let request = RequestId(self.next_id());
+        self.backend.send(Command::Ask {
+            session,
+            request,
+            ask: Box::new(job),
+        });
+        if let Some(ask) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut()) {
+            ask.phase = AskPhase::Waiting {
+                request,
+                since: Instant::now(),
+            };
+        }
+    }
+
+    /// The request the open field of the SQL editor `id` would send for
+    /// its line as it stands, and the session it goes on: with the tables
+    /// the line and the script name, for the session to describe, the
+    /// names the tree has listed, and what agents are kept from on this
+    /// connection. A session closed while idle is connected again for it.
+    /// `Err(None)` where nothing goes: no field is open, the connection
+    /// has no SQL, or its session takes no commands yet (a connect again
+    /// that asks for a secret first). `Err(Some(_))` where it is refused
+    /// because what agents are kept from cannot be known: fail closed,
+    /// without a session woken.
+    fn ask_job(
+        &mut self,
+        tab: ConnTabId,
+        id: TabId,
+    ) -> Result<(SessionId, AskJob), Option<AskFailure>> {
+        let workspace = self.workspace(tab).ok_or(None)?;
+        // Nothing of it without SQL (Redis).
+        if workspace.driver.dialect().is_none() {
+            return Err(None);
+        }
+        let open = workspace.sql_tab(id).is_some_and(|sql| sql.ask.is_some());
+        if !open {
+            return Err(None);
+        }
         // Fail closed: the backend refuses a policy that was not read as
         // well, and here the person is told without a session woken.
         let sources = match self.ask_sources(workspace) {
             Some(sources) if !sources.policy_unread => sources,
             _ => {
                 let refused = Refusal::PolicyNeedsFixing.to_string();
-                if let Some(ask) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut()) {
-                    ask.phase = AskPhase::Failed(AskFailure::Refused(refused));
-                }
-                return;
+                return Err(Some(AskFailure::Refused(refused)));
             }
         };
         self.wake(tab);
         // The session is read after the wake, which replaces it.
-        let Some(workspace) = self.workspace(tab) else {
-            return;
-        };
-        // A connect again that has to ask for a secret first is not sent
-        // yet: the Ask is not sent before it.
+        let workspace = self.workspace(tab).ok_or(None)?;
         if !workspace.takes_commands() {
-            return;
+            return Err(None);
         }
-        let Some(sql) = workspace.sql_tab(id) else {
-            return;
-        };
-        let Some(ask) = &sql.ask else {
-            return;
-        };
+        let sql = workspace.sql_tab(id).ok_or(None)?;
+        let ask = sql.ask.as_ref().ok_or(None)?;
         let line = &ask.line;
         let named = workspace.server_version.value.as_deref();
         let engine = engine_name(Engine::of(workspace.driver, named));
@@ -413,18 +457,87 @@ impl App {
             log_days: self.managed.log_days(self.settings.mcp_log_days),
             connection: (workspace.conn_id.0.clone(), workspace.name.clone()),
         };
-        let session = workspace.session;
+        Ok((workspace.session, job))
+    }
+
+    /// "What is sent?" for the open field's line as it stands: the
+    /// session works out what the request would send, exactly as it
+    /// would for the request, and sends nothing. An empty line too: the
+    /// script and the schema still go. No key is needed for it. Refused,
+    /// as the request is, where what agents are kept from cannot be
+    /// known. One asked for before is dropped.
+    fn show_what_is_sent(&mut self, tab: ConnTabId, id: TabId) {
+        let (session, job) = match self.ask_job(tab, id) {
+            Ok(prepared) => prepared,
+            Err(Some(refused)) => {
+                self.close_what_is_sent(tab, id);
+                if let Some(ask) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut()) {
+                    ask.sent = Some(WhatIsSent::Failed(refused));
+                }
+                return;
+            }
+            Err(None) => return,
+        };
+        self.close_what_is_sent(tab, id);
         let request = RequestId(self.next_id());
-        self.backend.send(Command::Ask {
+        self.backend.send(Command::Preview {
             session,
             request,
             ask: Box::new(job),
         });
         if let Some(ask) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut()) {
-            ask.phase = AskPhase::Waiting {
-                request,
-                since: Instant::now(),
+            ask.sent = Some(WhatIsSent::Reading { request });
+        }
+    }
+
+    /// Closes "What is sent?"; one the session still works out is
+    /// cancelled.
+    fn close_what_is_sent(&mut self, tab: ConnTabId, id: TabId) {
+        let Some(workspace) = self.workspace_mut(tab) else {
+            return;
+        };
+        let session = workspace.session;
+        let Some(ask) = workspace.sql_tab_mut(id).and_then(|sql| sql.ask.as_mut()) else {
+            return;
+        };
+        if let Some(WhatIsSent::Reading { request }) = ask.sent.take() {
+            self.backend.send(Command::Cancel { session, request });
+        }
+    }
+
+    /// Copies the request body "What is sent?" shows, and says so. The
+    /// key is a header, never part of it.
+    fn copy_ask_payload(&mut self, tab: ConnTabId, id: TabId) {
+        let sql = self
+            .workspace(tab)
+            .and_then(|workspace| workspace.sql_tab(id));
+        let ask = sql.and_then(|sql| sql.ask.as_ref());
+        let Some(WhatIsSent::Shown(previewed)) = ask.and_then(|ask| ask.sent.as_ref()) else {
+            return;
+        };
+        self.to_clipboard = Some(previewed.payload.clone());
+        let words = gettext(self.locale, "Copied the request");
+        self.said = Some(self.look.label(&words));
+    }
+
+    /// "What is sent?" came back. Its field is the one that reads
+    /// `request`, whichever tab it is on; nobody's where the field closed,
+    /// its line changed or it was asked for again since.
+    pub(super) fn previewed(&mut self, request: RequestId, result: Result<Previewed, AskFailure>) {
+        let reads = |ask: &&mut Ask| matches!(ask.sent, Some(WhatIsSent::Reading { request: read }) if read == request);
+        let found = self.tabs.iter_mut().find_map(|tab| {
+            let crate::model::ConnTabContent::Workspace(workspace) = &mut tab.content else {
+                return None;
             };
+            workspace
+                .sql_tabs_mut()
+                .find_map(|sql| sql.ask.as_mut().filter(reads))
+        });
+        if let Some(ask) = found {
+            ask.sent = Some(match result {
+                Ok(previewed) => WhatIsSent::Shown(previewed),
+                Err(failure) => WhatIsSent::Failed(failure),
+            });
         }
     }
 
@@ -561,6 +674,9 @@ impl App {
         if let AskPhase::Waiting { request, .. } = ask.phase {
             self.backend.send(Command::Cancel { session, request });
         }
+        if let Some(WhatIsSent::Reading { request }) = ask.sent {
+            self.backend.send(Command::Cancel { session, request });
+        }
     }
 
     /// Keeps the block: it is the script's from here on, and the cursor
@@ -674,10 +790,10 @@ mod tests {
     use crate::assistant::payload::Sent;
     use crate::backend::{
         AskAnswered, AskFailure, AskJob, AssistantCommand, AssistantEvent, Command, Event, KeyFrom,
-        RequestId, SessionId, TestFailed,
+        Previewed, RequestId, SessionId, TestFailed,
     };
     use crate::managed::{Managed, Match, Policy, Rule};
-    use crate::model::{Action, AskPhase, ConnTabId, SessionStatus, SqlTab, TabId};
+    use crate::model::{Action, AskPhase, ConnTabId, SessionStatus, SqlTab, TabId, WhatIsSent};
     use crate::settings::AiKeyFrom;
     use crate::testing::{Harness, fixture_connection, fixture_objects};
 
@@ -1639,5 +1755,284 @@ mod tests {
             Err(AskFailure::Key(TestFailed::NoKey)),
         );
         assert_eq!(phase(&harness, tab, id), Some(&AskPhase::NotSetUp));
+    }
+
+    /// "What is sent?" of the editor's field, while it shows.
+    fn sent_of(harness: &Harness, tab: ConnTabId, id: TabId) -> Option<&WhatIsSent> {
+        sql(harness, tab, id).ask.as_ref()?.sent.as_ref()
+    }
+
+    /// The Previews sent, oldest first.
+    fn previews(harness: &Harness) -> Vec<(SessionId, RequestId, &AskJob)> {
+        let sent = harness.app.backend.sent.iter();
+        sent.filter_map(|command| match command {
+            Command::Preview {
+                session,
+                request,
+                ask,
+            } => Some((*session, *request, &**ask)),
+            _ => None,
+        })
+        .collect()
+    }
+
+    /// The requests cancelled, oldest first.
+    fn cancelled(harness: &Harness) -> Vec<RequestId> {
+        let sent = harness.app.backend.sent.iter();
+        sent.filter_map(|command| match command {
+            Command::Cancel { request, .. } => Some(*request),
+            _ => None,
+        })
+        .collect()
+    }
+
+    /// What the session would send: `payload` as the body.
+    fn previewed(payload: &str) -> Previewed {
+        Previewed {
+            sent: Sent {
+                names: 3,
+                ..Sent::default()
+            },
+            payload: payload.into(),
+        }
+    }
+
+    /// Opens the field with `line` in it, and asks what it would send:
+    /// the request the Preview went as.
+    fn show(harness: &mut Harness, tab: ConnTabId, id: TabId, line: &str) -> RequestId {
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        sql_mut(harness, tab, id).ask.as_mut().unwrap().line = line.into();
+        harness
+            .app
+            .apply(Action::ShowWhatIsSent { tab, sql_tab: id });
+        let (_, request, _) = *previews(harness).last().expect("a Preview was sent");
+        request
+    }
+
+    fn came(harness: &mut Harness, request: RequestId, result: Result<Previewed, AskFailure>) {
+        let session = harness
+            .app
+            .workspace(harness.app.active_tab_id())
+            .unwrap()
+            .session;
+        harness.app.apply(Action::Backend(Event::Previewed {
+            session,
+            request,
+            result,
+        }));
+    }
+
+    #[test]
+    fn what_is_sent_prepares_on_the_session_and_shows_what_came() {
+        let (mut harness, tab, id) = editor();
+        sql_mut(&mut harness, tab, id).text = "select * from users;".into();
+        let session = harness.app.workspace(tab).unwrap().session;
+        let request = show(&mut harness, tab, id, "the orders of each user");
+        // The same job a request would go as, on the editor's session,
+        // and nothing sent to the provider.
+        let [(on, _, job)] = previews(&harness)[..] else {
+            panic!("{} previews", previews(&harness).len());
+        };
+        assert_eq!(on, session);
+        assert_eq!(job.text, "the orders of each user");
+        assert_eq!(job.script, "select * from users;");
+        let main = |name: &str| ObjectRef::new("main", name);
+        assert_eq!(
+            job.tables,
+            [
+                (main("orders"), ObjectKind::Table),
+                (main("users"), ObjectKind::Table)
+            ]
+        );
+        assert!(asks(&harness).is_empty());
+        assert_eq!(
+            sent_of(&harness, tab, id),
+            Some(&WhatIsSent::Reading { request })
+        );
+        // The field still waits for its line: nothing was asked.
+        assert_eq!(phase(&harness, tab, id), Some(&AskPhase::Typing));
+
+        came(&mut harness, request, Ok(previewed("{\"model\": \"m\"}")));
+        assert_eq!(
+            sent_of(&harness, tab, id),
+            Some(&WhatIsSent::Shown(previewed("{\"model\": \"m\"}")))
+        );
+        // What failed is said in its place.
+        let again = show(&mut harness, tab, id, "the orders of each user");
+        came(
+            &mut harness,
+            again,
+            Err(AskFailure::Schema("no such table: secret_plans".into())),
+        );
+        let failed = sent_of(&harness, tab, id).unwrap();
+        assert!(matches!(failed, WhatIsSent::Failed(AskFailure::Schema(_))));
+        // Neither prints the request, the body or what the database said.
+        let printed = format!("{:?}", sql(&harness, tab, id).ask);
+        assert!(!printed.contains("orders"), "{printed}");
+        assert!(!printed.contains("secret_plans"), "{printed}");
+        assert_eq!(
+            format!("{:?}", WhatIsSent::Shown(previewed("{\"secret\": 1}"))),
+            "Shown"
+        );
+    }
+
+    #[test]
+    fn an_empty_line_previews_and_no_key_is_needed() {
+        let (mut harness, tab, id) = editor();
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        let look = harness
+            .app
+            .backend
+            .sent
+            .iter()
+            .find_map(|command| match command {
+                Command::Assistant(AssistantCommand::Look { asked, .. }) => Some(*asked),
+                _ => None,
+            })
+            .expect("the field looked for the key");
+        harness
+            .app
+            .apply(Action::Backend(Event::Assistant(AssistantEvent::Looked {
+                asked: look,
+                hint: Ok(None),
+            })));
+        assert_eq!(phase(&harness, tab, id), Some(&AskPhase::NotSetUp));
+        // The script and the schema go with an empty line all the same.
+        harness
+            .app
+            .apply(Action::ShowWhatIsSent { tab, sql_tab: id });
+        let [(_, request, job)] = previews(&harness)[..] else {
+            panic!("{} previews", previews(&harness).len());
+        };
+        assert_eq!(job.text, "");
+        assert_eq!(
+            sent_of(&harness, tab, id),
+            Some(&WhatIsSent::Reading { request })
+        );
+    }
+
+    #[test]
+    fn what_is_sent_is_refused_where_the_administrators_rules_cannot_be_read() {
+        let (mut harness, tab, id) = editor();
+        harness.app.managed = Managed::Unreadable {
+            path: "/etc/tabletist/managed.toml".into(),
+            problem: "line 3 is no rule".into(),
+        };
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().line = "the orders".into();
+        harness
+            .app
+            .apply(Action::ShowWhatIsSent { tab, sql_tab: id });
+        assert!(previews(&harness).is_empty());
+        let refused = Refusal::PolicyNeedsFixing.to_string();
+        assert_eq!(
+            sent_of(&harness, tab, id),
+            Some(&WhatIsSent::Failed(AskFailure::Refused(refused)))
+        );
+        // The field itself is untouched.
+        assert_eq!(phase(&harness, tab, id), Some(&AskPhase::Typing));
+    }
+
+    #[test]
+    fn copy_full_payload_copies_the_body_and_says_so() {
+        let (mut harness, tab, id) = editor();
+        // Nothing shows yet: nothing is copied.
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        harness
+            .app
+            .apply(Action::CopyAskPayload { tab, sql_tab: id });
+        assert_eq!(harness.app.to_clipboard, None);
+        assert_eq!(harness.app.said, None);
+        // Nor while the session works it out.
+        let request = show(&mut harness, tab, id, "the orders of each user");
+        harness
+            .app
+            .apply(Action::CopyAskPayload { tab, sql_tab: id });
+        assert_eq!(harness.app.to_clipboard, None);
+
+        let body = "{\n  \"model\": \"m\",\n  \"messages\": []\n}";
+        came(&mut harness, request, Ok(previewed(body)));
+        harness
+            .app
+            .apply(Action::CopyAskPayload { tab, sql_tab: id });
+        assert_eq!(harness.app.to_clipboard.as_deref(), Some(body));
+        assert_eq!(harness.app.said.as_deref(), Some("Copied the request"));
+        // It stays shown.
+        assert!(matches!(
+            sent_of(&harness, tab, id),
+            Some(WhatIsSent::Shown(_))
+        ));
+    }
+
+    #[test]
+    fn a_preview_the_field_no_longer_reads_is_dropped() {
+        let (mut harness, tab, id) = editor();
+        let first = show(&mut harness, tab, id, "the orders");
+        // Asked for again: the first is cancelled, and its answer dropped.
+        let second = show(&mut harness, tab, id, "the orders");
+        assert_ne!(first, second);
+        assert_eq!(cancelled(&harness), [first]);
+        came(&mut harness, first, Ok(previewed("first")));
+        assert_eq!(
+            sent_of(&harness, tab, id),
+            Some(&WhatIsSent::Reading { request: second })
+        );
+        // Nor does another request's answer land.
+        came(&mut harness, RequestId(9_999), Ok(previewed("other")));
+        assert_eq!(
+            sent_of(&harness, tab, id),
+            Some(&WhatIsSent::Reading { request: second })
+        );
+        came(&mut harness, second, Ok(previewed("second")));
+        assert_eq!(
+            sent_of(&harness, tab, id),
+            Some(&WhatIsSent::Shown(previewed("second")))
+        );
+        // A late answer of the first one again changes nothing.
+        came(&mut harness, first, Ok(previewed("first")));
+        assert_eq!(
+            sent_of(&harness, tab, id),
+            Some(&WhatIsSent::Shown(previewed("second")))
+        );
+    }
+
+    #[test]
+    fn closing_it_closing_the_field_or_sending_the_request_drops_it() {
+        let (mut harness, tab, id) = editor();
+        // Closed while the session works it out: cancelled, and its
+        // answer goes nowhere.
+        let request = show(&mut harness, tab, id, "the orders");
+        harness
+            .app
+            .apply(Action::CloseWhatIsSent { tab, sql_tab: id });
+        assert_eq!(sent_of(&harness, tab, id), None);
+        assert_eq!(cancelled(&harness), [request]);
+        came(&mut harness, request, Ok(previewed("late")));
+        assert_eq!(sent_of(&harness, tab, id), None);
+
+        // Closed once shown: nothing to cancel.
+        let request = show(&mut harness, tab, id, "the orders");
+        came(&mut harness, request, Ok(previewed("body")));
+        harness
+            .app
+            .apply(Action::CloseWhatIsSent { tab, sql_tab: id });
+        assert_eq!(sent_of(&harness, tab, id), None);
+        assert_eq!(cancelled(&harness).len(), 1);
+
+        // The field closed with it.
+        let request = show(&mut harness, tab, id, "the orders");
+        harness.app.apply(Action::CloseAsk { tab, sql_tab: id });
+        assert_eq!(cancelled(&harness).last(), Some(&request));
+        came(&mut harness, request, Ok(previewed("late")));
+        assert_eq!(sql(&harness, tab, id).ask, None);
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        assert_eq!(sent_of(&harness, tab, id), None);
+
+        // The request sent: what it sends is what it sent.
+        let request = show(&mut harness, tab, id, "the orders");
+        came(&mut harness, request, Ok(previewed("body")));
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        assert_eq!(asks(&harness).len(), 1);
+        assert_eq!(sent_of(&harness, tab, id), None);
     }
 }

@@ -257,8 +257,10 @@ pub enum Command {
     /// Works out what an `Ask` of the same job would send, in this
     /// session's turn as an `Ask` does, and sends nothing: no key is read
     /// and no row is written to the agents' log. Answered with one
-    /// [`Event::Previewed`]. A `Cancel` stops it in the queue or while it
-    /// reads the catalog; it never leaves the session.
+    /// [`Event::Previewed`]. A `Cancel` stops it in the queue; one that
+    /// lands while it reads the catalog may still be answered, and the
+    /// window drops an answer it no longer waits for. It never leaves the
+    /// session.
     Preview {
         session: SessionId,
         request: RequestId,

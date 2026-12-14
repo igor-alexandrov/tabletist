@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 07:08-0500\n"
+"POT-Creation-Date: 2026-12-14 10:22-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -2775,6 +2775,10 @@ msgstr[2] "операторов"
 #, rust-format
 msgid "{agent} connected to Tabletist"
 msgstr "{agent} подключён к Tabletist"
+
+#: src/app/ask.rs
+msgid "Copied the request"
+msgstr "Запрос скопирован"
 
 #: src/app/commands.rs
 #, rust-format

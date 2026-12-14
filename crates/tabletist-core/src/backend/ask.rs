@@ -1507,6 +1507,72 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_cancelled_in_the_queue_answers_cancelled_once() {
+        let (base, listener) = unreached();
+        let (folder, mut backend, session) = connected();
+        let file = folder.path().join("agents.sqlite3");
+        backend.send(Command::RunSql {
+            session,
+            request: RequestId(2),
+            statements: tabletist_db::sql::statements(Dialect::Sqlite, ENDLESS),
+            limit: 10,
+            timeout: None,
+            mode: tabletist_db::ScriptMode::ReadOnly,
+        });
+        let job = AskJob {
+            log: Some(file.clone()),
+            ..job(&base, &["books"])
+        };
+        backend.send(preview(session, 3, job));
+        backend.send(Command::Cancel {
+            session,
+            request: RequestId(3),
+        });
+        // The script runs on until it is stopped too; SQLite ignores an
+        // interrupt before the statement starts, so it is asked again.
+        let mut previewed = Vec::new();
+        let deadline = Instant::now() + WAIT;
+        while previewed.is_empty() {
+            assert!(Instant::now() < deadline, "the Preview never answered");
+            backend.send(Command::Cancel {
+                session,
+                request: RequestId(2),
+            });
+            let until = Instant::now() + Duration::from_millis(200);
+            while Instant::now() < until {
+                for event in backend.poll() {
+                    match event {
+                        Event::Previewed {
+                            request, result, ..
+                        } => previewed.push((request, result)),
+                        Event::Asked { .. } => panic!("a Preview answered as an Ask"),
+                        _ => {}
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        // Nothing more comes after it.
+        let until = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < until {
+            for event in backend.poll() {
+                if let Event::Previewed {
+                    request, result, ..
+                } = event
+                {
+                    previewed.push((request, result));
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(previewed.len(), 1, "{previewed:?}");
+        assert_eq!(previewed[0].0, RequestId(3));
+        assert_eq!(previewed[0].1, Err(AskFailure::Cancelled));
+        assert_unreached(&listener);
+        assert!(!file.exists(), "a preview wrote to the agents' log");
+    }
+
+    #[test]
     fn a_preview_prints_the_payloads_length_alone() {
         let event = Event::Previewed {
             session: SessionId(1),

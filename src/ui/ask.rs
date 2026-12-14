@@ -354,6 +354,15 @@ fn field_keys(
     }
 }
 
+/// What a change to the field's line asks for: "What is sent?" was for
+/// the line as it stood, and closes.
+fn line_changed(ask: &crate::model::Ask, skin: &Skin<'_>) -> Option<Action> {
+    ask.sent.is_some().then_some(Action::CloseWhatIsSent {
+        tab: skin.tab,
+        sql_tab: skin.id,
+    })
+}
+
 /// Esc does not take the keyboard from the field: it is read before the
 /// field (`field_keys`), and closes it. Tab moves on, as from any field.
 fn keep_escape(ui: &Ui, field: Id) {
@@ -437,6 +446,9 @@ pub(super) fn band(
     let top = ui.cursor().top();
     let ground = ui.painter().add(Shape::Noop);
     let response = line(ui, ask, again, &skin);
+    if response.changed() {
+        actions.extend(line_changed(ask, &skin));
+    }
     keep_escape(ui, field);
     // The tables the line and the script name, as the line stands now.
     let lined = ask.phase != AskPhase::NotSetUp;
@@ -1128,7 +1140,11 @@ pub(super) fn terminal_rows(
         .rect_filled(line, CornerRadius::ZERO, palette.panel);
     widgets::hline(ui, line.x_range(), line.top() + 0.5, palette.outline);
     match ask.as_mut() {
-        Some(ask) => ask_line(ui, ask, line, &skin),
+        Some(ask) => {
+            if ask_line(ui, ask, line, &skin).changed() {
+                actions.extend(line_changed(ask, &skin));
+            }
+        }
         None => {
             let (asked, _) = answered.unwrap_or_default();
             let x = prompt(ui, line, palette.accent, &skin);
@@ -1238,7 +1254,7 @@ fn over_line(ui: &mut Ui, over: Over, line: Rect, room: f32, skin: &Skin<'_>) ->
 /// provider is set up), is a text field all the same: it keeps the
 /// keyboard, for Esc, and the look's letter keys are not read as commands
 /// while it has it.
-fn ask_line(ui: &mut Ui, ask: &mut crate::model::Ask, line: Rect, skin: &Skin<'_>) {
+fn ask_line(ui: &mut Ui, ask: &mut crate::model::Ask, line: Rect, skin: &Skin<'_>) -> Response {
     let (look, palette) = (skin.look, skin.palette);
     let role = TextRole::OBody;
     let y = line.center().y;
@@ -1310,6 +1326,7 @@ fn ask_line(ui: &mut Ui, ask: &mut crate::model::Ask, line: Rect, skin: &Skin<'_
     // is.
     focus::hint(ui, &response, place, Ring::Own);
     keep_escape(ui, field);
+    response
 }
 
 /// The terminal look's card under a suggested block: what the statement

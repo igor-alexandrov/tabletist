@@ -2769,7 +2769,10 @@ impl App {
             | Action::CloseAsk { .. }
             | Action::AcceptAi { .. }
             | Action::DiscardAi { .. }
-            | Action::SuggestionTypedOver { .. } => self.ask_action(action),
+            | Action::SuggestionTypedOver { .. }
+            | Action::ShowWhatIsSent { .. }
+            | Action::CloseWhatIsSent { .. }
+            | Action::CopyAskPayload { .. } => self.ask_action(action),
             Action::FormatSql { tab, sql_tab } => {
                 if let Some(sql) = self.sql_tab_mut(tab, sql_tab) {
                     sql.format = true;
@@ -6020,9 +6023,10 @@ impl App {
                 let found = self.asked(request, result);
                 self.log_called(on.or(found).as_deref());
             }
-            // "What is sent?": the window reads it in the next step;
-            // nothing sends a Preview yet.
-            Event::Previewed { .. } => {}
+            // "What is sent?": its field is found by the request too.
+            Event::Previewed {
+                request, result, ..
+            } => self.previewed(request, result),
         }
     }
 
