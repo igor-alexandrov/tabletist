@@ -11558,12 +11558,12 @@ msgstr ""
 
 #: src/ui/sql_results.rs
 #, rust-format
-msgid "Explain analyze · statement at line {line}"
+msgid "Explain analyze · statement at line {line} · {took} · rolled back"
 msgstr ""
 
 #: src/ui/sql_results.rs
 #, rust-format
-msgid "Explain · statement at line {line}"
+msgid "Explain · statement at line {line} · {took}"
 msgstr ""
 
 #: src/ui/sql_results.rs

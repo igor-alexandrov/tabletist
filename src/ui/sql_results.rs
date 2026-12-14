@@ -364,20 +364,15 @@ fn head(sql: &SqlTab, state: &State<'_>, env: &Env<'_>) -> Head {
                 let line = statement.first_line.to_string();
                 let took = format::elapsed(words.locale, result.elapsed);
                 match explained {
-                    Some(tabletist_db::plan::Explain::Analyze) => format!(
-                        "{} · {took} · {}",
-                        words.fill(
-                            msgid("Explain analyze · statement at line {line}"),
-                            &[("{line}", &line)]
-                        ),
-                        words.say(msgid("rolled back"))
+                    // Whole phrases: a translation orders them as it
+                    // needs.
+                    Some(tabletist_db::plan::Explain::Analyze) => words.fill(
+                        msgid("Explain analyze · statement at line {line} · {took} · rolled back"),
+                        &[("{line}", &line), ("{took}", &took)],
                     ),
-                    Some(tabletist_db::plan::Explain::Estimate) => format!(
-                        "{} · {took}",
-                        words.fill(
-                            msgid("Explain · statement at line {line}"),
-                            &[("{line}", &line)]
-                        )
+                    Some(tabletist_db::plan::Explain::Estimate) => words.fill(
+                        msgid("Explain · statement at line {line} · {took}"),
+                        &[("{line}", &line), ("{took}", &took)],
                     ),
                     None => {
                         let at = if sql.shown_plan().is_some() {

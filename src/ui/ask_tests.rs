@@ -1868,6 +1868,30 @@ fn esc_after_cmd_k_with_a_block_showing_closes_the_field_and_keeps_the_block() {
 }
 
 #[test]
+fn the_explain_chords_in_the_ask_field_run_nothing() {
+    // As Run's: taken there, and nothing explained or opened.
+    let chords = |look: Look| -> Vec<Modifiers> {
+        if look.terminal {
+            vec![ctrl(), ctrl() | Modifiers::SHIFT]
+        } else {
+            vec![Modifiers::COMMAND, Modifiers::COMMAND | Modifiers::ALT]
+        }
+    };
+    for look in [Look::omarchy(), Look::macos()] {
+        let (mut harness, tab, id) = editor(look, Driver::Postgres, SCRIPT);
+        type_ask(&mut harness, "the orders");
+        for held in chords(look) {
+            harness.press(Key::E, held);
+            harness.settle();
+            assert!(runs(&harness).is_empty(), "{}", look.name);
+            assert!(harness.app.dialog.is_none(), "{}", look.name);
+            assert!(!sql(&harness, tab, id).is_running(), "{}", look.name);
+        }
+        assert!(field_has_keyboard(&harness, tab, id), "{}", look.name);
+    }
+}
+
+#[test]
 fn cmd_enter_in_the_ask_field_runs_nothing_and_sends_nothing() {
     // Omarchy's `ask>` line too, with its own chords.
     let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);

@@ -11902,13 +11902,13 @@ msgstr ""
 
 #: src/ui/sql_results.rs
 #, rust-format
-msgid "Explain analyze · statement at line {line}"
-msgstr "Explain analyze · instrução na linha {line}"
+msgid "Explain analyze · statement at line {line} · {took} · rolled back"
+msgstr "Explain analyze · instrução na linha {line} · {took} · rollback feito"
 
 #: src/ui/sql_results.rs
 #, rust-format
-msgid "Explain · statement at line {line}"
-msgstr "Explain · instrução na linha {line}"
+msgid "Explain · statement at line {line} · {took}"
+msgstr "Explain · instrução na linha {line} · {took}"
 
 #: src/ui/sql_results.rs
 msgid "Files are edited in their tables"

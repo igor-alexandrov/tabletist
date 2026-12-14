@@ -2838,7 +2838,7 @@ pub const BINDINGS: &[Binding] = {
             C::OpenExplainMenu,
             SQL_EDITOR,
             NONE,
-            keys(&[k("ctrl+shift+e")]),
+            keys(&[k("ctrl+shift+e")]).any(),
         ),
         bind(C::ComparePreviousRun, SQL_EDITOR, NONE, NONE),
         bind(
