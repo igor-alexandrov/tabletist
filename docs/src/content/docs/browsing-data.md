@@ -90,8 +90,8 @@ second. `≠` leaves out the rows that hold NULL as well.
 Some cells cannot be filtered by, and the menu says why: one with a change
 you have not saved, text that is empty or has spaces around it, a value over
 256 KiB, JSON, and types the database cannot compare with text. SQLite's
-`REAL` and MySQL's `FLOAT` columns, and BigQuery's `TIMESTAMP` outside 2006
-to 2037, also refuse the values that would not be matched exactly. Use **Raw WHERE** for those.
+`REAL` and MySQL's `FLOAT` columns, and BigQuery's `TIMESTAMP` outside 1698
+to 2241, also refuse the values that would not be matched exactly. Use **Raw WHERE** for those.
 
 ## The row panel
 
