@@ -48,6 +48,7 @@ mod menu;
 mod null_block_tests;
 mod quick_open;
 mod redis;
+mod references;
 mod scripts;
 mod source_names;
 #[cfg(test)]
@@ -337,6 +338,9 @@ pub struct App {
     /// How long after the last keystroke a foreign key picker's search is
     /// sent. `key_picker::DELAY`; nothing in the tests.
     pub lookup_delay: std::time::Duration,
+    /// How long the cursor rests on a row before what points at it is
+    /// counted ([`crate::references::PAUSE`]; a test sets its own).
+    pub references_pause: std::time::Duration,
     /// A text field's caret blinks, as egui's does. Not in the tests: on
     /// the harness's clock it would show in one frame and not the next,
     /// with nothing else changed.
@@ -586,6 +590,7 @@ impl App {
             window_asks: Vec::new(),
             closed_editors: Vec::new(),
             lookup_delay: crate::key_picker::DELAY,
+            references_pause: crate::references::PAUSE,
             caret_blinks: true,
             lookups: Vec::new(),
             closing: false,
@@ -1588,6 +1593,17 @@ impl App {
                 column,
                 value,
             } => self.follow_foreign_key(tab, object, vec![(column, value)]),
+            Action::ShowReferences { tab, id } => self.show_references(tab, id),
+            Action::ToggleReferences(tab) => {
+                if let Some(workspace) = self.workspace_mut(tab) {
+                    workspace.references.open = !workspace.references.open;
+                }
+            }
+            Action::ShowEveryReference { tab, id } => {
+                if let Some(workspace) = self.workspace_mut(tab) {
+                    workspace.references.every = Some(id);
+                }
+            }
             Action::OpenFiltered { tab, object, by } => {
                 self.follow_foreign_key(tab, object, by);
             }
@@ -5973,6 +5989,11 @@ impl App {
                 request,
                 result,
             } => self.lookup_answered(session, request, result),
+            Event::CountedUpTo {
+                session,
+                request,
+                result,
+            } => self.reference_counted(session, request, result),
             Event::ServerVersion {
                 session,
                 request,
@@ -10297,6 +10318,10 @@ impl App {
     /// next one is.
     fn tick_lookups(&mut self, ctx: &egui::Context) {
         if let Some(wait) = self.send_due_lookups(std::time::Instant::now()) {
+            ctx.request_repaint_after(wait);
+        }
+        // And the counts of what points at a row, for the cursor to rest.
+        if let Some(wait) = self.tick_references(std::time::Instant::now()) {
             ctx.request_repaint_after(wait);
         }
     }

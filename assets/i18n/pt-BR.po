@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 08:26-0500\n"
+"POT-Creation-Date: 2026-12-14 19:01-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -148,8 +148,8 @@ msgstr[0] "{n} byte"
 msgstr[1] "{n} bytes"
 
 #: crates/tabletist-core/src/export_sheet.rs crates/tabletist-core/src/i18n.rs
-#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/sql_results.rs
-#: src/ui/workspace.rs
+#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/references.rs
+#: src/ui/sql_results.rs src/ui/workspace.rs
 #, rust-format
 msgid "{n} row"
 msgid_plural "{n} rows"
@@ -2158,6 +2158,10 @@ msgstr "Mostrar no log os detalhes da chamada selecionada ou fechá-los"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show the structure"
 msgstr "Mostrar a estrutura"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show what points at the row"
+msgstr "Mostrar o que aponta para a linha"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show where the selected agent works"
@@ -6954,7 +6958,7 @@ msgstr "não depois de uma gravação"
 msgid "not connected"
 msgstr "não conectado"
 
-#: src/ui/export.rs
+#: src/ui/export.rs src/ui/references.rs
 msgid "not counted"
 msgstr "não contado"
 
@@ -7877,6 +7881,14 @@ msgstr "{table} só tem a coluna da chave"
 #, rust-format
 msgid "{table} matching \"{text}\""
 msgstr "{table} correspondendo a “{text}”"
+
+#: src/ui/keys.rs
+msgid "No foreign key that points at this table is known"
+msgstr "Nenhuma chave estrangeira conhecida aponta para esta tabela"
+
+#: src/ui/keys.rs
+msgid "No row can point at this one"
+msgstr "Nenhuma linha pode apontar para esta"
 
 #: src/ui/keys.rs
 msgid "Row yanked"
@@ -9306,6 +9318,44 @@ msgid "{n} more"
 msgid_plural "{n} more"
 msgstr[0] "mais {n}"
 msgstr[1] "mais {n}"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "Referenced by {n} table"
+msgid_plural "Referenced by {n} tables"
+msgstr[0] "Referenciada por {n} tabela"
+msgstr[1] "Referenciada por {n} tabelas"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "Show all {n}"
+msgid_plural "Show all {n}"
+msgstr[0] "Mostrar todas as {n}"
+msgstr[1] "Mostrar todas as {n}"
+
+#: src/ui/references.rs
+msgid "counting"
+msgstr "contando"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "more than {n} row"
+msgid_plural "more than {n} rows"
+msgstr[0] "mais de {n} linha"
+msgstr[1] "mais de {n} linhas"
+
+#: src/ui/references.rs
+msgid "no permission"
+msgstr "sem permissão"
+
+#: src/ui/references.rs
+msgid "too slow to count"
+msgstr "lento demais para contar"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "{table} by {columns}, {count}"
+msgstr "{table} por {columns}, {count}"
 
 #: src/ui/review.rs
 msgid "Copied SQL"

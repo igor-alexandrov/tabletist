@@ -1,7 +1,7 @@
 //! The backend: a tokio runtime on its own thread. The UI sends commands and
 //! polls events each frame; the backend wakes the UI when an event is ready.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -192,6 +192,19 @@ pub enum Command {
         session: SessionId,
         request: RequestId,
         query: RowQuery,
+    },
+    /// Count `query`'s rows no further than `most`, for at most `within`:
+    /// a number that is nice to have. It gives way to the session's other
+    /// work: it runs only while nothing else waits for the session, and
+    /// what arrives while it runs waits no longer than a cancel would take
+    /// before the count is stopped, to run again after it. Answered as
+    /// [`Event::CountedUpTo`], as [`Error::Timeout`] where the time was up.
+    CountUpTo {
+        session: SessionId,
+        request: RequestId,
+        query: RowQuery,
+        most: u64,
+        within: Duration,
     },
     /// Read rows of the table a foreign key points at (see
     /// `Connection::lookup`). It waits its turn like every command of its
@@ -526,6 +539,13 @@ pub enum Event {
         session: SessionId,
         request: RequestId,
         result: Result<u64, Error>,
+    },
+    /// What a [`Command::CountUpTo`] found. [`Error::Timeout`] where it ran
+    /// for as long as it may.
+    CountedUpTo {
+        session: SessionId,
+        request: RequestId,
+        result: Result<tabletist_db::Counted, Error>,
     },
     Lookup {
         session: SessionId,
@@ -1467,6 +1487,11 @@ struct SessionEnd {
     outbox: Outbox,
     /// The command taken off the queue, until it has answered.
     command: Option<Command>,
+    /// Taken off the queue while a count ran, which gave way to it: it
+    /// runs next.
+    next: Option<Command>,
+    /// The counts that run while nothing else waits (`CountUpTo`).
+    idle: VecDeque<Command>,
     /// The task reached the end of its loop: it has answered all it will.
     finished: bool,
 }
@@ -1484,8 +1509,19 @@ impl SessionEnd {
             commands,
             outbox,
             command: None,
+            next: None,
+            idle: VecDeque::new(),
             finished: false,
         }
+    }
+
+    /// Answers every command that has not run, for a session whose
+    /// connection is gone, and takes no more.
+    fn fail_waiting(&mut self, error: &Error) {
+        for command in self.next.take().into_iter().chain(self.idle.drain(..)) {
+            fail(&self.outbox, command, error.clone());
+        }
+        fail_queued(&mut self.commands, &self.outbox, error);
     }
 }
 
@@ -1506,7 +1542,7 @@ impl Drop for SessionEnd {
         if let Some(command) = self.command.take() {
             fail(&self.outbox, command, error.clone());
         }
-        fail_queued(&mut self.commands, &self.outbox, &error);
+        self.fail_waiting(&error);
         self.outbox.emit(Event::Disconnected {
             session: self.session,
             error,
@@ -2981,6 +3017,7 @@ fn session_of(command: &Command) -> SessionId {
         | Command::FetchRows { session, .. }
         | Command::Open { session, .. }
         | Command::CountRows { session, .. }
+        | Command::CountUpTo { session, .. }
         | Command::Lookup { session, .. }
         | Command::Write { session, .. }
         | Command::ListDatabases { session, .. }
@@ -3060,6 +3097,7 @@ fn requests_of(command: &Command) -> Vec<RequestId> {
         | Command::ReadDdl { request, .. }
         | Command::FetchRows { request, .. }
         | Command::CountRows { request, .. }
+        | Command::CountUpTo { request, .. }
         | Command::Lookup { request, .. }
         | Command::Write { request, .. }
         | Command::ListDatabases { request, .. }
@@ -3184,6 +3222,13 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
         Command::CountRows {
             session, request, ..
         } => Event::Count {
+            session,
+            request,
+            result: Err(error),
+        },
+        Command::CountUpTo {
+            session, request, ..
+        } => Event::CountedUpTo {
             session,
             request,
             result: Err(error),
@@ -3390,14 +3435,24 @@ async fn run_session(
     // skipped: it runs next, before anything queued after it.
     let mut left = None;
     loop {
-        let command = match left.take() {
+        let command = match left.take().or_else(|| end.next.take()) {
             Some(command) => command,
             None => tokio::select! {
                 biased;
                 _ = &mut stop => break,
                 command = end.commands.recv() => match command {
+                    // Counts wait until nothing else does.
+                    Some(command @ Command::CountUpTo { .. }) => {
+                        end.idle.push_back(command);
+                        continue;
+                    }
                     Some(command) => command,
                     None => break,
+                },
+                // Nothing is queued.
+                _ = std::future::ready(()), if !end.idle.is_empty() => match end.idle.pop_front() {
+                    Some(command) => command,
+                    None => continue,
                 },
             },
         };
@@ -3430,8 +3485,13 @@ async fn run_session(
             // Requests run in the order they were made, so an id at or
             // before this one's will never come again. An `Open`'s two,
             // or a `ListTree`'s, were made together, one after the other.
+            // The counts that let later requests go first are still to
+            // come.
             if let Some(last) = requests.iter().map(|request| request.0).max() {
-                running.skip.retain(|id| id.0 > last);
+                let waiting: HashSet<RequestId> = end.idle.iter().flat_map(requests_of).collect();
+                running
+                    .skip
+                    .retain(|id| id.0 > last || waiting.contains(id));
             }
             if skipped.is_empty() {
                 (running.request, running.also) =
@@ -3450,6 +3510,7 @@ async fn run_session(
                         | Command::Open { .. }
                         | Command::ReadDdl { .. }
                         | Command::Lookup { .. }
+                        | Command::CountUpTo { .. }
                         | Command::Ask { .. }
                         | Command::Preview { .. }
                 );
@@ -3478,6 +3539,8 @@ async fn run_session(
         {
             panic!("a test has the session panic at {request:?}");
         }
+        // A count that gave way has no answer yet: it runs again.
+        let mut again = false;
         let lost = match command {
             Command::ListSchemas { session, request } => {
                 let result = connection.list_schemas().await;
@@ -3602,6 +3665,36 @@ async fn run_session(
                     request: *request,
                     result,
                 });
+                lost
+            }
+            Command::CountUpTo {
+                session,
+                request,
+                query,
+                most,
+                within,
+            } => {
+                let waiting = (&mut end.commands, &mut end.next, &mut end.idle);
+                let counting = connection.count_up_to(query, *most);
+                let send = || send_cancel(&connection.cancel_handle());
+                let grace = lock(&running).grace;
+                let (result, gave_way) = give_way(counting, send, (*within, grace), waiting).await;
+                let cancelled = lock(&running).cancelled.contains(request);
+                let lost = lost_error(&result);
+                match result {
+                    // Stopped for what came after it, and still wanted.
+                    Err(Error::Cancelled) if gave_way && !cancelled => again = true,
+                    result => outbox.emit(Event::CountedUpTo {
+                        session: *session,
+                        request: *request,
+                        // Nobody here stopped it but the clock, or the
+                        // server's own timeout did.
+                        result: match result {
+                            Err(Error::Cancelled) if !cancelled => Err(Error::Timeout),
+                            result => result,
+                        },
+                    }),
+                }
                 lost
             }
             Command::Lookup {
@@ -3761,16 +3854,78 @@ async fn run_session(
             | Command::Updates(_)
             | Command::Assistant(_) => None,
         };
-        end.command = None;
+        let ran = end.command.take();
+        if let Some(count) = ran.filter(|_| again) {
+            end.idle.push_front(count);
+        }
         lock(&running).end_command();
         if let Some(error) = lost {
-            fail_queued(&mut end.commands, &outbox, &error);
+            end.fail_waiting(&error);
             outbox.emit(Event::Disconnected { session, error });
             break;
         }
     }
     end.finished = true;
     let _ = connection.close().await;
+}
+
+/// Runs `counting`, a count that gives way: to the clock once it has run
+/// for `within`, and to the first command that arrives in the queue once it
+/// has also run for `grace`, about what the cancel `send` sends costs. That
+/// command is put in `next`, and a count that arrives waits in `idle`.
+/// Returns once the count has come back, and no cancel is on its way; and
+/// whether it was stopped for another command.
+async fn give_way<C>(
+    counting: impl Future<Output = Result<tabletist_db::Counted, Error>>,
+    send: impl Fn() -> C,
+    (within, grace): (Duration, Duration),
+    (commands, next, idle): (
+        &mut tokio_mpsc::UnboundedReceiver<Command>,
+        &mut Option<Command>,
+        &mut VecDeque<Command>,
+    ),
+) -> (Result<tabletist_db::Counted, Error>, bool)
+where
+    C: Future<Output = ()>,
+{
+    tokio::pin!(counting);
+    let started = tokio::time::Instant::now();
+    let patience = tokio::time::sleep_until(started + within);
+    tokio::pin!(patience);
+    // The worker let go of the session: nothing more arrives.
+    let mut closed = false;
+    loop {
+        tokio::select! {
+            biased;
+            result = &mut counting => return (result, false),
+            () = &mut patience => break,
+            command = commands.recv(), if next.is_none() && !closed => match command {
+                Some(command @ Command::CountUpTo { .. }) => idle.push_back(command),
+                Some(command) => {
+                    *next = Some(command);
+                    let until = (started + grace).min(patience.deadline());
+                    patience.as_mut().reset(until);
+                }
+                None => {
+                    closed = true;
+                    patience.as_mut().reset(started);
+                }
+            },
+        }
+    }
+    // Stopped by the clock, it is over, whatever arrived meanwhile.
+    let gives_way = next.is_some() && started.elapsed() < within;
+    // More than one, as for a script: a cancel that reaches the server
+    // between two of the count's statements stops nothing.
+    let mut pause = CANCEL_AGAIN;
+    loop {
+        send().await;
+        tokio::select! {
+            biased;
+            result = &mut counting => return (result, gives_way),
+            () = tokio::time::sleep(pause) => pause = longer(pause),
+        }
+    }
 }
 
 /// An `Open` as `run_open` runs it.
@@ -8235,6 +8390,158 @@ mod tests {
         }
         // The pretty form puts the request's number on a line of its own.
         assert!(printed.contains("RequestId(1)"), "{printed}");
+    }
+
+    fn count_up_to(session: SessionId, request: u64, query: RowQuery, within: Duration) -> Command {
+        Command::CountUpTo {
+            session,
+            request: RequestId(request),
+            query,
+            most: 3,
+            within,
+        }
+    }
+
+    /// The next answer: its request, and what a count came to.
+    fn answered(backend: &mut Backend) -> (u64, Option<Result<tabletist_db::Counted, Error>>) {
+        match backend.wait(WAIT) {
+            Some(Event::CountedUpTo {
+                request, result, ..
+            }) => (request.0, Some(result)),
+            Some(Event::Count { request, .. } | Event::Rows { request, .. }) => (request.0, None),
+            other => panic!("expected an answer, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_count_stops_at_its_most_rows_and_at_its_time() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        let users = RowQuery::new(ObjectRef::new("main", "users"), 1);
+        backend.send(count_up_to(session, 2, users, WAIT));
+        let more = tabletist_db::Counted {
+            rows: 3,
+            more: true,
+        };
+        assert_eq!(answered(&mut backend), (2, Some(Ok(more))));
+        let soon = Duration::from_millis(50);
+        backend.send(count_up_to(session, 3, slow_count(100_000), soon));
+        assert_eq!(
+            answered(&mut backend),
+            (3, Some(Err(Error::Timeout))),
+            "the clock's stop is no cancel"
+        );
+    }
+
+    /// Whatever is asked of the session goes before a count: one that runs
+    /// is stopped for it, and runs again after it, and one that waits goes
+    /// on waiting.
+    #[test]
+    fn a_count_gives_way_to_what_comes_after_it() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        let users = RowQuery::new(ObjectRef::new("main", "users"), 1);
+        let long = Duration::from_secs(2);
+        backend.send(count_up_to(session, 2, slow_count(100_000), long));
+        backend.send(count_up_to(session, 3, users.clone(), long));
+        // The first count is running by then.
+        assert!(backend.wait(Duration::from_millis(100)).is_none());
+        let started = std::time::Instant::now();
+        backend.send(Command::FetchRows {
+            session,
+            request: RequestId(4),
+            query: users.clone(),
+        });
+        assert_eq!(answered(&mut backend), (4, None));
+        assert!(
+            started.elapsed() < Duration::from_millis(1_500),
+            "the page waited for the count"
+        );
+        // The count that gave way runs again, to its time, and then the
+        // other.
+        assert_eq!(answered(&mut backend), (2, Some(Err(Error::Timeout))));
+        assert_eq!(answered(&mut backend).0, 3);
+    }
+
+    /// A count that let a later request go first is still skipped when it
+    /// was cancelled meanwhile: the ids passed by do not forget it.
+    #[test]
+    fn a_cancelled_count_never_runs_again() {
+        let (_dir, mut backend, session) = connected_sqlite();
+        let users = RowQuery::new(ObjectRef::new("main", "users"), 1);
+        backend.send(Command::CountRows {
+            session,
+            request: RequestId(2),
+            query: slow_count(400),
+        });
+        backend.send(count_up_to(session, 3, slow_count(100_000), WAIT));
+        backend.send(Command::Cancel {
+            session,
+            request: RequestId(3),
+        });
+        backend.send(Command::FetchRows {
+            session,
+            request: RequestId(4),
+            query: users,
+        });
+        assert_eq!(answered(&mut backend), (2, None));
+        assert_eq!(answered(&mut backend), (4, None));
+        assert_eq!(answered(&mut backend), (3, Some(Err(Error::Cancelled))));
+    }
+
+    /// Runs `give_way` on a count that takes `takes`, with a page asked for
+    /// `after` it started. Returns what came of the count, whether it gave
+    /// way, how many cancels were sent, and when it was over.
+    async fn gives_way(takes: Duration, after: Duration) -> (bool, bool, u32, Duration) {
+        let (send, mut commands) = tokio_mpsc::unbounded_channel();
+        let (mut next, mut idle) = (None, VecDeque::new());
+        let sent = std::cell::Cell::new(0);
+        let stop = tokio::sync::Notify::new();
+        let counting = async {
+            tokio::select! {
+                () = tokio::time::sleep(takes) => Ok(tabletist_db::Counted { rows: 1, more: false }),
+                () = stop.notified() => Err(Error::Cancelled),
+            }
+        };
+        let cancel = || {
+            sent.set(sent.get() + 1);
+            stop.notify_one();
+            std::future::ready(())
+        };
+        let started = tokio::time::Instant::now();
+        let arrives = async {
+            tokio::time::sleep(after).await;
+            let _ = send.send(Command::ListSchemas {
+                session: SessionId(1),
+                request: RequestId(2),
+            });
+            std::future::pending::<()>().await;
+        };
+        let times = (Duration::from_secs(2), Duration::from_millis(300));
+        let waiting = (&mut commands, &mut next, &mut idle);
+        let (result, gave_way) = tokio::select! {
+            done = give_way(counting, cancel, times, waiting) => done,
+            () = arrives => unreachable!(),
+        };
+        (result.is_ok(), gave_way, sent.get(), started.elapsed())
+    }
+
+    /// A count that is about to end is cheaper to wait for than to cancel,
+    /// and one that has run for longer than that is stopped at once.
+    #[test]
+    fn a_count_gives_way_only_once_a_cancel_costs_less() {
+        let ms = Duration::from_millis;
+        let paused = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        paused.block_on(async {
+            assert_eq!(gives_way(ms(200), ms(10)).await, (true, false, 0, ms(200)));
+            assert_eq!(gives_way(ms(900), ms(10)).await, (false, true, 1, ms(300)));
+            assert_eq!(gives_way(ms(900), ms(700)).await, (false, true, 1, ms(700)));
+            // Over its time, it does not run again, whatever waits.
+            let late = gives_way(ms(9_000), ms(5_000)).await;
+            assert_eq!(late, (false, false, 1, ms(2_000)));
+        });
     }
 
     #[test]

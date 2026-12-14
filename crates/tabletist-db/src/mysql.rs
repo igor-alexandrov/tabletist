@@ -1894,16 +1894,16 @@ impl Adapter for Conn {
     /// (see [`count_in_one`]). A count that one message did not read is
     /// read in three round trips: the start with the byte string columns
     /// asked in its message, the prepared statement's run, the rollback.
-    async fn count_rows(&self, query: &RowQuery) -> Result<u64> {
+    async fn count_rows(&self, query: &RowQuery, most: Option<u64>) -> Result<u64> {
         let mut session = self.conn.lock().await;
         let conn = session.conn()?;
         let known = self.known_shape(&query.object);
-        if let Some(counted) = count_in_one(conn, query, known.as_ref()).await? {
+        if let Some(counted) = count_in_one(conn, query, known.as_ref(), most).await? {
             return Ok(counted);
         }
         let outcome = async {
             let binary = begin_shaped(conn, query).await?;
-            let sql = Dialect::MySql.count_rows(query, &binary)?;
+            let sql = Dialect::MySql.count_rows(query, &binary, most)?;
             count(conn, &sql).await
         }
         .await;
@@ -2558,6 +2558,7 @@ async fn count_in_one(
     conn: &mut mysql_async::Conn,
     query: &RowQuery,
     known: Option<&Shape>,
+    most: Option<u64>,
 ) -> Result<Option<u64>> {
     let reads_bytes = crate::dialect::reads_bytes(query);
     let classes = match known {
@@ -2565,7 +2566,7 @@ async fn count_in_one(
         None if reads_bytes => return Ok(None),
         None => Vec::new(),
     };
-    let sql = Dialect::MySql.count_rows(query, &classes)?;
+    let sql = Dialect::MySql.count_rows(query, &classes, most)?;
     driver_parameter(&sql.text)?;
     let Some(values) = sql.params.iter().map(literal).collect::<Option<Vec<_>>>() else {
         return Ok(None);
@@ -2582,7 +2583,7 @@ async fn count_in_one(
     let (mut answers, error) = script::answers(conn, &steps).await;
     // The message's own rollback answered: the transaction is over.
     let ended = answers.len() == steps.len();
-    let outcome = counted(&mut answers, error, &sql, query, (asked, ran));
+    let outcome = counted(&mut answers, error, (&sql, most), query, (asked, ran));
     if ended {
         outcome
     } else {
@@ -2596,7 +2597,7 @@ async fn count_in_one(
 fn counted(
     answers: &mut [script::Answer],
     error: Option<mysql_async::Error>,
-    sql: &crate::dialect::Sql,
+    (sql, most): (&crate::dialect::Sql, Option<u64>),
     query: &RowQuery,
     (asked, ran): (usize, usize),
 ) -> Result<Option<u64>> {
@@ -2606,7 +2607,7 @@ fn counted(
             binary,
             ..Shape::default()
         };
-        let built = Dialect::MySql.count_rows(query, &fresh.classes(query));
+        let built = Dialect::MySql.count_rows(query, &fresh.classes(query), most);
         if built.as_ref().ok() != Some(sql) {
             // As in `answered`: read again, unless a cancel or a lost
             // connection stopped it.
@@ -5116,7 +5117,7 @@ mod tests {
                 assert_eq!(rows.rows.len(), 3);
                 let fetched = asked.load(Ordering::SeqCst) - before;
                 let before = asked.load(Ordering::SeqCst);
-                assert_eq!(conn.count_rows(&page).await.unwrap(), 3);
+                assert_eq!(conn.count_rows(&page, None).await.unwrap(), 3);
                 let counted_rows = asked.load(Ordering::SeqCst) - before;
                 let before = asked.load(Ordering::SeqCst);
                 assert_eq!(conn.lookup(&lookup).await.unwrap().rows.len(), 3);
@@ -5177,7 +5178,7 @@ mod tests {
             };
             let before = asked.load(Ordering::SeqCst);
             match conn
-                .count_rows(&refused("tabletist_count_writes() = 1"))
+                .count_rows(&refused("tabletist_count_writes() = 1"), None)
                 .await
             {
                 Err(Error::Query { code, .. }) => {
@@ -5191,14 +5192,14 @@ mod tests {
             ] {
                 assert!(
                     matches!(
-                        conn.count_rows(&refused(raw)).await,
+                        conn.count_rows(&refused(raw), None).await,
                         Err(Error::Query { .. })
                     ),
                     "{access:?} {raw}"
                 );
             }
             // Refused by the server, without a value for its parameter.
-            match conn.count_rows(&refused("id = ?")).await {
+            match conn.count_rows(&refused("id = ?"), None).await {
                 Err(Error::Query { code: None, .. }) => {}
                 other => panic!("{access:?}: {other:?}"),
             }
@@ -5207,7 +5208,8 @@ mod tests {
             assert!(!in_transaction(&conn).await, "{access:?}");
             let before = asked.load(Ordering::SeqCst);
             assert_eq!(
-                conn.count_rows(&RowQuery::new(object.clone(), 10)).await,
+                conn.count_rows(&RowQuery::new(object.clone(), 10), None)
+                    .await,
                 Ok(3)
             );
             assert_eq!(asked.load(Ordering::SeqCst) - before, 1, "{access:?}");
@@ -5275,7 +5277,7 @@ mod tests {
             let mut session = conn.conn.lock().await;
             for query in &queries {
                 let sql = Dialect::MySql
-                    .count_rows(query, &shape.classes(query))
+                    .count_rows(query, &shape.classes(query), None)
                     .unwrap();
                 let three = {
                     begin_read(&mut session).await.unwrap();
@@ -5283,7 +5285,7 @@ mod tests {
                     end_read(&mut session, row).await.unwrap()
                 };
                 let three = from_row::<u64>(three.unwrap()).unwrap();
-                let one = count_in_one(&mut session, query, Some(&shape)).await;
+                let one = count_in_one(&mut session, query, Some(&shape), None).await;
                 assert_eq!(one, Ok(Some(three)), "{access:?} {query:?}");
                 assert!(!status(&session).contains(StatusFlags::SERVER_STATUS_IN_TRANS));
             }
@@ -5296,7 +5298,7 @@ mod tests {
                 conn.remember(&object, known);
             }
             let before = asked.load(Ordering::SeqCst);
-            assert_eq!(conn.count_rows(&bytes).await, Ok(2));
+            assert_eq!(conn.count_rows(&bytes, None).await, Ok(2));
             trips.push(asked.load(Ordering::SeqCst) - before);
         }
         // With the statement's prepare the first time; a shape that had no
@@ -6868,7 +6870,7 @@ mod tests {
         ));
         assert!(!in_transaction(&conn).await);
         assert!(matches!(
-            conn.count_rows(&failing).await,
+            conn.count_rows(&failing, None).await,
             Err(Error::Query { .. })
         ));
         assert!(!in_transaction(&conn).await);

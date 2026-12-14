@@ -157,6 +157,7 @@ takes what you type (:key[Mod+P] opens the same search from anywhere):
 | Mod+. | Cancel the running query |
 | Mod+I | Open the row panel, with the keyboard on its fields. :key[Esc] goes back to the rows |
 | Mod+Shift+R | Show or hide the row panel |
+| Mod+Alt+R | Show [what points at the row](/tabletist/browsing-data/#what-points-at-a-row) in the row panel. The arrows move in the list, :key[Enter] opens the rows, :key[Esc] goes back |
 | Mod+C | Copy the selection, or the cell |
 | Mod+Shift+C | Copy the selected rows |
 | :key[Ctrl+Cmd+1, 2, 3]{win="Alt+1, 2, 3"} | Show the rows, the structure, the DDL |
@@ -471,6 +472,7 @@ With the search open, the matches replace the start lists:
 | Ctrl+F | Filter bar |
 | `gf`, `gF` | [Filter by the cell's value](/tabletist/browsing-data/#filter-by-a-cells-value), or filter it out |
 | `gd` | Follow the selected foreign key. On a row whose delete a foreign key refused, open the rows that hold it |
+| `gr` | Show [what points at the row](/tabletist/browsing-data/#what-points-at-a-row) in the row panel. `j`, `k` and the arrows move in the list, Enter opens the rows, Esc goes back |
 | `ga` | Show the Agents tab |
 | `v` then `y` | Copy the cell |
 | `R` | Reload |

@@ -67,7 +67,8 @@ counts and the lookups are.
 
 From the rows or a field of the panel. It shows the panel if it is hidden,
 opens the section and puts the keyboard on its first line. The arrows move
-between the lines, Enter opens one, Esc gives the keyboard back to the rows.
+between the lines (`j` and `k` too in the Omarchy look), Enter opens one, Esc
+gives the keyboard back to the rows.
 With nothing to show it says why.
 
 ## The cases
@@ -96,4 +97,4 @@ With nothing to show it says why.
 | BigQuery | no: its keys are not enforced, and a count is billed by what it scans |
 | Redis | no tables |
 
-`references::counted` says so by `Dialect`, naming each.
+`references::listed` says so by `Dialect`, naming each.

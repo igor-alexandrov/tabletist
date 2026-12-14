@@ -327,6 +327,20 @@ pub enum Action {
         tab: ConnTabId,
         id: TabId,
     },
+    /// Show the keys that point at the selected row of the tab `id`, in
+    /// the row panel, and put the keyboard on the first.
+    ShowReferences {
+        tab: ConnTabId,
+        id: TabId,
+    },
+    /// Open or close the row panel's list of the keys that point at its
+    /// row.
+    ToggleReferences(ConnTabId),
+    /// List every key that points at the tab's rows, not the first few.
+    ShowEveryReference {
+        tab: ConnTabId,
+        id: TabId,
+    },
     /// Follow the foreign key of the selected cell's column (`gd`).
     FollowSelectedKey {
         tab: ConnTabId,
@@ -1693,6 +1707,8 @@ pub struct Workspace {
     pub label_refused: Option<(TabId, String, crate::labels::Refused)>,
     /// Fold or unfold the row panel's documents on the next frame (`za`).
     pub fold_documents: Option<TabId>,
+    /// The row panel's list of the keys that point at its row.
+    pub references: crate::references::References,
     /// When the session last connected, in seconds since the Unix epoch
     /// (the connection bar's card says how long ago).
     pub connected_at: Option<u64>,
@@ -7937,6 +7953,7 @@ impl Workspace {
             review_refused: false,
             label_refused: None,
             fold_documents: None,
+            references: crate::references::References::default(),
             connected_at: None,
             used: std::time::Instant::now(),
             woken: false,

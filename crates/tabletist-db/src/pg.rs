@@ -1735,9 +1735,9 @@ impl Adapter for Conn {
         self.stream_text(text, batch, to, stop).await
     }
 
-    async fn count_rows(&self, query: &RowQuery) -> Result<u64> {
+    async fn count_rows(&self, query: &RowQuery, most: Option<u64>) -> Result<u64> {
         let binary = self.binary_columns(query).await?;
-        let sql = Dialect::Postgres.count_rows(query, &binary)?;
+        let sql = Dialect::Postgres.count_rows(query, &binary, most)?;
         let client = self.client.lock().await;
         let (_, messages) = read_statement(&client, &sql.text).await?;
         messages
@@ -2310,7 +2310,7 @@ mod tests {
         assert_eq!(conn.shape(&page).await.unwrap().1, Vec::new());
 
         for (query, expected, asks) in [(&page, 2, 1), (&by_bytes, 1, 2)] {
-            let (count, asked) = counted(&trips, conn.count_rows(query)).await;
+            let (count, asked) = counted(&trips, conn.count_rows(query, None)).await;
             assert_eq!(count.unwrap(), expected, "{query:?}");
             assert_eq!(asked, asks, "{query:?}");
         }
