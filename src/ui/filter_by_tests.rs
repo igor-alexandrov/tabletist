@@ -339,20 +339,22 @@ fn a_visual_selection_holds_the_keys_back() {
     assert!(object(&harness, tab, id).filter.rows.is_empty());
 }
 
+/// Types `typed` in one frame.
+fn letters(harness: &mut Harness, typed: &[(Key, &str)]) {
+    harness.settle();
+    let events = typed.iter().flat_map(|(key, text)| {
+        let press = crate::testing::key(*key, Modifiers::NONE);
+        [press, egui::Event::Text((*text).into())]
+    });
+    harness.frame(events.collect());
+    harness.settle();
+}
+
 /// Keys that come in one frame with a move or an edit filter by nothing:
 /// the cell the frame leaves is not the one they were typed at, and one it
 /// changes no longer holds what it did. On their own they filter.
 #[test]
 fn keys_that_share_a_frame_with_a_move_or_an_edit_filter_nothing() {
-    let letters = |harness: &mut Harness, typed: &[(Key, &str)]| {
-        harness.settle();
-        let events = typed.iter().flat_map(|(key, text)| {
-            let press = crate::testing::key(*key, Modifiers::NONE);
-            [press, egui::Event::Text((*text).into())]
-        });
-        harness.frame(events.collect());
-        harness.settle();
-    };
     let (g, f) = ((Key::G, "g"), (Key::F, "f"));
     for first in [(Key::J, "j"), (Key::X, "x")] {
         let (mut harness, tab, id) = covers_in(Look::omarchy());
@@ -374,4 +376,30 @@ fn keys_that_share_a_frame_with_a_move_or_an_edit_filter_nothing() {
         (tab, id),
         &[filter("kind", FilterOp::Eq, "ebook")],
     );
+}
+
+/// An edit typed after them in the same frame comes after the filter, as
+/// it would in the next one: the filter is of the cell they were typed at,
+/// and the edit finds no cell, since the page it was of is gone. With
+/// other edits pending the question stands, and the edit changes nothing
+/// under it.
+#[test]
+fn an_edit_after_the_filter_in_one_frame_changes_nothing() {
+    let x = (Key::X, "x");
+    for (f, op) in [((Key::F, "f"), FilterOp::Eq), ((Key::F, "F"), FilterOp::Ne)] {
+        let (mut harness, tab, id) = covers_in(Look::omarchy());
+        select(&mut harness, tab, id, (1, KIND));
+        letters(&mut harness, &[(Key::G, "g"), f, x]);
+        filtered(&harness, (tab, id), &[filter("kind", op, "ebook")]);
+        assert!(!object(&harness, tab, id).edits.holds());
+        assert!(harness.app.dialog.is_none());
+
+        let (mut harness, tab, id) = covers_in(Look::omarchy());
+        set(&mut harness, tab, id, (0, KIND), "audio");
+        select(&mut harness, tab, id, (1, KIND));
+        letters(&mut harness, &[(Key::G, "g"), f, x]);
+        assert!(matches!(harness.app.dialog, Some(Dialog::Leave(_))));
+        let pending: Vec<_> = object(&harness, tab, id).edits.cells.keys().collect();
+        assert_eq!(pending, [&(0, KIND)]);
+    }
 }
