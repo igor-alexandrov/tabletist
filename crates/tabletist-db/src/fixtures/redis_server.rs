@@ -27,6 +27,9 @@ impl Drop for TestServer {
     }
 }
 
+/// What the server logs once it listens on its port.
+const READY: &str = "Ready to accept connections";
+
 /// The binary the tests start.
 fn binary() -> String {
     std::env::var("TABLETIST_TEST_REDIS_SERVER").unwrap_or_else(|_| "redis-server".into())
@@ -104,15 +107,29 @@ impl TestServer {
     /// Starts a server with `args` beside its own (`--requirepass`,
     /// `--user`, TLS's). `None`, with a line saying so, without the binary.
     pub fn start(args: &[&str]) -> Option<Self> {
-        let port = free_port()?;
+        Self::start_on(free_port()?, args)
+    }
+
+    /// [`start`](Self::start), on `port`.
+    fn start_on(port: u16, args: &[&str]) -> Option<Self> {
         let dir =
             std::env::temp_dir().join(format!("tabletist-redis-{}-{port}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
+        let log = dir.join("redis.log");
+        // The server appends: a killed run's log would say ready at once.
+        if let Err(error) = std::fs::remove_file(&log)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            println!("skipped: an old redis.log cannot be removed ({error})");
+            return None;
+        }
         let spawned = Command::new(binary())
             .args(["--port", &port.to_string(), "--bind", "127.0.0.1"])
             .args(["--save", "", "--appendonly", "no", "--protected-mode", "no"])
             .arg("--dir")
             .arg(&dir)
+            .arg("--logfile")
+            .arg(&log)
             .args(args)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -127,13 +144,16 @@ impl TestServer {
         let mut server = Self { child, port, dir };
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
-            // Its own server, not one that took the port first: a server
-            // that could not bind it has exited.
+            // A server that could not bind the port has exited.
             if let Ok(Some(status)) = server.child.try_wait() {
                 println!("skipped: redis-server exited on {port} ({status})");
                 return None;
             }
-            if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            // Ready by its own word, not because the port answers: that may
+            // be `free_port`'s listener, which a process another test is
+            // starting holds a copy of until it runs its program. It answers
+            // once, and the port then refuses until this server binds it.
+            if std::fs::read_to_string(&log).is_ok_and(|log| log.contains(READY)) {
                 return Some(server);
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -323,4 +343,19 @@ pub fn bookshop() -> Vec<Vec<Vec<u8>>> {
         r#"{"currency":"EUR","shipping":{"free_over":40,"zones":["eu","uk"]}}"#,
     ]));
     commands
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A listener that is not the server's answers on the port. In a test
+    /// run it is the one `free_port` dropped: a process another test was
+    /// starting right then holds a copy until it runs its program.
+    #[test]
+    fn a_port_another_listener_answers_on_is_not_a_started_server() {
+        let other = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = other.local_addr().unwrap().port();
+        assert!(TestServer::start_on(port, &[]).is_none());
+    }
 }
