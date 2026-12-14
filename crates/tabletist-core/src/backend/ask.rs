@@ -53,6 +53,9 @@ pub struct AskJob {
     pub text: String,
     /// The agents' log every request is written to, where there is one.
     pub log: Option<PathBuf>,
+    /// For how many days the log keeps a call: a row written forgets the
+    /// older ones, as the agents' server does while it runs.
+    pub log_days: u32,
     /// The connection's id and its name, as a log row names it.
     pub connection: (String, String),
 }
@@ -227,6 +230,8 @@ struct Row {
     connection: (String, String),
     /// When the request came, in milliseconds of Unix time.
     at_ms: i64,
+    /// For how many days the log keeps a call.
+    days: u32,
     started: Instant,
 }
 
@@ -245,6 +250,7 @@ impl Row {
             home: job.home.clone(),
             connection: job.connection.clone(),
             at_ms,
+            days: job.log_days,
             started: Instant::now(),
         })
     }
@@ -400,6 +406,14 @@ impl Teller {
         };
         if let Err(error) = log.record(row.entry(self.ids.0, result)).await {
             log::warn!("an Ask could not be written to the agents' log: {error}");
+        }
+        // The agents' server forgets old calls only while it runs: with it
+        // off, the assistant's rows would be kept for ever.
+        let keep = i64::from(row.days.max(1)) * 24 * 60 * 60 * 1000;
+        match log.forget_before(row.at_ms.saturating_sub(keep)).await {
+            Ok(0) => {}
+            Ok(gone) => log::info!("the agents' log forgot {gone} calls"),
+            Err(error) => log::warn!("the agents' log could not forget old calls: {error}"),
         }
     }
 }
@@ -664,6 +678,7 @@ mod tests {
             script: "select 2;".into(),
             text: "how many are there".into(),
             log: None,
+            log_days: 30,
             connection: ("c1".into(), "Bookshop".into()),
         }
     }
@@ -1258,6 +1273,49 @@ mod tests {
         server.join().unwrap();
         let rows = read_log(&file);
         assert_eq!(rows[0].masked.as_deref(), Some(r#"["books.title"]"#));
+    }
+
+    #[test]
+    fn a_row_forgets_the_calls_older_than_the_log_keeps() {
+        let (url, server) = serve_once(ok(&said(ONE)), Duration::ZERO);
+        let (folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        let file = folder.path().join("agents.sqlite3");
+        let day = 24 * 60 * 60 * 1000;
+        let now = i64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap();
+        // With the agents' server off nothing else forgets them.
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let log = Log::open_to_write(&file).unwrap();
+                for (age, tool) in [(31, "old"), (29, "kept")] {
+                    let entry = Entry {
+                        at_ms: now - age * day,
+                        tool: tool.into(),
+                        ..Entry::default()
+                    };
+                    log.record(entry).await.unwrap();
+                }
+            });
+        let job = AskJob {
+            log: Some(file.clone()),
+            log_days: 30,
+            ..job(&base(&url), &["books"])
+        };
+        backend.send(ask(session, 2, job));
+        let (_, result) = answer(&mut backend);
+        assert!(result.is_ok(), "{result:?}");
+        server.join().unwrap();
+        let tools: Vec<String> = read_log(&file).into_iter().map(|row| row.tool).collect();
+        assert_eq!(tools, ["ask", "kept"]);
     }
 
     #[test]

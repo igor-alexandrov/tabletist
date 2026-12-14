@@ -410,6 +410,7 @@ impl App {
             script: sql.text.clone(),
             text: line.clone(),
             log: Some(self.dirs.agents_log_file()),
+            log_days: self.managed.log_days(self.settings.mcp_log_days),
             connection: (workspace.conn_id.0.clone(), workspace.name.clone()),
         };
         let session = workspace.session;
