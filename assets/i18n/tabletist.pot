@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 16:48-0500\n"
+"POT-Creation-Date: 2026-12-14 07:42-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1128,6 +1128,14 @@ msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Filter with a WHERE line"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Filter by the cell's value"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Filter out the cell's value"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs src/ui/data_view.rs
@@ -5364,6 +5372,13 @@ msgstr ""
 msgid "Export selection…"
 msgstr ""
 
+#. Translators: a row of the grid's menu. {condition} is what it adds
+#. to the filter bar: "kind = print", "kind is NULL".
+#: src/ui/copy_as.rs
+#, rust-format
+msgid "Filter by {condition}"
+msgstr ""
+
 #: src/ui/data_view.rs
 #, rust-format
 msgid "{size} selected"
@@ -6745,6 +6760,38 @@ msgstr ""
 
 #: src/ui/filter_bar.rs
 msgid "is not NULL"
+msgstr ""
+
+#: src/ui/filter_bar.rs
+msgid "Save or discard this cell's change first"
+msgstr ""
+
+#: src/ui/filter_bar.rs
+msgid "This row is not saved yet"
+msgstr ""
+
+#: src/ui/filter_bar.rs
+msgid "A filter cannot look for empty text: use Raw WHERE"
+msgstr ""
+
+#: src/ui/filter_bar.rs
+msgid "A filter drops the spaces around a value: use Raw WHERE"
+msgstr ""
+
+#: src/ui/filter_bar.rs
+msgid "Values over 256 KiB cannot be filtered by"
+msgstr ""
+
+#: src/ui/filter_bar.rs
+msgid "This value cannot be matched exactly"
+msgstr ""
+
+#: src/ui/filter_bar.rs
+msgid "Numbers in a column with no number type cannot be matched"
+msgstr ""
+
+#: src/ui/filter_bar.rs
+msgid "A filter cannot compare values of this type"
 msgstr ""
 
 #: src/ui/filter_bar.rs

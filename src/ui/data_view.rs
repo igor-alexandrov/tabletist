@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tabletist_db::{NewValue, SortDir, Value, ValueKind};
 
+use crate::cell_filter;
 use crate::edit::{EditorPlace, Pending, RowMark, State, Table, Told, Unset};
 use crate::format;
 use crate::i18n::{Msgid, gettext, msgid, ngettext};
@@ -751,17 +752,7 @@ fn filter_texts(object: &ObjectTab, locale: crate::i18n::Locale) -> Vec<String> 
         .query
         .filters
         .iter()
-        .map(|filter| {
-            let op = crate::ui::filter_bar::op_label(filter.op).say(locale);
-            if matches!(
-                filter.op,
-                tabletist_db::FilterOp::IsNull | tabletist_db::FilterOp::IsNotNull
-            ) {
-                format!("{} {op}", filter.column)
-            } else {
-                format!("{} {op} {}", filter.column, filter.value)
-            }
-        })
+        .map(|filter| crate::ui::filter_bar::said(&filter.column, filter.op, &filter.value, locale))
         .chain(object.query.raw_where.clone())
         .collect()
 }
@@ -1799,6 +1790,7 @@ pub fn show(
         let held = crate::selection::said(locale, size, whole_rows);
         gettext(locale, "Visual. {selection}.").replace("{selection}", &held)
     });
+    let dialect = workspace.driver.dialect();
     // The tab itself from here on: the field on a cell edits the text its
     // editor holds, beside the page the grid reads. Nothing else of it is
     // changed.
@@ -1998,8 +1990,16 @@ pub fn show(
         let id = grid_id(tab, object_tab, fit);
         grid::keep(ui.ctx(), table_id(tab, object_tab), id);
         // A secondary click's menu: Copy, Copy as ›, Copy rows as TSV,
-        // Export selection….
-        let menu_rows = |ui: &mut egui::Ui| crate::ui::copy_as::context_rows(ui, paint, true);
+        // Export selection…, and the filters of the cell that was clicked.
+        let cells = &object.edits.cells;
+        let menu_rows = |ui: &mut egui::Ui, at: Option<CellPos>| {
+            let offer = at
+                .and_then(held)
+                .zip(dialect)
+                .and_then(|(cell, dialect)| cell_filter::offer(page, cells, dialect, cell));
+            let filter = offer.as_ref().map(|offer| (object_tab, offer));
+            crate::ui::copy_as::context_rows(ui, paint, true, filter)
+        };
         let output = grid::show(
             ui,
             id,

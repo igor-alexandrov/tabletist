@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 16:48-0500\n"
+"POT-Creation-Date: 2026-12-14 07:42-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1256,6 +1256,14 @@ msgstr "Estender a seleção para cima"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Filter bar"
 msgstr "Barra de filtro"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Filter by the cell's value"
+msgstr "Filtrar pelo valor da célula"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Filter out the cell's value"
+msgstr "Excluir o valor da célula pelo filtro"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Filter the connections"
@@ -5490,6 +5498,13 @@ msgstr "Copiar linhas como TSV"
 msgid "Export selection…"
 msgstr "Exportar seleção…"
 
+#. Translators: a row of the grid's menu. {condition} is what it adds
+#. to the filter bar: "kind = print", "kind is NULL".
+#: src/ui/copy_as.rs
+#, rust-format
+msgid "Filter by {condition}"
+msgstr "Filtrar por {condition}"
+
 #. Translators: what joins the filters a page matches none of:
 #. "None matches title = A and price > 2.".
 #. Translators: what joins the last two tables of a list:
@@ -6889,6 +6904,18 @@ msgstr "ausente"
 msgid "+ Condition"
 msgstr "+ Condição"
 
+#: src/ui/filter_bar.rs
+msgid "A filter cannot compare values of this type"
+msgstr "Um filtro não pode comparar valores deste tipo"
+
+#: src/ui/filter_bar.rs
+msgid "A filter cannot look for empty text: use Raw WHERE"
+msgstr "Um filtro não pode procurar texto vazio: use WHERE manual"
+
+#: src/ui/filter_bar.rs
+msgid "A filter drops the spaces around a value: use Raw WHERE"
+msgstr "Um filtro remove os espaços em volta de um valor: use WHERE manual"
+
 #: src/ui/filter_bar.rs src/ui/start.rs
 msgid "Clear"
 msgstr "Limpar"
@@ -6902,6 +6929,10 @@ msgid "Filter operator"
 msgstr "Operador do filtro"
 
 #: src/ui/filter_bar.rs
+msgid "Numbers in a column with no number type cannot be matched"
+msgstr "Números em uma coluna sem tipo numérico não podem ser comparados"
+
+#: src/ui/filter_bar.rs
 msgid "Raw WHERE"
 msgstr "WHERE manual"
 
@@ -6909,9 +6940,25 @@ msgstr "WHERE manual"
 msgid "Remove condition"
 msgstr "Remover condição"
 
+#: src/ui/filter_bar.rs
+msgid "Save or discard this cell's change first"
+msgstr "Salve ou descarte primeiro a alteração desta célula"
+
+#: src/ui/filter_bar.rs
+msgid "This row is not saved yet"
+msgstr "Esta linha ainda não foi salva"
+
+#: src/ui/filter_bar.rs
+msgid "This value cannot be matched exactly"
+msgstr "Este valor não pode ser comparado com exatidão"
+
 #: src/ui/filter_bar.rs src/ui/redis.rs src/ui/settings/changed_sheet.rs
 msgid "Value"
 msgstr "Valor"
+
+#: src/ui/filter_bar.rs
+msgid "Values over 256 KiB cannot be filtered by"
+msgstr "Não é possível filtrar por valores acima de 256 KiB"
 
 #: src/ui/filter_bar.rs
 msgid "contains"

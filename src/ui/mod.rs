@@ -91,6 +91,8 @@ mod files_edit_tests;
 #[cfg(test)]
 mod files_tests;
 pub mod filter_bar;
+#[cfg(test)]
+mod filter_by_tests;
 pub mod focus;
 #[cfg(test)]
 mod format_settings_tests;
