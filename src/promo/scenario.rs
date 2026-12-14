@@ -1153,10 +1153,7 @@ steps = [{ hold = 1 }]
                 "{ command = \"no_such\" }",
                 "no command is called \"no_such\"",
             ),
-            (
-                "{ command = \"explain_analyze\" }",
-                "explain_analyze is not built yet",
-            ),
+            ("{ command = \"redo_cell\" }", "redo_cell is not built yet"),
             (
                 "{ command = \"filter_bar\", key = \"f5\" }",
                 "\"f5\" is not a key of filter_bar",

@@ -112,6 +112,9 @@ pub struct Item<'a> {
     note: Option<&'a str>,
     lit: Option<bool>,
     badge: Option<crate::env::Environment>,
+    below: Option<&'a str>,
+    radio: bool,
+    column: Option<f32>,
 }
 
 impl<'a> Item<'a> {
@@ -129,6 +132,9 @@ impl<'a> Item<'a> {
             note: None,
             lit: None,
             badge: None,
+            below: None,
+            radio: false,
+            column: None,
         }
     }
 
@@ -201,6 +207,29 @@ impl<'a> Item<'a> {
         self
     }
 
+    /// Muted words on a line of their own under the row's (macOS and
+    /// Windows): what a choice does, as the Explain menu says it. The
+    /// terminal has no second line; say it there with [`Item::note`].
+    pub fn below(mut self, words: &'a str) -> Self {
+        self.below = Some(words);
+        self
+    }
+
+    /// One of a set where one is always in use, marked in the terminal as
+    /// a radio button: `●` on the one in use, `○` on the others. macOS
+    /// keeps its check mark.
+    pub fn radio(mut self) -> Self {
+        self.radio = true;
+        self
+    }
+
+    /// The row's name takes at least `width` points, so the notes of rows
+    /// given the same width start at one x.
+    pub fn column(mut self, width: f32) -> Self {
+        self.column = Some(width);
+        self
+    }
+
     /// Shown, and not to be picked: `reason` says why, to a screen reader,
     /// under the pointer and while the keyboard is on the row. A row that
     /// cannot be picked stays in its menu, so the menu says what there is
@@ -230,6 +259,8 @@ impl<'a> Item<'a> {
                 0.0
             };
         let note = widgets::secondary(look);
+        // The terminal has no second line: it says it as a note.
+        let below = self.below.filter(|_| !look.terminal);
         let measure = |role: TextRole, text| role.width(ui.ctx(), look.faces, text);
         let noted = self
             .detail
@@ -244,7 +275,7 @@ impl<'a> Item<'a> {
             };
             DETAIL_GAP + words + measure(note, key.as_str())
         });
-        let own = measure(role, self.text);
+        let own = measure(role, self.text).max(self.column.unwrap_or(0.0));
         let after = self
             .note
             .map_or(0.0, |words| shape.gap + measure(note, words));
@@ -255,7 +286,9 @@ impl<'a> Item<'a> {
         let badged = self.badge.map_or(0.0, |environment| {
             DETAIL_GAP + super::workspace::env_badge_width(ui, environment, badge_style, look)
         });
-        let wanted = lead + own + after + noted + hinted + badged + shape.inset;
+        let under = below.map_or(0.0, |words| lead + measure(note, words) + shape.inset);
+        let wanted = (lead + own + after + noted + hinted + badged + shape.inset).max(under);
+        let height = if below.is_some() { 44.0 } else { shape.height };
         // A row that cannot be picked answers no press, and still takes
         // the keyboard, as a button that cannot be pressed does: the
         // keyboard can then read why. In a menu the keyboard never comes
@@ -267,7 +300,7 @@ impl<'a> Item<'a> {
             (None, true) => Sense::click(),
             (None, false) => Sense::focusable_noninteractive(),
         };
-        let (rect, response) = ui.allocate_at_least(vec2(wanted, shape.height), sense);
+        let (rect, response) = ui.allocate_at_least(vec2(wanted, height), sense);
         let name = self.name.unwrap_or(self.text);
         response.widget_info(|| match self.current {
             Some(current) => WidgetInfo::selected(Role::Button, enabled, current, name),
@@ -278,6 +311,11 @@ impl<'a> Item<'a> {
         if let Some(detail) = self.detail {
             ui.ctx().accesskit_node_builder(response.id, |node| {
                 node.set_description(detail);
+            });
+        }
+        if let Some(words) = below {
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_description(words);
             });
         }
         if let Some(environment) = self.badge {
@@ -312,7 +350,10 @@ impl<'a> Item<'a> {
         if !ui.is_rect_visible(rect) {
             return response;
         }
-        let center = rect.center().y;
+        let center = match below {
+            Some(_) => rect.top() + 6.0 + 9.0,
+            None => rect.center().y,
+        };
         let painter = ui.painter();
         if lit {
             painter.rect_filled(rect, CornerRadius::same(shape.corner), palette.selection);
@@ -326,7 +367,25 @@ impl<'a> Item<'a> {
         };
         let mark = rect.left() + shape.inset;
         if look.terminal {
-            let glyph = if current {
+            let glyph = if self.radio {
+                if current {
+                    Some(("●", palette.accent))
+                } else {
+                    // The bundled terminal face has `●` and no `○`: where
+                    // the font lacks it, the ring is drawn, as wide as the
+                    // dot's ink.
+                    let ring = super::workspace::drawable(ui, TextRole::OBody, look, &["○"]);
+                    if ring.is_none() {
+                        let size = TextRole::OBody.font_id(look.faces).size;
+                        painter.circle_stroke(
+                            pos2(mark + shape.gutter / 2.0, center),
+                            size * 0.3 - 0.5,
+                            egui::Stroke::new(1.0, palette.dim),
+                        );
+                    }
+                    ring.map(|ring| (ring, palette.dim))
+                }
+            } else if current {
                 super::workspace::drawable(ui, TextRole::OBody, look, CURRENT)
                     .map(|glyph| (glyph, palette.success))
             } else if lit {
@@ -347,6 +406,11 @@ impl<'a> Item<'a> {
         Text::one(look, role, self.text, ink)
             .layout(ui.ctx())
             .paint_left(painter, rect.left() + lead, center);
+        if let Some(words) = below {
+            Text::one(look, note, words, palette.dim)
+                .layout(ui.ctx())
+                .paint_left(painter, rect.left() + lead, rect.top() + 6.0 + 18.0 + 9.0);
+        }
         if let Some(words) = self.note {
             let left = rect.left() + lead + own + shape.gap;
             Text::one(look, note, words, palette.dim)
@@ -1158,5 +1222,86 @@ mod tests {
                 look.name
             );
         }
+    }
+
+    #[test]
+    fn a_row_with_a_line_below_is_taller_and_says_both() {
+        const BELOW: &str = "Runs it, measures time and rows, rolls it back.";
+        for look in [Look::macos(), Look::omarchy()] {
+            let mut harness = Harness::new();
+            harness.set_look(look);
+            let palette = harness.app.palette;
+            harness.frame_with(|ui| {
+                super::Item::choice("Explain analyze", true)
+                    .below(BELOW)
+                    .show(ui, &look, &palette);
+                super::Item::choice("Explain", false).show(ui, &look, &palette);
+            });
+            let tall = harness.painted_rect("Explain analyze").unwrap();
+            if look.terminal {
+                // The terminal says it on the row's own line, as a note.
+                assert_eq!(harness.painted_rect(BELOW), None, "{}", look.name);
+            } else {
+                let below = harness.painted_rect(BELOW).unwrap();
+                assert!(below.top() > tall.bottom() - 1.0, "under the words");
+            }
+        }
+    }
+
+    #[test]
+    fn a_radio_choice_in_the_terminal_is_marked_with_dots() {
+        let look = Look::omarchy();
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        let palette = harness.app.palette;
+        harness.frame_with(|ui| {
+            super::Item::choice("explain analyze", true)
+                .radio()
+                .show(ui, &look, &palette);
+            super::Item::choice("explain", false)
+                .radio()
+                .show(ui, &look, &palette);
+        });
+        assert!(harness.painted_rect("●").is_some());
+        assert!(harness.painted_rect("✓").is_none());
+        // Every word painted is one the terminal's font can draw: its
+        // bundled face has no `○`, which showed as a box.
+        let font = crate::typography::TextRole::OBody.font_id(look.faces);
+        for (text, _) in &harness.painted {
+            let has = harness.ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, text));
+            assert!(has, "{text:?} has a glyph the font lacks");
+        }
+    }
+
+    #[test]
+    fn notes_given_one_column_start_at_one_x() {
+        let look = Look::omarchy();
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        let palette = harness.app.palette;
+        let notes = |harness: &mut Harness, column: Option<f32>| {
+            harness.frame_with(|ui| {
+                let aligned = |item: super::Item<'static>| match column {
+                    Some(width) => item.column(width),
+                    None => item,
+                };
+                aligned(super::Item::choice("Explain analyze", true).note("runs it"))
+                    .show(ui, &look, &palette);
+                aligned(super::Item::choice("Explain", false).note("estimates only"))
+                    .show(ui, &look, &palette);
+            });
+            (
+                harness.painted_rect("runs it").unwrap().left(),
+                harness.painted_rect("estimates only").unwrap().left(),
+            )
+        };
+        let (first, second) = notes(&mut harness, None);
+        assert!(
+            (first - second).abs() > 1.0,
+            "without a column the notes follow their names"
+        );
+        let wide = harness.painted_rect("Explain analyze").unwrap().width();
+        let (first, second) = notes(&mut harness, Some(wide));
+        assert!((first - second).abs() < 0.5, "{first} and {second}");
     }
 }

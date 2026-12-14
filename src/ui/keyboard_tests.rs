@@ -111,8 +111,7 @@ fn the_pane_lists_every_row_of_the_look_with_its_defaults() {
         "Reopen closed tabs, Global, Shift Command T",
         "New SQL editor tab, Global, Command T",
         "Format SQL or JSON, Editor, Shift Command F",
-        // A command nothing answers yet keeps its keys, and says so.
-        "Explain analyze, Editor, Option Command E, not built yet",
+        "Explain analyze, Editor, Option Command E",
         // No key, and one can be given.
         "Compare with previous run, Editor, not set, not built yet",
         "Switch database, Global, not set",
@@ -245,7 +244,7 @@ fn swap_moves_the_keys_both_ways_and_cancel_and_esc_change_nothing() {
     assert!(
         listed
             .iter()
-            .any(|row| row == "Explain analyze, Editor, not set, changed, not built yet")
+            .any(|row| row == "Explain analyze, Editor, not set, changed")
     );
     assert!(
         listed.iter().any(|row| row
@@ -405,8 +404,8 @@ fn the_search_and_changed_cut_the_list() {
     assert_eq!(
         listed,
         [
-            "Explain analyze, Editor, Option Command E, not built yet",
-            "Explain, Editor, Command E, not built yet",
+            "Explain analyze, Editor, Option Command E",
+            "Explain, Editor, Command E",
         ]
     );
     // By a group's name.
@@ -492,11 +491,9 @@ fn a_command_not_built_yet_is_marked_after_its_name() {
     let mut harness = keyboard(Look::macos());
     harness
         .app
-        .apply(Action::KeyboardSearch("explain analyze".into()));
+        .apply(Action::KeyboardSearch("go to line".into()));
     harness.settle();
-    let name = harness
-        .painted_rect("Explain analyze")
-        .expect("Explain analyze");
+    let name = harness.painted_rect("Go to line").expect("Go to line");
     let note = harness.painted_rect("Not built yet").expect("the note");
     // The row's scope, not the Editor pane's name in the sidebar.
     let scope = harness
@@ -515,11 +512,9 @@ fn a_command_not_built_yet_is_marked_after_its_name() {
     let mut harness = keyboard(Look::omarchy());
     harness
         .app
-        .apply(Action::KeyboardSearch("explain analyze".into()));
+        .apply(Action::KeyboardSearch("go to line".into()));
     harness.settle();
-    let name = harness
-        .painted_rect("explain analyze")
-        .expect("explain analyze");
+    let name = harness.painted_rect("go to line").expect("go to line");
     let note = harness.painted_rect("not built yet").expect("the note");
     assert!(name.right() < note.left());
 }

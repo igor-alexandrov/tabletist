@@ -1466,6 +1466,45 @@ mod tests {
     }
 
     #[test]
+    fn explain_leaves_out_a_waiting_block_flagged_as_changing_data() {
+        use tabletist_db::plan::Explain;
+        // Explain analyze runs what it explains: a block not yet accepted
+        // is no more the person's to explain than to run.
+        let (mut harness, tab, id) = editor();
+        suggested(
+            &mut harness,
+            tab,
+            id,
+            "select 1;",
+            "delete from users;",
+            true,
+        );
+        harness.app.workspace_mut(tab).unwrap().driver = tabletist_db::Driver::Postgres;
+        // The cursor is in the block: Explain finds nothing of the person's.
+        for how in [None, Some(Explain::Analyze), Some(Explain::Estimate)] {
+            harness.app.apply(Action::Explain {
+                tab,
+                sql_tab: id,
+                how,
+            });
+        }
+        assert!(runs(&harness).is_empty());
+        assert!(harness.app.said.is_none());
+        // Accepted, it is the person's.
+        harness.app.apply(Action::AcceptAi {
+            tab,
+            sql_tab: id,
+            run: false,
+        });
+        harness.app.apply(Action::Explain {
+            tab,
+            sql_tab: id,
+            how: Some(Explain::Estimate),
+        });
+        assert_eq!(runs(&harness), [["EXPLAIN delete from users"]]);
+    }
+
+    #[test]
     fn a_block_under_a_script_with_no_semicolon_is_a_statement_of_its_own() {
         for (script, with) in [
             ("select 1", "select 1\n;\n\nselect 2;"),

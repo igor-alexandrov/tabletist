@@ -944,6 +944,10 @@ msgid "Close tab"
 msgstr "Fechar aba"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Close the Explain menu"
+msgstr "Fechar o menu Explain"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Close the completion list"
 msgstr "Fechar a lista de sugestões"
 
@@ -1201,11 +1205,11 @@ msgstr "Editar a conexão que recusou"
 msgid "Editor"
 msgstr "Editor"
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/explain_button.rs
 msgid "Explain"
 msgstr "Explain"
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/explain_button.rs
 msgid "Explain analyze"
 msgstr "Explain analyze"
 
@@ -1539,6 +1543,10 @@ msgid "Move in quick open"
 msgstr "Mover-se na abertura rápida"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Move in the Explain menu"
+msgstr "Mover-se no menu Explain"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Move in the agents' sessions"
 msgstr "Navegar pelas sessões dos agentes"
 
@@ -1706,6 +1714,10 @@ msgstr "Abrir o DDL no editor SQL"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Open the DDL view"
 msgstr "Abrir a visualização do DDL"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Open the Explain menu"
+msgstr "Abrir o menu Explain"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Open the JSON line's menu"
@@ -1997,6 +2009,10 @@ msgstr "Executar mesmo assim, quando a execução altera todas as linhas"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Run statement"
 msgstr "Executar instrução"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Run the highlighted Explain mode"
+msgstr "Executar o modo Explain destacado"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Run the selected read again"
@@ -2757,6 +2773,10 @@ msgstr ""
 #, rust-format
 msgid "That's {rows} rows. Export to a file?"
 msgstr "São {rows} linhas. Exportar para um arquivo?"
+
+#: src/app.rs
+msgid "This statement is already an EXPLAIN: run it with Run"
+msgstr "Esta instrução já é um EXPLAIN: execute-a com Executar"
 
 #: src/app.rs
 msgid "column name"
@@ -4067,8 +4087,9 @@ msgstr "{weekday}, {day} de {month} de {year}"
 msgid "Cancel export"
 msgstr "Cancelar exportação"
 
-#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/group_list.rs
-#: src/ui/help.rs src/ui/quick_open.rs src/ui/review.rs
+#. Translators: a key hint: closes the Explain menu.
+#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/explain_button.rs
+#: src/ui/group_list.rs src/ui/help.rs src/ui/quick_open.rs src/ui/review.rs
 #: src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "close"
 msgstr "fechar"
@@ -4652,8 +4673,11 @@ msgstr "Esta pasta não existe mais. Escolha-a de novo ou escolha outra."
 msgid "none · {key} adds files"
 msgstr "nenhum · {key} adiciona arquivos"
 
+#. Translators: a key hint: runs the Explain mode
+#. highlighted in the menu.
 #: src/ui/connect_dialog/files.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/export.rs src/ui/quick_open.rs
+#: src/ui/explain_button.rs src/ui/export.rs src/ui/quick_open.rs
+#: src/ui/workspace.rs
 msgid "pick"
 msgstr "escolher"
 
@@ -6367,6 +6391,51 @@ msgstr "não"
 msgid "yes"
 msgstr "sim"
 
+#: src/ui/explain_button.rs
+msgid "Estimates only. Nothing runs."
+msgstr "Somente estimativas. Nada é executado."
+
+#: src/ui/explain_button.rs
+msgid "Explain mode"
+msgstr "Modo Explain"
+
+#: src/ui/explain_button.rs
+msgid "Explain the statement at the cursor"
+msgstr "Executar Explain na instrução sob o cursor"
+
+#: src/ui/explain_button.rs
+msgid "Runs it, measures time and rows, rolls it back."
+msgstr "Executa a instrução, mede o tempo e as linhas e a desfaz com rollback."
+
+#. Translators: the terminal's Explain menu, after "explain".
+#: src/ui/explain_button.rs
+msgid "estimates only · nothing runs"
+msgstr "somente estimativas · nada é executado"
+
+#. Translators: a key hint, what j/k do in the
+#. Explain menu: move between its modes.
+#: src/ui/explain_button.rs src/ui/group_list.rs src/ui/pane_hints.rs
+#: src/ui/picker.rs src/ui/plan_view.rs src/ui/quick_open.rs
+#: src/ui/settings/terminal.rs src/ui/sql_complete.rs src/ui/start.rs
+#: src/ui/workspace.rs
+msgid "move"
+msgstr "mover"
+
+#. Translators: the terminal's Explain menu, after "explain analyze".
+#: src/ui/explain_button.rs
+msgid "runs it · rolled back"
+msgstr "executa a instrução · rollback feito"
+
+#: src/ui/explain_button.rs
+#, rust-format
+msgid "{key} runs the one with the check."
+msgstr "{key} executa o modo marcado."
+
+#: src/ui/explain_button.rs
+#, rust-format
+msgid "{key} runs the ● one"
+msgstr "{key} executa o modo com ●"
+
 #: src/ui/export.rs
 msgid "! exists · enter again replaces it"
 msgstr "! já existe · enter de novo o substitui"
@@ -7022,12 +7091,6 @@ msgstr "não é NULL"
 #: src/ui/filter_bar.rs
 msgid "starts with"
 msgstr "começa com"
-
-#: src/ui/group_list.rs src/ui/pane_hints.rs src/ui/picker.rs
-#: src/ui/plan_view.rs src/ui/quick_open.rs src/ui/settings/terminal.rs
-#: src/ui/sql_complete.rs src/ui/start.rs src/ui/workspace.rs
-msgid "move"
-msgstr "mover"
 
 #: src/ui/help.rs src/ui/settings/keyboard_sheet.rs
 #, rust-format
@@ -11825,6 +11888,16 @@ msgstr ""
 "com rollback"
 
 #: src/ui/sql_editor.rs
+#, rust-format
+msgid "Explain analyze · {took} · rolled back"
+msgstr "Explain analyze · {took} · rollback feito"
+
+#: src/ui/sql_editor.rs
+#, rust-format
+msgid "Explain · {took}"
+msgstr "Explain · {took}"
+
+#: src/ui/sql_editor.rs
 msgid "Format the SQL"
 msgstr "Formatar o SQL"
 
@@ -11967,6 +12040,16 @@ msgid ""
 msgstr ""
 "Toda execução aqui é uma transação somente leitura, então {database} recusou "
 "{statement}."
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Explain analyze · statement at line {line} · {took} · rolled back"
+msgstr "Explain analyze · instrução na linha {line} · {took} · rollback feito"
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Explain · statement at line {line} · {took}"
+msgstr "Explain · instrução na linha {line} · {took}"
 
 #: src/ui/sql_results.rs
 msgid "Files are edited in their tables"
@@ -12525,6 +12608,13 @@ msgstr "Local"
 #: src/ui/workspace.rs
 msgid "Login refused"
 msgstr "Login recusado"
+
+#. Translators: the terminal status line's mode
+#. while the Explain menu is open, in capitals as
+#. vim's modes are.
+#: src/ui/workspace.rs
+msgid "MENU"
+msgstr "MENU"
 
 #: src/ui/workspace.rs
 msgid "New window"

@@ -63,7 +63,7 @@ its name or its group, or by its keys when you type them (`ctrl+r`) or
 press them in it with :look[Mod, Ctrl or Alt]{all}:look[:key[Cmd], :key[Ctrl] or :key[Alt]]{mac}:look[:key[Ctrl] or :key[Alt]]{win linux} held, and **Changed** lists the keys you changed. **Export cheat sheet**
 saves the keys in force as a Markdown file.
 
-A few commands are not built yet, among them Explain and Commit:
+A few commands are not built yet, among them Commit:
 the pane lists them with the keys they will have, marked **Not built
 yet**, and those keys do nothing until the command is built. You can
 still change them. The cheat sheet marks them too.
@@ -244,6 +244,9 @@ look. The Omarchy look has [its own](/tabletist/keyboard-shortcuts/#editing-in-t
 | Mod+T | New SQL editor |
 | Mod+Enter | Run the statement at the cursor, the whole script or the selection, as Settings › Editor says |
 | Mod+Shift+Enter | Run all |
+| Mod+E | [Explain](/tabletist/sql-editor/#plans) the statement at the cursor, in the mode picked last |
+| Mod+Alt+E | Explain analyze the statement at the cursor: run it, measure it, roll it back |
+| Up, Down; Enter; Esc | In the Explain menu, which the Explain button's ▾ opens: move; run the highlighted mode; close |
 | Mod+. | Cancel the run |
 | Mod+Shift+F | Format |
 | Mod+K | [Ask](/tabletist/sql-editor/#ask): describe a query in plain words. In its line, Enter sends and Esc closes |
@@ -623,6 +626,9 @@ A save can ask you something first. Each question has its own keys:
 | --- | --- |
 | Ctrl+Enter | Run the statement at the cursor, the whole script or the selection, as Settings › Editor says |
 | Ctrl+Shift+Enter | Run all |
+| Ctrl+E | [Explain](/tabletist/sql-editor/#plans) the statement at the cursor, in the mode picked last |
+| Ctrl+Shift+E | Open the Explain menu. The status line says MENU while it is open |
+| `j` `k`; Enter; Esc | In the Explain menu: move; run the highlighted mode; close |
 | Ctrl+C | Cancel the run, while one runs. With none running it copies |
 | Esc, Ctrl+[ | In insert mode, normal mode. In normal mode, leave the editor: the letters below are read from then on |
 | Ctrl+R | In normal mode: redo |
