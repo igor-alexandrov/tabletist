@@ -375,6 +375,8 @@ impl App {
         let (session, job) = match self.ask_job(tab, id) {
             Ok(prepared) => prepared,
             Err(Some(refused)) => {
+                // No body stays shown beside the refusal.
+                self.close_what_is_sent(tab, id);
                 if let Some(ask) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut()) {
                     ask.phase = AskPhase::Failed(refused);
                 }
@@ -469,8 +471,19 @@ impl App {
     /// would for the request, and sends nothing. An empty line too: the
     /// script and the schema still go. No key is needed for it. Refused,
     /// as the request is, where what agents are kept from cannot be
-    /// known. One asked for before is dropped.
+    /// known. One asked for before is dropped. Nothing while the request
+    /// is out.
     fn show_what_is_sent(&mut self, tab: ConnTabId, id: TabId) {
+        // Not while the request is out: a Preview queued behind it would
+        // be one nobody cancels.
+        let waiting = self
+            .workspace(tab)
+            .and_then(|workspace| workspace.sql_tab(id))
+            .and_then(|sql| sql.ask.as_ref())
+            .is_some_and(|ask| matches!(ask.phase, AskPhase::Waiting { .. }));
+        if waiting {
+            return;
+        }
         let (session, job) = match self.ask_job(tab, id) {
             Ok(prepared) => prepared,
             Err(Some(refused)) => {
@@ -537,11 +550,13 @@ impl App {
                 .sql_tabs_mut()
                 .find_map(|sql| sql.ask.as_mut().filter(reads))
         });
+        // A cancelled one closes quietly, as a cancelled request does.
         if let Some(ask) = found {
-            ask.sent = Some(match result {
-                Ok(previewed) => WhatIsSent::Shown(previewed),
-                Err(failure) => WhatIsSent::Failed(failure),
-            });
+            ask.sent = match result {
+                Ok(previewed) => Some(WhatIsSent::Shown(previewed)),
+                Err(AskFailure::Cancelled) => None,
+                Err(failure) => Some(WhatIsSent::Failed(failure)),
+            };
         }
     }
 
@@ -1966,6 +1981,57 @@ mod tests {
             sent_of(&harness, tab, id),
             Some(WhatIsSent::Shown(_))
         ));
+    }
+
+    #[test]
+    fn a_cancelled_preview_closes_what_is_sent_quietly() {
+        let (mut harness, tab, id) = editor();
+        let request = show(&mut harness, tab, id, "the orders");
+        came(&mut harness, request, Err(AskFailure::Cancelled));
+        // Nothing to say of it: closed, as a cancelled request is.
+        assert_eq!(sent_of(&harness, tab, id), None);
+        assert_eq!(phase(&harness, tab, id), Some(&AskPhase::Typing));
+    }
+
+    #[test]
+    fn what_is_sent_waits_while_the_request_is_out() {
+        let (mut harness, tab, id) = editor();
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().line = "the orders".into();
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        assert!(matches!(
+            phase(&harness, tab, id),
+            Some(AskPhase::Waiting { .. })
+        ));
+        // No Preview is queued behind it, for nobody to cancel.
+        harness
+            .app
+            .apply(Action::ShowWhatIsSent { tab, sql_tab: id });
+        assert!(previews(&harness).is_empty());
+        assert_eq!(sent_of(&harness, tab, id), None);
+    }
+
+    #[test]
+    fn a_request_refused_for_the_rules_closes_what_is_sent() {
+        let (mut harness, tab, id) = editor();
+        let request = show(&mut harness, tab, id, "the orders");
+        came(&mut harness, request, Ok(previewed("{}")));
+        assert!(matches!(
+            sent_of(&harness, tab, id),
+            Some(WhatIsSent::Shown(_))
+        ));
+        harness.app.managed = Managed::Unreadable {
+            path: "/etc/tabletist/managed.toml".into(),
+            problem: "line 3 is no rule".into(),
+        };
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        assert!(asks(&harness).is_empty());
+        assert!(matches!(
+            phase(&harness, tab, id),
+            Some(AskPhase::Failed(AskFailure::Refused(_)))
+        ));
+        // No body stays shown beside the refusal.
+        assert_eq!(sent_of(&harness, tab, id), None);
     }
 
     #[test]
