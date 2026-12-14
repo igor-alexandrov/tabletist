@@ -2531,6 +2531,25 @@ fn enter_from_the_card_sends_the_request_and_closes_it() {
 }
 
 #[test]
+fn enter_with_the_popover_open_sends_the_request_and_closes_it() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    assert!(says(&mut harness, "This request will send"));
+    // The popover is no menu: the field keeps its Enter.
+    harness.press(Key::Enter, Modifiers::NONE);
+    let sent: Vec<String> = asks(&harness)
+        .into_iter()
+        .map(|(_, _, line)| line)
+        .collect();
+    assert_eq!(sent, ["covers"]);
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.sent, None);
+    assert!(matches!(ask.phase, AskPhase::Waiting { .. }));
+    assert!(!says(&mut harness, "This request will send"));
+}
+
+#[test]
 fn a_click_outside_closes_what_is_sent() {
     let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
     let request = what_is_sent_of(&mut harness, "covers");
