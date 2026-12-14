@@ -95,6 +95,26 @@ pub struct AskAnswered {
     pub took: Duration,
 }
 
+/// What a request would send, worked out on the session and sent
+/// nowhere: "What is sent?". `Debug` prints lengths only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Previewed {
+    /// What would go of the schema, and what would be left out.
+    pub sent: Sent,
+    /// The body as the provider would get it ([`ask::payload`]). The key
+    /// is a header, never part of it.
+    pub payload: String,
+}
+
+impl std::fmt::Debug for Previewed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Previewed")
+            .field("sent", &self.sent)
+            .field("payload", &self.payload.len())
+            .finish()
+    }
+}
+
 /// Why an Ask brought no answer. It never holds the key, the request or
 /// the script.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -495,6 +515,35 @@ async fn prepared(connection: &Connection, job: &AskJob) -> Result<(Asked, Sent)
         request: job.text.clone(),
     };
     Ok((asked, sent))
+}
+
+/// The session's part of "What is sent?": what [`run`] does before the
+/// key and the provider, and nothing after. No key is read, nothing is
+/// sent and no row is written to the log: a preview is no request.
+/// Answered with one [`Event::Previewed`]. What comes back is the error
+/// that lost the session, if one did.
+pub(super) async fn preview(
+    connection: &Connection,
+    outbox: &Outbox,
+    (session, request): (SessionId, RequestId),
+    job: &AskJob,
+) -> Option<Error> {
+    let (result, lost) = match prepared(connection, job).await {
+        Ok((asked, sent)) => {
+            let payload = ask::payload(&asked);
+            (Ok(Previewed { sent, payload }), None)
+        }
+        Err(error) => {
+            let failure = AskFailure::of(&error);
+            (Err(failure), error.is_connection_lost().then_some(error))
+        }
+    };
+    outbox.emit(Event::Previewed {
+        session,
+        request,
+        result,
+    });
+    lost
 }
 
 /// Runs the session's part of an Ask, and starts the provider's: the
@@ -1332,6 +1381,147 @@ mod tests {
         let (_, result) = answer(&mut backend);
         assert!(result.is_ok(), "{result:?}");
         server.join().unwrap();
+    }
+
+    fn preview(session: SessionId, request: u64, job: AskJob) -> Command {
+        Command::Preview {
+            session,
+            request: RequestId(request),
+            ask: Box::new(job),
+        }
+    }
+
+    /// The next answer to a Preview. No Ask's answer comes meanwhile.
+    fn previewed(backend: &mut Backend) -> (RequestId, Result<Previewed, AskFailure>) {
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            for event in backend.poll() {
+                match event {
+                    Event::Previewed {
+                        request, result, ..
+                    } => return (request, result),
+                    Event::Asked { .. } => panic!("a Preview answered as an Ask: {event:?}"),
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("no preview");
+    }
+
+    #[test]
+    fn a_preview_describes_and_sends_nothing() {
+        let (base, listener) = unreached();
+        // No key is kept: a preview reads none.
+        let (folder, mut backend, session) = connected();
+        let file = folder.path().join("agents.sqlite3");
+        let job = AskJob {
+            text: "orders per customer".into(),
+            log: Some(file.clone()),
+            ..job(&base, &["books", "orders"])
+        };
+        backend.send(preview(session, 2, job));
+        let (request, result) = previewed(&mut backend);
+        assert_eq!(request, RequestId(2));
+        let previewed = result.unwrap();
+        assert_eq!(previewed.sent.tables, vec![table("books"), table("orders")]);
+        assert_eq!(previewed.sent.columns.len(), 2);
+        assert!(previewed.payload.contains("orders per customer"));
+        assert!(previewed.payload.contains("table main.books"));
+        assert!(previewed.payload.contains("table main.orders"));
+        // The body as it would go, and the schema in it as the Ask's.
+        let body: serde_json::Value = serde_json::from_str(&previewed.payload).unwrap();
+        assert_eq!(body["system"][1]["text"], previewed.sent.text.as_str());
+        assert!(!previewed.payload.contains(KEY));
+        assert_unreached(&listener);
+        // A preview is no request: no row of the log.
+        assert!(!file.exists(), "a preview wrote to the agents' log");
+        // Nothing else answers it.
+        let late = answers(&mut backend, Duration::from_millis(200));
+        assert!(late.is_empty(), "{late:?}");
+    }
+
+    #[test]
+    fn a_preview_leaves_a_hidden_table_out_as_an_ask_does() {
+        let (base, listener) = unreached();
+        let (_folder, mut backend, session) = connected();
+        let hides = Tables::AllExcept(vec!["customers".parse().unwrap()]);
+        let job = AskJob {
+            sources: Sources::person(hides, Vec::new()),
+            ..job(&base, &["orders", "customers"])
+        };
+        backend.send(preview(session, 2, job));
+        let (_, result) = previewed(&mut backend);
+        let previewed = result.unwrap();
+        assert_eq!(previewed.sent.tables, vec![table("orders")]);
+        assert_eq!(previewed.sent.left_out, vec![table("customers")]);
+        assert!(
+            !previewed.payload.contains("customers"),
+            "{}",
+            previewed.payload
+        );
+        assert_unreached(&listener);
+    }
+
+    #[test]
+    fn a_preview_on_a_session_that_is_not_connected_says_so() {
+        let (base, listener) = unreached();
+        let (folder, mut backend, _session) = connected();
+        let file = folder.path().join("agents.sqlite3");
+        let job = AskJob {
+            log: Some(file.clone()),
+            ..job(&base, &["books"])
+        };
+        backend.send(preview(SessionId(99), 2, job));
+        let (request, result) = previewed(&mut backend);
+        assert_eq!(request, RequestId(2));
+        assert!(matches!(result, Err(AskFailure::Schema(_))), "{result:?}");
+        assert_unreached(&listener);
+        assert!(!file.exists(), "a preview wrote to the agents' log");
+    }
+
+    #[test]
+    fn a_preview_stopped_in_the_queue_is_cancelled() {
+        let (events, received) = mpsc::channel();
+        let outbox = Outbox {
+            events,
+            waker: Waker::default(),
+        };
+        let command = || preview(SessionId(1), 2, job("http://127.0.0.1:1", &["books"]));
+        crate::backend::skip(&outbox, command());
+        crate::backend::fail(&outbox, command(), Error::ConnectionLost("gone".into()));
+        let mut results = received.try_iter().map(|event| match event {
+            Event::Previewed {
+                session: SessionId(1),
+                request: RequestId(2),
+                result,
+            } => result,
+            other => panic!("not a Preview's answer: {other:?}"),
+        });
+        assert_eq!(results.next(), Some(Err(AskFailure::Cancelled)));
+        let Some(Err(AskFailure::Schema(said))) = results.next() else {
+            panic!("the lost session said nothing");
+        };
+        assert!(said.contains("gone"), "{said}");
+        assert_eq!(results.next(), None);
+    }
+
+    #[test]
+    fn a_preview_prints_the_payloads_length_alone() {
+        let event = Event::Previewed {
+            session: SessionId(1),
+            request: RequestId(7),
+            result: Ok(Previewed {
+                sent: Sent {
+                    text: "table main.secret_one\n".into(),
+                    ..Sent::default()
+                },
+                payload: "{\"secret_two\": 1}".into(),
+            }),
+        };
+        let printed = format!("{event:?}");
+        assert!(printed.contains("RequestId(7)"), "{printed}");
+        assert!(!printed.contains("secret"), "{printed}");
     }
 
     #[test]

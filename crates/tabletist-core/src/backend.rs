@@ -31,7 +31,7 @@ pub use agents::{
     Agentable, AgentsCommand, AgentsEvent, AppGateway, LOG_PAGE, LeftOut, agent_names, agentable,
     reach_attachments, reaching,
 };
-pub use ask::{AskAnswered, AskFailure, AskJob};
+pub use ask::{AskAnswered, AskFailure, AskJob, Previewed};
 pub use assistant::{AssistantCommand, AssistantEvent, KeyFrom, TestFailed, Tested};
 pub use history::{HistoryCommand, HistoryEvent};
 pub use redis::{RedisAnswer, RedisAsk};
@@ -250,6 +250,16 @@ pub enum Command {
     /// reading the catalog, or waiting for the provider, whose answer is
     /// then dropped.
     Ask {
+        session: SessionId,
+        request: RequestId,
+        ask: Box<AskJob>,
+    },
+    /// Works out what an `Ask` of the same job would send, in this
+    /// session's turn as an `Ask` does, and sends nothing: no key is read
+    /// and no row is written to the agents' log. Answered with one
+    /// [`Event::Previewed`]. A `Cancel` stops it in the queue or while it
+    /// reads the catalog; it never leaves the session.
+    Preview {
         session: SessionId,
         request: RequestId,
         ask: Box<AskJob>,
@@ -628,6 +638,13 @@ pub enum Event {
         session: SessionId,
         request: RequestId,
         result: Result<AskAnswered, AskFailure>,
+    },
+    /// A `Preview` ended: what the request would send, or why it would
+    /// send nothing.
+    Previewed {
+        session: SessionId,
+        request: RequestId,
+        result: Result<Previewed, AskFailure>,
     },
     ServerVersion {
         session: SessionId,
@@ -2967,6 +2984,7 @@ fn session_of(command: &Command) -> SessionId {
         | Command::ListDatabases { session, .. }
         | Command::RunSql { session, .. }
         | Command::Ask { session, .. }
+        | Command::Preview { session, .. }
         | Command::ServerVersion { session, .. }
         | Command::SessionZone { session, .. }
         | Command::Redis { session, .. } => *session,
@@ -3045,6 +3063,7 @@ fn requests_of(command: &Command) -> Vec<RequestId> {
         | Command::ListDatabases { request, .. }
         | Command::RunSql { request, .. }
         | Command::Ask { request, .. }
+        | Command::Preview { request, .. }
         | Command::ServerVersion { request, .. }
         | Command::SessionZone { request, .. }
         | Command::Redis { request, .. } => vec![*request],
@@ -3203,6 +3222,14 @@ fn fail(outbox: &Outbox, command: Command, error: Error) {
             ask::unrun(outbox, (session, request), &ask, AskFailure::of(&error));
             return;
         }
+        // A preview is no request: no row.
+        Command::Preview {
+            session, request, ..
+        } => Event::Previewed {
+            session,
+            request,
+            result: Err(AskFailure::of(&error)),
+        },
         Command::ServerVersion { session, request } => Event::ServerVersion {
             session,
             request,
@@ -3422,6 +3449,7 @@ async fn run_session(
                         | Command::ReadDdl { .. }
                         | Command::Lookup { .. }
                         | Command::Ask { .. }
+                        | Command::Preview { .. }
                 );
             }
             skipped
@@ -3670,6 +3698,11 @@ async fn run_session(
                 )
                 .await
             }
+            Command::Preview {
+                session,
+                request,
+                ask,
+            } => ask::preview(&connection, &outbox, (*session, *request), ask).await,
             Command::ServerVersion { session, request } => {
                 let result = connection.server_version().await;
                 let lost = lost_error(&result);

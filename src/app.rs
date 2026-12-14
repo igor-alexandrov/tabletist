@@ -6020,6 +6020,9 @@ impl App {
                 let found = self.asked(request, result);
                 self.log_called(on.or(found).as_deref());
             }
+            // "What is sent?": the window reads it in the next step;
+            // nothing sends a Preview yet.
+            Event::Previewed { .. } => {}
         }
     }
 
