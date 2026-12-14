@@ -161,14 +161,21 @@ fn menu_slack(harness: &mut Harness, rows: &[&str]) -> f32 {
     width.expect("a row") - needed
 }
 
-/// The grid's menu is as wide as its widest row, the rule over Export
-/// selection… taking no width of its own. In both looks.
+/// The grid's menu is as wide as its widest row, the rules over Export
+/// selection… and the filters taking no width of their own. In both looks.
 #[test]
 fn the_grids_menu_is_as_wide_as_its_rows() {
     for look in [Look::macos(), Look::omarchy()] {
         let (mut harness, _tab, _id) = bookshop_in(look);
         grid_menu(&mut harness, 2);
-        let rows = ["Copy", "Copy as", "Copy rows as TSV", "Export selection…"];
+        let rows = [
+            "Copy",
+            "Copy as",
+            "Copy rows as TSV",
+            "Export selection…",
+            "Filter by id = 2",
+            "Filter by id ≠ 2",
+        ];
         let slack = menu_slack(&mut harness, &rows);
         assert!(
             slack.abs() < 1.0,

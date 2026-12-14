@@ -5,15 +5,20 @@
 //! (`Action::CopyAs`): this draws and reads the keys.
 
 use egui::{Area, Id, Order, Rect, Ui, pos2, vec2};
+use tabletist_db::FilterOp;
 
+use crate::cell_filter::Offer;
 use crate::i18n::{Msgid, gettext, msgid};
 use crate::keymap::{Command, Layout, Scope, When};
-use crate::model::{Action, CopyAsMenu, CopyHow, CopyPick};
+use crate::model::{Action, CopyAsMenu, CopyHow, CopyPick, FilterRow, TabId};
 use crate::typography::{Text, TextRole};
-use crate::ui::{Paint, menu, widgets};
+use crate::ui::{Paint, filter_bar, menu, widgets};
+
+/// How much of a value the grid's menu writes in a filter's row.
+const FILTER_VALUE_CHARS: usize = 32;
 
 /// What a row of the grid's menu asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Chosen {
     /// Copy: as ⌘C.
     Copy,
@@ -23,6 +28,8 @@ pub enum Chosen {
     As(CopyHow),
     /// Export selection…: a table's grid's, and a SQL result's (spec 4).
     Export,
+    /// Filter by the cell: the condition goes into the table's filter bar.
+    Filter(TabId, FilterRow),
 }
 
 impl Chosen {
@@ -32,6 +39,13 @@ impl Chosen {
             Self::Copy => (CopyPick::Selection, CopyHow::Plain),
             Self::CopyRows => (CopyPick::Rows, CopyHow::Plain),
             Self::As(how) => (CopyPick::Selection, how),
+            Self::Filter(object_tab, condition) => {
+                return Action::FilterByValue {
+                    tab,
+                    object_tab,
+                    condition,
+                };
+            }
             Self::Export => {
                 return Action::ExportSelection(crate::model::ExportOffer {
                     tab,
@@ -281,9 +295,15 @@ fn foot_line(ui: &mut Ui, paint: Paint) {
 }
 
 /// The grid's menu: Copy, Copy as › (its rows, with their letters), Copy
-/// rows as TSV, and (`export`) Export selection…, in a table's grid and a
-/// SQL result's (spec 4). Returns what was picked.
-pub fn context_rows(ui: &mut Ui, paint: Paint, export: bool) -> Option<Chosen> {
+/// rows as TSV, (`export`) Export selection…, in a table's grid and a SQL
+/// result's (spec 4), and (`filter`) the conditions of the cell that was
+/// clicked, in a table's. Returns what was picked.
+pub fn context_rows(
+    ui: &mut Ui,
+    paint: Paint,
+    export: bool,
+    filter: Option<(TabId, &Offer)>,
+) -> Option<Chosen> {
     let Paint {
         locale,
         palette,
@@ -344,5 +364,58 @@ pub fn context_rows(ui: &mut Ui, paint: Paint, export: bool) -> Option<Chosen> {
             chosen = Some(Chosen::Export);
         }
     }
+    if let Some((object_tab, offer)) = filter {
+        menu::separator(ui, &palette);
+        let filters = [
+            (false, Command::FilterByValue),
+            (true, Command::FilterOutValue),
+        ];
+        for (other, command) in filters {
+            let condition = offer.condition(other);
+            let words = filter_words(paint, &offer.column, other, condition.as_ref().ok());
+            let key = crate::ui::keys::written_in(&ctx, &look, command, Scope::Grid);
+            let why = condition
+                .as_ref()
+                .err()
+                .map(|unfit| look.label(&filter_bar::unfit_text(*unfit).say(locale)));
+            let mut item = menu::Item::action(&words);
+            if !key.as_str().is_empty() {
+                item = item.detail(key.as_str());
+            }
+            if let Some(why) = &why {
+                item = item.disabled(why);
+            }
+            if item.show(ui, &look, &palette).clicked()
+                && let Ok(condition) = condition
+            {
+                chosen = Some(Chosen::Filter(object_tab, condition));
+            }
+        }
+    }
     chosen
+}
+
+/// A filter's row: "Filter by kind = print", with a long value shortened.
+/// Where the bar cannot hold the value it is left out: "kind = …".
+fn filter_words(paint: Paint, column: &str, other: bool, condition: Option<&FilterRow>) -> String {
+    let Paint { locale, look, .. } = paint;
+    let column = crate::format::display_safe(column);
+    let condition = match condition {
+        Some(condition) => {
+            let line = crate::format::one_line(&condition.value);
+            let mut value: String = line.chars().take(FILTER_VALUE_CHARS).collect();
+            if line.chars().nth(FILTER_VALUE_CHARS).is_some() {
+                value.push('…');
+            }
+            filter_bar::said(&column, condition.op, &value, locale)
+        }
+        None => {
+            let op = if other { FilterOp::Ne } else { FilterOp::Eq };
+            filter_bar::said(&column, op, "…", locale)
+        }
+    };
+    // Translators: a row of the grid's menu. {condition} is what it adds
+    // to the filter bar: "kind = print", "kind is NULL".
+    let words = gettext(locale, "Filter by {condition}");
+    crate::i18n::fill(&look.label(&words), &[("{condition}", &condition)])
 }
