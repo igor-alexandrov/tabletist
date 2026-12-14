@@ -1557,9 +1557,9 @@ pub(super) fn terminal_rows(
 
 /// Omarchy's "what is sent" card reads its own keys before the field
 /// does. A fresh `y` that types a `y`, and nothing else in its frame,
-/// copies the body it shows and types nothing in the line; any other
-/// press is the line's, whose change closes the card, as one while the
-/// card reads or says why it could not. Its Esc is the field's
+/// copies the body it shows and types nothing in the line, and held it
+/// does nothing more; any other press is the line's, whose change closes
+/// the card, as one while the card reads or says why it could not. Its Esc is the field's
 /// (`field_keys`), which closes the card and keeps the keyboard in the
 /// line. Where the line has let go of the keyboard (it went to the
 /// script), the card's keys are no one's: it closes.
@@ -1577,31 +1577,32 @@ fn sent_keys(ui: &Ui, ask: &crate::model::Ask, skin: &Skin<'_>, actions: &mut Ve
         return;
     }
     let copy = ui.input_mut(|input| {
-        let fresh = input.events.iter().any(|event| {
-            matches!(
-                event,
-                egui::Event::Key {
-                    key: Key::Y,
-                    pressed: true,
-                    repeat: false,
-                    modifiers,
-                    ..
-                } if modifiers.is_none()
-            )
+        // The key down, and whether it is the first of a held key.
+        let down = input.events.iter().find_map(|event| match event {
+            egui::Event::Key {
+                key: Key::Y,
+                pressed: true,
+                repeat,
+                modifiers,
+                ..
+            } if modifiers.is_none() => Some(!*repeat),
+            _ => None,
         });
         let mut texts = input.events.iter().filter_map(|event| match event {
             egui::Event::Text(text) => Some(text.as_str()),
             _ => None,
         });
         let typed_y = texts.next() == Some("y") && texts.next().is_none();
-        let copy = fresh && typed_y;
-        if copy {
-            input.consume_key(Modifiers::NONE, Key::Y);
-            input
-                .events
-                .retain(|event| !matches!(event, egui::Event::Text(_)));
-        }
-        copy
+        // A held y is the card's too, and does nothing: it neither copies
+        // again nor types in the request.
+        let Some(fresh) = down.filter(|_| typed_y) else {
+            return false;
+        };
+        input.consume_key(Modifiers::NONE, Key::Y);
+        input
+            .events
+            .retain(|event| !matches!(event, egui::Event::Text(_)));
+        fresh
     });
     if copy {
         let (tab, sql_tab) = (skin.tab, skin.id);

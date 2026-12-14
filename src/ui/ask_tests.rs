@@ -2553,6 +2553,39 @@ fn what_is_sent_names_the_model_its_request_was_prepared_for() {
     assert!(!says(&mut harness, "Anthropic · claude-other"));
 }
 
+#[test]
+fn a_held_y_on_the_card_copies_once_and_types_nothing() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    let previewed = board_previewed();
+    let body = previewed.payload.clone();
+    previewed_as(&mut harness, request, Ok(previewed));
+    // Held: egui reads the key down sent again without a release as its
+    // repeat, and the window types a y with each.
+    let down = || {
+        vec![
+            crate::testing::key(Key::Y, Modifiers::NONE),
+            egui::Event::Text("y".into()),
+        ]
+    };
+    harness.frame(down());
+    harness.settle();
+    assert_eq!(harness.copied.as_deref(), Some(body.as_str()));
+    harness.copied = None;
+    harness.frame(down());
+    harness.frame(down());
+    harness.frame(vec![crate::testing::release(Key::Y, Modifiers::NONE)]);
+    harness.settle();
+    // No second copy, and no y in the request.
+    assert_eq!(harness.copied, None);
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.line, "covers");
+    assert!(matches!(
+        ask.sent,
+        Some(crate::model::WhatIsSent::Shown { .. })
+    ));
+}
+
 /// Where the editor's request goes, as it is prepared on the fixture:
 /// the default model, and SQLite's `main`.
 fn prepared_for() -> crate::model::SentTo {
