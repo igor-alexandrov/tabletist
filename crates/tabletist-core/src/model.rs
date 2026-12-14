@@ -7045,9 +7045,13 @@ impl std::fmt::Debug for AskPhase {
                 .field("since", since)
                 .finish(),
             Self::Said(said) => f.debug_tuple("Said").field(&said.len()).finish(),
-            // A database's words can quote what it holds.
+            // A database's words can quote what it holds, and the rules'
+            // can name a table.
             Self::Failed(AskFailure::Schema(said)) => {
                 f.debug_tuple("Failed(Schema)").field(&said.len()).finish()
+            }
+            Self::Failed(AskFailure::Refused(said)) => {
+                f.debug_tuple("Failed(Refused)").field(&said.len()).finish()
             }
             // A key command's words are what it wrote to stderr, and the
             // keyring's are its own: either may name the person's account

@@ -6049,12 +6049,19 @@ impl App {
             // reads this answer; nothing sends it yet.
             Event::ResultTable { .. } => {}
             // Its field is found by the request: the session may have
-            // been replaced since.
+            // been replaced since. Its row is in the agents' log either
+            // way, and the Log views that show its connection read it.
             Event::Asked {
-                session: _,
+                session,
                 request,
                 result,
-            } => self.asked(request, result),
+            } => {
+                let on = self.tab_for_session(session);
+                let on = on.and_then(|tab| self.workspace(tab));
+                let on = on.map(|workspace| workspace.conn_id.0.clone());
+                let found = self.asked(request, result);
+                self.log_called(on.or(found).as_deref());
+            }
         }
     }
 
@@ -13335,6 +13342,36 @@ mod tests {
         let page = Ok(log_page(&conn, 4, 4, false));
         app.apply_event(Event::Agents(AgentsEvent::LogRead { asked, page }));
         assert_ne!(log_asked(&app).unwrap().2, asked);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn an_ask_that_ends_reads_the_log_again() {
+        let (mut app, _dir) = app();
+        let (tab, _, _) = connect(&mut app);
+        let workspace = app.workspace(tab).unwrap();
+        let (conn, session) = (workspace.conn_id.0.clone(), workspace.session);
+        app.apply(Action::ShowAgentsView {
+            tab,
+            view: crate::model::AgentsView::Log,
+        });
+        let (_, _, asked) = log_asked(&app).unwrap();
+        let page = Ok(log_page(&conn, 3, 3, false));
+        app.apply_event(Event::Agents(AgentsEvent::LogRead { asked, page }));
+        app.backend.sent.clear();
+        // Its row is written whether or not a field waits for it: the
+        // field may have closed since.
+        let ended = |session| Event::Asked {
+            session,
+            request: RequestId(9_999),
+            result: Err(crate::backend::AskFailure::Cancelled),
+        };
+        // Another session's, on no tab here: nothing to read.
+        app.apply_event(ended(SessionId(9_998)));
+        assert_eq!(log_asked(&app), None);
+        app.apply_event(ended(session));
+        let (on, _, _) = log_asked(&app).unwrap();
+        assert_eq!(on.as_deref(), Some(conn.as_str()));
     }
 
     #[cfg(any(unix, windows))]

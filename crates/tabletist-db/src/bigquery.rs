@@ -136,11 +136,21 @@ fn column_metas(fields: &[TableFieldSchema]) -> Vec<ColumnMeta> {
 
 /// A TIMESTAMP cell, sent as seconds since the epoch (a float in a
 /// string), as the app shows one: ISO, in UTC.
+///
+/// The microseconds are exact for moments less than 2^33 seconds from
+/// 1970, from October 1697 to March 2242. Beyond that a float's
+/// neighbours are further apart than a microsecond, so the shown one can
+/// be off. Only the fraction is scaled and rounded: scaled whole, the
+/// seconds can land just short of their microsecond, and from 2106 to 2112
+/// halfway between two, where rounding picks the wrong one.
 fn timestamp_text(text: &str) -> String {
     let Ok(seconds) = text.parse::<f64>() else {
         return text.to_owned();
     };
-    let Some(at) = chrono::DateTime::from_timestamp_micros((seconds * 1e6) as i64) else {
+    let micros = (seconds.trunc() as i64)
+        .saturating_mul(1_000_000)
+        .saturating_add((seconds.fract() * 1e6).round() as i64);
+    let Some(at) = chrono::DateTime::from_timestamp_micros(micros) else {
         return text.to_owned();
     };
     at.format("%Y-%m-%d %H:%M:%S%.6f+00:00").to_string()
@@ -980,6 +990,31 @@ mod tests {
             "ARRAY<STRING>"
         );
         assert_eq!(type_name(&field(FieldType::Int64, None)), "INT64");
+    }
+
+    #[test]
+    fn a_timestamp_keeps_its_last_microsecond() {
+        for (seconds, shown) in [
+            // Each lands just short of its microsecond when the seconds
+            // are scaled as one float.
+            ("-138483567.953097", "1965-08-12 04:20:32.046903+00:00"),
+            ("-1.38483567953097E8", "1965-08-12 04:20:32.046903+00:00"),
+            ("1113498056.859645", "2005-04-14 17:00:56.859645+00:00"),
+            // Here the scaled seconds lie halfway between two, so rounding
+            // them picks the wrong one.
+            ("4400000004.000013", "2109-06-06 22:13:24.000013+00:00"),
+            // The first and the last moment a float of seconds can tell
+            // from the microseconds beside it.
+            ("-8589934591.999999", "1697-10-17 11:03:28.000001+00:00"),
+            ("8589934591.999999", "2242-03-16 12:56:31.999999+00:00"),
+            // A whole second, in the API's exponent form.
+            ("1.7E9", "2023-11-14 22:13:20.000000+00:00"),
+            // Not a moment chrono has, and not a number: the API's words.
+            ("1E300", "1E300"),
+            ("soon", "soon"),
+        ] {
+            assert_eq!(timestamp_text(seconds), shown, "{seconds}");
+        }
     }
 
     #[test]

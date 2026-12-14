@@ -32,6 +32,13 @@ A table opens on its data. The grid marks primary keys and foreign keys,
 shows JSON at a glance, and draws enum, CHECK and boolean values as colored
 tags.
 
+A text value that is a color has a swatch of it beside the text, here and
+in the row panel, in place of a tag where its column would give it one. It
+reads hex (`#3a7bd5`, with three, four, six or eight digits), `rgb()` and
+`rgba()`, `hsl()` and `hsla()`, and `oklch()`, with commas or spaces as CSS
+allows. The whole value has to be the color, and a name such as `red` gets
+no swatch. The text itself stays as it is stored.
+
 <a class="shot" href="/tabletist/assets/images/macos-table.webp"><img src="/tabletist/assets/images/macos-table.webp" alt="A table's data grid sorted by a column, with a row open in the row panel beside it" width="2560" height="1600" loading="lazy"></a>
 
 - **Pages.** The grid loads 1,000 rows at a time unless you change
@@ -90,8 +97,8 @@ second. `≠` leaves out the rows that hold NULL as well.
 Some cells cannot be filtered by, and the menu says why: one with a change
 you have not saved, text that is empty or has spaces around it, a value over
 256 KiB, JSON, and types the database cannot compare with text. SQLite's
-`REAL` and MySQL's `FLOAT` columns, and BigQuery's `TIMESTAMP` outside 2006
-to 2037, also refuse the values that would not be matched exactly. Use **Raw WHERE** for those.
+`REAL` and MySQL's `FLOAT` columns, and BigQuery's `TIMESTAMP` outside 1698
+to 2241, also refuse the values that would not be matched exactly. Use **Raw WHERE** for those.
 
 ## The row panel
 

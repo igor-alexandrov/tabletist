@@ -63,6 +63,15 @@ impl std::fmt::Debug for Sent {
     }
 }
 
+/// A table as the schema's text names it: bare in the `home` schema,
+/// after its schema outside it.
+pub(crate) fn named(home: &str, object: &ObjectRef) -> String {
+    match object.schema == home {
+        true => object.name.clone(),
+        false => format!("{}.{}", object.schema, object.name),
+    }
+}
+
 /// The schema text of one request: the server, the names of `listed`, and
 /// the columns and keys of `tables`. What `hidden` hides from agents does
 /// not go, by its name or as a key's target, and a column it masks goes as
@@ -85,10 +94,7 @@ pub fn schema(
     if !server.home.is_empty() {
         text.push_str(&format!("schema: {}\n", server.home));
     }
-    let named = |object: &ObjectRef| match object.schema == server.home {
-        true => object.name.clone(),
-        false => format!("{}.{}", object.schema, object.name),
-    };
+    let named = |object: &ObjectRef| named(server.home, object);
     let shown: Vec<&ObjectRef> = listed
         .iter()
         .filter(|object| !hidden.hides(&object.schema, &object.name))

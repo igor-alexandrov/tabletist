@@ -406,6 +406,20 @@ impl Log {
         }
     }
 
+    /// Opens the log at `path` to write to it, making it when it is not
+    /// there, private to the user, as [`Log::open`] does. A file that is
+    /// not a log this version reads is an error, and is left where it is:
+    /// only the agent server, which knows whether another Tabletist's has
+    /// it open, sets a log aside.
+    ///
+    /// It blocks on the disk. A caller on a runtime uses `spawn_blocking`.
+    pub fn open_to_write(path: &Path) -> Result<Self, LogError> {
+        Self::open_as_it_is(path).map_err(|unread| match unread {
+            Unread::Failed(error) => error,
+            Unread::NotALog(problem) => LogError(problem),
+        })
+    }
+
     fn open_as_it_is(path: &Path) -> Result<Self, Unread> {
         make_private(path)?;
         let connection = Connection::open(path)?;
@@ -1302,5 +1316,53 @@ mod tests {
             .execute_batch("CREATE TABLE notes (body TEXT)")
             .unwrap();
         assert!(Log::open(&path).unwrap().kept_aside.is_some());
+    }
+
+    #[tokio::test]
+    async fn open_to_write_makes_a_log_and_never_sets_one_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents.sqlite3");
+        let log = Log::open_to_write(&path).unwrap();
+        log.record(entry(1, "ask")).await.unwrap();
+        drop(log);
+        let log = Log::open_to_write(&path).unwrap();
+        assert_eq!(log.latest(10).await.unwrap(), [entry(1, "ask")]);
+        drop(log);
+
+        // A later version's log is an error, and stays as it is.
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("PRAGMA user_version = 2")
+            .unwrap();
+        assert!(Log::open_to_write(&path).is_err());
+        let version: i64 = rusqlite::Connection::open(&path)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+
+        // So is a file that is no database.
+        let other = dir.path().join("other.sqlite3");
+        std::fs::write(
+            &other,
+            "this is not a database, and is longer than a header",
+        )
+        .unwrap();
+        assert!(Log::open_to_write(&other).is_err());
+        assert!(
+            std::fs::read_to_string(&other)
+                .unwrap()
+                .starts_with("this is not")
+        );
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|found| found.unwrap().file_name())
+            .collect();
+        assert!(
+            names
+                .iter()
+                .all(|name| !name.to_string_lossy().contains(".bad")),
+            "{names:?}"
+        );
     }
 }

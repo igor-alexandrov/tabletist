@@ -83,7 +83,7 @@ match the row it came from:
 | a `FLOAT` that a double does not hold as it reads (`0.1`) | MySQL | `f = '0.1'` compares doubles. `1.5` is offered |
 | more than 15 significant digits | SQLite `REAL` | SQLite promises to read back 15 |
 | infinity, NaN | SQLite, BigQuery's NaN | equal to nothing there |
-| a `TIMESTAMP` with a fraction, before 2006 or after 2037 | BigQuery | the API sends seconds as a float, and `timestamp_text` cuts it to microseconds: outside those years the last digit shown may be another |
+| a `TIMESTAMP` with a fraction, before 1698 or after 2241 | BigQuery | the API sends seconds as a float, which tells microseconds apart only from October 1697 to March 2242: outside the whole years between, the last digit shown may be another |
 
 Binary values are offered: `=`, `≠` and `in` read a UUID and `0x` hex as the
 bytes they stand for (`bytes_from_text`). PostgreSQL's arrays, enums, ranges

@@ -13,6 +13,7 @@ pub mod clock;
 pub mod color_scheme;
 pub mod completion;
 pub mod connections;
+pub mod css_color;
 pub mod dates;
 pub mod desktop_theme;
 pub mod edit;
