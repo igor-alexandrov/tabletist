@@ -172,6 +172,7 @@ pub fn main(cli: Cli, launch: fastframe_update::Launch) -> anyhow::Result<()> {
             };
             app.launch_arguments = launch_arguments;
             app.attach(&cc.egui_ctx, follow_desktop);
+            app.keep_scripts();
             // Not for a demo: its profile and its keyring are throwaway.
             if !demo {
                 app.serve_agents();
@@ -423,7 +424,10 @@ impl eframe::App for Window {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // What is open, for the next launch.
         self.app.save_session();
-        // And the SQL editors, where the quit installs an update.
+        // And the SQL editors, with what was typed since the last write.
+        self.app.save_scripts();
+        // And them for the copy that starts, where the quit installs an
+        // update.
         self.app.save_relaunch();
         // Connections and known hosts saved just before quitting still land.
         self.app.backend.flush(std::time::Duration::from_secs(5));

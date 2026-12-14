@@ -973,9 +973,7 @@ impl Command {
                 "New SQL editor tab",
                 Navigation,
             ),
-            // Nothing reopens a closed tab yet: the start screen opens a
-            // recent by its number.
-            C::ReopenClosedTab => info(msgid("Reopen closed tabs"), "", Navigation).reserved(),
+            C::ReopenClosedTab => info(msgid("Reopen closed tabs"), "", Navigation),
             // Nothing of agents answers where they cannot reach the app.
             C::ShowAgents => agents(info(msgid("Show the Agents tab"), "", Navigation)),
             C::CopyAgentCommand => agents(info(
@@ -1834,7 +1832,12 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("cmd+t")]),
             keys(&[k("ctrl+t")]),
         ),
-        bind(C::ReopenClosedTab, GLOBAL, keys(&[k("cmd+shift+t")]), NONE),
+        bind(
+            C::ReopenClosedTab,
+            GLOBAL,
+            keys(&[k("cmd+shift+t")]),
+            keys(&[k("ctrl+shift+t")]),
+        ),
         bind(
             C::ShowAgents,
             GLOBAL,
@@ -5103,7 +5106,7 @@ mod tests {
             (Command::FindObject, "⌘P", "ctrl+p"),
             (Command::History, "⌘Y", ":history"),
             (Command::NewSqlTab, "⌘T", "ctrl+t"),
-            (Command::ReopenClosedTab, "⇧⌘T", ""),
+            (Command::ReopenClosedTab, "⇧⌘T", "ctrl+shift+t"),
         ] {
             let row = row(command, global);
             assert!(listed(Layout::Mac, row), "{command:?}");

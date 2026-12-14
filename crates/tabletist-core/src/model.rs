@@ -912,6 +912,8 @@ pub enum Action {
     CancelQuery(ConnTabId),
     /// Open a SQL editor in the connection tab's workspace and show it.
     NewSqlTab(ConnTabId),
+    /// Bring back the last tab closed in the connection tab's workspace.
+    ReopenClosedTab(ConnTabId),
     /// Show the workspace's Agents tab: open it at the end of the strip
     /// where it is not open yet.
     ShowAgents(ConnTabId),
@@ -1596,11 +1598,11 @@ pub struct Workspace {
     pub needs_ssh_prompt: Option<String>,
     /// Where the arrow keys go.
     pub pane: Pane,
-    /// The SQL editors closed in this window that had a script, newest
-    /// first, at most [`crate::recents::KEPT`]: the start screen lists
-    /// them with the tables and views of `recents.json`, which are the
-    /// connection's, and opens one again with its script.
-    pub recent_sql: Vec<ClosedSql>,
+    /// The tabs closed in this window, newest first, at most
+    /// [`CLOSED_KEPT`] of a kind: Reopen closed tab brings back the last,
+    /// and the start screen lists the SQL editors with the tables and
+    /// views of `recents.json`, which are the connection's.
+    pub closed: Vec<ClosedTab>,
     /// What is typed in the start screen's search, while no tab is open:
     /// the field edits it. Empty shows the recents; anything else shows
     /// the tables and views that match (the `⌘P` index), grouped.
@@ -5294,7 +5296,7 @@ pub enum StartRecent {
     },
     Sql {
         /// Its place in the window's closed editors
-        /// (`Workspace::recent_sql`).
+        /// (`Workspace::closed`).
         closed: usize,
         /// The editor's number: `Query 1`.
         number: u32,
@@ -5304,9 +5306,66 @@ pub enum StartRecent {
     },
 }
 
-/// A SQL editor closed with a script in it, as the start screen offers it
-/// again.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// How many of the tabs closed in a window are remembered, of the SQL
+/// editors and of the tables each: closing tables pushes no script out.
+pub const CLOSED_KEPT: usize = 20;
+
+/// A tab closed in a window, as Reopen closed tab brings it back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosedTab {
+    /// The place it had among the window's tabs.
+    pub at: usize,
+    pub what: ClosedWhat,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum ClosedWhat {
+    Sql(ClosedSql),
+    /// A table or a view: its view, its sort and its filter, and the
+    /// database it is in ([`crate::session::database_of`]). Not its edits.
+    Object {
+        kept: Box<crate::session::KeptTab>,
+        database: String,
+    },
+}
+
+// Hand-written so a filter's values never reach logs or panic messages.
+impl std::fmt::Debug for ClosedWhat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Sql(sql) => f.debug_tuple("Sql").field(sql).finish(),
+            Self::Object { kept, .. } => f.debug_tuple("Object").field(&kept.name).finish(),
+        }
+    }
+}
+
+impl ClosedTab {
+    /// How a command's row names it.
+    pub fn name(&self) -> TabName {
+        match &self.what {
+            ClosedWhat::Sql(sql) => TabName::Query(sql.number),
+            ClosedWhat::Object { kept, .. } => TabName::Object(kept.name.clone()),
+        }
+    }
+}
+
+/// Keeps the newest [`CLOSED_KEPT`] of each kind in `closed`, which has
+/// the newest first.
+pub fn trim_closed(closed: &mut Vec<ClosedTab>) {
+    let (mut scripts, mut objects) = (0, 0);
+    closed.retain(|closed| {
+        let count = match closed.what {
+            ClosedWhat::Sql(_) => &mut scripts,
+            ClosedWhat::Object { .. } => &mut objects,
+        };
+        *count += 1;
+        *count <= CLOSED_KEPT
+    });
+}
+
+/// A SQL editor closed with a script in it, as the start screen and Reopen
+/// closed tab offer it again.
+#[derive(Clone, PartialEq, Eq)]
 pub struct ClosedSql {
     /// The number it had: `Query 1`.
     pub number: u32,
@@ -5316,6 +5375,20 @@ pub struct ClosedSql {
     pub mode: RunMode,
     /// When it was opened, in seconds since the Unix epoch.
     pub opened: u64,
+    /// Clear took it off the start screen's list, and that alone: Reopen
+    /// closed tab still brings it back.
+    pub cleared: bool,
+}
+
+// Hand-written so the SQL text never reaches logs or panic messages.
+impl std::fmt::Debug for ClosedSql {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClosedSql")
+            .field("number", &self.number)
+            .field("text", &format_args!("{} bytes", self.text.len()))
+            .field("mode", &self.mode)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StartRecent {
@@ -7074,6 +7147,20 @@ impl SqlTab {
             .filter(|suggestion| suggestion.with == self.text)
     }
 
+    /// The script as the person has it: the text without a block the
+    /// assistant suggested that is not accepted yet, as a run leaves it
+    /// out. What is kept of the editor once it closes: opened again, it
+    /// would not know the block from the rest.
+    pub fn script(&self) -> std::borrow::Cow<'_, str> {
+        let added = self.suggested().map(|block| block.added.clone());
+        let parts = added
+            .and_then(|added| Some((self.text.get(..added.start)?, self.text.get(added.end..)?)));
+        match parts {
+            Some((before, after)) => format!("{before}{after}").into(),
+            None => self.text.as_str().into(),
+        }
+    }
+
     /// Makes `text` the whole script, as the app does when it fills an
     /// editor. A suggested block was of the script before, and so was
     /// what waited for the editor's undo history: both go.
@@ -7597,7 +7684,7 @@ impl Workspace {
             save_ssh: false,
             needs_ssh_prompt: None,
             pane: Pane::Tree,
-            recent_sql: Vec::new(),
+            closed: Vec::new(),
             start_search: String::new(),
             start_selected: 0,
             focus_start_search: false,
@@ -7844,6 +7931,45 @@ impl Workspace {
     /// Whether the tab in front is the History tab.
     pub fn history_in_front(&self) -> bool {
         self.active_tab.is_some() && self.active_tab == self.history_tab().map(|history| history.id)
+    }
+
+    /// Remembers `tab`, closed at the place `at` of the strip: a table or
+    /// a view, or an editor with a script. An empty one has nothing to
+    /// offer, and History and Agents have a way in of their own.
+    pub fn remember_closed(&mut self, tab: &Tab, at: usize) {
+        let what = match tab {
+            Tab::Sql(sql) => {
+                let text = sql.script();
+                if text.trim().is_empty() {
+                    return;
+                }
+                ClosedWhat::Sql(ClosedSql {
+                    number: sql.number,
+                    text: text.into_owned(),
+                    mode: sql.mode,
+                    opened: sql.opened,
+                    cleared: false,
+                })
+            }
+            Tab::Object(object) => ClosedWhat::Object {
+                kept: Box::new(crate::session::KeptTab::of(object)),
+                database: crate::session::database_of(&self.spec),
+            },
+            Tab::Agents(_) | Tab::History(_) => return,
+        };
+        self.closed.insert(0, ClosedTab { at, what });
+        trim_closed(&mut self.closed);
+    }
+
+    /// Which of `closed` Reopen closed tab brings back: the last, past the
+    /// tables of another database than the window is on now.
+    pub fn last_closed(&self) -> Option<usize> {
+        self.closed.iter().position(|closed| match &closed.what {
+            ClosedWhat::Sql(_) => true,
+            ClosedWhat::Object { database, .. } => {
+                *database == crate::session::database_of(&self.spec)
+            }
+        })
     }
 
     /// The SQL editors, in strip order.

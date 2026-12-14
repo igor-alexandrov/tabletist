@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 17:02-0500\n"
+"POT-Creation-Date: 2026-12-14 07:08-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -2819,6 +2819,10 @@ msgid "Reload schema"
 msgstr "Recarregar esquema"
 
 #: src/app/commands.rs
+msgid "Reopen closed tab"
+msgstr "Reabrir aba fechada"
+
+#: src/app/commands.rs
 msgid "Show row panel"
 msgstr "Mostrar painel da linha"
 
@@ -2908,6 +2912,13 @@ msgstr "Chave copiada"
 #: src/app/redis.rs
 msgid "Value copied"
 msgstr "Valor copiado"
+
+#: src/app/scripts.rs
+#, rust-format
+msgid "Query {n} is over 1 MB: it will not be kept when Tabletist quits."
+msgstr ""
+"A Consulta {n} tem mais de 1 MB: não será mantida quando o Tabletist for "
+"encerrado."
 
 #: src/app/updates.rs src/ui/settings/updates_terminal.rs
 #, rust-format
@@ -3065,6 +3076,10 @@ msgstr "Refazer"
 #: src/menu.rs
 msgid "Reload Schema"
 msgstr "Recarregar esquema"
+
+#: src/menu.rs
+msgid "Reopen Closed Tab"
+msgstr "Reabrir aba fechada"
 
 #: src/menu.rs
 msgid "Review Pending SQL"
@@ -10149,16 +10164,16 @@ msgid "Or: show Connections · open a chosen connection"
 msgstr "Ou: mostrar conexões · abrir uma conexão escolhida"
 
 #: src/ui/settings/mod.rs
-msgid "Per connection, including sort and hidden columns"
-msgstr "Por conexão, incluindo ordenação e colunas ocultas"
-
-#: src/ui/settings/mod.rs
 msgid ""
 "Per connection, on this computer: SQL editor, grid saves, filters and agent "
 "runs. Results are never stored."
 msgstr ""
 "Por conexão, neste computador: editor SQL, gravações na grade, filtros e "
 "execuções de agentes. Os resultados nunca são armazenados."
+
+#: src/ui/settings/mod.rs
+msgid "Per connection: sort, hidden columns, SQL scripts"
+msgstr "Por conexão: ordenação, colunas ocultas, scripts SQL"
 
 #: src/ui/settings/mod.rs
 msgid "Production always uses the full tint"

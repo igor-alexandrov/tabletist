@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-13 17:02-0500\n"
+"POT-Creation-Date: 2026-12-14 07:08-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2762,6 +2762,10 @@ msgid "Export {table}…"
 msgstr ""
 
 #: src/app/commands.rs
+msgid "Reopen closed tab"
+msgstr ""
+
+#: src/app/commands.rs
 msgid "Filter rows"
 msgstr ""
 
@@ -2861,6 +2865,11 @@ msgstr ""
 msgid "Key copied"
 msgstr ""
 
+#: src/app/scripts.rs
+#, rust-format
+msgid "Query {n} is over 1 MB: it will not be kept when Tabletist quits."
+msgstr ""
+
 #: src/app/updates.rs
 #, rust-format
 msgid "{version} available · {key}"
@@ -2918,6 +2927,10 @@ msgstr ""
 
 #: src/menu.rs
 msgid "Close Tab"
+msgstr ""
+
+#: src/menu.rs
+msgid "Reopen Closed Tab"
 msgstr ""
 
 #: src/menu.rs
@@ -9862,7 +9875,7 @@ msgid "Size"
 msgstr ""
 
 #: src/ui/settings/mod.rs
-msgid "Per connection, including sort and hidden columns"
+msgid "Per connection: sort, hidden columns, SQL scripts"
 msgstr ""
 
 #: src/ui/settings/mod.rs

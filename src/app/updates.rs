@@ -721,7 +721,7 @@ impl App {
                         .filter_map(|(at, open)| Some((at, open.as_sql()?)))
                         .map(|(at, sql)| Editor {
                             number: sql.number,
-                            text: sql.text.clone(),
+                            text: sql.script().into_owned(),
                             writes: sql.mode == crate::model::RunMode::ReadWrite,
                             at,
                         })

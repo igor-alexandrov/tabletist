@@ -176,7 +176,7 @@ pub(super) fn small_print(option: OptionId) -> Option<Msgid> {
     match option {
         // As the board writes it, though hiding columns is not built: what
         // the option will cover once it is.
-        OptionId::RestoreTabs => Some(msgid("Per connection, including sort and hidden columns")),
+        OptionId::RestoreTabs => Some(msgid("Per connection: sort, hidden columns, SQL scripts")),
         OptionId::Language => Some(LANGUAGE_PRINT),
         // The board's hint: beside the menu it has no room in the sheet.
         OptionId::OnLaunch => Some(msgid("Or: show Connections · open a chosen connection")),
