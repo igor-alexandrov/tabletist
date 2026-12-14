@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 08:26-0500\n"
+"POT-Creation-Date: 2026-12-14 19:01-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2747,7 +2747,7 @@ msgid_plural "column names"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/app.rs
+#: src/app.rs src/ui/totals.rs
 #, rust-format
 msgid "Copied {what}"
 msgstr ""
@@ -12317,6 +12317,41 @@ msgstr ""
 
 #: src/ui/structure.rs
 msgid "Loading structure…"
+msgstr ""
+
+#. Translators: the sum of the numbers selected, in the footer.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Sum {n}"
+msgstr ""
+
+#. Translators: how many of the selected cells the sum
+#. beside it is of: the others are empty or no number.
+#: src/ui/totals.rs
+#, rust-format
+msgid "{n} of {total} cells"
+msgstr ""
+
+#. Translators: the average of the numbers selected, kept short.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Avg {n}"
+msgstr ""
+
+#. Translators: the smallest of the numbers selected, kept short.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Min {n}"
+msgstr ""
+
+#. Translators: the largest of the numbers selected, kept short.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Max {n}"
+msgstr ""
+
+#: src/ui/totals.rs
+msgid "Click to copy"
 msgstr ""
 
 #: src/ui/workspace.rs

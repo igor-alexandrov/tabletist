@@ -3877,6 +3877,36 @@ fn status_line(
             // before the range gives way: the last hint (the export), then
             // the pane keys, then the rest from the end.
             let gap = 18.0;
+            // What the numbers selected come to, as much of it as fits
+            // `room` beside keys `keys` wide, after the selection's size.
+            // The sum alone has the keys give way. Says the room it took.
+            let totals_text = |ui: &egui::Ui, (x, y): (f32, f32), room: f32, keys: f32| {
+                let totals = match workspace.active_object_tab() {
+                    Some(object) => object.totals(),
+                    None => workspace
+                        .active_sql_tab()
+                        .and_then(crate::model::SqlTab::totals),
+                };
+                let Some(totals) = totals else {
+                    return 0.0;
+                };
+                let fitted = |room: f32| {
+                    let mut pieces = super::totals::pieces(totals, paint, settings);
+                    super::totals::fit(&mut pieces, room - gap, measure(" · "), measure);
+                    pieces
+                };
+                let mut pieces = fitted(room - keys);
+                if pieces.is_empty() {
+                    pieces = fitted(room);
+                    super::totals::sum_alone(&mut pieces);
+                }
+                let said: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+                if said.is_empty() {
+                    return 0.0;
+                }
+                let text = Text::one(&look, role, &said.join(" · "), palette.secondary);
+                widgets::paint_label(ui, x, y, text) + gap
+            };
             let fit = |limit: f32| {
                 pane_hints::giving_way(hints, locale, |shown| {
                     rect.left() + 12.0 + widgets::key_hints_width(ui, shown, gap, &look, &palette)
@@ -3951,9 +3981,10 @@ fn status_line(
                             .space(role, " ")
                             .add(role, &normal, palette.dim)
                     };
-                    if left + widgets::measure(ui, keys())
-                        <= rect.right() - 12.0 - summary_width - gap
-                    {
+                    let keys_width = widgets::measure(ui, keys());
+                    let end = rect.right() - 12.0 - summary_width - gap;
+                    left += totals_text(ui, (left, y), end - left, keys_width);
+                    if left + keys_width <= end {
                         widgets::paint_label(ui, left, y, keys());
                     }
                 } else {
@@ -4035,6 +4066,12 @@ fn status_line(
                 let mut x = left + widgets::paint_label(ui, left, y, mode()) + gap;
                 let text = Text::one(&look, role, held, palette.secondary);
                 x += widgets::paint_label(ui, x, y, text) + gap;
+                // What the line has to say comes before the totals, and
+                // what is pending is never dropped for them.
+                if editing.said.is_none() {
+                    let room = right - x - pending_room - errors_room;
+                    x += totals_text(ui, (x, y), room, widgets::measure(ui, keys()));
+                }
                 x = counts(ui, x);
                 if let Some(said) = &editing.said {
                     // What the line has to say, in place of the keys: why

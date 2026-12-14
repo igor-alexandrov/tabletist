@@ -238,6 +238,21 @@ A selection holds the rows loaded on the page. Filtering, sorting,
 reloading and going to another page end it. A SQL result's rows are
 selected the same way.
 
+With two or more numbers selected, the footer also says their sum, their
+average, the smallest and the largest. Decimals and big integers are added
+exactly; only the average is rounded. :look[In the Omarchy look the status line says them while a visual selection is on.]{omarchy all}
+:look[Click one of the numbers to copy it.]{mac win linux all}
+
+- NULLs are skipped, as are text, dates and booleans. When some of the
+  selected cells did not count, the footer says how many did: `3 of 4 cells`.
+- A table's primary key and foreign keys are left out, as a sum of ids says
+  nothing. A SQL result does not say which of its columns are keys, so there
+  every numeric column counts.
+- A change not yet saved counts as it now reads, and a row marked for
+  deletion still counts.
+- In a narrow window the largest goes first, then the smallest, the average
+  and the sum.
+
 ## Copying
 
 :look[On macOS and Windows, Cmd/Ctrl+C copies the selection with tabs between the values and a line for each row (the selected cell alone, without a selection), and Cmd/Ctrl+Shift+C its rows whole.]{all}:look[:key[Mod+C] copies the selection with tabs between the values and a line for each row (the selected cell alone, without a selection), and :key[Mod+Shift+C] its rows whole.]{mac win linux}

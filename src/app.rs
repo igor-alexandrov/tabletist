@@ -1053,9 +1053,28 @@ impl App {
         }
         self.read_reopened();
         self.format_rows();
+        self.total_selections();
         self.make_reviews();
         // Restart when done goes ahead in the frame the work ended in.
         self.tick_restart();
+    }
+
+    /// Adds up what is selected in the grid in front of each connection,
+    /// once per selection, page or change to it.
+    fn total_selections(&mut self) {
+        for tab in &mut self.tabs {
+            let ConnTabContent::Workspace(workspace) = &mut tab.content else {
+                continue;
+            };
+            let Some(front) = workspace.active_tab else {
+                continue;
+            };
+            if let Some(object) = workspace.object_tab_mut(front) {
+                object.refresh_totals();
+            } else if let Some(sql) = workspace.sql_tab_mut(front) {
+                sql.refresh_totals();
+            }
+        }
     }
 
     /// Formats the row each open row panel shows, once per selection or
