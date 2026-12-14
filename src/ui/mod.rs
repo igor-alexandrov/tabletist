@@ -36,6 +36,8 @@ pub mod cell_editor;
 #[cfg(test)]
 mod changed_settings_tests;
 #[cfg(test)]
+mod closed_tab_tests;
+#[cfg(test)]
 mod comment_tests;
 #[cfg(test)]
 mod complete_tests;
@@ -1775,7 +1777,7 @@ value_tags   = true
             for text in [
                 "STARTUP",
                 "Restore tabs and filters",
-                "Per connection, including sort and hidden columns",
+                "Per connection: sort, hidden columns, SQL scripts",
             ] {
                 assert!(harness.has(text), "{text}");
             }

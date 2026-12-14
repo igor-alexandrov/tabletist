@@ -1531,3 +1531,418 @@ fn the_file_holds_each_window_beside_it_and_the_connections_own_tables() {
     // window's.
     assert_eq!(session.connections[&conn.0].tabs[0].name, "books");
 }
+
+// The SQL editors across a quit (`scripts.json`).
+
+/// The newest scripts.json the app sent to be written.
+fn written_scripts(app: &App) -> Option<crate::scripts::Scripts> {
+    let path = app.dirs.scripts_file();
+    app.backend
+        .sent
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            Command::Save {
+                path: to,
+                file: StateFile::Scripts(scripts),
+            } if *to == path => Some(scripts.clone()),
+            _ => None,
+        })
+}
+
+/// Quits as the window does, and writes what the backend would.
+fn quit(app: &mut App) {
+    app.save_session();
+    app.save_scripts();
+    write_files(app);
+    save_written(app, |_| {});
+    write_scripts(app);
+}
+
+fn write_scripts(app: &App) {
+    let scripts = written_scripts(app).expect("scripts.json was sent");
+    scripts.save(&app.dirs.scripts_file()).unwrap();
+}
+
+/// The SQL editors of the `index`th window: number, text and mode.
+fn editors(app: &App, index: usize) -> Vec<(u32, String, RunMode)> {
+    app.workspace(app.tabs[index].id)
+        .unwrap()
+        .sql_tabs()
+        .map(|sql| (sql.number, sql.text.clone(), sql.mode))
+        .collect()
+}
+
+fn editor(number: u32, text: &str, mode: RunMode) -> (u32, String, RunMode) {
+    (number, text.to_owned(), mode)
+}
+
+fn set_mode(app: &mut App, tab: ConnTabId, id: TabId, mode: RunMode) {
+    app.sql_tab_mut(tab, id).unwrap().mode = mode;
+}
+
+/// Whether the app sent anything to a server but a connect.
+fn ran(app: &App) -> bool {
+    app.backend
+        .sent
+        .iter()
+        .any(|command| matches!(command, Command::RunSql { .. }))
+}
+
+#[test]
+fn a_quit_keeps_each_sql_editor_in_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = bookshop(&mut app, "Bookshop");
+    let tab = open_window(&mut app, &conn);
+    let first = add_sql(&mut app, tab, "SELECT 1");
+    set_mode(&mut app, tab, first, RunMode::ReadOnly);
+    books(&mut app, tab, "book_covers");
+    let second = add_sql(&mut app, tab, "UPDATE books SET price = 1");
+    set_mode(&mut app, tab, second, RunMode::ReadWrite);
+    app.apply(Action::CloseTab { tab, id: first });
+    let third = add_sql(&mut app, tab, "");
+    set_mode(&mut app, tab, third, RunMode::ReadOnly);
+    books(&mut app, tab, "publishers");
+    app.workspace_mut(tab).unwrap().active_tab = Some(second);
+    quit(&mut app);
+
+    let mut app = start(dir.path());
+    assert_eq!(
+        editors(&app, 0),
+        [
+            editor(2, "UPDATE books SET price = 1", RunMode::ReadWrite),
+            editor(3, "", RunMode::ReadOnly),
+        ]
+    );
+    let tab = app.tabs[0].id;
+    let workspace = app.workspace(tab).unwrap();
+    let kinds: Vec<bool> = workspace
+        .tabs
+        .iter()
+        .map(|t| t.as_sql().is_some())
+        .collect();
+    assert_eq!(kinds, [false, true, true, false]);
+    let front = workspace.active_tab.and_then(|id| workspace.sql_tab(id));
+    assert_eq!(front.map(|sql| sql.number), Some(2));
+    assert_eq!(workspace.next_query, 4, "new ones count on");
+    connected_to(&mut app, tabletist_db::Driver::Sqlite);
+    assert!(!ran(&app), "nothing runs by itself");
+}
+
+/// A state directory from before scripts were kept.
+#[test]
+fn a_session_with_no_scripts_beside_it_opens_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = bookshop(&mut app, "Bookshop");
+    let tab = open_window(&mut app, &conn);
+    books(&mut app, tab, "book_covers");
+    add_sql(&mut app, tab, "SELECT 1");
+    app.save_session();
+    write_files(&app);
+    save_written(&app, |_| {});
+    let app = start(dir.path());
+    assert_eq!(tables(&app, 0), ["book_covers"]);
+    assert!(editors(&app, 0).is_empty());
+}
+
+#[test]
+fn a_kept_editor_never_comes_back_able_to_write_to_production() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = bookshop(&mut app, "Bookshop");
+    let tab = open_window(&mut app, &conn);
+    let id = add_sql(&mut app, tab, "DELETE FROM books");
+    set_mode(&mut app, tab, id, RunMode::ReadWrite);
+    quit(&mut app);
+    // Made production since, and opened for writing.
+    let mut saved = app.connections.get(&conn).unwrap().clone();
+    saved.environment = crate::env::Environment::Production;
+    app.connections.upsert(saved);
+    write_files(&app);
+    let mut app = start(dir.path());
+    connected_to(&mut app, tabletist_db::Driver::Sqlite);
+    assert_eq!(
+        editors(&app, 0),
+        [editor(1, "DELETE FROM books", RunMode::ReadOnly)]
+    );
+}
+
+#[test]
+fn a_kept_editor_runs_read_only_on_a_read_only_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = bookshop(&mut app, "Bookshop");
+    let tab = open_window(&mut app, &conn);
+    let id = add_sql(&mut app, tab, "DELETE FROM books");
+    set_mode(&mut app, tab, id, RunMode::ReadWrite);
+    quit(&mut app);
+    let mut app = start(dir.path());
+    let tab = app.tabs[0].id;
+    let workspace = app.workspace_mut(tab).unwrap();
+    workspace.access = tabletist_db::Access::ReadOnly;
+    let workspace = app.workspace(tab).unwrap();
+    let sql = workspace.sql_tabs().next().unwrap();
+    assert_eq!(workspace.run_mode(sql), RunMode::ReadOnly);
+}
+
+#[test]
+fn each_window_takes_the_editors_it_had_at_the_quit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    quit_with_two_windows(&mut app, "bookshop_test");
+    let (first, second) = (app.tabs[0].id, app.tabs[1].id);
+    add_sql(&mut app, first, "SELECT 'first'");
+    add_sql(&mut app, second, "SELECT 'second'");
+    quit(&mut app);
+    let app = start(dir.path());
+    assert_eq!(
+        sql_texts(&app),
+        [vec!["SELECT 'first'"], vec!["SELECT 'second'"]]
+    );
+}
+
+/// Closing a connection by accident costs no script either, and the
+/// scripts of two windows come back in the one that opens.
+#[test]
+fn a_connection_opened_again_has_the_scripts_of_its_closed_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = bookshop(&mut app, "Bookshop");
+    let first = open_window(&mut app, &conn);
+    add_sql(&mut app, first, "SELECT 'first'");
+    let second = open_window(&mut app, &conn);
+    add_sql(&mut app, second, "SELECT 'second'");
+    app.apply(Action::CloseConnTab(second));
+    app.apply(Action::CloseConnTab(first));
+    let tab = open_window(&mut app, &conn);
+    let index = app.tab_index(tab).unwrap();
+    let read = |app: &App, index| -> Vec<(u32, String)> {
+        let editors = editors(app, index).into_iter();
+        editors.map(|(number, text, _)| (number, text)).collect()
+    };
+    let both = [
+        (1, "SELECT 'first'".to_owned()),
+        (2, "SELECT 'second'".to_owned()),
+    ];
+    assert_eq!(read(&app, index), both);
+    // Once: a second window beside it opens with none.
+    let beside = open_window(&mut app, &conn);
+    assert!(editors(&app, app.tab_index(beside).unwrap()).is_empty());
+    // And across a quit after which nothing opens by itself.
+    app.apply(Action::CloseConnTab(tab));
+    app.apply(Action::CloseConnTab(beside));
+    quit(&mut app);
+    let mut app = start(dir.path());
+    let tab = open_window(&mut app, &conn);
+    assert_eq!(read(&app, app.tab_index(tab).unwrap()), both);
+}
+
+#[test]
+fn scripts_of_windows_a_launch_does_not_open_wait_for_their_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = bookshop(&mut app, "Bookshop");
+    let tab = open_window(&mut app, &conn);
+    add_sql(&mut app, tab, "SELECT 1");
+    app.apply(Action::SetOption(crate::settings::OptionValue::OnLaunch(
+        crate::settings::Launch::Connections,
+    )));
+    quit(&mut app);
+    let mut app = start(dir.path());
+    assert_eq!(windows(&app), vec![None]);
+    // A quit before it opens loses nothing.
+    quit(&mut app);
+    let mut app = start(dir.path());
+    let tab = open_window(&mut app, &conn);
+    let index = app.tab_index(tab).unwrap();
+    assert_eq!(editors(&app, index)[0].1, "SELECT 1");
+}
+
+#[test]
+fn with_restore_off_no_script_is_kept_or_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = bookshop(&mut app, "Bookshop");
+    let tab = open_window(&mut app, &conn);
+    add_sql(&mut app, tab, "SELECT 'secret'");
+    quit(&mut app);
+    assert!(app.dirs.scripts_file().exists());
+    app.apply(Action::SetOption(
+        crate::settings::OptionValue::RestoreTabs(false),
+    ));
+    quit(&mut app);
+    assert!(!app.dirs.scripts_file().exists(), "the file goes");
+    let app = start(dir.path());
+    assert!(editors(&app, 0).is_empty());
+}
+
+#[test]
+fn deleting_a_connection_deletes_its_scripts_from_the_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let (kept, gone) = (bookshop(&mut app, "Bookshop"), bookshop(&mut app, "Depot"));
+    let tab = open_window(&mut app, &kept);
+    add_sql(&mut app, tab, "SELECT 'kept'");
+    let open = open_window(&mut app, &gone);
+    add_sql(&mut app, open, "SELECT 'secret, open'");
+    let closed = open_window(&mut app, &gone);
+    add_sql(&mut app, closed, "SELECT 'secret, closed'");
+    app.apply(Action::CloseConnTab(closed));
+    quit(&mut app);
+    let text = |app: &App| std::fs::read_to_string(app.dirs.scripts_file()).unwrap();
+    assert!(text(&app).contains("secret, open") && text(&app).contains("secret, closed"));
+    app.apply(Action::DeleteConnection(gone));
+    write_scripts(&app);
+    assert!(text(&app).contains("kept"));
+    assert!(!text(&app).contains("secret"));
+    // And nothing puts them back as its open window closes.
+    app.apply(Action::CloseConnTab(open));
+    quit(&mut app);
+    assert!(!text(&app).contains("secret"));
+}
+
+/// The app crashed: nothing was written at a quit.
+#[test]
+fn a_script_is_written_while_the_person_types() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = bookshop(&mut app, "Bookshop");
+    let tab = open_window(&mut app, &conn);
+    let id = add_sql(&mut app, tab, "SELECT 1");
+    let start_at = std::time::Instant::now();
+    assert_eq!(app.tick_scripts(start_at), None, "not in a test by itself");
+    app.keep_scripts();
+    let pause = super::scripts::PAUSE;
+    assert_eq!(app.tick_scripts(start_at), Some(pause));
+    app.sql_tab_mut(tab, id).unwrap().text = "SELECT 12".into();
+    let half = start_at + pause / 2;
+    assert_eq!(
+        app.tick_scripts(half),
+        Some(pause / 2),
+        "typing on waits no longer"
+    );
+    assert!(written_scripts(&app).is_none());
+    assert_eq!(app.tick_scripts(start_at + pause), None);
+    write_files(&app);
+    write_scripts(&app);
+    let sent = app.backend.sent.len();
+    assert_eq!(app.tick_scripts(start_at + pause * 5), None);
+    assert_eq!(
+        app.backend.sent.len(),
+        sent,
+        "nothing changed, nothing written"
+    );
+
+    let mut app = start(dir.path());
+    let tab = open_window(&mut app, &conn);
+    let index = app.tab_index(tab).unwrap();
+    assert_eq!(editors(&app, index)[0].1, "SELECT 12");
+}
+
+#[test]
+fn a_script_too_long_to_keep_is_told_of_once_and_the_others_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = bookshop(&mut app, "Bookshop");
+    let tab = open_window(&mut app, &conn);
+    add_sql(&mut app, tab, &"x".repeat(crate::scripts::LONGEST + 1));
+    add_sql(&mut app, tab, &"y".repeat(crate::scripts::LONGEST));
+    // Its words as they are: the terminal look, Linux's, lower-cases them.
+    app.look = crate::theme::Look::macos();
+    app.keep_scripts();
+    let now = std::time::Instant::now();
+    app.tick_scripts(now);
+    assert_eq!(
+        app.said.take().as_deref(),
+        Some("Query 1 is over 1 MB: it will not be kept when Tabletist quits.")
+    );
+    app.tick_scripts(now);
+    assert_eq!(app.said, None);
+    quit(&mut app);
+    let app = start(dir.path());
+    let numbers: Vec<u32> = editors(&app, 0).iter().map(|editor| editor.0).collect();
+    assert_eq!(numbers, [2]);
+}
+
+#[test]
+fn a_write_that_keeps_failing_is_told_of_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let failed = |app: &mut App, result: Result<(), String>| {
+        app.notice = None;
+        app.apply(Action::Backend(Event::Saved {
+            path: app.dirs.scripts_file(),
+            result,
+        }));
+        app.notice.is_some()
+    };
+    assert!(failed(&mut app, Err("disk full".into())));
+    assert!(!failed(&mut app, Err("disk full".into())));
+    assert!(!failed(&mut app, Ok(())));
+    assert!(failed(&mut app, Err("disk full".into())));
+}
+
+/// With nothing typed since, what a failed write held is written again
+/// until it is on disk.
+#[test]
+fn a_write_that_failed_is_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = bookshop(&mut app, "Bookshop");
+    let tab = open_window(&mut app, &conn);
+    add_sql(&mut app, tab, "SELECT 1");
+    app.keep_scripts();
+    let (pause, retry) = (super::scripts::PAUSE, super::scripts::RETRY);
+    let writes = |app: &App| {
+        let sent = app.backend.sent.iter();
+        sent.filter(|command| {
+            matches!(
+                command,
+                Command::Save {
+                    file: StateFile::Scripts(_),
+                    ..
+                }
+            )
+        })
+        .count()
+    };
+    let saved = |app: &mut App, result: Result<(), String>| {
+        let path = app.dirs.scripts_file();
+        app.apply(Action::Backend(Event::Saved { path, result }));
+    };
+    let mut now = std::time::Instant::now();
+    app.tick_scripts(now);
+    now += pause;
+    app.tick_scripts(now);
+    assert_eq!(writes(&app), 1);
+    for tries in 2..4 {
+        saved(&mut app, Err("disk full".into()));
+        assert_eq!(app.tick_scripts(now), Some(retry));
+        now += retry;
+        app.tick_scripts(now);
+        assert_eq!(writes(&app), tries);
+    }
+    saved(&mut app, Ok(()));
+    assert_eq!(app.tick_scripts(now + retry), None);
+    assert_eq!(writes(&app), 3, "on disk: written no more");
+}
+
+/// A relaunch after an update finds both files: the editors once.
+#[test]
+fn a_relaunch_puts_back_no_sql_editor_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = bookshop(&mut app, "Bookshop");
+    let tab = open_window(&mut app, &conn);
+    add_sql(&mut app, tab, "SELECT 1");
+    app.save_scripts();
+    write_scripts(&app);
+    let mut app = restart_and_relaunch(app, dir.path());
+    assert_eq!(sql_texts(&app), [vec!["SELECT 1"]]);
+    let tab = app.tabs[0].id;
+    app.apply(Action::CloseConnTab(tab));
+    let tab = open_window(&mut app, &conn);
+    assert_eq!(editors(&app, app.tab_index(tab).unwrap()).len(), 1);
+}

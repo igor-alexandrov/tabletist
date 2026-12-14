@@ -108,10 +108,10 @@ fn the_pane_lists_every_row_of_the_look_with_its_defaults() {
     for said in [
         "Find any object, Global, Command P",
         "History, Global, Command Y",
-        // A command nothing answers yet keeps its keys, and says so.
-        "Reopen closed tabs, Global, Shift Command T, not built yet",
+        "Reopen closed tabs, Global, Shift Command T",
         "New SQL editor tab, Global, Command T",
         "Format SQL or JSON, Editor, Shift Command F",
+        // A command nothing answers yet keeps its keys, and says so.
         "Explain analyze, Editor, Option Command E, not built yet",
         // No key, and one can be given.
         "Compare with previous run, Editor, not set, not built yet",
@@ -534,7 +534,8 @@ fn omarchy_lists_its_rows_by_group_with_its_keys() {
         "find any object, global, ctrl+p",
         "history, global, :history",
         "new sql editor tab, global, ctrl+t",
-        "reopen closed tabs, start, u, not built yet",
+        "reopen closed tabs, global, ctrl+shift+t",
+        "reopen closed tabs, start, u",
         "delete row, grid, dd",
         "save changes, grid, :w or ctrl+s",
     ] {

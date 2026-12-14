@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 07:42-0500\n"
+"POT-Creation-Date: 2026-12-14 08:26-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -2820,6 +2820,10 @@ msgid "Reload schema"
 msgstr "Обновить схему"
 
 #: src/app/commands.rs
+msgid "Reopen closed tab"
+msgstr "Открыть закрытую вкладку снова"
+
+#: src/app/commands.rs
 msgid "Show row panel"
 msgstr "Показать панель строки"
 
@@ -2911,6 +2915,11 @@ msgstr "Ключ скопирован"
 #: src/app/redis.rs
 msgid "Value copied"
 msgstr "Значение скопировано"
+
+#: src/app/scripts.rs
+#, rust-format
+msgid "Query {n} is over 1 MB: it will not be kept when Tabletist quits."
+msgstr "Запрос {n} больше 1 МБ: он не сохранится при выходе из Tabletist."
 
 #: src/app/updates.rs src/ui/settings/updates_terminal.rs
 #, rust-format
@@ -3068,6 +3077,10 @@ msgstr "Повторить"
 #: src/menu.rs
 msgid "Reload Schema"
 msgstr "Обновить схему"
+
+#: src/menu.rs
+msgid "Reopen Closed Tab"
+msgstr "Открыть закрытую вкладку снова"
 
 #: src/menu.rs
 msgid "Review Pending SQL"
@@ -10339,16 +10352,16 @@ msgid "Or: show Connections · open a chosen connection"
 msgstr "Или: показать подключения · открыть выбранное подключение"
 
 #: src/ui/settings/mod.rs
-msgid "Per connection, including sort and hidden columns"
-msgstr "Для каждого подключения, включая сортировку и скрытые столбцы"
-
-#: src/ui/settings/mod.rs
 msgid ""
 "Per connection, on this computer: SQL editor, grid saves, filters and agent "
 "runs. Results are never stored."
 msgstr ""
 "Для каждого подключения, на этом компьютере: редактор SQL, сохранения из "
 "таблицы, фильтры и запуски агентов. Результаты не хранятся."
+
+#: src/ui/settings/mod.rs
+msgid "Per connection: sort, hidden columns, SQL scripts"
+msgstr "Для каждого подключения: сортировка, скрытые столбцы, скрипты SQL"
 
 #: src/ui/settings/mod.rs
 msgid "Production always uses the full tint"
