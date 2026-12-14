@@ -139,7 +139,7 @@ pub enum Style {
     Tag(usize),
     /// A JSON document with this many keys: a `{ n }` chip, then the text.
     Json(usize),
-    /// A colour (`#3a7bd5`): a swatch of it, then the text.
+    /// A colour (`#3a7bd5`, `rgb(58 123 213)`): a swatch of it, then the text.
     Color(egui::Color32),
     /// Text that stands for what the cell holds rather than being it (`''`
     /// for an empty string, a mark for each space of a blank one, `{}` for
@@ -527,7 +527,7 @@ const SWATCH_GAP: f32 = 6.0;
 /// The colour a text value names, for a swatch beside it.
 pub fn swatch_color(value: &tabletist_db::Value) -> Option<egui::Color32> {
     match value {
-        tabletist_db::Value::Text(text) => crate::format::hex_color(text)
+        tabletist_db::Value::Text(text) => crate::css_color::parse(text)
             .map(|[r, g, b, a]| egui::Color32::from_rgba_unmultiplied(r, g, b, a)),
         _ => None,
     }
