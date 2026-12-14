@@ -2460,3 +2460,71 @@ fn y_copies_and_esc_goes_back_to_the_ask_line() {
     harness.settle();
     assert_eq!(sql(&harness, tab, id).ask.as_ref().unwrap().line, "coversy");
 }
+
+#[test]
+fn a_y_before_the_preview_answers_types_and_closes_the_card() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    what_is_sent_of(&mut harness, "covers");
+    assert!(says(&mut harness, "reading the schema…"));
+    letter(&mut harness, Key::Y, "y");
+    harness.settle();
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.line, "coversy");
+    assert_eq!(ask.sent, None);
+    assert_eq!(harness.copied, None);
+}
+
+#[test]
+fn the_y_key_that_types_another_letter_types_it() {
+    // A Cyrillic layout: the key where y is types н.
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    letter(&mut harness, Key::Y, "н");
+    harness.settle();
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.line, "coversн");
+    assert_eq!(ask.sent, None);
+    assert_eq!(harness.copied, None);
+}
+
+#[test]
+fn the_card_closes_when_the_ask_line_lets_go_of_the_keyboard() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    assert!(says(&mut harness, "y copy full payload"));
+    click_the_script(&mut harness);
+    assert!(!field_has_keyboard(&harness, tab, id));
+    assert_eq!(sql(&harness, tab, id).ask.as_ref().unwrap().sent, None);
+    assert!(!says(&mut harness, "y copy full payload"));
+    assert!(!says(&mut harness, "this request will send"));
+}
+
+#[test]
+fn enter_from_the_card_sends_the_request_and_closes_it() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    harness.press(Key::Enter, Modifiers::NONE);
+    let sent: Vec<String> = asks(&harness)
+        .into_iter()
+        .map(|(_, _, line)| line)
+        .collect();
+    assert_eq!(sent, ["covers"]);
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.sent, None);
+    assert!(matches!(ask.phase, AskPhase::Waiting { .. }));
+    assert!(!says(&mut harness, "this request will send"));
+}
+
+#[test]
+fn a_click_outside_closes_what_is_sent() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    assert!(says(&mut harness, "This request will send"));
+    click_the_script(&mut harness);
+    assert_eq!(sql(&harness, tab, id).ask.as_ref().unwrap().sent, None);
+    assert!(!says(&mut harness, "This request will send"));
+}

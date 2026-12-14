@@ -1583,38 +1583,55 @@ pub(super) fn terminal_rows(
     ((ASK_ROW + above).min(pane.height().max(0.0)), actions)
 }
 
-/// Omarchy's "what is sent" card reads its own key before the field
-/// does: a fresh `y` copies the body it shows, and types nothing in the
-/// line. Its Esc is the field's (`field_keys`), which closes the card and
-/// keeps the keyboard in the line.
+/// Omarchy's "what is sent" card reads its own keys before the field
+/// does. A fresh `y` that types a `y`, and nothing else in its frame,
+/// copies the body it shows and types nothing in the line; any other
+/// press is the line's, whose change closes the card, as one while the
+/// card reads or says why it could not. Its Esc is the field's
+/// (`field_keys`), which closes the card and keeps the keyboard in the
+/// line. Where the line has let go of the keyboard (it went to the
+/// script), the card's keys are no one's: it closes.
 fn sent_keys(ui: &Ui, ask: &crate::model::Ask, skin: &Skin<'_>, actions: &mut Vec<Action>) {
     let Some(sent) = &ask.sent else {
         return;
     };
-    if !has_keys(ui, field_id(skin.tab, skin.id)) {
+    let field = field_id(skin.tab, skin.id);
+    let held = ui.memory(|memory| memory.has_focus(field) || memory.had_focus_last_frame(field));
+    if !held && !ask.focus {
+        actions.push(skin.close_what_is_sent());
         return;
     }
-    let fresh = |event: &egui::Event| {
-        matches!(
-            event,
-            egui::Event::Key {
-                key: Key::Y,
-                pressed: true,
-                repeat: false,
-                modifiers,
-                ..
-            } if modifiers.is_none()
-        )
-    };
+    if !matches!(sent, WhatIsSent::Shown(_)) || !has_keys(ui, field) {
+        return;
+    }
     let copy = ui.input_mut(|input| {
-        let fresh = input.events.iter().any(fresh);
-        let pressed = input.consume_key(Modifiers::NONE, Key::Y);
-        input
-            .events
-            .retain(|event| !matches!(event, egui::Event::Text(text) if text == "y"));
-        pressed && fresh
+        let fresh = input.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key {
+                    key: Key::Y,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } if modifiers.is_none()
+            )
+        });
+        let mut texts = input.events.iter().filter_map(|event| match event {
+            egui::Event::Text(text) => Some(text.as_str()),
+            _ => None,
+        });
+        let typed_y = texts.next() == Some("y") && texts.next().is_none();
+        let copy = fresh && typed_y;
+        if copy {
+            input.consume_key(Modifiers::NONE, Key::Y);
+            input
+                .events
+                .retain(|event| !matches!(event, egui::Event::Text(_)));
+        }
+        copy
     });
-    if copy && matches!(sent, WhatIsSent::Shown(_)) {
+    if copy {
         let (tab, sql_tab) = (skin.tab, skin.id);
         actions.push(Action::CopyAskPayload { tab, sql_tab });
     }
