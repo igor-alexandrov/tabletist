@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 08:26-0500\n"
+"POT-Creation-Date: 2026-12-14 19:01-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -35,13 +35,13 @@ msgid "yesterday"
 msgstr "вчера"
 
 #: crates/tabletist-core/src/connections.rs
-#: crates/tabletist-core/src/recents.rs
+#: crates/tabletist-core/src/recents.rs src/ui/id_time.rs
 #, rust-format
 msgid "{n} h ago"
 msgstr "{n} ч назад"
 
 #: crates/tabletist-core/src/connections.rs
-#: crates/tabletist-core/src/recents.rs
+#: crates/tabletist-core/src/recents.rs src/ui/id_time.rs
 #, rust-format
 msgid "{n} min ago"
 msgstr "{n} мин назад"
@@ -7684,6 +7684,34 @@ msgid ""
 msgstr ""
 "Сервер {host}:{port} предъявил ключ, которого этот компьютер ещё не видел. "
 "Прежде чем доверять ему, сравните его отпечаток с отпечатком сервера."
+
+#. Translators: when the row's identifier (a UUIDv7, a ULID) was
+#. made: "Created 13 Dec 2026, 09:30 · 3 days ago".
+#: src/ui/id_time.rs
+#, rust-format
+msgid "Created {day}, {time} · {ago}"
+msgstr "Создано: {day}, {time} · {ago}"
+
+#: src/ui/id_time.rs
+msgctxt "date line"
+msgid "just now"
+msgstr "только что"
+
+#: src/ui/id_time.rs
+#, rust-format
+msgid "{count} month ago"
+msgid_plural "{count} months ago"
+msgstr[0] "{count} месяц назад"
+msgstr[1] "{count} месяца назад"
+msgstr[2] "{count} месяцев назад"
+
+#: src/ui/id_time.rs
+#, rust-format
+msgid "{count} year ago"
+msgid_plural "{count} years ago"
+msgstr[0] "{count} год назад"
+msgstr[1] "{count} года назад"
+msgstr[2] "{count} лет назад"
 
 #: src/ui/json_view.rs
 msgid "(Copy gives the whole value.)"
