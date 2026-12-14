@@ -574,6 +574,8 @@ commands! {
     Reload = "reload",
     FilterBar = "filter_bar",
     WhereFilter = "where_filter",
+    FilterByValue = "filter_by_value",
+    FilterOutValue = "filter_out_value",
     PreviousPage = "previous_page",
     NextPage = "next_page",
     Help = "help",
@@ -1087,6 +1089,8 @@ impl Command {
             C::Reload => info(msgid("Reload"), "Reload", Navigation),
             C::FilterBar => info(msgid("Filter bar"), "", Navigation),
             C::WhereFilter => info(msgid("Filter with a WHERE line"), "", Navigation),
+            C::FilterByValue => info(msgid("Filter by the cell's value"), "", Navigation),
+            C::FilterOutValue => info(msgid("Filter out the cell's value"), "", Navigation),
             C::PreviousPage => info(msgid("Previous page"), "", Navigation),
             C::NextPage => info(msgid("Next page"), "", Navigation),
             C::Help => info(msgid("Help, all keys"), "Help, all keys", Navigation),
@@ -2037,6 +2041,19 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("ctrl+f")]).any(),
         ),
         bind(C::WhereFilter, GRID, NONE, keys(&[k("/")])),
+        // The condition of the cursor's cell, beside the bar's own key.
+        bind(
+            C::FilterByValue,
+            GRID,
+            keys(&[k("cmd+shift+f")]),
+            keys(&[k("gf")]),
+        ),
+        bind(
+            C::FilterOutValue,
+            GRID,
+            keys(&[k("cmd+alt+f")]),
+            keys(&[k("gF")]),
+        ),
         bind(
             C::PreviousPage,
             GRID,

@@ -150,6 +150,8 @@ takes what you type (:key[Mod+P] opens the same search from anywhere):
 | Mod+Left, Mod+Right | First and last column |
 | Mod+Alt+Left and Right | Previous and next page |
 | Mod+F | Filter bar |
+| Mod+Shift+F | [Filter by the cell's value](/tabletist/browsing-data/#filter-by-a-cells-value) |
+| Mod+Alt+F | Filter out the cell's value |
 | Mod+R | Reload |
 | Mod+. | Cancel the running query |
 | Mod+I | Open the row panel, with the keyboard on its fields. :key[Esc] goes back to the rows |
@@ -460,6 +462,7 @@ With the search open, the matches replace the start lists:
 | Ctrl+Alt+Left and Right | Previous and next page |
 | `/` | Filter with a WHERE line |
 | Ctrl+F | Filter bar |
+| `gf`, `gF` | [Filter by the cell's value](/tabletist/browsing-data/#filter-by-a-cells-value), or filter it out |
 | `gd` | Follow the selected foreign key. On a row whose delete a foreign key refused, open the rows that hold it |
 | `ga` | Show the Agents tab |
 | `v` then `y` | Copy the cell |
