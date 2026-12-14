@@ -214,6 +214,13 @@ fn body(asked: &Asked) -> serde_json::Value {
     })
 }
 
+/// The request's body as it goes to the provider, laid out to be read:
+/// what "Copy full payload" copies. The key is a header, never part of
+/// it.
+pub fn payload(asked: &Asked) -> String {
+    serde_json::to_string_pretty(&body(asked)).unwrap_or_default()
+}
+
 /// Asks the provider at `base` for a statement, with `key`. Blocks for up
 /// to `timeout`.
 pub fn ask(base: &str, key: &str, asked: &Asked, timeout: Duration) -> Result<Answer, AskFailed> {
@@ -301,6 +308,16 @@ mod tests {
         let (url, server) = serve_once(response, Duration::ZERO);
         let result = ask(&base(&url), "sk-test", asked, TIMEOUT);
         (result, server.join().unwrap())
+    }
+
+    #[test]
+    fn the_payload_is_the_body_that_is_sent_and_holds_no_key() {
+        let asked = asked();
+        let payload = payload(&asked);
+        let parsed: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(parsed, body(&asked));
+        assert!(payload.contains('\n'), "pretty, to be read");
+        assert!(!payload.contains("x-api-key"));
     }
 
     #[test]

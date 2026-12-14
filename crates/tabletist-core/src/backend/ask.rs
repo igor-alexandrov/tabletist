@@ -1383,6 +1383,7 @@ mod tests {
                 sent: Sent {
                     text: "table main.secret_seven\n".into(),
                     tables: vec![table("secret_seven")],
+                    columns: vec![1],
                     names: 1,
                     left_out: vec![table("secret_eight")],
                     masked: vec!["secret_seven.secret_nine".into()],

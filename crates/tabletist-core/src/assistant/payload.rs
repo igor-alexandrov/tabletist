@@ -41,6 +41,8 @@ pub struct Sent {
     pub text: String,
     /// The tables whose columns went.
     pub tables: Vec<ObjectRef>,
+    /// How many columns of each of `tables` went, in their order.
+    pub columns: Vec<usize>,
     /// How many table names went beside them: the names listed, without
     /// those of `tables`.
     pub names: usize,
@@ -56,6 +58,7 @@ impl std::fmt::Debug for Sent {
         f.debug_struct("Sent")
             .field("text", &self.text.len())
             .field("tables", &self.tables.len())
+            .field("columns", &self.columns.len())
             .field("names", &self.names)
             .field("left_out", &self.left_out.len())
             .field("masked", &self.masked.len())
@@ -185,6 +188,7 @@ pub fn schema(
             text.push('\n');
         }
         sent.tables.push(object.clone());
+        sent.columns.push(table.structure.columns.len());
     }
     // A table whose columns went is counted once, as a table.
     let beside = |object: &&&ObjectRef| !sent.tables.contains(**object);
@@ -296,6 +300,25 @@ mod tests {
         };
         let masked: Vec<ColumnName> = masked.iter().map(|entry| entry.parse().unwrap()).collect();
         Hidden::masking(Dialect::Postgres, &catalog, &tables, &masked)
+    }
+
+    #[test]
+    fn each_table_sent_says_how_many_columns_went() {
+        let six = [
+            ("id", "bigint"),
+            ("title", "text"),
+            ("width", "int"),
+            ("height", "int"),
+            ("url", "text"),
+            ("publisher_id", "bigint"),
+        ];
+        let tables = [
+            table("public", "book_covers", &six),
+            table("public", "publishers", &six[..4]),
+        ];
+        let sent = schema(&server(), &[], &tables, &hidden(Tables::All, &[]));
+        assert_eq!(sent.tables.len(), sent.columns.len());
+        assert_eq!(sent.columns, vec![6, 4]);
     }
 
     #[test]
