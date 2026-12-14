@@ -2849,11 +2849,14 @@ fn value_of(
             )
         }
     });
-    // A tag's value in its text colour: the grid's chips stay in the grid.
     // A tag's value in its colours. In a field that is one control it is
     // the grid's chip, as the design draws it there; a value that is read,
-    // and the terminal look's, is its text in the tag's colour.
-    let tagged = tag.map(|style| crate::ui::value_tags::style_colors(style, look, palette));
+    // and the terminal look's, is its text in the tag's colour. A colour is
+    // a colour before it is a tag, as in the grid.
+    let swatch = crate::ui::grid::swatch_color(value);
+    let tagged = tag
+        .filter(|_| swatch.is_none())
+        .map(|style| crate::ui::value_tags::style_colors(style, look, palette));
     if let (Some((ink, Some(fill))), true, None) = (tagged, whole && !long, color) {
         ui.add_space(pad);
         let place = tag_chip(ui, read, (ink, fill), role, look);
@@ -2866,7 +2869,7 @@ fn value_of(
     ui.add_space(pad);
     ui.horizontal_top(|ui| {
         // A colour (`#3a7bd5`) leads with a swatch of it, on the first line.
-        if let Some(swatch) = crate::ui::grid::swatch_color(value) {
+        if let Some(swatch) = swatch {
             let (place, _) =
                 ui.allocate_exact_size(vec2(SWATCH, line_of(ui, role, look)), Sense::hover());
             crate::ui::grid::paint_swatch(

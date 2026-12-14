@@ -8,6 +8,7 @@
 mod agents;
 mod assistant;
 mod assistant_terminal;
+mod changed_sheet;
 mod file_pane;
 mod keyboard;
 mod keyboard_sheet;
@@ -30,7 +31,7 @@ use crate::keymap::{Command, Keymap, Layout, Scope, Spelled, Stroke};
 use crate::model::{Action, AgentsView, Dialog, SettingsDialog, SettingsPane, SettingsRow};
 use crate::settings::{
     AiKeyFrom, Autocomplete, Commas, EditorKeys, EnvBar, Idle, KeywordCase, Language, Launch,
-    LineNumbers, LookChoice, Mode, NewTab, OptionId, OptionValue, RowHeight, RunScope, Settings,
+    LineNumbers, LookChoice, NewTab, OptionId, OptionValue, RowHeight, RunScope, Settings,
     TableList, Theme, ThemeChoice, Timestamps, UpdateCheck, Zone,
 };
 
@@ -462,22 +463,20 @@ pub(super) fn is_on(value: &OptionValue) -> bool {
 /// not set, the look as it is drawn, and the theme as the look reads it:
 /// a value of the other looks' is the desktop followed.
 pub(super) fn shown(app: &App) -> Settings {
-    let mut settings = app.settings.clone();
-    settings.look = Some(LookChoice::of(app.look.terminal));
+    let mut settings = shown_in(&app.settings, &app.look);
     settings.mcp_enabled = app.agents_on();
-    settings.group_digits = Some(app.settings.grouped(app.layout()));
-    settings.zebra = Some(settings.zebra_in(app.look.terminal));
-    settings.font_size = Some(settings.font_size_in(app.look.terminal));
-    settings.editor_keys = Some(settings.editor_keys_in(app.look.terminal));
-    settings.line_numbers = Some(settings.line_numbers_in(app.look.terminal));
-    settings.keywords = Some(settings.keywords_in(app.look.terminal));
-    settings.theme = match (app.look.terminal, settings.theme.mode()) {
-        (true, _) if settings.theme.pin().is_some() => settings.theme,
-        (true, _) => Theme::Omarchy,
-        (false, Mode::System) => Theme::System,
-        (false, Mode::Light) => Theme::Light,
-        (false, Mode::Dark) => Theme::Dark,
-    };
+    settings
+}
+
+/// Returns `settings` as `look` shows them. It follows the rules of
+/// [`shown`], except for the agents' server switch, which only the app
+/// knows. Each value that follows the look is settled to the look's value,
+/// as Settings › Changed compares them (see [`Settings::seen_in`]). The
+/// look is the one drawn, because the Interface row's control shows that
+/// one.
+pub(super) fn shown_in(settings: &Settings, look: &crate::theme::Look) -> Settings {
+    let mut settings = crate::changed::Seen::of(look).settled(settings);
+    settings.look = Some(LookChoice::of(look.terminal));
     settings
 }
 
@@ -547,9 +546,10 @@ fn sheet_skin<'a>(app: &'a App, dialog: &SettingsDialog) -> sheet::Skin<'a> {
 
 /// What the sheet reads of the app beside its skin: `interrupted` is
 /// `App::work_in_progress`, which the sheet asks only while the Updates
-/// card is held.
+/// card is held. `dialog` has the rows the Changed pane keeps for a visit.
 fn sheet_asked<'a>(
     app: &'a App,
+    dialog: &SettingsDialog,
     interrupted: &'a dyn Fn() -> Vec<crate::app::Work>,
 ) -> sheet::Asked<'a> {
     sheet::Asked {
@@ -561,6 +561,12 @@ fn sheet_asked<'a>(
         status: update_status(app),
         path: path_shown(app),
         interrupted,
+        changed: crate::changed::listed(
+            &app.changed_settings(),
+            &app.keymap,
+            crate::changed::Seen::of(&app.look),
+            &dialog.changed.kept,
+        ),
     }
 }
 
@@ -1169,13 +1175,15 @@ fn keys(
                     }
                 }
                 Asked::Close => actions.push(Action::CloseDialog),
+                // A pane of no rows (Changed) has no cursor to move.
                 Asked::Move(by) => {
-                    let last = pane.rows().len() - 1;
-                    cursor = cursor.saturating_add_signed(by).min(last);
-                    actions.push(Action::MoveSettingsRow(by));
+                    if let Some(last) = pane.rows().len().checked_sub(1) {
+                        cursor = cursor.saturating_add_signed(by).min(last);
+                        actions.push(Action::MoveSettingsRow(by));
+                    }
                 }
                 Asked::Pane { forward } => {
-                    let listed = SettingsPane::listed();
+                    let listed = SettingsPane::listed_in(app.look.terminal);
                     let at = listed.iter().position(|shown| *shown == pane).unwrap_or(0);
                     let next = match forward {
                         true => (at + 1).min(listed.len() - 1),
@@ -1373,7 +1381,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // key is the row's, whatever it would do otherwise. A button of the
     // refusal's line keeps the keys that press it.
     let keyboard = dialog.pane == SettingsPane::Keyboard;
-    if keyboard && let Some(recording) = &dialog.keyboard.recording {
+    // The sheet's Changed pane records a shortcut row's keys too.
+    let records = keyboard || (dialog.pane == SettingsPane::Changed && !app.look.terminal);
+    if records && let Some(recording) = &dialog.keyboard.recording {
         let on_buttons = keyboard_sheet::on_refusal(ctx);
         keyboard::record(
             ctx,
@@ -1409,7 +1419,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         terminal::show(ctx, &skin, dialog, asked, &mut actions);
     } else {
         let interrupted = || app.work_in_progress();
-        let asked = sheet_asked(app, &interrupted);
+        let asked = sheet_asked(app, dialog, &interrupted);
         sheet::show(ctx, &sheet_skin(app, dialog), dialog, &asked, &mut actions);
     }
     app.actions.extend(actions);

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 13:40-0500\n"
+"POT-Creation-Date: 2026-12-14 08:26-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -944,6 +944,10 @@ msgid "Close tab"
 msgstr "Fechar aba"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Close the Explain menu"
+msgstr "Fechar o menu Explain"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Close the completion list"
 msgstr "Fechar a lista de sugestões"
 
@@ -1205,11 +1209,11 @@ msgstr "Editar a conexão que recusou"
 msgid "Editor"
 msgstr "Editor"
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/explain_button.rs
 msgid "Explain"
 msgstr "Explain"
 
-#: crates/tabletist-core/src/keymap.rs
+#: crates/tabletist-core/src/keymap.rs src/ui/explain_button.rs
 msgid "Explain analyze"
 msgstr "Explain analyze"
 
@@ -1543,6 +1547,10 @@ msgid "Move in quick open"
 msgstr "Mover-se na abertura rápida"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Move in the Explain menu"
+msgstr "Mover-se no menu Explain"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Move in the agents' sessions"
 msgstr "Navegar pelas sessões dos agentes"
 
@@ -1710,6 +1718,10 @@ msgstr "Abrir o DDL no editor SQL"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Open the DDL view"
 msgstr "Abrir a visualização do DDL"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Open the Explain menu"
+msgstr "Abrir o menu Explain"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Open the JSON line's menu"
@@ -2001,6 +2013,10 @@ msgstr "Executar mesmo assim, quando a execução altera todas as linhas"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Run statement"
 msgstr "Executar instrução"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Run the highlighted Explain mode"
+msgstr "Executar o modo Explain destacado"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Run the selected read again"
@@ -2477,6 +2493,11 @@ msgstr "Agente"
 msgid "Appearance"
 msgstr "Aparência"
 
+#: crates/tabletist-core/src/model.rs src/ui/settings/changed_sheet.rs
+#: src/ui/settings/keyboard_sheet.rs
+msgid "Changed"
+msgstr "Alterados"
+
 #: crates/tabletist-core/src/model.rs src/ui/pane_hints.rs
 #: src/ui/settings/terminal.rs
 msgid "Data"
@@ -2760,6 +2781,10 @@ msgstr ""
 #, rust-format
 msgid "That's {rows} rows. Export to a file?"
 msgstr "São {rows} linhas. Exportar para um arquivo?"
+
+#: src/app.rs
+msgid "This statement is already an EXPLAIN: run it with Run"
+msgstr "Esta instrução já é um EXPLAIN: execute-a com Executar"
 
 #: src/app.rs
 msgid "column name"
@@ -3137,7 +3162,7 @@ msgstr "Trocar banco de dados"
 msgid "Tabletist"
 msgstr "Tabletist"
 
-#: src/menu.rs
+#: src/menu.rs src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
 msgid "Undo"
 msgstr "Desfazer"
 
@@ -3340,7 +3365,8 @@ msgstr "Nenhuma chamada para exportar."
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis.rs src/ui/picker.rs src/ui/settings/agents.rs
-#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs src/ui/sql_editor.rs
+#: src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
+#: src/ui/settings/terminal.rs src/ui/sql_editor.rs
 msgid "Off"
 msgstr "Desativado"
 
@@ -4193,8 +4219,9 @@ msgstr "{weekday}, {day} de {month} de {year}"
 msgid "Cancel export"
 msgstr "Cancelar exportação"
 
-#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/group_list.rs
-#: src/ui/help.rs src/ui/quick_open.rs src/ui/review.rs
+#. Translators: a key hint: closes the Explain menu.
+#: src/ui/cancel_export.rs src/ui/copy_as.rs src/ui/explain_button.rs
+#: src/ui/group_list.rs src/ui/help.rs src/ui/quick_open.rs src/ui/review.rs
 #: src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "close"
 msgstr "fechar"
@@ -4778,8 +4805,11 @@ msgstr "Esta pasta não existe mais. Escolha-a de novo ou escolha outra."
 msgid "none · {key} adds files"
 msgstr "nenhum · {key} adiciona arquivos"
 
+#. Translators: a key hint: runs the Explain mode
+#. highlighted in the menu.
 #: src/ui/connect_dialog/files.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/export.rs src/ui/quick_open.rs
+#: src/ui/explain_button.rs src/ui/export.rs src/ui/quick_open.rs
+#: src/ui/workspace.rs
 msgid "pick"
 msgstr "escolher"
 
@@ -6493,6 +6523,51 @@ msgstr "não"
 msgid "yes"
 msgstr "sim"
 
+#: src/ui/explain_button.rs
+msgid "Estimates only. Nothing runs."
+msgstr "Somente estimativas. Nada é executado."
+
+#: src/ui/explain_button.rs
+msgid "Explain mode"
+msgstr "Modo Explain"
+
+#: src/ui/explain_button.rs
+msgid "Explain the statement at the cursor"
+msgstr "Executar Explain na instrução sob o cursor"
+
+#: src/ui/explain_button.rs
+msgid "Runs it, measures time and rows, rolls it back."
+msgstr "Executa a instrução, mede o tempo e as linhas e a desfaz com rollback."
+
+#. Translators: the terminal's Explain menu, after "explain".
+#: src/ui/explain_button.rs
+msgid "estimates only · nothing runs"
+msgstr "somente estimativas · nada é executado"
+
+#. Translators: a key hint, what j/k do in the
+#. Explain menu: move between its modes.
+#: src/ui/explain_button.rs src/ui/group_list.rs src/ui/pane_hints.rs
+#: src/ui/picker.rs src/ui/plan_view.rs src/ui/quick_open.rs
+#: src/ui/settings/terminal.rs src/ui/sql_complete.rs src/ui/start.rs
+#: src/ui/workspace.rs
+msgid "move"
+msgstr "mover"
+
+#. Translators: the terminal's Explain menu, after "explain analyze".
+#: src/ui/explain_button.rs
+msgid "runs it · rolled back"
+msgstr "executa a instrução · rollback feito"
+
+#: src/ui/explain_button.rs
+#, rust-format
+msgid "{key} runs the one with the check."
+msgstr "{key} executa o modo marcado."
+
+#: src/ui/explain_button.rs
+#, rust-format
+msgid "{key} runs the ● one"
+msgstr "{key} executa o modo com ●"
+
 #: src/ui/export.rs
 msgid "! exists · enter again replaces it"
 msgstr "! já existe · enter de novo o substitui"
@@ -7121,7 +7196,7 @@ msgstr "Esta linha ainda não foi salva"
 msgid "This value cannot be matched exactly"
 msgstr "Este valor não pode ser comparado com exatidão"
 
-#: src/ui/filter_bar.rs src/ui/redis.rs
+#: src/ui/filter_bar.rs src/ui/redis.rs src/ui/settings/changed_sheet.rs
 msgid "Value"
 msgstr "Valor"
 
@@ -7148,12 +7223,6 @@ msgstr "não é NULL"
 #: src/ui/filter_bar.rs
 msgid "starts with"
 msgstr "começa com"
-
-#: src/ui/group_list.rs src/ui/pane_hints.rs src/ui/picker.rs
-#: src/ui/plan_view.rs src/ui/quick_open.rs src/ui/settings/terminal.rs
-#: src/ui/sql_complete.rs src/ui/start.rs src/ui/workspace.rs
-msgid "move"
-msgstr "mover"
 
 #: src/ui/help.rs src/ui/settings/keyboard_sheet.rs
 #, rust-format
@@ -9890,6 +9959,75 @@ msgstr "definido em settings.toml"
 msgid "test the key to list its models"
 msgstr "teste a chave para listar seus modelos"
 
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Back to {default}"
+msgstr "De volta para {default}"
+
+#: src/ui/settings/changed_sheet.rs src/ui/structure.rs
+msgid "Default"
+msgstr "Padrão"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Every setting is at its default"
+msgstr "Todas as configurações estão no padrão"
+
+#: src/ui/settings/changed_sheet.rs
+msgid ""
+"Every setting that differs from its default, from all panes. Change one here "
+"or reset it."
+msgstr ""
+"Todas as configurações que diferem do padrão, de todos os painéis. Altere ou "
+"redefina qualquer uma aqui."
+
+#: src/ui/settings/changed_sheet.rs src/ui/settings/keyboard_sheet.rs
+msgid "Not set"
+msgstr "Não definido"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Nothing to reset"
+msgstr "Nada para redefinir"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "On"
+msgstr "Ativado"
+
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Open {pane}"
+msgstr "Abrir {pane}"
+
+#: src/ui/settings/changed_sheet.rs src/ui/settings/keyboard_sheet.rs
+msgid "Reset all…"
+msgstr "Redefinir tudo…"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Reset to default keys"
+msgstr "Redefinir para as teclas padrão"
+
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Reset to {default}"
+msgstr "Redefinir para {default}"
+
+#: src/ui/settings/changed_sheet.rs src/ui/settings/keyboard_sheet.rs
+#, rust-format
+msgid "Reset {name} to {keys}"
+msgstr "Redefinir {name} para {keys}"
+
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Reset {setting} to {default}"
+msgstr "Redefinir {setting} para {default}"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Setting"
+msgstr "Configuração"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Settings you change in any pane show up here."
+msgstr "As configurações que você alterar em qualquer painel aparecem aqui."
+
 #: src/ui/settings/file_pane.rs
 msgid ""
 "Edits in the file reload live · invalid lines are shown here in {red}red{/"
@@ -9932,10 +10070,6 @@ msgid "or"
 msgstr "ou"
 
 #: src/ui/settings/keyboard_sheet.rs
-msgid "Changed"
-msgstr "Alterados"
-
-#: src/ui/settings/keyboard_sheet.rs
 #, rust-format
 msgid "Changed · {n}"
 msgstr "Alterados · {n}"
@@ -9943,11 +10077,6 @@ msgstr "Alterados · {n}"
 #: src/ui/settings/keyboard_sheet.rs
 msgid "Changed, none"
 msgstr "Alterados, nenhum"
-
-#: src/ui/settings/keyboard_sheet.rs
-#, rust-format
-msgid "Changed, {n}"
-msgstr "Alterados, {n}"
 
 #: src/ui/settings/keyboard_sheet.rs
 msgid ""
@@ -9978,20 +10107,12 @@ msgid "Not changed"
 msgstr "Não alterado"
 
 #: src/ui/settings/keyboard_sheet.rs
-msgid "Not set"
-msgstr "Não definido"
-
-#: src/ui/settings/keyboard_sheet.rs
 msgid "Press keys…"
 msgstr "Pressione as teclas…"
 
 #: src/ui/settings/keyboard_sheet.rs src/ui/settings/keyboard_terminal.rs
 msgid "Recording. Press the new shortcut, Escape to cancel."
 msgstr "Gravando. Pressione o novo atalho, Escape para cancelar."
-
-#: src/ui/settings/keyboard_sheet.rs
-msgid "Reset all…"
-msgstr "Redefinir tudo…"
 
 #: src/ui/settings/keyboard_sheet.rs
 msgid "Reset to default"
@@ -10001,11 +10122,6 @@ msgstr "Redefinir para o padrão"
 #, rust-format
 msgid "Reset to {keys}"
 msgstr "Redefinir para {keys}"
-
-#: src/ui/settings/keyboard_sheet.rs
-#, rust-format
-msgid "Reset {name} to {keys}"
-msgstr "Redefinir {name} para {keys}"
 
 #: src/ui/settings/keyboard_sheet.rs
 msgid "Reset: not set"
@@ -10615,12 +10731,23 @@ msgid "4 spaces"
 msgstr "4 espaços"
 
 #: src/ui/settings/sheet.rs
+msgid "Agents stay as they are."
+msgstr "Os agentes ficam como estão."
+
+#: src/ui/settings/sheet.rs
 msgid "Also in the menu: Tabletist › Check for Updates…"
 msgstr "Também no menu: Tabletist › Verificar atualizações…"
 
 #: src/ui/settings/sheet.rs
 msgid "As you type"
 msgstr "Ao digitar"
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Changed, {n}"
+msgid_plural "Changed, {n}"
+msgstr[0] "Alterados, {n}"
+msgstr[1] "Alterados, {n}"
 
 #: src/ui/settings/sheet.rs
 msgid "Classic"
@@ -10689,6 +10816,37 @@ msgid "Installed"
 msgstr "Instaladas"
 
 #: src/ui/settings/sheet.rs
+msgid "Interface and Agents stay as they are."
+msgstr "A interface e os agentes ficam como estão."
+
+#: src/ui/settings/sheet.rs
+msgid "Interface stays as it is."
+msgstr "A interface fica como está."
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Keep only the last {n} query of each connection?"
+msgid_plural "Keep only the last {n} queries of each connection?"
+msgstr[0] "Manter só a última {n} consulta de cada conexão?"
+msgstr[1] "Manter só as últimas {n} consultas de cada conexão?"
+
+#: src/ui/settings/sheet.rs
+msgid "Language and Agents stay as they are."
+msgstr "O idioma e os agentes ficam como estão."
+
+#: src/ui/settings/sheet.rs
+msgid "Language and Interface stay as they are."
+msgstr "O idioma e a interface ficam como estão."
+
+#: src/ui/settings/sheet.rs
+msgid "Language stays as it is."
+msgstr "O idioma fica como está."
+
+#: src/ui/settings/sheet.rs
+msgid "Language, Interface and Agents stay as they are."
+msgstr "O idioma, a interface e os agentes ficam como estão."
+
+#: src/ui/settings/sheet.rs
 #, rust-format
 msgid "Last {n} query"
 msgid_plural "Last {n} queries"
@@ -10733,6 +10891,10 @@ msgid "Preview"
 msgstr "Pré-visualização"
 
 #: src/ui/settings/sheet.rs
+msgid "Query history stays as it is."
+msgstr "O histórico de consultas fica como está."
+
+#: src/ui/settings/sheet.rs
 msgid "Read-only transaction"
 msgstr "Transação somente leitura"
 
@@ -10768,6 +10930,20 @@ msgstr "Redefinir todas as opções desta aba?"
 #: src/ui/settings/sheet.rs
 msgid "Reset to defaults"
 msgstr "Redefinir para o padrão"
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Reset {count}"
+msgid_plural "Reset {count}"
+msgstr[0] "Redefinir {count}"
+msgstr[1] "Redefinir {count}"
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Reset {count} changed setting to its default?"
+msgid_plural "Reset {count} changed settings to their defaults?"
+msgstr[0] "Redefinir {count} configuração alterada para o padrão?"
+msgstr[1] "Redefinir {count} configurações alteradas para o padrão?"
 
 #: src/ui/settings/sheet.rs
 msgid "Reveal in Finder"
@@ -10823,6 +10999,10 @@ msgid ""
 msgstr ""
 "O editor SQL: como as consultas são executadas, como a digitação se comporta "
 "e o que é lembrado."
+
+#: src/ui/settings/sheet.rs
+msgid "The older ones are deleted for good."
+msgstr "As mais antigas são apagadas para sempre."
 
 #: src/ui/settings/sheet.rs
 msgid ""
@@ -11840,6 +12020,16 @@ msgstr ""
 "com rollback"
 
 #: src/ui/sql_editor.rs
+#, rust-format
+msgid "Explain analyze · {took} · rolled back"
+msgstr "Explain analyze · {took} · rollback feito"
+
+#: src/ui/sql_editor.rs
+#, rust-format
+msgid "Explain · {took}"
+msgstr "Explain · {took}"
+
+#: src/ui/sql_editor.rs
 msgid "Format the SQL"
 msgstr "Formatar o SQL"
 
@@ -11982,6 +12172,16 @@ msgid ""
 msgstr ""
 "Toda execução aqui é uma transação somente leitura, então {database} recusou "
 "{statement}."
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Explain analyze · statement at line {line} · {took} · rolled back"
+msgstr "Explain analyze · instrução na linha {line} · {took} · rollback feito"
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Explain · statement at line {line} · {took}"
+msgstr "Explain · instrução na linha {line} · {took}"
 
 #: src/ui/sql_results.rs
 msgid "Files are edited in their tables"
@@ -12321,10 +12521,6 @@ msgid "Comment"
 msgstr "Comentário"
 
 #: src/ui/structure.rs
-msgid "Default"
-msgstr "Padrão"
-
-#: src/ui/structure.rs
 #, rust-format
 msgid ""
 "Fields that point at {table} show and search the label column · on this "
@@ -12544,6 +12740,13 @@ msgstr "Local"
 #: src/ui/workspace.rs
 msgid "Login refused"
 msgstr "Login recusado"
+
+#. Translators: the terminal status line's mode
+#. while the Explain menu is open, in capitals as
+#. vim's modes are.
+#: src/ui/workspace.rs
+msgid "MENU"
+msgstr "MENU"
 
 #: src/ui/workspace.rs
 msgid "New window"

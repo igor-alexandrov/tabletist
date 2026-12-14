@@ -40,7 +40,7 @@ const DOT: f32 = 6.0;
 const RESET: f32 = 22.0;
 /// The line a refused key gets under its row.
 const REFUSAL: f32 = 32.0;
-/// The All / Changed control's segments.
+/// The Changed / All control's segments.
 const SEGMENT: egui::Vec2 = vec2(104.0, 22.0);
 /// The least of the list a short window leaves.
 const ROWS_MIN: f32 = 56.0;
@@ -89,41 +89,12 @@ pub(super) fn content(
     if changed == 0 {
         button = button.disabled(&none);
     }
-    let button_width = button.width(ui, look);
-    let place = Rect::from_min_size(
-        pos2(corner.x + width - button_width, corner.y),
-        vec2(button_width, look.control_height),
+    let about = msgid(
+        "Click a shortcut to record a new one. The same keys can do different things in different scopes.",
     );
-    if button.show_at(ui, place, look, palette).clicked() {
+    if title_with_button(ui, (msgid("Keyboard"), about), button, skin).clicked() {
         actions.push(Action::AskResetAllKeys(true));
     }
-    let head = Rect::from_min_size(corner, vec2(width - button_width - 12.0, f32::INFINITY));
-    let mut words = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(head)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    widgets::label(
-        &mut words,
-        TextRole::DialogTitle,
-        &skin.say(msgid("Keyboard")),
-        palette.text,
-        look,
-    );
-    words.add_space(2.0);
-    Text::one(
-        look,
-        TextRole::UiBody,
-        &skin.say(
-            msgid("Click a shortcut to record a new one. The same keys can do different things in different scopes."),
-        ),
-        palette.dim,
-    )
-    .wrap(head.width())
-    .layout(ui.ctx())
-    .label(&mut words);
-    let bottom = words.min_rect().bottom().max(place.bottom());
-    ui.advance_cursor_after_rect(Rect::from_min_max(corner, pos2(corner.x + width, bottom)));
     ui.add_space(12.0);
 
     search_row(ui, page, changed, skin, actions);
@@ -192,6 +163,46 @@ pub(super) fn content(
         });
 }
 
+/// A pane's title and what it is for under it, wrapped, with `button` at
+/// the right of the title: the response to the button.
+pub(super) fn title_with_button(
+    ui: &mut Ui,
+    (title, about): (crate::i18n::Msgid, crate::i18n::Msgid),
+    button: ButtonSpec<'_>,
+    skin: &Skin,
+) -> egui::Response {
+    let Skin { look, palette, .. } = *skin;
+    let width = ui.available_width();
+    let corner = ui.cursor().min;
+    let button_width = button.width(ui, look);
+    let place = Rect::from_min_size(
+        pos2(corner.x + width - button_width, corner.y),
+        vec2(button_width, look.control_height),
+    );
+    let response = button.show_at(ui, place, look, palette);
+    let head = Rect::from_min_size(corner, vec2(width - button_width - 12.0, f32::INFINITY));
+    let mut words = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(head)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    widgets::label(
+        &mut words,
+        TextRole::DialogTitle,
+        &skin.say(title),
+        palette.text,
+        look,
+    );
+    words.add_space(2.0);
+    Text::one(look, TextRole::UiBody, &skin.say(about), palette.dim)
+        .wrap(head.width())
+        .layout(ui.ctx())
+        .label(&mut words);
+    let bottom = words.min_rect().bottom().max(place.bottom());
+    ui.advance_cursor_after_rect(Rect::from_min_max(corner, pos2(corner.x + width, bottom)));
+    response
+}
+
 /// Where a row's three columns are, in `rect`: the name's left, the
 /// scope's left, and the keys' right.
 fn columns(rect: Rect) -> (f32, f32, f32) {
@@ -200,7 +211,7 @@ fn columns(rect: Rect) -> (f32, f32, f32) {
     (rect.left() + PAD, scope_x, keys_right)
 }
 
-/// The search field and the All / Changed switch.
+/// The search field and the Changed / All switch.
 fn search_row(
     ui: &mut Ui,
     page: &KeyboardPage,
@@ -251,21 +262,21 @@ fn search_row(
             // A count on a label, so one form for every number.
             skin.say(msgid("Changed · {n}"))
                 .replace("{n}", &crate::i18n::number(skin.locale, changed)),
-            skin.say(msgid("Changed, {n}"))
-                .replace("{n}", &crate::i18n::number(skin.locale, changed)),
+            super::sheet::changed_count_name(skin.locale, changed),
         )
     };
     let shown = skin.say(msgid("Shortcuts shown"));
     let picked = widgets::segmented(
         &mut segment_ui,
+        // Changed first: the keys a person set are what they come back for.
         &[
-            Segment::Text(&all),
             Segment::Named {
                 text: &changed_text,
                 name: &changed_name,
             },
+            Segment::Text(&all),
         ],
-        usize::from(page.changed_only),
+        usize::from(!page.changed_only),
         SEGMENT,
         Some(widgets::Group {
             name: &shown,
@@ -275,7 +286,7 @@ fn search_row(
         palette,
     );
     if let Some(picked) = picked {
-        let only = picked == 1;
+        let only = picked == 0;
         if only != page.changed_only {
             actions.push(Action::KeyboardChanged(only));
         }
@@ -360,14 +371,26 @@ fn group_rows(
     });
 }
 
+/// How wide a cap of `key` is.
+fn cap_width(ui: &Ui, key: &Written, skin: &Skin) -> f32 {
+    let role = TextRole::Shortcut;
+    role.width(ui.ctx(), skin.look.faces, key.as_str()).ceil() + 2.0 * CAP_PAD
+}
+
+/// How wide `keys` are as caps, side by side.
+pub(super) fn caps_width(ui: &Ui, keys: &[Written], skin: &Skin) -> f32 {
+    let caps: f32 = keys.iter().map(|key| cap_width(ui, key, skin)).sum();
+    caps + CAP_GAP * keys.len().saturating_sub(1) as f32
+}
+
 /// The keys of a row as caps, drawn right to left from `right` on
 /// `middle`: the left edge they reach.
-fn caps(ui: &Ui, right: f32, middle: f32, keys: &[Written], skin: &Skin) -> f32 {
+pub(super) fn caps(ui: &Ui, right: f32, middle: f32, keys: &[Written], skin: &Skin) -> f32 {
     let Skin { look, palette, .. } = *skin;
     let role = TextRole::Shortcut;
     let mut x = right;
     for key in keys.iter().rev() {
-        let width = role.width(ui.ctx(), look.faces, key.as_str()).ceil() + 2.0 * CAP_PAD;
+        let width = cap_width(ui, key, skin);
         let rect = Rect::from_min_size(pos2(x - width, middle - CAP / 2.0), vec2(width, CAP));
         let painter = ui.painter();
         painter.rect_filled(rect, CornerRadius::same(4), palette.window);
@@ -436,17 +459,11 @@ fn key_row(
     let reset_id = ui.scope_id().with(("keyboard-reset", row));
     let keyboard_here = ui.memory(|memory| memory.has_focus(caps_id) || memory.has_focus(reset_id));
     let hovered = line.hovered() || ui.rect_contains_pointer(rect);
-    let painter = ui.painter();
     if recording.is_some() {
-        let ground = mix(palette.window, palette.accent, 0.08);
-        painter.rect_filled(rect, CornerRadius::same(4), ground);
-        painter.rect_filled(
-            Rect::from_min_size(rect.min, vec2(2.0, rect.height())),
-            CornerRadius::ZERO,
-            palette.accent,
-        );
+        recording_ground(ui, rect, skin);
     } else if hovered {
-        painter.rect_filled(rect, CornerRadius::same(4), palette.surface_hover);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(4), palette.surface_hover);
     }
     widgets::hline(ui, rect.x_range(), rect.bottom() - 0.5, palette.surface);
     let ink = if fixed.is_some() {
@@ -506,39 +523,12 @@ fn key_row(
         );
         let place =
             Rect::from_center_size(pos2(keys_right - RESET / 2.0, middle), vec2(RESET, RESET));
-        let reset = ui.interact(place, reset_id, Sense::click());
-        reset.widget_info(|| WidgetInfo::labeled(Role::Button, true, &named));
-        if hovered || keyboard_here {
-            if reset.hovered() {
-                let corner = CornerRadius::same(look.radius.saturating_sub(2));
-                ui.painter()
-                    .rect_filled(place, corner, palette.surface_active);
-            }
-            let tint = if reset.hovered() {
-                palette.text
-            } else {
-                palette.secondary
-            };
-            Icon::RefreshCw
-                .image(tint, 14.0)
-                .paint_at(ui, Rect::from_center_size(place.center(), vec2(14.0, 14.0)));
-        }
-        focus::hint(ui, &reset, place, Ring::Outer { radius: 4 });
-        let reset = reset.on_hover_text(&shown);
-        if reset.clicked() {
+        let drawn = hovered || keyboard_here;
+        if reset_button(ui, (place, reset_id), (&named, &shown), drawn, skin).clicked() {
             actions.push(Action::ResetRow(row));
         }
     }
-    // The caps, or what stands for them: while a key pressed is refused,
-    // that key.
-    let refused = recording
-        .and_then(|recording| recording.refused.as_ref())
-        .map(|(keys, _)| *keys)
-        .filter(|keys| !keys.is_empty());
-    let keys = match refused {
-        Some(keys) => vec![crate::keymap::key_written(layout, keys)],
-        None => keymap.row_keys(layout, row),
-    };
+    let keys = shown_keys(keymap, layout, row, recording);
     let left = if keys.is_empty() {
         let role = TextRole::Secondary;
         let width = widgets::paint_text_right(
@@ -579,36 +569,14 @@ fn key_row(
             )),
         );
     }
-    // The caps are a button that records: a fixed row's keys can be read
-    // and not changed.
-    let sense = if fixed.is_some() {
-        Sense::focusable_noninteractive()
-    } else {
-        Sense::click()
-    };
-    let button = ui.interact(caps_rect, caps_id, sense);
-    let named = match fixed {
-        Some(_) => crate::i18n::fill(
-            &skin.say(msgid("Shortcut for {name}: {keys}. It cannot be changed.")),
-            &[("{name}", &name), ("{keys}", &spoken)],
-        ),
-        None => crate::i18n::fill(
-            &skin.say(msgid(
-                "Shortcut for {name}: {keys}. Press Return to record.",
-            )),
-            &[("{name}", &name), ("{keys}", &spoken)],
-        ),
-    };
-    button.widget_info(|| WidgetInfo::labeled(Role::Button, fixed.is_none(), &named));
-    focus::hint(
+    record_button(
         ui,
-        &button,
-        caps_rect.shrink(2.0),
-        Ring::Inset { radius: 4 },
+        (caps_rect, caps_id),
+        (row, &name, &spoken),
+        recording.is_some(),
+        skin,
+        actions,
     );
-    if button.clicked() && fixed.is_none() && recording.is_none() {
-        actions.push(Action::RecordKeys(Recorded::Row(row)));
-    }
     // The row's menu: what its reset button does, and an unbind.
     if fixed.is_none() {
         crate::ui::menu::context(&line, look, palette, |menu| {
@@ -636,11 +604,178 @@ fn key_row(
     }
 }
 
+/// The ground of a row that records: a wash of the accent, with a bar of
+/// it at the left.
+fn recording_ground(ui: &Ui, rect: Rect, skin: &Skin) {
+    let palette = skin.palette;
+    let ground = mix(palette.window, palette.accent, 0.08);
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(4), ground);
+    painter.rect_filled(
+        Rect::from_min_size(rect.min, vec2(2.0, rect.height())),
+        CornerRadius::ZERO,
+        palette.accent,
+    );
+}
+
+/// A changed row's reset button in `place`: named `named` to a screen
+/// reader, and saying `tip` under the pointer. Its arrow is drawn while
+/// `drawn`; the keyboard and a screen reader reach it always.
+pub(super) fn reset_button(
+    ui: &Ui,
+    (place, id): (Rect, egui::Id),
+    (named, tip): (&str, &str),
+    drawn: bool,
+    skin: &Skin,
+) -> egui::Response {
+    let Skin { look, palette, .. } = *skin;
+    let reset = ui.interact(place, id, Sense::click());
+    reset.widget_info(|| WidgetInfo::labeled(Role::Button, true, named));
+    if drawn {
+        if reset.hovered() {
+            let corner = CornerRadius::same(look.radius.saturating_sub(2));
+            ui.painter()
+                .rect_filled(place, corner, palette.surface_active);
+        }
+        let tint = if reset.hovered() {
+            palette.text
+        } else {
+            palette.secondary
+        };
+        Icon::RefreshCw
+            .image(tint, 14.0)
+            .paint_at(ui, Rect::from_center_size(place.center(), vec2(14.0, 14.0)));
+    }
+    focus::hint(ui, &reset, place, Ring::Outer { radius: 4 });
+    reset.on_hover_text(tip)
+}
+
+/// A row's keys as its caps show them: while a key pressed is refused,
+/// that key.
+fn shown_keys(
+    keymap: &Keymap,
+    layout: Layout,
+    row: Row,
+    recording: Option<&Recording>,
+) -> Vec<Written> {
+    let refused = recording
+        .and_then(|recording| recording.refused.as_ref())
+        .map(|(keys, _)| *keys)
+        .filter(|keys| !keys.is_empty());
+    match refused {
+        Some(keys) => vec![crate::keymap::key_written(layout, keys)],
+        None => keymap.row_keys(layout, row),
+    }
+}
+
+/// The caps' button, over `rect`: a click (or Return) records a new key
+/// for `row`, called `name`, whose keys are `spoken`. A fixed row's keys
+/// can be read and not changed.
+fn record_button(
+    ui: &Ui,
+    (rect, id): (Rect, egui::Id),
+    (row, name, spoken): (Row, &str, &str),
+    recording: bool,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    let fixed = fixed(Layout::of(skin.look), row);
+    let sense = if fixed.is_some() {
+        Sense::focusable_noninteractive()
+    } else {
+        Sense::click()
+    };
+    let button = ui.interact(rect, id, sense);
+    let named = match fixed {
+        Some(_) => crate::i18n::fill(
+            &skin.say(msgid("Shortcut for {name}: {keys}. It cannot be changed.")),
+            &[("{name}", name), ("{keys}", spoken)],
+        ),
+        None => crate::i18n::fill(
+            &skin.say(msgid(
+                "Shortcut for {name}: {keys}. Press Return to record.",
+            )),
+            &[("{name}", name), ("{keys}", spoken)],
+        ),
+    };
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, fixed.is_none(), &named));
+    focus::hint(ui, &button, rect.shrink(2.0), Ring::Inset { radius: 4 });
+    if button.clicked() && fixed.is_none() && !recording {
+        actions.push(Action::RecordKeys(Recorded::Row(row)));
+    }
+}
+
+/// Settings › Changed's cells of a shortcut row: its keys as caps from
+/// `place`'s left, a button that records a new key as the Keyboard pane's
+/// caps do, with "Press keys…" after them while it records. The row's
+/// ground while it records is painted under `row_rect`.
+pub(super) fn key_cells(
+    ui: &Ui,
+    (keymap, row): (&Keymap, Row),
+    (row_rect, place): (Rect, Rect),
+    recording: Option<&Recording>,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    let Skin { look, palette, .. } = *skin;
+    let layout = Layout::of(look);
+    let middle = place.center().y;
+    if recording.is_some() {
+        recording_ground(ui, row_rect, skin);
+    }
+    let keys = shown_keys(keymap, layout, row, recording);
+    let role = TextRole::Secondary;
+    let right = if keys.is_empty() {
+        let width = widgets::paint_text(
+            ui,
+            place.left(),
+            middle,
+            Text::one(look, role, &skin.say(msgid("Not set")), palette.faint),
+        );
+        place.left() + width
+    } else {
+        let width = caps_width(ui, &keys, skin);
+        caps(ui, place.left() + width, middle, &keys, skin);
+        place.left() + width
+    };
+    if let Some(recording) = recording {
+        let press = if recording.typed.is_empty() {
+            skin.say(msgid("Press keys…"))
+        } else {
+            recording.typed.clone()
+        };
+        widgets::paint_text(
+            ui,
+            right + 8.0,
+            middle,
+            Text::one(look, role, &press, palette.accent),
+        );
+        widgets::announce_polite(
+            ui,
+            place,
+            &skin.say(msgid(
+                "Recording. Press the new shortcut, Escape to cancel.",
+            )),
+        );
+    }
+    let name = keyboard::name(look, skin.locale, row.command);
+    let spoken = keyboard::spoken_keys(keymap, layout, skin.locale, row);
+    let id = ui.scope_id().with(("changed-caps", row));
+    record_button(
+        ui,
+        (place, id),
+        (row, &name, &spoken),
+        recording.is_some(),
+        skin,
+        actions,
+    );
+}
+
 /// The line under a row that is recorded, while the last key pressed was
 /// refused: why, then Swap where another row has the key and the exchange
 /// would stand, and Cancel. A screen reader is told it as an alert, and the keyboard goes to its
 /// first button once, as it appears.
-fn refusal_line(
+pub(super) fn refusal_line(
     ui: &mut Ui,
     (row, keys, why, swaps): (Row, &'static str, &Why, bool),
     skin: &Skin,
