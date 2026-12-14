@@ -229,15 +229,16 @@ fn bigquery(name: &str, kind: ValueKind, value: &Value) -> Result<(), Unfit> {
     }
     match value {
         Value::Float(number) if number.is_nan() => Err(Unfit::Inexact),
-        // The API sends a moment as a float of seconds. Outside the years
-        // whose microseconds one tells apart as they are read, the last
-        // digit of a fraction may be another than what is stored.
+        // The API sends a moment as a float of seconds, which tells
+        // microseconds apart less than 2^33 seconds from 1970. Outside the
+        // whole years within that, the last digit of a fraction may be
+        // another than what is stored.
         Value::Text(text)
             if name == "timestamp"
                 && !text.contains(".000000")
                 && !text
                     .get(..4)
-                    .is_some_and(|year| ("2006"..="2037").contains(&year)) =>
+                    .is_some_and(|year| ("1698"..="2241").contains(&year)) =>
         {
             Err(Unfit::Inexact)
         }
