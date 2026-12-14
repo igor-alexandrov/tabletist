@@ -86,10 +86,7 @@ pub fn show(
     // open, then the editor takes its share, the band follows it, and
     // the results take the rest.
     let mut room = ui.available_rect_before_wrap();
-    // What "What is sent?" says beside what the session prepared.
-    let about = super::ask::About::of(workspace, id, settings);
-    let about = about.as_ref();
-    let (asks, asked) = super::ask::band(ui, paint, (tab, id), workspace, context, room, about);
+    let (asks, asked) = super::ask::band(ui, paint, (tab, id), workspace, context, room);
     actions.extend(asked);
     room.min.y += asks;
     let band = splitter_height(&look);
@@ -114,7 +111,7 @@ pub fn show(
     if let Some(sql) = workspace.sql_tab_mut(id) {
         // Omarchy: the `ask>` line and what stands over it are the last
         // rows of the editor's pane.
-        let (rows, asked) = super::ask::terminal_rows(ui, paint, tab, sql, editor, about);
+        let (rows, asked) = super::ask::terminal_rows(ui, paint, tab, sql, editor);
         actions.extend(asked);
         let editor = editor.with_max_y(editor.bottom() - rows);
         let mut child = pane(ui, editor, "sql-text");

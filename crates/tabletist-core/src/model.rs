@@ -6992,19 +6992,28 @@ impl std::fmt::Debug for Ask {
 #[derive(Clone, PartialEq, Eq)]
 pub enum WhatIsSent {
     /// The session is preparing it.
-    Reading {
-        request: RequestId,
+    Reading { request: RequestId, to: SentTo },
+    Shown {
+        previewed: crate::backend::Previewed,
+        to: SentTo,
     },
-    Shown(crate::backend::Previewed),
     /// The session could not prepare it: its sentence.
     Failed(crate::backend::AskFailure),
+}
+
+/// Where the request "What is sent?" shows would go, as it was prepared:
+/// the model, and the schema a table's bare name is read in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentTo {
+    pub model: String,
+    pub home: String,
 }
 
 impl std::fmt::Debug for WhatIsSent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Reading { .. } => "Reading",
-            Self::Shown(_) => "Shown",
+            Self::Shown { .. } => "Shown",
             Self::Failed(_) => "Failed",
         })
     }

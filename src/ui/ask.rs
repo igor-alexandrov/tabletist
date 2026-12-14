@@ -19,9 +19,9 @@ use crate::format::for_display;
 use crate::i18n::{Locale, Msgid, around, fill, gettext, msgid, ngettext, pmsgid};
 use crate::keymap::{Command, Layout, Scope, Written};
 use crate::model::{
-    Action, AskPhase, ConnTabId, SettingsPane, SqlTab, Suggestion, TabId, WhatIsSent, Workspace,
+    Action, AskPhase, ConnTabId, SentTo, SettingsPane, SqlTab, Suggestion, TabId, WhatIsSent,
+    Workspace,
 };
-use crate::settings::Settings;
 use crate::style::Icon;
 use crate::theme::{Look, Palette};
 use crate::typography::{Text, TextRole};
@@ -410,7 +410,6 @@ pub(super) fn band(
     workspace: &mut Workspace,
     context: Option<&Context>,
     room: Rect,
-    about: Option<&About>,
 ) -> (f32, Vec<Action>) {
     let Paint {
         locale,
@@ -479,7 +478,6 @@ pub(super) fn band(
         let sending = Sending {
             ask: &*ask,
             script: text.as_str(),
-            about,
         };
         context_line(ui, context, &sending, &skin, &mut actions);
         let rect = Rect::from_min_max(
@@ -698,22 +696,17 @@ fn context_line(
 }
 
 /// What "What is sent?" draws with besides what the session prepared:
-/// the field, the editor's script and what [`About`] says.
+/// the field and the editor's script.
 struct Sending<'a> {
     ask: &'a crate::model::Ask,
     script: &'a str,
-    about: Option<&'a About>,
 }
 
 impl Sending<'_> {
-    /// What the popover or the card says of the model, where it is known.
-    fn model(&self) -> &str {
-        self.about.map_or("", |about| about.model.as_str())
-    }
-
-    /// The rows of what goes and what does not.
-    fn rows(&self, previewed: &Previewed, skin: &Skin<'_>) -> Vec<Goes> {
-        let home = self.about.map_or("", |about| about.home.as_str());
+    /// The rows of what goes and what does not, a table named bare in
+    /// the schema the request was prepared in.
+    fn rows(&self, previewed: &Previewed, to: &SentTo, skin: &Skin<'_>) -> Vec<Goes> {
+        let home = to.home.as_str();
         let request = !self.ask.line.trim().is_empty();
         // The script goes as it stands, where there is one.
         let script = (!self.script.is_empty()).then(|| self.script.lines().count());
@@ -791,7 +784,7 @@ fn popover(
     actions: &mut Vec<Action>,
 ) {
     let (look, palette, locale) = (skin.look, skin.palette, skin.locale);
-    let previewed = match sent {
+    let (previewed, to) = match sent {
         WhatIsSent::Reading { .. } => {
             ui.horizontal(|ui| {
                 let role = widgets::body(look);
@@ -810,7 +803,7 @@ fn popover(
             }
             return;
         }
-        WhatIsSent::Shown(previewed) => previewed,
+        WhatIsSent::Shown { previewed, to } => (previewed, to),
     };
     ui.horizontal(|ui| {
         let heading = skin.say(msgid("This request will send"));
@@ -825,7 +818,7 @@ fn popover(
         });
     });
     let role = widgets::body(look);
-    for row in sending.rows(previewed, skin) {
+    for row in sending.rows(previewed, to, skin) {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let line = role.row_height(ui.ctx(), look.faces);
@@ -868,7 +861,7 @@ fn popover(
             actions.push(Action::CopyAskPayload { tab, sql_tab });
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let model = for_display(sending.model());
+            let model = for_display(&to.model);
             // Translators: {model} is the AI model's name, such as
             // claude-opus-5-5.
             let goes_to = gettext(locale, "Anthropic · {model}").replace("{model}", &model);
@@ -882,25 +875,6 @@ fn popover(
 fn tokens(previewed: &Previewed, locale: Locale) -> String {
     let estimate = previewed.payload.len() / 4;
     crate::i18n::numbers::compact_count(locale, estimate as u64)
-}
-
-/// What "What is sent?" says beside what the session prepared: the
-/// model the request goes to, and the schema a table's bare name is
-/// read in. Worked out only while it shows.
-pub(super) struct About {
-    model: String,
-    home: String,
-}
-
-impl About {
-    pub fn of(workspace: &Workspace, id: TabId, settings: &Settings) -> Option<Self> {
-        let sql = workspace.sql_tab(id)?;
-        sql.ask.as_ref()?.sent.as_ref()?;
-        Some(Self {
-            model: crate::app::ask::model_of(settings),
-            home: crate::app::ask::home_of(workspace),
-        })
-    }
 }
 
 /// One row of "What is sent?": whether it goes, and its words, a table's
@@ -1476,7 +1450,6 @@ pub(super) fn terminal_rows(
     tab: ConnTabId,
     sql: &mut SqlTab,
     pane: Rect,
-    about: Option<&About>,
 ) -> (f32, Vec<Action>) {
     let Paint {
         locale,
@@ -1514,7 +1487,6 @@ pub(super) fn terminal_rows(
             let sending = Sending {
                 ask,
                 script: text.as_str(),
-                about,
             };
             terminal_sent_card(&sending, &skin)
         }
@@ -1601,7 +1573,7 @@ fn sent_keys(ui: &Ui, ask: &crate::model::Ask, skin: &Skin<'_>, actions: &mut Ve
         actions.push(skin.close_what_is_sent());
         return;
     }
-    if !matches!(sent, WhatIsSent::Shown(_)) || !has_keys(ui, field) {
+    if !matches!(sent, WhatIsSent::Shown { .. }) || !has_keys(ui, field) {
         return;
     }
     let copy = ui.input_mut(|input| {
@@ -1660,14 +1632,14 @@ fn terminal_sent_card(sending: &Sending<'_>, skin: &Skin<'_>) -> Over {
         Some(WhatIsSent::Failed(failure)) => said(&AskPhase::Failed(failure.clone()), locale)
             .map(|said| terminal_said(&said, skin))
             .unwrap_or_default(),
-        Some(WhatIsSent::Shown(previewed)) => {
+        Some(WhatIsSent::Shown { previewed, to }) => {
             let facts = fill(
                 // Translators: {tokens} is a count shortened as "1.1k",
                 // {model} the AI model's name, such as claude-opus-5-5.
                 &gettext(locale, "≈ {tokens} tokens · anthropic · {model}"),
                 &[
                     ("{tokens}", &look.label(&tokens(previewed, locale))),
-                    ("{model}", &for_display(sending.model())),
+                    ("{model}", &for_display(&to.model)),
                 ],
             );
             let mut lines = vec![
@@ -1676,7 +1648,7 @@ fn terminal_sent_card(sending: &Sending<'_>, skin: &Skin<'_>) -> Over {
                     .space(role, "  ")
                     .add(role, &facts, palette.dim),
             ];
-            for row in sending.rows(previewed, skin) {
+            for row in sending.rows(previewed, to, skin) {
                 let line = row.line();
                 lines.push(match row.goes {
                     true => Text::new(look)

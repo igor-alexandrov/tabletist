@@ -18,7 +18,7 @@ use crate::i18n::gettext;
 use crate::json_part::Engine;
 use crate::managed::Managed;
 use crate::model::{
-    Action, Ask, AskPhase, ConnTabId, SqlTab, Suggestion, TabId, WhatIsSent, Workspace,
+    Action, Ask, AskPhase, ConnTabId, SentTo, SqlTab, Suggestion, TabId, WhatIsSent, Workspace,
 };
 use crate::settings::Settings;
 
@@ -50,14 +50,6 @@ pub(crate) fn offered(settings: &Settings, workspace: &Workspace) -> bool {
     settings.ai_enabled && workspace.driver.dialect().is_some()
 }
 
-/// The model a request goes to: the one Settings names, or the default.
-pub(crate) fn model_of(settings: &Settings) -> String {
-    settings
-        .ai_model
-        .clone()
-        .unwrap_or_else(|| crate::assistant::DEFAULT_MODEL.to_owned())
-}
-
 /// What the tree has listed on a connection, as a request reads it.
 pub(crate) struct Listed {
     /// The schema bare names are read in.
@@ -68,7 +60,7 @@ pub(crate) struct Listed {
 }
 
 /// The schema bare names are read in on `workspace`'s connection.
-pub(crate) fn home_of(workspace: &Workspace) -> String {
+fn home_of(workspace: &Workspace) -> String {
     workspace
         .bare_schema()
         .map(str::to_owned)
@@ -450,7 +442,11 @@ impl App {
         let job = AskJob {
             base: self.assistant_url.clone(),
             from: self.key_from(),
-            model: model_of(&self.settings),
+            model: self
+                .settings
+                .ai_model
+                .clone()
+                .unwrap_or_else(|| crate::assistant::DEFAULT_MODEL.to_owned()),
             engine: engine.to_owned(),
             version: named.and_then(|named| version_of(named, engine)),
             home,
@@ -496,6 +492,10 @@ impl App {
             Err(None) => return,
         };
         self.close_what_is_sent(tab, id);
+        let to = SentTo {
+            model: job.model.clone(),
+            home: job.home.clone(),
+        };
         let request = RequestId(self.next_id());
         self.backend.send(Command::Preview {
             session,
@@ -503,7 +503,7 @@ impl App {
             ask: Box::new(job),
         });
         if let Some(ask) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut()) {
-            ask.sent = Some(WhatIsSent::Reading { request });
+            ask.sent = Some(WhatIsSent::Reading { request, to });
         }
     }
 
@@ -517,7 +517,7 @@ impl App {
         let Some(ask) = workspace.sql_tab_mut(id).and_then(|sql| sql.ask.as_mut()) else {
             return;
         };
-        if let Some(WhatIsSent::Reading { request }) = ask.sent.take() {
+        if let Some(WhatIsSent::Reading { request, .. }) = ask.sent.take() {
             self.backend.send(Command::Cancel { session, request });
         }
     }
@@ -529,7 +529,8 @@ impl App {
             .workspace(tab)
             .and_then(|workspace| workspace.sql_tab(id));
         let ask = sql.and_then(|sql| sql.ask.as_ref());
-        let Some(WhatIsSent::Shown(previewed)) = ask.and_then(|ask| ask.sent.as_ref()) else {
+        let Some(WhatIsSent::Shown { previewed, .. }) = ask.and_then(|ask| ask.sent.as_ref())
+        else {
             return;
         };
         self.to_clipboard = Some(previewed.payload.clone());
@@ -541,7 +542,7 @@ impl App {
     /// `request`, whichever tab it is on; nobody's where the field closed,
     /// its line changed or it was asked for again since.
     pub(super) fn previewed(&mut self, request: RequestId, result: Result<Previewed, AskFailure>) {
-        let reads = |ask: &&mut Ask| matches!(ask.sent, Some(WhatIsSent::Reading { request: read }) if read == request);
+        let reads = |ask: &&mut Ask| matches!(ask.sent, Some(WhatIsSent::Reading { request: read, .. }) if read == request);
         let found = self.tabs.iter_mut().find_map(|tab| {
             let crate::model::ConnTabContent::Workspace(workspace) = &mut tab.content else {
                 return None;
@@ -552,8 +553,12 @@ impl App {
         });
         // A cancelled one closes quietly, as a cancelled request does.
         if let Some(ask) = found {
+            let to = match ask.sent.take() {
+                Some(WhatIsSent::Reading { to, .. }) => to,
+                _ => return,
+            };
             ask.sent = match result {
-                Ok(previewed) => Some(WhatIsSent::Shown(previewed)),
+                Ok(previewed) => Some(WhatIsSent::Shown { previewed, to }),
                 Err(AskFailure::Cancelled) => None,
                 Err(failure) => Some(WhatIsSent::Failed(failure)),
             };
@@ -693,7 +698,7 @@ impl App {
         if let AskPhase::Waiting { request, .. } = ask.phase {
             self.backend.send(Command::Cancel { session, request });
         }
-        if let Some(WhatIsSent::Reading { request }) = ask.sent {
+        if let Some(WhatIsSent::Reading { request, .. }) = ask.sent {
             self.backend.send(Command::Cancel { session, request });
         }
     }
@@ -1776,6 +1781,15 @@ mod tests {
         assert_eq!(phase(&harness, tab, id), Some(&AskPhase::NotSetUp));
     }
 
+    /// Where the editor's request goes, as it is prepared on the fixture:
+    /// the default model, and SQLite's `main`.
+    fn prepared_for() -> crate::model::SentTo {
+        crate::model::SentTo {
+            model: crate::assistant::DEFAULT_MODEL.into(),
+            home: "main".into(),
+        }
+    }
+
     /// "What is sent?" of the editor's field, while it shows.
     fn sent_of(harness: &Harness, tab: ConnTabId, id: TabId) -> Option<&WhatIsSent> {
         sql(harness, tab, id).ask.as_ref()?.sent.as_ref()
@@ -1866,7 +1880,10 @@ mod tests {
         assert!(asks(&harness).is_empty());
         assert_eq!(
             sent_of(&harness, tab, id),
-            Some(&WhatIsSent::Reading { request })
+            Some(&WhatIsSent::Reading {
+                request,
+                to: prepared_for()
+            })
         );
         // The field still waits for its line: nothing was asked.
         assert_eq!(phase(&harness, tab, id), Some(&AskPhase::Typing));
@@ -1874,7 +1891,10 @@ mod tests {
         came(&mut harness, request, Ok(previewed("{\"model\": \"m\"}")));
         assert_eq!(
             sent_of(&harness, tab, id),
-            Some(&WhatIsSent::Shown(previewed("{\"model\": \"m\"}")))
+            Some(&WhatIsSent::Shown {
+                previewed: previewed("{\"model\": \"m\"}"),
+                to: prepared_for()
+            })
         );
         // What failed is said in its place.
         let again = show(&mut harness, tab, id, "the orders of each user");
@@ -1890,7 +1910,13 @@ mod tests {
         assert!(!printed.contains("orders"), "{printed}");
         assert!(!printed.contains("secret_plans"), "{printed}");
         assert_eq!(
-            format!("{:?}", WhatIsSent::Shown(previewed("{\"secret\": 1}"))),
+            format!(
+                "{:?}",
+                WhatIsSent::Shown {
+                    previewed: previewed("{\"secret\": 1}"),
+                    to: prepared_for()
+                }
+            ),
             "Shown"
         );
     }
@@ -1926,7 +1952,10 @@ mod tests {
         assert_eq!(job.text, "");
         assert_eq!(
             sent_of(&harness, tab, id),
-            Some(&WhatIsSent::Reading { request })
+            Some(&WhatIsSent::Reading {
+                request,
+                to: prepared_for()
+            })
         );
     }
 
@@ -1979,7 +2008,7 @@ mod tests {
         // It stays shown.
         assert!(matches!(
             sent_of(&harness, tab, id),
-            Some(WhatIsSent::Shown(_))
+            Some(WhatIsSent::Shown { .. })
         ));
     }
 
@@ -2018,7 +2047,7 @@ mod tests {
         came(&mut harness, request, Ok(previewed("{}")));
         assert!(matches!(
             sent_of(&harness, tab, id),
-            Some(WhatIsSent::Shown(_))
+            Some(WhatIsSent::Shown { .. })
         ));
         harness.app.managed = Managed::Unreadable {
             path: "/etc/tabletist/managed.toml".into(),
@@ -2045,24 +2074,36 @@ mod tests {
         came(&mut harness, first, Ok(previewed("first")));
         assert_eq!(
             sent_of(&harness, tab, id),
-            Some(&WhatIsSent::Reading { request: second })
+            Some(&WhatIsSent::Reading {
+                request: second,
+                to: prepared_for()
+            })
         );
         // Nor does another request's answer land.
         came(&mut harness, RequestId(9_999), Ok(previewed("other")));
         assert_eq!(
             sent_of(&harness, tab, id),
-            Some(&WhatIsSent::Reading { request: second })
+            Some(&WhatIsSent::Reading {
+                request: second,
+                to: prepared_for()
+            })
         );
         came(&mut harness, second, Ok(previewed("second")));
         assert_eq!(
             sent_of(&harness, tab, id),
-            Some(&WhatIsSent::Shown(previewed("second")))
+            Some(&WhatIsSent::Shown {
+                previewed: previewed("second"),
+                to: prepared_for()
+            })
         );
         // A late answer of the first one again changes nothing.
         came(&mut harness, first, Ok(previewed("first")));
         assert_eq!(
             sent_of(&harness, tab, id),
-            Some(&WhatIsSent::Shown(previewed("second")))
+            Some(&WhatIsSent::Shown {
+                previewed: previewed("second"),
+                to: prepared_for()
+            })
         );
     }
 

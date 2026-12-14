@@ -2207,7 +2207,10 @@ fn the_what_is_sent_key_works_from_the_field_only() {
         let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
         assert_eq!(
             ask.sent,
-            Some(crate::model::WhatIsSent::Reading { request }),
+            Some(crate::model::WhatIsSent::Reading {
+                request,
+                to: prepared_for()
+            }),
             "terminal: {terminal}"
         );
         // The key typed nothing in the line, and the field keeps the
@@ -2299,7 +2302,10 @@ fn the_context_line_offers_what_is_sent() {
     let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
     assert_eq!(
         ask.sent,
-        Some(crate::model::WhatIsSent::Reading { request })
+        Some(crate::model::WhatIsSent::Reading {
+            request,
+            to: prepared_for()
+        })
     );
     assert!(says(&mut harness, "Reading the schema…"));
     // A second click on the link closes it.
@@ -2395,7 +2401,10 @@ fn copy_full_payload_copies_and_toasts() {
     assert!(says(&mut harness, "Copied the request"));
     // It stays shown.
     let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
-    assert!(matches!(ask.sent, Some(crate::model::WhatIsSent::Shown(_))));
+    assert!(matches!(
+        ask.sent,
+        Some(crate::model::WhatIsSent::Shown { .. })
+    ));
 }
 
 #[test]
@@ -2448,7 +2457,10 @@ fn y_copies_and_esc_goes_back_to_the_ask_line() {
     let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
     // The y typed nothing in the line, and the card stays.
     assert_eq!(ask.line, "covers");
-    assert!(matches!(ask.sent, Some(crate::model::WhatIsSent::Shown(_))));
+    assert!(matches!(
+        ask.sent,
+        Some(crate::model::WhatIsSent::Shown { .. })
+    ));
 
     harness.press(Key::Escape, Modifiers::NONE);
     let ask = sql(&harness, tab, id).ask.as_ref().expect("the line stays");
@@ -2527,4 +2539,25 @@ fn a_click_outside_closes_what_is_sent() {
     click_the_script(&mut harness);
     assert_eq!(sql(&harness, tab, id).ask.as_ref().unwrap().sent, None);
     assert!(!says(&mut harness, "This request will send"));
+}
+
+#[test]
+fn what_is_sent_names_the_model_its_request_was_prepared_for() {
+    let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    // Settings change while the session works it out: what shows is
+    // what the request was prepared with.
+    harness.app.settings.ai_model = Some("claude-other".into());
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    assert!(says(&mut harness, "Anthropic · claude-opus-5-5"));
+    assert!(!says(&mut harness, "Anthropic · claude-other"));
+}
+
+/// Where the editor's request goes, as it is prepared on the fixture:
+/// the default model, and SQLite's `main`.
+fn prepared_for() -> crate::model::SentTo {
+    crate::model::SentTo {
+        model: crate::assistant::DEFAULT_MODEL.into(),
+        home: "main".into(),
+    }
 }
