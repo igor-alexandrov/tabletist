@@ -2177,3 +2177,63 @@ fn typing_in_the_line_closes_what_is_sent() {
         assert_eq!(ask.sent, None, "terminal: {terminal}");
     }
 }
+
+/// The look's key for "What is sent?": ⌘G, and `ctrl+g` in Omarchy.
+fn what_is_sent_key(harness: &mut Harness) {
+    let held = match harness.app.look.terminal {
+        true => ctrl(),
+        false => Modifiers::COMMAND,
+    };
+    harness.press(Key::G, held);
+}
+
+#[test]
+fn the_what_is_sent_key_works_from_the_field_only() {
+    for look in looks() {
+        let terminal = look.terminal;
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, SCRIPT);
+        let before = harness.app.backend.sent.len();
+        what_is_sent_key(&mut harness);
+        assert!(
+            previews_since(&harness, before).is_empty(),
+            "not from the script, terminal: {terminal}"
+        );
+        assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+        type_ask(&mut harness, "covers");
+        what_is_sent_key(&mut harness);
+        let [request] = previews_since(&harness, before)[..] else {
+            panic!("no preview, terminal: {terminal}");
+        };
+        let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert_eq!(
+            ask.sent,
+            Some(crate::model::WhatIsSent::Reading { request }),
+            "terminal: {terminal}"
+        );
+        // The key typed nothing in the line, and the field keeps the
+        // keyboard.
+        assert_eq!(ask.line, "covers", "terminal: {terminal}");
+        assert!(asking(&harness, tab, id), "terminal: {terminal}");
+        // Held, it asks once: egui sees a key down sent again without a
+        // release as its repeat.
+        let down = egui::Event::Key {
+            key: Key::G,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: match terminal {
+                true => ctrl(),
+                false => Modifiers::COMMAND,
+            },
+        };
+        harness.frame(vec![down.clone()]);
+        harness.frame(vec![down.clone()]);
+        harness.frame(vec![down]);
+        harness.settle();
+        assert_eq!(
+            previews_since(&harness, before).len(),
+            2,
+            "terminal: {terminal}"
+        );
+    }
+}

@@ -219,6 +219,8 @@ pub enum When {
     Completion,
     /// An answer of the assistant is offered.
     Suggestion,
+    /// The Ask field has the keyboard.
+    Asking,
     /// The card of a refused write shows in Messages.
     RefusedWrite,
     /// The results offer Show all: a cut result shows.
@@ -783,6 +785,7 @@ commands! {
     AcceptAi = "accept_ai",
     AcceptAiAndRun = "accept_ai_and_run",
     DiscardAi = "discard_ai",
+    WhatIsSent = "what_is_sent",
     // Prompts and dialogs.
     ConfirmProductionWrite = "confirm_production_write",
     CancelProductionWrite = "cancel_production_write",
@@ -1354,6 +1357,7 @@ impl Command {
             C::AcceptAi => info(msgid("Accept AI"), ANSWER, Ai),
             C::AcceptAiAndRun => info(msgid("Accept AI and run"), ANSWER, Ai),
             C::DiscardAi => info(msgid("Discard AI"), ANSWER, Ai),
+            C::WhatIsSent => info(msgid("What is sent?"), ANSWER, Ai),
             C::ConfirmProductionWrite => info(
                 msgid("Confirm production write"),
                 "Confirm production write",
@@ -3017,6 +3021,13 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("esc")]),
         )
         .when(When::Suggestion),
+        bind(
+            C::WhatIsSent,
+            SQL_EDITOR,
+            keys(&[k("cmd+g")]),
+            keys(&[k("ctrl+g")]),
+        )
+        .when(When::Asking),
         // Prompts and dialogs.
         bind(
             C::ConfirmProductionWrite,

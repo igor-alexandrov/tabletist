@@ -884,6 +884,12 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             {
                 actions.push(Action::AskAi { tab, sql_tab });
             }
+            // "What is sent?", from the Ask field alone: in the script the
+            // chord is not read, and is the editor's. A fresh press: held,
+            // it asks the session once.
+            if asking && on(input, Command::WhatIsSent, Scope::SqlEditor).fresh {
+                actions.push(Action::ShowWhatIsSent { tab, sql_tab });
+            }
             // The chord that formats the script, in the looks that have
             // one: Omarchy's key is a letter, read with the letters.
             if on(input, Command::Format, Scope::SqlEditor).fresh {

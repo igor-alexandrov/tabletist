@@ -409,7 +409,13 @@ fn the_search_and_changed_cut_the_list() {
     harness
         .app
         .apply(Action::KeyboardSearch("ai assistant".into()));
-    assert!(rows(&mut harness).iter().all(|row| row.contains("AI")));
+    let ai = rows(&mut harness);
+    assert!(
+        ai.iter()
+            .all(|row| row.contains("AI") || row.starts_with("What is sent?")),
+        "{ai:?}"
+    );
+    assert!(ai.iter().any(|row| row.starts_with("What is sent?")));
     harness.app.apply(Action::KeyboardSearch(String::new()));
     // By a chord pressed in the field: ⌘N is two rows'.
     harness.ctx.memory_mut(|memory| {
