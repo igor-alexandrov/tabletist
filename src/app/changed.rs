@@ -52,34 +52,60 @@ impl App {
     /// differs now stays listed for the visit, so a row set back to its
     /// default doesn't leave from under the pointer. What `record_changed_undo`
     /// needs of the state before the write is returned.
-    pub(crate) fn keep_changed_rows(
-        &mut self,
-    ) -> Option<(Vec<ChangedRow>, crate::settings::Settings)> {
+    pub(crate) fn keep_changed_rows(&mut self) -> Option<Written> {
         self.changed_page()?;
         let now = self.changed_rows();
+        let undone = self.undone_values();
         let page = self.changed_page()?;
         for row in &now {
             if !page.kept.contains(row) {
                 page.kept.push(*row);
             }
         }
-        Some((now, self.changed_settings()))
+        Some(Written {
+            rows: now,
+            settings: self.changed_settings(),
+            undone,
+        })
     }
 
-    /// After a write: every row that differed before it and no longer does
+    /// What each row with an Undo has now.
+    fn undone_values(&mut self) -> Vec<(ChangedRow, RowValue)> {
+        let undone: Vec<ChangedRow> = self
+            .changed_page()
+            .map(|page| page.undo.iter().map(|(row, _)| *row).collect())
+            .unwrap_or_default();
+        undone
+            .into_iter()
+            .map(|row| (row, self.row_value(row)))
+            .collect()
+    }
+
+    /// After a write: a row it changed loses its Undo, which would put back
+    /// what the row had before an older change and take this one away, as
+    /// a key recorded on a shortcut row that still differs after its reset
+    /// would be. Then every row that differed before it and no longer does
     /// gets an Undo, with the value it had just before, whatever set it
-    /// back (its reset, its control, Reset all). It replaces an older one.
-    pub(crate) fn record_changed_undo(
-        &mut self,
-        before: Option<(Vec<ChangedRow>, crate::settings::Settings)>,
-    ) {
-        let Some((rows, old)) = before else {
+    /// back (its reset, its control, Reset all).
+    pub(crate) fn record_changed_undo(&mut self, before: Option<Written>) {
+        let Some(Written {
+            rows,
+            settings: old,
+            undone,
+        }) = before
+        else {
             return;
         };
+        let stale: Vec<ChangedRow> = undone
+            .into_iter()
+            .filter(|(row, was)| self.row_value(*row) != *was)
+            .map(|(row, _)| row)
+            .collect();
         let now = self.changed_rows();
         let Some(page) = self.changed_page() else {
             return;
         };
+        page.undo.retain(|(row, _)| !stale.contains(row));
         for row in rows.into_iter().filter(|row| !now.contains(row)) {
             let was = match row {
                 ChangedRow::Option(option) => Before::Option(old.value(option)),
@@ -110,28 +136,17 @@ impl App {
     /// Before an edit made outside is applied, while the pane shows: what
     /// Reset all would reset, and what each row with an Undo has.
     pub(crate) fn before_reload(&mut self) -> Option<Reloaded> {
-        let undone: Vec<ChangedRow> = self
-            .changed_page()?
-            .undo
-            .iter()
-            .map(|(row, _)| *row)
-            .collect();
+        self.changed_page()?;
         Some(Reloaded {
             resettable: changed::resettable(&self.changed_rows()),
-            undone: undone
-                .into_iter()
-                .map(|row| (row, self.row_value(row)))
-                .collect(),
-            history_keep: self.settings.history_keep,
+            undone: self.undone_values(),
         })
     }
 
     /// Once it is applied: a row it changed loses its Undo, which would put
     /// back what the row had before an older change. Reset all…'s question,
     /// where the edit changed what it would reset, is put away: it named
-    /// other rows. Asked again, it names those of now. So is the history's
-    /// question where the edit changed how much is kept: it was asked of
-    /// the number before.
+    /// other rows. Asked again, it names those of now.
     pub(crate) fn after_reload(&mut self, before: Option<Reloaded>) {
         let Some(before) = before else {
             return;
@@ -151,15 +166,6 @@ impl App {
             && dialog.pane == SettingsPane::Changed
         {
             dialog.resetting = false;
-        }
-        if self.settings.history_keep != before.history_keep
-            && let Some(Dialog::Settings(dialog)) = &mut self.dialog
-            && matches!(
-                dialog.history_question,
-                Some(crate::model::HistoryQuestion::Shorten { .. })
-            )
-        {
-            dialog.history_question = None;
         }
     }
 
@@ -263,6 +269,12 @@ impl App {
             return;
         };
         let before = page.undo[at].1.clone();
+        let others: Vec<(ChangedRow, Before)> = page
+            .undo
+            .iter()
+            .filter(|(of, _)| *of != row)
+            .cloned()
+            .collect();
         // The other shortcut rows with an Undo: each is at its default for
         // this visit's reset of it, and gives a key of it back.
         let takeable: Vec<crate::keymap::Row> = page
@@ -306,9 +318,15 @@ impl App {
             }
         };
         // A write refused keeps its Undo. A question asked after the write
-        // (Don't keep's) does not: the value is back already.
+        // (Don't keep's) does not: the value is back already. The rows a
+        // key was taken back from keep theirs, which gives it back.
         if written && let Some(page) = self.changed_page() {
             page.undo.retain(|(of, _)| *of != row);
+            for (of, before) in others {
+                if !page.undo.iter().any(|(kept, _)| *kept == of) {
+                    page.undo.push((of, before));
+                }
+            }
         }
     }
 
@@ -349,8 +367,7 @@ impl App {
     }
 }
 
-/// What a row has, as Settings › Changed compares it across an edit made
-/// outside.
+/// What a row has, as Settings › Changed compares it across an edit.
 #[derive(PartialEq)]
 enum RowValue {
     Option(crate::settings::OptionValue),
@@ -365,6 +382,14 @@ enum RowValue {
 pub(crate) struct Reloaded {
     resettable: Vec<ChangedRow>,
     undone: Vec<(ChangedRow, RowValue)>,
-    /// How many statements the history kept.
-    history_keep: u32,
+}
+
+/// What a write in the app needs of the Changed pane from before it.
+pub(crate) struct Written {
+    /// The rows that differed.
+    rows: Vec<ChangedRow>,
+    /// The settings, as the pane compares them.
+    settings: crate::settings::Settings,
+    /// What each row with an Undo had.
+    undone: Vec<(ChangedRow, RowValue)>,
 }

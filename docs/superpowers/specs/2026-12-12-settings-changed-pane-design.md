@@ -148,7 +148,9 @@ As MacSettingsChanged shows:
   - An **Undo** link at the row's right end, where the reset button was,
     puts back the value the row had just before. It sets that option's
     value again, or that shortcut row's keys again, and nothing else.
-    Reset all leaves an Undo on each row it reset.
+    Reset all leaves an Undo on each row it reset. A later change to the
+    row, from its control or the file, takes the Undo away: it would undo
+    that change too (reviews on #448, 2026-12-14).
   - The row stays listed as described above.
 - **Reset all…:** the footer asks, in place of its links, the way Reset to
   defaults asks today.
@@ -171,7 +173,9 @@ As MacSettingsChanged shows:
     good." Its Undo asks the same where it would put back a smaller number
     than now, with **Undo** for Reset. Where the question and its answers
     do not fit side by side, the question goes under them too, wrapped
-    (reviews on #448, 2026-12-13).
+    (reviews on #448, 2026-12-13). A change to how much is kept, from the
+    row's menu or the file, puts this question or Don't keep's away: it
+    was asked of the number before (reviews on #448, 2026-12-14).
   - When the held-back options are the only changed rows, Reset all… is
     disabled.
   - The buttons: **Cancel** and a danger **Reset N**. Esc or a click

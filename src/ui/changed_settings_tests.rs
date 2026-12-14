@@ -133,6 +133,44 @@ fn undo_leaves_a_key_another_row_was_given_since_the_reset() {
 
 #[test]
 fn a_reset_that_cannot_go_all_the_way_still_has_an_undo() {
+    let (mut harness, row, other, default) = partly_reset();
+    let layout = harness.app.layout();
+    assert!(
+        harness.app.keymap.changed(layout, row),
+        "a default stays unbound"
+    );
+    assert!(
+        page(&harness)
+            .undo
+            .iter()
+            .any(|(of, _)| *of == ChangedRow::Key(row))
+    );
+    // The row still differs: its keys stay shown, not what it is back to,
+    // and its Undo is offered.
+    let tree = harness.settle();
+    assert!(
+        !crate::testing::labels(&tree)
+            .iter()
+            .any(|label| label.starts_with("Back to")),
+        "{:?}",
+        crate::testing::labels(&tree)
+    );
+    harness.click("Undo");
+    assert!(harness.app.keymap.keys_of(layout, row).contains(&"f5"));
+    // The default the other row was given stays with it.
+    assert!(harness.app.keymap.keys_of(layout, other).contains(&default));
+    assert!(!harness.app.keymap.keys_of(layout, row).contains(&default));
+}
+
+/// On Changed, a shortcut row customised to F5 and reset while another
+/// row holds its default: it still differs, and has an Undo. The row, the
+/// other row and the default it holds.
+fn partly_reset() -> (
+    Harness,
+    crate::keymap::Row,
+    crate::keymap::Row,
+    &'static str,
+) {
     let mut harness = Harness::new();
     harness.set_look(Look::macos());
     let layout = harness.app.layout();
@@ -160,31 +198,77 @@ fn a_reset_that_cannot_go_all_the_way_still_has_an_undo() {
     harness
         .app
         .apply(Action::ResetChangedRow(ChangedRow::Key(row)));
-    assert!(
-        harness.app.keymap.changed(layout, row),
-        "a default stays unbound"
-    );
-    assert!(
-        page(&harness)
+    (harness, row, other, default)
+}
+
+#[test]
+fn a_key_recorded_on_a_row_that_still_differs_takes_its_undo_away() {
+    let (mut harness, row, other, _) = partly_reset();
+    let layout = harness.app.layout();
+    let undone = |harness: &Harness| {
+        page(harness)
             .undo
             .iter()
             .any(|(of, _)| *of == ChangedRow::Key(row))
+    };
+    // Another row's keys changed: the Undo stands.
+    let elsewhere = harness.app.settings.keys.record(layout, other, "f9");
+    harness
+        .app
+        .change_settings(|settings| settings.keys = elsewhere);
+    assert!(undone(&harness));
+    // A key recorded on the row: its Undo would take it away, and goes.
+    let recorded = harness.app.settings.keys.record(layout, row, "f8");
+    harness
+        .app
+        .change_settings(|settings| settings.keys = recorded);
+    assert!(!undone(&harness));
+    assert!(harness.app.keymap.keys_of(layout, row).contains(&"f8"));
+    assert!(harness.app.keymap.changed(layout, row));
+}
+
+#[test]
+fn a_change_of_how_much_history_is_kept_puts_its_question_away() {
+    let mut harness = Harness::new();
+    harness.set_look(Look::macos());
+    harness
+        .app
+        .apply(Action::SetOption(OptionValue::HistoryKeep(10_000)));
+    harness.app.apply(Action::ShowSettings);
+    harness
+        .app
+        .apply(Action::ShowSettingsPane(SettingsPane::Changed));
+    // Reset's question, then a number picked in the row's menu: the
+    // question was asked of 10,000, and an answer changes nothing.
+    harness
+        .app
+        .apply(Action::ResetChangedRow(ChangedRow::Option(
+            OptionId::HistoryKeep,
+        )));
+    assert!(history_question(&harness).is_some());
+    harness
+        .app
+        .apply(Action::SetOption(OptionValue::PageSize(500)));
+    assert!(history_question(&harness).is_some(), "another row");
+    harness
+        .app
+        .apply(Action::SetOption(OptionValue::HistoryKeep(10)));
+    assert_eq!(history_question(&harness), None);
+    harness.app.apply(Action::AnswerHistoryQuestion(true));
+    assert_eq!(harness.app.settings.history_keep, 10);
+    // Don't keep asks whether to delete what is kept; kept again, that
+    // question goes too.
+    harness
+        .app
+        .apply(Action::SetOption(OptionValue::HistoryKeep(0)));
+    assert_eq!(
+        history_question(&harness),
+        Some(crate::model::HistoryQuestion::Forget)
     );
-    // The row still differs: its keys stay shown, not what it is back to,
-    // and its Undo is offered.
-    let tree = harness.settle();
-    assert!(
-        !crate::testing::labels(&tree)
-            .iter()
-            .any(|label| label.starts_with("Back to")),
-        "{:?}",
-        crate::testing::labels(&tree)
-    );
-    harness.click("Undo");
-    assert!(harness.app.keymap.keys_of(layout, row).contains(&"f5"));
-    // The default the other row was given stays with it.
-    assert!(harness.app.keymap.keys_of(layout, other).contains(&default));
-    assert!(!harness.app.keymap.keys_of(layout, row).contains(&default));
+    harness
+        .app
+        .apply(Action::SetOption(OptionValue::HistoryKeep(1_000)));
+    assert_eq!(history_question(&harness), None);
 }
 
 #[test]
@@ -222,7 +306,7 @@ fn reset_all_resets_every_listed_row_but_the_language_the_look_and_the_switch() 
     assert!(!harness.app.keymap.changed(layout, row));
     // The language and the look stay as the person set them.
     assert_eq!(settings.language, language);
-    assert!(settings.look.is_some());
+    assert_eq!(settings.look, Some(crate::settings::LookChoice::Omarchy));
     // The rows stay listed, and each one reset has an Undo: Reset all
     // leaves one per row, on purpose.
     assert!(page(&harness).kept.contains(&ChangedRow::Key(row)));
@@ -1643,13 +1727,9 @@ fn an_edit_made_outside_of_how_much_history_is_kept_puts_its_question_away() {
         .apply(Action::ShowSettingsPane(SettingsPane::Changed));
     harness.app.apply(Action::ResetChangedRow(row));
     let text = |harness: &mut Harness, change: fn(&mut Settings)| {
-        let was = harness.app.settings.clone();
-        harness.app.change_settings(change);
-        let text = harness.app.settings_file.text.clone();
-        harness
-            .app
-            .change_settings(|settings| *settings = was.clone());
-        text
+        let mut settings = harness.app.settings.clone();
+        change(&mut settings);
+        settings.to_toml()
     };
     // Another row changed outside: the Undo's question stands.
     harness.app.apply(Action::UndoChangedRow(row));

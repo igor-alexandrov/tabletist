@@ -6962,6 +6962,21 @@ impl App {
         // keeps what it has until the person deletes it.
         if old.history_keep != self.settings.history_keep {
             self.trim_history(self.settings.history_keep);
+            // A question asked of the number before is put away, whatever
+            // changed it: Delete would clear what is kept now, and Reset or
+            // Undo would set back a newer choice. Don't keep, from
+            // Settings, asks its own again once written.
+            if let Some(Dialog::Settings(dialog)) = &mut self.dialog
+                && matches!(
+                    dialog.history_question,
+                    Some(
+                        crate::model::HistoryQuestion::Forget
+                            | crate::model::HistoryQuestion::Shorten { .. }
+                    )
+                )
+            {
+                dialog.history_question = None;
+            }
         }
         if old.autocomplete != self.settings.autocomplete && !self.settings.autocomplete.on_key() {
             // Off, no list stays open either.
