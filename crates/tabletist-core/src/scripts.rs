@@ -294,10 +294,12 @@ impl Scripts {
         crate::util::save_json(path, &file)
     }
 
-    /// Whether no editor is kept.
+    /// Whether there is nothing to write: no editor is kept, and no key of
+    /// a newer version.
     pub fn is_empty(&self) -> bool {
         self.closed.is_empty()
             && self.unread.is_empty()
+            && self.rest.is_empty()
             && self.windows.iter().all(|window| window.editors.is_empty())
     }
 
@@ -484,6 +486,21 @@ mod tests {
         assert!(!scripts.forget(&id("depot")));
         scripts.save(&path).unwrap();
         assert_eq!(read(&path)["closed"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_newer_version_s_keys_are_kept_with_no_editor_beside_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scripts.json");
+        let text = r#"{"version": 7, "windows": [], "closed": [], "names": {"a": 1}}"#;
+        std::fs::write(&path, text).unwrap();
+        let scripts = Scripts::load(&path);
+        scripts.save(&path).unwrap();
+        assert_eq!(Scripts::load(&path), scripts);
+        assert!(!scripts.is_empty());
+        // Restore tabs and filters off: the file goes all the same.
+        Scripts::default().save(&path).unwrap();
+        assert!(!path.exists());
     }
 
     #[test]
