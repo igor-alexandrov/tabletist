@@ -1469,8 +1469,10 @@ async fn structure_reads(
         // The keys that point at the table: the same catalog, read from
         // the other end. A partitioned table that has such a key has a
         // row for each of its partitions too, all pointing here: only the
-        // key itself is listed. The copies name their parent in a column
-        // servers before version 11 do not have.
+        // key itself is listed. A table that is a partition is pointed at
+        // by a copy alone, of the key that points at the whole: a copy is
+        // left out only where its parent points here too. The copies name
+        // their parent in a column servers before version 11 do not have.
         client.query_typed(
             concat!(
                 "SELECT con.conname::text, cn.nspname::text, cc.relname::text, \
@@ -1485,7 +1487,10 @@ async fn structure_reads(
              JOIN pg_class cc ON cc.oid = con.conrelid \
              JOIN pg_namespace cn ON cn.oid = cc.relnamespace \
              WHERE con.confrelid = ", relation!(), " AND con.contype = 'f' \
-               AND COALESCE((to_jsonb(con) ->> 'conparentid')::oid, 0) = 0 \
+               AND NOT EXISTS ( \
+                   SELECT 1 FROM pg_constraint up \
+                   WHERE up.oid = (to_jsonb(con) ->> 'conparentid')::oid \
+                     AND up.confrelid = con.confrelid) \
              ORDER BY cn.nspname, cc.relname, con.conname"
             ),
             params,
