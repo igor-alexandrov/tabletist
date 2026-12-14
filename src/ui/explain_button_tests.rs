@@ -298,6 +298,21 @@ fn the_terminal_mode_line_says_menu_while_the_menu_is_open() {
 }
 
 #[test]
+fn the_mode_line_lets_menu_go_with_a_menu_replaced_by_another_dialog() {
+    // New connection, from the Mac's menu bar or anything else, takes the
+    // dialog's place without closing the menu first.
+    let (mut harness, tab) = editor(Look::omarchy(), "SELECT 1");
+    let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+    harness
+        .app
+        .apply(Action::OpenExplainMenu { tab, sql_tab: id });
+    assert!(shows(&mut harness, "MENU"));
+    harness.app.dialog = None;
+    assert!(!shows(&mut harness, "MENU"), "{:?}", harness.painted);
+    assert!(!shows(&mut harness, "j/k move"), "{:?}", harness.painted);
+}
+
+#[test]
 fn an_explains_error_is_placed_in_the_editors_statement() {
     // "EXPLAIN (ANALYZE, BUFFERS) " is 27 characters: PostgreSQL's 35 is
     // column 8 of the statement as the editor holds it.

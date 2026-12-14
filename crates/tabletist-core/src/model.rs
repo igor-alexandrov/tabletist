@@ -6729,7 +6729,9 @@ pub struct Explained {
 }
 
 /// The Explain button's menu or its question, open over a SQL editor:
-/// what its footer and the terminal's mode line say meanwhile.
+/// what its footer and the terminal's mode line say meanwhile. Read off
+/// the dialog, never kept beside it: a dialog that takes its place leaves
+/// nothing behind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExplainOpen {
     /// The menu of the two modes.
@@ -6998,9 +7000,6 @@ pub struct SqlTab {
     /// The text the last run that finished started with. Its error mark
     /// names a line of that text, so it holds only while the text is that.
     ran_text: Option<TextPrint>,
-    /// The Explain button's menu or question, while one is open over this
-    /// editor. The app sets it with the dialog and clears it with it.
-    pub explain_open: Option<ExplainOpen>,
     /// The transaction that run was sent in. A run that failed as a whole
     /// leaves no `SqlRun` to say it.
     ran_mode: tabletist_db::ScriptMode,
@@ -7191,7 +7190,6 @@ impl SqlTab {
             format: false,
             vim: crate::vim::Vim::new(crate::vim::Mode::Insert),
             ran_text: None,
-            explain_open: None,
             ran_mode: tabletist_db::ScriptMode::ReadOnly,
             ask: None,
             suggestion: None,

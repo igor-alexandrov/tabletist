@@ -2862,6 +2862,9 @@ struct StatusAsked {
     /// The exports' line, and its colour, while one runs or an end is
     /// told.
     export: Option<(String, egui::Color32)>,
+    /// The Explain button's menu or question, open over the editor in
+    /// front: read off the dialog.
+    explain_open: Option<crate::model::ExplainOpen>,
 }
 
 /// The terminal look's line for the exports, as the progress and states
@@ -3053,6 +3056,14 @@ fn status_asked(app: &App, tab: ConnTabId) -> Option<StatusAsked> {
         labels,
         editing: editing_asked(app, tab),
         export: export_line(app),
+        explain_open: match &app.dialog {
+            Some(crate::model::Dialog::ExplainMenu(menu))
+                if menu.tab == tab && workspace.active_tab == Some(menu.id) =>
+            {
+                Some(crate::model::ExplainOpen::Menu)
+            }
+            _ => None,
+        },
     })
 }
 
@@ -3551,7 +3562,7 @@ fn status_line(
                 .map(|(command, word)| (key(command), word.say(locale)))
                 .collect();
             // The Explain menu, open over the editor, has the keys.
-            let explain_open = workspace.active_sql_tab().and_then(|sql| sql.explain_open);
+            let explain_open = asked.explain_open;
             let menu_pairs: Vec<(Command, Msgid)> = match explain_open {
                 Some(crate::model::ExplainOpen::Menu) => vec![
                     (

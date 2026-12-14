@@ -8540,10 +8540,9 @@ impl App {
         else {
             return;
         };
-        let Some(sql) = workspace.sql_tab_mut(id).filter(|sql| !sql.is_writing()) else {
+        if workspace.sql_tab(id).is_none_or(|sql| sql.is_writing()) {
             return;
-        };
-        sql.explain_open = Some(crate::model::ExplainOpen::Menu);
+        }
         self.dialog = Some(Dialog::ExplainMenu(Box::new(crate::model::ExplainMenu {
             tab,
             id,
@@ -8551,8 +8550,8 @@ impl App {
         })));
     }
 
-    /// Closes the Explain menu, if it is open, and says so to its editor.
-    /// Returns the menu's tab and editor.
+    /// Closes the Explain menu, if it is open. Returns the menu's tab and
+    /// editor.
     fn close_explain_menu(&mut self) -> Option<(ConnTabId, TabId)> {
         let Some(Dialog::ExplainMenu(menu)) = self
             .dialog
@@ -8560,9 +8559,6 @@ impl App {
         else {
             return None;
         };
-        if let Some(sql) = self.sql_tab_mut(menu.tab, menu.id) {
-            sql.explain_open = None;
-        }
         Some((menu.tab, menu.id))
     }
 
@@ -16294,7 +16290,6 @@ masked = ["orders.email"]
         assert_eq!(editor.dims(), (2, 3));
     }
 
-    use crate::model::ExplainOpen;
     use tabletist_db::plan::Explain;
 
     /// A SQL editor on PostgreSQL with `text` typed, its cursor at `cursor`.
@@ -16439,13 +16434,11 @@ masked = ["orders.email"]
         };
         // The keys start on the mode in use.
         assert_eq!(lit(&harness), Some(0));
-        assert_eq!(sql(&harness, tab, id).explain_open, Some(ExplainOpen::Menu));
         harness.app.apply(Action::MoveInExplainMenu(1));
         harness.app.apply(Action::MoveInExplainMenu(1));
         assert_eq!(lit(&harness), Some(1), "two rows");
         harness.app.apply(Action::CloseDialog);
         assert_eq!(lit(&harness), None);
-        assert_eq!(sql(&harness, tab, id).explain_open, None);
     }
 
     #[test]
