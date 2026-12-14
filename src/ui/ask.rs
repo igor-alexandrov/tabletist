@@ -911,6 +911,11 @@ impl Goes {
             words: vec![(false, words.into())],
         }
     }
+
+    /// Its words as one line.
+    fn line(&self) -> String {
+        self.words.iter().map(|(_, piece)| piece.as_str()).collect()
+    }
 }
 
 /// `words` with the names `names` where its `slot` is.
@@ -939,7 +944,7 @@ fn listed(names: impl Iterator<Item = (String, Option<String>)>) -> Vec<(bool, S
     pieces
 }
 
-/// The rows of "What is sent?" for `previewed`:
+/// The rows of "What is sent?" for `previewed`, in the look's words:
 /// the request where one is typed, the script's lines where there is
 /// one, the tables whose columns go, the names beside them, then what
 /// does not go. A table is named bare in `home`.
@@ -950,7 +955,8 @@ fn what_goes(
     home: &str,
     skin: &Skin<'_>,
 ) -> Vec<Goes> {
-    let locale = skin.locale;
+    let (locale, terminal) = (skin.locale, skin.look.terminal);
+    let say = |classic: Msgid, lower: Msgid| skin.say(if terminal { lower } else { classic });
     let number = |count: usize| crate::i18n::number(locale, count);
     let name = |object: &tabletist_db::ObjectRef| {
         let name = match object.schema == home {
@@ -962,15 +968,26 @@ fn what_goes(
     let sent = &previewed.sent;
     let mut rows = Vec::new();
     if request {
-        rows.push(Goes::plain(true, skin.say(msgid("Your request"))));
+        rows.push(Goes::plain(
+            true,
+            say(msgid("Your request"), msgid("your request")),
+        ));
     }
     if let Some(lines) = script {
-        let words = ngettext(
-            locale,
-            "The editor's script · {n} line",
-            "The editor's script · {n} lines",
-            lines,
-        );
+        let words = match terminal {
+            false => ngettext(
+                locale,
+                "The editor's script · {n} line",
+                "The editor's script · {n} lines",
+                lines,
+            ),
+            true => ngettext(
+                locale,
+                "the editor's script · {n} line",
+                "the editor's script · {n} lines",
+                lines,
+            ),
+        };
         rows.push(Goes::plain(true, words.replace("{n}", &number(lines))));
     }
     if !sent.tables.is_empty() {
@@ -980,25 +997,36 @@ fn what_goes(
         });
         // Translators: {tables} is a list of tables, each with how many
         // of its columns go: book_covers (6), publishers (4).
-        let words = skin.say(msgid("Columns of {tables}"));
+        let words = say(msgid("Columns of {tables}"), msgid("columns of {tables}"));
         rows.push(Goes {
             goes: true,
             words: spliced(&words, "{tables}", listed(tables)),
         });
     }
     if sent.names > 0 {
-        let words = ngettext(
-            locale,
-            "Names of {n} other table",
-            "Names of {n} other tables",
-            sent.names,
-        );
+        let words = match terminal {
+            false => ngettext(
+                locale,
+                "Names of {n} other table",
+                "Names of {n} other tables",
+                sent.names,
+            ),
+            true => ngettext(
+                locale,
+                "names of {n} other table",
+                "names of {n} other tables",
+                sent.names,
+            ),
+        };
         rows.push(Goes::plain(true, words.replace("{n}", &number(sent.names))));
     }
     if !sent.left_out.is_empty() {
         let tables = sent.left_out.iter().map(|object| (name(object), None));
         // Translators: {tables} is a list of tables hidden from agents.
-        let words = skin.say(msgid("Hidden from agents: {tables} · left out"));
+        let words = say(
+            msgid("Hidden from agents: {tables} · left out"),
+            msgid("hidden from agents: {tables} · left out"),
+        );
         rows.push(Goes {
             goes: false,
             words: spliced(&words, "{tables}", listed(tables)),
@@ -1011,9 +1039,10 @@ fn what_goes(
         });
         // Translators: {columns} is a list of masked columns, such as
         // orders.email.
-        let words = skin.say(msgid(
-            "Masked: {columns} · name and type only, never values",
-        ));
+        let words = say(
+            msgid("Masked: {columns} · name and type only, never values"),
+            msgid("masked: {columns} · name and type only"),
+        );
         rows.push(Goes {
             goes: false,
             words: spliced(&words, "{columns}", listed(columns)),
@@ -1021,9 +1050,10 @@ fn what_goes(
     }
     rows.push(Goes::plain(
         false,
-        skin.say(msgid(
-            "Rows, column stats, results, credentials, host · never",
-        )),
+        say(
+            msgid("Rows, column stats, results, credentials, host · never"),
+            msgid("rows, column stats, results, credentials, host · never"),
+        ),
     ));
     rows
 }
@@ -1348,6 +1378,12 @@ enum Over {
         lines: Vec<Text>,
         pad: egui::Vec2,
     },
+    /// "What is sent?": its card, and under it the row of its keys, each
+    /// with what it does.
+    Sent {
+        lines: Vec<Text>,
+        keys: Vec<(String, String)>,
+    },
 }
 
 /// What the terminal look says of a request that brought no statement:
@@ -1434,6 +1470,7 @@ pub(super) fn terminal_rows(
     tab: ConnTabId,
     sql: &mut SqlTab,
     pane: Rect,
+    about: Option<&About>,
 ) -> (f32, Vec<Action>) {
     let Paint {
         locale,
@@ -1461,9 +1498,20 @@ pub(super) fn terminal_rows(
         .suggested()
         .map(|suggestion| (for_display(&suggestion.asked), suggestion.changes_data));
     let SqlTab {
-        ask, focus_editor, ..
+        ask,
+        focus_editor,
+        text,
+        ..
     } = sql;
     let over = match (ask.as_ref(), &answered) {
+        (Some(ask), _) if ask.sent.is_some() => {
+            let sending = Sending {
+                ask,
+                script: text.as_str(),
+                about,
+            };
+            terminal_sent_card(&sending, &skin)
+        }
         (Some(ask), _) => match &ask.phase {
             AskPhase::NotSetUp => Over::Lines {
                 lines: terminal_not_set_up(&skin),
@@ -1487,6 +1535,7 @@ pub(super) fn terminal_rows(
         (None, None) => return (0.0, actions),
     };
     if let Some(ask) = ask.as_mut() {
+        sent_keys(ui, ask, &skin, &mut actions);
         field_keys(ui, ask, focus_editor, &skin, &mut actions);
     }
     let mut child = ui.new_child(
@@ -1528,6 +1577,132 @@ pub(super) fn terminal_rows(
     ((ASK_ROW + above).min(pane.height().max(0.0)), actions)
 }
 
+/// Omarchy's "what is sent" card reads its own key before the field
+/// does: a fresh `y` copies the body it shows, and types nothing in the
+/// line. Its Esc is the field's (`field_keys`), which closes the card and
+/// keeps the keyboard in the line.
+fn sent_keys(ui: &Ui, ask: &crate::model::Ask, skin: &Skin<'_>, actions: &mut Vec<Action>) {
+    let Some(sent) = &ask.sent else {
+        return;
+    };
+    if !has_keys(ui, field_id(skin.tab, skin.id)) {
+        return;
+    }
+    let fresh = |event: &egui::Event| {
+        matches!(
+            event,
+            egui::Event::Key {
+                key: Key::Y,
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } if modifiers.is_none()
+        )
+    };
+    let copy = ui.input_mut(|input| {
+        let fresh = input.events.iter().any(fresh);
+        let pressed = input.consume_key(Modifiers::NONE, Key::Y);
+        input
+            .events
+            .retain(|event| !matches!(event, egui::Event::Text(text) if text == "y"));
+        pressed && fresh
+    });
+    if copy && matches!(sent, WhatIsSent::Shown(_)) {
+        let (tab, sql_tab) = (skin.tab, skin.id);
+        actions.push(Action::CopyAskPayload { tab, sql_tab });
+    }
+}
+
+/// Omarchy's "what is sent" card over the `ask>` line: what the request
+/// would send (`+`, in green) and what it would not (`-`, muted), or that
+/// the schema is read, or why it could not be; and the keys under it.
+fn terminal_sent_card(sending: &Sending<'_>, skin: &Skin<'_>) -> Over {
+    let (look, palette, locale) = (skin.look, skin.palette, skin.locale);
+    let role = TextRole::OBody;
+    let layout = Layout::of(look);
+    let heading = skin.say(msgid("this request will send"));
+    let mut keys = Vec::new();
+    let lines = match &sending.ask.sent {
+        None => Vec::new(),
+        Some(WhatIsSent::Reading { .. }) => vec![
+            Text::one(look, TextRole::OGroup, &heading, palette.text),
+            Text::one(
+                look,
+                role,
+                &skin.say(msgid("reading the schema…")),
+                palette.dim,
+            ),
+        ],
+        Some(WhatIsSent::Failed(failure)) => said(&AskPhase::Failed(failure.clone()), locale)
+            .map(|said| terminal_said(&said, skin))
+            .unwrap_or_default(),
+        Some(WhatIsSent::Shown(previewed)) => {
+            let facts = fill(
+                // Translators: {tokens} is a count shortened as "1.1k",
+                // {model} the AI model's name, such as claude-opus-5-5.
+                &gettext(locale, "≈ {tokens} tokens · anthropic · {model}"),
+                &[
+                    ("{tokens}", &look.label(&tokens(previewed, locale))),
+                    ("{model}", &for_display(sending.model())),
+                ],
+            );
+            let mut lines = vec![
+                Text::new(look)
+                    .add(TextRole::OGroup, &heading, palette.text)
+                    .space(role, "  ")
+                    .add(role, &facts, palette.dim),
+            ];
+            for row in sending.rows(previewed, skin) {
+                let line = row.line();
+                lines.push(match row.goes {
+                    true => Text::new(look)
+                        .add(role, "+", palette.success)
+                        .space(role, " ")
+                        .add(role, &line, palette.text),
+                    false => Text::one(look, role, &format!("- {line}"), palette.dim),
+                });
+            }
+            keys.push((
+                crate::keymap::written(layout, "y"),
+                skin.say(msgid("copy full payload")),
+            ));
+            lines
+        }
+    };
+    keys.push((
+        crate::keymap::written(layout, "esc"),
+        skin.say(msgid("back to ask>")),
+    ));
+    Over::Sent { lines, keys }
+}
+
+/// A row of keys, each with what it does, from the left of `row`. Where
+/// the row is too narrow for them all, the keys between the first and
+/// the last give way.
+fn keys_row(ui: &Ui, row: Rect, mut keys: Vec<(String, String)>, skin: &Skin<'_>) {
+    let (look, palette) = (skin.look, skin.palette);
+    let gap = 14.0;
+    let hint = |(key, words): &(String, String)| {
+        key_hint(Text::new(look), key, words, palette).layout(ui.ctx())
+    };
+    let fits = |keys: &[(String, String)]| {
+        let words: f32 = keys.iter().map(|key| hint(key).width()).sum();
+        words + gap * keys.len().saturating_sub(1) as f32 <= row.width() - 2.0 * SIDE
+    };
+    while keys.len() > 2 && !fits(&keys) {
+        keys.remove(keys.len() - 2);
+    }
+    let mut x = row.left() + SIDE;
+    for key in &keys {
+        let laid = hint(key);
+        let place = Rect::from_min_size(pos2(x, row.center().y - 8.0), vec2(laid.width(), 16.0));
+        laid.paint_left(ui.painter(), x, row.center().y);
+        widgets::announce(ui, place, laid.galley.text());
+        x += laid.width() + gap;
+    }
+}
+
 /// The `ask>` the line starts with, in `ink`. Returns where its text
 /// starts.
 fn prompt(ui: &Ui, line: Rect, ink: Color32, skin: &Skin<'_>) -> f32 {
@@ -1540,7 +1715,7 @@ fn prompt(ui: &Ui, line: Rect, ink: Color32, skin: &Skin<'_>) -> f32 {
 /// height: returns how tall it is. A row of keys that has no room is left
 /// out; lines that have less than they need are cut at their top.
 fn over_line(ui: &mut Ui, over: Over, line: Rect, room: f32, skin: &Skin<'_>) -> f32 {
-    let (look, palette) = (skin.look, skin.palette);
+    let palette = skin.palette;
     let ground = |ui: &Ui, rect: Rect| {
         ui.painter()
             .rect_filled(rect, CornerRadius::ZERO, palette.panel);
@@ -1549,34 +1724,69 @@ fn over_line(ui: &mut Ui, over: Over, line: Rect, room: f32, skin: &Skin<'_>) ->
     match over {
         Over::Nothing => 0.0,
         Over::Keys(_) if room < HINT_ROW => 0.0,
-        Over::Keys(mut keys) => {
+        Over::Keys(keys) => {
             let row =
                 Rect::from_min_max(pos2(line.left(), line.top() - HINT_ROW), line.right_top());
             ground(ui, row);
-            let gap = 14.0;
-            let hint = |(key, words): &(Written, String)| {
-                key_hint(Text::new(look), key, words, palette).layout(ui.ctx())
-            };
-            // Where the pane is too narrow for them all, the keys between
-            // the first and the last give way: accepting and dropping are
-            // always said.
-            let fits = |keys: &[(Written, String)]| {
-                let words: f32 = keys.iter().map(|key| hint(key).width()).sum();
-                words + gap * keys.len().saturating_sub(1) as f32 <= row.width() - 2.0 * SIDE
-            };
-            while keys.len() > 2 && !fits(&keys) {
-                keys.remove(keys.len() - 2);
-            }
-            let mut x = row.left() + SIDE;
-            for key in &keys {
-                let laid = hint(key);
-                let place =
-                    Rect::from_min_size(pos2(x, row.center().y - 8.0), vec2(laid.width(), 16.0));
-                laid.paint_left(ui.painter(), x, row.center().y);
-                widgets::announce(ui, place, laid.galley.text());
-                x += laid.width() + gap;
-            }
+            // Accepting and dropping are always said.
+            let keys = keys
+                .into_iter()
+                .map(|(key, words)| (key.as_str().to_owned(), words))
+                .collect();
+            keys_row(ui, row, keys, skin);
             HINT_ROW
+        }
+        Over::Sent { .. } if room < HINT_ROW => 0.0,
+        Over::Sent { lines, keys } => {
+            let row =
+                Rect::from_min_max(pos2(line.left(), line.top() - HINT_ROW), line.right_top());
+            ground(ui, row);
+            keys_row(ui, row, keys, skin);
+            // The card stands 12 in from the pane's sides and 8 over the
+            // keys, its words 12 and 10 in from its accent line.
+            let (side, under, pad) = (12.0, 8.0, vec2(12.0, 10.0));
+            let width = (line.width() - 2.0 * (side + pad.x)).max(40.0);
+            let laid: Vec<_> = lines
+                .into_iter()
+                .map(|text| text.wrap(width).layout(ui.ctx()))
+                .collect();
+            let gap = 4.0;
+            let words: f32 = laid.iter().map(crate::typography::Laid::height).sum();
+            let card = words + gap * laid.len().saturating_sub(1) as f32 + 2.0 * pad.y;
+            let height = (card + under).min(room - HINT_ROW);
+            if height <= 0.0 {
+                return HINT_ROW;
+            }
+            let area = Rect::from_min_max(
+                pos2(line.left(), row.top() - height),
+                pos2(line.right(), row.top()),
+            );
+            let clip = area.intersect(ui.clip_rect());
+            let painter = ui.painter().with_clip_rect(clip);
+            painter.rect_filled(area, CornerRadius::ZERO, palette.window);
+            let rect = Rect::from_min_max(
+                pos2(area.left() + side, row.top() - under - card),
+                pos2(area.right() - side, row.top() - under),
+            );
+            painter.rect_filled(rect, CornerRadius::ZERO, palette.panel);
+            painter.rect_stroke(
+                rect,
+                CornerRadius::ZERO,
+                Stroke::new(1.0, palette.accent),
+                StrokeKind::Inside,
+            );
+            let mut place = ui.new_child(
+                UiBuilder::new()
+                    .id_salt("ask-sent")
+                    .max_rect(rect.shrink2(pad))
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            place.set_clip_rect(clip);
+            place.spacing_mut().item_spacing = vec2(0.0, gap);
+            for text in laid {
+                text.label(&mut place);
+            }
+            HINT_ROW + height
         }
         Over::Lines { lines, pad } => {
             let width = (line.width() - 2.0 * pad.x).max(40.0);

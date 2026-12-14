@@ -2397,3 +2397,66 @@ fn copy_full_payload_copies_and_toasts() {
     let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
     assert!(matches!(ask.sent, Some(crate::model::WhatIsSent::Shown(_))));
 }
+
+#[test]
+fn ctrl_g_shows_what_is_sent_over_the_ask_line() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    assert!(says(&mut harness, "reading the schema…"));
+    assert!(says(&mut harness, "esc back to ask>"));
+    assert!(!says(&mut harness, "y copy full payload"));
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    for text in [
+        "this request will send  ≈ 1.1k tokens · anthropic · claude-opus-5-5",
+        "+ your request",
+        "+ the editor's script · 1 line",
+        "+ columns of book_covers (6), publishers (4)",
+        "+ names of 14 other tables",
+        "- hidden from agents: customers · left out",
+        "- masked: orders.email · name and type only",
+        "- rows, column stats, results, credentials, host · never",
+        "y copy full payload",
+        "esc back to ask>",
+    ] {
+        assert!(says(&mut harness, text), "{text}");
+    }
+    assert!(!says(&mut harness, "reading the schema…"));
+    let palette = harness.app.palette;
+    // The mark starts its line: the line's first ink is the mark's.
+    assert_eq!(
+        harness.painted_color("+ your request"),
+        Some(palette.success)
+    );
+    assert_eq!(
+        harness.painted_color("- hidden from agents: customers · left out"),
+        Some(palette.dim)
+    );
+    assert!(asking(&harness, tab, id));
+}
+
+#[test]
+fn y_copies_and_esc_goes_back_to_the_ask_line() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    let previewed = board_previewed();
+    let body = previewed.payload.clone();
+    previewed_as(&mut harness, request, Ok(previewed));
+    letter(&mut harness, Key::Y, "y");
+    harness.settle();
+    assert_eq!(harness.copied.as_deref(), Some(body.as_str()));
+    assert!(says(&mut harness, "copied the request"));
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    // The y typed nothing in the line, and the card stays.
+    assert_eq!(ask.line, "covers");
+    assert!(matches!(ask.sent, Some(crate::model::WhatIsSent::Shown(_))));
+
+    harness.press(Key::Escape, Modifiers::NONE);
+    let ask = sql(&harness, tab, id).ask.as_ref().expect("the line stays");
+    assert_eq!(ask.sent, None);
+    assert!(!says(&mut harness, "this request will send"));
+    assert!(asking(&harness, tab, id));
+    // The line types a y again.
+    letter(&mut harness, Key::Y, "y");
+    harness.settle();
+    assert_eq!(sql(&harness, tab, id).ask.as_ref().unwrap().line, "coversy");
+}

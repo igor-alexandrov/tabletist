@@ -114,7 +114,7 @@ pub fn show(
     if let Some(sql) = workspace.sql_tab_mut(id) {
         // Omarchy: the `ask>` line and what stands over it are the last
         // rows of the editor's pane.
-        let (rows, asked) = super::ask::terminal_rows(ui, paint, tab, sql, editor);
+        let (rows, asked) = super::ask::terminal_rows(ui, paint, tab, sql, editor, about);
         actions.extend(asked);
         let editor = editor.with_max_y(editor.bottom() - rows);
         let mut child = pane(ui, editor, "sql-text");

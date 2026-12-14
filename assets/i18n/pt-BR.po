@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 10:40-0500\n"
+"POT-Creation-Date: 2026-12-14 10:38-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3785,7 +3785,6 @@ msgstr "Descartar"
 msgid "Explain and the plan tree work without AI."
 msgstr "O Explain e a árvore do plano funcionam sem IA."
 
-#. Translators: {tables} is a list of tables hidden from agents.
 #: src/ui/ask.rs
 #, rust-format
 msgid "Hidden from agents: {tables} · left out"
@@ -3916,6 +3915,19 @@ msgstr "suposição: {phrase} → {reading}"
 msgid "assumed: {reading}"
 msgstr "suposição: {reading}"
 
+#: src/ui/ask.rs
+msgid "back to ask>"
+msgstr "voltar ao ask>"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "columns of {tables}"
+msgstr "colunas de {tables}"
+
+#: src/ui/ask.rs
+msgid "copy full payload"
+msgstr "copiar o pedido inteiro"
+
 #. Translators: a key hint, what Esc does to a statement the AI
 #. assistant suggested: takes it out of the script.
 #: src/ui/ask.rs
@@ -3929,8 +3941,25 @@ msgid "guess: {reading} · values are not sent, check it"
 msgstr "palpite: {reading} · os valores não são enviados, confira"
 
 #: src/ui/ask.rs
+#, rust-format
+msgid "hidden from agents: {tables} · left out"
+msgstr "ocultas dos agentes: {tables} · ficam de fora"
+
+#: src/ui/ask.rs
 msgid "hidden tables and masked values are never sent"
 msgstr "tabelas ocultas e valores mascarados nunca são enviados"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "masked: {columns} · name and type only"
+msgstr "mascaradas: {columns} · só nome e tipo"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "names of {n} other table"
+msgid_plural "names of {n} other tables"
+msgstr[0] "nome de {n} outra tabela"
+msgstr[1] "nomes de {n} outras tabelas"
 
 #: src/ui/ask.rs
 msgid "no ai provider yet"
@@ -3943,6 +3972,14 @@ msgstr "agora não"
 #: src/ui/ask.rs
 msgid "open settings"
 msgstr "abrir configurações"
+
+#: src/ui/ask.rs
+msgid "reading the schema…"
+msgstr "lendo o esquema…"
+
+#: src/ui/ask.rs
+msgid "rows, column stats, results, credentials, host · never"
+msgstr "linhas, estatísticas de colunas, resultados, credenciais, host · nunca"
 
 #: src/ui/ask.rs
 #, rust-format
@@ -3962,8 +3999,23 @@ msgstr "enviado: {what} · {tokens} tokens"
 
 #: src/ui/ask.rs
 #, rust-format
+msgid "the editor's script · {n} line"
+msgid_plural "the editor's script · {n} lines"
+msgstr[0] "o script do editor · {n} linha"
+msgstr[1] "o script do editor · {n} linhas"
+
+#: src/ui/ask.rs
+msgid "this request will send"
+msgstr "este pedido vai enviar"
+
+#: src/ui/ask.rs
+#, rust-format
 msgid "writing… {esc} cancel"
 msgstr "escrevendo… {esc} cancelar"
+
+#: src/ui/ask.rs
+msgid "your request"
+msgstr "seu pedido"
 
 #. Translators: {assumed} is what the assistant took for granted,
 #. such as "ebook" → kind = 'ebook'.
@@ -4021,6 +4073,13 @@ msgstr "{tables} e {names}, só o esquema"
 #, rust-format
 msgid "≈ {tokens} tokens"
 msgstr "≈ {tokens} tokens"
+
+#. Translators: {tokens} is a count shortened as "1.1k",
+#. {model} the AI model's name, such as claude-opus-5-5.
+#: src/ui/ask.rs
+#, rust-format
+msgid "≈ {tokens} tokens · anthropic · {model}"
+msgstr "≈ {tokens} tokens · anthropic · {model}"
 
 #: src/ui/attach_list.rs
 #, rust-format
