@@ -830,12 +830,18 @@ fn popover(
             ui.spacing_mut().item_spacing.x = 8.0;
             let line = role.row_height(ui.ctx(), look.faces);
             let (rect, _) = ui.allocate_exact_size(vec2(18.0, line), Sense::hover());
-            let (mark, ink) = match row.goes {
-                true => ("✓", palette.success),
-                false => ("–", palette.faint),
-            };
-            let mark = Text::one(look, TextRole::UiBodySemibold, mark, ink);
-            widgets::paint_text(ui, rect.left(), rect.center().y, mark);
+            // The check is the icon menus and steps draw: not every face
+            // has "✓", and one that lacks it falls back to a "√".
+            if row.goes {
+                let place = Rect::from_center_size(
+                    pos2(rect.left() + 6.0, rect.center().y),
+                    vec2(12.0, 12.0),
+                );
+                Icon::Check.image(palette.success, 12.0).paint_at(ui, place);
+            } else {
+                let mark = Text::one(look, TextRole::UiBodySemibold, "–", palette.faint);
+                widgets::paint_text(ui, rect.left(), rect.center().y, mark);
+            }
             let ink = match row.goes {
                 true => palette.text,
                 false => palette.dim,
