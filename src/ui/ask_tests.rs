@@ -2613,6 +2613,24 @@ fn a_held_y_whose_repeats_come_in_one_frame_types_nothing() {
     ));
 }
 
+#[test]
+fn a_y_pasted_beside_goes_to_the_line_whole() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers ");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    harness.frame(vec![
+        crate::testing::key(Key::Y, Modifiers::NONE),
+        egui::Event::Text("y".into()),
+        egui::Event::Paste("ear".into()),
+    ]);
+    harness.settle();
+    // Nothing copied: the line has all of it, and the card closed.
+    assert_eq!(harness.copied, None);
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.line, "covers year");
+    assert_eq!(ask.sent, None);
+}
+
 /// Where the editor's request goes, as it is prepared on the fixture:
 /// the default model, and SQLite's `main`.
 fn prepared_for() -> crate::model::SentTo {

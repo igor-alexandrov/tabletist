@@ -2049,8 +2049,8 @@ fn sent_card_shows(app: &App, tab: ConnTabId, sql_tab: TabId) -> bool {
 /// line under it. Its copy letter, typed fresh, copies the body the card
 /// shows; held, it does nothing more, though a slow frame may bring
 /// several of its repeats. Either way what it typed is the card's, not
-/// the request's. A frame that typed anything besides the letter is the
-/// line's: its change closes the card.
+/// the request's. A frame that typed anything besides the letter, or
+/// pasted or composed text, is the line's: its change closes the card.
 fn sent_card_keys(
     input: &mut egui::InputState,
     (tab, sql_tab): (ConnTabId, TabId),
@@ -2069,6 +2069,15 @@ fn sent_card_keys(
         })
         .peekable();
     if texts.peek().is_none() || !texts.all(copies) {
+        return;
+    }
+    // A paste or a composed text beside the letter is the line's too:
+    // taking the letter would leave the rest without it.
+    let edits = input
+        .events
+        .iter()
+        .any(|event| matches!(event, egui::Event::Paste(_) | egui::Event::Ime(_)));
+    if edits {
         return;
     }
     // Fresh where a key went down that is not a repeat, or no key event
