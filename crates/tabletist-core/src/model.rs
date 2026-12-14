@@ -1334,6 +1334,10 @@ pub enum Action {
     SelectSettingsRow(usize),
     /// Set an option. Applied and saved at once.
     SetOption(crate::settings::OptionValue),
+    /// Settings › Changed: a row back to its default.
+    ResetChangedRow(crate::changed::ChangedRow),
+    /// Settings › Changed: Undo on a row just reset.
+    UndoChangedRow(crate::changed::ChangedRow),
     /// Open the settings file in the editor.
     EditSettingsFile,
     /// Show the settings file in the file manager.
@@ -4485,6 +4489,8 @@ pub struct SettingsDialog {
     /// The Omarchy pane's line the key is typed on is open: it has the
     /// keys until Enter or Esc.
     pub ai_key_open: bool,
+    /// The Changed pane's, for the visit it is shown in.
+    pub changed: ChangedPage,
 }
 
 impl SettingsDialog {
@@ -4505,6 +4511,23 @@ pub struct HelpSearch {
     pub search: String,
     /// A chord pressed in the field, to list what it does.
     pub found: Option<&'static str>,
+}
+
+/// What a row of Settings › Changed was before its reset: Undo sets it
+/// back.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Before {
+    Option(crate::settings::OptionValue),
+    /// Every shortcut line, from which the row's own are taken back.
+    Keys(crate::keymap::Overrides),
+}
+
+/// Settings › Changed, for one visit: the rows listed since it began,
+/// which stay listed once back at their defaults, and what Undo puts back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChangedPage {
+    pub kept: Vec<crate::changed::ChangedRow>,
+    pub undo: Vec<(crate::changed::ChangedRow, Before)>,
 }
 
 /// What the Keyboard pane lists, and what it records.
@@ -4576,11 +4599,19 @@ pub enum HistoryQuestion {
     ClearAll,
     /// Don't keep was chosen: delete what is kept?
     Forget,
+    /// Settings › Changed's reset of Keep query history, or its Undo,
+    /// would keep `keep` statements of each connection, fewer than are
+    /// kept: the older ones are deleted, which nothing brings back. Reset
+    /// it, or undo it?
+    Shorten { keep: u32, undo: bool },
 }
 
 /// A pane of the Settings window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SettingsPane {
+    /// Every option and shortcut that differs from its default, from all
+    /// panes. First in the list, over a rule.
+    Changed,
     #[default]
     General,
     /// How the grid and the connection bar are drawn.
@@ -4602,6 +4633,7 @@ impl SettingsPane {
     pub fn listed() -> &'static [SettingsPane] {
         if crate::endpoint::AVAILABLE {
             &[
+                Self::Changed,
                 Self::General,
                 Self::Appearance,
                 Self::Editor,
@@ -4612,6 +4644,7 @@ impl SettingsPane {
             ]
         } else {
             &[
+                Self::Changed,
                 Self::General,
                 Self::Appearance,
                 Self::Editor,
@@ -4622,9 +4655,21 @@ impl SettingsPane {
         }
     }
 
+    /// The panes `terminal`'s look lists. The Omarchy screen has no
+    /// Changed pane until a later run draws one.
+    pub fn listed_in(terminal: bool) -> &'static [SettingsPane] {
+        let all = Self::listed();
+        if terminal {
+            all.strip_prefix(&[Self::Changed]).unwrap_or(all)
+        } else {
+            all
+        }
+    }
+
     /// The pane's name, marked: the caller says it.
     pub fn name(self) -> crate::i18n::Msgid {
         match self {
+            Self::Changed => crate::i18n::msgid("Changed"),
             Self::General => crate::i18n::msgid("General"),
             Self::Appearance => crate::i18n::msgid("Appearance"),
             Self::Editor => crate::i18n::msgid("Editor"),
@@ -4684,7 +4729,7 @@ impl SettingsPane {
             Self::General => GENERAL,
             Self::Appearance => APPEARANCE,
             Self::Editor => EDITOR,
-            Self::Keyboard | Self::Assistant | Self::Agents | Self::Updates => &[],
+            Self::Changed | Self::Keyboard | Self::Assistant | Self::Agents | Self::Updates => &[],
         }
     }
 
@@ -4696,7 +4741,7 @@ impl SettingsPane {
             Self::Assistant => crate::settings::OptionId::ASSISTANT.to_vec(),
             Self::Agents => crate::settings::OptionId::AGENTS.to_vec(),
             Self::Updates => crate::settings::OptionId::UPDATES.to_vec(),
-            Self::Keyboard => Vec::new(),
+            Self::Changed | Self::Keyboard => Vec::new(),
             Self::General | Self::Appearance | Self::Editor => self
                 .sections()
                 .iter()
@@ -4708,6 +4753,7 @@ impl SettingsPane {
     /// The pane's options, in order.
     pub fn options(self) -> &'static [crate::settings::OptionId] {
         match self {
+            Self::Changed => &[],
             Self::General => &crate::settings::OptionId::GENERAL,
             Self::Appearance => &crate::settings::OptionId::APPEARANCE,
             Self::Editor => &crate::settings::OptionId::EDITOR,
@@ -4739,7 +4785,7 @@ impl SettingsPane {
                 .map_or(&[], |(_, rest)| rest),
             Self::Editor => &OptionId::EDITOR,
             // Reset all… of its own, which asks first.
-            Self::Keyboard => &[],
+            Self::Changed | Self::Keyboard => &[],
             // The key and the model are no options: a reset leaves them.
             Self::Assistant => &OptionId::ASSISTANT,
             Self::Agents => &[OptionId::LogDays, OptionId::AgentsNotify],
@@ -4794,7 +4840,7 @@ impl SettingsPane {
                 SettingsRow::Option(OptionId::HistoryKeep),
             ],
             // The pane has a cursor of its own, by row of the keymap.
-            Self::Keyboard => &[],
+            Self::Changed | Self::Keyboard => &[],
             Self::Assistant => &[
                 SettingsRow::Option(OptionId::AiEnabled),
                 SettingsRow::Option(OptionId::AiProvider),
@@ -8268,6 +8314,17 @@ impl std::fmt::Debug for PasswordPrompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changed_is_the_first_pane_on_the_sheet_and_not_yet_on_the_terminal_s() {
+        assert_eq!(SettingsPane::listed()[0], SettingsPane::Changed);
+        assert_eq!(SettingsPane::listed_in(false)[0], SettingsPane::Changed);
+        assert!(!SettingsPane::listed_in(true).contains(&SettingsPane::Changed));
+        assert_eq!(SettingsPane::listed_in(true)[0], SettingsPane::General);
+        // It has no options of its own: quick open and Reset to defaults skip it.
+        assert!(SettingsPane::Changed.options().is_empty());
+        assert!(SettingsPane::Changed.reset_options().is_empty());
+    }
 
     #[test]
     fn the_schema_guessed_before_the_listing_is_the_one_first_schema_most_often_picks() {

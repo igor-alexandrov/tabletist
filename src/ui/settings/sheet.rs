@@ -34,6 +34,16 @@ const MARGIN: f32 = 40.0;
 const NAV: f32 = 210.0;
 const NAV_PAD: egui::Vec2 = vec2(10.0, 14.0);
 const NAV_ITEM: f32 = 28.0;
+/// How much further General is from Changed than one item is from the
+/// next: the rule between them, with 8 over it and 8 under it, less the 2
+/// that two items always have between them.
+const NAV_RULE: f32 = NAV_RULE_GAP + 1.0 + NAV_RULE_GAP - 2.0;
+/// From Changed to the rule under it, and from the rule to General.
+const NAV_RULE_GAP: f32 = 8.0;
+/// The count pill of Changed: its height, which is its least width, and
+/// the room at each side of its number.
+const PILL: f32 = 18.0;
+const PILL_PAD: f32 = 6.0;
 /// The content's padding: over the title, and at its sides.
 const TOP: f32 = 22.0;
 const SIDE: f32 = 28.0;
@@ -149,6 +159,9 @@ pub(super) struct Asked<'a> {
     /// What a restart would interrupt: asked only while the Updates card
     /// is held.
     pub(super) interrupted: &'a dyn Fn() -> Vec<Work>,
+    /// Settings › Changed's rows, each with whether it still differs: the
+    /// pane lists them and the nav counts those that do.
+    pub(super) changed: Vec<(crate::changed::ChangedRow, bool)>,
 }
 
 /// The sheet over the dimmed window, drawn as `skin` has it: the nav, the
@@ -197,7 +210,8 @@ pub(super) fn show(
             // that height.
             let fill = ui.painter().add(egui::Shape::Noop);
             let offered = super::updates::offered(asked.status);
-            nav(ui, (room.min, offered), dialog.pane, skin, actions);
+            let changed = asked.changed.iter().filter(|(_, now)| *now).count();
+            nav(ui, (room.min, offered, changed), dialog.pane, skin, actions);
             // No bottom of its own: its rows end where `content` is told to
             // end them. The sheet's bottom is the one the frame before left
             // it, and rows held to that would get their height back a
@@ -210,13 +224,19 @@ pub(super) fn show(
             // for the sheet takes from the rows, which scroll, and the
             // footer stays.
             let ignored = ignored_lines(ui, asked.ignored, pane.width(), skin);
-            let foot = footer_height(ui, ignored.as_ref(), skin);
+            let held = changed_asks(dialog, asked, skin)
+                .and_then(|asks| under_line(ui, &asks, pane.x_range(), skin));
+            let foot = footer_height(ui, ignored.as_ref(), skin)
+                + held.as_ref().map_or(0.0, |under| HELD_GAP + under.laid.height().ceil());
             let limit = room.top() + height - foot;
             let builder = egui::UiBuilder::new().id_salt("content").max_rect(pane);
             let mut pane = ui.new_child(builder.layout(egui::Layout::top_down(egui::Align::Min)));
             let show_history = skin.say(msgid("Show History"));
             let no_window = skin.say(msgid("Open a connection to see its history"));
             match dialog.pane {
+                SettingsPane::Changed => super::changed_sheet::content(
+                    &mut pane, asked, dialog, limit, skin, actions,
+                ),
                 SettingsPane::General => content(
                     &mut pane,
                     (msgid("General"), Some(GENERAL)),
@@ -318,7 +338,8 @@ pub(super) fn show(
                 pos2(room.left() + NAV, bottom - foot),
                 pos2(room.right(), bottom),
             );
-            footer(ui, under, dialog, asked, ignored.as_ref(), skin, actions);
+            let laid = (ignored.as_ref(), held.as_ref());
+            footer(ui, under, dialog, asked, laid, skin, actions);
             let side = Rect::from_min_max(room.min, pos2(room.left() + NAV, bottom));
             // The sheet's own corners, inside its border.
             let radius = skin.look.dialog_radius.saturating_sub(1);
@@ -344,6 +365,8 @@ pub(super) fn show(
     {
         actions.push(if resetting {
             Action::ConfirmResetSettings(false)
+        } else if dialog.history_question.is_some() {
+            Action::AnswerHistoryQuestion(false)
         } else if dialog.keyboard.resetting {
             Action::AskResetAllKeys(false)
         } else {
@@ -353,11 +376,12 @@ pub(super) fn show(
 }
 
 /// The window's name and its panes, down the left from `corner`, the one
-/// shown filled: a click shows another. Updates has a dot while a newer
-/// version is `offered`.
+/// shown filled: a click shows another. Changed comes first, with how many
+/// rows are `changed` in a pill, and a rule under it. Updates has a dot
+/// while a newer version is `offered`.
 fn nav(
     ui: &mut Ui,
-    (corner, offered): (egui::Pos2, bool),
+    (corner, offered, changed): (egui::Pos2, bool, usize),
     shown: SettingsPane,
     skin: &Skin,
     actions: &mut Vec<Action>,
@@ -373,16 +397,22 @@ fn nav(
         Text::one(look, role, &skin.say(msgid("Settings")), palette.text),
     );
     for (index, pane) in SettingsPane::listed().iter().copied().enumerate() {
-        // Up to the nav's rule at the right, 2 apart.
+        // Up to the nav's rule at the right, 2 apart. The panes after
+        // Changed are under its rule.
+        let ruled = if index > 0 { NAV_RULE } else { 0.0 };
         let item = Rect::from_min_size(
             pos2(
                 corner.x + NAV_PAD.x,
-                top + line + 10.0 + index as f32 * (NAV_ITEM + 2.0),
+                top + line + 10.0 + index as f32 * (NAV_ITEM + 2.0) + ruled,
             ),
             vec2(NAV - 1.0 - 2.0 * NAV_PAD.x, NAV_ITEM),
         );
         let on = pane == shown;
-        let name = skin.say(pane.name());
+        let name = if pane == SettingsPane::Changed && changed > 0 {
+            changed_count_name(skin.locale, changed)
+        } else {
+            skin.say(pane.name())
+        };
         let button = ui.interact(item, ui.scope_id().with(pane.name()), Sense::click());
         button.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
         if button.clicked() && !on {
@@ -404,8 +434,22 @@ fn nav(
             ui,
             item.left() + 8.0,
             item.center().y,
-            Text::one(look, role, &name, color),
+            Text::one(look, role, &skin.say(pane.name()), color),
         );
+        if pane == SettingsPane::Changed {
+            if changed > 0 {
+                count_pill(ui, item, changed, skin);
+            }
+            // The rule between Changed and the panes it gathers from, as
+            // far in as the items' words.
+            let across = egui::Rangef::new(item.left() + 8.0, item.right() - 8.0);
+            widgets::hline(
+                ui,
+                across,
+                item.bottom() + NAV_RULE_GAP + 0.5,
+                palette.outline,
+            );
+        }
         if pane == SettingsPane::Updates && offered {
             let dot =
                 Rect::from_center_size(pos2(item.right() - 12.0, item.center().y), vec2(7.0, 7.0));
@@ -416,6 +460,27 @@ fn nav(
         // An item of a list: the ring is inside its fill, as a row's is.
         focus::hint(ui, &button, item, Ring::Inset { radius: 5 });
     }
+}
+
+/// How many rows are changed, in an accent pill at the right of `item`,
+/// where Updates has its dot. The item's name says the number to a screen
+/// reader.
+fn count_pill(ui: &Ui, item: Rect, count: usize, skin: &Skin) {
+    let Skin { look, palette, .. } = *skin;
+    let number = crate::i18n::number(skin.locale, count);
+    let role = TextRole::Tag;
+    let width = (role.width(ui.ctx(), look.faces, &number) + 2.0 * PILL_PAD)
+        .ceil()
+        .max(PILL);
+    let pill = Rect::from_min_size(
+        pos2(item.right() - 8.0 - width, item.center().y - PILL / 2.0),
+        vec2(width, PILL),
+    );
+    ui.painter()
+        .rect_filled(pill, CornerRadius::from(PILL / 2.0), palette.accent);
+    Text::one(look, role, &number, palette.on_accent)
+        .layout(ui.ctx())
+        .paint_center(ui.painter(), pill.center());
 }
 
 /// What the General pane says under its title.
@@ -1054,7 +1119,7 @@ fn missing_font<'a>(option: OptionId, skin: &Skin<'a>) -> Option<&'a str> {
 /// Whether the keyboard came in this frame to a control in `place`, on the
 /// layer `ui` draws on: the open menu's entries hang over the rows under
 /// it, on a layer of their own.
-fn keyboard_came_to(ui: &Ui, place: Rect) -> bool {
+pub(super) fn keyboard_came_to(ui: &Ui, place: Rect) -> bool {
     ui.memory(|memory| memory.focused())
         .and_then(|id| ui.ctx().read_response(id))
         .is_some_and(|control| {
@@ -1102,16 +1167,17 @@ fn control_height(option: OptionId, look: &Look) -> f32 {
         OptionId::LogDays | OptionId::IdleDisconnect | OptionId::UpdatesCheck => {
             look.control_height
         }
-        // The Theme section is tiles, drawn on their own: no row's. So
-        // are the AI assistant's providers.
-        OptionId::Theme | OptionId::AiProvider => 0.0,
+        // Settings › Changed's segments: Appearance draws tiles.
+        OptionId::Theme => SEGMENT + 4.0,
+        // The AI assistant's providers are tiles, drawn on their own.
+        OptionId::AiProvider => 0.0,
     }
 }
 
 /// What changes `option`: a menu of the page sizes, two segments, or a
 /// switch, each with `description` (the row's small print) for screen
 /// readers.
-fn control(
+pub(super) fn control(
     ui: &mut Ui,
     (option, description): (OptionId, Option<&str>),
     settings: &Settings,
@@ -1130,84 +1196,27 @@ fn control(
         let words: Vec<String> = words.iter().map(|word| skin.say(*word)).collect();
         segments(ui, (&name, description), &words, selected, skin)
     };
+    // Most segments are words of their own: the Autocomplete segment
+    // names a key and Row density's say their rows' height, below.
+    if !matches!(option, OptionId::Autocomplete | OptionId::RowHeight)
+        && let Some(selected) = segment_index(option, settings, look.terminal)
+    {
+        if let Some(picked) = segmented(segment_words(option), selected) {
+            actions.push(Action::SetOption(segment_value(option, picked)));
+        }
+        return;
+    }
     match option {
-        OptionId::NewTab => {
-            let selected = usize::from(settings.new_tab == NewTab::Connection);
-            let words = [msgid("Read-only transaction"), msgid("Follow connection")];
-            if let Some(picked) = segmented(&words, selected) {
-                let choice = [NewTab::ReadOnly, NewTab::Connection][picked];
-                actions.push(Action::SetOption(OptionValue::NewTab(choice)));
-            }
-        }
-        OptionId::RunScope => {
-            let selected = usize::from(settings.run_scope == RunScope::All);
-            if let Some(picked) = segmented(
-                &[msgid("Statement at cursor"), msgid("Whole tab")],
-                selected,
-            ) {
-                let scope = [RunScope::Statement, RunScope::All][picked];
-                actions.push(Action::SetOption(OptionValue::RunScope(scope)));
-            }
-        }
-        OptionId::EditorKeys => {
-            let keys = settings.editor_keys_in(look.terminal);
-            let selected = usize::from(keys == EditorKeys::Vim);
-            if let Some(picked) = segmented(&[msgid("Standard"), msgid("Vim")], selected) {
-                let keys = [EditorKeys::Standard, EditorKeys::Vim][picked];
-                actions.push(Action::SetOption(OptionValue::EditorKeys(Some(keys))));
-            }
-        }
-        OptionId::Indent => {
-            let selected = Indent::ALL
-                .iter()
-                .position(|indent| *indent == settings.indent)
-                .unwrap_or(0);
-            if let Some(picked) = segmented(
-                &[msgid("2 spaces"), msgid("4 spaces"), msgid("Tab")],
-                selected,
-            ) {
-                actions.push(Action::SetOption(OptionValue::Indent(Indent::ALL[picked])));
-            }
-        }
         OptionId::Autocomplete => {
             // The middle one names the key that asks for a list.
             let complete = crate::ui::keys::written(ui.ctx(), look, Command::Complete);
-            let manual = skin
-                .say(msgid("On {key}"))
-                .replace("{key}", complete.as_str());
-            let words = [
-                skin.say(msgid("As you type")),
-                manual,
-                skin.say(msgid("Off")),
-            ];
-            let selected = Autocomplete::ALL
+            let words: Vec<String> = segment_words(option)
                 .iter()
-                .position(|choice| *choice == settings.autocomplete)
-                .unwrap_or(0);
+                .map(|word| skin.say(*word).replace("{key}", complete.as_str()))
+                .collect();
+            let selected = segment_index(option, settings, look.terminal).unwrap_or(0);
             if let Some(picked) = segments(ui, (&name, description), &words, selected, skin) {
-                let choice = Autocomplete::ALL[picked];
-                actions.push(Action::SetOption(OptionValue::Autocomplete(choice)));
-            }
-        }
-        OptionId::Keywords => {
-            let case = settings.keywords_in(look.terminal);
-            let selected = KeywordCase::ALL
-                .iter()
-                .position(|choice| *choice == case)
-                .unwrap_or(0);
-            if let Some(picked) = segmented(
-                &[msgid("UPPERCASE"), msgid("lowercase"), msgid("Keep")],
-                selected,
-            ) {
-                let case = KeywordCase::ALL[picked];
-                actions.push(Action::SetOption(OptionValue::Keywords(Some(case))));
-            }
-        }
-        OptionId::Commas => {
-            let selected = usize::from(settings.commas == Commas::Leading);
-            if let Some(picked) = segmented(&[msgid("Trailing"), msgid("Leading")], selected) {
-                let commas = [Commas::Trailing, Commas::Leading][picked];
-                actions.push(Action::SetOption(OptionValue::Commas(commas)));
+                actions.push(Action::SetOption(segment_value(option, picked)));
             }
         }
         OptionId::RowLimit => {
@@ -1232,10 +1241,7 @@ fn control(
             );
         }
         OptionId::Timeout => {
-            let words = |secs: Option<u32>| match secs {
-                Some(secs) => sql_editor::time_words(secs, false, skin.locale),
-                None => skin.say(msgid("Off")),
-            };
+            let words = |secs: Option<u32>| timeout_words(secs, skin);
             let current = settings.sql_timeout_secs;
             let choices = Settings::sql_timeouts_with(current)
                 .into_iter()
@@ -1251,17 +1257,7 @@ fn control(
             );
         }
         OptionId::HistoryKeep => {
-            let words = |keep: u32| match keep {
-                0 => skin.say(msgid("Don't keep")),
-                keep => look
-                    .label(&ngettext(
-                        skin.locale,
-                        "Last {n} query",
-                        "Last {n} queries",
-                        keep,
-                    ))
-                    .replace("{n}", &crate::i18n::number(skin.locale, u64::from(keep))),
-            };
+            let words = |keep: u32| history_words(keep, skin);
             let current = settings.history_keep;
             let choices = Settings::history_keeps_with(current)
                 .into_iter()
@@ -1345,24 +1341,10 @@ fn control(
             language_menu(ui, (&name, description), settings, skin, actions);
             help_translate(ui, skin);
         }
-        OptionId::Timestamps => {
-            let words = [
-                skin.say(msgid("To the second")),
-                skin.say(msgid("Full precision")),
-            ];
-            let selected = usize::from(settings.timestamps == Timestamps::Full);
-            if let Some(picked) = segments(ui, (&name, description), &words, selected, skin) {
-                let value = [Timestamps::Second, Timestamps::Full][picked];
-                actions.push(Action::SetOption(OptionValue::Timestamps(value)));
-            }
-        }
         OptionId::GroupDigits => {
             // A number as each value writes it, grouped in the language's
             // marks.
-            let words = [
-                crate::i18n::numbers::group_number(skin.locale, "1240.50").into_owned(),
-                "1240.50".to_owned(),
-            ];
+            let words = group_digits_words(skin.locale);
             let selected = usize::from(!settings.group_digits.unwrap_or_default());
             if let Some(picked) = segments(ui, (&name, description), &words, selected, skin) {
                 actions.push(Action::SetOption(OptionValue::GroupDigits(Some(
@@ -1373,27 +1355,21 @@ fn control(
         OptionId::RowHeight => {
             // Each with its rows' height in this look, as the board writes
             // them: without the rule under a row (28, 36 and 44 on macOS).
-            let words = RowHeight::ALL.map(|height| {
-                let word = match height {
-                    RowHeight::Compact => msgid("Compact"),
-                    RowHeight::Regular => msgid("Regular"),
-                    RowHeight::Roomy => msgid("Roomy"),
-                };
-                let rows = Look {
-                    density: height,
-                    ..*look
-                }
-                .row();
-                format!("{} · {}", skin.say(word), rows - 1.0)
-            });
-            let selected = RowHeight::ALL
+            let words: Vec<String> = segment_words(option)
                 .iter()
-                .position(|height| *height == settings.row_height)
-                .unwrap_or(1);
+                .zip(RowHeight::ALL)
+                .map(|(word, height)| {
+                    let rows = Look {
+                        density: height,
+                        ..*look
+                    }
+                    .row();
+                    format!("{} · {}", skin.say(*word), rows - 1.0)
+                })
+                .collect();
+            let selected = segment_index(option, settings, look.terminal).unwrap_or(1);
             if let Some(picked) = segments(ui, (&name, description), &words, selected, skin) {
-                actions.push(Action::SetOption(OptionValue::RowHeight(
-                    RowHeight::ALL[picked],
-                )));
+                actions.push(Action::SetOption(segment_value(option, picked)));
             }
         }
         OptionId::InterfaceScale => scale_menu(ui, (&name, description), settings, skin, actions),
@@ -1410,39 +1386,6 @@ fn control(
             size_menu(ui, description, settings, skin, actions);
         }
         OptionId::FontSize => size_menu(ui, description, settings, skin, actions),
-        OptionId::TableList => {
-            let words = [
-                skin.say(msgid("Grouped by prefix")),
-                skin.say(msgid("Flat")),
-            ];
-            let selected = usize::from(settings.table_list.flat());
-            if let Some(picked) = segments(ui, (&name, description), &words, selected, skin) {
-                actions.push(Action::SetOption(OptionValue::TableList(TableList::of(
-                    picked == 1,
-                ))));
-            }
-        }
-        // Classic is the look of the OS: macOS's on macOS and Linux, the
-        // standard look on Windows.
-        OptionId::Look => {
-            let words = [skin.say(msgid("Classic")), skin.say(msgid("Omarchy"))];
-            let selected = usize::from(settings.look.is_some_and(LookChoice::terminal));
-            if let Some(picked) = segments(ui, (&name, description), &words, selected, skin) {
-                let choice = [LookChoice::Classic, LookChoice::Omarchy][picked];
-                actions.push(Action::SetOption(OptionValue::Look(Some(choice))));
-            }
-        }
-        OptionId::EnvBar => {
-            let words = [
-                skin.say(msgid("Tint + stripe")),
-                skin.say(msgid("Stripe only")),
-            ];
-            let selected = usize::from(settings.env_bar == EnvBar::Label);
-            if let Some(picked) = segments(ui, (&name, description), &words, selected, skin) {
-                let bar = [EnvBar::Tint, EnvBar::Label][picked];
-                actions.push(Action::SetOption(OptionValue::EnvBar(bar)));
-            }
-        }
         OptionId::RestoreTabs
         | OptionId::ValueTags
         | OptionId::DatePicker
@@ -1508,10 +1451,191 @@ fn control(
                 info
             });
         }
-        // The Theme section is tiles, drawn on their own: no row's. So
-        // are the AI assistant's providers.
-        OptionId::Theme | OptionId::AiProvider => {}
+        // The AI assistant's providers are tiles, drawn on their own.
+        OptionId::AiProvider => {}
+        // Drawn as segments above.
+        OptionId::NewTab
+        | OptionId::RunScope
+        | OptionId::EditorKeys
+        | OptionId::Indent
+        | OptionId::Keywords
+        | OptionId::Commas
+        | OptionId::Timestamps
+        | OptionId::TableList
+        | OptionId::Look
+        | OptionId::EnvBar
+        | OptionId::Theme => {}
     }
+}
+
+/// The Numbers segments' words: a number grouped in the language's marks,
+/// then the same number as it is.
+pub(super) fn group_digits_words(locale: Locale) -> [String; 2] {
+    [
+        crate::i18n::numbers::group_number(locale, "1240.50").into_owned(),
+        "1240.50".to_owned(),
+    ]
+}
+
+/// The words of `option`'s segments, in their order: none for an option
+/// drawn otherwise. Settings › Changed says a value in them too. The
+/// Autocomplete segment's `{key}` is the key that asks for a list; Row
+/// density's segments add their rows' height.
+pub(super) fn segment_words(option: OptionId) -> &'static [Msgid] {
+    match option {
+        OptionId::NewTab => const { &[msgid("Read-only transaction"), msgid("Follow connection")] },
+        OptionId::RunScope => const { &[msgid("Statement at cursor"), msgid("Whole tab")] },
+        OptionId::EditorKeys => const { &[msgid("Standard"), msgid("Vim")] },
+        OptionId::Indent => const { &[msgid("2 spaces"), msgid("4 spaces"), msgid("Tab")] },
+        OptionId::Autocomplete => {
+            const { &[msgid("As you type"), msgid("On {key}"), msgid("Off")] }
+        }
+        OptionId::Keywords => const { &[msgid("UPPERCASE"), msgid("lowercase"), msgid("Keep")] },
+        OptionId::Commas => const { &[msgid("Trailing"), msgid("Leading")] },
+        OptionId::Timestamps => const { &[msgid("To the second"), msgid("Full precision")] },
+        OptionId::RowHeight => const { &[msgid("Compact"), msgid("Regular"), msgid("Roomy")] },
+        OptionId::TableList => const { &[msgid("Grouped by prefix"), msgid("Flat")] },
+        // Classic is the look of the OS: macOS's on macOS and Linux, the
+        // standard look on Windows.
+        OptionId::Look => const { &[msgid("Classic"), msgid("Omarchy")] },
+        OptionId::EnvBar => const { &[msgid("Tint + stripe"), msgid("Stripe only")] },
+        // Appearance draws Theme as tiles; Settings › Changed draws it in a
+        // row, where the tiles don't fit, as their three modes.
+        OptionId::Theme => const { &[msgid("System"), msgid("Light"), msgid("Dark")] },
+        _ => const { &[] },
+    }
+}
+
+/// Which of `option`'s segments `settings` have, in the look (the terminal
+/// look where `terminal`): none for an option drawn otherwise.
+pub(super) fn segment_index(
+    option: OptionId,
+    settings: &Settings,
+    terminal: bool,
+) -> Option<usize> {
+    let or_first = |found: Option<usize>| found.unwrap_or(0);
+    Some(match option {
+        OptionId::NewTab => usize::from(settings.new_tab == NewTab::Connection),
+        OptionId::RunScope => usize::from(settings.run_scope == RunScope::All),
+        OptionId::EditorKeys => usize::from(settings.editor_keys_in(terminal) == EditorKeys::Vim),
+        OptionId::Indent => or_first(
+            Indent::ALL
+                .iter()
+                .position(|indent| *indent == settings.indent),
+        ),
+        OptionId::Autocomplete => or_first(
+            Autocomplete::ALL
+                .iter()
+                .position(|choice| *choice == settings.autocomplete),
+        ),
+        OptionId::Keywords => {
+            let case = settings.keywords_in(terminal);
+            or_first(KeywordCase::ALL.iter().position(|choice| *choice == case))
+        }
+        OptionId::Commas => usize::from(settings.commas == Commas::Leading),
+        OptionId::Timestamps => usize::from(settings.timestamps == Timestamps::Full),
+        OptionId::RowHeight => RowHeight::ALL
+            .iter()
+            .position(|height| *height == settings.row_height)
+            .unwrap_or(1),
+        OptionId::TableList => usize::from(settings.table_list.flat()),
+        OptionId::Look => usize::from(settings.look.is_some_and(LookChoice::terminal)),
+        OptionId::EnvBar => usize::from(settings.env_bar == EnvBar::Label),
+        OptionId::Theme => match settings.theme.mode() {
+            Mode::System => 0,
+            Mode::Light => 1,
+            Mode::Dark => 2,
+        },
+        _ => return None,
+    })
+}
+
+/// What picking `option`'s segment at `index` sets.
+pub(super) fn segment_value(option: OptionId, index: usize) -> OptionValue {
+    let second = index == 1;
+    match option {
+        OptionId::NewTab => OptionValue::NewTab([NewTab::ReadOnly, NewTab::Connection][index]),
+        OptionId::RunScope => OptionValue::RunScope([RunScope::Statement, RunScope::All][index]),
+        OptionId::EditorKeys => {
+            OptionValue::EditorKeys(Some([EditorKeys::Standard, EditorKeys::Vim][index]))
+        }
+        OptionId::Indent => OptionValue::Indent(Indent::ALL[index]),
+        OptionId::Autocomplete => OptionValue::Autocomplete(Autocomplete::ALL[index]),
+        OptionId::Keywords => OptionValue::Keywords(Some(KeywordCase::ALL[index])),
+        OptionId::Commas => OptionValue::Commas([Commas::Trailing, Commas::Leading][index]),
+        OptionId::Timestamps => {
+            OptionValue::Timestamps([Timestamps::Second, Timestamps::Full][index])
+        }
+        OptionId::RowHeight => OptionValue::RowHeight(RowHeight::ALL[index]),
+        OptionId::TableList => OptionValue::TableList(TableList::of(second)),
+        OptionId::Look => {
+            OptionValue::Look(Some([LookChoice::Classic, LookChoice::Omarchy][index]))
+        }
+        OptionId::EnvBar => OptionValue::EnvBar([EnvBar::Tint, EnvBar::Label][index]),
+        OptionId::Theme => {
+            OptionValue::Theme([ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark][index])
+        }
+        _ => unreachable!("{option:?} has no segments"),
+    }
+}
+
+/// What a reset of Keep query history that keeps fewer loses: the line
+/// under its question.
+pub(super) const SHORTEN_LOSS: Msgid = msgid("The older ones are deleted for good.");
+
+/// The answer that goes ahead, where Keep query history would keep fewer:
+/// what was pressed.
+fn shorten_yes(undo: bool) -> Msgid {
+    if undo { msgid("Undo") } else { msgid("Reset") }
+}
+
+/// Settings › Changed's question before a reset of Keep query history, or
+/// its Undo, that keeps `keep` statements, fewer than now.
+pub(super) fn shorten_question(look: &Look, locale: Locale, keep: u32) -> String {
+    look.label(&ngettext(
+        locale,
+        "Keep only the last {n} query of each connection?",
+        "Keep only the last {n} queries of each connection?",
+        keep,
+    ))
+    .replace("{n}", &crate::i18n::number(locale, u64::from(keep)))
+}
+
+/// How much query history is kept, as its menu writes it.
+pub(super) fn history_words(keep: u32, skin: &Skin) -> String {
+    match keep {
+        0 => skin.say(msgid("Don't keep")),
+        keep => skin
+            .look
+            .label(&ngettext(
+                skin.locale,
+                "Last {n} query",
+                "Last {n} queries",
+                keep,
+            ))
+            .replace("{n}", &crate::i18n::number(skin.locale, u64::from(keep))),
+    }
+}
+
+/// A query's timeout, as its menu writes it.
+pub(super) fn timeout_words(secs: Option<u32>, skin: &Skin) -> String {
+    match secs {
+        Some(secs) => sql_editor::time_words(secs, false, skin.locale),
+        None => skin.say(msgid("Off")),
+    }
+}
+
+/// An interface scale as its menu's button writes it: `125% · 16 px text`.
+pub(super) fn scale_words(scale: UiScale, skin: &Skin) -> String {
+    let pixels = skin
+        .say(msgid("{px} px text"))
+        .replace("{px}", &scale.text_px().to_string());
+    format!("{}% · {pixels}", scale.percent())
+}
+
+/// The data font's size as its menu writes it: `13 pt`.
+pub(super) fn size_words(size: crate::settings::FontSize) -> String {
+    format!("{} pt", size.text())
 }
 
 /// The data font's menu: the bundled faces, then the installed monospace
@@ -1563,6 +1687,19 @@ fn font_menu(
     });
 }
 
+/// The data font's control on Settings › Changed, which lists the size as
+/// a row of its own: the face's menu alone.
+pub(super) fn face_control(
+    ui: &mut Ui,
+    settings: &Settings,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
+    let name = said(ui.ctx(), skin.look, skin.locale, label(OptionId::Font));
+    let width = ui.available_width().clamp(FONT_MENU_MIN, FONT_MENU);
+    font_menu(ui, (&name, width, None), settings, skin, actions);
+}
+
 /// The interface scale: a menu of every scale, each with the size of the
 /// body text it comes to (`125% · 16 px text`), read out in words (`125
 /// percent, 16 pixel text`).
@@ -1585,7 +1722,7 @@ fn scale_menu(
             .replace("{px}", &scale.text_px().to_string())
     };
     let current = settings.ui_scale;
-    let shown = format!("{} · {}", percent(current), pixels(current));
+    let shown = scale_words(current, skin);
     let dropdown =
         menu::Dropdown::new("interface-scale", &shown, SCALE_MENU).description(description);
     let default = skin.say(msgid("default"));
@@ -1622,7 +1759,7 @@ fn size_menu(
 ) {
     let Skin { look, palette, .. } = *skin;
     let name = skin.say(label(OptionId::FontSize));
-    let points = |size: crate::settings::FontSize| format!("{} pt", size.text());
+    let points = size_words;
     let drawn = settings.font_size_in(false);
     let shown = points(drawn);
     let dropdown =
@@ -2048,7 +2185,7 @@ fn choice_menu(
 
 /// Paints `text` from `x` on, centred on `y`, and names it for screen
 /// readers.
-fn write(ui: &Ui, x: f32, y: f32, text: &Laid) {
+pub(super) fn write(ui: &Ui, x: f32, y: f32, text: &Laid) {
     text.paint_left(ui.painter(), x, y);
     let place = Rect::from_min_size(pos2(x, y - text.height() / 2.0), text.size());
     widgets::announce(ui, place, text.galley.text());
@@ -2147,7 +2284,8 @@ fn reset_question(pane: SettingsPane) -> Msgid {
     match pane {
         SettingsPane::General => msgid("Reset all General settings to their defaults?"),
         SettingsPane::Editor => msgid("Reset all Editor settings to their defaults?"),
-        SettingsPane::Appearance
+        SettingsPane::Changed
+        | SettingsPane::Appearance
         | SettingsPane::Keyboard
         | SettingsPane::Assistant
         | SettingsPane::Agents
@@ -2155,15 +2293,106 @@ fn reset_question(pane: SettingsPane) -> Msgid {
     }
 }
 
+/// The gap between Settings › Changed's question and the line under it.
+const HELD_GAP: f32 = 4.0;
+
+/// What Settings › Changed asks in the footer, where it asks: the
+/// question, its two answers, and what the line under it says, in its
+/// colour.
+struct ChangedAsks {
+    question: String,
+    yes: String,
+    no: String,
+    under: String,
+    color: egui::Color32,
+}
+
+/// Reset all…'s question, with what it leaves under it, dim; or, before a
+/// reset of Keep query history deletes older statements, that question,
+/// with what is lost under it.
+fn changed_asks(dialog: &SettingsDialog, answers: &Asked, skin: &Skin) -> Option<ChangedAsks> {
+    if dialog.pane != SettingsPane::Changed {
+        return None;
+    }
+    let no = skin.say(msgid("Cancel"));
+    if dialog.resetting {
+        let (question, yes, held) = changed_question(&answers.changed, skin);
+        let (under, color) = (held.join(" "), skin.palette.dim);
+        return Some(ChangedAsks {
+            question,
+            yes,
+            no,
+            under,
+            color,
+        });
+    }
+    match dialog.history_question? {
+        crate::model::HistoryQuestion::Shorten { keep, undo } => Some(ChangedAsks {
+            question: shorten_question(skin.look, skin.locale, keep),
+            yes: skin.say(shorten_yes(undo)),
+            no,
+            under: skin.say(SHORTEN_LOSS),
+            color: skin.palette.text,
+        }),
+        // An Undo back to Don't keep asks as its control does, and wraps
+        // as the others here do where it does not fit beside its answers.
+        crate::model::HistoryQuestion::Forget => Some(ChangedAsks {
+            question: skin.say(FORGET_QUESTION),
+            yes: skin.say(msgid("Delete")),
+            no: skin.say(msgid("Keep")),
+            under: String::new(),
+            color: skin.palette.dim,
+        }),
+        // Clear history… is the Editor pane's alone.
+        crate::model::HistoryQuestion::ClearAll => None,
+    }
+}
+
+/// What Don't keep asks of what the history kept.
+const FORGET_QUESTION: Msgid =
+    msgid("History is off. Delete the statements it kept on this computer?");
+
+/// The line under Settings › Changed's question, where it has one: where
+/// it starts, and its words, wrapped to what is left of the footer's
+/// `across`. Where the question and its answers fit side by side it
+/// starts under the question's first word. Where they do not, the
+/// question is in it too, from the footer's left, and its answers stand
+/// alone above it.
+struct Under {
+    start: f32,
+    laid: Laid,
+    whole: bool,
+}
+
+fn under_line(ui: &Ui, asks: &ChangedAsks, across: egui::Rangef, skin: &Skin) -> Option<Under> {
+    let role = TextRole::Secondary;
+    let width = |text: &str| role.width(ui.ctx(), skin.look.faces, text).ceil();
+    let row = width(&asks.question) + width(&asks.yes) + width(&asks.no) + 2.0 * FOOT_GAP;
+    let whole = row > across.span();
+    let (start, words, color) = if whole {
+        let words = [asks.question.as_str(), asks.under.as_str()].join(" ");
+        (across.min, words.trim_end().to_owned(), skin.palette.text)
+    } else if asks.under.is_empty() {
+        return None;
+    } else {
+        (across.max - row, asks.under.clone(), asks.color)
+    };
+    let text = Text::one(skin.look, role, &words, color);
+    let laid = text.wrap(across.max - start).layout(ui.ctx());
+    Some(Under { start, laid, whole })
+}
+
 /// The footer, in `rect` under the content: where the settings file is
 /// and, at the right, what can be done with it. While the pane shown asks
-/// it, the question Reset to defaults asks stands where those links were.
+/// it, the question Reset to defaults asks stands where those links were,
+/// over what Settings › Changed's leaves where it leaves any. `laid` is
+/// what it says of ignored lines, and that line under the question.
 fn footer(
     ui: &Ui,
     rect: Rect,
     dialog: &SettingsDialog,
     answers: &Asked,
-    ignored: Option<&Laid>,
+    (ignored, held): (Option<&Laid>, Option<&Under>),
     skin: &Skin,
     actions: &mut Vec<Action>,
 ) {
@@ -2183,7 +2412,12 @@ fn footer(
         write(ui, left, top + ignored.middle(), ignored);
         top += ignored.height() + WARNING_GAP;
     }
-    let middle = top + role.row_height(ui.ctx(), look.faces) / 2.0;
+    let line = role.row_height(ui.ctx(), look.faces);
+    let middle = top + line / 2.0;
+    if let Some(under) = held {
+        let laid = &under.laid;
+        write(ui, under.start, top + line + HELD_GAP + laid.middle(), laid);
+    }
 
     // Whether the question stood here in the frame before and is answered
     // now. Noted in every frame that asks, and read once.
@@ -2217,81 +2451,117 @@ fn footer(
         write(ui, right - text.width(), middle, &text);
         return;
     }
-    // The right side first: what it leaves is the path's.
-    let parts = if let Some(pane) = asking {
-        vec![
-            (skin.say(reset_question(pane)), None),
-            (
-                skin.say(msgid("Reset")),
-                Some((palette.danger, Action::ConfirmResetSettings(true))),
-            ),
-            (
-                skin.say(msgid("Cancel")),
-                Some((palette.accent, Action::ConfirmResetSettings(false))),
-            ),
-        ]
+    // The right side first: what it leaves is the path's. Each part is
+    // what it says, in its colour, and what a press does where it is a
+    // link.
+    let parts: Vec<(String, egui::Color32, Option<Action>)> = if let Some(pane) = asking {
+        // What Settings › Changed's leaves is the line under it.
+        let (asks, yes) = match pane {
+            SettingsPane::Changed => {
+                let (question, yes, _) = changed_question(&answers.changed, skin);
+                (question, yes)
+            }
+            _ => (skin.say(reset_question(pane)), skin.say(msgid("Reset"))),
+        };
+        let mut parts = vec![(asks, palette.text, None)];
+        parts.push((
+            yes,
+            palette.danger,
+            Some(Action::ConfirmResetSettings(true)),
+        ));
+        parts.push((
+            skin.say(msgid("Cancel")),
+            palette.accent,
+            Some(Action::ConfirmResetSettings(false)),
+        ));
+        if held.is_some_and(|under| under.whole) {
+            parts.retain(|(_, _, linked)| linked.is_some());
+        }
+        parts
     } else if let Some(question) = question {
-        let (asks, yes) = match question {
+        let (asks, yes, no) = match question {
             crate::model::HistoryQuestion::ClearAll => (
-                msgid(
+                skin.say(msgid(
                     "Clear the history of every connection? This can't be undone. It holds the values typed into grid saves.",
-                ),
+                )),
                 msgid("Clear history"),
+                msgid("Keep"),
             ),
             crate::model::HistoryQuestion::Forget => (
-                msgid("History is off. Delete the statements it kept on this computer?"),
+                skin.say(FORGET_QUESTION),
                 msgid("Delete"),
+                msgid("Keep"),
+            ),
+            crate::model::HistoryQuestion::Shorten { keep, undo } => (
+                shorten_question(skin.look, skin.locale, keep),
+                shorten_yes(undo),
+                msgid("Cancel"),
             ),
         };
-        vec![
-            (skin.say(asks), None),
+        let mut parts = vec![
+            (asks, palette.text, None),
             (
                 skin.say(yes),
-                Some((palette.danger, Action::AnswerHistoryQuestion(true))),
+                palette.danger,
+                Some(Action::AnswerHistoryQuestion(true)),
             ),
             (
-                skin.say(msgid("Keep")),
-                Some((palette.accent, Action::AnswerHistoryQuestion(false))),
+                skin.say(no),
+                palette.accent,
+                Some(Action::AnswerHistoryQuestion(false)),
             ),
-        ]
+        ];
+        // Too narrow for the question beside its answers: it is the line
+        // under them.
+        if held.is_some_and(|under| under.whole) {
+            parts.retain(|(_, _, linked)| linked.is_some());
+        }
+        parts
     } else {
         let mut links = vec![
             (
                 skin.say(reveal_words()),
-                Some((palette.accent, Action::RevealSettingsFile)),
+                palette.accent,
+                Some(Action::RevealSettingsFile),
             ),
             (
                 skin.say(msgid("Export…")),
-                Some((palette.accent, Action::ExportSettings)),
+                palette.accent,
+                Some(Action::ExportSettings),
             ),
         ];
         // Every connection's history, from the pane that keeps it.
         if shown_pane == SettingsPane::Editor {
             links.push((
                 skin.say(msgid("Clear history…")),
-                Some((palette.danger, Action::ClearAllHistory)),
+                palette.danger,
+                Some(Action::ClearAllHistory),
             ));
         }
-        links.push((
-            skin.say(msgid("Reset to defaults")),
-            Some((palette.danger, Action::ResetSettings)),
-        ));
+        // Settings › Changed has Reset all… over its rows in its place.
+        if shown_pane != SettingsPane::Changed {
+            links.push((
+                skin.say(msgid("Reset to defaults")),
+                palette.danger,
+                Some(Action::ResetSettings),
+            ));
+        }
         links
     };
     let widths: Vec<f32> = parts
         .iter()
-        .map(|(text, _)| role.width(ui.ctx(), look.faces, text).ceil())
+        .map(|(text, _, _)| role.width(ui.ctx(), look.faces, text).ceil())
         .collect();
     let taken = widths.iter().sum::<f32>() + FOOT_GAP * (parts.len() - 1) as f32;
     let first = right - taken;
     let mut x = first;
     let count = parts.len();
-    for (index, ((text, linked), width)) in parts.into_iter().zip(widths).enumerate() {
+    for (index, ((text, color, linked), width)) in parts.into_iter().zip(widths).enumerate() {
         match linked {
             None => {
-                widgets::paint_label(ui, x, middle, Text::one(look, role, &text, palette.text));
+                widgets::paint_label(ui, x, middle, Text::one(look, role, &text, color));
             }
-            Some((color, action)) => {
+            Some(action) => {
                 // Known by its place from the right, which Reset to
                 // defaults shares with Cancel: the keyboard that asked is
                 // on the answer that changes nothing. Reset has an id no
@@ -2340,6 +2610,71 @@ fn footer(
         let place = Rect::from_center_size(pos2(at + width / 2.0, middle), vec2(width, LINK));
         widgets::announce(ui, place, path);
     }
+}
+
+/// Returns what Settings › Changed's Reset all… asks, the words of its
+/// yes, and the sentences that say which of the options it leaves are
+/// changed (none where none is). The question and the yes count the rows
+/// of `listed` that Reset all resets.
+fn changed_question(
+    listed: &[(crate::changed::ChangedRow, bool)],
+    skin: &Skin,
+) -> (String, String, Vec<String>) {
+    let now: Vec<crate::changed::ChangedRow> = listed
+        .iter()
+        .filter(|(_, now)| *now)
+        .map(|(row, _)| *row)
+        .collect();
+    let count = crate::changed::resettable(&now).len();
+    let number = crate::i18n::number(skin.locale, count);
+    let question = ngettext(
+        skin.locale,
+        "Reset {count} changed setting to its default?",
+        "Reset {count} changed settings to their defaults?",
+        count,
+    )
+    .replace("{count}", &number);
+    let held = held_back_words(&crate::changed::held_back(&now))
+        .into_iter()
+        .map(|left| skin.say(left))
+        .collect();
+    let yes =
+        ngettext(skin.locale, "Reset {count}", "Reset {count}", count).replace("{count}", &number);
+    (question, yes, held)
+}
+
+/// The name a screen reader is told of Changed with `count` rows changed:
+/// the nav's item, and the Keyboard pane's segment.
+pub(super) fn changed_count_name(locale: Locale, count: usize) -> String {
+    ngettext(locale, "Changed, {n}", "Changed, {n}", count)
+        .replace("{n}", &crate::i18n::number(locale, count))
+}
+
+/// What Reset all… says it leaves of the `held` options: a whole sentence
+/// for each set of the language, the look and the agents' switch, then
+/// one of its own for the query history. None where it leaves none.
+fn held_back_words(held: &[OptionId]) -> Vec<Msgid> {
+    use OptionId::{AgentsOn, HistoryKeep, Language, Look};
+    let window: Vec<OptionId> = held
+        .iter()
+        .copied()
+        .filter(|option| *option != HistoryKeep)
+        .collect();
+    let mut words = Vec::new();
+    match window[..] {
+        [] => {}
+        [Language] => words.push(msgid("Language stays as it is.")),
+        [Look] => words.push(msgid("Interface stays as it is.")),
+        [AgentsOn] => words.push(msgid("Agents stay as they are.")),
+        [Language, Look] => words.push(msgid("Language and Interface stay as they are.")),
+        [Language, AgentsOn] => words.push(msgid("Language and Agents stay as they are.")),
+        [Look, AgentsOn] => words.push(msgid("Interface and Agents stay as they are.")),
+        _ => words.push(msgid("Language, Interface and Agents stay as they are.")),
+    }
+    if held.contains(&HistoryKeep) {
+        words.push(msgid("Query history stays as it is."));
+    }
+    words
 }
 
 /// The Keyboard pane's footer: where the editor's vim keys are set, with a
@@ -2461,7 +2796,7 @@ fn keyboard_footer(
 /// A link of the footer: `text`, `width` wide from `at` on its middle, in
 /// `color`. Tab reaches it, and Space and Enter press it: [`pressed`] says
 /// when.
-fn link(
+pub(super) fn link(
     ui: &Ui,
     id: egui::Id,
     at: egui::Pos2,
@@ -2491,7 +2826,7 @@ fn link(
 /// reader, or by a key that was not down before. egui counts every repeat
 /// of a held Space or Enter as a press, and each would start another file
 /// manager or open another dialog to save in.
-fn pressed(ui: &Ui, link: &egui::Response) -> bool {
+pub(super) fn pressed(ui: &Ui, link: &egui::Response) -> bool {
     if !link.clicked() {
         return false;
     }
@@ -2537,6 +2872,81 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reset_all_says_which_held_back_options_it_leaves() {
+        use crate::changed::{ChangedRow, held_back};
+        use OptionId::{AgentsOn, HistoryKeep, Language, Look, PageSize};
+        let said = |options: &[OptionId]| {
+            let mut rows: Vec<ChangedRow> =
+                options.iter().copied().map(ChangedRow::Option).collect();
+            // A row Reset all resets is no part of it.
+            rows.push(ChangedRow::Option(PageSize));
+            held_back_words(&held_back(&rows))
+        };
+        assert_eq!(said(&[]), Vec::<Msgid>::new());
+        // The query history has a sentence of its own, after the others'.
+        assert_eq!(
+            said(&[HistoryKeep]),
+            vec![msgid("Query history stays as it is.")]
+        );
+        assert_eq!(
+            said(&[HistoryKeep, Language]),
+            vec![
+                msgid("Language stays as it is."),
+                msgid("Query history stays as it is.")
+            ]
+        );
+        for (options, words) in [
+            (&[Language][..], "Language stays as it is."),
+            (&[Look], "Interface stays as it is."),
+            (&[AgentsOn], "Agents stay as they are."),
+            (
+                &[Language, Look],
+                "Language and Interface stay as they are.",
+            ),
+            (
+                &[Language, AgentsOn],
+                "Language and Agents stay as they are.",
+            ),
+            (&[Look, AgentsOn], "Interface and Agents stay as they are."),
+            // In the order the pane lists them, whatever the rows'.
+            (&[AgentsOn, Look], "Interface and Agents stay as they are."),
+            (
+                &[Language, Look, AgentsOn],
+                "Language, Interface and Agents stay as they are.",
+            ),
+        ] {
+            assert_eq!(said(options), vec![msgid(words)], "{options:?}");
+        }
+    }
+
+    #[test]
+    fn the_counts_of_changed_take_each_language_s_plural_forms() {
+        let reset = |locale, count: usize| {
+            ngettext(locale, "Reset {count}", "Reset {count}", count)
+                .replace("{count}", &count.to_string())
+        };
+        // Russian has three forms, Brazilian Portuguese two.
+        for count in [1, 3, 5] {
+            assert_eq!(
+                changed_count_name(Locale::Russian, count),
+                format!("Изменённые, {count}")
+            );
+            assert_eq!(reset(Locale::Russian, count), format!("Сбросить {count}"));
+        }
+        for count in [1, 2] {
+            assert_eq!(
+                changed_count_name(Locale::BrazilianPortuguese, count),
+                format!("Alterados, {count}")
+            );
+            assert_eq!(
+                reset(Locale::BrazilianPortuguese, count),
+                format!("Redefinir {count}")
+            );
+        }
+        assert_eq!(changed_count_name(Locale::English, 1), "Changed, 1");
+    }
+
+    #[test]
     fn a_path_too_long_for_its_room_is_cut_at_its_start() {
         let path = "~/.config/tabletist/settings.toml";
         let within = |room: usize| cut_start(path, |text| text.chars().count() <= room);
@@ -2557,5 +2967,34 @@ mod tests {
         assert_eq!(page_sizes(1_000), Settings::PAGE_SIZES);
         assert_eq!(page_sizes(300), [100, 300, 500, 1_000, 5_000, 10_000]);
         assert_eq!(page_sizes(20), [20, 100, 500, 1_000, 5_000, 10_000]);
+    }
+
+    #[test]
+    fn every_option_s_segment_tables_agree() {
+        let settings = Settings::default();
+        for option in OptionId::ALL {
+            let words = segment_words(option);
+            // An option has words exactly where it has a segment picked.
+            assert_eq!(
+                words.is_empty(),
+                segment_index(option, &settings, false).is_none(),
+                "{option:?}"
+            );
+            assert_eq!(
+                words.is_empty(),
+                segment_index(option, &settings, true).is_none(),
+                "{option:?}"
+            );
+            if let Some(index) = segment_index(option, &settings, false) {
+                assert!(index < words.len(), "{option:?}");
+            }
+            // Every segment it draws sets a value of its own.
+            let values: Vec<OptionValue> = (0..words.len())
+                .map(|index| segment_value(option, index))
+                .collect();
+            for (index, value) in values.iter().enumerate() {
+                assert!(!values[..index].contains(value), "{option:?} {value:?}");
+            }
+        }
     }
 }

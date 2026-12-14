@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 07:08-0500\n"
+"POT-Creation-Date: 2026-12-14 08:26-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -2480,6 +2480,11 @@ msgstr "Агент"
 msgid "Appearance"
 msgstr "Оформление"
 
+#: crates/tabletist-core/src/model.rs src/ui/settings/changed_sheet.rs
+#: src/ui/settings/keyboard_sheet.rs
+msgid "Changed"
+msgstr "Изменённые"
+
 #: crates/tabletist-core/src/model.rs src/ui/pane_hints.rs
 #: src/ui/settings/terminal.rs
 msgid "Data"
@@ -3141,7 +3146,7 @@ msgstr "Сменить базу данных"
 msgid "Tabletist"
 msgstr "Tabletist"
 
-#: src/menu.rs
+#: src/menu.rs src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
 msgid "Undo"
 msgstr "Отменить"
 
@@ -3346,7 +3351,8 @@ msgstr "Нет вызовов для экспорта."
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis.rs src/ui/picker.rs src/ui/settings/agents.rs
-#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs src/ui/sql_editor.rs
+#: src/ui/settings/changed_sheet.rs src/ui/settings/sheet.rs
+#: src/ui/settings/terminal.rs src/ui/sql_editor.rs
 msgid "Off"
 msgstr "Выкл."
 
@@ -7109,7 +7115,7 @@ msgstr "Эта строка ещё не сохранена"
 msgid "This value cannot be matched exactly"
 msgstr "Это значение нельзя сравнить точно"
 
-#: src/ui/filter_bar.rs src/ui/redis.rs
+#: src/ui/filter_bar.rs src/ui/redis.rs src/ui/settings/changed_sheet.rs
 msgid "Value"
 msgstr "Значение"
 
@@ -9951,6 +9957,75 @@ msgstr "задаётся в settings.toml"
 msgid "test the key to list its models"
 msgstr "проверьте ключ, чтобы получить список его моделей"
 
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Back to {default}"
+msgstr "Возвращено: {default}"
+
+#: src/ui/settings/changed_sheet.rs src/ui/structure.rs
+msgid "Default"
+msgstr "По умолчанию"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Every setting is at its default"
+msgstr "Все настройки по умолчанию"
+
+#: src/ui/settings/changed_sheet.rs
+msgid ""
+"Every setting that differs from its default, from all panes. Change one here "
+"or reset it."
+msgstr ""
+"Все настройки, которые отличаются от значений по умолчанию, из всех "
+"разделов. Измените или сбросьте любую здесь."
+
+#: src/ui/settings/changed_sheet.rs src/ui/settings/keyboard_sheet.rs
+msgid "Not set"
+msgstr "Не задано"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Nothing to reset"
+msgstr "Нечего сбрасывать"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "On"
+msgstr "Вкл."
+
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Open {pane}"
+msgstr "Открыть «{pane}»"
+
+#: src/ui/settings/changed_sheet.rs src/ui/settings/keyboard_sheet.rs
+msgid "Reset all…"
+msgstr "Сбросить все…"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Reset to default keys"
+msgstr "Сбросить на клавиши по умолчанию"
+
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Reset to {default}"
+msgstr "Сбросить на {default}"
+
+#: src/ui/settings/changed_sheet.rs src/ui/settings/keyboard_sheet.rs
+#, rust-format
+msgid "Reset {name} to {keys}"
+msgstr "Сбросить «{name}» на {keys}"
+
+#: src/ui/settings/changed_sheet.rs
+#, rust-format
+msgid "Reset {setting} to {default}"
+msgstr "Сбросить «{setting}» на {default}"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Setting"
+msgstr "Настройка"
+
+#: src/ui/settings/changed_sheet.rs
+msgid "Settings you change in any pane show up here."
+msgstr "Здесь появятся настройки, изменённые в любом разделе."
+
 #: src/ui/settings/file_pane.rs
 msgid ""
 "Edits in the file reload live · invalid lines are shown here in {red}red{/"
@@ -9993,10 +10068,6 @@ msgid "or"
 msgstr "или"
 
 #: src/ui/settings/keyboard_sheet.rs
-msgid "Changed"
-msgstr "Изменённые"
-
-#: src/ui/settings/keyboard_sheet.rs
 #, rust-format
 msgid "Changed · {n}"
 msgstr "Изменённые · {n}"
@@ -10004,11 +10075,6 @@ msgstr "Изменённые · {n}"
 #: src/ui/settings/keyboard_sheet.rs
 msgid "Changed, none"
 msgstr "Изменённые, нет"
-
-#: src/ui/settings/keyboard_sheet.rs
-#, rust-format
-msgid "Changed, {n}"
-msgstr "Изменённые, {n}"
 
 #: src/ui/settings/keyboard_sheet.rs
 msgid ""
@@ -10039,20 +10105,12 @@ msgid "Not changed"
 msgstr "Не изменено"
 
 #: src/ui/settings/keyboard_sheet.rs
-msgid "Not set"
-msgstr "Не задано"
-
-#: src/ui/settings/keyboard_sheet.rs
 msgid "Press keys…"
 msgstr "Нажмите клавиши…"
 
 #: src/ui/settings/keyboard_sheet.rs src/ui/settings/keyboard_terminal.rs
 msgid "Recording. Press the new shortcut, Escape to cancel."
 msgstr "Запись. Нажмите новое сочетание, Escape для отмены."
-
-#: src/ui/settings/keyboard_sheet.rs
-msgid "Reset all…"
-msgstr "Сбросить все…"
 
 #: src/ui/settings/keyboard_sheet.rs
 msgid "Reset to default"
@@ -10062,11 +10120,6 @@ msgstr "Сбросить по умолчанию"
 #, rust-format
 msgid "Reset to {keys}"
 msgstr "Сбросить на {keys}"
-
-#: src/ui/settings/keyboard_sheet.rs
-#, rust-format
-msgid "Reset {name} to {keys}"
-msgstr "Сбросить «{name}» на {keys}"
 
 #: src/ui/settings/keyboard_sheet.rs
 msgid "Reset: not set"
@@ -10682,12 +10735,24 @@ msgid "4 spaces"
 msgstr "4 пробела"
 
 #: src/ui/settings/sheet.rs
+msgid "Agents stay as they are."
+msgstr "Агенты остаются как есть."
+
+#: src/ui/settings/sheet.rs
 msgid "Also in the menu: Tabletist › Check for Updates…"
 msgstr "Также в меню: Tabletist › Проверить обновления…"
 
 #: src/ui/settings/sheet.rs
 msgid "As you type"
 msgstr "При вводе"
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Changed, {n}"
+msgid_plural "Changed, {n}"
+msgstr[0] "Изменённые, {n}"
+msgstr[1] "Изменённые, {n}"
+msgstr[2] "Изменённые, {n}"
 
 #: src/ui/settings/sheet.rs
 msgid "Classic"
@@ -10754,6 +10819,38 @@ msgid "Installed"
 msgstr "Установлено"
 
 #: src/ui/settings/sheet.rs
+msgid "Interface and Agents stay as they are."
+msgstr "Интерфейс и агенты остаются как есть."
+
+#: src/ui/settings/sheet.rs
+msgid "Interface stays as it is."
+msgstr "Интерфейс остаётся как есть."
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Keep only the last {n} query of each connection?"
+msgid_plural "Keep only the last {n} queries of each connection?"
+msgstr[0] "Оставить только последний {n} запрос каждого подключения?"
+msgstr[1] "Оставить только последние {n} запроса каждого подключения?"
+msgstr[2] "Оставить только последние {n} запросов каждого подключения?"
+
+#: src/ui/settings/sheet.rs
+msgid "Language and Agents stay as they are."
+msgstr "Язык и агенты остаются как есть."
+
+#: src/ui/settings/sheet.rs
+msgid "Language and Interface stay as they are."
+msgstr "Язык и интерфейс остаются как есть."
+
+#: src/ui/settings/sheet.rs
+msgid "Language stays as it is."
+msgstr "Язык остаётся как есть."
+
+#: src/ui/settings/sheet.rs
+msgid "Language, Interface and Agents stay as they are."
+msgstr "Язык, интерфейс и агенты остаются как есть."
+
+#: src/ui/settings/sheet.rs
 #, rust-format
 msgid "Last {n} query"
 msgid_plural "Last {n} queries"
@@ -10799,6 +10896,10 @@ msgid "Preview"
 msgstr "Предпросмотр"
 
 #: src/ui/settings/sheet.rs
+msgid "Query history stays as it is."
+msgstr "История запросов остаётся как есть."
+
+#: src/ui/settings/sheet.rs
 msgid "Read-only transaction"
 msgstr "Транзакция только для чтения"
 
@@ -10833,6 +10934,22 @@ msgstr "Сбросить все параметры на этой вкладке?
 #: src/ui/settings/sheet.rs
 msgid "Reset to defaults"
 msgstr "Сбросить по умолчанию"
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Reset {count}"
+msgid_plural "Reset {count}"
+msgstr[0] "Сбросить {count}"
+msgstr[1] "Сбросить {count}"
+msgstr[2] "Сбросить {count}"
+
+#: src/ui/settings/sheet.rs
+#, rust-format
+msgid "Reset {count} changed setting to its default?"
+msgid_plural "Reset {count} changed settings to their defaults?"
+msgstr[0] "Сбросить {count} изменённую настройку по умолчанию?"
+msgstr[1] "Сбросить {count} изменённые настройки по умолчанию?"
+msgstr[2] "Сбросить {count} изменённых настроек по умолчанию?"
 
 #: src/ui/settings/sheet.rs
 msgid "Reveal in Finder"
@@ -10887,6 +11004,10 @@ msgid ""
 "The SQL editor: how queries run, how typing behaves, and what is remembered."
 msgstr ""
 "Редактор SQL: как выполняются запросы, как работает ввод и что запоминается."
+
+#: src/ui/settings/sheet.rs
+msgid "The older ones are deleted for good."
+msgstr "Более старые удаляются насовсем."
 
 #: src/ui/settings/sheet.rs
 msgid ""
@@ -12409,10 +12530,6 @@ msgstr "Изменить…"
 #: src/ui/structure.rs
 msgid "Comment"
 msgstr "Комментарий"
-
-#: src/ui/structure.rs
-msgid "Default"
-msgstr "По умолчанию"
 
 #: src/ui/structure.rs
 #, rust-format

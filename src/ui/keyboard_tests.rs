@@ -383,13 +383,17 @@ fn the_search_finds_keys_typed() {
 }
 
 /// Test 9: the search lists the rows a name or a group names, a chord
-/// pressed in it the rows it is a key of in every scope, and Changed the
-/// changed rows alone, its count in its name.
+/// pressed in it the rows it is a key of in every scope, and Changed, the
+/// switch's first segment, the changed rows alone, its count in its name.
 #[test]
 fn the_search_and_changed_cut_the_list() {
     let mut harness = keyboard(Look::macos());
-    // No changes: Changed says so.
+    // No changes: Changed says so, and stands first, before All.
     assert!(harness.has("Changed, none"));
+    let tree = harness.settle();
+    let changed = crate::testing::bounds(&tree, "Changed, none", Role::RadioButton).unwrap();
+    let all = crate::testing::bounds(&tree, "All", Role::RadioButton).unwrap();
+    assert!(changed.right() <= all.left(), "{changed:?} {all:?}");
     harness.click("Changed, none");
     assert!(harness.has("No shortcuts changed"));
     harness.click("All");
@@ -431,7 +435,8 @@ fn the_search_and_changed_cut_the_list() {
     // Changed lists the changed rows, and counts them.
     harness.click(&caps("Format SQL or JSON", "Shift Command F"));
     harness.press(Key::F5, Modifiers::NONE);
-    harness.click("Changed, 1");
+    // The segment: the nav's Settings › Changed has its name too.
+    harness.click_as("Changed, 1", Role::RadioButton);
     assert_eq!(
         rows(&mut harness),
         ["Format SQL or JSON, Editor, F5, changed"]

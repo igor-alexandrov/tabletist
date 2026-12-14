@@ -29,6 +29,7 @@ use crate::settings::{Loaded, Settings, SettingsFile, Source};
 use crate::style;
 use crate::theme::{self, Catalog, Palette};
 
+mod changed;
 mod closed;
 mod commands;
 mod editing;
@@ -2879,7 +2880,24 @@ impl App {
             Action::ShowSettings => {
                 // Asked for while it is open, it stays as it is.
                 if self.settings_may_open() {
-                    self.dialog = Some(Dialog::Settings(Box::default()));
+                    // On what differs, where anything does. The terminal
+                    // look has no Changed pane yet (run 2).
+                    let visit = if self.look.terminal {
+                        crate::model::ChangedPage::default()
+                    } else {
+                        self.changed_visit(crate::model::SettingsPane::Changed)
+                    };
+                    let pane = if visit.kept.is_empty() {
+                        crate::model::SettingsPane::General
+                    } else {
+                        crate::model::SettingsPane::Changed
+                    };
+                    let dialog = crate::model::SettingsDialog {
+                        pane,
+                        changed: visit,
+                        ..Default::default()
+                    };
+                    self.dialog = Some(Dialog::Settings(Box::new(dialog)));
                     self.list_fonts();
                 }
             }
@@ -2898,21 +2916,28 @@ impl App {
             Action::ShowSettingsPane(pane) => {
                 // From the window, where Settings is not open (History's
                 // Open Settings › Editor): it opens on the pane.
-                if self.settings_may_open() && crate::model::SettingsPane::listed().contains(&pane)
+                if self.settings_may_open()
+                    && crate::model::SettingsPane::listed_in(self.look.terminal).contains(&pane)
                 {
                     self.dialog = Some(Dialog::Settings(Box::new(crate::model::SettingsDialog {
                         pane,
+                        changed: self.changed_visit(pane),
                         ..Default::default()
                     })));
                     self.list_fonts();
                     return;
                 }
+                let visit = self.changed_visit(pane);
                 if let Some(Dialog::Settings(dialog)) = &mut self.dialog
-                    && crate::model::SettingsPane::listed().contains(&pane)
+                    && crate::model::SettingsPane::listed_in(self.look.terminal).contains(&pane)
                     && dialog.pane != pane
                 {
                     dialog.pane = pane;
                     dialog.row = 0;
+                    // A visit to Changed starts with what differs now, and
+                    // ends when another pane shows. Asked for again while
+                    // it shows, nothing changes: the branch is not taken.
+                    dialog.changed = visit;
                     // The question was about the other pane's options.
                     dialog.resetting = false;
                     dialog.history_question = None;
@@ -2931,13 +2956,14 @@ impl App {
             }
             Action::ShowSetting(option) => {
                 let pane = crate::model::SettingsPane::of(option);
-                if !crate::model::SettingsPane::listed().contains(&pane) {
+                if !crate::model::SettingsPane::listed_in(self.look.terminal).contains(&pane) {
                     return;
                 }
                 if self.settings_may_open() {
                     self.dialog = Some(Dialog::Settings(Box::default()));
                     self.list_fonts();
                 }
+                let visit = self.changed_visit(pane);
                 if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
                     let row = crate::model::SettingsRow::Option(option);
                     // The terminal look's cursor, where its screen has the
@@ -2946,6 +2972,12 @@ impl App {
                         dialog.pane = pane;
                         dialog.row = 0;
                         dialog.leave_ai_key_line();
+                        // Another pane ends a visit to Changed, and a
+                        // recording made on it.
+                        dialog.changed = visit;
+                        // The question was about the other pane's options.
+                        dialog.history_question = None;
+                        dialog.keyboard.recording = None;
                     }
                     if let Some(at) = pane.rows().iter().position(|at| *at == row) {
                         dialog.row = at;
@@ -3023,8 +3055,10 @@ impl App {
                 self.apply(Action::ShowAgentsView { tab, view });
             }
             Action::MoveSettingsRow(by) => {
-                if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
-                    let last = dialog.pane.rows().len() - 1;
+                // A pane of no rows (Changed) has no cursor to move.
+                if let Some(Dialog::Settings(dialog)) = &mut self.dialog
+                    && let Some(last) = dialog.pane.rows().len().checked_sub(1)
+                {
                     dialog.row = dialog.row.saturating_add_signed(by).min(last);
                 }
             }
@@ -3035,29 +3069,10 @@ impl App {
                     dialog.row = row;
                 }
             }
-            // A pin set from the window: the settings know no name for it.
-            Action::SetOption(crate::settings::OptionValue::Theme(
-                crate::settings::ThemeChoice::Pinned,
-            )) => self.pin_theme(),
-            // The server's switch, turned on: the person's own doing, as
-            // Turn on is, which keeps a change made outside that is held.
-            Action::SetOption(crate::settings::OptionValue::AgentsOn(true)) => {
-                self.turn_agents_on();
-            }
+            Action::ResetChangedRow(row) => self.reset_changed_row(row),
+            Action::UndoChangedRow(row) => self.undo_changed_row(row),
             Action::SetOption(value) => {
-                let value = value.for_look(&self.settings, self.look.terminal);
-                // Don't keep, from Settings: what is kept stays until the
-                // person says to delete it.
-                let forgets = matches!(value, crate::settings::OptionValue::HistoryKeep(0))
-                    && self.settings.history_keep > 0;
-                // A change refused keeps what is kept: nothing to delete.
-                let taken = self.change_settings(|settings| value.set(settings));
-                if forgets
-                    && taken
-                    && let Some(Dialog::Settings(dialog)) = &mut self.dialog
-                {
-                    dialog.history_question = Some(crate::model::HistoryQuestion::Forget);
-                }
+                self.set_option(value);
             }
             Action::ShowHistoryFromSettings => {
                 if !matches!(self.dialog, Some(Dialog::Settings(_))) {
@@ -3080,8 +3095,19 @@ impl App {
                     Some(Dialog::Settings(dialog)) => dialog.history_question.take(),
                     _ => None,
                 };
-                if asked.is_some() && clear {
-                    self.clear_history(None);
+                match asked {
+                    Some(crate::model::HistoryQuestion::Shorten { undo, .. }) if clear => {
+                        let row = crate::changed::ChangedRow::Option(
+                            crate::settings::OptionId::HistoryKeep,
+                        );
+                        if undo {
+                            self.undo_changed_row_now(row);
+                        } else {
+                            self.reset_changed_row_now(row);
+                        }
+                    }
+                    Some(_) if clear => self.clear_history(None),
+                    _ => {}
                 }
             }
             Action::EditSettingsFile => {
@@ -3111,6 +3137,11 @@ impl App {
             Action::ResetSettings => {
                 if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
                     dialog.resetting = true;
+                    // A key being recorded on Changed stops: Esc answers
+                    // the question, and is not recorded.
+                    if dialog.pane == crate::model::SettingsPane::Changed {
+                        dialog.keyboard.recording = None;
+                    }
                 }
             }
             Action::ConfirmResetSettings(reset) => {
@@ -3124,14 +3155,18 @@ impl App {
                 if let Some(pane) = asked
                     && reset
                 {
-                    // The options of the pane that asked. A key it has no
-                    // control for is not the window's to change, nor is
-                    // the server's switch.
-                    self.change_settings(|settings| {
-                        for option in pane.reset_options() {
-                            option.default_value().set(settings);
-                        }
-                    });
+                    if pane == crate::model::SettingsPane::Changed {
+                        self.reset_all_changed();
+                    } else {
+                        // The options of the pane that asked. A key it has
+                        // no control for is not the window's to change, nor
+                        // is the server's switch.
+                        self.change_settings(|settings| {
+                            for option in pane.reset_options() {
+                                option.default_value().set(settings);
+                            }
+                        });
+                    }
                 }
             }
             Action::OpenQuickOpen => self.open_quick_open(),
@@ -5826,7 +5861,14 @@ impl App {
                     ..file
                 };
                 self.refuse_unknown_zone(&mut settings, self.settings.tz.clone());
+                // Settings › Changed keeps listing, for its visit, what
+                // differed before an edit made outside. Undo is for the
+                // pane's own changes: none is recorded, and a row the edit
+                // changes loses its own.
+                self.keep_changed_rows();
+                let reloaded = self.before_reload();
                 self.apply_settings(settings);
+                self.after_reload(reloaded);
             }
             // What the person turned on in the file and does not get is
             // said. The backend logs the rest.
@@ -6588,6 +6630,45 @@ impl App {
         self.check_agents();
     }
 
+    /// An option set from the window or Settings, with what goes with it:
+    /// a pin is named, the server's switch turned on is the person's own
+    /// doing, and Don't keep asks whether to delete what is kept. Undo in
+    /// Settings › Changed sets an option back this way too. False where it
+    /// did not take: the file would be too long, or the administrator's
+    /// policy keeps the server off.
+    pub(crate) fn set_option(&mut self, value: crate::settings::OptionValue) -> bool {
+        use crate::settings::{OptionValue, ThemeChoice};
+        match value {
+            // A pin set from the window: the settings know no name for it.
+            OptionValue::Theme(ThemeChoice::Pinned) => {
+                self.pin_theme();
+                true
+            }
+            // The server's switch, turned on: the person's own doing, as
+            // Turn on is, which keeps a change made outside that is held.
+            OptionValue::AgentsOn(true) => {
+                self.turn_agents_on();
+                self.settings.mcp_enabled
+            }
+            value => {
+                let value = value.for_look(&self.settings, self.look.terminal);
+                // Don't keep, from Settings: what is kept stays until the
+                // person says to delete it.
+                let forgets =
+                    matches!(value, OptionValue::HistoryKeep(0)) && self.settings.history_keep > 0;
+                // A change refused keeps what is kept: nothing to delete.
+                let taken = self.change_settings(|settings| value.set(settings));
+                if forgets
+                    && taken
+                    && let Some(Dialog::Settings(dialog)) = &mut self.dialog
+                {
+                    dialog.history_question = Some(crate::model::HistoryQuestion::Forget);
+                }
+                taken
+            }
+        }
+    }
+
     /// Turns the server on from the Agents tab: the person's own doing.
     /// Where the settings say it is on already and that is held, it is
     /// kept.
@@ -6781,6 +6862,8 @@ impl App {
     /// Takes `text`, written by the app from `changed`, as the file's:
     /// applied, and saved.
     fn take_written(&mut self, text: String, changed: Settings) {
+        // The rows Settings › Changed lists stay for its visit.
+        let kept = self.keep_changed_rows();
         let loaded = Settings::from_toml_over(&text, &changed);
         let live = self.settings_file.live;
         let saved = self.settings_file.saved.take();
@@ -6800,6 +6883,7 @@ impl App {
         }
         self.apply_settings(settings);
         self.save_settings();
+        self.record_changed_undo(kept);
     }
 
     /// Pins the theme Omarchy shows now, by its name. A pin stays as it
@@ -6912,6 +6996,21 @@ impl App {
         // keeps what it has until the person deletes it.
         if old.history_keep != self.settings.history_keep {
             self.trim_history(self.settings.history_keep);
+            // A question asked of the number before is put away, whatever
+            // changed it: Delete would clear what is kept now, and Reset or
+            // Undo would set back a newer choice. Don't keep, from
+            // Settings, asks its own again once written.
+            if let Some(Dialog::Settings(dialog)) = &mut self.dialog
+                && matches!(
+                    dialog.history_question,
+                    Some(
+                        crate::model::HistoryQuestion::Forget
+                            | crate::model::HistoryQuestion::Shorten { .. }
+                    )
+                )
+            {
+                dialog.history_question = None;
+            }
         }
         if old.autocomplete != self.settings.autocomplete && !self.settings.autocomplete.on_key() {
             // Off, no list stays open either.
@@ -9906,7 +10005,14 @@ impl App {
                 self.apply_style(ctx);
                 self.theme_changed = true;
                 self.list_fonts();
-                if matches!(&self.dialog, Some(Dialog::Settings(dialog)) if dialog.pane == crate::model::SettingsPane::Appearance)
+                // Settings shows the Look row in the new look: from
+                // Appearance, where it was switched, and from a pane the
+                // new look has none of (Changed, on the terminal look),
+                // which would show nothing and select no item.
+                let listed = crate::model::SettingsPane::listed_in(self.look.terminal);
+                if matches!(&self.dialog, Some(Dialog::Settings(dialog))
+                    if dialog.pane == crate::model::SettingsPane::Appearance
+                        || !listed.contains(&dialog.pane))
                 {
                     self.apply(Action::ShowSetting(crate::settings::OptionId::Look));
                 }

@@ -305,6 +305,36 @@ impl Harness {
                     .map(|(id, _)| *id)
             })
             .unwrap_or_else(|| panic!("nothing labelled {label:?}: {:?}", labels(&tree)));
+        self.click_node(target);
+    }
+
+    /// Clicks the widget labelled `label` that has `role`, through
+    /// AccessKit: where two widgets share a name (Settings › Changed in the
+    /// nav and the Keyboard pane's Changed segment), the one meant.
+    pub fn click_as(&mut self, label: &str, role: Role) {
+        let tree = self.settle();
+        let target = node(&tree, label, role)
+            .unwrap_or_else(|| panic!("no {role:?} labelled {label:?}: {:?}", labels(&tree)));
+        self.click_node(target);
+    }
+
+    /// Clicks the lowest on screen of the widgets labelled `label`: where
+    /// a row and the footer under it share a name (Settings › Changed's
+    /// row Undo and its question's Undo), the footer's.
+    pub fn click_lowest(&mut self, label: &str) {
+        let tree = self.settle();
+        let target = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.label().or_else(|| node.value()) == Some(label))
+            .filter_map(|(id, node)| node.bounds().map(|rect| (*id, rect.y0)))
+            .max_by(|(_, a), (_, b)| a.total_cmp(b))
+            .map(|(id, _)| id)
+            .unwrap_or_else(|| panic!("nothing labelled {label:?}: {:?}", labels(&tree)));
+        self.click_node(target);
+    }
+
+    fn click_node(&mut self, target: NodeId) {
         self.frame(vec![egui::Event::AccessKitActionRequest(
             accesskit::ActionRequest {
                 target_tree: accesskit::TreeId::ROOT,
