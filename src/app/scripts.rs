@@ -16,6 +16,9 @@ use super::App;
 /// How long a change waits to be written: what a crash can cost.
 pub(super) const PAUSE: Duration = Duration::from_secs(2);
 
+/// How long after a write that failed the next one is tried.
+pub(super) const RETRY: Duration = Duration::from_secs(10);
+
 /// The SQL editors kept, as the app holds them.
 #[derive(Default)]
 pub(super) struct Kept {
@@ -30,7 +33,8 @@ pub(super) struct Kept {
     live: bool,
     /// When a change is written.
     due: Option<Instant>,
-    /// The last write failed, and the window said so.
+    /// The last write failed, and the window said so: what it held is
+    /// written again.
     failed: bool,
     /// The editors told to be too long to keep.
     told: Vec<TabId>,
@@ -231,19 +235,21 @@ impl App {
         }
     }
 
-    /// Writes the editors once a change of them is [`PAUSE`] old, and says
-    /// how long until then, for a frame to be asked for: an app where
-    /// nothing changes asks for none.
+    /// Writes the editors once a change of them is [`PAUSE`] old, or a
+    /// write that failed [`RETRY`], and says how long until then, for a
+    /// frame to be asked for: an app where nothing changes asks for none.
     pub(super) fn tick_scripts(&mut self, now: Instant) -> Option<Duration> {
         if !self.scripts_kept.live || !self.writes_session {
             return None;
         }
         self.tell_long_scripts();
-        if self.scripts_written() {
+        let failed = self.scripts_kept.failed;
+        if !failed && self.scripts_written() {
             self.scripts_kept.due = None;
             return None;
         }
-        let due = *self.scripts_kept.due.get_or_insert(now + PAUSE);
+        let wait = if failed { RETRY } else { PAUSE };
+        let due = *self.scripts_kept.due.get_or_insert(now + wait);
         if due <= now {
             self.save_scripts();
             return None;
@@ -282,6 +288,10 @@ impl App {
     /// is told of once.
     pub(super) fn scripts_saved(&mut self, failed: bool) -> bool {
         let before = std::mem::replace(&mut self.scripts_kept.failed, failed);
+        if before != failed {
+            // The next write waits as long as it does now.
+            self.scripts_kept.due = None;
+        }
         failed && !before
     }
 }

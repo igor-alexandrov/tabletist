@@ -1849,6 +1849,8 @@ fn a_script_too_long_to_keep_is_told_of_once_and_the_others_are_kept() {
     let tab = open_window(&mut app, &conn);
     add_sql(&mut app, tab, &"x".repeat(crate::scripts::LONGEST + 1));
     add_sql(&mut app, tab, &"y".repeat(crate::scripts::LONGEST));
+    // Its words as they are: the terminal look, Linux's, lower-cases them.
+    app.look = crate::theme::Look::macos();
     app.keep_scripts();
     let now = std::time::Instant::now();
     app.tick_scripts(now);
@@ -1880,6 +1882,51 @@ fn a_write_that_keeps_failing_is_told_of_once() {
     assert!(!failed(&mut app, Err("disk full".into())));
     assert!(!failed(&mut app, Ok(())));
     assert!(failed(&mut app, Err("disk full".into())));
+}
+
+/// With nothing typed since, what a failed write held is written again
+/// until it is on disk.
+#[test]
+fn a_write_that_failed_is_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let conn = bookshop(&mut app, "Bookshop");
+    let tab = open_window(&mut app, &conn);
+    add_sql(&mut app, tab, "SELECT 1");
+    app.keep_scripts();
+    let (pause, retry) = (super::scripts::PAUSE, super::scripts::RETRY);
+    let writes = |app: &App| {
+        let sent = app.backend.sent.iter();
+        sent.filter(|command| {
+            matches!(
+                command,
+                Command::Save {
+                    file: StateFile::Scripts(_),
+                    ..
+                }
+            )
+        })
+        .count()
+    };
+    let saved = |app: &mut App, result: Result<(), String>| {
+        let path = app.dirs.scripts_file();
+        app.apply(Action::Backend(Event::Saved { path, result }));
+    };
+    let mut now = std::time::Instant::now();
+    app.tick_scripts(now);
+    now += pause;
+    app.tick_scripts(now);
+    assert_eq!(writes(&app), 1);
+    for tries in 2..4 {
+        saved(&mut app, Err("disk full".into()));
+        assert_eq!(app.tick_scripts(now), Some(retry));
+        now += retry;
+        app.tick_scripts(now);
+        assert_eq!(writes(&app), tries);
+    }
+    saved(&mut app, Ok(()));
+    assert_eq!(app.tick_scripts(now + retry), None);
+    assert_eq!(writes(&app), 3, "on disk: written no more");
 }
 
 /// A relaunch after an update finds both files: the editors once.
