@@ -33,10 +33,11 @@ shows JSON at a glance, and draws enum, CHECK and boolean values as colored
 tags.
 
 A text value that is a color has a swatch of it beside the text, here and
-in the row panel. It reads hex (`#3a7bd5`, with three, four, six or eight
-digits), `rgb()` and `rgba()`, `hsl()` and `hsla()`, and `oklch()`, with
-commas or spaces as CSS allows. The whole value has to be the color, and a
-name such as `red` gets no swatch. The text itself stays as it is stored.
+in the row panel, in place of a tag where its column would give it one. It
+reads hex (`#3a7bd5`, with three, four, six or eight digits), `rgb()` and
+`rgba()`, `hsl()` and `hsla()`, and `oklch()`, with commas or spaces as CSS
+allows. The whole value has to be the color, and a name such as `red` gets
+no swatch. The text itself stays as it is stored.
 
 <a class="shot" href="/tabletist/assets/images/macos-table.webp"><img src="/tabletist/assets/images/macos-table.webp" alt="A table's data grid sorted by a column, with a row open in the row panel beside it" width="2560" height="1600" loading="lazy"></a>
 
