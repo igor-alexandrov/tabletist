@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 08:26-0500\n"
+"POT-Creation-Date: 2026-12-14 19:36-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -771,6 +771,10 @@ msgid "Add a column as the label's second part"
 msgstr "Добавить столбец второй частью подписи"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Add a table to the request"
+msgstr "Добавить таблицу в запрос"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Add files to a Files connection"
 msgstr "Добавить файлы в подключение Files"
 
@@ -785,6 +789,10 @@ msgstr "Добавить строку выше"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Add row after the last"
 msgstr "Добавить строку после последней"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Add the highlighted table"
+msgstr "Добавить выделенную таблицу"
 
 #: crates/tabletist-core/src/keymap.rs crates/tabletist-core/src/model.rs
 #: src/app/commands.rs src/menu.rs src/ui/agent_access.rs
@@ -993,6 +1001,10 @@ msgstr "Закрыть ожидающий SQL"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Close the settings"
 msgstr "Закрыть настройки"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Close the tables to add"
+msgstr "Закрыть список таблиц"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Commit"
@@ -1680,6 +1692,10 @@ msgid "Next tab"
 msgstr "Следующая вкладка"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Next table to add"
+msgstr "Следующая таблица в списке"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Normal mode (vim), as Esc"
 msgstr "Обычный режим (vim), как Esc"
 
@@ -1882,6 +1898,10 @@ msgstr "Предыдущий раздел DDL"
 #: crates/tabletist-core/src/keymap.rs src/app/commands.rs
 msgid "Previous tab"
 msgstr "Предыдущая вкладка"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Previous table to add"
+msgstr "Предыдущая таблица в списке"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Prompt"
@@ -2218,6 +2238,10 @@ msgstr "Переключить вкладку"
 #: crates/tabletist-core/src/keymap.rs src/ui/ddl.rs
 msgid "Table"
 msgstr "Таблица"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Take the added table out of the request"
+msgstr "Убрать добавленную таблицу из запроса"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Take the file under the cursor off a Files connection"
@@ -3755,6 +3779,10 @@ msgstr[1] "+ имён таблиц: около {n}"
 msgstr[2] "+ имён таблиц: около {n}"
 
 #: src/ui/ask.rs
+msgid "+ table"
+msgstr "+ таблица"
+
+#: src/ui/ask.rs
 #, rust-format
 msgid "+ {n} table name"
 msgid_plural "+ {n} table names"
@@ -3841,12 +3869,29 @@ msgstr[1] "Имена других таблиц: {n}"
 msgstr[2] "Имена других таблиц: {n}"
 
 #: src/ui/ask.rs
+msgid "No table holds that"
+msgstr "Нет подходящих таблиц"
+
+#: src/ui/ask.rs
 msgid "Not now"
 msgstr "Не сейчас"
 
 #: src/ui/ask.rs
 msgid "Reading the schema…"
 msgstr "Читаем схему…"
+
+#: src/ui/ask.rs
+msgid "Refine the suggested statement"
+msgstr "Уточнить предложенный запрос"
+
+#: src/ui/ask.rs
+msgid "Refine…"
+msgstr "Уточнить…"
+
+#: src/ui/ask.rs src/ui/connect_dialog/agents.rs
+#, rust-format
+msgid "Remove {name}"
+msgstr "Убрать {name}"
 
 #: src/ui/ask.rs
 msgid "Rows, column stats, results, credentials, host · never"
@@ -3856,6 +3901,10 @@ msgstr ""
 #: src/ui/ask.rs
 msgid "Set up AI…"
 msgstr "Настроить ИИ…"
+
+#: src/ui/ask.rs src/ui/connect_dialog/agents.rs
+msgid "Table to add"
+msgstr "Добавить таблицу"
 
 #: src/ui/ask.rs
 msgid "The API key could not be read."
@@ -3928,6 +3977,14 @@ msgid "accept + run"
 msgstr "принять + выполнить"
 
 #: src/ui/ask.rs
+msgid "add"
+msgstr "добавить"
+
+#: src/ui/ask.rs
+msgid "add table"
+msgstr "добавить таблицу"
+
+#: src/ui/ask.rs
 msgid ""
 "add your anthropic key in settings › ai assistant. your request, the "
 "editor's script and the schema are sent, never rows of your tables."
@@ -3952,6 +4009,10 @@ msgstr "допущение: {phrase} → {reading}"
 #, rust-format
 msgid "assumed: {reading}"
 msgstr "допущение: {reading}"
+
+#: src/ui/ask.rs src/ui/export.rs src/ui/start.rs src/ui/workspace.rs
+msgid "back"
+msgstr "назад"
 
 #: src/ui/ask.rs
 msgid "back to ask>"
@@ -3989,8 +4050,32 @@ msgstr "скрытые таблицы и маскированные значен
 
 #: src/ui/ask.rs
 #, rust-format
+msgid ""
+"hidden tables are not listed. an added table goes first and stays for this "
+"tab's next requests until ask> closes; {remove} in what is sent takes the "
+"last one added out."
+msgstr ""
+"скрытых таблиц в списке нет. добавленная таблица идёт первой и остаётся для "
+"следующих запросов этой вкладки, пока ask> не закроется; {remove} в «что "
+"отправляется» убирает последнюю добавленную."
+
+#: src/ui/ask.rs
+msgid "in context"
+msgstr "в контексте"
+
+#: src/ui/ask.rs
+#, rust-format
 msgid "masked: {columns} · name and type only"
 msgstr "маскированные: {columns} · только имя и тип"
+
+#. Translators: a key hint, what j/k do in the
+#. Explain menu: move between its modes.
+#: src/ui/ask.rs src/ui/explain_button.rs src/ui/group_list.rs
+#: src/ui/pane_hints.rs src/ui/picker.rs src/ui/plan_view.rs
+#: src/ui/quick_open.rs src/ui/settings/terminal.rs src/ui/sql_complete.rs
+#: src/ui/start.rs src/ui/workspace.rs
+msgid "move"
+msgstr "перемещение"
 
 #: src/ui/ask.rs
 #, rust-format
@@ -4003,6 +4088,10 @@ msgstr[2] "имена других таблиц: {n}"
 #: src/ui/ask.rs
 msgid "no ai provider yet"
 msgstr "провайдер ии ещё не подключён"
+
+#: src/ui/ask.rs
+msgid "no table holds that"
+msgstr "нет подходящих таблиц"
 
 #: src/ui/ask.rs
 msgid "not now"
@@ -4039,6 +4128,18 @@ msgid "sent: {what} · {tokens} tokens"
 msgstr "отправлено: {what} · токенов: {tokens}"
 
 #: src/ui/ask.rs
+msgctxt "an object's kind"
+msgid "table"
+msgstr "таблица"
+
+#. Translators: a key hint: takes the table the person
+#. added last out of the request again.
+#: src/ui/ask.rs
+#, rust-format
+msgid "take out {name}"
+msgstr "убрать {name}"
+
+#: src/ui/ask.rs
 #, rust-format
 msgid "the editor's script · {n} line"
 msgid_plural "the editor's script · {n} lines"
@@ -4049,6 +4150,11 @@ msgstr[2] "скрипт редактора · {n} строк"
 #: src/ui/ask.rs
 msgid "this request will send"
 msgstr "этот запрос отправит"
+
+#: src/ui/ask.rs
+msgctxt "an object's kind"
+msgid "view"
+msgstr "представление"
 
 #: src/ui/ask.rs
 #, rust-format
@@ -4068,13 +4174,13 @@ msgstr "{assumed} · догадка: значения не отправляют�
 
 #: src/ui/ask.rs
 #, rust-format
-msgid "{enter} ask again · {esc} close"
-msgstr "{enter} спросить ещё · {esc} закрыть"
+msgid "{enter} ask · {esc} close"
+msgstr "{enter} спросить · {esc} закрыть"
 
 #: src/ui/ask.rs
 #, rust-format
-msgid "{enter} ask · {esc} close"
-msgstr "{enter} спросить · {esc} закрыть"
+msgid "{enter} refine · {esc} close"
+msgstr "{enter} уточнить · {esc} закрыть"
 
 #: src/ui/ask.rs
 #, rust-format
@@ -4096,6 +4202,18 @@ msgid_plural "{n} tables, schema only"
 msgstr[0] "{n} таблица, только схема"
 msgstr[1] "{n} таблицы, только схема"
 msgstr[2] "{n} таблиц, только схема"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n}, added"
+msgstr "{n}, добавлена"
+
+#. Translators: how many of a table's columns go, for a table the
+#. person added to the request: publishers (4, added by you).
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n}, added by you"
+msgstr "{n}, добавлена вами"
 
 #: src/ui/ask.rs
 #, rust-format
@@ -4709,21 +4827,12 @@ msgid "Read · agents can query the files, never change them"
 msgstr "Чтение · агенты могут запрашивать файлы, но не изменять их"
 
 #: src/ui/connect_dialog/agents.rs
-#, rust-format
-msgid "Remove {name}"
-msgstr "Убрать {name}"
-
-#: src/ui/connect_dialog/agents.rs
 msgid "Rows per answer"
 msgstr "Строк в ответе"
 
 #: src/ui/connect_dialog/agents.rs
 msgid "Statement timeout, seconds"
 msgstr "Тайм-аут запроса, секунды"
-
-#: src/ui/connect_dialog/agents.rs
-msgid "Table to add"
-msgstr "Добавить таблицу"
 
 #: src/ui/connect_dialog/agents.rs
 msgid "Tables loaded in the sidebar"
@@ -6593,15 +6702,6 @@ msgstr "Выполняет запрос, измеряет время и стро
 msgid "estimates only · nothing runs"
 msgstr "только оценки · ничего не выполняется"
 
-#. Translators: a key hint, what j/k do in the
-#. Explain menu: move between its modes.
-#: src/ui/explain_button.rs src/ui/group_list.rs src/ui/pane_hints.rs
-#: src/ui/picker.rs src/ui/plan_view.rs src/ui/quick_open.rs
-#: src/ui/settings/terminal.rs src/ui/sql_complete.rs src/ui/start.rs
-#: src/ui/workspace.rs
-msgid "move"
-msgstr "перемещение"
-
 #. Translators: the terminal's Explain menu, after "explain analyze".
 #: src/ui/explain_button.rs
 msgid "runs it · rolled back"
@@ -6947,10 +7047,6 @@ msgstr "после выполнения с записью доступны то�
 #: src/ui/export.rs
 msgid "always, with a separator line"
 msgstr "всегда, с разделительной строкой"
-
-#: src/ui/export.rs src/ui/start.rs src/ui/workspace.rs
-msgid "back"
-msgstr "назад"
 
 #: src/ui/export.rs src/ui/settings/terminal.rs
 #: src/ui/settings/updates_terminal.rs src/ui/workspace.rs

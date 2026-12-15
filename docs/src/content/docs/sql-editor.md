@@ -226,6 +226,15 @@ is an estimate. **Copy full payload**:look[ (`y` in the Omarchy look)]{all}:look
 copies the request as the provider would get it, without the API key.
 Typing in the line closes it, :key[Esc] too.
 
+**+ table**:look[ (on the Context line; `+` in what is sent in the Omarchy look)]{all}:look[ (on the Context line)]{mac win linux}:look[ (`+` in what is sent)]{omarchy}
+adds a table's columns to the request when your words do not name it.
+The list holds the schema's tables and views, narrowed as you type;
+hidden tables are not in it, and one whose columns go already says
+**in context**. :look[Up and Down (Ctrl+N and Ctrl+P in the Omarchy look) move, Enter adds and Esc closes.]{all}:look[:key[Up] and :key[Down] move, :key[Enter] adds and :key[Esc] closes.]{mac win linux}:look[:key[Ctrl+N] and :key[Ctrl+P] move, :key[Enter] adds and :key[Esc] goes back to what is sent.]{omarchy}
+An added table goes first, ahead of the tables your words and script
+name, so the limit of 20 tables leaves those out before it, and stays
+for the line's next requests until it closes. A refine keeps them. :look[Its chip's × takes it out again (`x` in what is sent takes out the last one added, in the Omarchy look).]{all}:look[Its chip's × takes it out again.]{mac win linux}:look[`x` in what is sent takes out the last one added.]{omarchy}
+
 With a block showing:
 
 | Keys | Do |
@@ -241,6 +250,13 @@ with it when you discard.
 
 Typing in the script accepts the block too, and one undo takes it out
 again. :look[The card's **Accept**, **Accept and run** and **Discard** do the same (on macOS, Windows and Linux).]{all}:look[The card's **Accept**, **Accept and run** and **Discard** do the same.]{mac win linux}
+
+**Refine**:look[ (**Refine…** on the card, or Ask's key while the block shows; Ctrl+K in the Omarchy look)]{all}:look[ (**Refine…** on the card, or :key[Mod+K] while the block shows)]{mac win linux}:look[ (:key[Ctrl+K] while the block shows, which turns the line into `refine>`)]{omarchy}
+opens the line with the request that brought the block, to change it.
+The block stays in the script and goes with it. :key[Enter] sends, and
+the answer takes the block's place; :key[Esc] closes the line and leaves
+the block as it was. A block you typed in meanwhile is yours, and the
+answer goes under it.
 
 Ask needs the assistant set up in
 [Settings › AI assistant](/tabletist/settings-window/): until a key is

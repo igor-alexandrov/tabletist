@@ -896,6 +896,11 @@ fn suggestion_card(
     let Some(suggestion) = sql_tab.suggested() else {
         return;
     };
+    // While the field refines the block, the field is what there is to
+    // read and press.
+    if sql_tab.ask.is_some() {
+        return;
+    }
     // 10 under the block's last line, and 12 under the card; the
     // terminal look's 4 and 4.
     let (over, below) = match paint.look.terminal {
