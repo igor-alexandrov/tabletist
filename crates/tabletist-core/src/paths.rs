@@ -146,6 +146,12 @@ impl AppDirs {
         self.state.join("table_lists.json")
     }
 
+    /// The readings each saved connection's person picked when the
+    /// assistant asked, by its id. Of this computer, as the table lists.
+    pub fn assistant_readings_file(&self) -> PathBuf {
+        self.state.join("assistant_readings.json")
+    }
+
     /// When each saved connection last connected. Of this computer, and
     /// written at every connect: kept with the state, so that the file of
     /// connections is written only when one of them changes.

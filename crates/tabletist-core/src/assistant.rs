@@ -4,6 +4,7 @@ pub mod ask;
 pub mod context;
 pub mod payload;
 pub mod provider;
+pub mod readings;
 
 /// The model asked when the settings name none.
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";

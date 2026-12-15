@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 22:32-0500\n"
+"POT-Creation-Date: 2026-12-15 08:48-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1983,6 +1983,26 @@ msgid "Close the tables to add"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Next reading"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Previous reading"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Pick the reading"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Drop the question"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Forget remembered readings"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Confirm production write"
 msgstr ""
 
@@ -3755,6 +3775,11 @@ msgstr ""
 
 #: src/ui/ask.rs
 #, rust-format
+msgid "{enter} ask again · {esc} close"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
 msgid "{enter} refine · {esc} close"
 msgstr ""
 
@@ -3834,6 +3859,10 @@ msgstr ""
 msgid "≈ {tokens} tokens"
 msgstr ""
 
+#: src/ui/ask.rs
+msgid "Forget"
+msgstr ""
+
 #. Translators: {model} is the AI model's name, such as
 #. claude-opus-5-5.
 #: src/ui/ask.rs
@@ -3898,6 +3927,20 @@ msgstr[1] ""
 #, rust-format
 msgid "names of {n} other table"
 msgid_plural "names of {n} other tables"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Remembered readings: {n}"
+msgid_plural "Remembered readings: {n}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "remembered readings: {n}"
+msgid_plural "remembered readings: {n}"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -3969,12 +4012,27 @@ msgstr ""
 msgid "Assumed"
 msgstr ""
 
+#. Translators: after an assumption's chip, a reading the person
+#. picked before and the app remembers for the connection.
 #: src/ui/ask.rs
-msgid "Accept"
+msgid " · remembered"
 msgstr ""
 
 #: src/ui/ask.rs
-msgid "Accept and run"
+msgid "Forget this reading"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Forget this reading for {connection}"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Continue"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Refine…"
 msgstr ""
 
 #: src/ui/ask.rs
@@ -3983,7 +4041,16 @@ msgid "Discard"
 msgstr ""
 
 #: src/ui/ask.rs
-msgid "Refine…"
+#, rust-format
+msgid "Remembered for {connection}"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Accept"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Accept and run"
 msgstr ""
 
 #: src/ui/ask.rs
@@ -4089,7 +4156,38 @@ msgid "copy full payload"
 msgstr ""
 
 #: src/ui/ask.rs
+msgid "forget readings"
+msgstr ""
+
+#: src/ui/ask.rs
 msgid "back to ask>"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "the pick is remembered for {connection}"
+msgstr ""
+
+#. Translators: a key hint, j/k move between the readings the
+#. AI assistant offers.
+#: src/ui/ask.rs src/ui/connect_dialog/terminal.rs src/ui/export.rs
+#: src/ui/group_list.rs src/ui/structure.rs src/ui/workspace.rs
+msgid "choose"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "continue"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "refine"
+msgstr ""
+
+#. Translators: a key hint, Esc drops the question the AI
+#. assistant asked.
+#: src/ui/ask.rs
+msgctxt "a question"
+msgid "drop"
 msgstr ""
 
 #. Translators: a key hint, what j/k do in the
@@ -4154,6 +4252,18 @@ msgstr[1] ""
 #: src/ui/ask.rs
 #, rust-format
 msgid "{tables} and {names}"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} remembered reading"
+msgid_plural "{n} remembered readings"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{what}, {readings}"
 msgstr ""
 
 #: src/ui/ask.rs
@@ -5576,11 +5686,6 @@ msgstr ""
 #: src/ui/connect_dialog/terminal.rs src/ui/export.rs
 #: src/ui/settings/assistant_terminal.rs src/ui/settings/mod.rs
 msgid "next"
-msgstr ""
-
-#: src/ui/connect_dialog/terminal.rs src/ui/export.rs src/ui/group_list.rs
-#: src/ui/structure.rs src/ui/workspace.rs
-msgid "choose"
 msgstr ""
 
 #: src/ui/connect_dialog/terminal.rs

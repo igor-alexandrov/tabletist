@@ -339,7 +339,12 @@ fn sql_editor(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId, sql_tab: TabId) 
             &app.settings,
             app.explain,
             &app.keymap,
-            context.as_deref().map(|(_, context)| context),
+            (
+                context.as_deref().map(|(_, context)| context),
+                app.readings
+                    .get(&workspace.conn_id.0)
+                    .map_or(&[][..], Vec::as_slice),
+            ),
         );
         app.actions.extend(asked);
     }

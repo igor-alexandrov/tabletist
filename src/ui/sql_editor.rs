@@ -72,7 +72,10 @@ pub fn show(
     settings: &Settings,
     explain: tabletist_db::plan::Explain,
     keymap: &Keymap,
-    context: Option<&crate::app::ask::Context>,
+    (context, readings): (
+        Option<&crate::app::ask::Context>,
+        &[crate::assistant::readings::Reading],
+    ),
 ) -> Vec<Action> {
     let Paint {
         locale,
@@ -90,7 +93,15 @@ pub fn show(
     // open, then the editor takes its share, the band follows it, and
     // the results take the rest.
     let mut room = ui.available_rect_before_wrap();
-    let (asks, asked) = super::ask::band(ui, paint, (tab, id), workspace, context, room);
+    // The views name the connection as its header does.
+    let named = (workspace.name.clone(), workspace.environment);
+    let connection = super::label_chooser::connection_name(&named, &look);
+    let remembered = super::ask::Remembered {
+        readings,
+        connection: &connection,
+    };
+    let (asks, asked) =
+        super::ask::band(ui, paint, (tab, id), workspace, (context, remembered), room);
     actions.extend(asked);
     room.min.y += asks;
     let band = splitter_height(&look);
@@ -115,7 +126,8 @@ pub fn show(
     if let Some(sql) = workspace.sql_tab_mut(id) {
         // Omarchy: the `ask>` line and what stands over it are the last
         // rows of the editor's pane.
-        let (rows, asked) = super::ask::terminal_rows(ui, paint, (tab, sql), context, editor);
+        let (rows, asked) =
+            super::ask::terminal_rows(ui, paint, (tab, sql), (context, remembered), editor);
         actions.extend(asked);
         let editor = editor.with_max_y(editor.bottom() - rows);
         let mut child = pane(ui, editor, "sql-text");
@@ -125,7 +137,7 @@ pub fn show(
             tab,
             sql,
             settings,
-            dialect,
+            (dialect, remembered),
             tree_has_arrows,
         );
         actions.extend(asked);

@@ -252,6 +252,7 @@ look. The Omarchy look has [its own](/tabletist/keyboard-shortcuts/#editing-in-t
 | Mod+K | [Ask](/tabletist/sql-editor/#ask): describe a query in plain words. In its line, Enter sends and Esc closes |
 | Mod+G | In Ask's line: What is sent? |
 | Up, Down; Enter; Esc | In the list of Ask's **+ table**: move; add the highlighted table; close |
+| Up, Down; Enter; Esc | When [the assistant asks](/tabletist/sql-editor/#when-the-assistant-asks) which reading you mean: move; pick it and ask again; drop the question |
 | Tab; Mod+Enter; Esc | With a suggested block showing: accept it; accept and run it alone; discard it |
 | Mod+K | With a suggested block showing: [refine it](/tabletist/sql-editor/#ask) |
 | Tab, Shift+Tab | Indent, outdent: at the cursor, or every line of the selection |
@@ -639,7 +640,8 @@ A save can ask you something first. Each question has its own keys:
 | Ctrl+J | Give the keyboard to the results. Ctrl+K gives it back to the script |
 | `]e`, `[e` | Put the cursor where the last run's error is, while the script is the one that ran |
 | Ctrl+K | With the keyboard in the script: [Ask](/tabletist/sql-editor/#ask). In the `ask>` line, Enter sends and Esc closes. With a suggested block showing, the `refine>` line refines it |
-| Ctrl+G | In the `ask>` line: what is sent. Over it, `+` adds a table, `x` takes out the last one added, `y` copies the full payload and Esc goes back to the line |
+| Ctrl+G | In the `ask>` line: what is sent. Over it, `+` adds a table, `x` takes out the last one added, `y` copies the full payload, `f` forgets the connection's remembered readings and Esc goes back to the line |
+| `j` `k`; Enter; Esc | When [the assistant asks](/tabletist/sql-editor/#when-the-assistant-asks) which reading you mean: move; pick it and ask again; drop the question |
 | Ctrl+N, Ctrl+P; Enter; Esc | In the `add table>` list: move; add the highlighted table; back to what is sent |
 | Tab; Ctrl+Enter; Esc | With a suggested block showing: accept it; accept and run it alone; discard it |
 | `=` | Format, with the keyboard out of the text. In normal mode, `==` formats the statement at the cursor and `gg=G` all of it |

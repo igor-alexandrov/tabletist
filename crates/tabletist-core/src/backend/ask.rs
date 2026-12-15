@@ -51,6 +51,9 @@ pub struct AskJob {
     pub script: String,
     /// The person's words.
     pub text: String,
+    /// The readings the person picked before on this connection: they go
+    /// with the request.
+    pub readings: Vec<crate::assistant::readings::Reading>,
     /// The agents' log every request is written to, where there is one.
     pub log: Option<PathBuf>,
     /// For how many days the log keeps a call: a row written forgets the
@@ -73,6 +76,7 @@ impl std::fmt::Debug for AskJob {
             .field("engine", &self.engine)
             .field("version", &self.version)
             .field("listed", &self.listed.len())
+            .field("readings", &self.readings.len())
             .field("tables", &self.tables.len())
             .field("script_bytes", &self.script.len())
             .field("text_bytes", &self.text.len())
@@ -282,6 +286,10 @@ impl Row {
     /// database or the provider.
     fn entry(&self, session: SessionId, result: &Result<AskAnswered, AskFailure>) -> Entry {
         let (answered, outcome, message) = match result {
+            // The assistant asked instead of writing: its own outcome.
+            Ok(answered) if answered.answer.question.is_some() => {
+                (Some(answered), "question", None)
+            }
             Ok(answered) => (Some(answered), "ok", None),
             Err(AskFailure::Cancelled) => (None, "cancelled", None),
             Err(AskFailure::Refused(_)) => (
@@ -300,6 +308,9 @@ impl Row {
                     .collect::<Vec<_>>()
             );
             params["names"] = serde_json::json!(answered.sent.names);
+            if answered.answer.question.is_some() {
+                params["question"] = serde_json::json!(true);
+            }
             params["tokens"] = serde_json::json!({
                 "in": answered.answer.used.tokens_in,
                 "out": answered.answer.used.tokens_out,
@@ -513,6 +524,7 @@ async fn prepared(connection: &Connection, job: &AskJob) -> Result<(Asked, Sent)
         dialect: told(dialect, &job.engine),
         script: job.script.clone(),
         request: job.text.clone(),
+        readings: job.readings.clone(),
     };
     Ok((asked, sent))
 }
@@ -651,7 +663,7 @@ mod tests {
 
     const KEY: &str = "sk-ant-api03-abcdef4f2a";
 
-    const ONE: &str = r#"{"sql":"select count(*) from books;","says":"Counts the books.","assumed":[],"changes_data":false}"#;
+    const ONE: &str = r#"{"sql":"select count(*) from books;","says":"Counts the books.","assumed":[],"changes_data":false,"phrase":"","question":"","choices":[]}"#;
 
     /// A 200's body that says `text` and ends its turn.
     fn said(text: &str) -> String {
@@ -726,6 +738,7 @@ mod tests {
             sources: Sources::default(),
             script: "select 2;".into(),
             text: "how many are there".into(),
+            readings: Vec::new(),
             log: None,
             log_days: 30,
             connection: ("c1".into(), "Bookshop".into()),
@@ -1189,6 +1202,29 @@ mod tests {
     }
 
     #[test]
+    fn a_question_is_a_row_of_its_own_result() {
+        let question = r#"{"sql":"","says":"","assumed":[],"changes_data":false,"phrase":"published","question":"Which one?","choices":[{"reading":"books.published_on","note":"date"},{"reading":"books.created_at","note":"timestamp"}]}"#;
+        let (url, server) = serve_once(ok(&said(question)), Duration::ZERO);
+        let (folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        let file = folder.path().join("agents.sqlite3");
+        let job = AskJob {
+            log: Some(file.clone()),
+            ..job(&base(&url), &["books"])
+        };
+        backend.send(ask(session, 2, job));
+        let (_, result) = answer(&mut backend);
+        assert!(result.unwrap().answer.question.is_some());
+        server.join().unwrap();
+        let rows = read_log(&file);
+        assert_eq!(rows[0].result, "question");
+        assert_eq!(rows[0].sql, None);
+        let params: serde_json::Value =
+            serde_json::from_str(rows[0].params.as_deref().unwrap()).unwrap();
+        assert_eq!(params["question"], true);
+    }
+
+    #[test]
     fn a_cancelled_ask_is_a_cancelled_row() {
         let held = Duration::from_millis(1_000);
         let (url, server) = serve_once(ok(&said(ONE)), held);
@@ -1634,6 +1670,7 @@ mod tests {
                         guess: true,
                     }],
                     changes_data: false,
+                    question: None,
                     used: Used::default(),
                 },
                 sent: Sent {

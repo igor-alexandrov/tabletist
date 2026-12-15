@@ -25,6 +25,10 @@ In \"says\", say in one sentence what the statement does. In \"assumed\", list e
 
 Set \"changes_data\" when running the statement would change data or the schema.
 
+If a word of the request could mean two or more columns of this schema and the request does not say which, do not guess: leave \"sql\" empty, put the request's words in \"phrase\", the question in \"question\", and two to four readings in \"choices\", each a column as table.column in \"reading\" with a few words on it in \"note\". Otherwise leave \"phrase\" and \"question\" empty and \"choices\" empty.
+
+Known readings, when given, are the person's earlier choices: follow them, do not ask about them again, and list each one you use in \"assumed\" with the same phrase.
+
 The script, when given, is what is already in their editor: context only. Do not repeat it.";
 
 /// One request. `Debug` is written by hand and prints no text.
@@ -40,6 +44,8 @@ pub struct Asked {
     pub script: String,
     /// The person's words.
     pub request: String,
+    /// The readings the person picked before, on this connection.
+    pub readings: Vec<super::readings::Reading>,
 }
 
 impl std::fmt::Debug for Asked {
@@ -50,6 +56,7 @@ impl std::fmt::Debug for Asked {
             .field("schema_bytes", &self.schema.len())
             .field("script_bytes", &self.script.len())
             .field("request_bytes", &self.request.len())
+            .field("readings", &self.readings.len())
             .finish()
     }
 }
@@ -74,6 +81,45 @@ impl std::fmt::Debug for Assumed {
     }
 }
 
+/// One reading of an ambiguous phrase the person may pick. `Debug`
+/// prints no text.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct Choice {
+    /// A column, as `table.column`.
+    pub reading: String,
+    /// A few words on it: its type, what it holds.
+    pub note: String,
+}
+
+impl std::fmt::Debug for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Choice").finish_non_exhaustive()
+    }
+}
+
+/// The most choices a question shows.
+pub const MAX_CHOICES: usize = 4;
+
+/// What the assistant asks when the request reads two ways. `Debug`
+/// prints no text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Question {
+    /// The request's words that read two ways.
+    pub phrase: String,
+    /// The question, in the assistant's words.
+    pub says: String,
+    /// Two to [`MAX_CHOICES`] readings.
+    pub choices: Vec<Choice>,
+}
+
+impl std::fmt::Debug for Question {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Question")
+            .field("choices", &self.choices.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// What the provider answered. `Debug` is written by hand and prints no
 /// text.
 #[derive(Clone, PartialEq, Eq)]
@@ -85,6 +131,10 @@ pub struct Answer {
     pub assumed: Vec<Assumed>,
     /// The assistant's own flag. It switches a button off and nothing else.
     pub changes_data: bool,
+    /// What the assistant asks instead of writing, when the request reads
+    /// two ways. `sql` is empty then.
+    /// Boxed: most answers have none, and the app's events stay small.
+    pub question: Option<Box<Question>>,
     pub used: Used,
 }
 
@@ -95,6 +145,7 @@ impl std::fmt::Debug for Answer {
             .field("says_bytes", &self.says.len())
             .field("assumed", &self.assumed.len())
             .field("changes_data", &self.changes_data)
+            .field("question", &self.question)
             .field("used", &self.used)
             .finish()
     }
@@ -168,6 +219,9 @@ struct Shaped {
     says: String,
     assumed: Vec<Assumed>,
     changes_data: bool,
+    phrase: String,
+    question: String,
+    choices: Vec<Choice>,
 }
 
 /// The JSON schema the answer's text has to follow.
@@ -187,9 +241,20 @@ fn shape() -> serde_json::Value {
                 "required": ["phrase", "reading", "guess"],
                 "additionalProperties": false
             }},
-            "changes_data": {"type": "boolean"}
+            "changes_data": {"type": "boolean"},
+            "phrase": {"type": "string"},
+            "question": {"type": "string"},
+            "choices": {"type": "array", "items": {
+                "type": "object",
+                "properties": {
+                    "reading": {"type": "string"},
+                    "note": {"type": "string"}
+                },
+                "required": ["reading", "note"],
+                "additionalProperties": false
+            }}
         },
-        "required": ["sql", "says", "assumed", "changes_data"],
+        "required": ["sql", "says", "assumed", "changes_data", "phrase", "question", "choices"],
         "additionalProperties": false
     })
 }
@@ -198,9 +263,13 @@ fn shape() -> serde_json::Value {
 /// is cached with the instructions before it: a second request about the
 /// same tables reads both from the cache.
 fn body(asked: &Asked) -> serde_json::Value {
+    let known = super::readings::said(&asked.readings);
     let said = match asked.script.is_empty() {
-        true => format!("Request: {}", asked.request),
-        false => format!("Script:\n{}\n\nRequest: {}", asked.script, asked.request),
+        true => format!("{known}Request: {}", asked.request),
+        false => format!(
+            "Script:\n{}\n\n{known}Request: {}",
+            asked.script, asked.request
+        ),
     };
     json!({
         "model": asked.model,
@@ -253,11 +322,31 @@ pub fn ask(base: &str, key: &str, asked: &Asked, timeout: Duration) -> Result<An
         .and_then(|block| block.text.as_deref())
         .ok_or(AskFailed::Shape)?;
     let shaped: Shaped = serde_json::from_str(text).map_err(|_| AskFailed::Shape)?;
+    let mut choices = shaped.choices;
+    choices.truncate(MAX_CHOICES);
+    let unwritten = shaped.sql.trim().is_empty();
+    // A question names the words it asks about: a pick with no phrase
+    // could never be matched to a later request.
+    let named = !shaped.phrase.trim().is_empty();
+    let question = (unwritten && named && choices.len() >= 2).then(|| {
+        Box::new(Question {
+            phrase: shaped.phrase,
+            says: shaped.question.clone(),
+            choices,
+        })
+    });
+    // A question that offers nothing to pick says its words as an answer
+    // with no statement would.
+    let says = match question.is_none() && unwritten && shaped.says.trim().is_empty() {
+        true => shaped.question,
+        false => shaped.says,
+    };
     Ok(Answer {
         sql: shaped.sql,
-        says: shaped.says,
+        says,
         assumed: shaped.assumed,
         changes_data: shaped.changes_data,
+        question,
         used: Used {
             tokens_in: reply
                 .usage
@@ -275,7 +364,7 @@ mod tests {
     use crate::assistant::provider::tests::{NOTHING, answer, base};
     use crate::update::check::tests::{ok, serve_once};
 
-    const ONE: &str = r#"{"sql":"select 1","says":"One.","assumed":[],"changes_data":false}"#;
+    const ONE: &str = r#"{"sql":"select 1","says":"One.","assumed":[],"changes_data":false,"phrase":"","question":"","choices":[]}"#;
 
     fn asked() -> Asked {
         Asked {
@@ -284,6 +373,7 @@ mod tests {
             dialect: "SQLite",
             script: "select 2".into(),
             request: "one row".into(),
+            readings: Vec::new(),
         }
     }
 
@@ -359,7 +449,15 @@ mod tests {
         assert_eq!(schema["additionalProperties"], false);
         assert_eq!(
             schema["required"],
-            json!(["sql", "says", "assumed", "changes_data"])
+            json!([
+                "sql",
+                "says",
+                "assumed",
+                "changes_data",
+                "phrase",
+                "question",
+                "choices"
+            ])
         );
         assert_eq!(
             schema["properties"]["assumed"]["items"]["additionalProperties"],
@@ -383,7 +481,7 @@ mod tests {
 
     #[test]
     fn the_assumptions_are_read_with_the_statement() {
-        let text = r#"{"sql":"delete from orders;","says":"Deletes them.","assumed":[{"phrase":"old","reading":"before 2026","guess":true}],"changes_data":true}"#;
+        let text = r#"{"sql":"delete from orders;","says":"Deletes them.","assumed":[{"phrase":"old","reading":"before 2026","guess":true}],"changes_data":true,"phrase":"","question":"","choices":[]}"#;
         let (answer, _) = served(ok(&said(text)), &asked());
         let answer = answer.unwrap();
         assert!(answer.changes_data);
@@ -556,9 +654,78 @@ mod tests {
                 guess: true,
             }],
             changes_data: false,
+            question: Some(Box::new(Question {
+                phrase: "secret_seven".into(),
+                says: "secret_eight".into(),
+                choices: vec![Choice {
+                    reading: "secret_nine".into(),
+                    note: "secret_ten".into(),
+                }],
+            })),
             used: Used::default(),
         };
         let printed = format!("{answer:?} {:?}", answer.assumed);
         assert!(!printed.contains("secret"), "{printed}");
+    }
+
+    #[test]
+    fn an_ambiguous_request_comes_back_as_a_question() {
+        let text = r#"{"sql":"","says":"","assumed":[],"changes_data":false,
+            "phrase":"published","question":"\"Published\" could mean two columns. Which one?",
+            "choices":[{"reading":"book_editions.published_on","note":"date"},
+                       {"reading":"book_editions.created_at","note":"timestamp"}]}"#;
+        let (answer, _) = served(ok(&said(text)), &asked());
+        let answer = answer.unwrap();
+        assert!(answer.sql.is_empty());
+        let question = answer.question.expect("a question");
+        assert_eq!(question.phrase, "published");
+        assert_eq!(question.choices.len(), 2);
+        assert_eq!(question.choices[0].reading, "book_editions.published_on");
+    }
+
+    #[test]
+    fn a_question_with_one_choice_is_no_question() {
+        let text = r#"{"sql":"","says":"","assumed":[],"changes_data":false,
+            "phrase":"published","question":"Which one?","choices":[{"reading":"a.b","note":""}]}"#;
+        let (answer, _) = served(ok(&said(text)), &asked());
+        let answer = answer.unwrap();
+        assert!(answer.question.is_none());
+        assert_eq!(answer.says, "Which one?");
+    }
+
+    #[test]
+    fn a_question_that_names_no_words_is_no_question() {
+        let text = r#"{"sql":"","says":"","assumed":[],"changes_data":false,
+            "phrase":"  ","question":"Which one?",
+            "choices":[{"reading":"a.b","note":""},{"reading":"a.c","note":""}]}"#;
+        let (answer, _) = served(ok(&said(text)), &asked());
+        let answer = answer.unwrap();
+        assert!(answer.question.is_none());
+        assert_eq!(answer.says, "Which one?");
+    }
+
+    #[test]
+    fn a_question_keeps_four_choices_at_most() {
+        let c = r#"{"reading":"t.c","note":""}"#;
+        let text = format!(
+            r#"{{"sql":"","says":"","assumed":[],"changes_data":false,"phrase":"p","question":"Which?","choices":[{c},{c},{c},{c},{c}]}}"#
+        );
+        let (answer, _) = served(ok(&said(&text)), &asked());
+        assert_eq!(answer.unwrap().question.unwrap().choices.len(), MAX_CHOICES);
+    }
+
+    #[test]
+    fn known_readings_go_before_the_request() {
+        let mut asked = asked();
+        asked.readings = vec![crate::assistant::readings::Reading {
+            phrase: "published".into(),
+            reading: "book_editions.published_on".into(),
+        }];
+        let (_, request) = served(ok(&said(ONE)), &asked);
+        let body: serde_json::Value = serde_json::from_str(request.last().unwrap()).unwrap();
+        assert_eq!(
+            body["messages"][0]["content"],
+            "Script:\nselect 2\n\nKnown readings:\n- \"published\" means book_editions.published_on\n\nRequest: one row"
+        );
     }
 }

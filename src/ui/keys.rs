@@ -2076,24 +2076,35 @@ fn suggestion_keys(
 /// request of `sql_tab`, while the card shows what it would send: the
 /// last one added, if any. `Some(None)` where the card shows and nothing
 /// was added; `None` where no card shows. Its keys are read then, and
-/// the line's letters otherwise.
+/// the line's letters otherwise. The flag says whether the readings are
+/// remembered; the last one whether the card is shown, not worked out
+/// again (as after `x` or `f`), when it only keeps the repeats of its
+/// keys from the line.
 fn sent_card_shows(
     app: &App,
     tab: ConnTabId,
     sql_tab: TabId,
-) -> Option<Option<tabletist_db::ObjectRef>> {
-    let ask = app
-        .workspace(tab)
-        .and_then(|workspace| workspace.sql_tab(sql_tab))
+) -> Option<(Option<tabletist_db::ObjectRef>, bool, bool)> {
+    use crate::model::WhatIsSent;
+    let workspace = app.workspace(tab)?;
+    let ask = workspace
+        .sql_tab(sql_tab)
         .and_then(|sql| sql.ask.as_ref())?;
-    let shown = matches!(ask.sent, Some(crate::model::WhatIsSent::Shown { .. }));
-    shown.then(|| ask.added.last().cloned())
+    let settled = match ask.sent {
+        Some(WhatIsSent::Shown { .. }) => true,
+        Some(WhatIsSent::Reading { .. }) => false,
+        _ => return None,
+    };
+    let remembered = !app.readings_of(&workspace.conn_id.0).is_empty();
+    Some((ask.added.last().cloned(), remembered, settled))
 }
 
 /// The keys of Omarchy's card of what is sent, read before the `ask>`
 /// line under it: its copy letter copies the body the card shows, its
 /// `+` lists the tables to add, and its `x` takes out `last`, the table
-/// added last (with none, `x` is the line's). Typed fresh, a key does
+/// added last (with none, `x` is the line's), and its `f` forgets the
+/// readings `remembered` for the connection (with none, `f` is the
+/// line's). Typed fresh, a key does
 /// its work; held, it does nothing more, though a slow frame may bring
 /// several of its repeats. Either way what it typed is the card's, not
 /// the request's. A frame that typed anything besides one of them, or
@@ -2102,14 +2113,34 @@ fn sent_card_keys(
     input: &mut egui::InputState,
     (tab, sql_tab): (ConnTabId, TabId),
     (keymap, layout): (&Keymap, Layout),
-    last: Option<tabletist_db::ObjectRef>,
+    (last, remembered, settled): (Option<tabletist_db::ObjectRef>, bool, bool),
     actions: &mut Vec<Action>,
 ) {
     let when = crate::keymap::When::SentCard;
+    // Fresh where a key went down that is not a repeat, or no key event
+    // came with the letter.
+    let downs = || {
+        input.events.iter().filter_map(|event| match event {
+            egui::Event::Key {
+                pressed: true,
+                repeat,
+                ..
+            } => Some(*repeat),
+            _ => None,
+        })
+    };
+    let fresh = downs().any(|repeat| !repeat) || downs().next().is_none();
+    // With nothing left to take out or forget, a fresh letter is the
+    // line's; the repeats of one that took the last are still the card's.
     let card = |text: &str| match prompt_letter(keymap, layout, when, text) {
-        Some(Command::RemoveAskTable) if last.is_none() => None,
+        _ if !settled && fresh => None,
+        Some(Command::RemoveAskTable) if last.is_none() && fresh => None,
+        Some(Command::ForgetReadings) if !remembered && fresh => None,
         Some(
-            command @ (Command::CopyAskPayload | Command::AddAskTable | Command::RemoveAskTable),
+            command @ (Command::CopyAskPayload
+            | Command::AddAskTable
+            | Command::RemoveAskTable
+            | Command::ForgetReadings),
         ) => Some(command),
         _ => None,
     };
@@ -2132,19 +2163,6 @@ fn sent_card_keys(
     if edits {
         return;
     }
-    // Fresh where a key went down that is not a repeat, or no key event
-    // came with the letter.
-    let downs = || {
-        input.events.iter().filter_map(|event| match event {
-            egui::Event::Key {
-                pressed: true,
-                repeat,
-                ..
-            } => Some(*repeat),
-            _ => None,
-        })
-    };
-    let fresh = downs().any(|repeat| !repeat) || downs().next().is_none();
     input
         .events
         .retain(|event| !matches!(event, egui::Event::Text(_)));
@@ -2162,6 +2180,7 @@ fn sent_card_keys(
             sql_tab,
             table,
         },
+        (Command::ForgetReadings, _) => Action::ForgetReadings { tab, phrase: None },
         _ => Action::CopyAskPayload { tab, sql_tab },
     });
 }

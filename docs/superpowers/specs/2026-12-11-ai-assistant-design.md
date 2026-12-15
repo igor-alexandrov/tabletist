@@ -197,6 +197,83 @@ rendered.
 - Settings: the key goes to the keyring and never to the file.
 - No design or pixel checks. No test calls the real provider.
 
+## Run 2: needs a choice, changes data, the retry
+
+Boards: **macOS – Ask, run 2** (`MacAiRun2`) and **Omarchy – AI assistant,
+run 2** (`OmarchyAiRun2`), drawn 2026-12-14 on the build after PR 462
+(canvas version 296); cards 2-4 of `MacAiStates` and 2-3 of
+`OmarchyAiStates` follow them. Three PRs, one per state (decision 12).
+
+### 2a. Needs a choice
+
+- The answer's shape gains `phrase`, `question` and `choices` (each a
+  `reading`, such as `book_editions.published_on`, and a `note`). They
+  are empty unless the request reads two or more ways in this schema;
+  then `sql` is empty too. An answer with a question and fewer than two
+  choices is shown as an answer with no statement.
+- The question shows where the answer card would, under the field, and
+  nothing lands in the script. Classic: the question, one row per
+  choice with a radio, **Continue** (↩), **Refine…** (⌘K), "Remembered
+  for this connection", **Discard** (esc); ↑↓ choose. Omarchy: a card
+  over the `ask>` line with the keys `j/k choose`, `enter continue`,
+  `ctrl+k refine`, `esc drop`; the card holds the keyboard, as What is
+  sent? does.
+- Continue sends the same request again with the pick, and remembers
+  the pick for the connection: the phrase and the reading, a new pick
+  for the same phrase replacing the old. Esc drops the question and
+  leaves the field with its line. Refine… puts the caret back in the
+  field.
+- Remembered readings are kept per saved connection in
+  `assistant_readings.json` in the state directory (decision 9), never
+  in `settings.toml` or `connections.toml`. A connection that is not
+  saved keeps them while the app runs. Deleting a connection deletes
+  its readings.
+- They go with every later request on that connection, in the user
+  message before the request ("Known readings"), and the instructions
+  say to follow them and not to ask about them again. They are words
+  the person chose, never values read from the database.
+- An Assumed chip whose phrase is a remembered one is marked
+  "remembered" and has a × that forgets it (classic). What is sent?
+  lists "Remembered readings: N"; in Omarchy its `f` forgets the
+  connection's readings. No confirmation: the next ambiguous request
+  asks again.
+- A request answered with a question is a Log row like any other, its
+  result `question`.
+
+### 2b. Request changes data, with Preview rows
+
+- The answer's shape gains `preview`: a `SELECT` with the same `WHERE`
+  as the statement, written by the assistant when `changes_data` is set
+  (decision 11). The app never reads the statement to make one, and
+  whether a statement changes data is still the answer's flag alone.
+- The card of a flagged block shows "Changes data." with what is off:
+  Accept and run, and Run and Run all leaving the block out (as built).
+  **Preview rows** (⌥⌘↩, Omarchy `alt+enter`, decision 10) sits beside
+  Accept and shows only when the answer has a preview.
+- Preview rows runs the preview only when pressed, in a read-only
+  transaction whatever the tab's switch says, with the tab's limit and
+  timeout. Its rows show in the tab's Results, labelled Preview, with
+  "N rows the statement would touch · read-only · not sent". The block
+  stays waiting. The rows are never sent; the Log records that a
+  preview ran, not its rows.
+
+### 2c. The retry after a failure
+
+- When a statement that **Accept and run** ran fails with a database
+  error, the statement and the error's code and message go back once,
+  with the same context (request, script, schema, readings). The answer
+  shows as a diff against the block: the line that ran in red, the fix
+  in green. **Accept fix** (Tab), **Accept and run** (⌘↩), **Refine…**,
+  **Keep mine** (esc), which leaves the statement as it ran.
+- Nothing re-runs until accepted. At most one retry per answer: a fix
+  that fails too says "The fix failed too" and offers Refine….
+- No retry for SQL the person ran with Run or edited, for a cancel or a
+  timeout, or for a flagged block (never run by Accept and run).
+- Each retry is a Log row, tool `fix`, with the error's code.
+- The error's message can quote a value; until run 4's redaction it is
+  sent as the server wrote it (see the run 2c plan for whether
+  production waits for that).
+
 ## Runs
 
 1. **The key and Ask.** Settings › AI assistant in both looks (provider,
@@ -224,7 +301,9 @@ Each run ships alone and gets its own plan.
    (what is sent) and `t` (test key). Known clashes: `?` is Help
    everywhere, `a` is "show all rows" in the SQL editor when rows were
    cut, `i` and `p` edit and put in the grid. Each run's plan picks free
-   keys and the boards follow.
+   keys and the boards follow. Run 2's are settled (decision 10): the
+   editor is vim in Omarchy, so a letter there is taken; Preview rows is
+   `alt+enter`, and the choice card's `j/k` are its own.
 4. **Run order against the MCP work.** MCP's remaining order (masked
    columns, the Log view, approved writes) is not changed by this spec.
    The payload builder needs the masked rules to be in force for the
@@ -276,3 +355,19 @@ Each run ships alone and gets its own plan.
    Context line's "about N table names" while a hidden or masked rule is
    in force; an answer never takes the keyboard from another field.
    Rationale: Igor, 2026-12-13, "Keep it" to each.
+9. **A remembered pick is kept per saved connection in the state
+   directory** (`assistant_readings.json`, as `table_lists.json` keeps
+   how each connection lists its tables), shown as a "remembered" chip
+   where an answer uses it, with × to forget it, and listed in What is
+   sent? (Omarchy `f` there forgets them). Rationale: Igor, 2026-12-14,
+   the recommended choice.
+10. **Preview rows is ⌥⌘↩ in the classic look and `alt+enter` in
+    Omarchy**, while a flagged block shows: ⇧⌘↩ is Run all, and vim
+    holds `p`, `a` and `i`. Rationale: Igor, 2026-12-14.
+11. **The assistant writes the preview `SELECT` in its answer**; the app
+    never cuts a `WHERE` out of a statement. The read-only transaction
+    still refuses anything that is not a read. Rationale: Igor,
+    2026-12-14, keeping decision 5.
+12. **Run 2 ships as three PRs**: 2a needs a choice, 2b changes data with
+    Preview rows, 2c the retry. Each gets its plan when the one before
+    it merges. Rationale: Igor, 2026-12-14, as 1c did.

@@ -1160,6 +1160,31 @@ pub enum Action {
         sql_tab: TabId,
         table: tabletist_db::ObjectRef,
     },
+    /// Point the assistant's question at its next choice, or with `back`
+    /// the one before, wrapping.
+    MoveChoice {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        back: bool,
+    },
+    /// Pick the question's choice `at`, or the one pointed at: it is
+    /// remembered for the connection and the request goes again.
+    Choose {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        at: Option<usize>,
+    },
+    /// Drop the assistant's question: the field keeps its line.
+    DropQuestion {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Forget the reading of `phrase` remembered for the tab's
+    /// connection, or with none all of its readings.
+    ForgetReadings {
+        tab: ConnTabId,
+        phrase: Option<String>,
+    },
     /// Refine the suggested block: the Ask field opens with the request
     /// that brought it, and the answer takes its place.
     RefineAi {
@@ -7227,6 +7252,12 @@ pub enum AskPhase {
     },
     /// The assistant wrote no statement and said why.
     Said(String),
+    /// The assistant asked which reading of a phrase is meant; `picked`
+    /// is the choice the card points at.
+    Choosing {
+        question: Box<crate::assistant::ask::Question>,
+        picked: usize,
+    },
     /// The request brought no answer, and why.
     Failed(crate::backend::AskFailure),
 }
@@ -7243,6 +7274,11 @@ impl std::fmt::Debug for AskPhase {
                 .field("since", since)
                 .finish(),
             Self::Said(said) => f.debug_tuple("Said").field(&said.len()).finish(),
+            Self::Choosing { question, picked } => f
+                .debug_struct("Choosing")
+                .field("question", question)
+                .field("picked", picked)
+                .finish(),
             // A database's words can quote what it holds, and the rules'
             // can name a table.
             Self::Failed(AskFailure::Schema(said)) => {

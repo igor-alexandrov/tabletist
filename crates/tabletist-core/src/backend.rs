@@ -412,6 +412,9 @@ pub enum StateFile {
     /// How each connection lists its tables where its user chose, by id:
     /// a list's name, or a value a newer version wrote, kept as it was.
     TableLists(std::collections::BTreeMap<String, serde_json::Value>),
+    /// The assistant's remembered readings, by connection id: a list, or
+    /// a value a newer version wrote, kept as it was.
+    AssistantReadings(crate::assistant::readings::File),
     /// The options last chosen for each format of an export, by the
     /// format's key (`export::Options::to_file`).
     ExportOptions(std::collections::BTreeMap<String, serde_json::Value>),
@@ -442,6 +445,7 @@ impl StateFile {
             Self::Labels(labels) => labels.save(path),
             Self::AgentsShown(shown) => shown.save(path),
             Self::TableLists(lists) => crate::util::save_json(path, lists),
+            Self::AssistantReadings(file) => crate::util::save_json(path, &file.0),
             Self::ExportOptions(options) => crate::util::save_json(path, options),
             Self::Session(session) => session.save(path),
             Self::Scripts(scripts) => scripts.save(path),
