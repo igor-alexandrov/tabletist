@@ -272,13 +272,21 @@ fn average(sum: &BigInt, scale: usize, numbers: usize) -> Decimal {
     }
 }
 
+/// A selected cell's value, as the grid shows it.
+enum Cell<'a> {
+    /// What the page or the result holds.
+    Loaded(&'a Value),
+    /// What the person typed, not saved yet.
+    Typed(Value),
+}
+
 /// The totals of what `selected` covers in a grid of `columns`, whose cells
 /// `value` reads: those of numeric columns that are no key.
 fn of_selection<'a>(
     selected: &Selection<'_>,
     columns: &[ColumnMeta],
     structure: Option<&Structure>,
-    value: impl Fn(usize, usize) -> Option<Cow<'a, Value>>,
+    value: impl Fn(usize, usize) -> Option<Cell<'a>>,
 ) -> Option<Totals> {
     let (first, last) = selected.cols(columns.len())?;
     let counted: Vec<usize> = (first..=last)
@@ -288,7 +296,8 @@ fn of_selection<'a>(
         return None;
     }
     // A column with no declared type took its kind from its first value
-    // (SQLite's expressions): text in it is text, whatever it reads as.
+    // (SQLite's): text loaded into it is text, whatever it reads as. What
+    // the person typed into it is read as a number, as a save sends it.
     let typed = |col: usize| !columns[col].type_name.is_empty();
     let rows = selected.rows();
     // One whole row is a record: its price and its stock make no sum.
@@ -298,11 +307,13 @@ fn of_selection<'a>(
     let cells = rows.len() * (last - first + 1);
     let (value, typed) = (&value, &typed);
     let values = rows.iter().flat_map(|&row| {
-        counted.iter().filter_map(move |&col| {
-            let value = value(row, col)?;
-            let untyped_text = matches!(*value, Value::Text(_)) && !typed(col);
-            (!untyped_text).then_some(value)
-        })
+        counted
+            .iter()
+            .filter_map(move |&col| match value(row, col)? {
+                Cell::Loaded(Value::Text(_)) if !typed(col) => None,
+                Cell::Loaded(value) => Some(Cow::Borrowed(value)),
+                Cell::Typed(value) => Some(Cow::Owned(value)),
+            })
     });
     of_values(values, cells)
 }
@@ -396,8 +407,8 @@ impl ObjectTab {
         let totals = of_selection(&selected, &page.columns, structure, |row, col| match cells
             .get(&(row, col))
         {
-            Some(pending) => Some(Cow::Owned(crate::edit::shown_value(&pending.new))),
-            None => Some(Cow::Borrowed(page.rows.get(row)?.get(col)?)),
+            Some(pending) => Some(Cell::Typed(crate::edit::shown_value(&pending.new))),
+            None => Some(Cell::Loaded(page.rows.get(row)?.get(col)?)),
         });
         Some(Kept {
             source: Source {
@@ -441,7 +452,7 @@ impl SqlTab {
             return Some(kept);
         }
         let totals = of_selection(&selected, columns, None, |row, col| {
-            Some(Cow::Borrowed(rows.get(row)?.get(col)?))
+            Some(Cell::Loaded(rows.get(row)?.get(col)?))
         });
         Some(Kept {
             source: Source {
@@ -696,7 +707,7 @@ mod tests {
         };
         let structure = keys.then_some(&structure);
         of_selection(&selected, &columns, structure, |row, col| {
-            Some(Cow::Borrowed(&rows[row][col]))
+            Some(Cell::Loaded(&rows[row][col]))
         })
     }
 
@@ -717,13 +728,20 @@ mod tests {
             range: Some(&range),
             order: Order::of(&[], rows.len()),
         };
-        let made = |columns: &[ColumnMeta]| {
+        let made_with = |columns: &[ColumnMeta], typed: Option<(usize, &str)>| {
             of_selection(&selected, columns, None, |row, _| {
-                Some(Cow::Borrowed(&rows[row]))
+                Some(match typed {
+                    Some((at, text)) if at == row => Cell::Typed(Value::Text(text.into())),
+                    _ => Cell::Loaded(&rows[row]),
+                })
             })
             .map(|totals| (totals.sum, totals.numbers, totals.cells))
         };
+        let made = |columns: &[ColumnMeta]| made_with(columns, None);
         assert_eq!(made(&columns), Some(("40".into(), 2, 3)));
+        // A number typed into the cell counts: a save sends it as one.
+        let typed = made_with(&columns, Some((1, "25")));
+        assert_eq!(typed, Some(("65".into(), 3, 3)));
         // A declared numeric column sends its decimals as text.
         let typed = [ColumnMeta {
             type_name: "NUMERIC".into(),
