@@ -90,7 +90,7 @@ pub fn title(table: &str, look: &Look, locale: Locale) -> String {
 
 /// The saved connection as the chooser's foot names it: its name, and
 /// what it is where it is anything, in lower case (`Bookshop · dev`).
-fn connection_name((name, environment): &(String, Environment), look: &Look) -> String {
+pub(super) fn connection_name((name, environment): &(String, Environment), look: &Look) -> String {
     let name = display_safe(name);
     match environment.named(Platform::of(look)) {
         Some(what) => format!("{name} · {what}"),

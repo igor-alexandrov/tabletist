@@ -203,6 +203,12 @@ pub struct App {
     /// id, as the file had them: a newer version may have written them,
     /// and they are written back with the others.
     table_lists_unread: std::collections::BTreeMap<String, serde_json::Value>,
+    /// The readings picked when the assistant asked, by connection id,
+    /// from assistant_readings.json. An unsaved connection's live until
+    /// the app quits.
+    pub readings: crate::assistant::readings::Kept,
+    /// The file's values this version cannot read, kept to be written back.
+    readings_unread: crate::assistant::readings::Unread,
     /// The options last chosen for each format of an export and of Copy
     /// as, from export_options.json.
     pub export: crate::export::Options,
@@ -490,6 +496,9 @@ impl App {
             crate::settings::Zone::System | crate::settings::Zone::Utc => None,
         };
         let (table_lists, table_lists_unread) = load_table_lists(&dirs.table_lists_file());
+        let (readings, readings_unread) = crate::assistant::readings::from_file(
+            crate::util::load_json(&dirs.assistant_readings_file()),
+        );
         let session = crate::session::Session::load(&dirs.session_file());
         let scripts_kept = scripts::Kept::of(crate::scripts::Scripts::load(&dirs.scripts_file()));
         let export = crate::export::Options::load(&dirs.export_options_file());
@@ -533,6 +542,8 @@ impl App {
             labels,
             table_lists,
             table_lists_unread,
+            readings,
+            readings_unread,
             export,
             exports: Vec::new(),
             export_clipboard: Default::default(),
@@ -2798,6 +2809,10 @@ impl App {
             | Action::ShowWhatIsSent { .. }
             | Action::CloseWhatIsSent { .. }
             | Action::CopyAskPayload { .. }
+            | Action::MoveChoice { .. }
+            | Action::Choose { .. }
+            | Action::DropQuestion { .. }
+            | Action::ForgetReadings { .. }
             | Action::PickAskTable { .. }
             | Action::AddAskTable { .. }
             | Action::RemoveAskTable { .. }
@@ -3696,6 +3711,11 @@ impl App {
                     let unread = self.table_lists_unread.remove(&id.0).is_some();
                     if self.table_lists.remove(&id.0).is_some() || unread {
                         self.save_table_lists();
+                    }
+                    // And the readings picked for the assistant.
+                    let unread = self.readings_unread.remove(&id.0).is_some();
+                    if self.readings.remove(&id.0).is_some() || unread {
+                        self.save_readings();
                     }
                     // And the tables its window last had.
                     if self.session.forget(&id) {
@@ -6280,6 +6300,53 @@ impl App {
         self.backend.send(Command::Save {
             path: self.dirs.table_lists_file(),
             file: StateFile::TableLists(lists),
+        });
+    }
+
+    /// The readings remembered for the connection `id`.
+    pub fn readings_of(&self, id: &str) -> &[crate::assistant::readings::Reading] {
+        self.readings.get(id).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// Remembers `reading` for the connection `id`, and saves.
+    pub fn remember_reading(&mut self, id: &str, reading: crate::assistant::readings::Reading) {
+        let kept = self.readings.entry(id.to_owned()).or_default();
+        crate::assistant::readings::remember(kept, reading);
+        self.save_readings();
+    }
+
+    /// Forgets the connection's reading of `phrase`, or all of its
+    /// readings, and saves if any went.
+    pub fn forget_readings(&mut self, id: &str, phrase: Option<&str>) {
+        let changed = match (self.readings.get_mut(id), phrase) {
+            (Some(kept), Some(phrase)) => crate::assistant::readings::forget(kept, phrase),
+            (Some(_), None) => self.readings.remove(id).is_some(),
+            (None, _) => false,
+        };
+        if changed {
+            self.save_readings();
+        }
+    }
+
+    /// Saves the readings of saved connections, on the backend, with the
+    /// values this version could not read as they were.
+    fn save_readings(&mut self) {
+        let saved = |id: &String| {
+            self.connections
+                .connections
+                .iter()
+                .any(|saved| saved.id.0 == *id)
+        };
+        let kept: crate::assistant::readings::Kept = self
+            .readings
+            .iter()
+            .filter(|(id, _)| saved(id))
+            .map(|(id, kept)| (id.clone(), kept.clone()))
+            .collect();
+        let file = crate::assistant::readings::to_file(&kept, &self.readings_unread);
+        self.backend.send(Command::Save {
+            path: self.dirs.assistant_readings_file(),
+            file: StateFile::AssistantReadings(crate::assistant::readings::File(file)),
         });
     }
 

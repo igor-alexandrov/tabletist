@@ -423,7 +423,11 @@ fn the_search_and_changed_cut_the_list() {
             "Ask AI, Editor, Command K",
             "Close the tables to add, Prompt, Escape",
             "Discard AI, Editor, Escape",
+            "Drop the question, Prompt, Escape",
+            "Next reading, Prompt, Down Arrow",
             "Next table to add, Prompt, Down Arrow",
+            "Pick the reading, Prompt, Return",
+            "Previous reading, Prompt, Up Arrow",
             "Previous table to add, Prompt, Up Arrow",
             "What is sent?, Editor, Command G",
         ]

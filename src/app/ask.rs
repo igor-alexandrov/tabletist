@@ -10,6 +10,7 @@ use tabletist_db::agent::{Refusal, Source, Sources};
 use tabletist_db::{ObjectKind, ObjectRef};
 
 use super::App;
+use crate::assistant::ask::Answer;
 use crate::assistant::context;
 use crate::backend::{
     AskAnswered, AskFailure, AskJob, Command, Previewed, RequestId, SessionId, TestFailed,
@@ -405,6 +406,14 @@ impl App {
             Action::ShowWhatIsSent { tab, sql_tab } => self.show_what_is_sent(tab, sql_tab),
             Action::CloseWhatIsSent { tab, sql_tab } => self.close_what_is_sent(tab, sql_tab),
             Action::CopyAskPayload { tab, sql_tab } => self.copy_ask_payload(tab, sql_tab),
+            Action::MoveChoice { tab, sql_tab, back } => self.move_choice(tab, sql_tab, back),
+            Action::Choose { tab, sql_tab, at } => self.choose_reading(tab, sql_tab, at),
+            Action::DropQuestion { tab, sql_tab } => self.drop_question(tab, sql_tab),
+            Action::ForgetReadings { tab, phrase } => {
+                if let Some(conn) = self.workspace(tab).map(|w| w.conn_id.0.clone()) {
+                    self.forget_readings(&conn, phrase.as_deref());
+                }
+            }
             Action::PickAskTable { tab, sql_tab, open } => {
                 // Not while a request is out: what it sends is settled.
                 if let Some(ask) = self
@@ -527,9 +536,10 @@ impl App {
         let ask = workspace.sql_tab(id).and_then(|sql| sql.ask.as_ref());
         let sends = ask.is_some_and(|ask| match ask.phase {
             AskPhase::Waiting { .. } | AskPhase::NotSetUp => false,
-            AskPhase::Typing | AskPhase::Said(_) | AskPhase::Failed(_) => {
-                !ask.line.trim().is_empty()
-            }
+            AskPhase::Typing
+            | AskPhase::Said(_)
+            | AskPhase::Failed(_)
+            | AskPhase::Choosing { .. } => !ask.line.trim().is_empty(),
         });
         if !sends {
             return;
@@ -625,6 +635,7 @@ impl App {
             sources,
             script: sql.text.clone(),
             text: line.clone(),
+            readings: self.readings_of(&workspace.conn_id.0).to_vec(),
             log: Some(self.dirs.agents_log_file()),
             log_days: self.managed.log_days(self.settings.mcp_log_days),
             connection: (workspace.conn_id.0.clone(), workspace.name.clone()),
@@ -835,6 +846,17 @@ impl App {
         });
         let (conn, sql, shown, unterminated) = found?;
         let phase = match result {
+            Ok(AskAnswered {
+                answer:
+                    Answer {
+                        question: Some(question),
+                        ..
+                    },
+                ..
+            }) => AskPhase::Choosing {
+                question,
+                picked: 0,
+            },
             Ok(answered) if answered.answer.sql.trim().is_empty() => {
                 AskPhase::Said(answered.answer.says)
             }
@@ -852,6 +874,59 @@ impl App {
             ask.phase = phase;
         }
         Some(conn)
+    }
+
+    /// Points the question's card at the choice after the one it points
+    /// at, or with `back` the one before, wrapping.
+    fn move_choice(&mut self, tab: ConnTabId, id: TabId, back: bool) {
+        let Some(Ask {
+            phase: AskPhase::Choosing { question, picked },
+            ..
+        }) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut())
+        else {
+            return;
+        };
+        let count = question.choices.len().max(1);
+        *picked = match back {
+            true => (*picked + count - 1) % count,
+            false => (*picked + 1) % count,
+        };
+    }
+
+    /// Remembers the choice `at`, else the one pointed at, for the
+    /// connection, and sends the field's line again with it.
+    fn choose_reading(&mut self, tab: ConnTabId, id: TabId, at: Option<usize>) {
+        let Some(workspace) = self.workspace(tab) else {
+            return;
+        };
+        let conn = workspace.conn_id.0.clone();
+        let Some(Ask {
+            phase: AskPhase::Choosing { question, picked },
+            ..
+        }) = workspace.sql_tab(id).and_then(|sql| sql.ask.as_ref())
+        else {
+            return;
+        };
+        let Some(choice) = question.choices.get(at.unwrap_or(*picked)) else {
+            return;
+        };
+        let reading = crate::assistant::readings::Reading {
+            phrase: question.phrase.clone(),
+            reading: choice.reading.clone(),
+        };
+        self.remember_reading(&conn, reading);
+        self.send_ask(tab, id);
+    }
+
+    /// Drops the question: the field is the person's again, with its line.
+    fn drop_question(&mut self, tab: ConnTabId, id: TabId) {
+        let Some(ask) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut()) else {
+            return;
+        };
+        if matches!(ask.phase, AskPhase::Choosing { .. }) {
+            ask.phase = AskPhase::Typing;
+            ask.focus = true;
+        }
     }
 
     /// Closes the field and gives the keys back to the editor. A request
@@ -1082,6 +1157,7 @@ mod tests {
                 says: "What it does.".into(),
                 assumed: Vec::new(),
                 changes_data,
+                question: None,
                 used: Used {
                     tokens_in: 900,
                     tokens_out: 40,

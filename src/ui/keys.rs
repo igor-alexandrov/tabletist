@@ -2081,19 +2081,22 @@ fn sent_card_shows(
     app: &App,
     tab: ConnTabId,
     sql_tab: TabId,
-) -> Option<Option<tabletist_db::ObjectRef>> {
-    let ask = app
-        .workspace(tab)
-        .and_then(|workspace| workspace.sql_tab(sql_tab))
+) -> Option<(Option<tabletist_db::ObjectRef>, bool)> {
+    let workspace = app.workspace(tab)?;
+    let ask = workspace
+        .sql_tab(sql_tab)
         .and_then(|sql| sql.ask.as_ref())?;
     let shown = matches!(ask.sent, Some(crate::model::WhatIsSent::Shown { .. }));
-    shown.then(|| ask.added.last().cloned())
+    let remembered = !app.readings_of(&workspace.conn_id.0).is_empty();
+    shown.then(|| (ask.added.last().cloned(), remembered))
 }
 
 /// The keys of Omarchy's card of what is sent, read before the `ask>`
 /// line under it: its copy letter copies the body the card shows, its
 /// `+` lists the tables to add, and its `x` takes out `last`, the table
-/// added last (with none, `x` is the line's). Typed fresh, a key does
+/// added last (with none, `x` is the line's), and its `f` forgets the
+/// readings `remembered` for the connection (with none, `f` is the
+/// line's). Typed fresh, a key does
 /// its work; held, it does nothing more, though a slow frame may bring
 /// several of its repeats. Either way what it typed is the card's, not
 /// the request's. A frame that typed anything besides one of them, or
@@ -2102,14 +2105,18 @@ fn sent_card_keys(
     input: &mut egui::InputState,
     (tab, sql_tab): (ConnTabId, TabId),
     (keymap, layout): (&Keymap, Layout),
-    last: Option<tabletist_db::ObjectRef>,
+    (last, remembered): (Option<tabletist_db::ObjectRef>, bool),
     actions: &mut Vec<Action>,
 ) {
     let when = crate::keymap::When::SentCard;
     let card = |text: &str| match prompt_letter(keymap, layout, when, text) {
         Some(Command::RemoveAskTable) if last.is_none() => None,
+        Some(Command::ForgetReadings) if !remembered => None,
         Some(
-            command @ (Command::CopyAskPayload | Command::AddAskTable | Command::RemoveAskTable),
+            command @ (Command::CopyAskPayload
+            | Command::AddAskTable
+            | Command::RemoveAskTable
+            | Command::ForgetReadings),
         ) => Some(command),
         _ => None,
     };
@@ -2162,6 +2169,7 @@ fn sent_card_keys(
             sql_tab,
             table,
         },
+        (Command::ForgetReadings, _) => Action::ForgetReadings { tab, phrase: None },
         _ => Action::CopyAskPayload { tab, sql_tab },
     });
 }

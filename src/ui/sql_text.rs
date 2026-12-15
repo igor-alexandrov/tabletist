@@ -645,7 +645,7 @@ pub fn show(
     tab: ConnTabId,
     sql_tab: &mut SqlTab,
     settings: &crate::settings::Settings,
-    dialect: Dialect,
+    (dialect, remembered): (Dialect, super::ask::Remembered<'_>),
     tree_has_arrows: bool,
 ) -> Vec<Action> {
     let shown = Shown::of(settings, paint.look, paint.palette, paint.locale);
@@ -674,7 +674,7 @@ pub fn show(
     let hold_escape = listing || sql_tab.suggested().is_some();
     let mut field = shown.field((editor, &name), &gutter, dialect, hold_escape, false);
     field.takes_keyboard = takes_keyboard;
-    let card = Some((tab, paint));
+    let card = Some((tab, paint, remembered));
     let (mut edited, place) = draw_text(ui, sql_tab, (&field, &gutter), locale, card);
     actions.append(&mut edited.asked);
     // A script the field or vim's keys wrote this frame (a letter, an
@@ -795,7 +795,7 @@ fn draw_text(
     sql_tab: &mut SqlTab,
     (field, gutter): (&Field<'_>, &Gutter),
     locale: Locale,
-    card: Option<(ConnTabId, Paint)>,
+    card: Option<(ConnTabId, Paint, super::ask::Remembered<'_>)>,
 ) -> (Edited, Place) {
     let pane = ui.max_rect();
     let editor = field.id;
@@ -812,7 +812,7 @@ fn draw_text(
         .auto_shrink([false, false])
         .show(&mut child, |ui| {
             let mut edited = edit(ui, sql_tab, field);
-            if let Some((tab, paint)) = card
+            if let Some((tab, paint, remembered)) = card
                 && carded(sql_tab, field)
             {
                 // Under the text; the terminal look's stands 12 in from
@@ -824,7 +824,7 @@ fn draw_text(
                         text_pane.right() - 16.0,
                     ),
                 };
-                suggestion_card(ui, sql_tab, &mut edited, across, (tab, paint));
+                suggestion_card(ui, sql_tab, &mut edited, across, (tab, paint, remembered));
             }
             edited
         });
@@ -891,7 +891,7 @@ fn suggestion_card(
     sql_tab: &SqlTab,
     edited: &mut Edited,
     across: egui::Rangef,
-    (tab, paint): (ConnTabId, Paint),
+    (tab, paint, remembered): (ConnTabId, Paint, super::ask::Remembered<'_>),
 ) {
     let Some(suggestion) = sql_tab.suggested() else {
         return;
@@ -919,7 +919,7 @@ fn suggestion_card(
     let clip = ui.clip_rect();
     let reach = egui::Rangef::new(clip.left().min(across.min), clip.right());
     child.set_clip_rect(Rect::from_x_y_ranges(reach, clip.y_range()));
-    edited.asked = super::ask::card(&mut child, paint, tab, sql_tab.id, suggestion);
+    edited.asked = super::ask::card(&mut child, paint, tab, sql_tab.id, (suggestion, remembered));
     let drawn = child.min_rect();
     // The scrolled content grows by the card: a sliver down its side.
     let left = ui.max_rect().left();

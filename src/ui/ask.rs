@@ -12,12 +12,13 @@ use egui::{
 };
 
 use crate::app::ask::{Context, ContextKept, picker_rows};
-use crate::assistant::ask::{AskFailed, Assumed};
+use crate::assistant::ask::{AskFailed, Assumed, Question};
 use crate::assistant::provider::Failed;
+use crate::assistant::readings::Reading;
 use crate::backend::{AskFailure, Previewed, TestFailed};
 use crate::format::for_display;
 use crate::i18n::{Locale, Msgid, around, fill, gettext, msgid, ngettext, pmsgid};
-use crate::keymap::{Command, Layout, Scope, Written};
+use crate::keymap::{Command, Layout, Scope, When, Written};
 use crate::model::{
     Action, AskPhase, ConnTabId, Picking, SentTo, SettingsPane, SqlTab, Suggestion, TabId,
     WhatIsSent, Workspace,
@@ -211,7 +212,10 @@ fn provider_said(failed: &Failed) -> (Msgid, Option<&String>) {
 
 fn said(phase: &AskPhase, locale: Locale) -> Option<Said> {
     let (sentence, raw) = match phase {
-        AskPhase::Typing | AskPhase::NotSetUp | AskPhase::Waiting { .. } => return None,
+        AskPhase::Typing
+        | AskPhase::NotSetUp
+        | AskPhase::Waiting { .. }
+        | AskPhase::Choosing { .. } => return None,
         AskPhase::Said(text) => {
             return Some(Said {
                 sentence: for_display(text.trim()),
@@ -260,6 +264,24 @@ struct Skin<'a> {
     locale: Locale,
     look: &'a Look,
     palette: &'a Palette,
+    remembered: Remembered<'a>,
+}
+
+/// The readings remembered for a tab's connection, and the connection as
+/// the views name it (`Bookshop · dev`).
+#[derive(Clone, Copy, Default)]
+pub struct Remembered<'a> {
+    pub readings: &'a [Reading],
+    pub connection: &'a str,
+}
+
+impl Remembered<'_> {
+    /// Whether `phrase` has a reading remembered.
+    fn has(&self, phrase: &str) -> bool {
+        self.readings
+            .iter()
+            .any(|kept| crate::assistant::readings::same(&kept.phrase, phrase))
+    }
 }
 
 impl Skin<'_> {
@@ -325,6 +347,10 @@ fn field_keys(
     if !has_keys(ui, field) {
         return;
     }
+    if let AskPhase::Choosing { .. } = ask.phase {
+        question_keys(ui, skin, actions);
+        return;
+    }
     // A held Enter is the field's too, and asks for nothing: a request
     // that failed while the key was down is not sent again by it.
     let pressed = |event: &egui::Event| {
@@ -358,7 +384,76 @@ fn field_keys(
             AskPhase::Typing | AskPhase::Said(_) | AskPhase::Failed(_) => {
                 actions.push(Action::SendAsk { tab, sql_tab: id });
             }
+            // Read by `question_keys`.
+            AskPhase::Choosing { .. } => {}
         }
+    }
+}
+
+/// The keys of the assistant's question while its field has the
+/// keyboard: the keymap's next and previous reading, pick and drop, and
+/// Ask AI's chord, which drops the question for the line to be refined.
+/// What else is typed is the card's and changes nothing: the line is read
+/// while the question shows.
+fn question_keys(ui: &Ui, skin: &Skin<'_>, actions: &mut Vec<Action>) {
+    let (tab, sql_tab) = (skin.tab, skin.id);
+    let keymap = crate::ui::keys::published(ui.ctx());
+    let layout = Layout::of(skin.look);
+    let presses = |command: Command, scope: Scope| {
+        ui.input_mut(|input| crate::ui::keys::asked(input, &keymap, layout, command, scope, true))
+    };
+    let mut letters = Vec::new();
+    ui.input_mut(|input| {
+        input.events.retain(|event| match event {
+            egui::Event::Text(text) => {
+                letters.push(text.clone());
+                false
+            }
+            egui::Event::Paste(_) | egui::Event::Ime(_) => false,
+            _ => true,
+        });
+    });
+    let lettered = |command: Command| {
+        letters.iter().any(|typed| {
+            crate::ui::keys::prompt_letter(&keymap, layout, When::Choosing, typed) == Some(command)
+        })
+    };
+    if presses(Command::DropQuestion, Scope::Prompt).fresh {
+        actions.push(Action::DropQuestion { tab, sql_tab });
+        return;
+    }
+    if presses(Command::AskAi, Scope::SqlEditor).fresh {
+        actions.push(Action::DropQuestion { tab, sql_tab });
+        return;
+    }
+    if presses(Command::PickReading, Scope::Prompt).fresh {
+        actions.push(Action::Choose {
+            tab,
+            sql_tab,
+            at: None,
+        });
+        return;
+    }
+    // A letter comes as its key and as the text it typed: one press.
+    let down = presses(Command::NextReading, Scope::Prompt)
+        .count
+        .max(usize::from(lettered(Command::NextReading)));
+    let up = presses(Command::PreviousReading, Scope::Prompt)
+        .count
+        .max(usize::from(lettered(Command::PreviousReading)));
+    for _ in 0..down {
+        actions.push(Action::MoveChoice {
+            tab,
+            sql_tab,
+            back: false,
+        });
+    }
+    for _ in 0..up {
+        actions.push(Action::MoveChoice {
+            tab,
+            sql_tab,
+            back: true,
+        });
     }
 }
 
@@ -411,7 +506,7 @@ pub(super) fn band(
     paint: Paint,
     (tab, id): (ConnTabId, TabId),
     workspace: &mut Workspace,
-    context: Option<&Context>,
+    (context, remembered): (Option<&Context>, Remembered<'_>),
     room: Rect,
 ) -> (f32, Vec<Action>) {
     let Paint {
@@ -439,6 +534,7 @@ pub(super) fn band(
         locale,
         look: &look,
         palette: &palette,
+        remembered,
     };
     let field = field_id(tab, id);
     field_keys(ui, ask, focus_editor, &skin, &mut actions);
@@ -515,6 +611,9 @@ pub(super) fn band(
 
     match &ask.phase {
         AskPhase::NotSetUp => not_set_up(ui, &skin, &mut actions),
+        AskPhase::Choosing { question, picked } => {
+            question_card(ui, question, *picked, &skin, &mut actions);
+        }
         phase => {
             if let Some(said) = said(phase, locale) {
                 says(ui, &said, &skin);
@@ -558,6 +657,8 @@ fn line(ui: &mut Ui, ask: &mut crate::model::Ask, skin: &Skin<'_>) -> Response {
     let keys = match ask.phase {
         AskPhase::NotSetUp => None,
         AskPhase::Waiting { .. } => Some(msgid("writing… {esc} cancel")),
+        // Enter sends the request again, with the reading picked.
+        AskPhase::Choosing { .. } => Some(msgid("{enter} ask again · {esc} close")),
         _ if ask.refines => Some(msgid("{enter} refine · {esc} close")),
         _ => Some(msgid("{enter} ask · {esc} close")),
     };
@@ -582,9 +683,12 @@ fn line(ui: &mut Ui, ask: &mut crate::model::Ask, skin: &Skin<'_>) -> Response {
     );
     let field = field_id(skin.tab, skin.id);
     let hint = skin.say(HINT);
-    if waiting || ask.phase == AskPhase::NotSetUp {
+    // While the assistant's question shows, its card has the keys: the
+    // line is read as it was sent.
+    let choosing = matches!(ask.phase, AskPhase::Choosing { .. });
+    if waiting || choosing || ask.phase == AskPhase::NotSetUp {
         // Read, not typed: it keeps the keyboard, for Esc.
-        let (words, ink) = match waiting {
+        let (words, ink) = match waiting || choosing {
             true => (for_display(&ask.line), palette.text),
             false => (hint, palette.faint),
         };
@@ -1147,6 +1251,23 @@ fn popover(
                 };
                 text = text.add(role, piece, ink);
             }
+            if row.forget {
+                // The link at the row's end forgets every reading of the
+                // connection.
+                let words = skin.say(msgid("Forget"));
+                let link = ButtonSpec::new(&words)
+                    .link()
+                    .role(TextRole::Secondary)
+                    .padding(4.0);
+                let width = link.width(ui, look);
+                let laid = text.wrap((ui.available_width() - width - 8.0).max(40.0));
+                laid.layout(ui.ctx()).label(ui);
+                if link.show(ui, line, look, palette).clicked() {
+                    let tab = skin.tab;
+                    actions.push(Action::ForgetReadings { tab, phrase: None });
+                }
+                return;
+            }
             text.wrap(ui.available_width()).layout(ui.ctx()).label(ui);
         });
     }
@@ -1182,6 +1303,8 @@ fn tokens(previewed: &Previewed, locale: Locale) -> String {
 struct Goes {
     goes: bool,
     words: Vec<(bool, String)>,
+    /// The remembered readings' row, which has a way to forget them.
+    forget: bool,
 }
 
 impl Goes {
@@ -1189,6 +1312,7 @@ impl Goes {
         Self {
             goes,
             words: vec![(false, words.into())],
+            forget: false,
         }
     }
 
@@ -1289,6 +1413,7 @@ fn what_goes(
         rows.push(Goes {
             goes: true,
             words: spliced(&words, "{tables}", listed(tables)),
+            forget: false,
         });
     }
     if sent.names > 0 {
@@ -1308,6 +1433,29 @@ fn what_goes(
         };
         rows.push(Goes::plain(true, words.replace("{n}", &number(sent.names))));
     }
+    // The readings picked before go with every request on the
+    // connection.
+    let remembered = skin.remembered.readings.len();
+    if remembered > 0 {
+        let words = match terminal {
+            false => ngettext(
+                locale,
+                "Remembered readings: {n}",
+                "Remembered readings: {n}",
+                remembered,
+            ),
+            true => ngettext(
+                locale,
+                "remembered readings: {n}",
+                "remembered readings: {n}",
+                remembered,
+            ),
+        };
+        rows.push(Goes {
+            forget: true,
+            ..Goes::plain(true, words.replace("{n}", &number(remembered)))
+        });
+    }
     if !sent.left_out.is_empty() {
         let tables = sent.left_out.iter().map(|object| (name(object), None));
         // Translators: {tables} is a list of tables hidden from agents.
@@ -1318,6 +1466,7 @@ fn what_goes(
         rows.push(Goes {
             goes: false,
             words: spliced(&words, "{tables}", listed(tables)),
+            forget: false,
         });
     }
     if !sent.masked.is_empty() {
@@ -1334,6 +1483,7 @@ fn what_goes(
         rows.push(Goes {
             goes: false,
             words: spliced(&words, "{columns}", listed(columns)),
+            forget: false,
         });
     }
     rows.push(Goes::plain(
@@ -1445,7 +1595,7 @@ pub(super) fn card(
     paint: Paint,
     tab: ConnTabId,
     sql_tab: TabId,
-    suggestion: &Suggestion,
+    (suggestion, remembered): (&Suggestion, Remembered<'_>),
 ) -> Vec<Action> {
     let Paint {
         locale,
@@ -1458,6 +1608,7 @@ pub(super) fn card(
         locale,
         look: &look,
         palette: &palette,
+        remembered,
     };
     let mut actions = Vec::new();
     if look.terminal {
@@ -1483,7 +1634,7 @@ pub(super) fn card(
                     let heading = skin.say(msgid("Assumed"));
                     skin.label(ui, TextRole::Secondary, &heading, palette.dim);
                     for assumed in &suggestion.assumed {
-                        chip(ui, assumed, width, &skin);
+                        chip(ui, assumed, width, &skin, &mut actions);
                     }
                 });
             }
@@ -1495,9 +1646,14 @@ pub(super) fn card(
 
 /// An assumption's chip, no wider than `width`: a guess on the warning's
 /// tone, in its ink.
-fn chip(ui: &mut Ui, assumed: &Assumed, width: f32, skin: &Skin<'_>) {
+fn chip(ui: &mut Ui, assumed: &Assumed, width: f32, skin: &Skin<'_>, actions: &mut Vec<Action>) {
     let (look, palette) = (skin.look, skin.palette);
-    let (fill, line, ink) = if assumed.guess {
+    // A reading the person picked before: marked, with a cross that
+    // forgets it.
+    let remembered = skin.remembered.has(&assumed.phrase);
+    let (fill, line, ink) = if remembered {
+        (palette.selection, palette.accent, palette.text)
+    } else if assumed.guess {
         (
             Tone::Warning.fill(look, palette),
             Tone::Warning.line(look, palette),
@@ -1514,9 +1670,19 @@ fn chip(ui: &mut Ui, assumed: &Assumed, width: f32, skin: &Skin<'_>) {
         };
         text = text.add(role, &piece, ink);
     }
-    let laid = text.wrap((width - 18.0).max(40.0)).layout(ui.ctx());
+    if remembered {
+        // Translators: after an assumption's chip, a reading the person
+        // picked before and the app remembers for the connection.
+        let words = skin.say(msgid(" · remembered"));
+        text = text.add(TextRole::Secondary, &words, palette.accent);
+    }
+    let cross = match remembered {
+        true => 18.0,
+        false => 0.0,
+    };
+    let laid = text.wrap((width - 18.0 - cross).max(40.0)).layout(ui.ctx());
     // A chip that does not fit beside the last starts a row.
-    if laid.width() + 18.0 > ui.available_size_before_wrap().x {
+    if laid.width() + 18.0 + cross > ui.available_size_before_wrap().x {
         ui.end_row();
     }
     Frame::new()
@@ -1525,8 +1691,190 @@ fn chip(ui: &mut Ui, assumed: &Assumed, width: f32, skin: &Skin<'_>) {
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
-            laid.label(ui);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                laid.label(ui);
+                if remembered {
+                    let name = skin.say(msgid("Forget this reading"));
+                    let tip = fill_in(
+                        &skin.say(msgid("Forget this reading for {connection}")),
+                        "{connection}",
+                        skin.remembered.connection,
+                    );
+                    let size = vec2(14.0, 14.0);
+                    let forget = widgets::icon_button_sized(
+                        ui,
+                        Icon::X,
+                        (&name, Tip::plain(&tip)),
+                        size,
+                        10.0,
+                        look,
+                        palette,
+                    );
+                    if forget.clicked() {
+                        actions.push(Action::ForgetReadings {
+                            tab: skin.tab,
+                            phrase: Some(assumed.phrase.clone()),
+                        });
+                    }
+                }
+            });
         });
+}
+
+/// `words` with `value` where `slot` is, in one pass.
+fn fill_in(words: &str, slot: &str, value: &str) -> String {
+    fill(words, &[(slot, value)])
+}
+
+/// Under the field while the assistant asks which reading a phrase
+/// means: its question, one row per reading (a radio, the reading, what
+/// it is), and Continue, Refine…, whom the pick is remembered for and
+/// Discard. A click on a row picks it.
+fn question_card(
+    ui: &mut Ui,
+    question: &Question,
+    picked: usize,
+    skin: &Skin<'_>,
+    actions: &mut Vec<Action>,
+) {
+    let (look, palette, tab, sql_tab) = (skin.look, skin.palette, skin.tab, skin.id);
+    ui.add_space(10.0);
+    Frame::new()
+        .fill(palette.accent_faint)
+        .stroke(Stroke::new(1.0, edge(palette)))
+        .corner_radius(CornerRadius::same(RADIUS))
+        .inner_margin(Margin::symmetric(14, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+            // Its first sentence stands out, as drawn.
+            let says = for_display(question.says.trim());
+            let (first, rest) = first_sentence(&says);
+            let body = widgets::body(look);
+            let text = Text::new(look)
+                .add(TextRole::UiBodySemibold, first, palette.text)
+                .add(body, rest, palette.text);
+            text.wrap(ui.available_width()).layout(ui.ctx()).label(ui);
+            ui.add_space(4.0);
+            for (at, choice) in question.choices.iter().enumerate() {
+                if choice_row(ui, choice, at == picked, skin).clicked() {
+                    let at = Some(at);
+                    actions.push(Action::Choose { tab, sql_tab, at });
+                }
+            }
+            ui.add_space(6.0);
+            question_buttons(ui, skin, actions);
+        });
+    ui.add_space(4.0);
+}
+
+/// `says` cut after its first sentence, the space after it kept with the
+/// rest.
+fn first_sentence(says: &str) -> (&str, &str) {
+    let end = says
+        .char_indices()
+        .find(|&(at, c)| {
+            matches!(c, '.' | '?' | '!')
+                && says[at + c.len_utf8()..].starts_with(' ')
+                && at + c.len_utf8() < says.len()
+        })
+        .map(|(at, c)| at + c.len_utf8());
+    match end {
+        Some(end) => says.split_at(end),
+        None => (says, ""),
+    }
+}
+
+/// One reading of the question: a radio, checked where it is `picked`,
+/// the reading in the code face and what it is at the right, muted. The
+/// whole row is the radio.
+fn choice_row(
+    ui: &mut Ui,
+    choice: &crate::assistant::ask::Choice,
+    picked: bool,
+    skin: &Skin<'_>,
+) -> Response {
+    let (look, palette) = (skin.look, skin.palette);
+    let reading = for_display(choice.reading.trim());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, picked, &reading));
+    if response.hovered() {
+        let corner = CornerRadius::same(look.radius.saturating_sub(2));
+        ui.painter()
+            .rect_filled(rect, corner, palette.surface_hover);
+    }
+    let y = rect.center().y;
+    let dot = pos2(rect.left() + 10.0, y);
+    let ring = match picked {
+        true => palette.accent,
+        false => palette.border,
+    };
+    ui.painter()
+        .circle(dot, 6.5, palette.window, Stroke::new(1.0, ring));
+    if picked {
+        ui.painter().circle_filled(dot, 3.5, palette.accent);
+    }
+    let note = for_display(choice.note.trim());
+    let mut right = rect.right() - 8.0;
+    if !note.is_empty() {
+        let laid = Text::one(look, TextRole::Secondary, &note, palette.dim).layout(ui.ctx());
+        let width = laid.width();
+        if right - width - (rect.left() + 26.0) >= 120.0 {
+            laid.paint_left(ui.painter(), right - width, y);
+            right -= width + 12.0;
+        }
+    }
+    let place = Rect::from_min_max(
+        pos2(rect.left() + 26.0, rect.top()),
+        pos2(right, rect.bottom()),
+    );
+    let laid = Text::one(look, TextRole::MonoSecondary, &reading, palette.text).layout(ui.ctx());
+    laid.paint_left(&ui.painter().with_clip_rect(place), place.left(), y);
+    response
+}
+
+/// The question's buttons: Continue and Refine… at the left, whom the
+/// pick is remembered for and Discard at the right.
+fn question_buttons(ui: &mut Ui, skin: &Skin<'_>, actions: &mut Vec<Action>) {
+    let (look, palette, tab, sql_tab) = (skin.look, skin.palette, skin.tab, skin.id);
+    let key = |command, scope| crate::ui::keys::written_in(ui.ctx(), look, command, scope);
+    let keys = [
+        key(Command::PickReading, Scope::Prompt),
+        key(Command::AskAi, Scope::SqlEditor),
+        key(Command::DropQuestion, Scope::Prompt),
+    ];
+    let labels = [
+        skin.say(msgid("Continue")),
+        skin.say(msgid("Refine…")),
+        skin.say(pmsgid("a suggested statement", "Discard")),
+    ];
+    let go = ButtonSpec::new(&labels[0]).primary().shortcut(&keys[0]);
+    let refine = ButtonSpec::new(&labels[1]).shortcut(&keys[1]);
+    let discard = ButtonSpec::new(&labels[2]).quiet().shortcut(&keys[2]);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if go.show(ui, 28.0, look, palette).clicked() {
+            let at = None;
+            actions.push(Action::Choose { tab, sql_tab, at });
+        }
+        // Refine… gives the field back, with its line, to say it in
+        // other words.
+        if refine.show(ui, 28.0, look, palette).clicked() {
+            actions.push(Action::DropQuestion { tab, sql_tab });
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if discard.show(ui, 28.0, look, palette).clicked() {
+                actions.push(Action::DropQuestion { tab, sql_tab });
+            }
+            let whose = fill_in(
+                &skin.say(msgid("Remembered for {connection}")),
+                "{connection}",
+                skin.remembered.connection,
+            );
+            skin.label(ui, TextRole::Secondary, &whose, palette.dim);
+        });
+    });
 }
 
 /// The card's buttons: Accept, Accept and run and Refine… at the left,
@@ -1765,7 +2113,7 @@ pub(super) fn terminal_rows(
     ui: &mut Ui,
     paint: Paint,
     (tab, sql): (ConnTabId, &mut SqlTab),
-    context: Option<&Context>,
+    (context, remembered): (Option<&Context>, Remembered<'_>),
     pane: Rect,
 ) -> (f32, Vec<Action>) {
     let Paint {
@@ -1783,6 +2131,7 @@ pub(super) fn terminal_rows(
         locale,
         look: &look,
         palette: &palette,
+        remembered,
     };
     // Whether the script has the keyboard, or takes it as this frame is
     // drawn.
@@ -1819,6 +2168,9 @@ pub(super) fn terminal_rows(
                 lines: terminal_not_set_up(&skin),
                 pad: vec2(14.0, 12.0),
             },
+            AskPhase::Choosing { question, picked } => {
+                terminal_question(ui.ctx(), question, *picked, &skin)
+            }
             phase => match said(phase, locale) {
                 Some(said) => Over::Lines {
                     lines: terminal_said(&said, &skin),
@@ -1961,6 +2313,12 @@ fn terminal_sent_card(ctx: &egui::Context, sending: &Sending<'_>, skin: &Skin<'_
                 key(Command::CopyAskPayload).to_string(),
                 skin.say(msgid("copy full payload")),
             ));
+            if !skin.remembered.readings.is_empty() {
+                keys.push((
+                    key(Command::ForgetReadings).to_string(),
+                    skin.say(msgid("forget readings")),
+                ));
+            }
             lines
         }
     };
@@ -1968,6 +2326,72 @@ fn terminal_sent_card(ctx: &egui::Context, sending: &Sending<'_>, skin: &Skin<'_
         crate::keymap::written(layout, "esc"),
         skin.say(msgid("back to ask>")),
     ));
+    Over::Sent { lines, keys }
+}
+
+/// Omarchy's question over the `ask>` line, drawn as the card of what is
+/// sent is: the assistant's words as written, one line per reading (the
+/// one picked marked, the others muted), and whom the pick is remembered
+/// for; and under it the row of its keys.
+fn terminal_question(
+    ctx: &egui::Context,
+    question: &Question,
+    picked: usize,
+    skin: &Skin<'_>,
+) -> Over {
+    let (look, palette) = (skin.look, skin.palette);
+    let role = TextRole::OBody;
+    let says = for_display(question.says.trim());
+    let mut lines = vec![Text::one(look, role, &says, palette.text)];
+    for (at, choice) in question.choices.iter().enumerate() {
+        let reading = for_display(choice.reading.trim());
+        let note = for_display(choice.note.trim());
+        let (mark, ink) = match at == picked {
+            true => ("▌", palette.text),
+            false => (" ", palette.dim),
+        };
+        lines.push(
+            Text::new(look)
+                .add(role, mark, palette.accent)
+                .space(role, " ")
+                .add(role, &reading, ink)
+                .space(role, "  ")
+                .add(role, &note, palette.dim),
+        );
+    }
+    let whose = fill_in(
+        &skin.say(msgid("the pick is remembered for {connection}")),
+        "{connection}",
+        skin.remembered.connection,
+    );
+    lines.push(Text::one(look, role, &whose, palette.dim));
+    let key = |command, scope| crate::ui::keys::written_in(ctx, look, command, scope);
+    let keys = vec![
+        (
+            format!(
+                "{}/{}",
+                key(Command::NextReading, Scope::Prompt),
+                key(Command::PreviousReading, Scope::Prompt)
+            ),
+            // Translators: a key hint, j/k move between the readings the
+            // AI assistant offers.
+            skin.say(msgid("choose")),
+        ),
+        (
+            key(Command::PickReading, Scope::Prompt).to_string(),
+            skin.say(msgid("continue")),
+        ),
+        (
+            key(Command::AskAi, Scope::SqlEditor).to_string(),
+            skin.say(msgid("refine")),
+        ),
+        (
+            key(Command::DropQuestion, Scope::Prompt).to_string(),
+            // Translators: a key hint, Esc drops the question the AI
+            // assistant asked.
+            skin.say(pmsgid("a question", "drop")),
+        ),
+    ];
     Over::Sent { lines, keys }
 }
 
@@ -2325,13 +2749,14 @@ fn ask_line(ui: &mut Ui, ask: &mut crate::model::Ask, line: Rect, skin: &Skin<'_
     };
     let mut child = ui.new_child(UiBuilder::new().max_rect(place));
     let placeholder = Text::one(look, role, &hint, palette.dim).layout(child.ctx());
-    let typed = set_up && !waiting;
+    let choosing = matches!(ask.phase, AskPhase::Choosing { .. });
+    let typed = set_up && !waiting && !choosing;
     let ink = match typed {
         true => palette.text,
         false => palette.dim,
     };
     // Read, not typed: the line as it was sent, or none.
-    let kept = match waiting {
+    let kept = match waiting || choosing {
         true => for_display(&ask.line),
         false => String::new(),
     };
@@ -2402,13 +2827,19 @@ fn terminal_card(ui: &mut Ui, suggestion: &Suggestion, skin: &Skin<'_>) {
                 };
                 let words = skin.say(words);
                 let (before, after) = around(&words, "{reading}");
-                let text = Text::new(look)
+                let mut text = Text::new(look)
                     .add(role, &before.replace("{phrase}", &phrase), ink)
                     .add(role, &reading, reading_ink)
                     .add(role, &after.replace("{phrase}", &phrase), ink);
+                // A reading the person picked before.
+                if skin.remembered.has(&assumed.phrase) {
+                    let words = skin.say(msgid(" · remembered"));
+                    text = text.add(role, &words, palette.accent);
+                }
                 text.wrap(ui.available_width()).layout(ui.ctx()).label(ui);
             }
-            let sent = terminal_sent(suggestion, look, locale);
+            let remembered = skin.remembered.readings.len();
+            let sent = terminal_sent(suggestion, remembered, look, locale);
             skin.label(ui, role, &sent, palette.dim);
         });
     let rect = card.response.rect;
@@ -2420,7 +2851,12 @@ fn terminal_card(ui: &mut Ui, suggestion: &Suggestion, skin: &Skin<'_>) {
 /// What the terminal look's card says was sent with the request that
 /// brought `suggestion`: the tables whose columns went, the names that
 /// went beside them, and the tokens it came to.
-fn terminal_sent(suggestion: &Suggestion, look: &Look, locale: Locale) -> String {
+fn terminal_sent(
+    suggestion: &Suggestion,
+    remembered: usize,
+    look: &Look,
+    locale: Locale,
+) -> String {
     let (tables, names) = (suggestion.sent.tables.len(), suggestion.sent.names);
     let number = |count: usize| crate::i18n::number(locale, count);
     let schema = ngettext(
@@ -2439,6 +2875,23 @@ fn terminal_sent(suggestion: &Suggestion, look: &Look, locale: Locale) -> String
             &gettext(locale, "{tables} and {names}"),
             &[("{tables}", &schema), ("{names}", &beside)],
         ),
+    };
+    // The readings remembered for the connection go with every request.
+    let what = match remembered {
+        0 => what,
+        _ => {
+            let readings = ngettext(
+                locale,
+                "{n} remembered reading",
+                "{n} remembered readings",
+                remembered,
+            )
+            .replace("{n}", &number(remembered));
+            fill(
+                &gettext(locale, "{what}, {readings}"),
+                &[("{what}", &what), ("{readings}", &readings)],
+            )
+        }
     };
     let tokens = crate::i18n::numbers::compact_count(locale, suggestion.used.tokens_in);
     fill(
