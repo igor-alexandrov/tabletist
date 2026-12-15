@@ -216,6 +216,16 @@ is a row of the [Agents Log](/tabletist/agents/#the-assistants-requests)
 under **Assistant**, with your words and the suggested statement, never
 the script.
 
+**What is sent?**:look[ (the link at the Context line's right, or Cmd/Ctrl+G in the line; Ctrl+G on the `ask>` line in the Omarchy look)]{all}:look[ (the link at the Context line's right, or :key[Mod+G] in the line)]{mac win linux}:look[ (:key[Ctrl+G] on the `ask>` line)]{omarchy}
+shows what the request on the line would send, before it goes: your
+request, the script, the tables whose columns go and how many, how many
+other tables' names go beside them, the tables left out because they are
+hidden, the masked columns, and what never goes. The session works it
+out as it would for the request itself, so it is exact; the token count
+is an estimate. **Copy full payload**:look[ (`y` in the Omarchy look)]{all}:look[ (`y`)]{omarchy}
+copies the request as the provider would get it, without the API key.
+Typing in the line closes it, :key[Esc] too.
+
 With a block showing:
 
 | Keys | Do |

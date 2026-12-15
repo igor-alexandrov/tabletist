@@ -219,6 +219,11 @@ pub enum When {
     Completion,
     /// An answer of the assistant is offered.
     Suggestion,
+    /// The Ask field has the keyboard.
+    Asking,
+    /// Omarchy's card of what is sent shows over the `ask>` line, with
+    /// what the request would send.
+    SentCard,
     /// The card of a refused write shows in Messages.
     RefusedWrite,
     /// The results offer Show all: a cut result shows.
@@ -786,6 +791,8 @@ commands! {
     AcceptAi = "accept_ai",
     AcceptAiAndRun = "accept_ai_and_run",
     DiscardAi = "discard_ai",
+    WhatIsSent = "what_is_sent",
+    CopyAskPayload = "copy_ask_payload",
     // Prompts and dialogs.
     ConfirmProductionWrite = "confirm_production_write",
     CancelProductionWrite = "cancel_production_write",
@@ -1361,6 +1368,8 @@ impl Command {
             C::AcceptAi => info(msgid("Accept AI"), ANSWER, Ai),
             C::AcceptAiAndRun => info(msgid("Accept AI and run"), ANSWER, Ai),
             C::DiscardAi => info(msgid("Discard AI"), ANSWER, Ai),
+            C::WhatIsSent => info(msgid("What is sent?"), "", Ai),
+            C::CopyAskPayload => info(msgid("Copy full payload"), "", Ai),
             C::ConfirmProductionWrite => info(
                 msgid("Confirm production write"),
                 "Confirm production write",
@@ -3034,6 +3043,17 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("esc")]),
         )
         .when(When::Suggestion),
+        bind(
+            C::WhatIsSent,
+            SQL_EDITOR,
+            keys(&[k("cmd+g")]),
+            keys(&[k("ctrl+g")]),
+        )
+        .when(When::Asking),
+        // Omarchy's card of what is sent: its `y` copies the request, and
+        // is no letter of the `ask>` line under it. The card is a prompt
+        // over the line: its letter is read as typed.
+        bind(C::CopyAskPayload, PROMPT, NONE, keys(&[k("y")])).when(When::SentCard),
         // Prompts and dialogs.
         bind(
             C::ConfirmProductionWrite,

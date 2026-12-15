@@ -1950,6 +1950,14 @@ msgstr ""
 msgid "Discard AI"
 msgstr ""
 
+#: crates/tabletist-core/src/keymap.rs src/ui/ask.rs
+msgid "What is sent?"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs src/ui/ask.rs
+msgid "Copy full payload"
+msgstr ""
+
 #: crates/tabletist-core/src/keymap.rs
 msgid "Confirm production write"
 msgstr ""
@@ -2759,6 +2767,10 @@ msgid "statement"
 msgid_plural "statements"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/app/ask.rs
+msgid "Copied the request"
+msgstr ""
 
 #: src/app/commands.rs src/ui/start.rs
 msgid "New SQL query"
@@ -3750,6 +3762,103 @@ msgid "schema only"
 msgstr ""
 
 #: src/ui/ask.rs
+msgid "Reading the schema…"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "This request will send"
+msgstr ""
+
+#. Translators: {tokens} is a count shortened as "1.1K".
+#: src/ui/ask.rs
+#, rust-format
+msgid "≈ {tokens} tokens"
+msgstr ""
+
+#. Translators: {model} is the AI model's name, such as
+#. claude-opus-5-5.
+#: src/ui/ask.rs
+#, rust-format
+msgid "Anthropic · {model}"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Your request"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "your request"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "The editor's script · {n} line"
+msgid_plural "The editor's script · {n} lines"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "the editor's script · {n} line"
+msgid_plural "the editor's script · {n} lines"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Translators: {tables} is a list of tables, each with how many
+#. of its columns go: book_covers (6), publishers (4).
+#: src/ui/ask.rs
+#, rust-format
+msgid "Columns of {tables}"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "columns of {tables}"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Names of {n} other table"
+msgid_plural "Names of {n} other tables"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "names of {n} other table"
+msgid_plural "names of {n} other tables"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Hidden from agents: {tables} · left out"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "hidden from agents: {tables} · left out"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Masked: {columns} · name and type only, never values"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "masked: {columns} · name and type only"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Rows, column stats, results, credentials, host · never"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "rows, column stats, results, credentials, host · never"
+msgstr ""
+
+#: src/ui/ask.rs
 msgid "Connect an AI provider to write queries in plain language"
 msgstr ""
 
@@ -3872,6 +3981,29 @@ msgstr ""
 #: src/ui/ask.rs
 msgctxt "a suggested statement"
 msgid "drop"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "this request will send"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "reading the schema…"
+msgstr ""
+
+#. Translators: {tokens} is a count shortened as "1.1k",
+#. {model} the AI model's name, such as claude-opus-5-5.
+#: src/ui/ask.rs
+#, rust-format
+msgid "≈ {tokens} tokens · anthropic · {model}"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "copy full payload"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "back to ask>"
 msgstr ""
 
 #: src/ui/ask.rs

@@ -402,6 +402,7 @@ impl Live {
             Command::StopCheck { .. }
             | Command::DescribeResultTable { .. }
             | Command::Ask { .. }
+            | Command::Preview { .. }
             | Command::Redis { .. }
             | Command::Close { .. }
             | Command::Cancel { .. }

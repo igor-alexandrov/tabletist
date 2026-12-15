@@ -2156,3 +2156,530 @@ fn with_the_assistant_off_ctrl_k_deletes_to_the_lines_end_in_omarchy() {
     assert!(harness.vim_inserting());
     assert_eq!(harness.app.backend.sent.len(), before);
 }
+
+/// Whether "What is sent?" was asked of the session since `before`
+/// commands were sent.
+fn previews_since(harness: &Harness, before: usize) -> Vec<crate::backend::RequestId> {
+    let sent = harness.app.backend.sent[before..].iter();
+    sent.filter_map(|command| match command {
+        Command::Preview { request, .. } => Some(*request),
+        _ => None,
+    })
+    .collect()
+}
+
+#[test]
+fn typing_in_the_line_closes_what_is_sent() {
+    for look in looks() {
+        let terminal = look.terminal;
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, SCRIPT);
+        type_ask(&mut harness, "covers");
+        let before = harness.app.backend.sent.len();
+        harness
+            .app
+            .apply(Action::ShowWhatIsSent { tab, sql_tab: id });
+        let [request] = previews_since(&harness, before)[..] else {
+            panic!("no preview, terminal: {terminal}");
+        };
+        let session = harness.app.workspace(tab).unwrap().session;
+        harness.app.apply(Action::Backend(Event::Previewed {
+            session,
+            request,
+            result: Ok(crate::backend::Previewed {
+                sent: Sent::default(),
+                payload: "{}".into(),
+            }),
+        }));
+        harness.settle();
+        let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert!(ask.sent.is_some(), "terminal: {terminal}");
+        // It was for the line as it stood.
+        harness.frame(vec![egui::Event::Text(" per kind".into())]);
+        harness.settle();
+        let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert_eq!(ask.line, "covers per kind", "terminal: {terminal}");
+        assert_eq!(ask.sent, None, "terminal: {terminal}");
+    }
+}
+
+/// The look's key for "What is sent?": ⌘G, and `ctrl+g` in Omarchy.
+fn what_is_sent_key(harness: &mut Harness) {
+    let held = match harness.app.look.terminal {
+        true => ctrl(),
+        false => Modifiers::COMMAND,
+    };
+    harness.press(Key::G, held);
+}
+
+#[test]
+fn the_what_is_sent_key_works_from_the_field_only() {
+    for look in looks() {
+        let terminal = look.terminal;
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, SCRIPT);
+        let before = harness.app.backend.sent.len();
+        what_is_sent_key(&mut harness);
+        assert!(
+            previews_since(&harness, before).is_empty(),
+            "not from the script, terminal: {terminal}"
+        );
+        assert_eq!(sql(&harness, tab, id).text, SCRIPT);
+        type_ask(&mut harness, "covers");
+        what_is_sent_key(&mut harness);
+        let [request] = previews_since(&harness, before)[..] else {
+            panic!("no preview, terminal: {terminal}");
+        };
+        let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert_eq!(
+            ask.sent,
+            Some(crate::model::WhatIsSent::Reading {
+                request,
+                to: prepared_for()
+            }),
+            "terminal: {terminal}"
+        );
+        // The key typed nothing in the line, and the field keeps the
+        // keyboard.
+        assert_eq!(ask.line, "covers", "terminal: {terminal}");
+        assert!(asking(&harness, tab, id), "terminal: {terminal}");
+        // Held, it asks once: egui sees a key down sent again without a
+        // release as its repeat.
+        let down = egui::Event::Key {
+            key: Key::G,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: match terminal {
+                true => ctrl(),
+                false => Modifiers::COMMAND,
+            },
+        };
+        harness.frame(vec![down.clone()]);
+        harness.frame(vec![down.clone()]);
+        harness.frame(vec![down]);
+        harness.settle();
+        assert_eq!(
+            previews_since(&harness, before).len(),
+            2,
+            "terminal: {terminal}"
+        );
+    }
+}
+
+/// What the session would send for the board's request: two tables' columns,
+/// 14 names beside them, a table left out and a column masked, and a body
+/// of 4,400 bytes (about 1.1K tokens).
+fn board_previewed() -> crate::backend::Previewed {
+    crate::backend::Previewed {
+        sent: Sent {
+            tables: vec![
+                tabletist_db::ObjectRef::new("main", "book_covers"),
+                tabletist_db::ObjectRef::new("main", "publishers"),
+            ],
+            columns: vec![6, 4],
+            names: 14,
+            left_out: vec![tabletist_db::ObjectRef::new("main", "customers")],
+            masked: vec!["orders.email".into()],
+            ..Sent::default()
+        },
+        payload: "x".repeat(4_400),
+    }
+}
+
+/// The session answers the Preview `request` of the active tab.
+fn previewed_as(
+    harness: &mut Harness,
+    request: crate::backend::RequestId,
+    result: Result<crate::backend::Previewed, AskFailure>,
+) {
+    let tab = harness.app.active_tab_id();
+    let session = harness.app.workspace(tab).unwrap().session;
+    harness.app.apply(Action::Backend(Event::Previewed {
+        session,
+        request,
+        result,
+    }));
+    harness.settle();
+}
+
+/// Types `line` in the field, asks what it would send with the look's
+/// key, and returns the request the Preview went as.
+fn what_is_sent_of(harness: &mut Harness, line: &str) -> crate::backend::RequestId {
+    type_ask(harness, line);
+    let before = harness.app.backend.sent.len();
+    what_is_sent_key(harness);
+    let [request] = previews_since(harness, before)[..] else {
+        panic!("no preview");
+    };
+    request
+}
+
+#[test]
+fn the_context_line_offers_what_is_sent() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    type_ask(&mut harness, "covers");
+    assert!(has_button(&mut harness, "What is sent?"));
+    let before = harness.app.backend.sent.len();
+    harness.click("What is sent?");
+    let [request] = previews_since(&harness, before)[..] else {
+        panic!("no preview");
+    };
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(
+        ask.sent,
+        Some(crate::model::WhatIsSent::Reading {
+            request,
+            to: prepared_for()
+        })
+    );
+    assert!(says(&mut harness, "Reading the schema…"));
+    // A second click on the link closes it.
+    harness.click("What is sent?");
+    assert_eq!(sql(&harness, tab, id).ask.as_ref().unwrap().sent, None);
+    assert!(!says(&mut harness, "Reading the schema…"));
+}
+
+#[test]
+fn what_is_sent_lists_what_goes_and_what_is_left_out() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    assert!(says(&mut harness, "Reading the schema…"));
+    assert!(!says(&mut harness, "This request will send"));
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    for text in [
+        "This request will send",
+        "≈ 1.1K tokens",
+        "Your request",
+        "The editor's script · 1 line",
+        "Columns of book_covers (6), publishers (4)",
+        "Names of 14 other tables",
+        "Hidden from agents: customers · left out",
+        "Masked: orders.email · name and type only, never values",
+        "Rows, column stats, results, credentials, host · never",
+        "Anthropic · claude-opus-5-5",
+    ] {
+        assert!(says(&mut harness, text), "{text}");
+    }
+    assert!(has_button(&mut harness, "Copy full payload"));
+    assert!(!says(&mut harness, "Reading the schema…"));
+    // The field keeps the keyboard, and its Esc closes what is sent alone.
+    assert!(asking(&harness, tab, id));
+    harness.press(Key::Escape, Modifiers::NONE);
+    let ask = sql(&harness, tab, id)
+        .ask
+        .as_ref()
+        .expect("the field stays");
+    assert_eq!(ask.sent, None);
+    assert!(!says(&mut harness, "This request will send"));
+
+    // One the session could not prepare says why, as the field does.
+    what_is_sent_key(&mut harness);
+    let request = previews_since(&harness, 0).pop().unwrap();
+    let failure = AskFailure::Schema("no such table: covers".into());
+    previewed_as(&mut harness, request, Err(failure));
+    assert!(says(&mut harness, "The tables' schema could not be read."));
+    assert!(says(&mut harness, "no such table: covers"));
+    assert!(!has_button(&mut harness, "Copy full payload"));
+}
+
+#[test]
+fn what_is_sent_leaves_out_the_rows_of_what_does_not_go() {
+    let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, "");
+    let request = what_is_sent_of(&mut harness, "covers");
+    let previewed = crate::backend::Previewed {
+        sent: Sent::default(),
+        payload: "{}".into(),
+    };
+    previewed_as(&mut harness, request, Ok(previewed));
+    assert!(says(&mut harness, "Your request"));
+    assert!(says(&mut harness, "≈ 0 tokens"));
+    let tree = harness.settle();
+    let labels = labels(&tree);
+    for start in [
+        "The editor's script",
+        "Columns of",
+        "Names of",
+        "Hidden",
+        "Masked",
+    ] {
+        assert!(
+            !labels.iter().any(|label| label.starts_with(start)),
+            "{start}"
+        );
+    }
+    assert!(says(
+        &mut harness,
+        "Rows, column stats, results, credentials, host · never"
+    ));
+}
+
+#[test]
+fn copy_full_payload_copies_and_toasts() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    let previewed = board_previewed();
+    let body = previewed.payload.clone();
+    previewed_as(&mut harness, request, Ok(previewed));
+    harness.click("Copy full payload");
+    harness.settle();
+    assert_eq!(harness.copied.as_deref(), Some(body.as_str()));
+    assert!(says(&mut harness, "Copied the request"));
+    // It stays shown.
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert!(matches!(
+        ask.sent,
+        Some(crate::model::WhatIsSent::Shown { .. })
+    ));
+}
+
+#[test]
+fn ctrl_g_shows_what_is_sent_over_the_ask_line() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    assert!(says(&mut harness, "reading the schema…"));
+    assert!(says(&mut harness, "esc back to ask>"));
+    assert!(!says(&mut harness, "y copy full payload"));
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    for text in [
+        "this request will send  ≈ 1.1k tokens · anthropic · claude-opus-5-5",
+        "+ your request",
+        "+ the editor's script · 1 line",
+        "+ columns of book_covers (6), publishers (4)",
+        "+ names of 14 other tables",
+        "- hidden from agents: customers · left out",
+        "- masked: orders.email · name and type only",
+        "- rows, column stats, results, credentials, host · never",
+        "y copy full payload",
+        "esc back to ask>",
+    ] {
+        assert!(says(&mut harness, text), "{text}");
+    }
+    assert!(!says(&mut harness, "reading the schema…"));
+    let palette = harness.app.palette;
+    // The mark starts its line: the line's first ink is the mark's.
+    assert_eq!(
+        harness.painted_color("+ your request"),
+        Some(palette.success)
+    );
+    assert_eq!(
+        harness.painted_color("- hidden from agents: customers · left out"),
+        Some(palette.dim)
+    );
+    assert!(asking(&harness, tab, id));
+}
+
+#[test]
+fn y_copies_and_esc_goes_back_to_the_ask_line() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    let previewed = board_previewed();
+    let body = previewed.payload.clone();
+    previewed_as(&mut harness, request, Ok(previewed));
+    letter(&mut harness, Key::Y, "y");
+    harness.settle();
+    assert_eq!(harness.copied.as_deref(), Some(body.as_str()));
+    assert!(says(&mut harness, "copied the request"));
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    // The y typed nothing in the line, and the card stays.
+    assert_eq!(ask.line, "covers");
+    assert!(matches!(
+        ask.sent,
+        Some(crate::model::WhatIsSent::Shown { .. })
+    ));
+
+    harness.press(Key::Escape, Modifiers::NONE);
+    let ask = sql(&harness, tab, id).ask.as_ref().expect("the line stays");
+    assert_eq!(ask.sent, None);
+    assert!(!says(&mut harness, "this request will send"));
+    assert!(asking(&harness, tab, id));
+    // The line types a y again.
+    letter(&mut harness, Key::Y, "y");
+    harness.settle();
+    assert_eq!(sql(&harness, tab, id).ask.as_ref().unwrap().line, "coversy");
+}
+
+#[test]
+fn a_y_before_the_preview_answers_types_and_closes_the_card() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    what_is_sent_of(&mut harness, "covers");
+    assert!(says(&mut harness, "reading the schema…"));
+    letter(&mut harness, Key::Y, "y");
+    harness.settle();
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.line, "coversy");
+    assert_eq!(ask.sent, None);
+    assert_eq!(harness.copied, None);
+}
+
+#[test]
+fn the_y_key_that_types_another_letter_types_it() {
+    // A Cyrillic layout: the key where y is types н.
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    letter(&mut harness, Key::Y, "н");
+    harness.settle();
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.line, "coversн");
+    assert_eq!(ask.sent, None);
+    assert_eq!(harness.copied, None);
+}
+
+#[test]
+fn the_card_closes_when_the_ask_line_lets_go_of_the_keyboard() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    assert!(says(&mut harness, "y copy full payload"));
+    click_the_script(&mut harness);
+    assert!(!field_has_keyboard(&harness, tab, id));
+    assert_eq!(sql(&harness, tab, id).ask.as_ref().unwrap().sent, None);
+    assert!(!says(&mut harness, "y copy full payload"));
+    assert!(!says(&mut harness, "this request will send"));
+}
+
+#[test]
+fn enter_from_the_card_sends_the_request_and_closes_it() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    harness.press(Key::Enter, Modifiers::NONE);
+    let sent: Vec<String> = asks(&harness)
+        .into_iter()
+        .map(|(_, _, line)| line)
+        .collect();
+    assert_eq!(sent, ["covers"]);
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.sent, None);
+    assert!(matches!(ask.phase, AskPhase::Waiting { .. }));
+    assert!(!says(&mut harness, "this request will send"));
+}
+
+#[test]
+fn enter_with_the_popover_open_sends_the_request_and_closes_it() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    assert!(says(&mut harness, "This request will send"));
+    // The popover is no menu: the field keeps its Enter.
+    harness.press(Key::Enter, Modifiers::NONE);
+    let sent: Vec<String> = asks(&harness)
+        .into_iter()
+        .map(|(_, _, line)| line)
+        .collect();
+    assert_eq!(sent, ["covers"]);
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.sent, None);
+    assert!(matches!(ask.phase, AskPhase::Waiting { .. }));
+    assert!(!says(&mut harness, "This request will send"));
+}
+
+#[test]
+fn a_click_outside_closes_what_is_sent() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    assert!(says(&mut harness, "This request will send"));
+    click_the_script(&mut harness);
+    assert_eq!(sql(&harness, tab, id).ask.as_ref().unwrap().sent, None);
+    assert!(!says(&mut harness, "This request will send"));
+}
+
+#[test]
+fn what_is_sent_names_the_model_its_request_was_prepared_for() {
+    let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    // Settings change while the session works it out: what shows is
+    // what the request was prepared with.
+    harness.app.settings.ai_model = Some("claude-other".into());
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    assert!(says(&mut harness, "Anthropic · claude-opus-5-5"));
+    assert!(!says(&mut harness, "Anthropic · claude-other"));
+}
+
+#[test]
+fn a_held_y_on_the_card_copies_once_and_types_nothing() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    let previewed = board_previewed();
+    let body = previewed.payload.clone();
+    previewed_as(&mut harness, request, Ok(previewed));
+    // Held: egui reads the key down sent again without a release as its
+    // repeat, and the window types a y with each.
+    let down = || {
+        vec![
+            crate::testing::key(Key::Y, Modifiers::NONE),
+            egui::Event::Text("y".into()),
+        ]
+    };
+    harness.frame(down());
+    harness.settle();
+    assert_eq!(harness.copied.as_deref(), Some(body.as_str()));
+    harness.copied = None;
+    harness.frame(down());
+    harness.frame(down());
+    harness.frame(vec![crate::testing::release(Key::Y, Modifiers::NONE)]);
+    harness.settle();
+    // No second copy, and no y in the request.
+    assert_eq!(harness.copied, None);
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.line, "covers");
+    assert!(matches!(
+        ask.sent,
+        Some(crate::model::WhatIsSent::Shown { .. })
+    ));
+}
+
+#[test]
+fn a_held_y_whose_repeats_come_in_one_frame_types_nothing() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    let down = || {
+        vec![
+            crate::testing::key(Key::Y, Modifiers::NONE),
+            egui::Event::Text("y".into()),
+        ]
+    };
+    harness.frame(down());
+    harness.settle();
+    harness.copied = None;
+    // A slow frame: two repeats of the held key, each with its y.
+    harness.frame([down(), down()].concat());
+    harness.frame(vec![crate::testing::release(Key::Y, Modifiers::NONE)]);
+    harness.settle();
+    assert_eq!(harness.copied, None);
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.line, "covers");
+    assert!(matches!(
+        ask.sent,
+        Some(crate::model::WhatIsSent::Shown { .. })
+    ));
+}
+
+#[test]
+fn a_y_pasted_beside_goes_to_the_line_whole() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers ");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    harness.frame(vec![
+        crate::testing::key(Key::Y, Modifiers::NONE),
+        egui::Event::Text("y".into()),
+        egui::Event::Paste("ear".into()),
+    ]);
+    harness.settle();
+    // Nothing copied: the line has all of it, and the card closed.
+    assert_eq!(harness.copied, None);
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.line, "covers year");
+    assert_eq!(ask.sent, None);
+}
+
+/// Where the editor's request goes, as it is prepared on the fixture:
+/// the default model, and SQLite's `main`.
+fn prepared_for() -> crate::model::SentTo {
+    crate::model::SentTo {
+        model: crate::assistant::DEFAULT_MODEL.into(),
+        home: "main".into(),
+        script: Some(1),
+    }
+}

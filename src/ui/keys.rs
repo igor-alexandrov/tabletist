@@ -912,6 +912,17 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             {
                 actions.push(Action::AskAi { tab, sql_tab });
             }
+            // "What is sent?", from the Ask field alone: in the script the
+            // chord is not read, and is the editor's. A fresh press: held,
+            // it asks the session once.
+            if asking && on(input, Command::WhatIsSent, Scope::SqlEditor).fresh {
+                actions.push(Action::ShowWhatIsSent { tab, sql_tab });
+            }
+            // Omarchy's card of what is sent, over the `ask>` line: its
+            // copy key comes before the line's letters.
+            if asking && sent_card_shows(app, tab, sql_tab) {
+                sent_card_keys(input, (tab, sql_tab), (keymap, layout), &mut actions);
+            }
             // The chord that formats the script, in the looks that have
             // one: Omarchy's key is a letter, read with the letters.
             if on(input, Command::Format, Scope::SqlEditor).fresh {
@@ -2049,6 +2060,72 @@ fn suggestion_keys(
     }
     if fresh(Command::DiscardAi) {
         actions.push(Action::DiscardAi { tab, sql_tab });
+    }
+}
+
+/// Whether Omarchy's card of what is sent shows what the request of
+/// `sql_tab` would send: its copy key is read then, and the line's
+/// letter otherwise.
+fn sent_card_shows(app: &App, tab: ConnTabId, sql_tab: TabId) -> bool {
+    app.workspace(tab)
+        .and_then(|workspace| workspace.sql_tab(sql_tab))
+        .and_then(|sql| sql.ask.as_ref())
+        .is_some_and(|ask| matches!(ask.sent, Some(crate::model::WhatIsSent::Shown { .. })))
+}
+
+/// The keys of Omarchy's card of what is sent, read before the `ask>`
+/// line under it. Its copy letter, typed fresh, copies the body the card
+/// shows; held, it does nothing more, though a slow frame may bring
+/// several of its repeats. Either way what it typed is the card's, not
+/// the request's. A frame that typed anything besides the letter, or
+/// pasted or composed text, is the line's: its change closes the card.
+fn sent_card_keys(
+    input: &mut egui::InputState,
+    (tab, sql_tab): (ConnTabId, TabId),
+    (keymap, layout): (&Keymap, Layout),
+    actions: &mut Vec<Action>,
+) {
+    let when = crate::keymap::When::SentCard;
+    let copies =
+        |text: &str| prompt_letter(keymap, layout, when, text) == Some(Command::CopyAskPayload);
+    let mut texts = input
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            egui::Event::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .peekable();
+    if texts.peek().is_none() || !texts.all(copies) {
+        return;
+    }
+    // A paste or a composed text beside the letter is the line's too:
+    // taking the letter would leave the rest without it.
+    let edits = input
+        .events
+        .iter()
+        .any(|event| matches!(event, egui::Event::Paste(_) | egui::Event::Ime(_)));
+    if edits {
+        return;
+    }
+    // Fresh where a key went down that is not a repeat, or no key event
+    // came with the letter.
+    let downs = || {
+        input.events.iter().filter_map(|event| match event {
+            egui::Event::Key {
+                pressed: true,
+                repeat,
+                ..
+            } => Some(*repeat),
+            _ => None,
+        })
+    };
+    let fresh = downs().any(|repeat| !repeat) || downs().next().is_none();
+    input
+        .events
+        .retain(|event| !matches!(event, egui::Event::Text(_)));
+    if fresh {
+        actions.push(Action::CopyAskPayload { tab, sql_tab });
     }
 }
 
