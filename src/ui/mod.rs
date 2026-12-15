@@ -118,6 +118,9 @@ pub mod history;
 #[cfg(test)]
 mod history_tests;
 pub mod host_key_prompt;
+pub mod id_time;
+#[cfg(test)]
+mod id_time_tests;
 #[cfg(test)]
 mod indent_settings_tests;
 #[cfg(test)]

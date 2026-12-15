@@ -39,6 +39,16 @@ reads hex (`#3a7bd5`, with three, four, six or eight digits), `rgb()` and
 allows. The whole value has to be the color, and a name such as `red` gets
 no swatch. The text itself stays as it is stored.
 
+A UUIDv7 or a ULID holds the moment it was made. Hold the pointer over one,
+in a table or a SQL result, to read it: `Created 13 Dec 2026, 09:30 · 3 days
+ago`. The [row panel](#the-row-panel) says the same under the value, without
+the pointer. The time is in the zone of the
+[Time zone for timestamptz](/tabletist/settings-window/#time-zone-for-timestamptz)
+setting, on every database. A UUIDv7 is recognized in a UUID column, as text
+with its hyphens, and as 16 bytes. A ULID is recognized as text of 26
+characters whose time is 2016 or later. UUIDs of other versions say nothing:
+the older ones that hold a time, versions 1 and 6, are not read.
+
 <a class="shot" href="/tabletist/assets/images/macos-table.webp"><img src="/tabletist/assets/images/macos-table.webp" alt="A table's data grid sorted by a column, with a row open in the row panel beside it" width="2560" height="1600" loading="lazy"></a>
 
 - **Pages.** The grid loads 1,000 rows at a time unless you change
@@ -131,6 +141,9 @@ From the keyboard, press :key[Right]{omarchy="`l`"} on a JSON field to go into i
 :look[In the macOS and Windows looks, Shift+F10 opens its menu.]{all}:look[:key[Shift+F10] opens its menu.]{mac win linux}
 
 A foreign key has a link next to it that opens the row it points to.
+
+Under a UUIDv7 or a ULID the panel says when it was made, as
+[the grid](#the-data-grid) does under the pointer.
 
 ## Structure
 
