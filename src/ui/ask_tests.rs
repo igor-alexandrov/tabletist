@@ -3184,8 +3184,9 @@ fn readings_saved(harness: &Harness) -> Option<serde_json::Value> {
     })
 }
 
+/// Deleting the connection drops its readings, in memory and in the file.
 #[test]
-fn a_pick_is_saved_for_the_connection_and_goes_with_it() {
+fn a_pick_is_saved_for_the_connection_and_deleting_the_connection_drops_it() {
     let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
     let (tab, _) = questioned(&mut harness);
     harness.press(Key::Enter, Modifiers::NONE);
@@ -3193,10 +3194,11 @@ fn a_pick_is_saved_for_the_connection_and_goes_with_it() {
     let conn = conn_of(&harness, tab);
     let saved = readings_saved(&harness).expect("the readings were saved");
     assert_eq!(saved[&conn][0]["reading"], PUBLISHED_ON);
+    assert!(harness.app.readings.contains_key(&conn));
     let id = harness.app.workspace(tab).unwrap().conn_id.clone();
     harness.app.apply(Action::DeleteConnection(id));
     harness.settle();
-    assert!(harness.app.readings_of(&conn).is_empty());
+    assert!(!harness.app.readings.contains_key(&conn));
     let saved = readings_saved(&harness).expect("saved again");
     assert!(saved.get(&conn).is_none(), "{saved}");
 }
