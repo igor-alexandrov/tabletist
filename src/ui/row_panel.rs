@@ -1229,7 +1229,9 @@ fn draw(
                 }
             }
             let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
+            let created = crate::ui::id_time::Skin::of(workspace, &look, locale);
             let skin = FieldSkin {
+                created: &created,
                 look: &look,
                 palette: &palette,
                 locale,
@@ -1515,6 +1517,8 @@ struct FieldSkin<'a> {
     fresh: Option<&'a Fresh>,
     /// The engine a document's paths are written for.
     engine: crate::json_part::Engine,
+    /// Says when an identifier was made, under its value.
+    created: &'a crate::ui::id_time::Skin<'a>,
 }
 
 /// What is pending in the column `col` of the row `texts` is of.
@@ -1741,6 +1745,11 @@ fn field(
         );
     }
     if let Some(words) = &info.doubt {
+        said = format!("{said}, {words}");
+    }
+    // When the identifier the field shows was made.
+    let created = skin.created.created(value);
+    if let Some(words) = &created {
         said = format!("{said}, {words}");
     }
     if let Some(reason) = &locked {
@@ -2082,6 +2091,15 @@ fn field(
             )
         }
     };
+    // Not under what stands for the value while the grid edits its cell.
+    if let (Some(words), true) = (&created, part != Part::InGrid) {
+        ui.add_space(if look.terminal { 2.0 } else { 3.0 });
+        let width = ui.available_width();
+        Text::one(look, caption(look), words, palette.dim)
+            .wrap(width)
+            .layout(ui.ctx())
+            .label(ui);
+    }
     // An edit of a locked field was asked for here: it says why, under
     // its value, until the selection moves. Brought into view once. A
     // field that is not locked says what was refused of it: a NULL, where

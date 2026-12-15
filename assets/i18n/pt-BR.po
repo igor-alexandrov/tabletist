@@ -34,13 +34,13 @@ msgid "yesterday"
 msgstr "ontem"
 
 #: crates/tabletist-core/src/connections.rs
-#: crates/tabletist-core/src/recents.rs
+#: crates/tabletist-core/src/recents.rs src/ui/id_time.rs
 #, rust-format
 msgid "{n} h ago"
 msgstr "há {n} h"
 
 #: crates/tabletist-core/src/connections.rs
-#: crates/tabletist-core/src/recents.rs
+#: crates/tabletist-core/src/recents.rs src/ui/id_time.rs
 #, rust-format
 msgid "{n} min ago"
 msgstr "há {n} min"
@@ -7724,6 +7724,32 @@ msgid ""
 msgstr ""
 "{host}:{port} tem uma chave que este computador nunca viu. Compare a "
 "impressão digital dela com a do servidor antes de confiar."
+
+#. Translators: when the row's identifier (a UUIDv7, a ULID) was
+#. made: "Created 13 Dec 2026, 09:30 · 3 days ago".
+#: src/ui/id_time.rs
+#, rust-format
+msgid "Created {day}, {time} · {ago}"
+msgstr "Criado em {day}, {time} · {ago}"
+
+#: src/ui/id_time.rs
+msgctxt "date line"
+msgid "just now"
+msgstr "agora mesmo"
+
+#: src/ui/id_time.rs
+#, rust-format
+msgid "{count} month ago"
+msgid_plural "{count} months ago"
+msgstr[0] "há {count} mês"
+msgstr[1] "há {count} meses"
+
+#: src/ui/id_time.rs
+#, rust-format
+msgid "{count} year ago"
+msgid_plural "{count} years ago"
+msgstr[0] "há {count} ano"
+msgstr[1] "há {count} anos"
 
 #: src/ui/json_view.rs
 msgid "(Copy gives the whole value.)"

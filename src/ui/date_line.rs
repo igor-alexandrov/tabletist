@@ -119,7 +119,7 @@ fn short_day(date: Date, locale: Locale) -> String {
 }
 
 /// "15 Jan 2025", «15 янв. 2025»: a day of another year.
-fn dated_day(date: Date, locale: Locale) -> String {
+pub(super) fn dated_day(date: Date, locale: Locale) -> String {
     crate::i18n::fill(
         // Translators: a day of another year, as the date line says it.
         &pgettext(locale, "date line", "{day} {month} {year}"),
@@ -148,7 +148,7 @@ fn time_words(time: Time, digits: u8, seconds: bool) -> String {
 }
 
 /// "today", "tomorrow", "in 6 days", "3 days ago".
-fn days_words(days: i64, locale: Locale) -> String {
+pub(super) fn days_words(days: i64, locale: Locale) -> String {
     match days {
         0 => tr(locale, msgid("today")),
         1 => tr(locale, msgid("tomorrow")),

@@ -27,6 +27,7 @@ pub mod font_files;
 pub mod format;
 pub mod history;
 pub mod i18n;
+pub mod ids;
 pub mod json;
 pub mod json_part;
 pub mod key_picker;

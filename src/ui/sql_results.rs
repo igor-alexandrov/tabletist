@@ -234,6 +234,8 @@ struct Place<'a> {
     fit: data_view::Fit,
     /// The zone a value with an offset is shown in.
     zone: Option<&'a jiff::tz::TimeZone>,
+    /// Says when an identifier in a cell was made.
+    created: &'a crate::ui::id_time::Skin<'a>,
     /// Whose error codes the results read.
     driver: tabletist_db::Driver,
     /// The write a database refused in the last run, when that run was
@@ -271,6 +273,7 @@ fn draw(ui: &mut Ui, paint: Paint, tab: ConnTabId, from: &Results<'_>, actions: 
         sql,
         fit: data_view::Fit::of(workspace, settings, paint.layout()),
         zone: workspace.zone_shown(),
+        created: &crate::ui::id_time::Skin::of(workspace, &look, locale),
         driver: workspace.driver,
         blocked: blocked(workspace, sql),
         links: Links::of(workspace, sql),
@@ -2216,6 +2219,7 @@ fn results(ui: &mut Ui, run: &SqlRun, place: &Place<'_>, env: &Env<'_>, actions:
         sql,
         fit,
         zone,
+        created,
         keys,
         grid: grid_look,
         ..
@@ -2346,6 +2350,7 @@ fn results(ui: &mut Ui, run: &SqlRun, place: &Place<'_>, env: &Env<'_>, actions:
         look: *look,
     };
     let menu_rows = |ui: &mut egui::Ui, _| crate::ui::copy_as::context_rows(ui, paint, true, None);
+    let about = |at: crate::model::CellPos| created.created(rows.get(at.row)?.get(at.col)?);
     let output = grid::show(
         &mut child,
         id,
@@ -2356,6 +2361,7 @@ fn results(ui: &mut Ui, run: &SqlRun, place: &Place<'_>, env: &Env<'_>, actions:
             block,
             said: said.as_deref(),
             menu: Some(grid::Menu(&menu_rows)),
+            about: Some(grid::About(&about)),
         },
         keys,
         palette,
