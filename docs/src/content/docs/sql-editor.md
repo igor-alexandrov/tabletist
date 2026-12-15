@@ -263,8 +263,7 @@ answer goes under it.
 Where a word of the request reads two ways (*published* could be the
 publication date or the day the row was added), the assistant asks
 which one you mean instead of writing a statement, and nothing lands in
-the script. Pick a reading with :look[:key[Up] and :key[Down] (`j` and `k` in the Omarchy look)]{all}:look[:key[Up] and :key[Down], or a click]{mac win linux}:look[`j` and `k`]{omarchy}
-and :key[Enter]:look[ or **Continue**]{mac win linux}: the same request goes again
+the script. Pick a reading with :look[:key[Up] and :key[Down] (`j` and `k` in the Omarchy look) and :key[Enter], or on macOS, Windows and Linux with **Continue** or a click on the reading]{all}:look[:key[Up] and :key[Down] then :key[Enter] or **Continue**, or a click on the reading]{mac win linux}:look[`j` and `k` then :key[Enter]]{omarchy}: the same request goes again
 with your pick. :key[Esc] drops the question and gives you the line
 back, to say it in other words.
 

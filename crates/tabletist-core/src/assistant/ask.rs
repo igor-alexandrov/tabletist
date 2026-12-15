@@ -325,7 +325,10 @@ pub fn ask(base: &str, key: &str, asked: &Asked, timeout: Duration) -> Result<An
     let mut choices = shaped.choices;
     choices.truncate(MAX_CHOICES);
     let unwritten = shaped.sql.trim().is_empty();
-    let question = (unwritten && choices.len() >= 2).then(|| {
+    // A question names the words it asks about: a pick with no phrase
+    // could never be matched to a later request.
+    let named = !shaped.phrase.trim().is_empty();
+    let question = (unwritten && named && choices.len() >= 2).then(|| {
         Box::new(Question {
             phrase: shaped.phrase,
             says: shaped.question.clone(),
@@ -684,6 +687,17 @@ mod tests {
     fn a_question_with_one_choice_is_no_question() {
         let text = r#"{"sql":"","says":"","assumed":[],"changes_data":false,
             "phrase":"published","question":"Which one?","choices":[{"reading":"a.b","note":""}]}"#;
+        let (answer, _) = served(ok(&said(text)), &asked());
+        let answer = answer.unwrap();
+        assert!(answer.question.is_none());
+        assert_eq!(answer.says, "Which one?");
+    }
+
+    #[test]
+    fn a_question_that_names_no_words_is_no_question() {
+        let text = r#"{"sql":"","says":"","assumed":[],"changes_data":false,
+            "phrase":"  ","question":"Which one?",
+            "choices":[{"reading":"a.b","note":""},{"reading":"a.c","note":""}]}"#;
         let (answer, _) = served(ok(&said(text)), &asked());
         let answer = answer.unwrap();
         assert!(answer.question.is_none());
