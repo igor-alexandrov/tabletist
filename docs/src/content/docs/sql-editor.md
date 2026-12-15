@@ -198,10 +198,12 @@ typed), or is what you typed already, :key[Enter] stays a line break.
 **Ask**:look[ (Cmd/Ctrl+K; Ctrl+K in the Omarchy look)]{all}:look[ (:key[Mod+K])]{mac win linux}:look[ (:key[Ctrl+K], with the keyboard in the script)]{omarchy} opens a line :look[under the toolbar (in the Omarchy look, an `ask>` line at the foot of the editor)]{all}:look[under the toolbar]{mac win linux}:look[at the foot of the editor, `ask>`,]{omarchy} where you describe the
 query you want in plain words. :key[Enter] sends it to the assistant, and :key[Esc]
 closes the line, or cancels a request that is still out. The answer is
-written under your script as a block marked in green, with a sentence
-saying what it does and what the assistant assumed. A reading that is
-only a guess is marked as one. Nothing runs by itself, and the script
-you had is not changed.
+written after the statement your cursor was in when you sent the
+request, after an empty line (under the script when that statement is
+the last), as a block marked in green. A card under the block says what
+it does and what the assistant assumed, and the lines after the block
+move down to make room for it. A reading that is only a guess is marked
+as one. Nothing runs by itself, and the script you had is not changed.
 
 :look[On macOS, Windows and Linux a **Context** line under the field names the tables your words and your script mention.]{all}:look[A **Context** line under the field names the tables your words and your script mention.]{mac win linux} What is sent is your request, the whole script in the editor, and the
 schema: the columns and keys of the tables you name, and the names of

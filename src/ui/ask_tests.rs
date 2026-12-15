@@ -3371,3 +3371,126 @@ fn a_pick_is_saved_for_the_connection_and_deleting_the_connection_drops_it() {
     let saved = readings_saved(&harness).expect("saved again");
     assert!(saved.get(&conn).is_none(), "{saved}");
 }
+
+/// Two statements: a block asked for with the cursor in the first lands
+/// between them.
+const TWO: &str = "select 1;\nselect 3;";
+/// [`TWO`] with the block after its first statement: the block is line 3,
+/// and `select 3;` line 4, from its 21st character.
+const BETWEEN: &str = "select 1;\n\nselect 2;\nselect 3;";
+
+/// The number the gutter writes for the 1-based `line`, absolute, in the
+/// look: Omarchy writes a suggested line's with a `+` before it.
+fn number(harness: &Harness, line: usize, suggested: bool) -> String {
+    match suggested && harness.app.look.terminal {
+        true => format!("+ {line}"),
+        false => line.to_string(),
+    }
+}
+
+/// Where the node that reads `text` sits, whatever it is: the card's
+/// sentence is a label in the Mac's look, and text in Omarchy's.
+fn said_at(tree: &egui::accesskit::TreeUpdate, text: &str) -> Option<egui::Rect> {
+    let (_, node) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label().or_else(|| node.value()) == Some(text))?;
+    let rect = node.bounds()?;
+    Some(egui::Rect::from_min_max(
+        egui::pos2(rect.x0 as f32, rect.y0 as f32),
+        egui::pos2(rect.x1 as f32, rect.y1 as f32),
+    ))
+}
+
+#[test]
+fn a_block_lands_after_the_cursors_statement_with_its_card_in_a_gap_under_it() {
+    for look in looks() {
+        for wraps in [false, true] {
+            let (mut harness, tab, id) = editor(look, Driver::Sqlite, TWO);
+            harness.app.settings.line_numbers = Some(crate::settings::LineNumbers::Absolute);
+            harness.app.settings.wrap = wraps;
+            put_cursor(&mut harness, tab, id, 0);
+            suggest(&mut harness, BLOCK);
+            let at = format!("terminal {}, wraps {wraps}", look.terminal);
+            assert_eq!(sql(&harness, tab, id).text, BETWEEN, "{at}");
+            let tree = harness.settle();
+            let card = said_at(&tree, "What it does.").expect("the card's sentence");
+            let block = harness.painted_rect(&number(&harness, 3, true));
+            let block = block.expect("the block's number");
+            let after = harness.painted_rect(&number(&harness, 4, false));
+            let after = after.expect("the next line's number");
+            // The block, then its card, then the line after it.
+            assert!(block.bottom() <= card.top(), "{at}: {block:?} {card:?}");
+            assert!(after.top() >= card.bottom(), "{at}: {after:?} {card:?}");
+            // Discard takes out what went in: the script is as it was.
+            harness.app.apply(Action::DiscardAi { tab, sql_tab: id });
+            assert_eq!(sql(&harness, tab, id).text, TWO, "{at}");
+        }
+    }
+}
+
+#[test]
+fn a_press_in_the_gap_around_the_card_keeps_the_caret_and_the_keyboard() {
+    for look in looks() {
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, TWO);
+        harness.app.settings.line_numbers = Some(crate::settings::LineNumbers::Absolute);
+        put_cursor(&mut harness, tab, id, 0);
+        suggest(&mut harness, BLOCK);
+        let caret = sql(&harness, tab, id).cursor;
+        let tree = harness.settle();
+        let card = said_at(&tree, "What it does.").expect("the card's sentence");
+        let block = harness.painted_rect(&number(&harness, 3, true)).unwrap();
+        // Just over the card's sentence, under the block's line: in the
+        // gap, over the text's side.
+        assert!(block.bottom() < card.top() - 3.0);
+        let pos = egui::pos2(card.left() + 2.0, card.top() - 3.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        harness.frame(vec![egui::Event::PointerMoved(pos)]);
+        harness.frame(vec![press(true)]);
+        harness.frame(vec![press(false)]);
+        harness.settle();
+        let editor = sql(&harness, tab, id);
+        assert_eq!(editor.cursor, caret, "terminal {}", look.terminal);
+        assert!(editor.suggested().is_some());
+        assert!(editor_has_keyboard(&harness, tab, id));
+    }
+}
+
+/// A guard more than a test of the gap itself, which `sql_gaps`' own
+/// tests move the caret over: the keys still go from line to line with
+/// the card between them.
+#[test]
+fn the_caret_goes_over_the_gap_between_the_block_and_the_next_line() {
+    // The Mac's arrows, which go by the rows drawn.
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, TWO);
+    put_cursor(&mut harness, tab, id, 0);
+    suggest(&mut harness, BLOCK);
+    put_cursor(&mut harness, tab, id, 11);
+    harness.press(Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(sql(&harness, tab, id).cursor, 21);
+    harness.press(Key::ArrowUp, Modifiers::NONE);
+    assert_eq!(sql(&harness, tab, id).cursor, 11);
+    assert!(sql(&harness, tab, id).suggested().is_some());
+    // Omarchy's `j`, which goes by the script's lines.
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, TWO);
+    vim_mode(&mut harness, false);
+    put_cursor(&mut harness, tab, id, 0);
+    suggest(&mut harness, BLOCK);
+    assert!(!harness.vim_inserting());
+    put_cursor(&mut harness, tab, id, 11);
+    for (key, text, at) in [(Key::J, "j", 21), (Key::K, "k", 11)] {
+        harness.frame(vec![
+            crate::testing::key(key, Modifiers::NONE),
+            egui::Event::Text(text.into()),
+            crate::testing::release(key, Modifiers::NONE),
+        ]);
+        harness.settle();
+        assert_eq!(sql(&harness, tab, id).cursor, at, "{text}");
+    }
+    assert!(sql(&harness, tab, id).suggested().is_some());
+}
