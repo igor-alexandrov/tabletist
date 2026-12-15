@@ -64,10 +64,53 @@ fn runs(tokens: &[Token], text: &str, palette: &Palette) -> Vec<(Range<usize>, C
         // The tokens cover the text; were one missing, its text is plain.
         push(at..token.range.start, palette.text);
         at = token.range.end;
-        push(token.range.clone(), color_of(token.kind, palette));
+        match asks(token, text) {
+            // A request's line: the `--` faint, the mark in the accent,
+            // the request dim.
+            true => {
+                let mark = token.range.start + "-- ".len();
+                let after = mark + '✦'.len_utf8();
+                push(token.range.start..mark, palette.faint);
+                push(mark..after, palette.accent);
+                push(after..token.range.end, palette.dim);
+            }
+            false => push(token.range.clone(), color_of(token.kind, palette)),
+        }
     }
     push(at..text.len(), palette.text);
     runs
+}
+
+/// Whether `token` of `text` is a request's comment (`ASKED`).
+fn asks(token: &Token, text: &str) -> bool {
+    token.kind == TokenKind::Comment
+        && text[token.range.clone()].starts_with(crate::app::ask::ASKED)
+}
+
+/// The lines (from 1) of `text` that are a request's line: their first
+/// code is a request's comment.
+fn asked_lines(tokens: &[Token], text: &str) -> Vec<usize> {
+    let mut lines = Vec::new();
+    let (mut line, mut first) = (1, true);
+    for token in tokens {
+        let said = &text[token.range.clone()];
+        let breaks = said.matches('\n').count();
+        if token.kind == TokenKind::Whitespace {
+            if breaks > 0 {
+                line += breaks;
+                first = true;
+            }
+            continue;
+        }
+        if first && asks(token, text) {
+            lines.push(line);
+        }
+        first = false;
+        // A break inside another token (a string, a block comment) moves
+        // the line on.
+        line += breaks;
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -86,6 +129,8 @@ pub(crate) struct Parsed {
     statements: Vec<Statement>,
     /// The script's tokens, for the completion list.
     pub(crate) tokens: Vec<Token>,
+    /// Its requests' lines (`asked_lines`).
+    asks: Vec<usize>,
 }
 
 /// `text` parsed, from egui's memory for the editor `id` when that is of
@@ -112,6 +157,7 @@ pub(crate) fn parsed(
         of,
         runs: runs(&tokens, text, palette),
         statements: sql::statements_from(text, &tokens),
+        asks: asked_lines(&tokens, text),
         tokens,
     });
     ctx.data_mut(|data| data.insert_temp(id, Arc::clone(&parsed)));
@@ -744,6 +790,7 @@ pub fn show(
         error: error_line,
         statement,
         block,
+        asks: &parsed.asks,
     };
     draw_lines(ui, &shown, &gutter, &place, &edited, &lines, false);
     actions
@@ -777,6 +824,7 @@ pub fn preview(
         error: None,
         statement: None,
         block: None,
+        asks: &[],
     };
     draw_lines(ui, &shown, &gutter, &place, &edited, &lines, true);
     // The rows as laid out, with the field's 8 above and under them.
@@ -1169,6 +1217,8 @@ struct Lines<'a> {
     error: Option<usize>,
     statement: Option<egui::Rangef>,
     block: Option<(RangeInclusive<usize>, egui::Rangef)>,
+    /// The requests' lines (from 1).
+    asks: &'a [usize],
 }
 
 /// Behind the text, the statement's band and bar and the cursor's line;
@@ -1220,6 +1270,18 @@ fn draw_lines(
     // And its bar is green, whatever statement the cursor is in.
     if let Some((_, y)) = &lines.block {
         behind.push(fill(across(bar, *y), palette.success));
+    }
+    // A request's line: on macOS a faint wash of the accent behind its
+    // text; in both looks the accent's bar beside it.
+    for &line in lines.asks {
+        let Some(y) = edited.span(lines.starts, &(line..=line)) else {
+            continue;
+        };
+        if !look.terminal {
+            let text = egui::Rangef::new(bar.max, pane.right());
+            behind.push(fill(across(text, y), palette.accent_faint));
+        }
+        behind.push(fill(across(bar, y), palette.accent));
     }
     ui.painter().set(place.backdrop, Shape::Vec(behind));
     // The numbers of the rows in sight, where the gutter has numbers.
@@ -2584,6 +2646,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_request_s_line_is_faint_marked_and_dim() {
+        let palette = Palette::light();
+        let text = "-- ✦ images\nselect 1; -- ✦ after a statement\n  -- ✦ again";
+        let tokens = sql::tokenize(Dialect::Sqlite, text);
+        let runs = runs(&tokens, text, &palette);
+        let colour = |part: &str| {
+            let at = text.find(part).unwrap();
+            runs.iter()
+                .find(|(range, _)| range.contains(&at))
+                .unwrap()
+                .1
+        };
+        assert_eq!(colour("--"), palette.faint);
+        assert_eq!(colour("✦"), palette.accent);
+        assert_eq!(colour("images"), palette.dim);
+        // One after a statement is coloured, but is no request's line.
+        assert_eq!(colour("after"), palette.dim);
+        assert_eq!(asked_lines(&tokens, text), vec![1, 3]);
+    }
     #[test]
     fn a_script_is_coloured_in_runs_that_cover_it() {
         let palette = Palette::light();
