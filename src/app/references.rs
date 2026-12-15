@@ -66,16 +66,22 @@ impl App {
             };
             let session = workspace.session;
             let at = shown(workspace);
-            let was = workspace.references.row.as_ref().map(|row| row.at);
-            if at != was {
+            // Listed again each frame, as the page holds them: the same row
+            // can hold other values where the keys point once a save or a
+            // conflict's answer wrote them into the page.
+            let keys = at.and_then(|at| listed(workspace, at));
+            let same = workspace.references.row.as_ref().is_some_and(|row| {
+                let kept = row.keys.iter().map(|(key, _)| key);
+                Some(row.at) == at && keys.as_ref().is_some_and(|keys| kept.eq(keys.iter()))
+            });
+            if !same {
                 if let Some(mut row) = workspace.references.row.take() {
                     let asked_on = row.session;
                     stopped.extend(row.give_up().into_iter().map(|request| (asked_on, request)));
                 }
-                workspace.references.row = at.and_then(|at| {
-                    let keys = listed(workspace, at)?;
-                    Some(Pointed::new(at, session, keys))
-                });
+                workspace.references.row = at
+                    .zip(keys)
+                    .map(|(at, keys)| Pointed::new(at, session, keys));
             }
             let wanted = conn.id == front && at.is_some_and(|at| counts(workspace, at));
             let references = &mut workspace.references;

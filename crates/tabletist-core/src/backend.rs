@@ -3540,7 +3540,7 @@ async fn run_session(
             panic!("a test has the session panic at {request:?}");
         }
         // A count that gave way has no answer yet: it runs again.
-        let mut again = false;
+        let mut again = None;
         let lost = match command {
             Command::ListSchemas { session, request } => {
                 let result = connection.list_schemas().await;
@@ -3682,8 +3682,12 @@ async fn run_session(
                 let cancelled = lock(&running).cancelled.contains(request);
                 let lost = lost_error(&result);
                 match result {
-                    // Stopped for what came after it, and still wanted.
-                    Err(Error::Cancelled) if gave_way && !cancelled => again = true,
+                    // Stopped for what came after it, and still wanted:
+                    // whether it is is asked again as the command ends,
+                    // under the lock a Cancel takes.
+                    Err(Error::Cancelled) if gave_way && !cancelled => {
+                        again = Some((*session, *request));
+                    }
                     result => outbox.emit(Event::CountedUpTo {
                         session: *session,
                         request: *request,
@@ -3855,10 +3859,25 @@ async fn run_session(
             | Command::Assistant(_) => None,
         };
         let ran = end.command.take();
-        if let Some(count) = ran.filter(|_| again) {
-            end.idle.push_front(count);
+        // Under the lock that ends the command: a Cancel that came since
+        // the count gave way is either seen here, or finds it queued again
+        // and skips it there.
+        let unwanted = {
+            let mut running = lock(&running);
+            let unwanted = again.filter(|(_, request)| running.cancelled.contains(request));
+            if let Some(count) = ran.filter(|_| again.is_some() && unwanted.is_none()) {
+                end.idle.push_front(count);
+            }
+            running.end_command();
+            unwanted
+        };
+        if let Some((session, request)) = unwanted {
+            outbox.emit(Event::CountedUpTo {
+                session,
+                request,
+                result: Err(Error::Cancelled),
+            });
         }
-        lock(&running).end_command();
         if let Some(error) = lost {
             end.fail_waiting(&error);
             outbox.emit(Event::Disconnected { session, error });

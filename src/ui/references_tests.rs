@@ -419,3 +419,33 @@ fn a_save_counts_again() {
     harness.settle();
     assert_eq!(asked(&harness).len(), 6);
 }
+
+/// A save or a conflict's answer can write other values into the row the
+/// panel shows, where it stands: the list is made again from them, and the
+/// counts of the old ones are stopped.
+#[test]
+fn a_row_whose_key_changes_in_place_is_counted_again() {
+    let (mut harness, tab, id) = publishers(Look::macos());
+    harness.app.apply(Action::ToggleReferences(tab));
+    harness.settle();
+    let first = asked(&harness);
+    assert_eq!(first.len(), 3);
+    let workspace = harness.app.workspace_mut(tab).unwrap();
+    let object = workspace.object_tab_mut(id).unwrap();
+    object.rows.value.as_mut().unwrap().rows[1][0] = Value::Int(42);
+    harness.settle();
+    assert!(
+        first
+            .iter()
+            .all(|(request, ..)| cancelled(&harness, *request))
+    );
+    let again = asked(&harness);
+    assert_eq!(again.len(), 6);
+    assert!(
+        again[3..].iter().all(|(_, _, value)| value == "42"),
+        "{again:?}"
+    );
+    // An answer for the old value is dropped.
+    answer(&mut harness, tab, first[0].0, rows(12));
+    assert!(!painted(&harness, "12"));
+}
