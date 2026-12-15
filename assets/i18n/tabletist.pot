@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 19:01-0500\n"
+"POT-Creation-Date: 2026-12-14 22:32-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1963,6 +1963,30 @@ msgid "Copy full payload"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Add a table to the request"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Take the added table out of the request"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Next table to add"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Previous table to add"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Add the highlighted table"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Close the tables to add"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Confirm production write"
 msgstr ""
 
@@ -3685,6 +3709,10 @@ msgid "Describe the query you want…"
 msgstr ""
 
 #: src/ui/ask.rs
+msgid "Refine the suggested statement"
+msgstr ""
+
+#: src/ui/ask.rs
 msgid "The provider refused the API key."
 msgstr ""
 
@@ -3731,7 +3759,7 @@ msgstr ""
 
 #: src/ui/ask.rs
 #, rust-format
-msgid "{enter} ask again · {esc} close"
+msgid "{enter} refine · {esc} close"
 msgstr ""
 
 #: src/ui/ask.rs
@@ -3757,12 +3785,43 @@ msgstr[1] ""
 msgid "Context"
 msgstr ""
 
+#: src/ui/ask.rs src/ui/connect_dialog/agents.rs
+#, rust-format
+msgid "Remove {name}"
+msgstr ""
+
 #: src/ui/ask.rs
 msgid "hidden tables and masked values are never sent"
 msgstr ""
 
 #: src/ui/ask.rs
 msgid "schema only"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "in context"
+msgstr ""
+
+#: src/ui/ask.rs
+msgctxt "an object's kind"
+msgid "table"
+msgstr ""
+
+#: src/ui/ask.rs
+msgctxt "an object's kind"
+msgid "view"
+msgstr ""
+
+#: src/ui/ask.rs src/ui/connect_dialog/agents.rs
+msgid "Table to add"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "+ table"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "No table holds that"
 msgstr ""
 
 #: src/ui/ask.rs
@@ -3807,6 +3866,18 @@ msgid "the editor's script · {n} line"
 msgid_plural "the editor's script · {n} lines"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n}, added"
+msgstr ""
+
+#. Translators: how many of a table's columns go, for a table the
+#. person added to the request: publishers (4, added by you).
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n}, added by you"
+msgstr ""
 
 #. Translators: {tables} is a list of tables, each with how many
 #. of its columns go: book_covers (6), publishers (4).
@@ -3916,6 +3987,10 @@ msgid "Discard"
 msgstr ""
 
 #: src/ui/ask.rs
+msgid "Refine…"
+msgstr ""
+
+#: src/ui/ask.rs
 msgid "This statement changes data. Accept it, then run it yourself."
 msgstr ""
 
@@ -4003,11 +4078,51 @@ msgid "≈ {tokens} tokens · anthropic · {model}"
 msgstr ""
 
 #: src/ui/ask.rs
+msgid "add table"
+msgstr ""
+
+#. Translators: a key hint: takes the table the person
+#. added last out of the request again.
+#: src/ui/ask.rs
+#, rust-format
+msgid "take out {name}"
+msgstr ""
+
+#: src/ui/ask.rs
 msgid "copy full payload"
 msgstr ""
 
 #: src/ui/ask.rs
 msgid "back to ask>"
+msgstr ""
+
+#. Translators: a key hint, what j/k do in the
+#. Explain menu: move between its modes.
+#: src/ui/ask.rs src/ui/explain_button.rs src/ui/group_list.rs
+#: src/ui/pane_hints.rs src/ui/picker.rs src/ui/plan_view.rs
+#: src/ui/quick_open.rs src/ui/settings/terminal.rs src/ui/sql_complete.rs
+#: src/ui/start.rs src/ui/workspace.rs
+msgid "move"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "add"
+msgstr ""
+
+#: src/ui/ask.rs src/ui/export.rs src/ui/start.rs src/ui/workspace.rs
+msgid "back"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid ""
+"hidden tables are not listed. an added table goes first and stays for this "
+"tab's next requests until ask> closes; {remove} in what is sent takes the "
+"last one added out."
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "no table holds that"
 msgstr ""
 
 #: src/ui/ask.rs
@@ -4565,10 +4680,6 @@ msgid "Tables loaded in the sidebar"
 msgstr ""
 
 #: src/ui/connect_dialog/agents.rs
-msgid "Table to add"
-msgstr ""
-
-#: src/ui/connect_dialog/agents.rs
 msgid "Add table…"
 msgstr ""
 
@@ -4623,11 +4734,6 @@ msgstr ""
 
 #: src/ui/connect_dialog/agents.rs
 msgid "not in this database"
-msgstr ""
-
-#: src/ui/connect_dialog/agents.rs
-#, rust-format
-msgid "Remove {name}"
 msgstr ""
 
 #: src/ui/connect_dialog/agents.rs
@@ -6410,15 +6516,6 @@ msgstr ""
 msgid "Explain the statement at the cursor"
 msgstr ""
 
-#. Translators: a key hint, what j/k do in the
-#. Explain menu: move between its modes.
-#: src/ui/explain_button.rs src/ui/group_list.rs src/ui/pane_hints.rs
-#: src/ui/picker.rs src/ui/plan_view.rs src/ui/quick_open.rs
-#: src/ui/settings/terminal.rs src/ui/sql_complete.rs src/ui/start.rs
-#: src/ui/workspace.rs
-msgid "move"
-msgstr ""
-
 #: src/ui/explain_button.rs
 #, rust-format
 msgid "{key} runs the ● one"
@@ -6923,10 +7020,6 @@ msgstr ""
 #: src/ui/export.rs src/ui/settings/terminal.rs
 #: src/ui/settings/updates_terminal.rs src/ui/workspace.rs
 msgid "copy"
-msgstr ""
-
-#: src/ui/export.rs src/ui/start.rs src/ui/workspace.rs
-msgid "back"
 msgstr ""
 
 #: src/ui/export.rs

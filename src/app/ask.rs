@@ -111,7 +111,70 @@ impl Listed {
             })
             .collect()
     }
+
+    /// The tables whose columns a request for `line` sends: the ones the
+    /// person `added` first, in the order they were added, then the ones
+    /// `line` and `script` name (`named`). No more than
+    /// [`context::MAX_TABLES`] that `sources` do not hide go, so an added
+    /// table is never the one dropped. One added that the tree no longer
+    /// lists is left out.
+    pub fn chosen(
+        &self,
+        added: &[ObjectRef],
+        line: &str,
+        script: &str,
+        sources: &Sources,
+    ) -> Vec<(ObjectRef, ObjectKind)> {
+        let counts = |object: &ObjectRef| !sources.hides_by_name(&object.schema, &object.name);
+        let added = added.iter().filter_map(|object| {
+            let mut known = self.known.iter();
+            known.find(|(known, _)| known == object).cloned()
+        });
+        let named = self.named(line, script, sources).into_iter();
+        let mut chosen: Vec<(ObjectRef, ObjectKind)> = Vec::new();
+        let mut counted = 0;
+        for (object, kind) in added.chain(named) {
+            if chosen.iter().any(|(already, _)| *already == object) {
+                continue;
+            }
+            if counts(&object) {
+                if counted == context::MAX_TABLES {
+                    continue;
+                }
+                counted += 1;
+            }
+            chosen.push((object, kind));
+        }
+        chosen
+    }
 }
+
+/// The rows "+ table" lists for `filter`: the tables and views of
+/// `offered` whose names hold it, in either case, the ones whose names
+/// start with it first, no more than [`PICKED`]; each with whether it is
+/// already among `tables`, the ones in context.
+pub(crate) fn picker_rows<'a>(
+    offered: &'a [(ObjectRef, ObjectKind)],
+    tables: &[ObjectRef],
+    filter: &str,
+) -> Vec<(&'a ObjectRef, ObjectKind, bool)> {
+    let filter = filter.trim().to_lowercase();
+    let holding = |starts: bool| {
+        let filter = &filter;
+        offered.iter().filter(move |(object, _)| {
+            let name = object.name.to_lowercase();
+            name.starts_with(filter.as_str()) == starts && name.contains(filter.as_str())
+        })
+    };
+    holding(true)
+        .chain(holding(false))
+        .take(PICKED)
+        .map(|(object, kind)| (object, *kind, tables.contains(object)))
+        .collect()
+}
+
+/// How many rows "+ table" lists at most.
+pub(crate) const PICKED: usize = 12;
 
 /// What the field's Context line says of a request for a line, before it
 /// is sent: the tables whose columns would go, and how many names beside
@@ -128,11 +191,16 @@ pub struct Context {
     /// name alone.
     pub home: String,
     pub tables: Vec<ObjectRef>,
+    /// Of `tables`, the ones the person added ("+ table").
+    pub added: Vec<ObjectRef>,
     /// The names that go beside `tables`.
     pub names: usize,
     /// Whether no setting hides a table or masks a column: the count is
     /// the count.
     pub exact: bool,
+    /// The tables and views "+ table" lists: every one known that no
+    /// setting hides by its name.
+    pub offered: Vec<(ObjectRef, ObjectKind)>,
 }
 
 #[cfg(test)]
@@ -142,17 +210,24 @@ thread_local! {
 }
 
 impl Context {
-    pub(crate) fn of(listed: &Listed, sources: &Sources, line: &str, script: &str) -> Self {
+    pub(crate) fn of(
+        listed: &Listed,
+        sources: &Sources,
+        added: &[ObjectRef],
+        line: &str,
+        script: &str,
+    ) -> Self {
         #[cfg(test)]
         CONTEXTS.with(|count| count.set(count.get() + 1));
         let shown = |object: &ObjectRef| !sources.hides_by_name(&object.schema, &object.name);
         // The request picks among every name and the session drops the
         // hidden ones: so does this.
-        let named = listed.named(line, script, sources).into_iter();
-        let tables: Vec<ObjectRef> = named
+        let chosen = listed.chosen(added, line, script, sources).into_iter();
+        let tables: Vec<ObjectRef> = chosen
             .map(|(object, _)| object)
             .filter(|object| shown(object))
             .collect();
+        let offered = listed.known.iter().filter(|(object, _)| shown(object));
         let names = listed
             .known
             .iter()
@@ -163,11 +238,17 @@ impl Context {
             .count();
         Self {
             home: listed.home.clone(),
+            added: added
+                .iter()
+                .filter(|object| tables.contains(object))
+                .cloned()
+                .collect(),
             tables,
             names,
             // The session drops names whenever it guards anything, a
             // masked column alone too.
             exact: !sources.guards_anything(),
+            offered: offered.cloned().collect(),
         }
     }
 }
@@ -177,6 +258,7 @@ impl Context {
 #[derive(PartialEq)]
 pub(crate) struct ContextOf {
     line: String,
+    added: Vec<ObjectRef>,
     script: crate::model::TextPrint,
     home: String,
     /// How many tables and views the tree lists, and a hash of their
@@ -188,7 +270,13 @@ pub(crate) struct ContextOf {
 impl ContextOf {
     /// Of `line` over `script` on `workspace`, under `sources`. It reads
     /// the script and the tree's names once, and copies neither.
-    fn new(workspace: &Workspace, sources: Sources, line: &str, script: &str) -> Self {
+    fn new(
+        workspace: &Workspace,
+        sources: Sources,
+        added: &[ObjectRef],
+        line: &str,
+        script: &str,
+    ) -> Self {
         use std::hash::{Hash as _, Hasher as _};
         let mut count = 0;
         // Each schema's hash is added to the others': the map's order is
@@ -206,6 +294,7 @@ impl ContextOf {
         }
         Self {
             line: line.to_owned(),
+            added: added.to_vec(),
             script: crate::model::TextPrint::of(script),
             home: home_of(workspace),
             tree: (count, tree),
@@ -243,12 +332,17 @@ fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool, unterminated:
     let start = sql.text.len();
     sql.text.push_str(&answer.sql);
     let end = sql.text.len();
-    let asked = sql.ask.take().map(|ask| ask.line).unwrap_or_default();
+    let (asked, tables) = sql
+        .ask
+        .take()
+        .map(|ask| (ask.line, ask.added))
+        .unwrap_or_default();
     sql.suggestion = Some(Suggestion {
         range: start..end,
         added: from..end,
         with: sql.text.clone(),
         asked,
+        tables,
         says: answer.says,
         assumed: answer.assumed,
         changes_data: answer.changes_data,
@@ -266,6 +360,30 @@ fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool, unterminated:
     }
     sql.completion = None;
     sql.completion_wanted = None;
+}
+
+/// Whether `result`, a statement that answers a field that refines the
+/// block `sql` suggests, takes the block's place: not where the script was
+/// typed in since, which made the block the person's.
+fn answer_replaces_block(sql: &SqlTab, result: &Result<AskAnswered, AskFailure>) -> bool {
+    let refines = sql.ask.as_ref().is_some_and(|ask| ask.refines);
+    let statement = matches!(result, Ok(answered) if !answered.answer.sql.trim().is_empty());
+    refines && statement && sql.suggested().is_some()
+}
+
+/// Takes the suggested block out of `sql`'s script with the newlines put
+/// before it, as Discard does, for the answer that refines it to go where
+/// it was. The script the editor last saw is kept for its undo.
+fn take_block_out(sql: &mut SqlTab) {
+    let Some(suggestion) = sql.suggestion.take() else {
+        return;
+    };
+    if sql.text.get(suggestion.added.clone()).is_none() {
+        return;
+    }
+    let before = sql.text.clone();
+    sql.text.replace_range(suggestion.added, "");
+    sql.pending_block.get_or_insert(before);
 }
 
 impl App {
@@ -287,31 +405,78 @@ impl App {
             Action::ShowWhatIsSent { tab, sql_tab } => self.show_what_is_sent(tab, sql_tab),
             Action::CloseWhatIsSent { tab, sql_tab } => self.close_what_is_sent(tab, sql_tab),
             Action::CopyAskPayload { tab, sql_tab } => self.copy_ask_payload(tab, sql_tab),
+            Action::PickAskTable { tab, sql_tab, open } => {
+                // Not while a request is out: what it sends is settled.
+                if let Some(ask) = self
+                    .sql_tab_mut(tab, sql_tab)
+                    .and_then(|sql| sql.ask.as_mut())
+                    .filter(|ask| !(open && matches!(ask.phase, AskPhase::Waiting { .. })))
+                {
+                    ask.picking = open.then(|| crate::model::Picking {
+                        focus: true,
+                        ..Default::default()
+                    });
+                    ask.focus = !open;
+                }
+            }
+            Action::AddAskTable {
+                tab,
+                sql_tab,
+                table,
+            } => self.change_added(tab, sql_tab, |added| {
+                if !added.contains(&table) {
+                    added.push(table);
+                }
+            }),
+            Action::RemoveAskTable {
+                tab,
+                sql_tab,
+                table,
+            } => self.change_added(tab, sql_tab, |added| added.retain(|kept| *kept != table)),
+            // Over a block, opening the field refines it.
+            Action::RefineAi { tab, sql_tab } => self.open_ask(tab, sql_tab),
             _ => {}
+        }
+    }
+
+    /// Changes the tables the open field of the SQL editor `id` added, and
+    /// closes its list: the keyboard goes back to the field. "What is
+    /// sent?", where it shows, is worked out again for them. Nothing
+    /// while the request is out: it went without the change.
+    fn change_added(
+        &mut self,
+        tab: ConnTabId,
+        id: TabId,
+        change: impl FnOnce(&mut Vec<ObjectRef>),
+    ) {
+        let Some(ask) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut()) else {
+            return;
+        };
+        // The list closes either way, and the keyboard goes back to the
+        // field, where Esc cancels a request that is out.
+        let listed = ask.picking.take().is_some();
+        ask.focus |= listed;
+        if matches!(ask.phase, AskPhase::Waiting { .. }) {
+            return;
+        }
+        change(&mut ask.added);
+        ask.focus = true;
+        if ask.sent.is_some() {
+            self.show_what_is_sent(tab, id);
         }
     }
 
     /// Opens the field, or gives the keyboard to one that is open. Not
     /// where the assistant is off, nor on a connection without SQL
-    /// (Redis), nor in the terminal look while a block is suggested. The
-    /// key is looked for where nothing has looked yet, and
-    /// an open field that waits for a line, or says no key is set up,
-    /// says what is known of the key now: one may have been set up in
-    /// Settings since.
+    /// (Redis). Opened while a block is suggested, it refines the block:
+    /// it starts with the request that brought it, and its answer takes
+    /// the block's place. The key is looked for where nothing has looked
+    /// yet, and an open field that waits for a line, or says no key is
+    /// set up, says what is known of the key now: one may have been set
+    /// up in Settings since.
     fn open_ask(&mut self, tab: ConnTabId, id: TabId) {
         let offered = |workspace| offered(&self.settings, workspace);
         if !self.workspace(tab).is_some_and(offered) {
-            return;
-        }
-        let terminal = self.look.terminal;
-        let Some(sql) = self.sql_tab_mut(tab, id) else {
-            return;
-        };
-        // The terminal look's line shows the request a block answers
-        // while the block is suggested: there is no asking again there
-        // until the block is accepted or dropped. Nothing changes, and
-        // the key is not looked for.
-        if terminal && sql.suggested().is_some() {
             return;
         }
         self.know_of_ai_key();
@@ -332,12 +497,17 @@ impl App {
                 }
             }
             None => {
-                sql.ask = Some(Ask {
-                    line: String::new(),
-                    phase,
-                    focus: true,
-                    sent: None,
-                });
+                // A refine starts from the request that brought the block,
+                // with the tables it added.
+                let refined = sql
+                    .suggested()
+                    .map(|suggestion| (suggestion.asked.clone(), suggestion.tables.clone()));
+                let refines = refined.is_some();
+                let (line, added) = refined.unwrap_or_default();
+                let mut ask = Ask::new(line, phase);
+                ask.added = added;
+                ask.refines = refines;
+                sql.ask = Some(ask);
             }
         }
     }
@@ -437,7 +607,7 @@ impl App {
         let named = workspace.server_version.value.as_deref();
         let engine = engine_name(Engine::of(workspace.driver, named));
         let listed = Listed::of(workspace);
-        let tables = listed.named(line, &sql.text, &sources);
+        let tables = listed.chosen(&ask.added, line, &sql.text, &sources);
         let (home, listed) = (listed.home.clone(), listed.names());
         let job = AskJob {
             base: self.assistant_url.clone(),
@@ -613,12 +783,12 @@ impl App {
         if sources.policy_unread {
             return None;
         }
-        let of = ContextOf::new(workspace, sources, &ask.line, &sql.text);
+        let of = ContextOf::new(workspace, sources, &ask.added, &ask.line, &sql.text);
         if let Some(kept) = kept.filter(|kept| kept.0 == of) {
             return Some(kept);
         }
         let listed = Listed::of(workspace);
-        let context = Context::of(&listed, &of.sources, &ask.line, &sql.text);
+        let context = Context::of(&listed, &of.sources, &ask.added, &ask.line, &sql.text);
         Some(std::sync::Arc::new((of, context)))
     }
 
@@ -652,6 +822,9 @@ impl App {
             let conn = workspace.conn_id.0.clone();
             let sql = workspace.sql_tabs_mut().find(waits)?;
             let shown = tab.id == front && active == Some(sql.id);
+            if answer_replaces_block(sql, &result) {
+                take_block_out(sql);
+            }
             // Whether the script's last statement has no `;` after it.
             let unterminated = dialect.is_some_and(|dialect| {
                 let statements = tabletist_db::sql::statements(dialect, &sql.text);
@@ -1068,7 +1241,7 @@ mod tests {
         let script = "select * from users;";
         // Nothing hidden: the line's tables first, then the script's, and
         // the one name left beside them, counted as it is.
-        let open = Context::of(&listed, &Sources::default(), line, script);
+        let open = Context::of(&listed, &Sources::default(), &[], line, script);
         assert_eq!(
             open.tables,
             [main("orders"), main("payments"), main("users")]
@@ -1088,7 +1261,7 @@ mod tests {
             }],
             policy_unread: false,
         };
-        let kept = Context::of(&listed, &sources, line, script);
+        let kept = Context::of(&listed, &sources, &[], line, script);
         assert_eq!(kept.tables, [main("payments"), main("users")]);
         assert_eq!((kept.names, kept.exact), (0, false));
         // A masked column and no hidden table: the session guards the
@@ -1107,7 +1280,7 @@ mod tests {
             administrator: Vec::new(),
             policy_unread: false,
         };
-        let masked = Context::of(&listed, &masks, line, script);
+        let masked = Context::of(&listed, &masks, &[], line, script);
         assert_eq!(masked.tables, open.tables);
         assert_eq!((masked.names, masked.exact), (1, false));
     }
@@ -2241,5 +2414,275 @@ mod tests {
         harness.app.apply(Action::SendAsk { tab, sql_tab: id });
         assert_eq!(asks(&harness).len(), 1);
         assert_eq!(sent_of(&harness, tab, id), None);
+    }
+
+    /// A SQL editor on the fixture connection whose schema lists
+    /// `active_users`, `orders` and `users`, with the assistant on.
+    fn listing_editor() -> (Harness, ConnTabId, TabId) {
+        let mut harness = Harness::new();
+        let tab = harness.connect_with(fixture_connection(), fixture_objects());
+        let id = editor_on(&mut harness, tab);
+        (harness, tab, id)
+    }
+
+    fn add(harness: &mut Harness, tab: ConnTabId, id: TabId, name: &str) {
+        let table = ObjectRef::new("main", name);
+        harness.app.apply(Action::AddAskTable {
+            tab,
+            sql_tab: id,
+            table,
+        });
+    }
+
+    #[test]
+    fn an_added_table_goes_first_and_stays_until_the_field_closes() {
+        let (mut harness, tab, id) = listing_editor();
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        add(&mut harness, tab, id, "users");
+        let main = |name: &str| ObjectRef::new("main", name);
+        let asked = ask(&mut harness, tab, id, "the orders");
+        let tables = |harness: &Harness| asks(harness).last().unwrap().2.tables.clone();
+        assert_eq!(
+            tables(&harness),
+            [
+                (main("users"), ObjectKind::Table),
+                (main("orders"), ObjectKind::Table)
+            ]
+        );
+        // An answer with no statement leaves the field, and the table
+        // goes with its next request too.
+        let mut words = answer("", false);
+        words.answer.says = "Which orders?".into();
+        answered(&mut harness, asked, Ok(words));
+        ask(&mut harness, tab, id, "the orders of last week");
+        assert_eq!(tables(&harness)[0].0, main("users"));
+        // Added twice, it goes once.
+        add(&mut harness, tab, id, "users");
+        let added = &sql(&harness, tab, id).ask.as_ref().unwrap().added;
+        assert_eq!(added, &[main("users")]);
+        // A new field starts with none.
+        harness.app.apply(Action::CloseAsk { tab, sql_tab: id });
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        assert!(
+            sql(&harness, tab, id)
+                .ask
+                .as_ref()
+                .unwrap()
+                .added
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_limit_of_tables_never_drops_an_added_one() {
+        let known: Vec<(ObjectRef, ObjectKind)> = (0..30)
+            .map(|at| (ObjectRef::new("main", format!("t{at}")), ObjectKind::Table))
+            .collect();
+        let listed = super::Listed {
+            home: "main".into(),
+            known,
+        };
+        let line: Vec<String> = (0..25).map(|at| format!("t{at}")).collect();
+        let added = [ObjectRef::new("main", "t29")];
+        let chosen = listed.chosen(
+            &added,
+            &line.join(" "),
+            "",
+            &tabletist_db::agent::Sources::default(),
+        );
+        assert_eq!(chosen.len(), crate::assistant::context::MAX_TABLES);
+        assert_eq!(chosen[0].0.name, "t29");
+        assert_eq!(chosen[1].0.name, "t0");
+        // A table the tree no longer lists is left out.
+        let gone = [ObjectRef::new("main", "dropped")];
+        let chosen = listed.chosen(&gone, "t1", "", &tabletist_db::agent::Sources::default());
+        assert_eq!(chosen.len(), 1);
+    }
+
+    #[test]
+    fn plus_table_s_list_opens_and_an_add_closes_it_and_reads_what_is_sent_again() {
+        let (mut harness, tab, id) = listing_editor();
+        let request = show(&mut harness, tab, id, "the orders");
+        came(&mut harness, request, Ok(previewed("{}")));
+        harness.app.apply(Action::PickAskTable {
+            tab,
+            sql_tab: id,
+            open: true,
+        });
+        let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert!(ask.picking.as_ref().is_some_and(|picking| picking.focus));
+        assert!(!ask.focus);
+        let before = previews(&harness).len();
+        add(&mut harness, tab, id, "users");
+        let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert!(ask.picking.is_none());
+        assert!(ask.focus, "the keyboard goes back to the line");
+        // "What is sent?" is read again, with the table.
+        let previews = previews(&harness);
+        assert_eq!(previews.len(), before + 1);
+        assert_eq!(previews.last().unwrap().2.tables[0].0.name, "users");
+        assert!(matches!(
+            sent_of(&harness, tab, id),
+            Some(WhatIsSent::Reading { .. })
+        ));
+        // Closed without a table, the list gives the keyboard back.
+        harness.app.apply(Action::PickAskTable {
+            tab,
+            sql_tab: id,
+            open: true,
+        });
+        harness.app.apply(Action::PickAskTable {
+            tab,
+            sql_tab: id,
+            open: false,
+        });
+        let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert!(ask.picking.is_none() && ask.focus);
+        // Taken out again.
+        harness.app.apply(Action::RemoveAskTable {
+            tab,
+            sql_tab: id,
+            table: ObjectRef::new("main", "users"),
+        });
+        assert!(
+            sql(&harness, tab, id)
+                .ask
+                .as_ref()
+                .unwrap()
+                .added
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn no_table_is_added_while_the_request_is_out() {
+        let (mut harness, tab, id) = listing_editor();
+        ask(&mut harness, tab, id, "the orders");
+        add(&mut harness, tab, id, "users");
+        let field = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert!(field.added.is_empty());
+        // Nor is the list opened then.
+        harness.app.apply(Action::PickAskTable {
+            tab,
+            sql_tab: id,
+            open: true,
+        });
+        let field = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert_eq!(field.picking, None);
+        assert!(field.focus);
+    }
+
+    #[test]
+    fn a_database_switch_takes_the_added_tables_out() {
+        let (mut harness, tab, id) = listing_editor();
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        add(&mut harness, tab, id, "users");
+        harness.app.apply(Action::PickAskTable {
+            tab,
+            sql_tab: id,
+            open: true,
+        });
+        harness
+            .app
+            .workspace_mut(tab)
+            .unwrap()
+            .forget_session_requests();
+        let field = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert!(field.added.is_empty());
+        assert_eq!(field.picking, None);
+        assert!(field.focus);
+    }
+
+    #[test]
+    fn refine_opens_the_field_with_the_last_request_and_the_answer_replaces_the_block() {
+        let (mut harness, tab, id) = editor();
+        sql_mut(&mut harness, tab, id).text = "select 1".into();
+        let asked = ask(&mut harness, tab, id, "the second one");
+        answered(&mut harness, asked, Ok(answer("SELECT 2;", false)));
+        let with_block = sql(&harness, tab, id).text.clone();
+        assert_eq!(with_block, "select 1\n;\n\nSELECT 2;");
+        harness.app.apply(Action::RefineAi { tab, sql_tab: id });
+        let ask_now = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert!(ask_now.refines);
+        assert_eq!(ask_now.line, "the second one");
+        sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().line = "the second one, twice".into();
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        let (session, request, job) = *asks(&harness).last().unwrap();
+        // The block goes with the script, as context.
+        assert_eq!(job.script, with_block);
+        answered(
+            &mut harness,
+            (session, request),
+            Ok(answer("SELECT 2, 2;", false)),
+        );
+        let editor = sql(&harness, tab, id);
+        // In the block's place, with the same newlines before it.
+        assert_eq!(editor.text, "select 1\n;\n\nSELECT 2, 2;");
+        assert_eq!(editor.ask, None);
+        let block = editor.suggested().expect("the answer is suggested");
+        assert_eq!(&editor.text[block.range.clone()], "SELECT 2, 2;");
+        assert_eq!(block.asked, "the second one, twice");
+        // Discarding it gives back the script as it was before either.
+        harness.app.apply(Action::DiscardAi { tab, sql_tab: id });
+        assert_eq!(sql(&harness, tab, id).text, "select 1");
+    }
+
+    #[test]
+    fn a_refine_sends_the_tables_its_block_s_request_added() {
+        let (mut harness, tab, id) = listing_editor();
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        add(&mut harness, tab, id, "users");
+        let asked = ask(&mut harness, tab, id, "the orders");
+        answered(&mut harness, asked, Ok(answer("SELECT 2;", false)));
+        harness.app.apply(Action::RefineAi { tab, sql_tab: id });
+        let users = ObjectRef::new("main", "users");
+        let added = &sql(&harness, tab, id).ask.as_ref().unwrap().added;
+        assert_eq!(added, std::slice::from_ref(&users));
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        let tables = asks(&harness).last().unwrap().2.tables.clone();
+        assert_eq!(tables.first(), Some(&(users, ObjectKind::Table)));
+    }
+
+    #[test]
+    fn a_refine_whose_block_was_typed_over_puts_its_answer_under_the_script() {
+        let (mut harness, tab, id) = editor();
+        sql_mut(&mut harness, tab, id).text = "select 1;".into();
+        let asked = ask(&mut harness, tab, id, "the second one");
+        answered(&mut harness, asked, Ok(answer("SELECT 2;", false)));
+        harness.app.apply(Action::RefineAi { tab, sql_tab: id });
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        let (session, request, _) = *asks(&harness).last().unwrap();
+        // Typed in while the request is out: the block is the person's.
+        sql_mut(&mut harness, tab, id).text.push_str(" -- mine");
+        answered(
+            &mut harness,
+            (session, request),
+            Ok(answer("SELECT 3;", false)),
+        );
+        assert_eq!(
+            sql(&harness, tab, id).text,
+            "select 1;\n\nSELECT 2; -- mine\n\nSELECT 3;"
+        );
+    }
+
+    #[test]
+    fn a_refine_that_brings_no_statement_leaves_the_block() {
+        let (mut harness, tab, id) = editor();
+        sql_mut(&mut harness, tab, id).text = "select 1;".into();
+        let asked = ask(&mut harness, tab, id, "the second one");
+        answered(&mut harness, asked, Ok(answer("SELECT 2;", false)));
+        harness.app.apply(Action::RefineAi { tab, sql_tab: id });
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        let (session, request, _) = *asks(&harness).last().unwrap();
+        let mut words = answer("", false);
+        words.answer.says = "It does that already.".into();
+        answered(&mut harness, (session, request), Ok(words));
+        let editor = sql(&harness, tab, id);
+        assert_eq!(editor.text, "select 1;\n\nSELECT 2;");
+        assert!(editor.suggested().is_some());
+        assert!(matches!(
+            editor.ask.as_ref().map(|ask| &ask.phase),
+            Some(AskPhase::Said(_))
+        ));
     }
 }

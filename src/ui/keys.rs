@@ -641,6 +641,14 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             .and_then(|workspace| workspace.sql_tab(id))
             .is_some_and(|sql| crate::ui::ask::has_keyboard(ctx, tab, sql))
     });
+    // Ask's "+ table" list is open: its moves (Omarchy's ctrl+p among
+    // them) are the list's, read in the view, and Quick open leaves them.
+    let ask_listing = sql.is_some_and(|(tab, id)| {
+        app.workspace(tab)
+            .and_then(|workspace| workspace.sql_tab(id))
+            .and_then(|sql| sql.ask.as_ref())
+            .is_some_and(|ask| ask.picking.is_some())
+    });
     // Space flips a boolean cell where the grid has the keys and the cell
     // can be edited. Everywhere else it is no key.
     let flips = object
@@ -924,9 +932,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 actions.push(Action::ShowWhatIsSent { tab, sql_tab });
             }
             // Omarchy's card of what is sent, over the `ask>` line: its
-            // copy key comes before the line's letters.
-            if asking && sent_card_shows(app, tab, sql_tab) {
-                sent_card_keys(input, (tab, sql_tab), (keymap, layout), &mut actions);
+            // keys come before the line's letters.
+            if asking && let Some(last) = sent_card_shows(app, tab, sql_tab) {
+                let keys = (&**keymap, layout);
+                sent_card_keys(input, (tab, sql_tab), keys, last, &mut actions);
             }
             // The chord that formats the script, in the looks that have
             // one: Omarchy's key is a letter, read with the letters.
@@ -1166,7 +1175,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 Action::ToggleFilterBar(active)
             });
         }
-        if on(input, Command::FindObject, Scope::Global).count > 0 {
+        if !ask_listing && on(input, Command::FindObject, Scope::Global).count > 0 {
             actions.push(Action::OpenQuickOpen);
         }
         if on(input, Command::ToggleSidebar, Scope::Global).count > 0 {
@@ -2068,40 +2077,55 @@ fn suggestion_keys(
     }
 }
 
-/// Whether Omarchy's card of what is sent shows what the request of
-/// `sql_tab` would send: its copy key is read then, and the line's
-/// letter otherwise.
-fn sent_card_shows(app: &App, tab: ConnTabId, sql_tab: TabId) -> bool {
-    app.workspace(tab)
+/// The table Omarchy's card of what is sent would take out of the
+/// request of `sql_tab`, while the card shows what it would send: the
+/// last one added, if any. `Some(None)` where the card shows and nothing
+/// was added; `None` where no card shows. Its keys are read then, and
+/// the line's letters otherwise.
+fn sent_card_shows(
+    app: &App,
+    tab: ConnTabId,
+    sql_tab: TabId,
+) -> Option<Option<tabletist_db::ObjectRef>> {
+    let ask = app
+        .workspace(tab)
         .and_then(|workspace| workspace.sql_tab(sql_tab))
-        .and_then(|sql| sql.ask.as_ref())
-        .is_some_and(|ask| matches!(ask.sent, Some(crate::model::WhatIsSent::Shown { .. })))
+        .and_then(|sql| sql.ask.as_ref())?;
+    let shown = matches!(ask.sent, Some(crate::model::WhatIsSent::Shown { .. }));
+    shown.then(|| ask.added.last().cloned())
 }
 
 /// The keys of Omarchy's card of what is sent, read before the `ask>`
-/// line under it. Its copy letter, typed fresh, copies the body the card
-/// shows; held, it does nothing more, though a slow frame may bring
+/// line under it: its copy letter copies the body the card shows, its
+/// `+` lists the tables to add, and its `x` takes out `last`, the table
+/// added last (with none, `x` is the line's). Typed fresh, a key does
+/// its work; held, it does nothing more, though a slow frame may bring
 /// several of its repeats. Either way what it typed is the card's, not
-/// the request's. A frame that typed anything besides the letter, or
+/// the request's. A frame that typed anything besides one of them, or
 /// pasted or composed text, is the line's: its change closes the card.
 fn sent_card_keys(
     input: &mut egui::InputState,
     (tab, sql_tab): (ConnTabId, TabId),
     (keymap, layout): (&Keymap, Layout),
+    last: Option<tabletist_db::ObjectRef>,
     actions: &mut Vec<Action>,
 ) {
     let when = crate::keymap::When::SentCard;
-    let copies =
-        |text: &str| prompt_letter(keymap, layout, when, text) == Some(Command::CopyAskPayload);
-    let mut texts = input
-        .events
-        .iter()
-        .filter_map(|event| match event {
-            egui::Event::Text(text) => Some(text.as_str()),
-            _ => None,
-        })
-        .peekable();
-    if texts.peek().is_none() || !texts.all(copies) {
+    let card = |text: &str| match prompt_letter(keymap, layout, when, text) {
+        Some(Command::RemoveAskTable) if last.is_none() => None,
+        Some(
+            command @ (Command::CopyAskPayload | Command::AddAskTable | Command::RemoveAskTable),
+        ) => Some(command),
+        _ => None,
+    };
+    let mut texts = input.events.iter().filter_map(|event| match event {
+        egui::Event::Text(text) => Some(text.as_str()),
+        _ => None,
+    });
+    let Some(command) = texts.next().and_then(card) else {
+        return;
+    };
+    if !texts.all(|text| card(text) == Some(command)) {
         return;
     }
     // A paste or a composed text beside the letter is the line's too:
@@ -2129,9 +2153,22 @@ fn sent_card_keys(
     input
         .events
         .retain(|event| !matches!(event, egui::Event::Text(_)));
-    if fresh {
-        actions.push(Action::CopyAskPayload { tab, sql_tab });
+    if !fresh {
+        return;
     }
+    actions.push(match (command, last) {
+        (Command::AddAskTable, _) => Action::PickAskTable {
+            tab,
+            sql_tab,
+            open: true,
+        },
+        (Command::RemoveAskTable, Some(table)) => Action::RemoveAskTable {
+            tab,
+            sql_tab,
+            table,
+        },
+        _ => Action::CopyAskPayload { tab, sql_tab },
+    });
 }
 
 /// Whether `event` puts text into the field that has the keyboard: typed

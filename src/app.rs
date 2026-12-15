@@ -2813,7 +2813,11 @@ impl App {
             | Action::SuggestionTypedOver { .. }
             | Action::ShowWhatIsSent { .. }
             | Action::CloseWhatIsSent { .. }
-            | Action::CopyAskPayload { .. } => self.ask_action(action),
+            | Action::CopyAskPayload { .. }
+            | Action::PickAskTable { .. }
+            | Action::AddAskTable { .. }
+            | Action::RemoveAskTable { .. }
+            | Action::RefineAi { .. } => self.ask_action(action),
             Action::FormatSql { tab, sql_tab } => {
                 if let Some(sql) = self.sql_tab_mut(tab, sql_tab) {
                     sql.format = true;

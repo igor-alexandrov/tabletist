@@ -224,6 +224,8 @@ pub enum When {
     /// Omarchy's card of what is sent shows over the `ask>` line, with
     /// what the request would send.
     SentCard,
+    /// "+ table"'s list of tables to add shows under the Ask field.
+    AskTables,
     /// The card of a refused write shows in Messages.
     RefusedWrite,
     /// The results offer Show all: a cut result shows.
@@ -794,6 +796,12 @@ commands! {
     DiscardAi = "discard_ai",
     WhatIsSent = "what_is_sent",
     CopyAskPayload = "copy_ask_payload",
+    AddAskTable = "add_ask_table",
+    RemoveAskTable = "remove_ask_table",
+    AskTableNext = "ask_table_next",
+    AskTablePrevious = "ask_table_previous",
+    AskTablePick = "ask_table_pick",
+    CloseAskTables = "close_ask_tables",
     // Prompts and dialogs.
     ConfirmProductionWrite = "confirm_production_write",
     CancelProductionWrite = "cancel_production_write",
@@ -1372,6 +1380,12 @@ impl Command {
             C::DiscardAi => info(msgid("Discard AI"), ANSWER, Ai),
             C::WhatIsSent => info(msgid("What is sent?"), "", Ai),
             C::CopyAskPayload => info(msgid("Copy full payload"), "", Ai),
+            C::AddAskTable => info(msgid("Add a table to the request"), "", Ai),
+            C::RemoveAskTable => info(msgid("Take the added table out of the request"), "", Ai),
+            C::AskTableNext => info(msgid("Next table to add"), "", Ai),
+            C::AskTablePrevious => info(msgid("Previous table to add"), "", Ai),
+            C::AskTablePick => info(msgid("Add the highlighted table"), "", Ai),
+            C::CloseAskTables => info(msgid("Close the tables to add"), "", Ai),
             C::ConfirmProductionWrite => info(
                 msgid("Confirm production write"),
                 "Confirm production write",
@@ -3064,6 +3078,39 @@ pub const BINDINGS: &[Binding] = {
         // is no letter of the `ask>` line under it. The card is a prompt
         // over the line: its letter is read as typed.
         bind(C::CopyAskPayload, PROMPT, NONE, keys(&[k("y")])).when(When::SentCard),
+        // Its `+` lists the tables to add, and its `x` takes the last one
+        // added out again.
+        bind(C::AddAskTable, PROMPT, NONE, keys(&[k("+")])).when(When::SentCard),
+        bind(C::RemoveAskTable, PROMPT, NONE, keys(&[k("x")])).when(When::SentCard),
+        // "+ table"'s list, read from its filter field.
+        bind(
+            C::AskTableNext,
+            PROMPT,
+            keys(&[k("down")]),
+            keys(&[k("ctrl+n"), k("down")]),
+        )
+        .when(When::AskTables),
+        bind(
+            C::AskTablePrevious,
+            PROMPT,
+            keys(&[k("up")]),
+            keys(&[k("ctrl+p"), k("up")]),
+        )
+        .when(When::AskTables),
+        bind(
+            C::AskTablePick,
+            PROMPT,
+            keys(&[k("enter")]),
+            keys(&[k("enter")]),
+        )
+        .when(When::AskTables),
+        bind(
+            C::CloseAskTables,
+            PROMPT,
+            keys(&[k("esc")]),
+            keys(&[k("esc")]),
+        )
+        .when(When::AskTables),
         // Prompts and dialogs.
         bind(
             C::ConfirmProductionWrite,
