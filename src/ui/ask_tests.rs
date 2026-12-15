@@ -3544,3 +3544,92 @@ fn a_block_that_ends_in_a_comment_has_its_card_under_its_own_last_line() {
         assert!(after.top() >= card.bottom(), "{at}: {after:?} {card:?}");
     }
 }
+
+/// Where the 1-based `line`'s number is painted, with absolute numbers.
+fn line_at(harness: &mut Harness, line: usize) -> egui::Rect {
+    harness.settle();
+    harness
+        .painted_rect(&line.to_string())
+        .unwrap_or_else(|| panic!("line {line}'s number"))
+}
+
+#[test]
+fn the_field_opens_in_a_gap_under_the_cursors_statement() {
+    for look in looks() {
+        let at = format!("terminal {}", look.terminal);
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, TWO);
+        harness.app.settings.line_numbers = Some(crate::settings::LineNumbers::Absolute);
+        put_cursor(&mut harness, tab, id, 0);
+        let (first, second) = (line_at(&mut harness, 1), line_at(&mut harness, 2));
+        type_ask(&mut harness, "covers");
+        let tree = harness.settle();
+        let field = said_at(&tree, "covers").expect("the field's line");
+        // Under the statement and over the line after it, which moved
+        // down; nothing over the script moved it.
+        assert_eq!(line_at(&mut harness, 1), first, "{at}");
+        let moved = line_at(&mut harness, 2);
+        assert!(first.bottom() <= field.top(), "{at}: {first:?} {field:?}");
+        assert!(moved.top() >= field.bottom(), "{at}: {moved:?} {field:?}");
+        assert!(moved.top() > second.top(), "{at}");
+        assert!(field_has_keyboard(&harness, tab, id), "{at}");
+        // Esc closes it, and its gap: the line is back where it was.
+        harness.press(Key::Escape, Modifiers::NONE);
+        assert_eq!(sql(&harness, tab, id).ask, None, "{at}");
+        assert_eq!(line_at(&mut harness, 2), second, "{at}");
+        assert!(editor_has_keyboard(&harness, tab, id), "{at}");
+    }
+}
+
+#[test]
+fn the_field_stays_under_its_statement_when_the_caret_moves_on() {
+    for look in looks() {
+        let at = format!("terminal {}", look.terminal);
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, TWO);
+        harness.app.settings.line_numbers = Some(crate::settings::LineNumbers::Absolute);
+        put_cursor(&mut harness, tab, id, 0);
+        type_ask(&mut harness, "covers");
+        put_cursor(&mut harness, tab, id, TWO.len());
+        let tree = harness.settle();
+        let field = said_at(&tree, "covers").expect("the field's line");
+        assert!(line_at(&mut harness, 1).bottom() <= field.top(), "{at}");
+        assert!(line_at(&mut harness, 2).top() >= field.bottom(), "{at}");
+        // Its answer lands there.
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        let (session, request, _) = asks(&harness).pop().expect("an Ask was sent");
+        harness.app.apply(Action::Backend(Event::Asked {
+            session,
+            request,
+            result: Ok(AskAnswered {
+                answer: answer_of(BLOCK, Vec::new(), false),
+                sent: two_tables_and_names(),
+                took: Duration::from_millis(1_800),
+            }),
+        }));
+        assert_eq!(sql(&harness, tab, id).text, BETWEEN, "{at}");
+    }
+}
+
+#[test]
+fn what_the_field_says_stands_under_it_in_the_gap() {
+    for look in looks() {
+        let at = format!("terminal {}", look.terminal);
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, TWO);
+        harness.app.settings.line_numbers = Some(crate::settings::LineNumbers::Absolute);
+        put_cursor(&mut harness, tab, id, 0);
+        type_ask(&mut harness, "covers");
+        let failed = AskFailure::Ask(AskFailed::Provider(Failed::Unreachable));
+        sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().phase = AskPhase::Failed(failed);
+        let tree = harness.settle();
+        let field = said_at(&tree, "covers").expect("the field's line");
+        let says = [
+            "The provider could not be reached.",
+            "the provider could not be reached.",
+        ]
+        .into_iter()
+        .find_map(|text| said_at(&tree, text))
+        .expect("the failure's sentence");
+        let after = line_at(&mut harness, 2);
+        assert!(field.bottom() <= says.top(), "{at}: {field:?} {says:?}");
+        assert!(after.top() >= says.bottom(), "{at}: {after:?} {says:?}");
+    }
+}

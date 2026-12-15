@@ -647,7 +647,11 @@ pub fn show(
     tab: ConnTabId,
     sql_tab: &mut SqlTab,
     settings: &crate::settings::Settings,
-    (dialect, remembered): (Dialect, super::ask::Remembered<'_>),
+    (dialect, remembered, context): (
+        Dialect,
+        super::ask::Remembered<'_>,
+        Option<&crate::app::ask::Context>,
+    ),
     tree_has_arrows: bool,
 ) -> Vec<Action> {
     let shown = Shown::of(settings, paint.look, paint.palette, paint.locale);
@@ -676,7 +680,7 @@ pub fn show(
     let hold_escape = listing || sql_tab.suggested().is_some();
     let mut field = shown.field((editor, &name), &gutter, dialect, hold_escape, false);
     field.takes_keyboard = takes_keyboard;
-    let card = Some((tab, paint, remembered));
+    let card = Some((tab, paint, remembered, context));
     let (mut edited, place) = draw_text(ui, sql_tab, (&field, &gutter), locale, card);
     actions.append(&mut edited.asked);
     // A script the field or vim's keys wrote this frame (a letter, an
@@ -790,14 +794,16 @@ pub fn preview_height(ui: &Ui, look: &Look, text: &str) -> f32 {
 
 /// The editor's text field, scrolling beside the gutter, and the gutter's
 /// press (not the preview's). With `card` (the editor's connection tab,
-/// and what it draws with), the card of a block the assistant suggested
-/// stands in a gap under the block and scrolls with it.
+/// what it draws with, and what the Ask field's Context line says), the
+/// open Ask field stands in a gap under the statement its answer lands
+/// after, or, with none open, the card of a block the assistant
+/// suggested in a gap under the block; either scrolls with the script.
 fn draw_text(
     ui: &mut Ui,
     sql_tab: &mut SqlTab,
     (field, gutter): (&Field<'_>, &Gutter),
     locale: Locale,
-    card: Option<(ConnTabId, Paint, super::ask::Remembered<'_>)>,
+    card: Option<Carded<'_>>,
 ) -> (Edited, Place) {
     let pane = ui.max_rect();
     let editor = field.id;
@@ -813,21 +819,32 @@ fn draw_text(
         .id_salt("scroll")
         .auto_shrink([false, false])
         .show(&mut child, |ui| {
-            // The card of a suggested block stands in a gap under it.
-            let gap = card
-                .as_ref()
-                .and_then(|_| card_gap(ui.ctx(), sql_tab, field));
-            let mut edited = edit(ui, sql_tab, field, gap.as_slice());
-            // Typing that moved the block's last line, or took the block
-            // out, laid the text with the gap where it was: once more.
-            let now = card
-                .as_ref()
-                .and_then(|_| card_gap(ui.ctx(), sql_tab, field));
-            if now.map(|now| now.line) != gap.map(|gap| gap.line) {
-                ui.ctx().request_discard("the card's gap moved");
+            // The open Ask field stands in a gap under its statement; with
+            // none, the card of a suggested block in a gap under it.
+            let gap = card.as_ref().and_then(|_| gap_of(ui.ctx(), sql_tab, field));
+            let opened = gap.map(|(gap, _)| gap);
+            // A field that opens, or asks for the keyboard, is brought
+            // into view: as it was asked, before its keys take the ask.
+            let opening = sql_tab.ask.as_ref().is_some_and(|ask| ask.focus);
+            // The field's keys go before the script's.
+            let keys = match (&card, gap) {
+                (Some((tab, paint, remembered, _)), Some((_, Opened::Field))) => {
+                    super::ask::field_keys_first(ui, *paint, (*tab, sql_tab), *remembered)
+                }
+                _ => Vec::new(),
+            };
+            let mut edited = edit(ui, sql_tab, field, opened.as_slice());
+            edited.asked.extend(keys);
+            // Typing that moved the line the gap is under, or took the
+            // block out, or a field that opened or closed, laid the text
+            // with the gap where it was: once more.
+            let now = card.as_ref().and_then(|_| gap_of(ui.ctx(), sql_tab, field));
+            let line = |gap: Option<(Gap, Opened)>| gap.map(|(gap, opened)| (gap.line, opened));
+            if line(now) != line(gap) {
+                ui.ctx().request_discard("the gap moved");
             }
-            if let Some((tab, paint, remembered)) = card
-                && let Some(gap) = gap
+            if let Some((tab, paint, remembered, context)) = card
+                && let Some((gap, opened)) = gap
             {
                 // Under the text; the terminal look's stands 12 in from
                 // the pane's sides, under the gutter too.
@@ -838,13 +855,22 @@ fn draw_text(
                         text_pane.right() - 16.0,
                     ),
                 };
-                suggestion_card(
-                    ui,
-                    sql_tab,
-                    &mut edited,
-                    (across, gap),
-                    (tab, paint, remembered),
-                );
+                match opened {
+                    Opened::Card => suggestion_card(
+                        ui,
+                        sql_tab,
+                        &mut edited,
+                        (across, gap),
+                        (tab, paint, remembered),
+                    ),
+                    Opened::Field => ask_field(
+                        ui,
+                        sql_tab,
+                        &mut edited,
+                        (across, gap, opening),
+                        (tab, paint, remembered, context),
+                    ),
+                }
             }
             edited
         });
@@ -893,6 +919,125 @@ fn draw_text(
         edited.focused = true;
     }
     (edited, place)
+}
+
+/// What the editor draws its gap's contents with: its connection tab,
+/// what it paints with, the readings remembered for the connection, and
+/// what the Ask field's Context line says.
+type Carded<'a> = (
+    ConnTabId,
+    Paint,
+    super::ask::Remembered<'a>,
+    Option<&'a crate::app::ask::Context>,
+);
+
+/// What stands in the editor's gap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opened {
+    /// The open Ask field.
+    Field,
+    /// The card of a suggested block.
+    Card,
+}
+
+/// The gap in `field` and what stands in it: the open Ask field's, under
+/// the line its answer lands after (a refining field's under its block),
+/// as tall as it was last drawn with the room over and under it; else
+/// the card's (`card_gap`). None in the preview's field.
+fn gap_of(ctx: &egui::Context, sql_tab: &SqlTab, field: &Field<'_>) -> Option<(Gap, Opened)> {
+    if field.read_only {
+        return None;
+    }
+    if sql_tab.ask.is_none() {
+        return card_gap(ctx, sql_tab, field).map(|gap| (gap, Opened::Card));
+    }
+    let line = crate::app::ask::field_line(Some(field.dialect), sql_tab)?;
+    let height = ctx.data(|data| data.get_temp::<f32>(field_height_id(field.id)));
+    let gap = Gap {
+        line,
+        height: height.unwrap_or_default(),
+    };
+    Some((gap, Opened::Field))
+}
+
+/// Where the height of the Ask field in the editor `editor`'s gap, as it
+/// was last drawn, is kept.
+fn field_height_id(editor: Id) -> Id {
+    editor.with("field-height")
+}
+
+/// The open Ask field in `gap` under its statement and `across` the pane,
+/// as `ask::field` (macOS) or `ask::terminal_field` (Omarchy) draw it. It
+/// is brought into view in the frame it is `opening` (it opens, or asks
+/// for the keyboard). A
+/// press in the gap around it gives it the keyboard. Where it is drawn
+/// taller or shorter than the gap was opened for, the gap takes its
+/// height and the frame is drawn again. What its keys and buttons ask for
+/// goes to `edited`.
+fn ask_field(
+    ui: &mut Ui,
+    sql_tab: &mut SqlTab,
+    edited: &mut Edited,
+    (across, gap, opening): (egui::Rangef, Gap, bool),
+    (tab, paint, remembered, context): Carded<'_>,
+) {
+    // 10 under the statement's last line and 12 under the field; the
+    // terminal look's 4 and 4, as the card's.
+    let (over, below) = match paint.look.terminal {
+        true => (4.0, 4.0),
+        false => (10.0, 12.0),
+    };
+    let starts = line_rows(&edited.galley);
+    let Some(line) = edited.span(&starts, &(gap.line..=gap.line)) else {
+        return;
+    };
+    let under = line.max;
+    let room = Rect::from_x_y_ranges(
+        ui.max_rect().x_range(),
+        egui::Rangef::new(under, under + gap.height),
+    );
+    let field = super::ask::field_id(tab, sql_tab.id);
+    let pressed = ui.interact(
+        room,
+        edited.response.id.with("field-gap"),
+        Sense::click_and_drag(),
+    );
+    if pressed.is_pointer_button_down_on() || pressed.clicked() {
+        ui.memory_mut(|memory| memory.request_focus(field));
+    }
+    let place = Rect::from_x_y_ranges(across, egui::Rangef::new(under + over, f32::INFINITY));
+    // It may reach under the gutter, which the text is cut at.
+    let clip = ui.clip_rect();
+    let reach = egui::Rangef::new(clip.left().min(across.min), clip.right());
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt("ask-field-gap"));
+    child.set_clip_rect(Rect::from_x_y_ranges(reach, clip.y_range()));
+    let (drawn, asked) = match paint.look.terminal {
+        true => super::ask::terminal_field(
+            &mut child,
+            paint,
+            (tab, sql_tab),
+            (context, remembered),
+            place,
+        ),
+        false => super::ask::field(
+            &mut child,
+            paint,
+            (tab, sql_tab),
+            (context, remembered),
+            place,
+        ),
+    };
+    edited.asked.extend(asked);
+    let height = (over + drawn + below).round();
+    ui.data_mut(|data| data.insert_temp(field_height_id(edited.response.id), height));
+    if (height - gap.height).abs() >= 0.5 {
+        ui.ctx()
+            .request_discard("the field's gap takes the field's height");
+    }
+    if opening {
+        let shown = Rect::from_x_y_ranges(across, egui::Rangef::new(under, under + height));
+        ui.scroll_to_rect(shown.expand(8.0), None);
+    }
 }
 
 /// Where the height of the card under the editor `editor`'s suggested

@@ -89,10 +89,10 @@ pub fn show(
     let Some(split) = workspace.sql_tab(id).map(|sql| sql.split) else {
         return actions;
     };
-    // What the toolbar and the footer leave: the Ask field while it is
-    // open, then the editor takes its share, the band follows it, and
-    // the results take the rest.
-    let mut room = ui.available_rect_before_wrap();
+    // What the toolbar and the footer leave: the editor takes its share
+    // (the Ask field stands in it, in a gap under its statement), the
+    // band follows it, and the results take the rest.
+    let room = ui.available_rect_before_wrap();
     // The views name the connection as its header does.
     let named = (workspace.name.clone(), workspace.environment);
     let connection = super::label_chooser::connection_name(&named, &look);
@@ -100,10 +100,6 @@ pub fn show(
         readings,
         connection: &connection,
     };
-    let (asks, asked) =
-        super::ask::band(ui, paint, (tab, id), workspace, (context, remembered), room);
-    actions.extend(asked);
-    room.min.y += asks;
     let band = splitter_height(&look);
     let shared = room.height() - band;
     let editor = Rect::from_min_size(room.min, vec2(room.width(), editor_height(split, shared)));
@@ -124,11 +120,10 @@ pub fn show(
     };
     let tree_has_arrows = workspace.pane == crate::model::Pane::Tree;
     if let Some(sql) = workspace.sql_tab_mut(id) {
-        // Omarchy: the `ask>` line and what stands over it are the last
-        // rows of the editor's pane.
-        let (rows, asked) =
-            super::ask::terminal_rows(ui, paint, (tab, sql), (context, remembered), editor);
-        actions.extend(asked);
+        // Omarchy: while a block waits with no Ask field open, the
+        // `ask>` line reading its request and the row of its keys are the
+        // last rows of the editor's pane.
+        let rows = super::ask::terminal_rows(ui, paint, (tab, sql), remembered, editor);
         let editor = editor.with_max_y(editor.bottom() - rows);
         let mut child = pane(ui, editor, "sql-text");
         let asked = super::sql_text::show(
@@ -137,7 +132,7 @@ pub fn show(
             tab,
             sql,
             settings,
-            (dialect, remembered),
+            (dialect, remembered, context),
             tree_has_arrows,
         );
         actions.extend(asked);
