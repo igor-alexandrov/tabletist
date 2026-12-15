@@ -113,6 +113,20 @@ pub struct Picked<'a> {
     /// The rows of the menu a secondary click on a cell opens, and what
     /// was picked in them.
     pub menu: Option<Menu<'a>>,
+    /// What a cell that says nothing of its own says under the pointer.
+    pub about: Option<About<'a>>,
+}
+
+/// What a grid says of the value in the cell at a place, where there is
+/// something to say. Asked of the cell under the pointer alone: no other
+/// cell's value is read for it.
+#[derive(Clone, Copy)]
+pub struct About<'a>(pub &'a dyn Fn(CellPos) -> Option<String>);
+
+impl std::fmt::Debug for About<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("About")
+    }
 }
 
 /// The rows of a grid's menu: drawn while it is open, and what was picked.
@@ -1202,14 +1216,14 @@ pub fn show<'a>(
                 } else {
                     palette.accent_faint
                 };
+                // Where the cell shows: not the part of it that scrolled
+                // under the pinned column.
+                let mut seen = cell_rect;
+                if pinned && col > 0 {
+                    let lead = rect.left() + shift + gutter + widths[0];
+                    seen.min.x = seen.min.x.max(lead);
+                }
                 if content.hint.is_some() || content.note.is_some() {
-                    // Where the cell shows: not the part of it that
-                    // scrolled under the pinned column.
-                    let mut seen = cell_rect;
-                    if pinned && col > 0 {
-                        let lead = rect.left() + shift + gutter + widths[0];
-                        seen.min.x = seen.min.x.max(lead);
-                    }
                     if seen.is_positive() {
                         // Hovered and no more: a click is the row's.
                         let at = ui.interact(seen, id.with(("hint", row, col)), Sense::hover());
@@ -1221,6 +1235,18 @@ pub fn show<'a>(
                             let _ = at.on_hover_text(hint.as_str());
                         }
                     }
+                } else if let Some(About(about)) = picked.about
+                    && response.hovered()
+                    && ui.rect_contains_pointer(seen)
+                    && let Some(words) = about(CellPos { row, col })
+                {
+                    // The row's own response, as the cell's: a widget made
+                    // now would be under the pointer a frame later.
+                    let mut at = response.clone();
+                    at.id = id.with(("about", row, col));
+                    at.rect = seen;
+                    at.interact_rect = seen;
+                    let _ = at.on_hover_text(words);
                 }
                 // What the cell's pending state tints it with. The
                 // terminal draws a computed column as any other. A row

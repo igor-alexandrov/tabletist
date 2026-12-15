@@ -1694,6 +1694,7 @@ pub fn show(
     let fit = Fit::of(workspace, settings, paint.layout());
     // Kept apart from the workspace, which the editor's text is taken from.
     let zone = workspace.zone_shown().cloned();
+    let created = crate::ui::id_time::Skin::of(workspace, &look, locale);
     // The arrows are the grid's once the user worked in it.
     let keys = workspace.pane == crate::model::Pane::Grid;
     let Some(object) = workspace.object_tab(object_tab) else {
@@ -2000,6 +2001,15 @@ pub fn show(
             let filter = offer.as_ref().map(|offer| (object_tab, offer));
             crate::ui::copy_as::context_rows(ui, paint, true, filter)
         };
+        // The cell's value as it is drawn: what is pending in it, else what
+        // was loaded.
+        let about = |at: CellPos| {
+            let cell = held(at)?;
+            match cells.get(&(cell.row, cell.col)) {
+                Some(pending) => created.created_new(&pending.new),
+                None => created.created(page.rows.get(cell.row)?.get(cell.col)?),
+            }
+        };
         let output = grid::show(
             ui,
             id,
@@ -2010,6 +2020,7 @@ pub fn show(
                 block,
                 said: said.as_deref(),
                 menu: Some(grid::Menu(&menu_rows)),
+                about: Some(grid::About(&about)),
             },
             keys,
             &palette,
