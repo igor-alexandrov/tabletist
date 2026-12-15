@@ -437,6 +437,9 @@ enum Lands {
 /// comes to the front.
 fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool, lands: Lands) {
     let AskAnswered { answer, sent, took } = answered;
+    // As the assistant wrote it, but the blank it ends with: the block
+    // ends on its last line, where its card's gap opens.
+    let written = answer.sql.trim_end();
     let before = sql.text.clone();
     let (from, start, end, added) = match lands {
         Lands::Under { unterminated } => {
@@ -450,7 +453,7 @@ fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool, lands: Lands)
             };
             sql.text.push_str(gap);
             let start = sql.text.len();
-            sql.text.push_str(&answer.sql);
+            sql.text.push_str(written);
             let end = sql.text.len();
             (from, start, end, end)
         }
@@ -461,7 +464,7 @@ fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool, lands: Lands)
                 true => "",
                 false => close,
             };
-            let block = format!("{gap}{}{close}", answer.sql);
+            let block = format!("{gap}{written}{close}");
             sql.text.insert_str(byte, &block);
             // A line break after it is what was added, not the block: the
             // block ends on its own last line.
@@ -2313,6 +2316,13 @@ mod tests {
                 "select 1; select 3;",
                 "select 2; -- the second",
                 "select 1;\n\nselect 2; -- the second\n select 3;",
+            ),
+            // A block that ends in a line break: the block ends on its
+            // last line all the same.
+            (
+                "select 1;\nselect 3;",
+                "select 2;\n",
+                "select 1;\n\nselect 2;\nselect 3;",
             ),
             // One that ends in `;` and a line comment, at a line's end:
             // the line break there is enough.
