@@ -271,8 +271,7 @@ back, to say it in other words.
 The pick is remembered for the connection, on this computer, and goes
 with its later requests, so the assistant does not ask again. An answer
 that leans on it marks its reading *remembered*, and what is sent counts
-the readings that go. To forget one, use the × on its chip; to forget
-them all, :look[**Forget** in what is sent (`f` there in the Omarchy look)]{all}:look[**Forget** in what is sent]{mac win linux}:look[`f` in what is sent]{omarchy}.
+the readings that go. :look[To forget one, use the × on its chip (on macOS, Windows and Linux); to forget them all, **Forget** in what is sent (`f` there in the Omarchy look).]{all}:look[To forget one, use the × on its chip; to forget them all, **Forget** in what is sent.]{mac win linux}:look[To forget them, `f` in what is sent forgets them all.]{omarchy}
 Readings go with the schema: never a value of your tables.
 
 Ask needs the assistant set up in
