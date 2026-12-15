@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 23:44-0500\n"
+"POT-Creation-Date: 2026-12-15 08:48-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -30,13 +30,13 @@ msgid "just now"
 msgstr ""
 
 #: crates/tabletist-core/src/connections.rs
-#: crates/tabletist-core/src/recents.rs
+#: crates/tabletist-core/src/recents.rs src/ui/id_time.rs
 #, rust-format
 msgid "{n} min ago"
 msgstr ""
 
 #: crates/tabletist-core/src/connections.rs
-#: crates/tabletist-core/src/recents.rs
+#: crates/tabletist-core/src/recents.rs src/ui/id_time.rs
 #, rust-format
 msgid "{n} h ago"
 msgstr ""
@@ -7636,6 +7636,32 @@ msgstr ""
 #: src/ui/host_key_prompt.rs
 msgid "Trust and connect"
 msgstr ""
+
+#. Translators: when the row's identifier (a UUIDv7, a ULID) was
+#. made: "Created 13 Dec 2026, 09:30 · 3 days ago".
+#: src/ui/id_time.rs
+#, rust-format
+msgid "Created {day}, {time} · {ago}"
+msgstr ""
+
+#: src/ui/id_time.rs
+msgctxt "date line"
+msgid "just now"
+msgstr ""
+
+#: src/ui/id_time.rs
+#, rust-format
+msgid "{count} year ago"
+msgid_plural "{count} years ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/id_time.rs
+#, rust-format
+msgid "{count} month ago"
+msgid_plural "{count} months ago"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/ui/json_view.rs
 msgid "(Copy gives the whole value.)"
