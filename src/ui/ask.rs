@@ -1,9 +1,11 @@
 //! Ask, as a SQL editor draws it. The Mac's look: the toolbar's button,
 //! the field with its Context line and what it says of a request, the
 //! card under a suggested block, and what the footer says was sent. The
-//! terminal look: the `ask>` line at the foot of the editor's pane, what
-//! it says of a request on the rows over it, the card under a suggested
-//! block and the row of its keys. The field asks for what its keys and
+//! terminal look: the `ask>` line, what it says of a request on the rows
+//! under it, the card under a suggested block, and the pane's last rows
+//! while a block waits with no line open. The Mac's field and the `ask>`
+//! line stand in a gap in the script, under the statement their answer
+//! lands after. The field asks for what its keys and
 //! buttons do; nothing here sends a request or changes the script.
 
 use egui::{
@@ -21,7 +23,7 @@ use crate::i18n::{Locale, Msgid, around, fill, gettext, msgid, ngettext, pmsgid}
 use crate::keymap::{Command, Layout, Scope, When, Written};
 use crate::model::{
     Action, AskPhase, ConnTabId, Picking, SentTo, SettingsPane, SqlTab, Suggestion, TabId,
-    WhatIsSent, Workspace,
+    WhatIsSent,
 };
 use crate::style::Icon;
 use crate::theme::{Look, Palette};
@@ -257,7 +259,7 @@ fn said(phase: &AskPhase, locale: Locale) -> Option<Said> {
     })
 }
 
-/// What the band draws with, and whose field it is.
+/// What the field draws with, and whose field it is.
 struct Skin<'a> {
     tab: ConnTabId,
     id: TabId,
@@ -526,39 +528,29 @@ fn keep_escape(ui: &Ui, field: Id) {
     });
 }
 
-/// The Ask field of the SQL editor `id`, at the top of `room`, while it
-/// is open: the line to type, the Context line under it, and under those
-/// what the field says (no provider is set up, a request failed, the
-/// assistant wrote no statement). Returns how much of `room`'s height it
-/// took, and what its keys and buttons ask for. The field edits its line
-/// in place. `context` is what its Context line says (`context_of`). The
-/// terminal look draws none of it.
-pub(super) fn band(
-    ui: &mut Ui,
+/// The keys of the open Ask field of the SQL editor `sql`, read before
+/// the script's in the frame (the field is drawn after the script, in its
+/// gap): Enter, Esc, the question's keys, and the keyboard it asks for as
+/// it opens. Omarchy's "what is sent" card closes where the line has let
+/// go of the keyboard.
+pub(super) fn field_keys_first(
+    ui: &Ui,
     paint: Paint,
-    (tab, id): (ConnTabId, TabId),
-    workspace: &mut Workspace,
-    (context, remembered): (Option<&Context>, Remembered<'_>),
-    room: Rect,
-) -> (f32, Vec<Action>) {
+    (tab, sql): (ConnTabId, &mut SqlTab),
+    remembered: Remembered<'_>,
+) -> Vec<Action> {
     let Paint {
         locale,
         palette,
         look,
     } = paint;
     let mut actions = Vec::new();
-    let open = workspace.sql_tab(id).is_some_and(|sql| sql.ask.is_some());
-    if look.terminal || !open {
-        return (0.0, actions);
-    }
-    let Some(sql) = workspace.sql_tab_mut(id) else {
-        return (0.0, actions);
-    };
+    let id = sql.id;
     let SqlTab {
         ask, focus_editor, ..
     } = sql;
     let Some(ask) = ask.as_mut() else {
-        return (0.0, actions);
+        return actions;
     };
     let skin = Skin {
         tab,
@@ -568,30 +560,71 @@ pub(super) fn band(
         palette: &palette,
         remembered,
     };
-    let field = field_id(tab, id);
+    // Omarchy's "+ table" list has the keys while it shows
+    // (`terminal_picker`).
+    if look.terminal {
+        if ask.picking.is_some() {
+            // The list keeps the keyboard; the line asks for it no more.
+            ask.focus = false;
+            return actions;
+        }
+        sent_keys(ui, ask, &skin, &mut actions);
+    }
     field_keys(ui, ask, focus_editor, &skin, &mut actions);
+    actions
+}
+
+/// The Ask field of the SQL editor `sql`, from the top of `place` and
+/// across it, while it is open: the line to type, the Context line under
+/// it, and under those what the field says (no provider is set up, a
+/// request failed, the assistant wrote no statement, its question). The
+/// editor draws it in a gap under the statement its answer lands after.
+/// Returns how much height it took, and what its keys and buttons ask
+/// for. The field edits its line in place. `context` is what its Context
+/// line says (`context_of`). The terminal look draws none of it
+/// (`terminal_field`).
+pub(super) fn field(
+    ui: &mut Ui,
+    paint: Paint,
+    (tab, sql): (ConnTabId, &mut SqlTab),
+    (context, remembered): (Option<&Context>, Remembered<'_>),
+    place: Rect,
+) -> (f32, Vec<Action>) {
+    let Paint {
+        locale,
+        palette,
+        look,
+    } = paint;
+    let mut actions = Vec::new();
+    let id = sql.id;
+    let SqlTab { ask, .. } = sql;
+    let Some(ask) = ask.as_mut() else {
+        return (0.0, actions);
+    };
+    if look.terminal {
+        return (0.0, actions);
+    }
+    let skin = Skin {
+        tab,
+        id,
+        locale,
+        look: &look,
+        palette: &palette,
+        remembered,
+    };
+    let field = field_id(tab, id);
     // "+ table"'s list has nothing to list where what agents are kept
     // from cannot be known: it closes.
     if ask.picking.is_some() && context.is_none() {
         actions.push(close_picker(&skin));
     }
-    // 16 at the sides and 12 over it, on the editor's ground.
-    let inner = Rect::from_min_max(
-        pos2(room.left() + 16.0, room.top() + 12.0),
-        pos2(room.right() - 16.0, room.bottom()),
-    );
+    let inner = Rect::from_min_max(place.min, pos2(place.right(), f32::INFINITY));
     let mut child = ui.new_child(
         UiBuilder::new()
-            .id_salt(("ask-band", tab.0, id.0))
+            .id_salt(("ask-field", tab.0, id.0))
             .max_rect(inner)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    // The editor keeps a few lines whatever the band says: the band is
-    // cut where the height it may return ends, and draws nothing over
-    // the script.
-    let most = (room.height() - 120.0).max(0.0);
-    let own = Rect::from_min_max(room.min, pos2(room.right(), room.top() + most));
-    child.set_clip_rect(own.intersect(ui.clip_rect()));
     child.spacing_mut().item_spacing = vec2(0.0, 0.0);
     let ui = &mut child;
 
@@ -652,10 +685,8 @@ pub(super) fn band(
             }
         }
     }
-    // The script keeps 8 over its first line: 10 under the band, as
-    // drawn.
-    let used = ui.min_rect().bottom() + 2.0 - room.top();
-    (used.min(most), actions)
+    let used = ui.min_rect().bottom() - place.top();
+    (used.max(0.0), actions)
 }
 
 /// The field's first row: the assistant's mark, the line, and at its
@@ -1621,7 +1652,7 @@ fn assumption(assumed: &Assumed, locale: Locale) -> Vec<(bool, String)> {
 /// Discard with their keys. Accept and run cannot be pressed for a block
 /// the assistant flagged as changing data. Returns what a button asks
 /// for. The terminal look's card has no button: its keys are on the row
-/// over the `ask>` line (`terminal_rows`), and it says what was sent.
+/// over the pane's last row (`terminal_rows`), and it says what was sent.
 pub(super) fn card(
     ui: &mut Ui,
     paint: Paint,
@@ -2055,7 +2086,9 @@ fn key_hint(text: Text, key: &str, words: &str, palette: &Palette) -> Text {
         .add(role, words, palette.dim)
 }
 
-/// What stands over the `ask>` line.
+/// What stands with the `ask>` line: under the open line in its gap
+/// (`terminal_field`), or over the pane's last row while a block waits
+/// (`terminal_rows`).
 enum Over {
     Nothing,
     /// The keys of a suggested block, each with what it does.
@@ -2143,31 +2176,31 @@ fn block_keys(ui: &Ui, changes_data: bool, skin: &Skin<'_>) -> Vec<(Written, Str
     keys
 }
 
-/// Omarchy: the last rows of the SQL editor's pane `pane`. While the Ask
-/// field of `sql` is open, the `ask>` line, which edits the field's line
-/// in place, and over it what the field says (no provider is set up, a
-/// request failed, the assistant wrote no statement). While a block is
-/// suggested, the `ask>` line reads the request the block answers, and
-/// the row over it names the block's keys while the script has the
-/// keyboard. Returns how much of the pane's
-/// height the rows take, from its bottom, and what the field's keys ask
-/// for. The other looks draw none of it.
+/// Omarchy: the last rows of the SQL editor's pane `pane` while a block
+/// is suggested and no Ask field is open (an open one stands in a gap
+/// under its statement, `terminal_field`): the `ask>` line reads the
+/// request the block answers, and the row over it names the block's keys
+/// while the script has the keyboard. Returns how much of the pane's
+/// height the rows take, from its bottom. The other looks draw none of
+/// it.
 pub(super) fn terminal_rows(
     ui: &mut Ui,
     paint: Paint,
-    (tab, sql): (ConnTabId, &mut SqlTab),
-    (context, remembered): (Option<&Context>, Remembered<'_>),
+    (tab, sql): (ConnTabId, &SqlTab),
+    remembered: Remembered<'_>,
     pane: Rect,
-) -> (f32, Vec<Action>) {
+) -> f32 {
     let Paint {
         locale,
         palette,
         look,
     } = paint;
-    let mut actions = Vec::new();
-    if !look.terminal {
-        return (0.0, actions);
+    if !look.terminal || sql.ask.is_some() {
+        return 0.0;
     }
+    let Some(suggestion) = sql.suggested() else {
+        return 0.0;
+    };
     let skin = Skin {
         tab,
         id: sql.id,
@@ -2181,60 +2214,13 @@ pub(super) fn terminal_rows(
     let in_script = sql.focus_editor
         || crate::ui::sql_text::block_takes_keyboard(ui.ctx(), tab, sql)
         || ui.memory(|memory| memory.has_focus(crate::ui::sql_text::editor_id(tab, sql.id)));
-    // The request a suggested block answers, where no field is open.
-    let answered = sql
-        .suggested()
-        .map(|suggestion| (for_display(&suggestion.asked), suggestion.changes_data));
-    let SqlTab {
-        ask, focus_editor, ..
-    } = sql;
-    // "+ table"'s list stands where the card was, and takes the line's
-    // place. With nothing to list (what agents are kept from cannot be
-    // known), it closes.
-    if let Some(ask) = ask.as_mut()
-        && let Some(picking) = ask.picking.as_mut()
-    {
-        let Some(context) = context else {
-            actions.push(close_picker(&skin));
-            return (0.0, actions);
-        };
-        let height = terminal_picker(ui, picking, context, pane, &skin, &mut actions);
-        return (height, actions);
-    }
-    let over = match (ask.as_ref(), &answered) {
-        (Some(ask), _) if ask.sent.is_some() => {
-            let sending = Sending { ask };
-            terminal_sent_card(ui.ctx(), &sending, &skin)
-        }
-        (Some(ask), _) => match &ask.phase {
-            AskPhase::NotSetUp => Over::Lines {
-                lines: terminal_not_set_up(&skin),
-                pad: vec2(14.0, 12.0),
-            },
-            AskPhase::Choosing { question, picked } => {
-                terminal_question(ui.ctx(), question, *picked, &skin)
-            }
-            phase => match said(phase, locale) {
-                Some(said) => Over::Lines {
-                    lines: terminal_said(&said, &skin),
-                    pad: vec2(SIDE, 8.0),
-                },
-                None => Over::Nothing,
-            },
-        },
-        // The block's keys are said while they are the block's: with
-        // the keyboard in the script, or on its way there. From Results
-        // or the tree they do nothing to it.
-        (None, Some((_, changes_data))) => match in_script {
-            true => Over::Keys(block_keys(ui, *changes_data, &skin)),
-            false => Over::Nothing,
-        },
-        (None, None) => return (0.0, actions),
+    // The block's keys are said while they are the block's: with the
+    // keyboard in the script, or on its way there. From Results or the
+    // tree they do nothing to it.
+    let over = match in_script {
+        true => Over::Keys(block_keys(ui, suggestion.changes_data, &skin)),
+        false => Over::Nothing,
     };
-    if let Some(ask) = ask.as_mut() {
-        sent_keys(ui, ask, &skin, &mut actions);
-        field_keys(ui, ask, focus_editor, &skin, &mut actions);
-    }
     let mut child = ui.new_child(
         UiBuilder::new()
             .id_salt(("ask-rows", tab.0, skin.id.0))
@@ -2249,32 +2235,121 @@ pub(super) fn terminal_rows(
     ui.painter()
         .rect_filled(line, CornerRadius::ZERO, palette.panel);
     widgets::hline(ui, line.x_range(), line.top() + 0.5, palette.outline);
-    match ask.as_mut() {
-        Some(ask) => {
-            if ask_line(ui, ask, line, &skin).changed() {
-                actions.extend(line_changed(ask, &skin));
-            }
-        }
-        None => {
-            let (asked, _) = answered.unwrap_or_default();
-            let x = prompt(ui, line, ("ask>", palette.accent), &skin);
-            // A request longer than the pane is wide is cut at its side.
-            let place = Rect::from_min_max(
-                pos2(x, line.top()),
-                pos2((line.right() - SIDE).max(x), line.bottom()),
-            );
-            let laid = Text::one(&look, TextRole::OBody, &asked, palette.text).layout(ui.ctx());
-            let painter = ui.painter().with_clip_rect(place.intersect(ui.clip_rect()));
-            laid.paint_left(&painter, x, line.center().y);
-            widgets::announce(ui, place.shrink2(vec2(0.0, 8.0)), laid.galley.text());
-        }
-    }
-    // A pane shorter than the line shows what it has room for of it: the
-    // line is open all the same, and its keys are read.
-    ((ASK_ROW + above).min(pane.height().max(0.0)), actions)
+    let asked = for_display(&suggestion.asked);
+    let x = prompt(ui, line, ("ask>", palette.accent), &skin);
+    // A request longer than the pane is wide is cut at its side.
+    let place = Rect::from_min_max(
+        pos2(x, line.top()),
+        pos2((line.right() - SIDE).max(x), line.bottom()),
+    );
+    let laid = Text::one(&look, TextRole::OBody, &asked, palette.text).layout(ui.ctx());
+    let painter = ui.painter().with_clip_rect(place.intersect(ui.clip_rect()));
+    laid.paint_left(&painter, x, line.center().y);
+    widgets::announce(ui, place.shrink2(vec2(0.0, 8.0)), laid.galley.text());
+    (ASK_ROW + above).min(pane.height().max(0.0))
 }
 
-/// Omarchy's "what is sent" card closes where the `ask>` line under it
+/// Omarchy: the open Ask field of `sql` in the gap under its statement,
+/// from the top of `place` and across it. Returns how much height it
+/// took, and what its keys ask for. The other looks draw none of it.
+pub(super) fn terminal_field(
+    ui: &mut Ui,
+    paint: Paint,
+    (tab, sql): (ConnTabId, &mut SqlTab),
+    (context, remembered): (Option<&Context>, Remembered<'_>),
+    place: Rect,
+) -> (f32, Vec<Action>) {
+    let Paint {
+        locale,
+        palette,
+        look,
+    } = paint;
+    let mut actions = Vec::new();
+    let id = sql.id;
+    let SqlTab { ask, .. } = sql;
+    let (Some(ask), true) = (ask.as_mut(), look.terminal) else {
+        return (0.0, actions);
+    };
+    let skin = Skin {
+        tab,
+        id,
+        locale,
+        look: &look,
+        palette: &palette,
+        remembered,
+    };
+    // What stands under the line, and "+ table"'s list, are drawn up from
+    // where they end: at the height they were last drawn with, under the
+    // line. A frame that draws them taller or shorter is drawn again.
+    let kept = field_id(tab, id).with("under");
+    let last = ui
+        .data(|data| data.get_temp::<f32>(kept))
+        .unwrap_or_default();
+    let keep = |ui: &Ui, height: f32| {
+        ui.data_mut(|data| data.insert_temp(kept, height));
+        if (height - last).abs() >= 0.5 {
+            ui.ctx()
+                .request_discard("what the ask> line says takes its height");
+        }
+    };
+    // "+ table"'s list takes the line's place. With nothing to list (what
+    // agents are kept from cannot be known), it closes.
+    if let Some(picking) = ask.picking.as_mut() {
+        let Some(context) = context else {
+            actions.push(close_picker(&skin));
+            return (0.0, actions);
+        };
+        let pane = Rect::from_min_max(
+            pos2(place.left(), place.top() + last - 1.0e5),
+            pos2(place.right(), place.top() + last),
+        );
+        let height = terminal_picker(ui, picking, context, pane, &skin, &mut actions);
+        keep(ui, height);
+        return (height, actions);
+    }
+    let over = match &ask.phase {
+        _ if ask.sent.is_some() => terminal_sent_card(ui.ctx(), &Sending { ask }, &skin),
+        AskPhase::NotSetUp => Over::Lines {
+            lines: terminal_not_set_up(&skin),
+            pad: vec2(14.0, 12.0),
+        },
+        AskPhase::Choosing { question, picked } => {
+            terminal_question(ui.ctx(), question, *picked, &skin)
+        }
+        phase => match said(phase, locale) {
+            Some(said) => Over::Lines {
+                lines: terminal_said(&said, &skin),
+                pad: vec2(SIDE, 8.0),
+            },
+            None => Over::Nothing,
+        },
+    };
+    let mut child = ui.new_child(UiBuilder::new().id_salt(("ask-rows", tab.0, id.0)));
+    child.set_clip_rect(ui.clip_rect());
+    let ui = &mut child;
+    let line = Rect::from_min_size(place.min, vec2(place.width(), ASK_ROW));
+    ui.painter()
+        .rect_filled(line, CornerRadius::ZERO, palette.panel);
+    ui.painter().rect_stroke(
+        line,
+        CornerRadius::ZERO,
+        Stroke::new(1.0, palette.outline),
+        StrokeKind::Inside,
+    );
+    if ask_line(ui, ask, line, &skin).changed() {
+        actions.extend(line_changed(ask, &skin));
+    }
+    // Under the line, read down from it: drawn up from where it ends.
+    let end = Rect::from_min_size(
+        pos2(line.left(), line.bottom() + last),
+        vec2(line.width(), ASK_ROW),
+    );
+    let under = over_line(ui, over, end, f32::INFINITY, &skin);
+    keep(ui, under);
+    (ASK_ROW + under, actions)
+}
+
+/// Omarchy's "what is sent" card closes where the `ask>` line over it
 /// has let go of the keyboard (it went to the script): its keys are no
 /// one's then. Its copy key is the keymap's (`keys::sent_card_keys`),
 /// read before the line's letters; its Esc is the field's
@@ -2291,7 +2366,7 @@ fn sent_keys(ui: &Ui, ask: &crate::model::Ask, skin: &Skin<'_>, actions: &mut Ve
     }
 }
 
-/// Omarchy's "what is sent" card over the `ask>` line: what the request
+/// Omarchy's "what is sent" card under the `ask>` line: what the request
 /// would send (`+`, in green) and what it would not (`-`, muted), or that
 /// the schema is read, or why it could not be; and the keys under it.
 fn terminal_sent_card(ctx: &egui::Context, sending: &Sending<'_>, skin: &Skin<'_>) -> Over {
@@ -2372,7 +2447,7 @@ fn terminal_sent_card(ctx: &egui::Context, sending: &Sending<'_>, skin: &Skin<'_
     Over::Sent { lines, keys }
 }
 
-/// Omarchy's question over the `ask>` line, drawn as the card of what is
+/// Omarchy's question under the `ask>` line, drawn as the card of what is
 /// sent is: the assistant's words as written, one line per reading (the
 /// one picked marked, the others muted), and whom the pick is remembered
 /// for; and under it the row of its keys.
@@ -2472,8 +2547,10 @@ fn prompt(ui: &Ui, line: Rect, (words, ink): (&str, Color32), skin: &Skin<'_>) -
     x + widgets::paint_text(ui, x, line.center().y, text) + 10.0
 }
 
-/// What stands over the `ask>` line `line`, in no more than `room` of
-/// height: returns how tall it is. A row of keys that has no room is left
+/// What stands with the `ask>` line (`Over`), drawn up from the top of
+/// `line`, in no more than `room` of height: returns how tall it is.
+/// `terminal_field` puts `line` where what it draws is to end, under the
+/// open line. A row of keys that has no room is left
 /// out; lines that have less than they need are cut at their top.
 fn over_line(ui: &mut Ui, over: Over, line: Rect, room: f32, skin: &Skin<'_>) -> f32 {
     let palette = skin.palette;
@@ -2583,8 +2660,8 @@ fn over_line(ui: &mut Ui, over: Over, line: Rect, room: f32, skin: &Skin<'_>) ->
     }
 }
 
-/// Omarchy's "+ table" list, at the foot of the pane `pane` in place of
-/// the `ask>` line: a card with the `add table>` line, which narrows it,
+/// Omarchy's "+ table" list, drawn up from the foot of `pane`, in the
+/// `ask>` line's place in its gap (`terminal_field`): a card with the `add table>` line, which narrows it,
 /// and the tables and views under it, the lit one on the accent's tone;
 /// under the card what an added table does, and the row of its keys.
 /// Returns how much of the pane's height it takes.

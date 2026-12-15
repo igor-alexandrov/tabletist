@@ -195,12 +195,14 @@ typed), or is what you typed already, :key[Enter] stays a line break.
 
 ## Ask
 
-**Ask**:look[ (Cmd/Ctrl+K; Ctrl+K in the Omarchy look)]{all}:look[ (:key[Mod+K])]{mac win linux}:look[ (:key[Ctrl+K], with the keyboard in the script)]{omarchy} opens a line :look[under the toolbar (in the Omarchy look, an `ask>` line at the foot of the editor)]{all}:look[under the toolbar]{mac win linux}:look[at the foot of the editor, `ask>`,]{omarchy} where you describe the
-query you want in plain words. :key[Enter] sends it to the assistant, and :key[Esc]
-closes the line, or cancels a request that is still out. The answer is
-written after the statement your cursor was in when you sent the
-request, after an empty line (under the script when that statement is
-the last), as a block marked in green. A card under the block says what
+**Ask**:look[ (Cmd/Ctrl+K; Ctrl+K in the Omarchy look)]{all}:look[ (:key[Mod+K])]{mac win linux}:look[ (:key[Ctrl+K], with the keyboard in the script)]{omarchy} opens a line :look[in the script, under the last line of the statement your cursor is in (in the Omarchy look, an `ask>` line)]{all}:look[in the script, under the last line of the statement your cursor is in,]{mac win linux}:look[in the script, `ask>`, under the last line of the statement your cursor is in,]{omarchy} where you describe the
+query you want in plain words. The lines after it move down to make room
+for it, and come back when it closes. :key[Enter] sends it to the
+assistant, and :key[Esc] closes the line, or cancels a request that is
+still out. The answer is written where the line stood: after that
+statement, wherever your cursor has gone since, after an empty line
+(under the script when that statement is the last), as a block marked
+in green. A card under the block says what
 it does and what the assistant assumed, and the lines after the block
 move down to make room for it. A reading that is only a guess is marked
 as one. Nothing runs by itself, and the script you had is not changed.
@@ -258,7 +260,8 @@ Typing in the script accepts the block too, and one undo takes it out
 again. :look[The card's **Accept**, **Accept and run** and **Discard** do the same (on macOS, Windows and Linux).]{all}:look[The card's **Accept**, **Accept and run** and **Discard** do the same.]{mac win linux}
 
 **Refine**:look[ (**Refine…** on the card, or Ask's key while the block shows; Ctrl+K in the Omarchy look)]{all}:look[ (**Refine…** on the card, or :key[Mod+K] while the block shows)]{mac win linux}:look[ (:key[Ctrl+K] while the block shows, which turns the line into `refine>`)]{omarchy}
-opens the line with the request that brought the block, to change it.
+opens the line under the block, with the request that brought it, to
+change it.
 The block stays in the script and goes with it. :key[Enter] sends, and
 the answer takes the block's place; :key[Esc] closes the line and leaves
 the block as it was. A block you typed in meanwhile is yours, and the

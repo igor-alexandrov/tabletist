@@ -926,7 +926,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             if asking && on(input, Command::WhatIsSent, Scope::SqlEditor).fresh {
                 actions.push(Action::ShowWhatIsSent { tab, sql_tab });
             }
-            // Omarchy's card of what is sent, over the `ask>` line: its
+            // Omarchy's card of what is sent, under the `ask>` line: its
             // keys come before the line's letters.
             if asking && let Some(last) = sent_card_shows(app, tab, sql_tab) {
                 let keys = (&**keymap, layout);
