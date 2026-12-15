@@ -729,7 +729,8 @@ impl App {
     /// where the assistant is off, nor on a connection without SQL
     /// (Redis). Opened while a block is suggested, it refines the block:
     /// it starts with the request that brought it, and its answer takes
-    /// the block's place. The key is looked for where nothing has looked
+    /// the block's place. On a request's line (`ASKED`) it starts with
+    /// that request. The key is looked for where nothing has looked
     /// yet, and an open field that waits for a line, or says no key is
     /// set up, says what is known of the key now: one may have been set
     /// up in Settings since.
@@ -766,6 +767,18 @@ impl App {
                     .map(|suggestion| (suggestion.asked.clone(), suggestion.tables.clone()));
                 let refines = refined.is_some();
                 let (line, added) = refined.unwrap_or_default();
+                // On a request's line: that request again.
+                let line = match refines {
+                    true => line,
+                    false => {
+                        let cursor = sql.cursor.min(sql.text.len());
+                        let start = sql.text[..cursor].rfind('\n').map_or(0, |n| n + 1);
+                        let end = sql.text[start..]
+                            .find('\n')
+                            .map_or(sql.text.len(), |n| start + n);
+                        asked_in(&sql.text[start..end]).map_or(line, str::to_owned)
+                    }
+                };
                 let mut ask = Ask::new(line, phase);
                 ask.added = added;
                 ask.refines = refines;
@@ -2691,6 +2704,22 @@ mod tests {
         answered(&mut harness, (session, request), refined);
         let with = "select 1;\n\n-- ✦ the second one\nselect 22;";
         assert_eq!(sql(&harness, tab, id).text, with);
+    }
+
+    #[test]
+    fn ask_on_a_request_s_line_starts_from_that_request() {
+        let (mut harness, tab, id) = editor();
+        let editor = sql_mut(&mut harness, tab, id);
+        editor.text = "-- ✦ images per kind\nselect 1;\n\nselect 2;".into();
+        editor.cursor = 3;
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        let editor = sql(&harness, tab, id);
+        let ask = editor.ask.as_ref().unwrap();
+        assert_eq!(ask.line, "images per kind");
+        assert!(!ask.refines);
+        // Its answer lands under the statement the line is over.
+        let dialect = Some(tabletist_db::Dialect::Sqlite);
+        assert_eq!(super::field_line(dialect, editor), Some(2));
     }
 
     #[test]
