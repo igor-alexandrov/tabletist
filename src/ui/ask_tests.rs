@@ -3516,3 +3516,31 @@ fn the_card_s_buttons_in_the_gap_are_the_card_s_not_the_script_s() {
     assert_eq!(sql(&harness, tab, id).text, TWO);
     assert!(sql(&harness, tab, id).suggested().is_none());
 }
+
+#[test]
+fn a_block_that_ends_in_a_comment_has_its_card_under_its_own_last_line() {
+    // The line break put after the block is the script's, not the block's:
+    // the card stands under `select 2; -- the second`, and `select 3;` is
+    // drawn under the card, not as the block's.
+    for look in looks() {
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, "select 1; select 3;");
+        harness.app.settings.line_numbers = Some(crate::settings::LineNumbers::Absolute);
+        put_cursor(&mut harness, tab, id, 0);
+        suggest(&mut harness, "select 2; -- the second");
+        let at = format!("terminal {}", look.terminal);
+        let text = &sql(&harness, tab, id).text;
+        assert_eq!(
+            text, "select 1;\n\nselect 2; -- the second\n select 3;",
+            "{at}"
+        );
+        let tree = harness.settle();
+        let card = said_at(&tree, "What it does.").expect("the card's sentence");
+        let block = harness
+            .painted_rect(&number(&harness, 3, true))
+            .expect("the block's number");
+        let after = harness.painted_rect(&number(&harness, 4, false));
+        let after = after.expect("the next line's number, not the block's");
+        assert!(block.bottom() <= card.top(), "{at}: {block:?} {card:?}");
+        assert!(after.top() >= card.bottom(), "{at}: {after:?} {card:?}");
+    }
+}

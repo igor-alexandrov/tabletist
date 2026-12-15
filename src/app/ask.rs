@@ -325,7 +325,9 @@ fn landing(
     // Not inside a comment or a string that goes on past the line: right
     // after the statement then.
     let inside = |token: &tabletist_db::sql::Token| {
-        token.range.start < line_end && line_end < token.range.end
+        token.kind != tabletist_db::sql::TokenKind::Whitespace
+            && token.range.start < line_end
+            && line_end < token.range.end
     };
     let line_end = match tokens.iter().any(inside) {
         true => end,
@@ -435,7 +437,7 @@ enum Lands {
 fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool, lands: Lands) {
     let AskAnswered { answer, sent, took } = answered;
     let before = sql.text.clone();
-    let (from, start, end) = match lands {
+    let (from, start, end, added) = match lands {
         Lands::Under { unterminated } => {
             let from = sql.text.len();
             let gap = match (&sql.text, unterminated) {
@@ -448,12 +450,19 @@ fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool, lands: Lands)
             sql.text.push_str(gap);
             let start = sql.text.len();
             sql.text.push_str(&answer.sql);
-            (from, start, sql.text.len())
+            let end = sql.text.len();
+            (from, start, end, end)
         }
         Lands::At { byte, gap, close } => {
             let block = format!("{gap}{}{close}", answer.sql);
             sql.text.insert_str(byte, &block);
-            (byte, byte + gap.len(), byte + block.len())
+            // A line break after it is what was added, not the block: the
+            // block ends on its own last line.
+            let end = match close {
+                "\n" => byte + block.len() - 1,
+                _ => byte + block.len(),
+            };
+            (byte, byte + gap.len(), end, byte + block.len())
         }
     };
     let (asked, tables) = sql
@@ -463,7 +472,7 @@ fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool, lands: Lands)
         .unwrap_or_default();
     sql.suggestion = Some(Suggestion {
         range: start..end,
-        added: from..end,
+        added: from..added,
         with: sql.text.clone(),
         asked,
         tables,
@@ -2082,29 +2091,47 @@ mod tests {
             sql_tab: id,
             all,
         };
-        for script in ["select 1;\nselect 3;", "select 1; -- one\nselect 3;"] {
+        for (script, block) in [
+            ("select 1;\nselect 3;", "delete from users"),
+            ("select 1; -- one\nselect 3;", "delete from users"),
+            // A comment after the block's `;` starts the next statement,
+            // which is the person's all the same.
+            ("select 1;\nselect 3;", "delete from users; -- old rows"),
+            ("select 1; select 3;", "delete from users; -- old rows"),
+            ("select 1;\nselect 3;", "delete from users; /* old rows */"),
+        ] {
             let (mut harness, tab, id) = editor();
             let editor = sql_mut(&mut harness, tab, id);
             editor.text = script.into();
             editor.cursor = 0;
             let asked = ask(&mut harness, tab, id, "the second one");
-            answered(&mut harness, asked, Ok(answer("delete from users", true)));
+            answered(&mut harness, asked, Ok(answer(block, true)));
             let text = sql(&harness, tab, id).text.clone();
-            assert!(text.ends_with("delete from users;\nselect 3;"), "{text:?}");
+            assert!(text.ends_with("select 3;"), "{text:?}");
             harness.app.apply(run(tab, id, true));
-            assert_eq!(runs(&harness), [["select 1", "select 3"]], "{script:?}");
+            // What ran, the comment a statement starts with aside.
+            let ran = |harness: &Harness| -> Vec<Vec<String>> {
+                let code = |text: &String| text.lines().last().unwrap_or("").trim().to_owned();
+                runs(harness)
+                    .iter()
+                    .map(|statements| statements.iter().map(code).collect())
+                    .collect()
+            };
+            let at = format!("{script:?} with {block:?}");
+            assert_eq!(ran(&harness), [["select 1", "select 3"]], "{at}");
             // Run and Explain on the statement after the block.
             sql_mut(&mut harness, tab, id).cursor = text.len() - 2;
             harness.app.apply(run(tab, id, false));
-            assert_eq!(runs(&harness).last().unwrap(), &["select 3"], "{script:?}");
+            assert_eq!(ran(&harness).last().unwrap(), &["select 3"], "{at}");
             harness.app.workspace_mut(tab).unwrap().driver = tabletist_db::Driver::Postgres;
             harness.app.apply(Action::Explain {
                 tab,
                 sql_tab: id,
                 how: Some(tabletist_db::plan::Explain::Estimate),
             });
-            let last = runs(&harness).last().unwrap().clone();
-            assert_eq!(last, ["EXPLAIN select 3"], "{script:?}");
+            let last = ran(&harness).last().unwrap().clone();
+            assert_eq!(last.len(), 1, "{at}");
+            assert!(last[0].ends_with("select 3"), "{at}: {last:?}");
             assert!(sql(&harness, tab, id).suggested().is_some());
         }
     }
@@ -2172,6 +2199,20 @@ mod tests {
                 0,
                 "select 2;",
                 "select 1;\n\nselect 2;\nselect 3;",
+            ),
+            // Spaces after the `;`, and a CRLF line end: at the end of the
+            // line, after them.
+            (
+                "select 1;   \nselect 3;",
+                0,
+                "select 2;",
+                "select 1;   \n\nselect 2;\nselect 3;",
+            ),
+            (
+                "select 1;\r\nselect 3;",
+                0,
+                "select 2;",
+                "select 1;\r\n\nselect 2;\nselect 3;",
             ),
             // The cursor at the first statement's `;` is in it still.
             (

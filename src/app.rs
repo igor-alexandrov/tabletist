@@ -10662,15 +10662,16 @@ fn files_path(text: &str) -> Option<tabletist_db::files::Source> {
 /// Whether `statement` stands in a block the assistant suggested and
 /// flagged as changing data, which is not the person's to run until they
 /// accepted it: Run, Run all and Explain leave it out, as Accept and run
-/// does. By whether its text overlaps what was added: a comment just
-/// before the block is the start of the block's statement, and the `;` put
-/// after a statement that had none stands inside what was added. The
-/// statements after a block between them are the person's.
+/// does. By where its text and its `;` end: a comment just before the
+/// block is the start of the block's statement, and the `;` put after a
+/// statement that had none stands inside what was added. A statement that
+/// ends after the block is the person's, even where a comment the block
+/// ends with starts it.
 fn unaccepted(sql: &SqlTab, statement: &tabletist_db::sql::Statement) -> bool {
     sql.suggested().is_some_and(|block| {
         block.changes_data
             && statement.range.end > block.added.start
-            && statement.range.start < block.range.end
+            && statement.end <= block.range.end
     })
 }
 
