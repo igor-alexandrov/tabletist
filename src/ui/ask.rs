@@ -11,7 +11,7 @@ use egui::{
     Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 
-use crate::app::ask::{Context, ContextKept};
+use crate::app::ask::{Context, ContextKept, picker_rows};
 use crate::assistant::ask::{AskFailed, Assumed};
 use crate::assistant::provider::Failed;
 use crate::backend::{AskFailure, Previewed, TestFailed};
@@ -19,8 +19,8 @@ use crate::format::for_display;
 use crate::i18n::{Locale, Msgid, around, fill, gettext, msgid, ngettext, pmsgid};
 use crate::keymap::{Command, Layout, Scope, Written};
 use crate::model::{
-    Action, AskPhase, ConnTabId, SentTo, SettingsPane, SqlTab, Suggestion, TabId, WhatIsSent,
-    Workspace,
+    Action, AskPhase, ConnTabId, Picking, SentTo, SettingsPane, SqlTab, Suggestion, TabId,
+    WhatIsSent, Workspace,
 };
 use crate::style::Icon;
 use crate::theme::{Look, Palette};
@@ -28,10 +28,13 @@ use crate::typography::{Text, TextRole};
 use crate::ui::Paint;
 use crate::ui::focus::{self, Ring};
 use crate::ui::states::{self, Tone};
-use crate::ui::widgets::{self, ButtonSpec};
+use crate::ui::widgets::{self, ButtonSpec, Tip};
 
 /// What the field reads while it is empty, and its accessible name.
 const HINT: Msgid = msgid("Describe the query you want…");
+
+/// The accessible name of a field that refines a suggested block.
+const REFINE: Msgid = msgid("Refine the suggested statement");
 
 /// The field's corners, and the card's.
 const RADIUS: u8 = 10;
@@ -424,7 +427,6 @@ pub(super) fn band(
     let Some(sql) = workspace.sql_tab_mut(id) else {
         return (0.0, actions);
     };
-    let again = sql.suggested().is_some();
     let SqlTab {
         ask, focus_editor, ..
     } = sql;
@@ -440,6 +442,11 @@ pub(super) fn band(
     };
     let field = field_id(tab, id);
     field_keys(ui, ask, focus_editor, &skin, &mut actions);
+    // "+ table"'s list has nothing to list where what agents are kept
+    // from cannot be known: it closes.
+    if ask.picking.is_some() && context.is_none() {
+        actions.push(close_picker(&skin));
+    }
     // 16 at the sides and 12 over it, on the editor's ground.
     let inner = Rect::from_min_max(
         pos2(room.left() + 16.0, room.top() + 12.0),
@@ -462,7 +469,7 @@ pub(super) fn band(
 
     let top = ui.cursor().top();
     let ground = ui.painter().add(Shape::Noop);
-    let response = line(ui, ask, again, &skin);
+    let response = line(ui, ask, &skin);
     if response.changed() {
         actions.extend(line_changed(ask, &skin));
     }
@@ -472,8 +479,7 @@ pub(super) fn band(
     if lined {
         let from = ui.cursor().top();
         let ground = ui.painter().add(Shape::Noop);
-        let sending = Sending { ask: &*ask };
-        context_line(ui, context, &sending, &skin, &mut actions);
+        context_line(ui, context, ask, &skin, &mut actions);
         let rect = Rect::from_min_max(
             pos2(inner.left(), from),
             pos2(inner.right(), ui.cursor().top()),
@@ -522,10 +528,11 @@ pub(super) fn band(
 }
 
 /// The field's first row: the assistant's mark, the line, and at its
-/// right what its keys do. While a request is out the mark is a spinner
-/// and the line is read, not typed. Returns the response of what has the
-/// keyboard there.
-fn line(ui: &mut Ui, ask: &mut crate::model::Ask, again: bool, skin: &Skin<'_>) -> Response {
+/// right what its keys do: a field that refines a block says Enter
+/// refines it. While a request is out the mark is a spinner and the line
+/// is read, not typed. Returns the response of what has the keyboard
+/// there.
+fn line(ui: &mut Ui, ask: &mut crate::model::Ask, skin: &Skin<'_>) -> Response {
     let (look, palette, locale) = (skin.look, skin.palette, skin.locale);
     let role = widgets::body(look);
     let height = role.row_height(ui.ctx(), look.faces);
@@ -551,7 +558,7 @@ fn line(ui: &mut Ui, ask: &mut crate::model::Ask, again: bool, skin: &Skin<'_>) 
     let keys = match ask.phase {
         AskPhase::NotSetUp => None,
         AskPhase::Waiting { .. } => Some(msgid("writing… {esc} cancel")),
-        _ if again => Some(msgid("{enter} ask again · {esc} close")),
+        _ if ask.refines => Some(msgid("{enter} refine · {esc} close")),
         _ => Some(msgid("{enter} ask · {esc} close")),
     };
     let keys = keys.map(|keys| {
@@ -589,6 +596,10 @@ fn line(ui: &mut Ui, ask: &mut crate::model::Ask, again: bool, skin: &Skin<'_>) 
     }
     let mut child = ui.new_child(UiBuilder::new().max_rect(place));
     let placeholder = Text::one(look, role, &hint, palette.faint).layout(child.ctx());
+    let name = match ask.refines {
+        true => skin.say(REFINE),
+        false => hint.clone(),
+    };
     let output = egui::TextEdit::singleline(&mut ask.line)
         .id(field)
         .font(role.font_id(look.faces))
@@ -599,7 +610,7 @@ fn line(ui: &mut Ui, ask: &mut crate::model::Ask, again: bool, skin: &Skin<'_>) 
         .hint_text(placeholder.galley)
         .show(&mut child);
     let response = output.response.response;
-    response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &hint));
+    response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &name));
     response
 }
 
@@ -623,17 +634,19 @@ fn names_beside(context: &Context, locale: Locale) -> Option<String> {
 }
 
 /// The Context line: the tables whose columns a request for the line
-/// would send, how many names go beside them, and what never goes. With
-/// no `context` (what agents are kept from cannot be known), no table and
-/// no count.
+/// would send, an added one with its × to take it out, "+ table" to add
+/// one, how many names go beside them, and what never goes. With no
+/// `context` (what agents are kept from cannot be known), no table, no
+/// count and nothing to add.
 fn context_line(
     ui: &mut Ui,
     context: Option<&Context>,
-    sending: &Sending<'_>,
+    ask: &mut crate::model::Ask,
     skin: &Skin<'_>,
     actions: &mut Vec<Action>,
 ) {
-    let (palette, locale) = (skin.palette, skin.locale);
+    let (look, palette, locale) = (skin.look, skin.palette, skin.locale);
+    let (tab, sql_tab) = (skin.tab, skin.id);
     let tables = context.map_or(&[][..], |context| &context.tables);
     let role = TextRole::Secondary;
     Frame::new()
@@ -652,14 +665,48 @@ fn context_line(
                         false => format!("{}.{}", object.schema, object.name),
                     };
                     let name = crate::format::display_safe(&name);
+                    let added = context.is_some_and(|context| context.added.contains(object));
+                    let right = if added { 3 } else { 7 };
                     Frame::new()
                         .fill(palette.window)
                         .stroke(Stroke::new(1.0, palette.border))
                         .corner_radius(CornerRadius::same(10))
-                        .inner_margin(Margin::symmetric(7, 1))
+                        .inner_margin(Margin {
+                            left: 7,
+                            right,
+                            top: 1,
+                            bottom: 1,
+                        })
                         .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
                             skin.label(ui, TextRole::ValueTag, &name, palette.text);
+                            if added {
+                                let label =
+                                    skin.say(msgid("Remove {name}")).replace("{name}", &name);
+                                let size = vec2(14.0, 14.0);
+                                let tip = (label.as_str(), Tip::plain(&label));
+                                let x = widgets::icon_button_sized(
+                                    ui,
+                                    Icon::X,
+                                    tip,
+                                    size,
+                                    10.0,
+                                    look,
+                                    palette,
+                                );
+                                if x.clicked() {
+                                    let table = object.clone();
+                                    actions.push(Action::RemoveAskTable {
+                                        tab,
+                                        sql_tab,
+                                        table,
+                                    });
+                                }
+                            }
                         });
+                }
+                if let Some(context) = context {
+                    plus_table(ui, context, ask, skin, actions);
                 }
                 if let Some(more) = context.and_then(|context| names_beside(context, locale)) {
                     skin.label(ui, role, &more, palette.secondary);
@@ -684,9 +731,269 @@ fn context_line(
                         skin.label(ui, role, &words, ink);
                     });
                 }
-                what_is_sent_link(ui, sending, skin, actions);
+                let sending = Sending { ask: &*ask };
+                what_is_sent_link(ui, &sending, skin, actions);
             });
         });
+}
+
+/// Closes "+ table"'s list; the keyboard goes back to the field.
+fn close_picker(skin: &Skin<'_>) -> Action {
+    Action::PickAskTable {
+        tab: skin.tab,
+        sql_tab: skin.id,
+        open: false,
+    }
+}
+
+/// The id of "+ table"'s filter field in the Ask field of the SQL editor
+/// `id`: the list's keys are read while it has the keyboard.
+fn picker_id(tab: ConnTabId, id: TabId) -> Id {
+    field_id(tab, id).with("tables")
+}
+
+/// A table's or a view's name as the Ask field lists it: bare in `home`.
+fn listed_name(object: &tabletist_db::ObjectRef, home: &str) -> String {
+    let name = match object.schema == home {
+        true => object.name.clone(),
+        false => format!("{}.{}", object.schema, object.name),
+    };
+    crate::format::display_safe(&name).into_owned()
+}
+
+/// What "+ table"'s list says of a row: what it is, or that its columns
+/// go already.
+fn kind_word(kind: tabletist_db::ObjectKind, in_context: bool) -> Msgid {
+    match (in_context, kind) {
+        (true, _) => msgid("in context"),
+        (false, tabletist_db::ObjectKind::Table) => pmsgid("an object's kind", "table"),
+        (false, _) => pmsgid("an object's kind", "view"),
+    }
+}
+
+/// "+ table"'s keys, read from its filter field before the field is
+/// drawn: the keymap's moves change the lit row of `rows`, Enter adds it
+/// (a table whose columns go already is not added again) and Esc closes
+/// the list.
+fn picker_keys(
+    ui: &Ui,
+    picking: &mut Picking,
+    rows: &[(&tabletist_db::ObjectRef, tabletist_db::ObjectKind, bool)],
+    skin: &Skin<'_>,
+    actions: &mut Vec<Action>,
+) {
+    let field = picker_id(skin.tab, skin.id);
+    let held = ui.memory(|memory| memory.has_focus(field) || memory.had_focus_last_frame(field));
+    if !held {
+        return;
+    }
+    let keymap = crate::ui::keys::published(ui.ctx());
+    let layout = Layout::of(skin.look);
+    let presses = |command: Command| {
+        ui.input_mut(|input| {
+            crate::ui::keys::asked(input, &keymap, layout, command, Scope::Prompt, true)
+        })
+    };
+    let (tab, sql_tab) = (skin.tab, skin.id);
+    let pick = presses(Command::AskTablePick);
+    if pick.count > 0 {
+        ui.input_mut(crate::ui::keys::take_enter);
+        let lit = rows.get(picking.lit);
+        if let (true, Some((object, _, false))) = (pick.fresh, lit) {
+            let table = (*object).clone();
+            actions.push(Action::AddAskTable {
+                tab,
+                sql_tab,
+                table,
+            });
+        }
+        return;
+    }
+    if presses(Command::CloseAskTables).count > 0 {
+        actions.push(close_picker(skin));
+        return;
+    }
+    let down = presses(Command::AskTableNext).count;
+    let up = presses(Command::AskTablePrevious).count;
+    let last = rows.len().saturating_sub(1);
+    picking.lit = (picking.lit + down).saturating_sub(up).min(last);
+}
+
+/// "+ table"'s filter field, in `place`: what it holds narrows the list.
+/// It takes the keyboard where it was asked to, once it is there (a menu
+/// drawn for the first time has nothing to give it to before). Esc is
+/// read before it (`picker_keys`), and leaves it the keyboard.
+fn picker_field(ui: &mut Ui, picking: &mut Picking, place: Rect, skin: &Skin<'_>) {
+    let (look, palette) = (skin.look, skin.palette);
+    let role = match look.terminal {
+        true => TextRole::OBody,
+        false => TextRole::MonoSecondary,
+    };
+    let field = picker_id(skin.tab, skin.id);
+    let mut child = ui.new_child(UiBuilder::new().max_rect(place));
+    let response = child.add(
+        egui::TextEdit::singleline(&mut picking.filter)
+            .id(field)
+            .font(role.font_id(look.faces))
+            .frame(Frame::NONE)
+            .margin(Margin::ZERO)
+            .desired_width(place.width())
+            .text_color(palette.text),
+    );
+    let name = skin.say(msgid("Table to add"));
+    response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &name));
+    if response.changed() {
+        picking.lit = 0;
+    }
+    if std::mem::take(&mut picking.focus) {
+        response.request_focus();
+        ui.ctx().request_repaint();
+    }
+    keep_escape(ui, field);
+}
+
+/// The Context line's "+ table", and while the field's list of tables
+/// shows, the list under it: a filter field, and the tables and views
+/// whose names hold what it holds, the lit one on the accent's tone. A
+/// click or Enter adds one; one whose columns go already reads "in
+/// context" and is not added again. Esc or a click outside closes it.
+fn plus_table(
+    ui: &mut Ui,
+    context: &Context,
+    ask: &mut crate::model::Ask,
+    skin: &Skin<'_>,
+    actions: &mut Vec<Action>,
+) {
+    let (look, palette) = (skin.look, skin.palette);
+    let (tab, sql_tab) = (skin.tab, skin.id);
+    let words = skin.say(msgid("+ table"));
+    let chip = Frame::new()
+        .fill(palette.window)
+        .stroke(Stroke::new(1.0, palette.accent))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(7, 1))
+        .show(ui, |ui| {
+            skin.label(ui, TextRole::ValueTag, &words, palette.accent_hover);
+        });
+    let response = ui.interact(
+        chip.response.rect,
+        field_id(tab, sql_tab).with("plus-table"),
+        Sense::click(),
+    );
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &words));
+    focus::hint(
+        ui,
+        &response,
+        chip.response.rect,
+        Ring::Outer { radius: 10 },
+    );
+    let Some(picking) = ask.picking.as_mut() else {
+        if response.clicked() {
+            let open = true;
+            actions.push(Action::PickAskTable { tab, sql_tab, open });
+        }
+        return;
+    };
+    let rows = picker_rows(&context.offered, &context.tables, &picking.filter);
+    picker_keys(ui, picking, &rows, skin, actions);
+    let mut open = !response.clicked();
+    if open {
+        let frame = crate::ui::menu::frame(look, palette).inner_margin(Margin::same(4));
+        egui::Popup::from_response(&response)
+            .id(picker_id(tab, sql_tab).with("popup"))
+            .kind(egui::PopupKind::Popup)
+            .open_bool(&mut open)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .align(egui::RectAlign::BOTTOM_START)
+            .gap(4.0)
+            .frame(frame)
+            .width(PICKER)
+            .show(|ui| {
+                ui.set_width(PICKER - 8.0);
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                picker_list(ui, picking, &rows, &context.home, skin, actions);
+            });
+    }
+    if !open {
+        actions.push(close_picker(skin));
+    }
+}
+
+/// How wide "+ table"'s list is, as drawn.
+const PICKER: f32 = 300.0;
+
+/// "+ table"'s filter field and rows, in the classic look's menu.
+fn picker_list(
+    ui: &mut Ui,
+    picking: &mut Picking,
+    rows: &[(&tabletist_db::ObjectRef, tabletist_db::ObjectKind, bool)],
+    home: &str,
+    skin: &Skin<'_>,
+    actions: &mut Vec<Action>,
+) {
+    let (look, palette) = (skin.look, skin.palette);
+    let (tab, sql_tab) = (skin.tab, skin.id);
+    // The filter, 4 in from the menu's edge, in the accent's ring.
+    let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+    let boxed = outer.shrink(4.0);
+    let corner = CornerRadius::same(6);
+    ui.painter().rect_filled(boxed, corner, palette.window);
+    ui.painter().rect_stroke(
+        boxed,
+        corner,
+        Stroke::new(1.0, palette.accent),
+        StrokeKind::Inside,
+    );
+    let height = TextRole::MonoSecondary.row_height(ui.ctx(), look.faces);
+    let place = Rect::from_min_max(
+        pos2(boxed.left() + 10.0, boxed.center().y - height / 2.0),
+        pos2(boxed.right() - 10.0, boxed.center().y + height / 2.0),
+    );
+    picker_field(ui, picking, place, skin);
+    if rows.is_empty() {
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+        let none = Text::one(
+            look,
+            TextRole::Secondary,
+            &skin.say(msgid("No table holds that")),
+            palette.dim,
+        );
+        widgets::paint_label(ui, row.left() + 8.0, row.center().y, none);
+        return;
+    }
+    for (at, (object, kind, in_context)) in rows.iter().enumerate() {
+        let (row, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+        let name = listed_name(object, home);
+        let said = skin.say(kind_word(*kind, *in_context));
+        response.widget_info(|| {
+            WidgetInfo::labeled(Role::Button, !in_context, format!("{name}, {said}"))
+        });
+        if at == picking.lit || (response.hovered() && !in_context) {
+            ui.painter()
+                .rect_filled(row, CornerRadius::same(5), palette.selection);
+        }
+        let ink = match in_context {
+            true => palette.faint,
+            false => palette.text,
+        };
+        let name_text = Text::one(look, TextRole::MonoSecondary, &name, ink);
+        let said_text = Text::one(look, TextRole::Secondary, &said, palette.dim).layout(ui.ctx());
+        let right = row.right() - 8.0 - said_text.width();
+        said_text.paint_left(ui.painter(), right, row.center().y);
+        let painter = ui.painter().with_clip_rect(row.with_max_x(right - 8.0));
+        name_text
+            .layout(ui.ctx())
+            .paint_left(&painter, row.left() + 8.0, row.center().y);
+        if response.clicked() && !in_context {
+            let table = (*object).clone();
+            actions.push(Action::AddAskTable {
+                tab,
+                sql_tab,
+                table,
+            });
+        }
+    }
 }
 
 /// What "What is sent?" draws with besides what the session prepared:
@@ -703,7 +1010,7 @@ impl Sending<'_> {
         let request = !self.ask.line.trim().is_empty();
         // The script as it went when the request was prepared: one
         // formatted since is not what Copy gives.
-        what_goes(previewed, request, to.script, home, skin)
+        what_goes(previewed, request, to.script, (home, &self.ask.added), skin)
     }
 }
 
@@ -919,13 +1226,14 @@ fn listed(names: impl Iterator<Item = (String, Option<String>)>) -> Vec<(bool, S
 
 /// The rows of "What is sent?" for `previewed`, in the look's words:
 /// the request where one is typed, the script's lines where there is
-/// one, the tables whose columns go, the names beside them, then what
-/// does not go. A table is named bare in `home`.
+/// one, the tables whose columns go (the ones the person `added` said
+/// so), the names beside them, then what does not go. A table is named
+/// bare in `home`.
 fn what_goes(
     previewed: &Previewed,
     request: bool,
     script: Option<usize>,
-    home: &str,
+    (home, added): (&str, &[tabletist_db::ObjectRef]),
     skin: &Skin<'_>,
 ) -> Vec<Goes> {
     let (locale, terminal) = (skin.locale, skin.look.terminal);
@@ -964,8 +1272,15 @@ fn what_goes(
         rows.push(Goes::plain(true, words.replace("{n}", &number(lines))));
     }
     if !sent.tables.is_empty() {
+        // Translators: how many of a table's columns go, for a table the
+        // person added to the request: publishers (4, added by you).
+        let by_you = say(msgid("{n}, added by you"), msgid("{n}, added"));
         let tables = sent.tables.iter().enumerate().map(|(at, object)| {
             let columns = sent.columns.get(at).map(|columns| number(*columns));
+            let columns = match added.contains(object) {
+                true => columns.map(|columns| by_you.replace("{n}", &columns)),
+                false => columns,
+            };
             (name(object), columns)
         });
         // Translators: {tables} is a list of tables, each with how many
@@ -1214,8 +1529,9 @@ fn chip(ui: &mut Ui, assumed: &Assumed, width: f32, skin: &Skin<'_>) {
         });
 }
 
-/// The card's buttons: Accept and Accept and run at the left, Discard at
-/// the right, or under them where the card is too narrow for one row.
+/// The card's buttons: Accept, Accept and run and Refine… at the left,
+/// Discard at the right, or under them where the card is too narrow for
+/// one row. Refine… has Ask's key, which refines the block too.
 fn buttons(ui: &mut Ui, changes_data: bool, skin: &Skin<'_>, actions: &mut Vec<Action>) {
     let (look, palette, tab, sql_tab) = (skin.look, skin.palette, skin.tab, skin.id);
     let key = |command| crate::ui::keys::written_in(ui.ctx(), look, command, Scope::SqlEditor);
@@ -1223,11 +1539,13 @@ fn buttons(ui: &mut Ui, changes_data: bool, skin: &Skin<'_>, actions: &mut Vec<A
         key(Command::AcceptAi),
         key(Command::AcceptAiAndRun),
         key(Command::DiscardAi),
+        key(Command::AskAi),
     ];
     let labels = [
         skin.say(msgid("Accept")),
         skin.say(msgid("Accept and run")),
         skin.say(pmsgid("a suggested statement", "Discard")),
+        skin.say(msgid("Refine…")),
     ];
     let reason = skin.say(msgid(
         "This statement changes data. Accept it, then run it yourself.",
@@ -1240,14 +1558,16 @@ fn buttons(ui: &mut Ui, changes_data: bool, skin: &Skin<'_>, actions: &mut Vec<A
         run
     };
     let discard = ButtonSpec::new(&labels[2]).quiet().shortcut(&keys[2]);
+    let refine = ButtonSpec::new(&labels[3]).shortcut(&keys[3]);
     let widths = [
         accept.width(ui, look),
         run.width(ui, look),
         discard.width(ui, look),
+        refine.width(ui, look),
     ];
     let (gap, height) = (8.0, 28.0);
     let room = ui.available_width();
-    let lead = widths[0] + gap + widths[1];
+    let lead = widths[0] + gap + widths[1] + gap + widths[3];
     let one_row = lead + gap + widths[2] <= room;
     let rows = if one_row { 1.0 } else { 2.0 };
     let (rect, _) = ui.allocate_exact_size(
@@ -1267,6 +1587,10 @@ fn buttons(ui: &mut Ui, changes_data: bool, skin: &Skin<'_>, actions: &mut Vec<A
     if run.show_at(ui, beside, look, palette).clicked() && !changes_data {
         let run = true;
         actions.push(Action::AcceptAi { tab, sql_tab, run });
+    }
+    let third = place(beside.right() + gap, top, widths[3]);
+    if refine.show_at(ui, third, look, palette).clicked() {
+        actions.push(Action::RefineAi { tab, sql_tab });
     }
     let last = if one_row {
         place(rect.right() - widths[2], top, widths[2])
@@ -1440,8 +1764,8 @@ fn block_keys(ui: &Ui, changes_data: bool, skin: &Skin<'_>) -> Vec<(Written, Str
 pub(super) fn terminal_rows(
     ui: &mut Ui,
     paint: Paint,
-    tab: ConnTabId,
-    sql: &mut SqlTab,
+    (tab, sql): (ConnTabId, &mut SqlTab),
+    context: Option<&Context>,
     pane: Rect,
 ) -> (f32, Vec<Action>) {
     let Paint {
@@ -1472,6 +1796,19 @@ pub(super) fn terminal_rows(
     let SqlTab {
         ask, focus_editor, ..
     } = sql;
+    // "+ table"'s list stands where the card was, and takes the line's
+    // place. With nothing to list (what agents are kept from cannot be
+    // known), it closes.
+    if let Some(ask) = ask.as_mut()
+        && let Some(picking) = ask.picking.as_mut()
+    {
+        let Some(context) = context else {
+            actions.push(close_picker(&skin));
+            return (0.0, actions);
+        };
+        let height = terminal_picker(ui, picking, context, pane, &skin, &mut actions);
+        return (height, actions);
+    }
     let over = match (ask.as_ref(), &answered) {
         (Some(ask), _) if ask.sent.is_some() => {
             let sending = Sending { ask };
@@ -1525,7 +1862,7 @@ pub(super) fn terminal_rows(
         }
         None => {
             let (asked, _) = answered.unwrap_or_default();
-            let x = prompt(ui, line, palette.accent, &skin);
+            let x = prompt(ui, line, ("ask>", palette.accent), &skin);
             // A request longer than the pane is wide is cut at its side.
             let place = Rect::from_min_max(
                 pos2(x, line.top()),
@@ -1608,9 +1945,22 @@ fn terminal_sent_card(ctx: &egui::Context, sending: &Sending<'_>, skin: &Skin<'_
                     false => Text::one(look, role, &format!("- {line}"), palette.dim),
                 });
             }
-            let copy =
-                crate::ui::keys::written_in(ctx, look, Command::CopyAskPayload, Scope::Prompt);
-            keys.push((copy.to_string(), skin.say(msgid("copy full payload"))));
+            let key = |command| crate::ui::keys::written_in(ctx, look, command, Scope::Prompt);
+            keys.push((
+                key(Command::AddAskTable).to_string(),
+                skin.say(msgid("add table")),
+            ));
+            if let Some(last) = sending.ask.added.last() {
+                let name = listed_name(last, &to.home);
+                // Translators: a key hint: takes the table the person
+                // added last out of the request again.
+                let words = skin.say(msgid("take out {name}")).replace("{name}", &name);
+                keys.push((key(Command::RemoveAskTable).to_string(), words));
+            }
+            keys.push((
+                key(Command::CopyAskPayload).to_string(),
+                skin.say(msgid("copy full payload")),
+            ));
             lines
         }
     };
@@ -1647,11 +1997,11 @@ fn keys_row(ui: &Ui, row: Rect, mut keys: Vec<(String, String)>, skin: &Skin<'_>
     }
 }
 
-/// The `ask>` the line starts with, in `ink`. Returns where its text
-/// starts.
-fn prompt(ui: &Ui, line: Rect, ink: Color32, skin: &Skin<'_>) -> f32 {
+/// The prompt the line starts with, in `ink`: `ask>`, or `refine>` for
+/// a field that refines a block. Returns where its text starts.
+fn prompt(ui: &Ui, line: Rect, (words, ink): (&str, Color32), skin: &Skin<'_>) -> f32 {
     let x = line.left() + SIDE;
-    let text = Text::one(skin.look, TextRole::OGroup, "ask>", ink);
+    let text = Text::one(skin.look, TextRole::OGroup, words, ink);
     x + widgets::paint_text(ui, x, line.center().y, text) + 10.0
 }
 
@@ -1766,6 +2116,159 @@ fn over_line(ui: &mut Ui, over: Over, line: Rect, room: f32, skin: &Skin<'_>) ->
     }
 }
 
+/// Omarchy's "+ table" list, at the foot of the pane `pane` in place of
+/// the `ask>` line: a card with the `add table>` line, which narrows it,
+/// and the tables and views under it, the lit one on the accent's tone;
+/// under the card what an added table does, and the row of its keys.
+/// Returns how much of the pane's height it takes.
+fn terminal_picker(
+    ui: &mut Ui,
+    picking: &mut Picking,
+    context: &Context,
+    pane: Rect,
+    skin: &Skin<'_>,
+    actions: &mut Vec<Action>,
+) -> f32 {
+    let (look, palette) = (skin.look, skin.palette);
+    let role = TextRole::OBody;
+    let rows = picker_rows(&context.offered, &context.tables, &picking.filter);
+    picker_keys(ui, picking, &rows, skin, actions);
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .id_salt(("ask-tables", skin.tab.0, skin.id.0))
+            .max_rect(pane),
+    );
+    child.set_clip_rect(pane.intersect(ui.clip_rect()));
+    let ui = &mut child;
+    // The keys, at the pane's foot.
+    let key = |command| crate::ui::keys::written_in(ui.ctx(), look, command, Scope::Prompt);
+    let keys_at = Rect::from_min_max(pos2(pane.left(), pane.bottom() - HINT_ROW), pane.max);
+    ui.painter()
+        .rect_filled(keys_at, CornerRadius::ZERO, palette.panel);
+    widgets::hline(ui, keys_at.x_range(), keys_at.top() + 0.5, palette.outline);
+    let moves = format!(
+        "{}/{}",
+        key(Command::AskTableNext),
+        key(Command::AskTablePrevious)
+    );
+    let keys = vec![
+        (moves, skin.say(msgid("move"))),
+        (
+            key(Command::AskTablePick).to_string(),
+            skin.say(msgid("add")),
+        ),
+        (
+            key(Command::CloseAskTables).to_string(),
+            skin.say(msgid("back")),
+        ),
+    ];
+    keys_row(ui, keys_at, keys, skin);
+    // What an added table does, over the keys.
+    let width = (pane.width() - 2.0 * 14.0).max(40.0);
+    // Translators: {remove} is the key that, over what is sent, takes the
+    // table added last out of the request.
+    let note = skin
+        .say(msgid(
+            "hidden tables are not listed. an added table goes first and stays for this \
+             tab's next requests until ask> closes; {remove} in what is sent takes the last \
+             one added out.",
+        ))
+        .replace("{remove}", &key(Command::RemoveAskTable).to_string());
+    let note = Text::one(look, role, &note, palette.dim)
+        .wrap(width)
+        .layout(ui.ctx());
+    let note_top = keys_at.top() - 8.0 - note.height();
+    // The card: its line, then a row a table.
+    let line_height = role.row_height(ui.ctx(), look.faces);
+    let (row_height, head) = (line_height + 4.0, line_height + 12.0);
+    let shown = rows.len().max(1) as f32;
+    let card_height = head + 1.0 + shown * row_height + 4.0;
+    let card = Rect::from_min_max(
+        pos2(pane.left() + 12.0, note_top - 8.0 - card_height),
+        pos2(pane.right() - 12.0, note_top - 8.0),
+    );
+    let top = card.top().max(pane.top());
+    let area = Rect::from_min_max(pos2(pane.left(), top), pos2(pane.right(), keys_at.top()));
+    ui.painter()
+        .rect_filled(area, CornerRadius::ZERO, palette.window);
+    let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+    painter.rect_filled(card, CornerRadius::ZERO, palette.panel);
+    painter.rect_stroke(
+        card,
+        CornerRadius::ZERO,
+        Stroke::new(1.0, palette.accent),
+        StrokeKind::Inside,
+    );
+    note.paint_left(&painter, pane.left() + 14.0, note_top + note.height() / 2.0);
+    // `add table>` and its field.
+    let head_rect = Rect::from_min_size(card.min, vec2(card.width(), head));
+    let prompt_text = Text::one(look, TextRole::OGroup, "add table>", palette.accent);
+    let x = head_rect.left() + 12.0;
+    let y = head_rect.center().y;
+    let from = x + prompt_text.layout(ui.ctx()).width() + 8.0;
+    Text::one(look, TextRole::OGroup, "add table>", palette.accent)
+        .layout(ui.ctx())
+        .paint_left(&painter, x, y);
+    let place = Rect::from_min_max(
+        pos2(from, y - line_height / 2.0),
+        pos2((head_rect.right() - 12.0).max(from), y + line_height / 2.0),
+    );
+    picker_field(ui, picking, place, skin);
+    let field = picker_id(skin.tab, skin.id);
+    let response = ui.ctx().read_response(field);
+    if let Some(response) = response {
+        focus::hint(ui, &response, place, Ring::Own);
+    }
+    painter.hline(
+        card.x_range(),
+        head_rect.bottom() + 0.5,
+        Stroke::new(1.0, palette.outline),
+    );
+    // The rows, the names in one column and what each is after them.
+    let names: Vec<String> = rows
+        .iter()
+        .map(|(object, _, _)| listed_name(object, &context.home))
+        .collect();
+    let wide = names
+        .iter()
+        .map(|name| name.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut y = head_rect.bottom() + 1.0 + 2.0;
+    if rows.is_empty() {
+        let none = skin.say(msgid("no table holds that"));
+        Text::one(look, role, &none, palette.dim)
+            .layout(ui.ctx())
+            .paint_left(&painter, card.left() + 12.0, y + row_height / 2.0);
+    }
+    for (at, ((_, kind, in_context), name)) in rows.iter().zip(&names).enumerate() {
+        let row = Rect::from_min_size(
+            pos2(card.left() + 1.0, y),
+            vec2(card.width() - 2.0, row_height),
+        );
+        if at == picking.lit {
+            painter.rect_filled(row, CornerRadius::ZERO, palette.selection);
+            let bar = Rect::from_min_size(row.min, vec2(2.0, row.height()));
+            painter.rect_filled(bar, CornerRadius::ZERO, palette.accent);
+        }
+        let said = look.label(&skin.say(kind_word(*kind, *in_context)));
+        let pad = " ".repeat(wide.saturating_sub(name.chars().count()) + 3);
+        let ink = match in_context {
+            true => palette.dim,
+            false => palette.text,
+        };
+        let text =
+            Text::new(look)
+                .add(role, &format!("{name}{pad}"), ink)
+                .add(role, &said, palette.dim);
+        let laid = text.layout(ui.ctx());
+        laid.paint_left(&painter, row.left() + 11.0, row.center().y);
+        widgets::announce(ui, row, laid.galley.text());
+        y += row_height;
+    }
+    pane.bottom() - top
+}
+
 /// The `ask>` line of an open field, in `line`: the prompt, the request
 /// as it is typed, and while it is out the request muted and the key that
 /// cancels. A line that is read, not typed (a request is out, or no
@@ -1785,7 +2288,11 @@ fn ask_line(ui: &mut Ui, ask: &mut crate::model::Ask, line: Rect, skin: &Skin<'_
         true => palette.accent,
         false => palette.dim,
     };
-    let left = prompt(ui, line, ink, skin);
+    let words = match ask.refines {
+        true => "refine>",
+        false => "ask>",
+    };
+    let left = prompt(ui, line, (words, ink), skin);
     let mut right = line.right() - SIDE;
     if waiting {
         let key = crate::keymap::written(Layout::of(look), "esc");
@@ -1812,6 +2319,10 @@ fn ask_line(ui: &mut Ui, ask: &mut crate::model::Ask, line: Rect, skin: &Skin<'_
     );
     let field = field_id(skin.tab, skin.id);
     let hint = look.label(&skin.say(HINT));
+    let name = match ask.refines {
+        true => look.label(&skin.say(REFINE)),
+        false => hint.clone(),
+    };
     let mut child = ui.new_child(UiBuilder::new().max_rect(place));
     let placeholder = Text::one(look, role, &hint, palette.dim).layout(child.ctx());
     let typed = set_up && !waiting;
@@ -1839,7 +2350,7 @@ fn ask_line(ui: &mut Ui, ask: &mut crate::model::Ask, line: Rect, skin: &Skin<'_
             .text_color(ink)
             .hint_text(placeholder.galley),
     );
-    response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &hint));
+    response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &name));
     // A line of the pane, not a box: its caret says where the keyboard
     // is.
     focus::hint(ui, &response, place, Ring::Own);

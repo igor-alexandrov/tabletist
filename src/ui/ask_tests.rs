@@ -516,35 +516,53 @@ fn an_ask_field_that_has_the_keyboard_keeps_esc_from_the_block() {
 /// Omarchy's `ask>` line reads the request a block answers while the
 /// block shows: there is no asking again until it is accepted or dropped.
 /// The key opens nothing, deletes nothing, and the block keeps its keys.
+/// Over a suggested block, Ask's key refines it in both looks: the field
+/// opens with the request that brought the block, the line reads
+/// `refine>` in Omarchy, and the block stays where it is. Esc closes the
+/// field and leaves the block as it was.
 #[test]
-fn ctrl_k_while_a_block_shows_does_nothing_in_omarchy() {
-    for inserting in [false, true] {
-        let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
-        vim_mode(&mut harness, inserting);
-        suggest(&mut harness, BLOCK);
-        // The settings name another place for the key since the last
-        // look: an Ask that opened would look there.
-        harness.app.settings.ai_key_from = crate::settings::AiKeyFrom::Command;
-        harness.app.settings.ai_key_command = vec!["pass".into(), "ai".into()];
-        let before = harness.app.backend.sent.len();
-        ask_key(&mut harness);
-        // Nothing is sent: no look for a key, and no request.
-        assert_eq!(harness.app.backend.sent.len(), before);
-        let editor = sql(&harness, tab, id);
-        assert_eq!(editor.ask, None, "inserting: {inserting}");
-        assert_eq!(editor.text, BOTH, "inserting: {inserting}");
-        assert!(editor.suggested().is_some(), "inserting: {inserting}");
-        assert!(editor_has_keyboard(&harness, tab, id));
-        assert_eq!(harness.vim_inserting(), inserting);
-        // The line still reads the request, and the keys are the block's.
-        assert!(says(&mut harness, "the second one"));
-        harness.press(Key::Escape, Modifiers::NONE);
-        let editor = sql(&harness, tab, id);
-        assert_eq!(editor.text, SCRIPT, "inserting: {inserting}");
-        assert_eq!(editor.suggestion, None, "inserting: {inserting}");
-        // With no block the key asks again.
-        ask_key(&mut harness);
-        assert!(asking(&harness, tab, id), "inserting: {inserting}");
+fn ask_s_key_over_a_block_opens_the_field_to_refine_it() {
+    for look in looks() {
+        let terminal = look.terminal;
+        let modes = match terminal {
+            true => vec![false, true],
+            false => vec![false],
+        };
+        for inserting in modes {
+            let (mut harness, tab, id) = editor(look, Driver::Sqlite, SCRIPT);
+            if terminal {
+                vim_mode(&mut harness, inserting);
+            }
+            suggest(&mut harness, BLOCK);
+            let before = harness.app.backend.sent.len();
+            ask_key(&mut harness);
+            harness.settle();
+            let editor = sql(&harness, tab, id);
+            let ask = editor.ask.as_ref().expect("the field opens");
+            assert!(ask.refines, "terminal: {terminal}");
+            assert_eq!(ask.line, "the second one");
+            assert_eq!(editor.text, BOTH, "terminal: {terminal}");
+            assert!(editor.suggested().is_some(), "terminal: {terminal}");
+            assert!(asking(&harness, tab, id), "terminal: {terminal}");
+            // Nothing is sent before Enter.
+            let asked = harness.app.backend.sent[before..]
+                .iter()
+                .any(|command| matches!(command, Command::Ask { .. }));
+            assert!(!asked, "terminal: {terminal}");
+            // The field says it refines; the card gives way to it.
+            let tree = harness.settle();
+            let name = look.label("Refine the suggested statement");
+            assert!(
+                node(&tree, &name, Role::TextInput).is_some(),
+                "terminal: {terminal}"
+            );
+            assert!(!has_button(&mut harness, "Refine…"), "terminal: {terminal}");
+            harness.press(Key::Escape, Modifiers::NONE);
+            let editor = sql(&harness, tab, id);
+            assert_eq!(editor.ask, None, "terminal: {terminal}");
+            assert_eq!(editor.text, BOTH, "terminal: {terminal}");
+            assert!(editor.suggested().is_some(), "terminal: {terminal}");
+        }
     }
 }
 
@@ -2682,4 +2700,187 @@ fn prepared_for() -> crate::model::SentTo {
         home: "main".into(),
         script: Some(1),
     }
+}
+
+/// The table `name` of the fixture's `main` schema.
+fn main_table(name: &str) -> tabletist_db::ObjectRef {
+    tabletist_db::ObjectRef::new("main", name)
+}
+
+fn added(harness: &Harness, tab: ConnTabId, id: TabId) -> Vec<tabletist_db::ObjectRef> {
+    sql(harness, tab, id).ask.as_ref().unwrap().added.clone()
+}
+
+fn picking(harness: &Harness, tab: ConnTabId, id: TabId) -> bool {
+    let ask = sql(harness, tab, id).ask.as_ref();
+    ask.is_some_and(|ask| ask.picking.is_some())
+}
+
+#[test]
+fn plus_table_lists_the_tables_and_adds_the_lit_one() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    type_ask(&mut harness, "how many");
+    harness.click("+ table");
+    assert!(picking(&harness, tab, id));
+    // Every table and view, by name, with what it is.
+    assert!(has_button(&mut harness, "orders, table"));
+    assert!(has_button(&mut harness, "active_users, view"));
+    // What is typed narrows it, the names that start with it first.
+    harness.frame(vec![egui::Event::Text("us".into())]);
+    harness.settle();
+    assert!(!has_button(&mut harness, "orders, table"));
+    let tree = harness.settle();
+    let users = crate::testing::bounds(&tree, "users, table", Role::Button).unwrap();
+    let active = crate::testing::bounds(&tree, "active_users, view", Role::Button).unwrap();
+    assert!(users.top() < active.top(), "{users:?} {active:?}");
+    // The line keeps its words: what was typed is the list's.
+    assert_eq!(
+        sql(&harness, tab, id).ask.as_ref().unwrap().line,
+        "how many"
+    );
+    harness.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(added(&harness, tab, id), [main_table("users")]);
+    assert!(!picking(&harness, tab, id));
+    assert!(asking(&harness, tab, id), "the line has the keyboard again");
+    // Nothing was sent: Enter was the list's.
+    assert!(asks(&harness).is_empty());
+    // Its chip has a × that takes it out.
+    harness.click("Remove users");
+    assert!(added(&harness, tab, id).is_empty());
+}
+
+#[test]
+fn plus_table_s_down_lights_the_next_and_esc_closes_the_list_alone() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    type_ask(&mut harness, "how many");
+    harness.click("+ table");
+    harness.press(Key::ArrowDown, Modifiers::NONE);
+    harness.press(Key::Enter, Modifiers::NONE);
+    // The second of active_users, orders and users.
+    assert_eq!(added(&harness, tab, id), [main_table("orders")]);
+    harness.click("+ table");
+    harness.press(Key::Escape, Modifiers::NONE);
+    assert!(!picking(&harness, tab, id));
+    assert!(sql(&harness, tab, id).ask.is_some(), "the field stays");
+    assert!(asking(&harness, tab, id));
+    // A table in context already is not added again.
+    harness.click("+ table");
+    harness.frame(vec![egui::Event::Text("orders".into())]);
+    harness.settle();
+    assert!(has_button(&mut harness, "orders, in context"));
+    harness.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(added(&harness, tab, id), [main_table("orders")]);
+}
+
+#[test]
+fn what_is_sent_says_which_tables_the_person_added() {
+    for look in looks() {
+        let terminal = look.terminal;
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, SCRIPT);
+        let request = what_is_sent_of(&mut harness, "how many");
+        let table = main_table("publishers");
+        harness.app.apply(Action::AddAskTable {
+            tab,
+            sql_tab: id,
+            table,
+        });
+        let [request_again] = previews_since(&harness, 0)[1..] else {
+            panic!("not read again");
+        };
+        assert_ne!(request, request_again);
+        let mut previewed = board_previewed();
+        previewed.sent.tables.reverse();
+        previewed.sent.columns.reverse();
+        previewed_as(&mut harness, request_again, Ok(previewed));
+        let said = match terminal {
+            true => "+ columns of publishers (4, added), book_covers (6)",
+            false => "Columns of publishers (4, added by you), book_covers (6)",
+        };
+        assert!(says(&mut harness, said), "terminal: {terminal}");
+    }
+}
+
+#[test]
+fn the_card_s_refine_opens_the_field_with_the_request() {
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    suggest(&mut harness, BLOCK);
+    harness.click("Refine…");
+    let ask = sql(&harness, tab, id)
+        .ask
+        .as_ref()
+        .expect("the field opens");
+    assert!(ask.refines);
+    assert_eq!(ask.line, "the second one");
+    assert!(asking(&harness, tab, id));
+    let tree = harness.settle();
+    let name = Look::macos().label("Refine the suggested statement");
+    assert!(node(&tree, &name, Role::TextInput).is_some());
+}
+
+#[test]
+fn plus_in_omarchy_s_card_lists_the_tables_and_x_takes_the_last_out() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "how many");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    assert!(says(&mut harness, "+ add table"));
+    harness.frame(vec![egui::Event::Text("+".into())]);
+    harness.settle();
+    assert!(picking(&harness, tab, id));
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.line, "how many", "the + is the card's");
+    let rows = |harness: &mut Harness| {
+        let tree = harness.settle();
+        labels(&tree)
+            .into_iter()
+            .filter(|label| label.contains("   "))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&mut harness).len(), 3, "{:?}", rows(&mut harness));
+    harness.frame(vec![egui::Event::Text("us".into())]);
+    harness.settle();
+    let mut narrowed = rows(&mut harness);
+    narrowed.sort();
+    // users first, then active_users: ctrl+n lights the second, ctrl+p
+    // the first again (not Quick open, ctrl+p elsewhere), ctrl+n the
+    // second.
+    assert_eq!(narrowed, ["active_users   view", "users          table"]);
+    harness.press(Key::N, ctrl());
+    harness.press(Key::P, ctrl());
+    assert!(
+        !matches!(harness.app.dialog, Some(crate::model::Dialog::QuickOpen(_))),
+        "quick open opened"
+    );
+    harness.press(Key::P, ctrl());
+    harness.press(Key::N, ctrl());
+    let before = harness.app.backend.sent.len();
+    harness.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(added(&harness, tab, id), [main_table("active_users")]);
+    assert!(!picking(&harness, tab, id));
+    assert!(asking(&harness, tab, id));
+    // The card reads what is sent again, with it.
+    let [again] = previews_since(&harness, before)[..] else {
+        panic!("not read again");
+    };
+    previewed_as(&mut harness, again, Ok(board_previewed()));
+    assert!(says(&mut harness, "x take out active_users"));
+    harness.frame(vec![
+        crate::testing::key(Key::X, Modifiers::NONE),
+        egui::Event::Text("x".into()),
+    ]);
+    harness.settle();
+    assert!(added(&harness, tab, id).is_empty());
+    assert_eq!(
+        sql(&harness, tab, id).ask.as_ref().unwrap().line,
+        "how many"
+    );
+    // Esc in the list goes back to the card.
+    let [again] = previews_since(&harness, before)[1..] else {
+        panic!("not read again");
+    };
+    previewed_as(&mut harness, again, Ok(board_previewed()));
+    harness.frame(vec![egui::Event::Text("+".into())]);
+    harness.settle();
+    harness.press(Key::Escape, Modifiers::NONE);
+    assert!(!picking(&harness, tab, id));
+    assert!(asking(&harness, tab, id));
 }

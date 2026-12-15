@@ -1141,6 +1141,31 @@ pub enum Action {
         tab: ConnTabId,
         sql_tab: TabId,
     },
+    /// "+ table": show the Ask field's list of tables to add, or with
+    /// `open` false close it; the keyboard goes back to the field.
+    PickAskTable {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        open: bool,
+    },
+    /// Add `table` to the Ask field's requests: its columns go first.
+    AddAskTable {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        table: tabletist_db::ObjectRef,
+    },
+    /// Take `table`, added before, out of the Ask field's requests.
+    RemoveAskTable {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        table: tabletist_db::ObjectRef,
+    },
+    /// Refine the suggested block: the Ask field opens with the request
+    /// that brought it, and the answer takes its place.
+    RefineAi {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
     /// Keep the suggested block as part of the script, and with `run`,
     /// run it alone, unless the assistant flagged it as changing data.
     AcceptAi {
@@ -7090,6 +7115,31 @@ pub struct Ask {
     pub focus: bool,
     /// "What is sent?", while it shows.
     pub sent: Option<WhatIsSent>,
+    /// Tables the person added to the request ("+ table"): their columns
+    /// go first, before the ones its words name, for this field's every
+    /// request until it closes.
+    pub added: Vec<tabletist_db::ObjectRef>,
+    /// The list of tables to add from, while it shows.
+    pub picking: Option<Picking>,
+    /// Whether the field refines the suggested block: its answer takes the
+    /// block's place, while the block is still the script's as it was
+    /// suggested.
+    pub refines: bool,
+}
+
+impl Ask {
+    /// A field with `line` in it, in `phase`, that takes the keyboard.
+    pub fn new(line: String, phase: AskPhase) -> Self {
+        Self {
+            line,
+            phase,
+            focus: true,
+            sent: None,
+            added: Vec::new(),
+            picking: None,
+            refines: false,
+        }
+    }
 }
 
 impl std::fmt::Debug for Ask {
@@ -7099,6 +7149,28 @@ impl std::fmt::Debug for Ask {
             .field("phase", &self.phase)
             .field("focus", &self.focus)
             .field("sent", &self.sent)
+            .field("added", &self.added.len())
+            .field("picking", &self.picking)
+            .field("refines", &self.refines)
+            .finish()
+    }
+}
+
+/// "+ table"'s list: the tables and views whose names hold `filter`, and
+/// the one `lit` (counted in the list as it is filtered), which Enter adds.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Picking {
+    pub filter: String,
+    pub lit: usize,
+    /// Take the keyboard on the next frame.
+    pub focus: bool,
+}
+
+impl std::fmt::Debug for Picking {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Picking")
+            .field("filter_bytes", &self.filter.len())
+            .field("lit", &self.lit)
             .finish()
     }
 }
@@ -7208,6 +7280,9 @@ pub struct Suggestion {
     /// The request the block answers, as the field's line read when it
     /// was sent.
     pub asked: String,
+    /// The tables "+ table" added to that request: a refine sends them
+    /// again.
+    pub tables: Vec<tabletist_db::ObjectRef>,
     /// What the statement does, in the assistant's words.
     pub says: String,
     /// What the assistant took for granted.
@@ -7230,6 +7305,7 @@ impl std::fmt::Debug for Suggestion {
             .field("added", &self.added)
             .field("with_bytes", &self.with.len())
             .field("asked_bytes", &self.asked.len())
+            .field("tables", &self.tables.len())
             .field("says_bytes", &self.says.len())
             .field("assumed", &self.assumed.len())
             .field("changes_data", &self.changes_data)
@@ -8293,9 +8369,18 @@ impl Workspace {
             sql.abandon_run();
             // "What is sent?" read on the old session, being read or shown:
             // its answer is that session's, and a database switch makes it
-            // another database's. It closes, to be asked again.
+            // another database's. It closes, to be asked again. The tables
+            // "+ table" added were the old database's too: they go, with
+            // the list, and a refine of a block from before adds none.
             if let Some(ask) = sql.ask.as_mut() {
                 ask.sent = None;
+                ask.added.clear();
+                if ask.picking.take().is_some() {
+                    ask.focus = true;
+                }
+            }
+            if let Some(suggestion) = sql.suggestion.as_mut() {
+                suggestion.tables.clear();
             }
         }
         // A save sent on the old session will not be answered here: what it
