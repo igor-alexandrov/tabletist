@@ -31,7 +31,7 @@ use crate::theme::Look;
 const SCRIPT: &str = "select 1;";
 const BLOCK: &str = "select 2;";
 /// The script with the block under it.
-const BOTH: &str = "select 1;\n\nselect 2;";
+const BOTH: &str = "select 1;\n\n-- ✦ the second one\nselect 2;";
 
 /// A connection that takes writes and speaks as `driver`, in `look`, with
 /// the assistant on and a new SQL editor that holds `text` and has the
@@ -327,7 +327,10 @@ fn cmd_enter_on_a_block_flagged_as_changing_data_accepts_it_and_runs_nothing() {
         accept_and_run_key(&mut harness);
         let editor = sql(&harness, tab, id);
         assert_eq!(editor.suggestion, None, "terminal: {terminal}");
-        assert_eq!(editor.text, "select 1;\n\ndelete from users;");
+        assert_eq!(
+            editor.text,
+            "select 1;\n\n-- ✦ the second one\ndelete from users;"
+        );
         // The key was the block's: the editor's Run did not read it too.
         assert!(runs(&harness).is_empty(), "terminal: {terminal}");
     }
@@ -445,7 +448,10 @@ fn window_rewritten_chords() {
         suggest(&mut harness, "select 3;");
         accept_and_run_key(&mut harness);
         let editor = sql(&harness, tab, id);
-        assert_eq!(editor.text, "select 1;\n\nselect 2;\n\nselect 3;");
+        assert_eq!(
+            editor.text,
+            "select 1;\n\n-- ✦ the second one\nselect 2;\n\n-- ✦ the second one\nselect 3;"
+        );
         assert_eq!(editor.suggestion, None);
         assert_eq!(runs(&harness), [vec!["select 3".to_owned()]], "{terminal}");
     }
@@ -483,7 +489,12 @@ fn after_a_backspace_in_the_script_tab_is_the_editors_and_esc_discards_nothing()
         // The editor writes the script itself: no action says so.
         harness.press(Key::Backspace, Modifiers::NONE);
         let moved = sql(&harness, tab, id).text.clone();
-        assert_eq!(moved, "select 1;\nselect 2;", "terminal: {terminal}");
+        // At the block's first column the backspace joins its line to the
+        // request's line over it.
+        assert_eq!(
+            moved, "select 1;\n\n-- ✦ the second oneselect 2;",
+            "terminal: {terminal}"
+        );
         assert_eq!(sql(&harness, tab, id).suggested(), None);
 
         // Tab indents, as it does in a script with no block.
@@ -1329,7 +1340,7 @@ fn the_hint_row_leaves_out_accept_and_run_for_a_block_that_changes_data() {
     assert_eq!(sql(&harness, tab, id).suggestion, None);
     assert_eq!(
         sql(&harness, tab, id).text,
-        "select 1;\n\ndelete from users;"
+        "select 1;\n\n-- ✦ the second one\ndelete from users;"
     );
     assert!(runs(&harness).is_empty());
     assert!(!says(&mut harness, "tab accept"));
@@ -1555,7 +1566,7 @@ fn accept_and_run_is_disabled_for_a_block_that_changes_data() {
     assert_eq!(sql(&harness, tab, id).suggestion, None);
     assert_eq!(
         sql(&harness, tab, id).text,
-        "select 1;\n\ndelete from users;"
+        "select 1;\n\n-- ✦ the second one\ndelete from users;"
     );
     assert!(runs(&harness).is_empty());
 }
@@ -1579,7 +1590,10 @@ fn the_buttons_do_what_the_keys_do() {
     suggest(&mut harness, "select 3;");
     harness.click("Accept and run");
     let editor = sql(&harness, tab, id);
-    assert_eq!(editor.text, "select 1;\n\nselect 2;\n\nselect 3;");
+    assert_eq!(
+        editor.text,
+        "select 1;\n\n-- ✦ the second one\nselect 2;\n\n-- ✦ the second one\nselect 3;"
+    );
     assert_eq!(editor.suggestion, None);
     assert_eq!(runs(&harness), [vec!["select 3".to_owned()]]);
 }
@@ -3375,9 +3389,10 @@ fn a_pick_is_saved_for_the_connection_and_deleting_the_connection_drops_it() {
 /// Two statements: a block asked for with the cursor in the first lands
 /// between them.
 const TWO: &str = "select 1;\nselect 3;";
-/// [`TWO`] with the block after its first statement: the block is line 3,
-/// and `select 3;` line 4, from its 21st character.
-const BETWEEN: &str = "select 1;\n\nselect 2;\nselect 3;";
+/// [`TWO`] with the block after its first statement and its request over
+/// it: the request is line 3, the block line 4, and `select 3;` line 5,
+/// from its 44th character.
+const BETWEEN: &str = "select 1;\n\n-- ✦ the second one\nselect 2;\nselect 3;";
 
 /// The number the gutter writes for the 1-based `line`, absolute, in the
 /// look: Omarchy writes a suggested line's with a `+` before it.
@@ -3415,9 +3430,9 @@ fn a_block_lands_after_the_cursors_statement_with_its_card_in_a_gap_under_it() {
             assert_eq!(sql(&harness, tab, id).text, BETWEEN, "{at}");
             let tree = harness.settle();
             let card = said_at(&tree, "What it does.").expect("the card's sentence");
-            let block = harness.painted_rect(&number(&harness, 3, true));
+            let block = harness.painted_rect(&number(&harness, 4, true));
             let block = block.expect("the block's number");
-            let after = harness.painted_rect(&number(&harness, 4, false));
+            let after = harness.painted_rect(&number(&harness, 5, false));
             let after = after.expect("the next line's number");
             // The block, then its card, then the line after it.
             assert!(block.bottom() <= card.top(), "{at}: {block:?} {card:?}");
@@ -3439,7 +3454,7 @@ fn a_press_in_the_gap_around_the_card_keeps_the_caret_and_the_keyboard() {
         let caret = sql(&harness, tab, id).cursor;
         let tree = harness.settle();
         let card = said_at(&tree, "What it does.").expect("the card's sentence");
-        let block = harness.painted_rect(&number(&harness, 3, true)).unwrap();
+        let block = harness.painted_rect(&number(&harness, 4, true)).unwrap();
         // Just over the card's sentence, under the block's line: in the
         // gap, over the text's side.
         assert!(block.bottom() < card.top() - 3.0);
@@ -3470,11 +3485,12 @@ fn the_caret_goes_over_the_gap_between_the_block_and_the_next_line() {
     let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, TWO);
     put_cursor(&mut harness, tab, id, 0);
     suggest(&mut harness, BLOCK);
-    put_cursor(&mut harness, tab, id, 11);
+    // A character index: the request line has a three-byte one.
+    put_cursor(&mut harness, tab, id, 31);
     harness.press(Key::ArrowDown, Modifiers::NONE);
-    assert_eq!(sql(&harness, tab, id).cursor, 21);
+    assert_eq!(sql(&harness, tab, id).cursor, 43);
     harness.press(Key::ArrowUp, Modifiers::NONE);
-    assert_eq!(sql(&harness, tab, id).cursor, 11);
+    assert_eq!(sql(&harness, tab, id).cursor, 33);
     assert!(sql(&harness, tab, id).suggested().is_some());
     // Omarchy's `j`, which goes by the script's lines.
     let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, TWO);
@@ -3482,8 +3498,9 @@ fn the_caret_goes_over_the_gap_between_the_block_and_the_next_line() {
     put_cursor(&mut harness, tab, id, 0);
     suggest(&mut harness, BLOCK);
     assert!(!harness.vim_inserting());
-    put_cursor(&mut harness, tab, id, 11);
-    for (key, text, at) in [(Key::J, "j", 21), (Key::K, "k", 11)] {
+    // A character index: the request line has a three-byte one.
+    put_cursor(&mut harness, tab, id, 31);
+    for (key, text, at) in [(Key::J, "j", 43), (Key::K, "k", 33)] {
         harness.frame(vec![
             crate::testing::key(key, Modifiers::NONE),
             egui::Event::Text(text.into()),
@@ -3530,15 +3547,15 @@ fn a_block_that_ends_in_a_comment_has_its_card_under_its_own_last_line() {
         let at = format!("terminal {}", look.terminal);
         let text = &sql(&harness, tab, id).text;
         assert_eq!(
-            text, "select 1;\n\nselect 2; -- the second\n select 3;",
+            text, "select 1;\n\n-- ✦ the second one\nselect 2; -- the second\n select 3;",
             "{at}"
         );
         let tree = harness.settle();
         let card = said_at(&tree, "What it does.").expect("the card's sentence");
         let block = harness
-            .painted_rect(&number(&harness, 3, true))
+            .painted_rect(&number(&harness, 4, true))
             .expect("the block's number");
-        let after = harness.painted_rect(&number(&harness, 4, false));
+        let after = harness.painted_rect(&number(&harness, 5, false));
         let after = after.expect("the next line's number, not the block's");
         assert!(block.bottom() <= card.top(), "{at}: {block:?} {card:?}");
         assert!(after.top() >= card.bottom(), "{at}: {after:?} {card:?}");
@@ -3605,7 +3622,8 @@ fn the_field_stays_under_its_statement_when_the_caret_moves_on() {
                 took: Duration::from_millis(1_800),
             }),
         }));
-        assert_eq!(sql(&harness, tab, id).text, BETWEEN, "{at}");
+        let asked = "select 1;\n\n-- ✦ covers\nselect 2;\nselect 3;";
+        assert_eq!(sql(&harness, tab, id).text, asked, "{at}");
     }
 }
 
