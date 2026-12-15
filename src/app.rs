@@ -26648,6 +26648,13 @@ masked = ["orders.email"]
                 fields: Vec::new(),
                 pending: Vec::new(),
             });
+            // And the totals of a selection over it are kept.
+            let tab_now = harness.app.workspace_mut(tab).unwrap();
+            let shown = tab_now.object_tab_mut(id).unwrap();
+            shown.set_cursor(Some(at(0, 0)), crate::model::Reach::End);
+            shown.set_cursor(Some(at(2, 0)), crate::model::Reach::Extend);
+            shown.refresh_totals();
+            assert!(shown.totals.is_some());
             let before = harness.app.backend.sent.len();
             // Discard is the answer for a row that is gone, not for this one.
             answer(&mut harness, Answer::Discard);
@@ -26665,8 +26672,9 @@ masked = ["orders.email"]
                 now.edits.cells.get(&(1, 2)).map(|cell| &cell.new),
                 Some(&NewValue::Text("{}".into()))
             );
-            // The row panel's text is formatted again.
-            assert!(now.fields.is_none());
+            // The row panel's text is formatted again, and the totals are
+            // added again.
+            assert!(now.fields.is_none() && now.totals.is_none());
             assert!(now.edits.gone.is_empty() && now.edits.note.is_none());
             // Nothing is saved: what is left waits for the user.
             assert!(write_since(&harness, before).is_none());

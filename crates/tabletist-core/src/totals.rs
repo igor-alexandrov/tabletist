@@ -217,7 +217,8 @@ fn of_values<'a>(values: impl Iterator<Item = Cow<'a, Value>>, cells: usize) -> 
     let average = average(&sum, scale, numbers);
     let written = |number: &Decimal| {
         let text = number.text();
-        if floats == numbers || (floats > 0 && text.len() > MAX_WITH_FLOATS) {
+        let digits = text.bytes().filter(u8::is_ascii_digit).count();
+        if floats == numbers || (floats > 0 && digits > MAX_WITH_FLOATS) {
             number.as_float()
         } else {
             text
@@ -286,16 +287,23 @@ fn of_selection<'a>(
     if counted.is_empty() {
         return None;
     }
+    // A column with no declared type took its kind from its first value
+    // (SQLite's expressions): text in it is text, whatever it reads as.
+    let typed = |col: usize| !columns[col].type_name.is_empty();
     let rows = selected.rows();
     // One whole row is a record: its price and its stock make no sum.
     if rows.len() == 1 && selected.range.is_some_and(Range::rows) {
         return None;
     }
     let cells = rows.len() * (last - first + 1);
-    let value = &value;
-    let values = rows
-        .iter()
-        .flat_map(|&row| counted.iter().filter_map(move |&col| value(row, col)));
+    let (value, typed) = (&value, &typed);
+    let values = rows.iter().flat_map(|&row| {
+        counted.iter().filter_map(move |&col| {
+            let value = value(row, col)?;
+            let untyped_text = matches!(*value, Value::Text(_)) && !typed(col);
+            (!untyped_text).then_some(value)
+        })
+    });
     of_values(values, cells)
 }
 
@@ -344,8 +352,7 @@ impl ObjectTab {
 
     /// Makes the selection's totals again where what they were made of
     /// changed. What is pending counts as it reads, as a copy takes it.
-    /// None while the structure is on its way for the first time: it says
-    /// which columns are keys.
+    /// None until the structure is known: it says which columns are keys.
     pub fn refresh_totals(&mut self) {
         self.totals = self.made_totals();
     }
@@ -356,9 +363,8 @@ impl ObjectTab {
         let range = selected.range?;
         let page = self.page()?;
         let structure = self.structure.value.as_ref();
-        if structure.is_none() && self.structure.is_loading() {
-            return None;
-        }
+        // Ids are no amounts, and only the structure says which they are.
+        structure?;
         let counted: Vec<bool> = page
             .columns
             .iter()
@@ -568,6 +574,9 @@ mod tests {
         // Beside an exact number the digits stay exact.
         let odd = Value::Int(9_007_199_254_740_993);
         assert_eq!(four(&[odd, float(0.5)])[0], "9007199254740993.5");
+        // Forty digits stay exact, a point and a sign aside.
+        let forty = four(&[text("9007199254740993"), float(1e-24)])[0].clone();
+        assert_eq!(forty, "9007199254740993.000000000000000000000001");
         // Until a float's exponent would write a line of them.
         assert_eq!(four(&[Value::Int(1), float(1e-60)])[0], "1");
         assert_eq!(four(&[Value::Int(1), float(1e-60)])[2], "1e-60");
@@ -630,7 +639,7 @@ mod tests {
     fn meta(name: &str, kind: ValueKind) -> ColumnMeta {
         ColumnMeta {
             name: name.into(),
-            type_name: String::new(),
+            type_name: "NUMERIC".into(),
             kind,
         }
     }
@@ -689,6 +698,38 @@ mod tests {
         of_selection(&selected, &columns, structure, |row, col| {
             Some(Cow::Borrowed(&rows[row][col]))
         })
+    }
+
+    #[test]
+    fn text_in_a_column_of_no_declared_type_is_text() {
+        // SQLite's `SELECT 10 UNION ALL SELECT '20' UNION ALL SELECT 30`.
+        let columns = [ColumnMeta {
+            type_name: String::new(),
+            ..meta("amount", ValueKind::Numeric)
+        }];
+        let rows = [Value::Int(10), text("20"), Value::Int(30)];
+        let range = Range::Cells {
+            anchor: at(0, 0),
+            held: Held::No,
+        };
+        let selected = Selection {
+            cursor: at(2, 0),
+            range: Some(&range),
+            order: Order::of(&[], rows.len()),
+        };
+        let made = |columns: &[ColumnMeta]| {
+            of_selection(&selected, columns, None, |row, _| {
+                Some(Cow::Borrowed(&rows[row]))
+            })
+            .map(|totals| (totals.sum, totals.numbers, totals.cells))
+        };
+        assert_eq!(made(&columns), Some(("40".into(), 2, 3)));
+        // A declared numeric column sends its decimals as text.
+        let typed = [ColumnMeta {
+            type_name: "NUMERIC".into(),
+            ..meta("amount", ValueKind::Numeric)
+        }];
+        assert_eq!(made(&typed), Some(("60".into(), 3, 3)));
     }
 
     #[test]
@@ -820,9 +861,14 @@ mod tests {
         let structure = structure.expect("a structure");
         assert!(tab.structure.finish(RequestId(7), Ok(structure)));
         assert_eq!(sum(&mut tab).as_deref(), Some("30.50"));
-        // A table nobody could describe is added all the same.
+        // A describe that failed says no more of the keys.
         tab.structure = crate::model::Fetch::default();
-        assert_eq!(sum(&mut tab).as_deref(), Some("30.50"));
+        tab.structure.start(RequestId(8));
+        assert!(
+            tab.structure
+                .finish(RequestId(8), Err(tabletist_db::Error::query("no")))
+        );
+        assert_eq!(sum(&mut tab), None);
     }
 
     #[test]

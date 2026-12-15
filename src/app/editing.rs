@@ -441,6 +441,7 @@ impl App {
                 object.edits.discard();
                 object.off_new_rows();
                 object.fields = None;
+                object.totals = None;
             }
             self.stop_counts(tab, stale);
         }
@@ -643,6 +644,7 @@ impl App {
                     }
                     // The row panel says what stands against a cell.
                     object.fields = None;
+                    object.totals = None;
                 }
                 return;
             }
@@ -1045,6 +1047,7 @@ impl App {
         if let Some(object) = self.object_tab_mut(tab, id) {
             object.edits.why = None;
             object.fields = None;
+            object.totals = None;
             // A tab with a new row is no preview to replace.
             object.pinned = true;
         }
@@ -1258,6 +1261,7 @@ impl App {
             return;
         }
         object.fields = None;
+        object.totals = None;
         let order = Order::of(&object.edits.added, height);
         let last = order.len().saturating_sub(1);
         let stays = stood
@@ -1319,6 +1323,7 @@ impl App {
         object.edits.note = None;
         // The row panel shows the row as marked.
         object.fields = None;
+        object.totals = None;
         self.stop_counts(tab, stale);
     }
 
@@ -1476,6 +1481,7 @@ impl App {
         object.edits.note = None;
         // The row panel shows the cursor's row as it is now.
         object.fields = None;
+        object.totals = None;
         true
     }
 
@@ -1521,6 +1527,7 @@ impl App {
         object.edits.told = Some(Told::Restored { row: name });
         object.edits.note = None;
         object.fields = None;
+        object.totals = None;
         self.stop_counts(tab, stale);
         // Asked of a foreign key's typed value only: every other cell has
         // nothing to ask.
@@ -1662,6 +1669,7 @@ impl App {
         }
         // The row panel shows the pending value.
         object.fields = None;
+        object.totals = None;
         // `put` keeps a doubt of the same text, which a taken value must
         // not keep, and a question the cell had was of the value before.
         if !keep {
@@ -1769,6 +1777,7 @@ impl App {
             object.pinned = true;
         }
         object.fields = None;
+        object.totals = None;
     }
 
     /// Undo one cell: the cell `cell` names, or with none the selection's,
@@ -1796,6 +1805,7 @@ impl App {
             } else {
                 object.edits.revert((cell.row, cell.col));
                 object.fields = None;
+                object.totals = None;
             }
         }
         for row in marked {
@@ -1838,6 +1848,7 @@ impl App {
         }
         object.edits.why = None;
         object.fields = None;
+        object.totals = None;
     }
 
     /// Whether the tab's selected cell is a boolean's that can be edited
@@ -1920,6 +1931,7 @@ impl App {
         }
         object.edits.why = None;
         object.fields = None;
+        object.totals = None;
     }
 
     /// Sets the selected boolean cell to `value`: the terminal's `t` and
@@ -2433,6 +2445,7 @@ impl App {
                 // The rows an earlier save found gone are still gone.
                 object.edits.discard();
                 object.fields = None;
+                object.totals = None;
                 // Written, and these were not there to delete: said
                 // whether the page is patched or read again.
                 let gone_before = already.len();
@@ -2651,12 +2664,14 @@ impl App {
                 object.edits.fail(place(row), error);
                 // The row panel says what stands against a cell.
                 object.fields = None;
+                object.totals = None;
             }
             Ok(WriteOutcome::FailedInsert { insert, error }) => {
                 let new = saving.inserts.get(insert).copied();
                 object.edits.fail_insert(new, error);
                 // The row panel says what stands against a cell.
                 object.fields = None;
+                object.totals = None;
             }
             // A table's grid sends no values to compare, so its save never
             // ends here: only a result's save can, once results are wired
@@ -2669,6 +2684,7 @@ impl App {
                 object.edits.fail_delete(row, error);
                 // The row panel says what stands against the row.
                 object.fields = None;
+                object.totals = None;
                 refused = row;
             }
             Err(error) => {
@@ -2753,6 +2769,7 @@ impl App {
                 doomed.holder = Some(Holder { rows, ..holder });
                 // The row panel says it under the row's line.
                 object.fields = None;
+                object.totals = None;
             }
             return true;
         }
@@ -2835,6 +2852,7 @@ impl App {
         // once it is made again: it was made of the cells that were
         // pending and of what the page had loaded under them.
         object.fields = None;
+        object.totals = None;
         object.edits.review = None;
         match answer {
             Answer::KeepMine => prompt.kept = true,

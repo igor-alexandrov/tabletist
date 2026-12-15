@@ -17,8 +17,9 @@ size too.
 - Not a key. A column of the table's primary key or of a foreign key holds
   numbers that name rows, and a sum of those is noise. The grid already
   leaves the same columns ungrouped, and both ask one function
-  (`totals::is_key`). Nothing is shown while the table's structure is
-  still on its way, so a sum of ids never flashes up. A SQL result does not
+  (`totals::is_key`). Nothing is shown until the table's structure is
+  known, so a sum of ids never flashes up, nor stays where a describe
+  failed. A SQL result does not
   say which of its columns are keys, so there every numeric column counts.
 - Not text, even text that reads as a number, nor booleans, dates and
   times. A later version can give dates a smallest and a largest.

@@ -3,7 +3,7 @@
 
 use egui::{CursorIcon, Rect, Response, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 
-use crate::i18n::{Locale, Msgid, fill, gettext, msgid, number, numbers::group_number};
+use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, number, numbers::group_number};
 use crate::settings::Settings;
 use crate::totals::Totals;
 use crate::typography::Text;
@@ -45,11 +45,18 @@ pub fn pieces(totals: &Totals, paint: Paint, settings: &Settings) -> Vec<Piece> 
     // Translators: the sum of the numbers selected, in the footer.
     let mut pieces = vec![one(msgid("Sum {n}"), &totals.sum)];
     if totals.numbers < totals.cells {
+        let counted = ngettext(
+            locale,
+            // Translators: how many of the selected cells the sum beside
+            // it is of: the others are empty or no number. The form
+            // follows {total}.
+            "{n} of {total} cell",
+            "{n} of {total} cells",
+            totals.cells,
+        );
         pieces.push(Piece {
-            text: say(
-                // Translators: how many of the selected cells the sum
-                // beside it is of: the others are empty or no number.
-                msgid("{n} of {total} cells"),
+            text: fill(
+                &paint.look.label(&counted),
                 &[
                     ("{n}", &number(locale, totals.numbers)),
                     ("{total}", &number(locale, totals.cells)),
