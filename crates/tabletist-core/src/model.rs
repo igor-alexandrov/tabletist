@@ -7150,6 +7150,59 @@ pub struct Ask {
     /// block's place, while the block is still the script's as it was
     /// suggested.
     pub refines: bool,
+    /// Where the answer to the request out goes, as the script stood when
+    /// it was sent: set as it is sent.
+    pub lands: Option<Landing>,
+}
+
+/// A place in the script as it stood when a request was sent: the byte
+/// `at` of `then`. `Debug` is written by hand and prints the script's
+/// length, not the script.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Landing {
+    pub at: usize,
+    pub then: String,
+}
+
+impl Landing {
+    /// Where `at` is in `now`, the script edited since: the same byte
+    /// where the edit came after it, moved by what the edit added or took
+    /// where it came before it, and the end of what the edit wrote where
+    /// the edit spans it.
+    pub fn in_script(&self, now: &str) -> usize {
+        let then = self.then.as_bytes();
+        let (at, now_bytes) = (self.at.min(then.len()), now.as_bytes());
+        let prefix = then
+            .iter()
+            .zip(now_bytes)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let most = then.len().min(now_bytes.len()) - prefix;
+        let suffix = then
+            .iter()
+            .rev()
+            .zip(now_bytes.iter().rev())
+            .take(most)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let moved = if at <= prefix {
+            at
+        } else if at >= then.len() - suffix {
+            at + now_bytes.len() - then.len()
+        } else {
+            now_bytes.len() - suffix
+        };
+        now.floor_char_boundary(moved)
+    }
+}
+
+impl std::fmt::Debug for Landing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Landing")
+            .field("at", &self.at)
+            .field("then_bytes", &self.then.len())
+            .finish()
+    }
 }
 
 impl Ask {
@@ -7163,6 +7216,7 @@ impl Ask {
             added: Vec::new(),
             picking: None,
             refines: false,
+            lands: None,
         }
     }
 }
@@ -7177,6 +7231,7 @@ impl std::fmt::Debug for Ask {
             .field("added", &self.added.len())
             .field("picking", &self.picking)
             .field("refines", &self.refines)
+            .field("lands", &self.lands)
             .finish()
     }
 }
@@ -7306,10 +7361,12 @@ impl std::fmt::Debug for AskPhase {
 /// by hand and prints lengths, not text.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Suggestion {
-    /// The block's bytes in `SqlTab::text`.
+    /// The block's bytes in `SqlTab::text`, with the `;` put after it
+    /// where it had none.
     pub range: std::ops::Range<usize>,
-    /// All the script gained: the newlines put before the block, and the
-    /// block. Discarding takes these bytes out again.
+    /// All the script gained: what was put before the block (newlines,
+    /// and a `;` for a statement before it that had none), and the block.
+    /// Discarding takes these bytes out again.
     pub added: std::ops::Range<usize>,
     /// The script as it was with the block in, to notice typing.
     pub with: String,
@@ -8505,6 +8562,39 @@ impl std::fmt::Debug for PasswordPrompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn landing(at: usize, then: &str) -> Landing {
+        Landing {
+            at,
+            then: then.into(),
+        }
+    }
+
+    #[test]
+    fn a_landing_follows_the_edits_made_around_it() {
+        let then = "select 1;\nselect 3;";
+        // After it: where it was.
+        assert_eq!(landing(9, then).in_script("select 1;\nselect 3; -- x"), 9);
+        // Before it: moved by what the edit added or took.
+        assert_eq!(
+            landing(9, then).in_script("-- top\nselect 1;\nselect 3;"),
+            16
+        );
+        assert_eq!(landing(9, then).in_script(&then[2..]), 7);
+        // Unchanged.
+        assert_eq!(landing(9, then).in_script(then), 9);
+        // An edit across it: the end of what the edit wrote.
+        assert_eq!(landing(9, then).in_script("select 1 + 1; select 3;"), 14);
+    }
+
+    #[test]
+    fn a_landing_never_falls_inside_a_character() {
+        let then = "select 'é';";
+        let now = "select 'éé';";
+        let at = landing(9, then).in_script(now);
+        assert!(now.is_char_boundary(at));
+        assert_eq!(landing(99, then).in_script(then), then.len());
+    }
 
     #[test]
     fn changed_is_the_first_pane_on_the_sheet_and_not_yet_on_the_terminal_s() {
