@@ -408,9 +408,14 @@ pub(crate) fn field_line(dialect: Option<tabletist_db::Dialect>, sql: &SqlTab) -
             let tokens = dialect
                 .map(|dialect| tabletist_db::sql::tokenize(dialect, &sql.text))
                 .unwrap_or_default();
+            // A refining field has a place only while its request is out
+            // (`send_ask`); else it follows the cursor's statement.
+            let waiting = matches!(ask.phase, AskPhase::Waiting { .. });
             let at = match ask.lands.as_ref() {
-                Some(lands) => landed_at(dialect, lands, &statements, &sql.text),
-                None => statement_end(dialect, &sql.text, sql.cursor),
+                Some(lands) if waiting || !ask.refines => {
+                    landed_at(dialect, lands, &statements, &sql.text)
+                }
+                _ => statement_end(dialect, &sql.text, sql.cursor),
             };
             let split = (statements.as_slice(), tokens.as_slice());
             match landing(split, &sql.text, at) {
@@ -2555,6 +2560,16 @@ mod tests {
         let editor = sql(&harness, tab, id);
         let lands = editor.ask.as_ref().unwrap().lands.as_ref().unwrap();
         assert_eq!(lands.at, editor.text.len());
+        // Failed again, its block typed over, the cursor on the first
+        // statement: the field is under it before it is sent again.
+        let failed = AskFailure::Ask(crate::assistant::ask::AskFailed::Declined);
+        let typed = sql_mut(&mut harness, tab, id);
+        typed.ask.as_mut().unwrap().phase = AskPhase::Failed(failed);
+        typed.text.push_str("\nselect 4;");
+        typed.suggestion = None;
+        typed.cursor = 0;
+        let line = super::field_line(Some(tabletist_db::Dialect::Sqlite), sql(&harness, tab, id));
+        assert_eq!(line, Some(1));
     }
 
     #[test]
