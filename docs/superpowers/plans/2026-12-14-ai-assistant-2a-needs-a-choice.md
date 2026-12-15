@@ -678,7 +678,7 @@ fn esc_drops_the_question_and_keeps_the_line() {
 
 - [ ] **Step 2: Run them to see them fail**
 
-Run: `$C test --locked --bin tabletist a_question_ a_pick_ esc_drops_the_question`
+Run: `$C test --locked --bin tabletist -- a_question_ a_pick_ esc_drops_the_question`
 Expected: FAIL to compile.
 
 - [ ] **Step 3: Implement the model.** In `AskPhase`:
@@ -793,7 +793,7 @@ Check that `SendAsk` sends from `AskPhase::Choosing` (it may check for `Typing`;
 
 - [ ] **Step 6: Run the tests**
 
-Run: `$C test --locked --bin tabletist a_question_ a_pick_ esc_drops_the_question && $C test --locked -p tabletist-core backend::ask`
+Run: `$C test --locked --bin tabletist -- a_question_ a_pick_ esc_drops_the_question && $C test --locked -p tabletist-core backend::ask`
 Expected: PASS.
 
 - [ ] **Step 7: Commit**
@@ -857,7 +857,7 @@ fn f_on_omarchys_sent_card_forgets_the_connections_readings() {
 
 - [ ] **Step 2: Run them to see them fail**
 
-Run: `$C test --locked --bin tabletist arrows_and_enter_pick esc_on_the_question f_on_omarchys_sent_card`
+Run: `$C test --locked --bin tabletist -- arrows_and_enter_pick esc_on_the_question f_on_omarchys_sent_card`
 Expected: FAIL.
 
 - [ ] **Step 3: Bind the keys.** `When::Choosing` after `SentCard`:
@@ -886,7 +886,7 @@ Follow the formatting `cargo fmt` gives. In `src/ui/keys.rs`, where `When::SentC
 
 - [ ] **Step 4: Run the tests, and the keymap's own**
 
-Run: `$C test --locked --bin tabletist arrows_and_enter_pick esc_on_the_question f_on_omarchys_sent_card keyboard && $C test --locked -p tabletist-core keymap`
+Run: `$C test --locked --bin tabletist -- arrows_and_enter_pick esc_on_the_question f_on_omarchys_sent_card keyboard && $C test --locked -p tabletist-core keymap`
 Expected: PASS (the keymap's no-clash tests included).
 
 - [ ] **Step 5: Commit**
@@ -939,7 +939,7 @@ fn a_remembered_chip_is_marked_and_its_cross_forgets_it() {
 
 - [ ] **Step 2: Run them to see them fail**
 
-Run: `$C test --locked --bin tabletist the_classic_question clicking_a_choice a_remembered_chip`
+Run: `$C test --locked --bin tabletist -- the_classic_question clicking_a_choice a_remembered_chip`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement.** `choice_card(ui, paint, question, picked, connection, skin) -> Option<Action>` in the frame `card` uses (accent-faint fill, 1px edge, padding 14/12), shown where `card` is while the phase is `Choosing`:
@@ -955,7 +955,7 @@ Expected: FAIL.
 
 - [ ] **Step 4: Run the tests**
 
-Run: `$C test --locked --bin tabletist the_classic_question clicking_a_choice a_remembered_chip`
+Run: `$C test --locked --bin tabletist -- the_classic_question clicking_a_choice a_remembered_chip`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -997,7 +997,7 @@ fn omarchys_card_says_how_many_readings_went() {
 
 - [ ] **Step 2: Run them to see them fail**
 
-Run: `$C test --locked --bin tabletist omarchys_question_card omarchys_card_says`
+Run: `$C test --locked --bin tabletist -- omarchys_question_card omarchys_card_says`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement.** `terminal_choice_card`, drawn over the `ask>` line while `Choosing`, as `terminal_sent_card` is: an accent-bordered panel on the sunken fill with the question's words (as written, not lower-cased: they are the assistant's), one line per choice (`▌` and the selected fill on `picked`; the reading, two spaces, the note dim), then "the pick is remembered for {connection}" dim. Above the `ask>` line a key row as `block_keys` draws it: `j/k choose`, `enter continue`, `ctrl+k refine`, `esc drop`, each key from the keymap. In `terminal_card`, an assumption whose phrase is remembered ends in " · remembered" in the accent colour. The `sent:` line gains ", {n} remembered reading(s)" (`ngettext`) when there are any. `terminal_sent_card` gains the line "+ remembered readings: {n}" and the key "f forget readings" while there are any.

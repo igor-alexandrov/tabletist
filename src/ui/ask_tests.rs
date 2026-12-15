@@ -3057,7 +3057,7 @@ fn a_remembered_chip_says_so_and_its_cross_forgets_it() {
     harness.app.remember_reading(&conn, published_reading());
     let assumed = vec![Assumed {
         phrase: "published".into(),
-        reading: "published_on".into(),
+        reading: PUBLISHED_ON.into(),
         guess: false,
     }];
     answered_with(
@@ -3076,6 +3076,50 @@ fn a_remembered_chip_says_so_and_its_cross_forgets_it() {
     harness.click("Forget this reading");
     harness.settle();
     assert!(harness.app.readings_of(&conn).is_empty());
+}
+
+/// The other reading of a remembered phrase is not the remembered one.
+#[test]
+fn a_chip_with_another_reading_of_the_phrase_is_not_remembered() {
+    for look in looks() {
+        let (mut harness, tab, _) = editor(look, Driver::Sqlite, SCRIPT);
+        let conn = conn_of(&harness, tab);
+        harness.app.remember_reading(&conn, published_reading());
+        let assumed = vec![Assumed {
+            phrase: "published".into(),
+            reading: CREATED_AT.into(),
+            guess: true,
+        }];
+        answered_with(
+            &mut harness,
+            answer_of(BLOCK, assumed, false),
+            Sent::default(),
+        );
+        let tree = harness.settle();
+        assert!(
+            !labels(&tree)
+                .iter()
+                .any(|label| label.ends_with(" · remembered")),
+            "{look:?} {:?}",
+            labels(&tree)
+        );
+    }
+}
+
+/// Down and Enter in one frame pick the next reading, not the one shown.
+#[test]
+fn down_and_enter_in_one_frame_pick_the_next_reading() {
+    let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let (tab, _) = questioned(&mut harness);
+    harness.frame(vec![
+        crate::testing::key(Key::ArrowDown, Modifiers::NONE),
+        crate::testing::release(Key::ArrowDown, Modifiers::NONE),
+        crate::testing::key(Key::Enter, Modifiers::NONE),
+    ]);
+    harness.frame(vec![crate::testing::release(Key::Enter, Modifiers::NONE)]);
+    harness.settle();
+    let conn = conn_of(&harness, tab);
+    assert_eq!(harness.app.readings_of(&conn)[0].reading, CREATED_AT);
 }
 
 #[test]
@@ -3130,7 +3174,7 @@ fn omarchys_card_marks_a_remembered_reading_and_counts_them() {
     harness.app.remember_reading(&conn, published_reading());
     let assumed = vec![Assumed {
         phrase: "published".into(),
-        reading: "published_on".into(),
+        reading: PUBLISHED_ON.into(),
         guess: false,
     }];
     answered_with(
@@ -3142,7 +3186,7 @@ fn omarchys_card_marks_a_remembered_reading_and_counts_them() {
     let all = labels(&tree);
     assert!(
         all.iter()
-            .any(|label| label == "assumed: published → published_on · remembered"),
+            .any(|label| label == "assumed: published → book_editions.published_on · remembered"),
         "{all:?}"
     );
     assert!(
@@ -3160,16 +3204,42 @@ fn f_on_omarchys_card_of_what_is_sent_forgets_the_readings() {
     let request = what_is_sent_of(&mut harness, "covers");
     previewed_as(&mut harness, request, Ok(board_previewed()));
     assert!(says(&mut harness, "+ remembered readings: 1"));
+    let before = harness.app.backend.sent.len();
     letter(&mut harness, Key::F, "f");
     harness.settle();
     assert!(harness.app.readings_of(&conn).is_empty());
     let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
     assert_eq!(ask.line, "covers");
+    // The card is worked out again, without them.
+    assert_eq!(previews_since(&harness, before).len(), 1);
     // With none left, `f` is the line's.
     letter(&mut harness, Key::F, "f");
     harness.settle();
     let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
     assert_eq!(ask.line, "coversf");
+}
+
+/// A held `f` forgets once: its repeats are the card's, not the line's.
+#[test]
+fn a_held_f_on_omarchys_card_types_nothing_after_it_forgets() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let conn = conn_of(&harness, tab);
+    harness.app.remember_reading(&conn, published_reading());
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    let down = || {
+        vec![
+            crate::testing::key(Key::F, Modifiers::NONE),
+            egui::Event::Text("f".into()),
+        ]
+    };
+    harness.frame(down());
+    harness.frame(down());
+    harness.frame(down());
+    harness.frame(vec![crate::testing::release(Key::F, Modifiers::NONE)]);
+    harness.settle();
+    assert!(harness.app.readings_of(&conn).is_empty());
+    assert_eq!(sql(&harness, tab, id).ask.as_ref().unwrap().line, "covers");
 }
 
 /// The readings file the app saved last, as it went to the backend.

@@ -276,11 +276,12 @@ pub struct Remembered<'a> {
 }
 
 impl Remembered<'_> {
-    /// Whether `phrase` has a reading remembered.
-    fn has(&self, phrase: &str) -> bool {
-        self.readings
-            .iter()
-            .any(|kept| crate::assistant::readings::same(&kept.phrase, phrase))
+    /// Whether `phrase` read as `reading` is the one remembered.
+    fn has(&self, phrase: &str, reading: &str) -> bool {
+        self.readings.iter().any(|kept| {
+            crate::assistant::readings::same(&kept.phrase, phrase)
+                && kept.reading.trim() == reading.trim()
+        })
     }
 }
 
@@ -426,14 +427,6 @@ fn question_keys(ui: &Ui, skin: &Skin<'_>, actions: &mut Vec<Action>) {
         actions.push(Action::DropQuestion { tab, sql_tab });
         return;
     }
-    if presses(Command::PickReading, Scope::Prompt).fresh {
-        actions.push(Action::Choose {
-            tab,
-            sql_tab,
-            at: None,
-        });
-        return;
-    }
     // A letter comes as its key and as the text it typed: one press.
     let down = presses(Command::NextReading, Scope::Prompt)
         .count
@@ -453,6 +446,14 @@ fn question_keys(ui: &Ui, skin: &Skin<'_>, actions: &mut Vec<Action>) {
             tab,
             sql_tab,
             back: true,
+        });
+    }
+    // After the moves: Down and Enter in one frame pick the next reading.
+    if presses(Command::PickReading, Scope::Prompt).fresh {
+        actions.push(Action::Choose {
+            tab,
+            sql_tab,
+            at: None,
         });
     }
 }
@@ -1650,7 +1651,7 @@ fn chip(ui: &mut Ui, assumed: &Assumed, width: f32, skin: &Skin<'_>, actions: &m
     let (look, palette) = (skin.look, skin.palette);
     // A reading the person picked before: marked, with a cross that
     // forgets it.
-    let remembered = skin.remembered.has(&assumed.phrase);
+    let remembered = skin.remembered.has(&assumed.phrase, &assumed.reading);
     let (fill, line, ink) = if remembered {
         (palette.selection, palette.accent, palette.text)
     } else if assumed.guess {
@@ -2832,7 +2833,7 @@ fn terminal_card(ui: &mut Ui, suggestion: &Suggestion, skin: &Skin<'_>) {
                     .add(role, &reading, reading_ink)
                     .add(role, &after.replace("{phrase}", &phrase), ink);
                 // A reading the person picked before.
-                if skin.remembered.has(&assumed.phrase) {
+                if skin.remembered.has(&assumed.phrase, &assumed.reading) {
                     let words = skin.say(msgid(" · remembered"));
                     text = text.add(role, &words, palette.accent);
                 }

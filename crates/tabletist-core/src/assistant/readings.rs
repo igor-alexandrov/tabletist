@@ -84,8 +84,14 @@ pub fn from_file(file: Unread) -> (Kept, Unread) {
     let mut unread = Unread::new();
     for (id, value) in file {
         match serde_json::from_value::<Vec<Reading>>(value.clone()) {
+            // Through `remember`, as a pick would be: trimmed, one per
+            // phrase, the newest `LIMIT`.
             Ok(readings) => {
-                kept.insert(id, readings);
+                let mut list = Vec::new();
+                for reading in readings {
+                    remember(&mut list, reading);
+                }
+                kept.insert(id, list);
             }
             Err(_) => {
                 unread.insert(id, value);
@@ -159,6 +165,17 @@ mod tests {
             said(&[read("published", "book_editions.published_on")]),
             "Known readings:\n- \"published\" means book_editions.published_on\n\n"
         );
+    }
+
+    #[test]
+    fn a_file_keeps_the_newest_readings_up_to_the_limit() {
+        let many: Vec<Reading> = (0..LIMIT + 3)
+            .map(|n| read(&format!("p{n}"), "t.c"))
+            .collect();
+        let file = Unread::from([("c1".to_owned(), serde_json::json!(many))]);
+        let (kept, _) = from_file(file);
+        assert_eq!(kept["c1"].len(), LIMIT);
+        assert_eq!(kept["c1"][0].phrase, "p3");
     }
 
     #[test]

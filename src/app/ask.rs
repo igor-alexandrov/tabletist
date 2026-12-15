@@ -410,8 +410,27 @@ impl App {
             Action::Choose { tab, sql_tab, at } => self.choose_reading(tab, sql_tab, at),
             Action::DropQuestion { tab, sql_tab } => self.drop_question(tab, sql_tab),
             Action::ForgetReadings { tab, phrase } => {
-                if let Some(conn) = self.workspace(tab).map(|w| w.conn_id.0.clone()) {
-                    self.forget_readings(&conn, phrase.as_deref());
+                if let Some(conn) = self.workspace(tab).map(|w| w.conn_id.clone()) {
+                    self.forget_readings(&conn.0, phrase.as_deref());
+                    // What is sent, where it shows on the connection, is
+                    // worked out again: its body had the readings forgotten.
+                    let shown: Vec<(ConnTabId, TabId)> = self
+                        .open_connections()
+                        .filter(|(_, workspace)| workspace.conn_id == conn)
+                        .flat_map(|(tab, workspace)| {
+                            workspace.tabs.iter().filter_map(move |open| match open {
+                                crate::model::Tab::Sql(sql)
+                                    if sql.ask.as_ref().is_some_and(|ask| ask.sent.is_some()) =>
+                                {
+                                    Some((tab, sql.id))
+                                }
+                                _ => None,
+                            })
+                        })
+                        .collect();
+                    for (tab, id) in shown {
+                        self.show_what_is_sent(tab, id);
+                    }
                 }
             }
             Action::PickAskTable { tab, sql_tab, open } => {
