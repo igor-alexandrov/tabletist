@@ -2384,19 +2384,37 @@ mod tests {
     #[test]
     fn an_answer_lands_where_the_edits_made_while_it_was_out_moved_its_statement() {
         let (mut harness, tab, id) = editor();
-        let editor = sql_mut(&mut harness, tab, id);
-        editor.text = "select 1;\nselect 3;".into();
-        editor.cursor = 0;
+        let sent = sql_mut(&mut harness, tab, id);
+        sent.text = "select 1;\nselect 3;".into();
+        sent.cursor = 0;
         let asked = ask(&mut harness, tab, id, "the second one");
         // Typed above it, and after it, while the request is out.
-        let editor = sql_mut(&mut harness, tab, id);
-        editor.text.insert_str(0, "select 0;\n");
-        editor.text.push_str("\nselect 4;");
+        let typed = sql_mut(&mut harness, tab, id);
+        typed.text.insert_str(0, "select 0;\n");
+        typed.text.push_str("\nselect 4;");
         answered(&mut harness, asked, Ok(answer("select 2;", false)));
         assert_eq!(
             sql(&harness, tab, id).text,
             "select 0;\nselect 1;\n\nselect 2;\nselect 3;\nselect 4;"
         );
+        // Its statement edited or deleted while the request is out: after
+        // the statement where the edits moved its place, never inside one.
+        for (edited, with) in [
+            ("\nselect 3;", "\nselect 3;\n\nselect 2;"),
+            (
+                "select 11;\nselect 3;",
+                "select 11;\n\nselect 2;\nselect 3;",
+            ),
+        ] {
+            let (mut harness, tab, id) = editor();
+            let sent = sql_mut(&mut harness, tab, id);
+            sent.text = "select 1;\nselect 3;".into();
+            sent.cursor = 0;
+            let asked = ask(&mut harness, tab, id, "the second one");
+            sql_mut(&mut harness, tab, id).text = edited.into();
+            answered(&mut harness, asked, Ok(answer("select 2;", false)));
+            assert_eq!(sql(&harness, tab, id).text, with, "{edited:?}");
+        }
     }
 
     #[test]
