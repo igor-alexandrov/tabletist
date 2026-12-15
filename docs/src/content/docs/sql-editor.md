@@ -198,10 +198,12 @@ typed), or is what you typed already, :key[Enter] stays a line break.
 **Ask**:look[ (Cmd/Ctrl+K; Ctrl+K in the Omarchy look)]{all}:look[ (:key[Mod+K])]{mac win linux}:look[ (:key[Ctrl+K], with the keyboard in the script)]{omarchy} opens a line :look[under the toolbar (in the Omarchy look, an `ask>` line at the foot of the editor)]{all}:look[under the toolbar]{mac win linux}:look[at the foot of the editor, `ask>`,]{omarchy} where you describe the
 query you want in plain words. :key[Enter] sends it to the assistant, and :key[Esc]
 closes the line, or cancels a request that is still out. The answer is
-written under your script as a block marked in green, with a sentence
-saying what it does and what the assistant assumed. A reading that is
-only a guess is marked as one. Nothing runs by itself, and the script
-you had is not changed.
+written after the statement your cursor was in when you sent the
+request, after an empty line (under the script when that statement is
+the last), as a block marked in green. A card under the block says what
+it does and what the assistant assumed, and the lines after the block
+move down to make room for it. A reading that is only a guess is marked
+as one. Nothing runs by itself, and the script you had is not changed.
 
 :look[On macOS, Windows and Linux a **Context** line under the field names the tables your words and your script mention.]{all}:look[A **Context** line under the field names the tables your words and your script mention.]{mac win linux} What is sent is your request, the whole script in the editor, and the
 schema: the columns and keys of the tables you name, and the names of
@@ -244,9 +246,13 @@ With a block showing:
 | :key[Esc] | Discard: the script is as it was |
 
 While a block the assistant says changes data is waiting, **Run** and
-**Run all** leave it out. Where the last statement of your script has
-no `;`, one goes on a line of its own before the block, and comes out
-with it when you discard.
+**Run all** leave it out, and run the statements before and after it.
+Where the statement before the block has no `;`, one goes on a line of
+its own before the block, and comes out with it when you discard. A
+block that lands before more of your script gets a `;` after it where
+the assistant wrote none, and a line break where it ends in a `--`
+comment, so it never runs into the statement after it. A block under
+the script is written as the assistant wrote it.
 
 Typing in the script accepts the block too, and one undo takes it out
 again. :look[The card's **Accept**, **Accept and run** and **Discard** do the same (on macOS, Windows and Linux).]{all}:look[The card's **Accept**, **Accept and run** and **Discard** do the same.]{mac win linux}
@@ -256,7 +262,8 @@ opens the line with the request that brought the block, to change it.
 The block stays in the script and goes with it. :key[Enter] sends, and
 the answer takes the block's place; :key[Esc] closes the line and leaves
 the block as it was. A block you typed in meanwhile is yours, and the
-answer goes under it.
+answer goes after the statement your cursor was in when you sent the
+request, as a new answer does.
 
 ### When the assistant asks
 

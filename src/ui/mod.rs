@@ -194,6 +194,7 @@ mod sidebar_find_tests;
 mod source_names_tests;
 pub mod sql_complete;
 pub mod sql_editor;
+pub mod sql_gaps;
 pub mod sql_results;
 pub mod sql_text;
 pub mod start;
