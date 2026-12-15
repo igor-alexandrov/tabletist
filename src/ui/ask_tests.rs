@@ -3242,6 +3242,50 @@ fn a_held_f_on_omarchys_card_types_nothing_after_it_forgets() {
     assert_eq!(sql(&harness, tab, id).ask.as_ref().unwrap().line, "covers");
 }
 
+/// Forgotten while the connection is down, the readings leave no body
+/// showing that still has them.
+#[test]
+fn forgetting_while_disconnected_closes_what_is_sent() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let conn = conn_of(&harness, tab);
+    harness.app.remember_reading(&conn, published_reading());
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    let session = harness.app.workspace(tab).unwrap().session;
+    harness.app.apply(Action::Backend(Event::Disconnected {
+        session,
+        error: tabletist_db::Error::ConnectionLost("reset".into()),
+    }));
+    harness
+        .app
+        .apply(Action::ForgetReadings { tab, phrase: None });
+    harness.settle();
+    assert!(sql(&harness, tab, id).ask.as_ref().unwrap().sent.is_none());
+}
+
+/// With nothing added, a held `x` is the line's, every repeat of it.
+#[test]
+fn a_held_x_with_nothing_added_types_in_the_line() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    let down = || {
+        vec![
+            crate::testing::key(Key::X, Modifiers::NONE),
+            egui::Event::Text("x".into()),
+        ]
+    };
+    harness.frame(down());
+    harness.frame(down());
+    harness.frame(down());
+    harness.frame(vec![crate::testing::release(Key::X, Modifiers::NONE)]);
+    harness.settle();
+    assert_eq!(
+        sql(&harness, tab, id).ask.as_ref().unwrap().line,
+        "coversxxx"
+    );
+}
+
 /// The readings file the app saved last, as it went to the backend.
 fn readings_saved(harness: &Harness) -> Option<serde_json::Value> {
     let mut sent = harness.app.backend.sent.iter().rev();

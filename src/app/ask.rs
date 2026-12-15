@@ -689,7 +689,12 @@ impl App {
                 }
                 return;
             }
-            Err(None) => return,
+            // Where nothing can be worked out now (the connection is
+            // down), an older body is not left showing.
+            Err(None) => {
+                self.close_what_is_sent(tab, id);
+                return;
+            }
         };
         self.close_what_is_sent(tab, id);
         let to = SentTo {
