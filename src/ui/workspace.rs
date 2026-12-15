@@ -325,10 +325,10 @@ fn object_tabs(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
 /// the editor edits its tab's text in place.
 fn sql_editor(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId, sql_tab: TabId) {
     let paint = super::Paint::of(app);
-    // The terminal look's field has no Context line.
-    let context = super::ask::context_of(ui.ctx(), tab, sql_tab, |kept| match app.look.terminal {
-        true => None,
-        false => app.ask_context(tab, sql_tab, kept),
+    // The terminal look's field has no Context line: its "+ table" list
+    // reads it.
+    let context = super::ask::context_of(ui.ctx(), tab, sql_tab, |kept| {
+        app.ask_context(tab, sql_tab, kept)
     });
     if let Some(workspace) = crate::app::workspace_in_mut(&mut app.tabs, tab) {
         let asked = super::sql_editor::show(
