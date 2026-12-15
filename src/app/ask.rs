@@ -1,8 +1,8 @@
 //! Ask, in a SQL editor: the field the person types a request in, the
 //! request as it goes to the backend, and the statement the assistant
 //! answers with, which lands after the statement the cursor was in as a
-//! block to accept, to accept and run, or to discard. The schema goes with a request, never a
-//! row; the key is the backend's.
+//! block to accept, to accept and run, or to discard. The schema goes
+//! with a request, never a row; the key is the backend's.
 
 use std::time::Instant;
 
@@ -2071,6 +2071,40 @@ mod tests {
             harness.app.apply(run(true));
             let ran: Vec<String> = runs(&harness).concat();
             assert!(!ran.iter().any(|text| text.contains("delete")), "{ran:?}");
+        }
+    }
+
+    #[test]
+    fn the_statements_after_a_waiting_block_between_them_are_the_persons() {
+        let run = |tab, id, all| Action::RunSql {
+            tab,
+            sql_tab: id,
+            all,
+        };
+        for script in ["select 1;\nselect 3;", "select 1; -- one\nselect 3;"] {
+            let (mut harness, tab, id) = editor();
+            let editor = sql_mut(&mut harness, tab, id);
+            editor.text = script.into();
+            editor.cursor = 0;
+            let asked = ask(&mut harness, tab, id, "the second one");
+            answered(&mut harness, asked, Ok(answer("delete from users", true)));
+            let text = sql(&harness, tab, id).text.clone();
+            assert!(text.ends_with("delete from users;\nselect 3;"), "{text:?}");
+            harness.app.apply(run(tab, id, true));
+            assert_eq!(runs(&harness), [["select 1", "select 3"]], "{script:?}");
+            // Run and Explain on the statement after the block.
+            sql_mut(&mut harness, tab, id).cursor = text.len() - 2;
+            harness.app.apply(run(tab, id, false));
+            assert_eq!(runs(&harness).last().unwrap(), &["select 3"], "{script:?}");
+            harness.app.workspace_mut(tab).unwrap().driver = tabletist_db::Driver::Postgres;
+            harness.app.apply(Action::Explain {
+                tab,
+                sql_tab: id,
+                how: Some(tabletist_db::plan::Explain::Estimate),
+            });
+            let last = runs(&harness).last().unwrap().clone();
+            assert_eq!(last, ["EXPLAIN select 3"], "{script:?}");
+            assert!(sql(&harness, tab, id).suggested().is_some());
         }
     }
 

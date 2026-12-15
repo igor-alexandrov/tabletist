@@ -818,6 +818,14 @@ fn draw_text(
                 .as_ref()
                 .and_then(|_| card_gap(ui.ctx(), sql_tab, field));
             let mut edited = edit(ui, sql_tab, field, gap.as_slice());
+            // Typing that moved the block's last line, or took the block
+            // out, laid the text with the gap where it was: once more.
+            let now = card
+                .as_ref()
+                .and_then(|_| card_gap(ui.ctx(), sql_tab, field));
+            if now.map(|now| now.line) != gap.map(|gap| gap.line) {
+                ui.ctx().request_discard("the card's gap moved");
+            }
             if let Some((tab, paint, remembered)) = card
                 && let Some(gap) = gap
             {

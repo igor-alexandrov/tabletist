@@ -246,9 +246,12 @@ With a block showing:
 | :key[Esc] | Discard: the script is as it was |
 
 While a block the assistant says changes data is waiting, **Run** and
-**Run all** leave it out. Where the last statement of your script has
-no `;`, one goes on a line of its own before the block, and comes out
-with it when you discard.
+**Run all** leave it out, and run the statements before and after it.
+Where the statement before the block has no `;`, one goes on a line of
+its own before the block, and comes out with it when you discard. A
+block the assistant wrote with no `;` gets one after it (on a line of
+its own when the block ends in a `--` comment), so it never runs into
+the statement after it.
 
 Typing in the script accepts the block too, and one undo takes it out
 again. :look[The card's **Accept**, **Accept and run** and **Discard** do the same (on macOS, Windows and Linux).]{all}:look[The card's **Accept**, **Accept and run** and **Discard** do the same.]{mac win linux}
@@ -258,7 +261,8 @@ opens the line with the request that brought the block, to change it.
 The block stays in the script and goes with it. :key[Enter] sends, and
 the answer takes the block's place; :key[Esc] closes the line and leaves
 the block as it was. A block you typed in meanwhile is yours, and the
-answer goes under it.
+answer goes after the statement your cursor was in when you sent the
+request, as a new answer does.
 
 ### When the assistant asks
 

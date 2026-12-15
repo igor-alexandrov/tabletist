@@ -1462,5 +1462,13 @@ git add src/ui/sql_text.rs src/ui/ask_tests.rs docs/src/content/docs/sql-editor.
 
 ## After the tasks
 
+The final review found what the tasks missed, fixed in one more commit:
+
+- **Run, Run all and Explain skipped every statement after a waiting block that changes data**, because `unaccepted` in `src/app.rs` took everything ending after the block's start for the block's. It now takes only what overlaps the block (`the_statements_after_a_waiting_block_between_them_are_the_persons`).
+- The SQL editor page's Run all and Refine paragraphs say where the block goes and what `;` it gets.
+- Typing that moves the block's line draws the frame again, so the gap never stands under the old line.
+- The card's Refine… and Discard in the gap are the card's (`the_card_s_buttons_in_the_gap_are_the_card_s_not_the_script_s`).
+
+
 - Open the PR with the departures above for Igor's yes, and the hand test he can run: the demo database, three statements, the cursor in the middle one, ⌘K, a request; then Accept, Discard, Refine…, ⌘Z, and a click and the arrow keys over the gap; Omarchy the same with `ctrl+k`, `j`/`k`, `tab`, `esc`.
 - The spec is not changed in this PR. Whether gaps hold up decides whether run 1d goes on.

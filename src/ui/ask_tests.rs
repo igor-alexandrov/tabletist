@@ -3494,3 +3494,25 @@ fn the_caret_goes_over_the_gap_between_the_block_and_the_next_line() {
     }
     assert!(sql(&harness, tab, id).suggested().is_some());
 }
+
+#[test]
+fn the_card_s_buttons_in_the_gap_are_the_card_s_not_the_script_s() {
+    // Refine… in the gap: the field opens with the keyboard, the caret
+    // stays where it was.
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, TWO);
+    put_cursor(&mut harness, tab, id, 0);
+    suggest(&mut harness, BLOCK);
+    let caret = sql(&harness, tab, id).cursor;
+    harness.click("Refine…");
+    harness.settle();
+    assert!(asking(&harness, tab, id));
+    assert_eq!(sql(&harness, tab, id).cursor, caret);
+    // Discard in the gap: the script is as it was.
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, TWO);
+    put_cursor(&mut harness, tab, id, 0);
+    suggest(&mut harness, BLOCK);
+    harness.click("Discard");
+    harness.settle();
+    assert_eq!(sql(&harness, tab, id).text, TWO);
+    assert!(sql(&harness, tab, id).suggested().is_none());
+}
