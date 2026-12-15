@@ -455,6 +455,12 @@ fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool, lands: Lands)
             (from, start, end, end)
         }
         Lands::At { byte, gap, close } => {
+            // A line break where one follows already would be a second.
+            let rest = &sql.text[byte..];
+            let close = match close == "\n" && (rest.is_empty() || rest.starts_with(['\n', '\r'])) {
+                true => "",
+                false => close,
+            };
             let block = format!("{gap}{}{close}", answer.sql);
             sql.text.insert_str(byte, &block);
             // A line break after it is what was added, not the block: the
@@ -2307,6 +2313,13 @@ mod tests {
                 "select 1; select 3;",
                 "select 2; -- the second",
                 "select 1;\n\nselect 2; -- the second\n select 3;",
+            ),
+            // One that ends in `;` and a line comment, at a line's end:
+            // the line break there is enough.
+            (
+                "select 1;\nselect 3;",
+                "select 2; -- the second",
+                "select 1;\n\nselect 2; -- the second\nselect 3;",
             ),
             // A line comment that ends in `*/` runs to the end of its
             // line all the same.
