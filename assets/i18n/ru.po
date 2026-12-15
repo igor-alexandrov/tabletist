@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-14 19:36-0500\n"
+"POT-Creation-Date: 2026-12-14 23:44-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1187,6 +1187,10 @@ msgstr ""
 "настройках)"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Drop the question"
+msgstr "Отбросить вопрос"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Duplicate connection"
 msgstr "Дублировать подключение"
 
@@ -1360,6 +1364,10 @@ msgstr "Свернуть или перейти внутрь или вверх в
 #: crates/tabletist-core/src/keymap.rs
 msgid "Fold, or go in or up, in a plan"
 msgstr "Свернуть или перейти внутрь или вверх в плане"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Forget remembered readings"
+msgstr "Забыть запомненные толкования"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Forget the API key, in the settings"
@@ -1676,6 +1684,10 @@ msgid "Next plan tip"
 msgstr "Следующая подсказка плана"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Next reading"
+msgstr "Следующее толкование"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Next row in inspector"
 msgstr "Следующая строка в инспекторе"
 
@@ -1844,6 +1856,10 @@ msgid "Pick the export's file in the system's dialog"
 msgstr "Выбрать файл экспорта в системном диалоге"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Pick the reading"
+msgstr "Выбрать толкование"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Previous button of the toast"
 msgstr "Предыдущая кнопка уведомления"
 
@@ -1882,6 +1898,10 @@ msgstr "Предыдущая страница"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Previous part of the window"
 msgstr "Предыдущая часть окна"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Previous reading"
+msgstr "Предыдущее толкование"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Previous row in inspector"
@@ -3763,6 +3783,12 @@ msgstr[2] "описано {n} таблиц"
 msgid "{what} returned"
 msgstr "в ответе: {what}"
 
+#. Translators: after an assumption's chip, a reading the person
+#. picked before and the app remembers for the connection.
+#: src/ui/ask.rs
+msgid " · remembered"
+msgstr " · запомнено"
+
 #. Translators: {phrase} is a few words of the person's request,
 #. {reading} the column or condition they were read as.
 #: src/ui/ask.rs
@@ -3838,6 +3864,10 @@ msgid "Context"
 msgstr "Контекст"
 
 #: src/ui/ask.rs
+msgid "Continue"
+msgstr "Продолжить"
+
+#: src/ui/ask.rs
 msgid "Describe the query you want…"
 msgstr "Опишите нужный запрос…"
 
@@ -3849,6 +3879,19 @@ msgstr "Отклонить"
 #: src/ui/ask.rs
 msgid "Explain and the plan tree work without AI."
 msgstr "Explain и дерево плана работают без ИИ."
+
+#: src/ui/ask.rs
+msgid "Forget"
+msgstr "Забыть"
+
+#: src/ui/ask.rs
+msgid "Forget this reading"
+msgstr "Забыть это толкование"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Forget this reading for {connection}"
+msgstr "Забыть это толкование для {connection}"
 
 #: src/ui/ask.rs
 #, rust-format
@@ -3887,6 +3930,19 @@ msgstr "Уточнить предложенный запрос"
 #: src/ui/ask.rs
 msgid "Refine…"
 msgstr "Уточнить…"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Remembered for {connection}"
+msgstr "Запоминается для {connection}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Remembered readings: {n}"
+msgid_plural "Remembered readings: {n}"
+msgstr[0] "Запомненных толкований: {n}"
+msgstr[1] "Запомненных толкований: {n}"
+msgstr[2] "Запомненных толкований: {n}"
 
 #: src/ui/ask.rs src/ui/connect_dialog/agents.rs
 #, rust-format
@@ -4018,14 +4074,32 @@ msgstr "назад"
 msgid "back to ask>"
 msgstr "назад к ask>"
 
+#. Translators: a key hint, j/k move between the readings the
+#. AI assistant offers.
+#: src/ui/ask.rs src/ui/connect_dialog/terminal.rs src/ui/export.rs
+#: src/ui/group_list.rs src/ui/structure.rs src/ui/workspace.rs
+msgid "choose"
+msgstr "выбрать"
+
 #: src/ui/ask.rs
 #, rust-format
 msgid "columns of {tables}"
 msgstr "столбцы {tables}"
 
 #: src/ui/ask.rs
+msgid "continue"
+msgstr "продолжить"
+
+#: src/ui/ask.rs
 msgid "copy full payload"
 msgstr "скопировать весь запрос"
+
+#. Translators: a key hint, Esc drops the question the AI
+#. assistant asked.
+#: src/ui/ask.rs
+msgctxt "a question"
+msgid "drop"
+msgstr "отбросить"
 
 #. Translators: a key hint, what Esc does to a statement the AI
 #. assistant suggested: takes it out of the script.
@@ -4033,6 +4107,10 @@ msgstr "скопировать весь запрос"
 msgctxt "a suggested statement"
 msgid "drop"
 msgstr "убрать"
+
+#: src/ui/ask.rs
+msgid "forget readings"
+msgstr "забыть толкования"
 
 #: src/ui/ask.rs
 #, rust-format
@@ -4106,6 +4184,18 @@ msgid "reading the schema…"
 msgstr "читаем схему…"
 
 #: src/ui/ask.rs
+msgid "refine"
+msgstr "уточнить"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "remembered readings: {n}"
+msgid_plural "remembered readings: {n}"
+msgstr[0] "запомненных толкований: {n}"
+msgstr[1] "запомненных толкований: {n}"
+msgstr[2] "запомненных толкований: {n}"
+
+#: src/ui/ask.rs
 msgid "rows, column stats, results, credentials, host · never"
 msgstr ""
 "строки, статистика столбцов, результаты, учётные данные, хост · никогда"
@@ -4148,6 +4238,11 @@ msgstr[1] "скрипт редактора · {n} строки"
 msgstr[2] "скрипт редактора · {n} строк"
 
 #: src/ui/ask.rs
+#, rust-format
+msgid "the pick is remembered for {connection}"
+msgstr "выбор запоминается для {connection}"
+
+#: src/ui/ask.rs
 msgid "this request will send"
 msgstr "этот запрос отправит"
 
@@ -4174,6 +4269,11 @@ msgstr "{assumed} · догадка: значения не отправляют�
 
 #: src/ui/ask.rs
 #, rust-format
+msgid "{enter} ask again · {esc} close"
+msgstr "{enter} спросить снова · {esc} закрыть"
+
+#: src/ui/ask.rs
+#, rust-format
 msgid "{enter} ask · {esc} close"
 msgstr "{enter} спросить · {esc} закрыть"
 
@@ -4186,6 +4286,14 @@ msgstr "{enter} уточнить · {esc} закрыть"
 #, rust-format
 msgid "{names}, schema only"
 msgstr "{names}, только схема"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} remembered reading"
+msgid_plural "{n} remembered readings"
+msgstr[0] "{n} запомненное толкование"
+msgstr[1] "{n} запомненных толкования"
+msgstr[2] "{n} запомненных толкований"
 
 #: src/ui/ask.rs
 #, rust-format
@@ -4229,6 +4337,11 @@ msgstr "{tables}, {names}"
 #, rust-format
 msgid "{tables} and {names}, schema only"
 msgstr "{tables}, {names}, только схема"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{what}, {readings}"
+msgstr "{what}, {readings}"
 
 #. Translators: {tokens} is a count shortened as "1.1K".
 #: src/ui/ask.rs
@@ -5788,11 +5901,6 @@ msgstr ""
 msgid "changes wait for {key}; .duckdb files change in place, in a transaction"
 msgstr ""
 "изменения ждут {key}; файлы .duckdb изменяются на месте, в одной транзакции"
-
-#: src/ui/connect_dialog/terminal.rs src/ui/export.rs src/ui/group_list.rs
-#: src/ui/structure.rs src/ui/workspace.rs
-msgid "choose"
-msgstr "выбрать"
 
 #: src/ui/connect_dialog/terminal.rs
 msgid "connect"
