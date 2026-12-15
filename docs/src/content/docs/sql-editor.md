@@ -207,6 +207,13 @@ it does and what the assistant assumed, and the lines after the block
 move down to make room for it. A reading that is only a guess is marked
 as one. Nothing runs by itself, and the script you had is not changed.
 
+Your request goes above the block as a comment: `-- ✦ ` and what you
+asked, with a bar beside it. It stays when you accept the block and goes
+when you discard it. It is part of the script: it is saved with it,
+deleted and undone like any other line, and sent with it, to the
+assistant too. Ask's key on such a line opens the line with that request
+in it.
+
 :look[On macOS, Windows and Linux a **Context** line under the field names the tables your words and your script mention.]{all}:look[A **Context** line under the field names the tables your words and your script mention.]{mac win linux} What is sent is your request, the whole script in the editor, and the
 schema: the columns and keys of the tables you name, and the names of
 the schema's other tables, up to 200. A column goes with its name, its
@@ -263,7 +270,8 @@ again. :look[The card's **Accept**, **Accept and run** and **Discard** do the sa
 opens the line under the block, with the request that brought it, to
 change it.
 The block stays in the script and goes with it. :key[Enter] sends, and
-the answer takes the block's place; :key[Esc] closes the line and leaves
+the answer takes the block's place, with your new request under the
+earlier one; :key[Esc] closes the line and leaves
 the block as it was. A block you typed in meanwhile is yours, and the
 answer goes after the statement your cursor was in when you sent the
 request, as a new answer does.
