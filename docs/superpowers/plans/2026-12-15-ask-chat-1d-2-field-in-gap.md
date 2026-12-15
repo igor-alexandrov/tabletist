@@ -193,3 +193,10 @@ It draws top-down from `place.min` across `place.width()` (no 16/12 insets, no `
 - Docs: `docs/src/content/docs/sql-editor.md` says the field opens under the statement the cursor is in, and the answer lands there.
 - Throwaway screenshots in both looks (not committed) to check by eye.
 - The four checks and `npm run check`; one PR, its description listing departures 1–6.
+
+## As built
+
+- Tasks 2 and 3 landed as one commit: with the macOS field drawn in the gap, the field's keys had to be read before the script's (`ask::field_keys_first`, called from `sql_text::draw_text` before `edit`) in both looks at once, or vim's Esc took the frame's key first.
+- Task 1's commit alone does not pass clippy (`field_line` is unused until the next commit).
+- The final review's fixes: the field's line is worked out again only when the script, its place or its block changed; the gaps sense clicks and drags but take no keyboard (Shift+Tab from the field went to the gap); an edit that leaves fewer lines than the gap's line draws the field under the last line; Omarchy's "+ table" list drops a stale ask for the keyboard; doc comments that still said "band" or "over the `ask>` line".
+- Left as they are, in the PR for a look: a refining field whose block was typed over has no place of its own and follows the caret's statement until it sends (step 1's rule for that case); on Omarchy the gutter's press is over the left end of the `ask>` line and of the card, as step 1's card was.
