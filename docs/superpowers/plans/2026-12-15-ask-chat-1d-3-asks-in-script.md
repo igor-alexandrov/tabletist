@@ -442,3 +442,18 @@ Expected: all clean. The Redis probe test fails here because the local server is
 git add docs/src/content/docs/sql-editor.md
 git commit -m "Say in the docs that a request stays above its block"
 ```
+
+---
+
+## As built
+
+- Tasks 1 to 4 landed as planned, a commit each. Task 1 changed 48 existing tests' expected scripts to hold the ✦ line; none changed what it checks.
+- **Added: the ✦ glyph is bundled.** No face of any look has U+2726, and egui's own fonts don't either, so it drew as a box. `assets/fonts/NotoSansSymbols2-Mark.ttf` is Noto Sans Symbols 2 cut to ✦ alone (`pyftsubset --unicodes=U+2726 --layout-features= --no-hinting --desubroutinize`). `fonts::configure` puts it last behind every family, on every platform, Windows included, and About credits it there too. A test checks that every look draws ✦.
+- **Review fixes:**
+  - `open_ask` floors the cursor to a character boundary before it reads the cursor's line.
+  - `asked_in` takes the whole `ASKED`, as the editor's marking does.
+  - The About notices test runs on Windows too.
+- **Left as it was:** `style::set_read_faces` calls `configure` again and re-applies the rendering tweak only to the terminal and installed families. So after it, ✦ (like "keys") is drawn without that tweak. This is older than this change.
+- **Behaviour to know:**
+  - The ✦ line is part of the statement under it, so Run, Explain and Accept and run on a typed-over block send it to the database as a comment.
+  - Backspace at the block's first column joins the block into the comment line, as it would with any comment.

@@ -265,8 +265,8 @@ mod tests {
         }
     }
 
-    /// Windows bundles no font of its own: it has no link.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    /// Every build bundles the cut of Noto with ✦; macOS and Linux their
+    /// faces too.
     #[test]
     fn about_shows_the_licenses_of_the_fonts_it_bundles() {
         let mut harness = Harness::new();
@@ -278,8 +278,11 @@ mod tests {
         };
         // This build's: JetBrains Mono, with its notice whole, and the
         // faces of macOS's look, which Linux draws as its classic look.
-        assert!(shown(&harness, "The JetBrains Mono Project Authors"));
-        assert!(shown(&harness, "IBM Corp."));
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            assert!(shown(&harness, "The JetBrains Mono Project Authors"));
+            assert!(shown(&harness, "IBM Corp."));
+        }
         assert!(shown(&harness, "The Noto Project Authors"));
         assert!(shown(&harness, "SIL OPEN FONT LICENSE Version 1.1"));
         // A second press folds them, and so does a close.

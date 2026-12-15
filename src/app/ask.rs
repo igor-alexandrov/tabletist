@@ -492,9 +492,8 @@ pub(crate) fn asked_line(request: &str) -> String {
 
 /// The request a script's `line` holds, where it is a request's line.
 pub(crate) fn asked_in(line: &str) -> Option<&str> {
-    line.trim_start()
-        .strip_prefix(ASKED.trim_end())
-        .map(str::trim)
+    // As the editor marks it (`sql_text::asks`): the whole of `ASKED`.
+    line.trim_start().strip_prefix(ASKED).map(str::trim)
 }
 
 /// Puts the assistant's statement into `sql`'s script as a block of its
@@ -771,7 +770,9 @@ impl App {
                 let line = match refines {
                     true => line,
                     false => {
-                        let cursor = sql.cursor.min(sql.text.len());
+                        // Text set from elsewhere may leave it inside a
+                        // character.
+                        let cursor = sql.text.floor_char_boundary(sql.cursor.min(sql.text.len()));
                         let start = sql.text[..cursor].rfind('\n').map_or(0, |n| n + 1);
                         let end = sql.text[start..]
                             .find('\n')
@@ -2711,7 +2712,8 @@ mod tests {
         let (mut harness, tab, id) = editor();
         let editor = sql_mut(&mut harness, tab, id);
         editor.text = "-- ✦ images per kind\nselect 1;\n\nselect 2;".into();
-        editor.cursor = 3;
+        // Inside the mark, as text set from elsewhere may leave it.
+        editor.cursor = 4;
         harness.app.apply(Action::AskAi { tab, sql_tab: id });
         let editor = sql(&harness, tab, id);
         let ask = editor.ask.as_ref().unwrap();
@@ -2728,6 +2730,8 @@ mod tests {
         let line = super::asked_in("  -- ✦ images per kind\n");
         assert_eq!(line, Some("images per kind"));
         assert_eq!(super::asked_in("-- images"), None);
+        // Only what the editor marks as one.
+        assert_eq!(super::asked_in("-- ✦images"), None);
     }
 
     #[test]
