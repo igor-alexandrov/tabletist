@@ -412,25 +412,8 @@ impl App {
             Action::ForgetReadings { tab, phrase } => {
                 if let Some(conn) = self.workspace(tab).map(|w| w.conn_id.clone()) {
                     self.forget_readings(&conn.0, phrase.as_deref());
-                    // What is sent, where it shows on the connection, is
-                    // worked out again: its body had the readings forgotten.
-                    let shown: Vec<(ConnTabId, TabId)> = self
-                        .open_connections()
-                        .filter(|(_, workspace)| workspace.conn_id == conn)
-                        .flat_map(|(tab, workspace)| {
-                            workspace.tabs.iter().filter_map(move |open| match open {
-                                crate::model::Tab::Sql(sql)
-                                    if sql.ask.as_ref().is_some_and(|ask| ask.sent.is_some()) =>
-                                {
-                                    Some((tab, sql.id))
-                                }
-                                _ => None,
-                            })
-                        })
-                        .collect();
-                    for (tab, id) in shown {
-                        self.show_what_is_sent(tab, id);
-                    }
+                    // Its body had the readings forgotten.
+                    self.show_again_what_is_sent(&conn, None);
                 }
             }
             Action::PickAskTable { tab, sql_tab, open } => {
@@ -713,6 +696,33 @@ impl App {
         }
     }
 
+    /// Works out again "What is sent?" wherever it shows on the connection
+    /// `conn`, but in the editor `except`: the readings it sends changed.
+    fn show_again_what_is_sent(
+        &mut self,
+        conn: &crate::connections::ConnectionId,
+        except: Option<(ConnTabId, TabId)>,
+    ) {
+        let shown: Vec<(ConnTabId, TabId)> = self
+            .open_connections()
+            .filter(|(_, workspace)| workspace.conn_id == *conn)
+            .flat_map(|(tab, workspace)| {
+                workspace.tabs.iter().filter_map(move |open| match open {
+                    crate::model::Tab::Sql(sql)
+                        if sql.ask.as_ref().is_some_and(|ask| ask.sent.is_some()) =>
+                    {
+                        Some((tab, sql.id))
+                    }
+                    _ => None,
+                })
+            })
+            .filter(|shown| Some(*shown) != except)
+            .collect();
+        for (tab, id) in shown {
+            self.show_what_is_sent(tab, id);
+        }
+    }
+
     /// Closes "What is sent?"; one the session still works out is
     /// cancelled.
     fn close_what_is_sent(&mut self, tab: ConnTabId, id: TabId) {
@@ -920,25 +930,34 @@ impl App {
     /// Remembers the choice `at`, else the one pointed at, for the
     /// connection, and sends the field's line again with it.
     fn choose_reading(&mut self, tab: ConnTabId, id: TabId, at: Option<usize>) {
-        let Some(workspace) = self.workspace(tab) else {
-            return;
-        };
-        let conn = workspace.conn_id.0.clone();
-        let Some(Ask {
-            phase: AskPhase::Choosing { question, picked },
-            ..
-        }) = workspace.sql_tab(id).and_then(|sql| sql.ask.as_ref())
+        let Some(conn) = self
+            .workspace(tab)
+            .map(|workspace| workspace.conn_id.clone())
         else {
             return;
         };
-        let Some(choice) = question.choices.get(at.unwrap_or(*picked)) else {
+        let Some(Ask {
+            phase: AskPhase::Choosing { question, picked },
+            ..
+        }) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut())
+        else {
             return;
         };
+        let at = at.unwrap_or(*picked);
+        let Some(choice) = question.choices.get(at) else {
+            return;
+        };
+        // The pick shows as picked, should the request not go now (the
+        // connection is down): Enter sends it then.
+        *picked = at;
         let reading = crate::assistant::readings::Reading {
             phrase: question.phrase.clone(),
             reading: choice.reading.clone(),
         };
-        self.remember_reading(&conn, reading);
+        self.remember_reading(&conn.0, reading);
+        // What is sent, where it shows in another editor of the
+        // connection, now has the reading.
+        self.show_again_what_is_sent(&conn, Some((tab, id)));
         self.send_ask(tab, id);
     }
 

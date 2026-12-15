@@ -1849,12 +1849,16 @@ fn choice_row(
     }
     let note = for_display(choice.note.trim());
     let mut right = rect.right() - 8.0;
+    let mut cut = false;
     if !note.is_empty() {
         let laid = Text::one(look, TextRole::Secondary, &note, palette.dim).layout(ui.ctx());
         let width = laid.width();
-        if right - width - (rect.left() + 26.0) >= 120.0 {
-            laid.paint_left(ui.painter(), right - width, y);
-            right -= width + 12.0;
+        match right - width - (rect.left() + 26.0) >= 120.0 {
+            true => {
+                laid.paint_left(ui.painter(), right - width, y);
+                right -= width + 12.0;
+            }
+            false => cut = true,
         }
     }
     let place = Rect::from_min_max(
@@ -1862,8 +1866,15 @@ fn choice_row(
         pos2(right, rect.bottom()),
     );
     let laid = Text::one(look, TextRole::MonoSecondary, &reading, palette.text).layout(ui.ctx());
+    cut |= laid.width() > place.width();
     laid.paint_left(&ui.painter().with_clip_rect(place), place.left(), y);
-    response
+    // A narrow card cuts the row: its tip says it whole, for two readings
+    // alike at the start to be told apart.
+    match (cut, note.is_empty()) {
+        (false, _) => response,
+        (true, true) => response.on_hover_text(reading),
+        (true, false) => response.on_hover_text(format!("{reading}\n{note}")),
+    }
 }
 
 /// The question's buttons: Continue and Refine… at the left, whom the

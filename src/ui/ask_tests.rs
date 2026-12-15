@@ -3122,6 +3122,41 @@ fn down_and_enter_in_one_frame_pick_the_next_reading() {
     assert_eq!(harness.app.readings_of(&conn)[0].reading, CREATED_AT);
 }
 
+/// A click that cannot send now (the connection is down) still shows its
+/// reading picked, for Enter to send it later.
+#[test]
+fn a_click_that_cannot_send_leaves_its_reading_picked() {
+    let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let (tab, id) = questioned(&mut harness);
+    let session = harness.app.workspace(tab).unwrap().session;
+    harness.app.apply(Action::Backend(Event::Disconnected {
+        session,
+        error: tabletist_db::Error::ConnectionLost("reset".into()),
+    }));
+    harness.app.apply(Action::Choose {
+        tab,
+        sql_tab: id,
+        at: Some(1),
+    });
+    assert_eq!(picked(&harness, tab, id), Some(1));
+}
+
+/// A pick in one editor works out again what another editor of the
+/// connection shows it would send: its readings changed.
+#[test]
+fn a_pick_works_out_again_what_another_editor_shows_it_sends() {
+    let (mut harness, tab, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    harness.app.apply(Action::NewSqlTab(tab));
+    harness.settle();
+    questioned(&mut harness);
+    let before = harness.app.backend.sent.len();
+    harness.press(Key::Enter, Modifiers::NONE);
+    harness.settle();
+    assert_eq!(previews_since(&harness, before).len(), 1);
+}
+
 /// Enter and Down in one frame pick the reading shown: the move came after.
 #[test]
 fn enter_and_down_in_one_frame_pick_the_reading_shown() {
@@ -3308,11 +3343,12 @@ fn a_held_x_with_nothing_added_types_in_the_line() {
 /// The readings file the app saved last, as it went to the backend.
 fn readings_saved(harness: &Harness) -> Option<serde_json::Value> {
     let mut sent = harness.app.backend.sent.iter().rev();
+    let to = harness.app.dirs.assistant_readings_file();
     sent.find_map(|command| match command {
         Command::Save {
             file: crate::backend::StateFile::AssistantReadings(file),
-            ..
-        } => Some(serde_json::json!(file.0)),
+            path,
+        } if *path == to => Some(serde_json::json!(file.0)),
         _ => None,
     })
 }
