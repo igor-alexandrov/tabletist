@@ -17,6 +17,7 @@ use crate::model::{Action, Completion, ConnTabId, SqlTab, TabId, TextPrint};
 use crate::settings::Indent;
 use crate::theme::{Look, Palette};
 use crate::typography::{Text, TextRole};
+use crate::ui::sql_gaps::Gap;
 use crate::ui::{Paint, widgets};
 use crate::vim;
 
@@ -201,13 +202,14 @@ pub fn scroll_offset(ctx: &egui::Context, tab: ConnTabId, id: TabId) -> Option<e
 /// A text edit layouter for the editor `id` that colours `dialect`'s
 /// tokens. It wraps a long line at the width it is given where `wraps`
 /// (Settings › Editor's Wrap), and otherwise never: one galley row per
-/// line, and the lines scroll.
+/// line, and the lines scroll. It leaves `gaps` open between lines.
 pub fn layouter(
     look: &Look,
     palette: &Palette,
     dialect: Dialect,
     id: Id,
     wraps: bool,
+    gaps: Vec<Gap>,
 ) -> impl FnMut(&Ui, &dyn egui::TextBuffer, f32) -> Arc<Galley> + use<> {
     let (faces, role, palette) = (look.faces, role(look), *palette);
     move |ui, buffer, width| {
@@ -225,7 +227,7 @@ pub fn layouter(
         if wraps && width.is_finite() {
             laid = laid.wrap(width);
         }
-        laid.layout(ui.ctx()).galley
+        super::sql_gaps::open(laid.layout(ui.ctx()).galley, &gaps)
     }
 }
 
@@ -2159,6 +2161,7 @@ fn edit(ui: &mut Ui, sql_tab: &mut SqlTab, field: &Field<'_>) -> Edited {
         field.dialect,
         field.id,
         field.wraps,
+        Vec::new(),
     );
     // Wrapped, as wide as the pane, which the layouter wraps at.
     let width = if field.wraps {
@@ -2403,7 +2406,7 @@ mod tests {
         let mut harness = crate::testing::Harness::new();
         harness.frame_with(|ui| {
             let id = Id::unique("an editor");
-            let mut layouter = layouter(&look, &palette, Dialect::Postgres, id, false);
+            let mut layouter = layouter(&look, &palette, Dialect::Postgres, id, false, Vec::new());
             // A width to wrap at is not taken: lines scroll instead.
             galleys.push(layouter(ui, &long, 100.0));
             galleys.push(layouter(ui, &String::new(), 100.0));
@@ -2453,7 +2456,7 @@ mod tests {
         let mut harness = crate::testing::Harness::new();
         harness.frame_with(|ui| {
             let id = Id::unique("an editor");
-            let mut wrapping = layouter(&look, &palette, Dialect::Postgres, id, true);
+            let mut wrapping = layouter(&look, &palette, Dialect::Postgres, id, true, Vec::new());
             galleys.push(wrapping(ui, &long, 300.0));
             galleys.push(wrapping(ui, &String::new(), 300.0));
             galleys.push(wrapping(ui, &"a\nb\n".to_owned(), 300.0));

@@ -937,6 +937,11 @@ mod tests {
             }],
         );
         let second = after.rows[1].rect();
+        let was = before.rows[1].rect();
+        assert!(second.top() >= was.top() + 50.0, "{second:?} {was:?}");
+        // Where the second line was is in the gap now: not on it.
+        let gap = after.cursor_from_pos(egui::vec2(was.left() + 1.0, was.center().y));
+        assert!(gap.index.0 < 10, "{}", gap.index.0);
         let at = after.cursor_from_pos(egui::vec2(second.left() + 1.0, second.center().y));
         // "select 1;\n" is ten characters: the click is on the second line.
         assert_eq!(at.index.0, 10);
