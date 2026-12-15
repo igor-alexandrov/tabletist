@@ -209,10 +209,12 @@ as one. Nothing runs by itself, and the script you had is not changed.
 
 Your request goes above the block as a comment: `-- ✦ ` and what you
 asked, with a bar beside it. It stays when you accept the block and goes
-when you discard it. It is part of the script: it is saved with it,
+when you discard it. Until you accept the block, neither is saved. Once
+you do, the request is part of the script: it is saved with it,
 deleted and undone like any other line, and sent with it, to the
 assistant too. Ask's key on such a line opens the line with that request
-in it.
+in it, as a new request (on the request of a block still waiting, it
+refines that block).
 
 :look[On macOS, Windows and Linux a **Context** line under the field names the tables your words and your script mention.]{all}:look[A **Context** line under the field names the tables your words and your script mention.]{mac win linux} What is sent is your request, the whole script in the editor, and the
 schema: the columns and keys of the tables you name, and the names of

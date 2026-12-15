@@ -496,6 +496,36 @@ pub(crate) fn asked_in(line: &str) -> Option<&str> {
     line.trim_start().strip_prefix(ASKED).map(str::trim)
 }
 
+/// The request on the line of `text` the `cursor` is on, with where the
+/// line starts: where the line's first code, read in `dialect`, is a
+/// request's comment (`ASKED`), and not a line inside a string or a
+/// block comment.
+fn asked_at(
+    dialect: Option<tabletist_db::Dialect>,
+    text: &str,
+    cursor: usize,
+) -> Option<(usize, String)> {
+    use tabletist_db::sql::TokenKind;
+    // Text set from elsewhere may leave the cursor inside a character.
+    let cursor = text.floor_char_boundary(cursor.min(text.len()));
+    let start = text[..cursor].rfind('\n').map_or(0, |n| n + 1);
+    let end = text[start..].find('\n').map_or(text.len(), |n| start + n);
+    let tokens = tabletist_db::sql::tokenize(dialect?, text);
+    let first = tokens
+        .iter()
+        .filter(|token| token.range.end > start)
+        .find(|token| token.kind != TokenKind::Whitespace)?;
+    // One that starts before the line (a string, a block comment) holds it.
+    if first.range.start < start || first.range.start >= end || first.kind != TokenKind::Comment {
+        return None;
+    }
+    let said = &text[first.range.clone()];
+    said.starts_with(ASKED)
+        .then(|| asked_in(said))
+        .flatten()
+        .map(|line| (start, line.to_owned()))
+}
+
 /// Puts the assistant's statement into `sql`'s script as a block of its
 /// own, where `lands` says. Over the block go the requests that brought
 /// it (`ASKED` lines): a refine's `earlier` ones, then its own, unless it
@@ -638,7 +668,7 @@ impl App {
     /// The Ask field's actions, and the suggested block's.
     pub(super) fn ask_action(&mut self, action: Action) {
         match action {
-            Action::AskAi { tab, sql_tab } => self.open_ask(tab, sql_tab),
+            Action::AskAi { tab, sql_tab } => self.open_ask(tab, sql_tab, true),
             Action::SendAsk { tab, sql_tab } => self.send_ask(tab, sql_tab),
             Action::CloseAsk { tab, sql_tab } => self.close_ask(tab, sql_tab),
             Action::AcceptAi { tab, sql_tab, run } => self.accept_ai(tab, sql_tab, run),
@@ -692,7 +722,7 @@ impl App {
                 table,
             } => self.change_added(tab, sql_tab, |added| added.retain(|kept| *kept != table)),
             // Over a block, opening the field refines it.
-            Action::RefineAi { tab, sql_tab } => self.open_ask(tab, sql_tab),
+            Action::RefineAi { tab, sql_tab } => self.open_ask(tab, sql_tab, false),
             _ => {}
         }
     }
@@ -728,12 +758,13 @@ impl App {
     /// where the assistant is off, nor on a connection without SQL
     /// (Redis). Opened while a block is suggested, it refines the block:
     /// it starts with the request that brought it, and its answer takes
-    /// the block's place. On a request's line (`ASKED`) it starts with
-    /// that request. The key is looked for where nothing has looked
+    /// the block's place. Ask's key (`on_line`) on a request's line
+    /// (`asked_at`) starts it with that request instead, a new ask, unless
+    /// the line is the suggested block's own. The key is looked for where nothing has looked
     /// yet, and an open field that waits for a line, or says no key is
     /// set up, says what is known of the key now: one may have been set
     /// up in Settings since.
-    fn open_ask(&mut self, tab: ConnTabId, id: TabId) {
+    fn open_ask(&mut self, tab: ConnTabId, id: TabId, on_line: bool) {
         let offered = |workspace| offered(&self.settings, workspace);
         if !self.workspace(tab).is_some_and(offered) {
             return;
@@ -759,27 +790,28 @@ impl App {
                 }
             }
             None => {
+                // Ask's key on a request's line that is not the suggested
+                // block's own: that request again, as a new ask.
+                let asked = match on_line {
+                    true => asked_at(dialect, &sql.text, sql.cursor),
+                    false => None,
+                };
+                let own = |at: usize| {
+                    sql.suggested()
+                        .is_some_and(|suggestion| suggestion.added.contains(&at))
+                };
+                let again = asked.filter(|(at, _)| !own(*at)).map(|(_, line)| line);
                 // A refine starts from the request that brought the block,
                 // with the tables it added.
-                let refined = sql
-                    .suggested()
-                    .map(|suggestion| (suggestion.asked.clone(), suggestion.tables.clone()));
+                let refined = match again {
+                    Some(_) => None,
+                    None => sql
+                        .suggested()
+                        .map(|suggestion| (suggestion.asked.clone(), suggestion.tables.clone())),
+                };
                 let refines = refined.is_some();
                 let (line, added) = refined.unwrap_or_default();
-                // On a request's line: that request again.
-                let line = match refines {
-                    true => line,
-                    false => {
-                        // Text set from elsewhere may leave it inside a
-                        // character.
-                        let cursor = sql.text.floor_char_boundary(sql.cursor.min(sql.text.len()));
-                        let start = sql.text[..cursor].rfind('\n').map_or(0, |n| n + 1);
-                        let end = sql.text[start..]
-                            .find('\n')
-                            .map_or(sql.text.len(), |n| start + n);
-                        asked_in(&sql.text[start..end]).map_or(line, str::to_owned)
-                    }
-                };
+                let line = again.unwrap_or(line);
                 let mut ask = Ask::new(line, phase);
                 ask.added = added;
                 ask.refines = refines;
@@ -2722,6 +2754,40 @@ mod tests {
         // Its answer lands under the statement the line is over.
         let dialect = Some(tabletist_db::Dialect::Sqlite);
         assert_eq!(super::field_line(dialect, editor), Some(2));
+    }
+
+    #[test]
+    fn ask_on_a_line_inside_a_string_is_no_request() {
+        let text = "select '\n-- ✦ example\n';";
+        let dialect = Some(tabletist_db::Dialect::Sqlite);
+        assert_eq!(super::asked_at(dialect, text, 12), None);
+        // Indented, it is one.
+        let at = super::asked_at(dialect, "  -- ✦ example\nselect 1;", 5);
+        assert_eq!(at, Some((0, "example".to_owned())));
+    }
+
+    #[test]
+    fn ask_on_a_request_s_line_beside_a_suggested_block_asks_anew() {
+        let (mut harness, tab, id) = editor();
+        let script = "-- ✦ images per kind\nselect 1;";
+        suggested_at(&mut harness, (tab, id), (script, script.len()), "select 2;");
+        // On the earlier request's line: that request, a new ask.
+        sql_mut(&mut harness, tab, id).cursor = 2;
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        let ask = sql(&harness, tab, id).ask.clone().unwrap();
+        assert_eq!((ask.line.as_str(), ask.refines), ("images per kind", false));
+        harness.app.apply(Action::CloseAsk { tab, sql_tab: id });
+        // On the block's own request's line: a refine of the block.
+        let editor = sql_mut(&mut harness, tab, id);
+        editor.cursor = editor.text.find("-- ✦ the second").unwrap();
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        let ask = sql(&harness, tab, id).ask.clone().unwrap();
+        assert_eq!((ask.line.as_str(), ask.refines), ("the second one", true));
+        harness.app.apply(Action::CloseAsk { tab, sql_tab: id });
+        // Refine… on the card refines, wherever the cursor is.
+        sql_mut(&mut harness, tab, id).cursor = 2;
+        harness.app.apply(Action::RefineAi { tab, sql_tab: id });
+        assert!(sql(&harness, tab, id).ask.as_ref().unwrap().refines);
     }
 
     #[test]
