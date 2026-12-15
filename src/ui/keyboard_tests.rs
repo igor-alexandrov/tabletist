@@ -419,8 +419,12 @@ fn the_search_and_changed_cut_the_list() {
         [
             "Accept AI and run, Editor, Command Return",
             "Accept AI, Editor, Tab",
+            "Add the highlighted table, Prompt, Return",
             "Ask AI, Editor, Command K",
+            "Close the tables to add, Prompt, Escape",
             "Discard AI, Editor, Escape",
+            "Next table to add, Prompt, Down Arrow",
+            "Previous table to add, Prompt, Up Arrow",
             "What is sent?, Editor, Command G",
         ]
     );
