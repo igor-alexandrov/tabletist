@@ -3122,6 +3122,25 @@ fn down_and_enter_in_one_frame_pick_the_next_reading() {
     assert_eq!(harness.app.readings_of(&conn)[0].reading, CREATED_AT);
 }
 
+/// Enter and Down in one frame pick the reading shown: the move came after.
+#[test]
+fn enter_and_down_in_one_frame_pick_the_reading_shown() {
+    let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let (tab, _) = questioned(&mut harness);
+    harness.frame(vec![
+        crate::testing::key(Key::Enter, Modifiers::NONE),
+        crate::testing::release(Key::Enter, Modifiers::NONE),
+        crate::testing::key(Key::ArrowDown, Modifiers::NONE),
+    ]);
+    harness.frame(vec![crate::testing::release(
+        Key::ArrowDown,
+        Modifiers::NONE,
+    )]);
+    harness.settle();
+    let conn = conn_of(&harness, tab);
+    assert_eq!(harness.app.readings_of(&conn)[0].reading, PUBLISHED_ON);
+}
+
 #[test]
 fn what_is_sent_counts_the_readings_and_forgets_them() {
     let (mut harness, tab, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);

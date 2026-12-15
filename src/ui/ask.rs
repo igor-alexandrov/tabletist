@@ -403,8 +403,28 @@ fn question_keys(ui: &Ui, skin: &Skin<'_>, actions: &mut Vec<Action>) {
     let presses = |command: Command, scope: Scope| {
         ui.input_mut(|input| crate::ui::keys::asked(input, &keymap, layout, command, scope, true))
     };
+    // The frame's keys count in their order: a move after the pick is
+    // not the pick's. The events from the pick on are set aside while the
+    // moves are read.
+    let pick_at = ui.input(|input| {
+        let mut probe = input.clone();
+        (0..input.events.len()).find(|&at| {
+            probe.events = input.events[..=at].to_vec();
+            let scope = Scope::Prompt;
+            crate::ui::keys::asked(
+                &mut probe,
+                &keymap,
+                layout,
+                Command::PickReading,
+                scope,
+                true,
+            )
+            .fresh
+        })
+    });
     let mut letters = Vec::new();
-    ui.input_mut(|input| {
+    let tail = ui.input_mut(|input| {
+        let tail = pick_at.map(|at| input.events.split_off(at));
         input.events.retain(|event| match event {
             egui::Event::Text(text) => {
                 letters.push(text.clone());
@@ -413,6 +433,7 @@ fn question_keys(ui: &Ui, skin: &Skin<'_>, actions: &mut Vec<Action>) {
             egui::Event::Paste(_) | egui::Event::Ime(_) => false,
             _ => true,
         });
+        tail
     });
     let lettered = |command: Command| {
         letters.iter().any(|typed| {
@@ -448,7 +469,17 @@ fn question_keys(ui: &Ui, skin: &Skin<'_>, actions: &mut Vec<Action>) {
             back: true,
         });
     }
-    // After the moves: Down and Enter in one frame pick the next reading.
+    // After the moves: Down and Enter in one frame pick the next reading,
+    // Enter and Down the one shown.
+    if let Some(mut tail) = tail {
+        tail.retain(|event| {
+            !matches!(
+                event,
+                egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(_)
+            )
+        });
+        ui.input_mut(|input| input.events.extend(tail));
+    }
     if presses(Command::PickReading, Scope::Prompt).fresh {
         actions.push(Action::Choose {
             tab,
