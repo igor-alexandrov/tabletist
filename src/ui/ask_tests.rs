@@ -3651,3 +3651,21 @@ fn what_the_field_says_stands_under_it_in_the_gap() {
         assert!(after.top() >= says.bottom(), "{at}: {after:?} {says:?}");
     }
 }
+
+/// The mark of a request's line is drawn in every look, not as a box.
+#[test]
+fn every_look_draws_the_mark_of_a_request_s_line() {
+    for look in Look::ALL {
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        harness.settle();
+        let role = crate::typography::TextRole::pick(
+            &look,
+            crate::typography::TextRole::Code,
+            crate::typography::TextRole::OCode,
+        );
+        let font = role.font_id(look.faces);
+        let has = harness.ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, "✦"));
+        assert!(has, "{}: a box instead of ✦", look.name);
+    }
+}

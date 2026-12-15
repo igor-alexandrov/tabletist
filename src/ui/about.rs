@@ -19,13 +19,13 @@ const COPYRIGHT: &str = "© 2026 Igor Alexandrov";
 /// The fonts this build bundles, each with its licence as the font's
 /// authors give it: the SIL Open Font License has its notice go with the
 /// font. Linux bundles macOS's faces for its classic look. Windows draws in
-/// fastframe's fonts, and bundles none of its own.
+/// fastframe's fonts, and bundles only the cut of Noto with ✦.
 const FONT_NOTICES: &[&str] = &[
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     include_str!("../../assets/fonts/IBMPlex-OFL.txt"),
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     include_str!("../../assets/fonts/JetBrainsMono-OFL.txt"),
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    // Its ✦ is drawn on every platform.
     include_str!("../../assets/fonts/NotoSansSymbols2-OFL.txt"),
 ];
 
