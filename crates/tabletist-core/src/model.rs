@@ -7150,8 +7150,9 @@ pub struct Ask {
     /// block's place, while the block is still the script's as it was
     /// suggested.
     pub refines: bool,
-    /// Where the answer to the request out goes, as the script stood when
-    /// it was sent: set as it is sent.
+    /// Where the answer goes, as the script stood when the field opened:
+    /// set as it opens (as it is sent, for a field that refines a block,
+    /// whose answer takes the block's place).
     pub lands: Option<Landing>,
 }
 

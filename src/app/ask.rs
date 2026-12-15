@@ -380,6 +380,42 @@ fn closing(dialect: Option<tabletist_db::Dialect>, sql: &str) -> &'static str {
     }
 }
 
+/// The end of the statement `cursor` is in, in `text` (`statement_at`):
+/// an edit before it moves it, wherever in the statement the cursor was.
+/// The cursor itself where the script has no statement.
+fn statement_end(dialect: Option<tabletist_db::Dialect>, text: &str, cursor: usize) -> usize {
+    let statements = dialect
+        .map(|dialect| tabletist_db::sql::statements(dialect, text))
+        .unwrap_or_default();
+    tabletist_db::sql::statement_at(&statements, cursor).map_or(cursor, |statement| statement.end)
+}
+
+/// The line (from 1) of `sql`'s script that its open Ask field's gap
+/// opens under: the last line of the block a refining field refines,
+/// else the line of the place its answer lands, as the script is now.
+/// None with no field open.
+pub(crate) fn field_line(dialect: Option<tabletist_db::Dialect>, sql: &SqlTab) -> Option<usize> {
+    let ask = sql.ask.as_ref()?;
+    let byte = match (ask.refines, sql.suggested(), ask.lands.as_ref()) {
+        (true, Some(suggestion), _) => suggestion.range.end,
+        (_, _, Some(lands)) => {
+            let statements = dialect
+                .map(|dialect| tabletist_db::sql::statements(dialect, &sql.text))
+                .unwrap_or_default();
+            landed_at(dialect, lands, &statements, &sql.text)
+        }
+        _ => statement_end(dialect, &sql.text, sql.cursor),
+    };
+    let byte = byte.min(sql.text.len());
+    Some(
+        sql.text.as_bytes()[..byte]
+            .iter()
+            .filter(|b| **b == b'\n')
+            .count()
+            + 1,
+    )
+}
+
 /// Where the end of the statement `lands` was sent after is in `now`,
 /// which `statements` split: the end of the statement in `now` that reads
 /// as it did, the one nearest where the edits since moved it where it
@@ -636,6 +672,9 @@ impl App {
             return;
         }
         self.know_of_ai_key();
+        let dialect = self
+            .workspace(tab)
+            .and_then(|workspace| workspace.driver.dialect());
         let phase = match self.assistant.lacks_key() {
             true => AskPhase::NotSetUp,
             false => AskPhase::Typing,
@@ -663,6 +702,14 @@ impl App {
                 let mut ask = Ask::new(line, phase);
                 ask.added = added;
                 ask.refines = refines;
+                // Its answer lands under the statement the cursor is in
+                // now, wherever the cursor is when it is sent.
+                if !refines {
+                    ask.lands = Some(Landing {
+                        at: statement_end(dialect, &sql.text, sql.cursor),
+                        then: sql.text.clone(),
+                    });
+                }
                 sql.ask = Some(ask);
             }
         }
@@ -715,15 +762,10 @@ impl App {
             .workspace(tab)
             .and_then(|workspace| workspace.driver.dialect());
         if let Some(sql) = self.sql_tab_mut(tab, id) {
-            // The end of the statement the cursor is in: an edit before it
-            // moves it, wherever in the statement the cursor was.
-            let statements = dialect
-                .map(|dialect| tabletist_db::sql::statements(dialect, &sql.text))
-                .unwrap_or_default();
-            let at = tabletist_db::sql::statement_at(&statements, sql.cursor)
-                .map_or(sql.cursor, |statement| statement.end);
+            // Where the field opened; a field that refines a block has no
+            // place of its own, and takes the cursor's statement's.
             let lands = Landing {
-                at,
+                at: statement_end(dialect, &sql.text, sql.cursor),
                 then: sql.text.clone(),
             };
             if let Some(ask) = sql.ask.as_mut() {
@@ -731,7 +773,7 @@ impl App {
                     request,
                     since: Instant::now(),
                 };
-                ask.lands = Some(lands);
+                ask.lands.get_or_insert(lands);
             }
         }
     }
@@ -2415,6 +2457,60 @@ mod tests {
             answered(&mut harness, asked, Ok(answer("select 2;", false)));
             assert_eq!(sql(&harness, tab, id).text, with, "{edited:?}");
         }
+    }
+
+    #[test]
+    fn an_answer_lands_under_the_statement_the_field_opened_at() {
+        let (mut harness, tab, id) = editor();
+        let typed = sql_mut(&mut harness, tab, id);
+        typed.text = "select 1;\nselect 3;".into();
+        typed.cursor = 0;
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        // The caret goes to the second statement before Enter.
+        let moved = sql_mut(&mut harness, tab, id);
+        moved.cursor = moved.text.len();
+        moved.ask.as_mut().unwrap().line = "the second one".into();
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        let (session, request, _) = *asks(&harness).last().unwrap();
+        answered(
+            &mut harness,
+            (session, request),
+            Ok(answer("select 2;", false)),
+        );
+        assert_eq!(
+            sql(&harness, tab, id).text,
+            "select 1;\n\nselect 2;\nselect 3;"
+        );
+    }
+
+    #[test]
+    fn the_field_s_gap_opens_under_the_line_its_answer_lands_after() {
+        let (mut harness, tab, id) = editor();
+        let typed = sql_mut(&mut harness, tab, id);
+        typed.text = "select 1;\nselect 3;".into();
+        typed.cursor = 0;
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        let line = |harness: &Harness| {
+            super::field_line(Some(tabletist_db::Dialect::Sqlite), sql(harness, tab, id))
+        };
+        assert_eq!(line(&harness), Some(1));
+        // A line typed above it moves it down with its statement.
+        sql_mut(&mut harness, tab, id)
+            .text
+            .insert_str(0, "select 0;\n");
+        assert_eq!(line(&harness), Some(2));
+        harness.app.apply(Action::CloseAsk { tab, sql_tab: id });
+        assert_eq!(line(&harness), None);
+        // A field that refines a block: under the block's last line.
+        let (mut harness, tab, id) = editor();
+        suggested_at(
+            &mut harness,
+            (tab, id),
+            ("select 1;\nselect 3;", 0),
+            "select 2\n  from t;",
+        );
+        harness.app.apply(Action::RefineAi { tab, sql_tab: id });
+        assert_eq!(line(&harness), Some(4));
     }
 
     #[test]
