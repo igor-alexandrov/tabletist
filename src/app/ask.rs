@@ -347,8 +347,9 @@ fn landing(
 /// What goes after the block `sql` so that the statement after it is a
 /// statement of its own: nothing where its last code is a `;`; else a
 /// `;`, on a line of its own where the block ends in a comment that runs
-/// to the end of its line. Without `dialect`, a `;` unless it ends in
-/// one.
+/// to the end of its line. A block that ends in a `;` and such a comment
+/// gets a line break, so what follows it on its line is not the
+/// comment's. Without `dialect`, a `;` unless it ends in one.
 fn closing(dialect: Option<tabletist_db::Dialect>, sql: &str) -> &'static str {
     use tabletist_db::sql::TokenKind;
     let Some(dialect) = dialect else {
@@ -363,16 +364,16 @@ fn closing(dialect: Option<tabletist_db::Dialect>, sql: &str) -> &'static str {
         .filter(|token| token.kind != TokenKind::Whitespace);
     let last = said.clone().next_back();
     let code = said.rfind(|token| token.kind != TokenKind::Comment);
-    if code.is_some_and(|token| token.kind == TokenKind::Semicolon) {
-        return "";
-    }
+    let ends = code.is_some_and(|token| token.kind == TokenKind::Semicolon);
     // `--` and `#` run to the end of the line; `/* */` closes.
     let runs_on = last.is_some_and(|token| {
         token.kind == TokenKind::Comment && !sql[token.range.clone()].ends_with("*/")
     });
-    match runs_on {
-        true => "\n;",
-        false => ";",
+    match (ends, runs_on) {
+        (true, true) => "\n",
+        (true, false) => "",
+        (false, true) => "\n;",
+        (false, false) => ";",
     }
 }
 
@@ -2257,6 +2258,13 @@ mod tests {
                 "select 1; /* note\nmore */\nselect 3;",
                 "select 2;",
                 "select 1;\n\nselect 2; /* note\nmore */\nselect 3;",
+            ),
+            // A block that ends in a line comment, before a statement on
+            // the same line: that one on the next line.
+            (
+                "select 1; select 3;",
+                "select 2; -- the second",
+                "select 1;\n\nselect 2; -- the second\n select 3;",
             ),
             // A block that ends in a line comment: its `;` on a line of
             // its own.

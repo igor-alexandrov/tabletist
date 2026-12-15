@@ -249,9 +249,10 @@ While a block the assistant says changes data is waiting, **Run** and
 **Run all** leave it out, and run the statements before and after it.
 Where the statement before the block has no `;`, one goes on a line of
 its own before the block, and comes out with it when you discard. A
-block the assistant wrote with no `;` gets one after it (on a line of
-its own when the block ends in a `--` comment), so it never runs into
-the statement after it.
+block that lands before more of your script gets a `;` after it where
+the assistant wrote none, and a line break where it ends in a `--`
+comment, so it never runs into the statement after it. A block under
+the script is written as the assistant wrote it.
 
 Typing in the script accepts the block too, and one undo takes it out
 again. :look[The card's **Accept**, **Accept and run** and **Discard** do the same (on macOS, Windows and Linux).]{all}:look[The card's **Accept**, **Accept and run** and **Discard** do the same.]{mac win linux}
