@@ -396,15 +396,28 @@ fn statement_end(dialect: Option<tabletist_db::Dialect>, text: &str, cursor: usi
 /// None with no field open.
 pub(crate) fn field_line(dialect: Option<tabletist_db::Dialect>, sql: &SqlTab) -> Option<usize> {
     let ask = sql.ask.as_ref()?;
-    let byte = match (ask.refines, sql.suggested(), ask.lands.as_ref()) {
-        (true, Some(suggestion), _) => suggestion.range.end,
-        (_, _, Some(lands)) => {
+    let byte = match (ask.refines, sql.suggested()) {
+        (true, Some(suggestion)) => suggestion.range.end,
+        // Where the answer would go now (`asked`): after the statement it
+        // was put after, else where the edits moved it, found as a
+        // statement again; under the script where only blank follows.
+        _ => {
             let statements = dialect
                 .map(|dialect| tabletist_db::sql::statements(dialect, &sql.text))
                 .unwrap_or_default();
-            landed_at(dialect, lands, &statements, &sql.text)
+            let tokens = dialect
+                .map(|dialect| tabletist_db::sql::tokenize(dialect, &sql.text))
+                .unwrap_or_default();
+            let at = match ask.lands.as_ref() {
+                Some(lands) => landed_at(dialect, lands, &statements, &sql.text),
+                None => statement_end(dialect, &sql.text, sql.cursor),
+            };
+            let split = (statements.as_slice(), tokens.as_slice());
+            match landing(split, &sql.text, at) {
+                Some((byte, _)) => byte,
+                None => sql.text.trim_end().len(),
+            }
         }
-        _ => statement_end(dialect, &sql.text, sql.cursor),
     };
     let byte = byte.min(sql.text.len());
     Some(
@@ -762,8 +775,10 @@ impl App {
             .workspace(tab)
             .and_then(|workspace| workspace.driver.dialect());
         if let Some(sql) = self.sql_tab_mut(tab, id) {
-            // Where the field opened; a field that refines a block has no
-            // place of its own, and takes the cursor's statement's.
+            // Where the field opened. A field that refines a block has no
+            // place of its own: it takes the cursor's statement's, afresh
+            // each time it sends, for an answer that cannot take the
+            // block's place (the block was typed in since).
             let lands = Landing {
                 at: statement_end(dialect, &sql.text, sql.cursor),
                 then: sql.text.clone(),
@@ -773,7 +788,10 @@ impl App {
                     request,
                     since: Instant::now(),
                 };
-                ask.lands.get_or_insert(lands);
+                match ask.refines {
+                    true => ask.lands = Some(lands),
+                    false => _ = ask.lands.get_or_insert(lands),
+                }
             }
         }
     }
@@ -2499,6 +2517,10 @@ mod tests {
             .text
             .insert_str(0, "select 0;\n");
         assert_eq!(line(&harness), Some(2));
+        // Its statement deleted: where its answer would go, under the
+        // statement found there.
+        sql_mut(&mut harness, tab, id).text = "\nselect 3;".into();
+        assert_eq!(line(&harness), Some(2));
         harness.app.apply(Action::CloseAsk { tab, sql_tab: id });
         assert_eq!(line(&harness), None);
         // A field that refines a block: under the block's last line.
@@ -2511,6 +2533,28 @@ mod tests {
         );
         harness.app.apply(Action::RefineAi { tab, sql_tab: id });
         assert_eq!(line(&harness), Some(4));
+    }
+
+    #[test]
+    fn a_refine_sent_again_takes_the_cursor_s_statement_as_it_is_then() {
+        let (mut harness, tab, id) = editor();
+        suggested_at(
+            &mut harness,
+            (tab, id),
+            ("select 1;\nselect 3;", 0),
+            "select 2;",
+        );
+        harness.app.apply(Action::RefineAi { tab, sql_tab: id });
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        let failed = AskFailure::Ask(crate::assistant::ask::AskFailed::Declined);
+        let sent = sql_mut(&mut harness, tab, id);
+        sent.ask.as_mut().unwrap().phase = AskPhase::Failed(failed);
+        // Sent again from the last statement.
+        sent.cursor = sent.text.len();
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        let editor = sql(&harness, tab, id);
+        let lands = editor.ask.as_ref().unwrap().lands.as_ref().unwrap();
+        assert_eq!(lands.at, editor.text.len());
     }
 
     #[test]
