@@ -951,7 +951,28 @@ fn gap_of(ctx: &egui::Context, sql_tab: &SqlTab, field: &Field<'_>) -> Option<(G
     if sql_tab.ask.is_none() {
         return card_gap(ctx, sql_tab, field).map(|gap| (gap, Opened::Card));
     }
-    let line = crate::app::ask::field_line(Some(field.dialect), sql_tab)?;
+    // Worked out again only when what it is read from changed: the
+    // script, where the answer lands, and the block a field refines.
+    let ask = sql_tab.ask.as_ref()?;
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        let lands = ask.lands.as_ref().map(|lands| (lands.at, &lands.then));
+        let block = sql_tab
+            .suggested()
+            .map(|suggestion| suggestion.range.clone());
+        (&sql_tab.text, ask.refines, lands, block, sql_tab.cursor).hash(&mut hasher);
+        hasher.finish()
+    };
+    let kept = field.id.with("field-line");
+    let line = match ctx.data(|data| data.get_temp::<(u64, usize)>(kept)) {
+        Some((was, line)) if was == key => line,
+        _ => {
+            let line = crate::app::ask::field_line(Some(field.dialect), sql_tab)?;
+            ctx.data_mut(|data| data.insert_temp(kept, (key, line)));
+            line
+        }
+    };
     let height = ctx.data(|data| data.get_temp::<f32>(field_height_id(field.id)));
     let gap = Gap {
         line,
@@ -988,7 +1009,12 @@ fn ask_field(
         false => (10.0, 12.0),
     };
     let starts = line_rows(&edited.galley);
-    let Some(line) = edited.span(&starts, &(gap.line..=gap.line)) else {
+    // An edit this frame (Format, vim) that left fewer lines than the
+    // gap was opened under: under the last, so the field is still drawn
+    // and keeps the keyboard. The frame is drawn again.
+    let last = sql_tab.text.bytes().filter(|b| *b == b'\n').count() + 1;
+    let at = gap.line.min(last);
+    let Some(line) = edited.span(&starts, &(at..=at)) else {
         return;
     };
     let under = line.max;
@@ -997,10 +1023,12 @@ fn ask_field(
         egui::Rangef::new(under, under + gap.height),
     );
     let field = super::ask::field_id(tab, sql_tab.id);
+    // A drag too, which the text's own would take; never the keyboard,
+    // which Tab would give a place nothing is drawn.
     let pressed = ui.interact(
         room,
         edited.response.id.with("field-gap"),
-        Sense::click_and_drag(),
+        Sense::CLICK | Sense::DRAG,
     );
     if pressed.is_pointer_button_down_on() || pressed.clicked() {
         ui.memory_mut(|memory| memory.request_focus(field));
@@ -1101,7 +1129,7 @@ fn suggestion_card(
     // leaves its caret where it was. It senses a drag too: a press the
     // text's own drag took would put the caret there.
     let gap_id = edited.response.id.with("card-gap");
-    let pressed = ui.interact(room, gap_id, Sense::click_and_drag());
+    let pressed = ui.interact(room, gap_id, Sense::CLICK | Sense::DRAG);
     if pressed.is_pointer_button_down_on() || pressed.clicked() {
         ui.memory_mut(|memory| memory.request_focus(edited.response.id));
         edited.focused = true;

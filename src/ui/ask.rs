@@ -1,9 +1,11 @@
 //! Ask, as a SQL editor draws it. The Mac's look: the toolbar's button,
 //! the field with its Context line and what it says of a request, the
 //! card under a suggested block, and what the footer says was sent. The
-//! terminal look: the `ask>` line at the foot of the editor's pane, what
-//! it says of a request on the rows over it, the card under a suggested
-//! block and the row of its keys. The field asks for what its keys and
+//! terminal look: the `ask>` line, what it says of a request on the rows
+//! under it, the card under a suggested block, and the pane's last rows
+//! while a block waits with no line open. The Mac's field and the `ask>`
+//! line stand in a gap in the script, under the statement their answer
+//! lands after. The field asks for what its keys and
 //! buttons do; nothing here sends a request or changes the script.
 
 use egui::{
@@ -257,7 +259,7 @@ fn said(phase: &AskPhase, locale: Locale) -> Option<Said> {
     })
 }
 
-/// What the band draws with, and whose field it is.
+/// What the field draws with, and whose field it is.
 struct Skin<'a> {
     tab: ConnTabId,
     id: TabId,
@@ -562,6 +564,8 @@ pub(super) fn field_keys_first(
     // (`terminal_picker`).
     if look.terminal {
         if ask.picking.is_some() {
+            // The list keeps the keyboard; the line asks for it no more.
+            ask.focus = false;
             return actions;
         }
         sent_keys(ui, ask, &skin, &mut actions);
@@ -1648,7 +1652,7 @@ fn assumption(assumed: &Assumed, locale: Locale) -> Vec<(bool, String)> {
 /// Discard with their keys. Accept and run cannot be pressed for a block
 /// the assistant flagged as changing data. Returns what a button asks
 /// for. The terminal look's card has no button: its keys are on the row
-/// over the `ask>` line (`terminal_rows`), and it says what was sent.
+/// over the pane's last row (`terminal_rows`), and it says what was sent.
 pub(super) fn card(
     ui: &mut Ui,
     paint: Paint,
@@ -2082,7 +2086,9 @@ fn key_hint(text: Text, key: &str, words: &str, palette: &Palette) -> Text {
         .add(role, words, palette.dim)
 }
 
-/// What stands over the `ask>` line.
+/// What stands with the `ask>` line: under the open line in its gap
+/// (`terminal_field`), or over the pane's last row while a block waits
+/// (`terminal_rows`).
 enum Over {
     Nothing,
     /// The keys of a suggested block, each with what it does.
@@ -2343,7 +2349,7 @@ pub(super) fn terminal_field(
     (ASK_ROW + under, actions)
 }
 
-/// Omarchy's "what is sent" card closes where the `ask>` line under it
+/// Omarchy's "what is sent" card closes where the `ask>` line over it
 /// has let go of the keyboard (it went to the script): its keys are no
 /// one's then. Its copy key is the keymap's (`keys::sent_card_keys`),
 /// read before the line's letters; its Esc is the field's
@@ -2360,7 +2366,7 @@ fn sent_keys(ui: &Ui, ask: &crate::model::Ask, skin: &Skin<'_>, actions: &mut Ve
     }
 }
 
-/// Omarchy's "what is sent" card over the `ask>` line: what the request
+/// Omarchy's "what is sent" card under the `ask>` line: what the request
 /// would send (`+`, in green) and what it would not (`-`, muted), or that
 /// the schema is read, or why it could not be; and the keys under it.
 fn terminal_sent_card(ctx: &egui::Context, sending: &Sending<'_>, skin: &Skin<'_>) -> Over {
@@ -2441,7 +2447,7 @@ fn terminal_sent_card(ctx: &egui::Context, sending: &Sending<'_>, skin: &Skin<'_
     Over::Sent { lines, keys }
 }
 
-/// Omarchy's question over the `ask>` line, drawn as the card of what is
+/// Omarchy's question under the `ask>` line, drawn as the card of what is
 /// sent is: the assistant's words as written, one line per reading (the
 /// one picked marked, the others muted), and whom the pick is remembered
 /// for; and under it the row of its keys.
@@ -2541,8 +2547,10 @@ fn prompt(ui: &Ui, line: Rect, (words, ink): (&str, Color32), skin: &Skin<'_>) -
     x + widgets::paint_text(ui, x, line.center().y, text) + 10.0
 }
 
-/// What stands over the `ask>` line `line`, in no more than `room` of
-/// height: returns how tall it is. A row of keys that has no room is left
+/// What stands with the `ask>` line (`Over`), drawn up from the top of
+/// `line`, in no more than `room` of height: returns how tall it is.
+/// `terminal_field` puts `line` where what it draws is to end, under the
+/// open line. A row of keys that has no room is left
 /// out; lines that have less than they need are cut at their top.
 fn over_line(ui: &mut Ui, over: Over, line: Rect, room: f32, skin: &Skin<'_>) -> f32 {
     let palette = skin.palette;
@@ -2652,8 +2660,8 @@ fn over_line(ui: &mut Ui, over: Over, line: Rect, room: f32, skin: &Skin<'_>) ->
     }
 }
 
-/// Omarchy's "+ table" list, at the foot of the pane `pane` in place of
-/// the `ask>` line: a card with the `add table>` line, which narrows it,
+/// Omarchy's "+ table" list, drawn up from the foot of `pane`, in the
+/// `ask>` line's place in its gap (`terminal_field`): a card with the `add table>` line, which narrows it,
 /// and the tables and views under it, the lit one on the accent's tone;
 /// under the card what an added table does, and the row of its keys.
 /// Returns how much of the pane's height it takes.
