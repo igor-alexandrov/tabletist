@@ -367,9 +367,10 @@ fn closing(dialect: Option<tabletist_db::Dialect>, sql: &str) -> &'static str {
     let last = said.clone().next_back();
     let code = said.rfind(|token| token.kind != TokenKind::Comment);
     let ends = code.is_some_and(|token| token.kind == TokenKind::Semicolon);
-    // `--` and `#` run to the end of the line; `/* */` closes.
+    // `--` and `#` run to the end of the line, whatever they end with;
+    // `/* */` closes.
     let runs_on = last.is_some_and(|token| {
-        token.kind == TokenKind::Comment && !sql[token.range.clone()].ends_with("*/")
+        token.kind == TokenKind::Comment && !sql[token.range.clone()].starts_with("/*")
     });
     match (ends, runs_on) {
         (true, true) => "\n",
@@ -2306,6 +2307,13 @@ mod tests {
                 "select 1; select 3;",
                 "select 2; -- the second",
                 "select 1;\n\nselect 2; -- the second\n select 3;",
+            ),
+            // A line comment that ends in `*/` runs to the end of its
+            // line all the same.
+            (
+                "select 1; select 3;",
+                "select 2; -- note */",
+                "select 1;\n\nselect 2; -- note */\n select 3;",
             ),
             // A block that ends in a line comment: its `;` on a line of
             // its own.
