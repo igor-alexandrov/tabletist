@@ -17,12 +17,11 @@
 //! weight families, which the edit connection dialog still names) lead with
 //! the look's regular faces, so text egui draws by itself matches.
 
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
 use std::sync::Arc;
 
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
-use egui::{FontData, epaint::text::VariationCoords};
-use egui::{FontDefinitions, FontFamily};
+use egui::epaint::text::VariationCoords;
+use egui::{FontData, FontDefinitions, FontFamily};
 
 use super::{Kind, family_name};
 use crate::font_files::TerminalFaces;
