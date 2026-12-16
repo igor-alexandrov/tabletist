@@ -607,7 +607,8 @@ async function load(timeline, files) {
   document.body.classList.toggle("dark", T.backdrop === "dark");
   // The outro's wallpaper, loaded before the first frame is taken.
   if (T.wallpaper) {
-    const url = encodeURI("file://" + T.wallpaper);
+    // Each part of the path encoded, so a # or a ? in it is part of a name.
+    const url = "file://" + T.wallpaper.split("/").map(encodeURIComponent).join("/");
     const picture = new Image();
     picture.src = url;
     await picture.decode();

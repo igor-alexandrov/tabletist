@@ -86,7 +86,8 @@ is also a column header: the menu's item is taken, see Labels).
 - `database`: `bookshop` (the default) is the Bookshop the site's
   screenshots and the MCP tests use. A path, relative to the scenario, names
   another SQLite file. A path ending in `.sql` names a SQL script instead:
-  a SQLite file is made by it afresh for each run, in `/tmp`, and the
+  a SQLite file is made by it afresh for each run, in `/tmp` (as
+  `promo-<name>.sqlite`), and the
   connection is named after the script (`Bookshop.sql` is "Bookshop").
   Every SQLite session is read-only: nothing is written to it. `bookshop-exports` is the Bookshop's exports (`orders.csv`,
   `returns.csv`, `customers.parquet` and the rest), written afresh to

@@ -1133,8 +1133,9 @@ fn database(file: &Path, database: &Database, start: Start) -> Opened {
                 )
             });
             let name = script.file_stem().unwrap().to_string_lossy().into_owned();
-            // A short path, as the Bookshop's.
-            let path = bookshop_dir().join(format!("{}.sqlite", name.to_lowercase()));
+            // A short path, as the Bookshop's, and not its file: a run of
+            // the Bookshop at the same time keeps its own.
+            let path = bookshop_dir().join(format!("promo-{}.sqlite", name.to_lowercase()));
             let _ = std::fs::remove_file(&path);
             tabletist_db::fixtures::write_sqlite(&path, &sql).unwrap_or_else(|error| {
                 panic!(
