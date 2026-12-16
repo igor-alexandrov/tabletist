@@ -2794,7 +2794,7 @@ msgstr "O seu gerenciador de pacotes atualiza o Tabletist"
 msgid "-- INSERT --"
 msgstr "-- INSERÇÃO --"
 
-#: src/app.rs
+#: src/app.rs src/ui/totals.rs
 #, rust-format
 msgid "Copied {what}"
 msgstr "Copiado: {what}"
@@ -12932,6 +12932,44 @@ msgstr "{column} · Definido por você"
 #, rust-format
 msgid "{column}, label column"
 msgstr "{column}, coluna de rótulo"
+
+#. Translators: the average of the numbers selected, kept short.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Avg {n}"
+msgstr "Média {n}"
+
+#: src/ui/totals.rs
+msgid "Click to copy"
+msgstr "Clique para copiar"
+
+#. Translators: the largest of the numbers selected, kept short.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Max {n}"
+msgstr "Máx. {n}"
+
+#. Translators: the smallest of the numbers selected, kept short.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Min {n}"
+msgstr "Mín. {n}"
+
+#. Translators: the sum of the numbers selected, in the footer.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Sum {n}"
+msgstr "Soma {n}"
+
+#. Translators: how many of the selected cells the sum beside
+#. it is of: the others are empty or no number. The form
+#. follows {total}.
+#: src/ui/totals.rs
+#, rust-format
+msgid "{n} of {total} cell"
+msgid_plural "{n} of {total} cells"
+msgstr[0] "{n} de {total} célula"
+msgstr[1] "{n} de {total} células"
 
 #: src/ui/workspace.rs
 #, rust-format

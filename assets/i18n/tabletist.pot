@@ -2795,7 +2795,7 @@ msgid_plural "column names"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/app.rs
+#: src/app.rs src/ui/totals.rs
 #, rust-format
 msgid "Copied {what}"
 msgstr ""
@@ -12591,6 +12591,44 @@ msgstr ""
 
 #: src/ui/structure.rs
 msgid "Loading structure…"
+msgstr ""
+
+#. Translators: the sum of the numbers selected, in the footer.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Sum {n}"
+msgstr ""
+
+#. Translators: how many of the selected cells the sum beside
+#. it is of: the others are empty or no number. The form
+#. follows {total}.
+#: src/ui/totals.rs
+#, rust-format
+msgid "{n} of {total} cell"
+msgid_plural "{n} of {total} cells"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Translators: the average of the numbers selected, kept short.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Avg {n}"
+msgstr ""
+
+#. Translators: the smallest of the numbers selected, kept short.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Min {n}"
+msgstr ""
+
+#. Translators: the largest of the numbers selected, kept short.
+#: src/ui/totals.rs
+#, rust-format
+msgid "Max {n}"
+msgstr ""
+
+#: src/ui/totals.rs
+msgid "Click to copy"
 msgstr ""
 
 #: src/ui/workspace.rs

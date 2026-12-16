@@ -27,5 +27,5 @@ pub use tabletist_core::{
     font_files, format, history, i18n, ids, json, json_part, key_picker, keymap, keyspace,
     known_hosts, labels, managed, model, password_command, paths, plan_view, recents, references,
     relay, review, scripts, search, secrets, selection, session, settings, source_names, theme,
-    update, util, vim, zones,
+    totals, update, util, vim, zones,
 };

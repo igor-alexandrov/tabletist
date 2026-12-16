@@ -6893,6 +6893,7 @@ dependencies = [
  "keyring-core",
  "log",
  "notify 8.2.0",
+ "num-bigint 0.4.8",
  "rfd",
  "rusqlite",
  "secret-service",

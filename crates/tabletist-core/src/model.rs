@@ -5669,6 +5669,8 @@ pub struct ObjectTab {
     pub filter: FilterBar,
     /// The row panel's text for the selected row (see `App::format_rows`).
     pub fields: Option<RowFields>,
+    /// What the numbers selected come to (see [`ObjectTab::refresh_totals`]).
+    pub totals: Option<crate::totals::Kept>,
     /// The column whose field of the row panel gets the keyboard back: an
     /// edit made there was committed or dropped. The panel gives it the
     /// keyboard when it draws that field, and says so
@@ -6013,6 +6015,7 @@ impl ObjectTab {
             count: Fetch::default(),
             filter: FilterBar::default(),
             fields: None,
+            totals: None,
             focus_field: None,
             edits: crate::edit::Edits::default(),
             yanked: None,
@@ -7111,6 +7114,8 @@ pub struct SqlTab {
     pub range: Option<Range>,
     /// The row panel's text for the selected row (see `App::format_rows`).
     pub fields: Option<RowFields>,
+    /// What the numbers selected come to, as in a table's tab.
+    pub totals: Option<crate::totals::Kept>,
     /// Focus the editor on the next frame.
     pub focus_editor: bool,
     /// Put the editor's cursor at this byte on the next frame.
@@ -7475,6 +7480,7 @@ impl SqlTab {
             selection: None,
             range: None,
             fields: None,
+            totals: None,
             focus_editor: true,
             go_to: None,
             completion: None,

@@ -213,6 +213,9 @@ mod text_settings_tests;
 #[cfg(test)]
 mod theme_settings_tests;
 pub mod toast;
+pub mod totals;
+#[cfg(test)]
+mod totals_tests;
 #[cfg(test)]
 mod tree_groups_tests;
 #[cfg(test)]
@@ -5489,7 +5492,7 @@ value_tags   = true
 
     /// Opens a SQL editor in `tab`, runs `SELECT 1` in it and answers with
     /// `outcome`.
-    fn with_sql_outcome(
+    pub(super) fn with_sql_outcome(
         harness: &mut Harness,
         tab: crate::model::ConnTabId,
         outcome: tabletist_db::StatementOutcome,

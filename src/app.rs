@@ -1069,9 +1069,28 @@ impl App {
         }
         self.read_reopened();
         self.format_rows();
+        self.total_selections();
         self.make_reviews();
         // Restart when done goes ahead in the frame the work ended in.
         self.tick_restart();
+    }
+
+    /// Adds up what is selected in the grid in front of each connection,
+    /// once per selection, page or change to it.
+    fn total_selections(&mut self) {
+        for tab in &mut self.tabs {
+            let ConnTabContent::Workspace(workspace) = &mut tab.content else {
+                continue;
+            };
+            let Some(front) = workspace.active_tab else {
+                continue;
+            };
+            if let Some(object) = workspace.object_tab_mut(front) {
+                object.refresh_totals();
+            } else if let Some(sql) = workspace.sql_tab_mut(front) {
+                sql.refresh_totals();
+            }
+        }
     }
 
     /// Formats the row each open row panel shows, once per selection or
@@ -26730,6 +26749,13 @@ masked = ["orders.email"]
                 fields: Vec::new(),
                 pending: Vec::new(),
             });
+            // And the totals of a selection over it are kept.
+            let tab_now = harness.app.workspace_mut(tab).unwrap();
+            let shown = tab_now.object_tab_mut(id).unwrap();
+            shown.set_cursor(Some(at(0, 0)), crate::model::Reach::End);
+            shown.set_cursor(Some(at(2, 0)), crate::model::Reach::Extend);
+            shown.refresh_totals();
+            assert!(shown.totals.is_some());
             let before = harness.app.backend.sent.len();
             // Discard is the answer for a row that is gone, not for this one.
             answer(&mut harness, Answer::Discard);
@@ -26747,8 +26773,9 @@ masked = ["orders.email"]
                 now.edits.cells.get(&(1, 2)).map(|cell| &cell.new),
                 Some(&NewValue::Text("{}".into()))
             );
-            // The row panel's text is formatted again.
-            assert!(now.fields.is_none());
+            // The row panel's text is formatted again, and the totals are
+            // added again.
+            assert!(now.fields.is_none() && now.totals.is_none());
             assert!(now.edits.gone.is_empty() && now.edits.note.is_none());
             // Nothing is saved: what is left waits for the user.
             assert!(write_since(&harness, before).is_none());

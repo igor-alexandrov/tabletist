@@ -1458,6 +1458,20 @@ fn footer(
         Some((whose, facts)) => (Some(whose), Some(facts), None),
         None => (None, run_summary(sql, locale, false), end_note(sql, locale)),
     };
+    // How much of the result is selected, and what its numbers come to.
+    let shows = super::keys::shows_grid(sql);
+    let selected = sql.selection_size().filter(|_| shows).map(|size| {
+        let rows = sql
+            .range
+            .as_ref()
+            .is_some_and(crate::selection::Range::rows);
+        super::data_view::range_note(locale, size, rows)
+    });
+    let mut totals = sql
+        .totals()
+        .filter(|_| shows)
+        .map(|totals| super::totals::pieces(totals, paint, settings))
+        .unwrap_or_default();
     // The dot before whose key asked, and the room to its words.
     let (dot, after_dot) = (7.0, 6.0);
     let version = workspace.server_version.value.clone();
@@ -1509,11 +1523,25 @@ fn footer(
                     + width(&cursor)
                     + whose.as_ref().map_or(0.0, |_| dot + after_dot)
             };
-            let keep = (0..=3)
-                .rev()
-                .find(|keep| needs(*keep) <= right - left)
-                .unwrap_or(0);
+            let fits = |keep: &usize, more: f32| needs(*keep) + more <= right - left;
+            let mut keep = (0..=3).rev().find(|keep| fits(keep, 0.0)).unwrap_or(0);
+            let size_width = selected.as_deref().map_or(0.0, |size| width(size) + gap);
+            // The totals come before the transaction and the server, not
+            // before the result's rows and time.
+            if !totals.is_empty() {
+                let all = size_width + super::totals::taken(&totals, gap, width);
+                let least = keep.min(1);
+                let given = (least..=keep).rev().find(|keep| fits(keep, all));
+                let given = given.unwrap_or(least);
+                let room = right - left - needs(given) - size_width;
+                super::totals::fit(&mut totals, room, gap, width);
+                if !totals.is_empty() {
+                    keep = given;
+                }
+            }
             let (start, end) = pieces(keep);
+            let room = right - left - needs(keep) - super::totals::taken(&totals, gap, width);
+            let size = selected.as_deref().filter(|_| size_width <= room);
             let text = |text: &str| Text::one(&look, role, text, status);
             // Left to right, as it reads: the right end's places first.
             let mut x = right;
@@ -1539,6 +1567,12 @@ fn footer(
                     x += dot + after_dot;
                 }
                 x += widgets::paint_label(ui, x, center, text(piece)) + gap;
+            }
+            if let Some(size) = size {
+                x += widgets::paint_label(ui, x, center, text(size)) + gap;
+            }
+            for piece in &totals {
+                x += super::totals::show(ui, (x, center), piece, status, paint) + gap;
             }
             for (piece, x) in places.into_iter().rev() {
                 widgets::paint_label(ui, x, center, text(piece));

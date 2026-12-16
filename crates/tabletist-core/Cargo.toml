@@ -109,6 +109,10 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 # zone database a `timestamptz` value is shown in. The version and the
 # features env_logger already brings in: nothing new is built.
 jiff = "0.2"
+# The sums of selected cells (src/totals.rs), added exactly: whole numbers
+# of any size, for decimals and integers past 2^53. The version the MySQL
+# driver already brings in: nothing new is built.
+num-bigint = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Notifications on the desktop (mako on Omarchy), for an agent that
