@@ -1125,32 +1125,33 @@ fn database(file: &Path, database: &Database, start: Start) -> Opened {
             sqlite(path.clone(), &name)
         }
         Database::Script(script) => {
-            let sql = std::fs::read_to_string(script).unwrap_or_else(|error| {
-                panic!(
-                    "{}: the database {}: {error}",
-                    file.display(),
-                    script.display()
-                )
-            });
-            let name = script.file_stem().unwrap().to_string_lossy().into_owned();
-            // A short path, as the Bookshop's, and the video's own: named
-            // after the scenario, case and all, as its working folder
-            // target/promo/<name> is, so a run of the Bookshop or of another
-            // video at the same time keeps its own. (Two runs of one name
-            // at once share that folder too: a run is one video's.)
-            let video = file.file_stem().unwrap().to_string_lossy().into_owned();
-            let path = bookshop_dir().join(format!("promo-{video}.sqlite"));
-            let _ = std::fs::remove_file(&path);
-            tabletist_db::fixtures::write_sqlite(&path, &sql).unwrap_or_else(|error| {
-                panic!(
-                    "{}: the database {}: {error}",
-                    file.display(),
-                    script.display()
-                )
-            });
+            let (path, name) = from_script(file, script, &bookshop_dir());
             sqlite(path, &name)
         }
     }
+}
+
+/// The SQLite file a scenario's script makes in `dir`, afresh, and the
+/// connection's name: the script's. The file is the video's own: named
+/// after the scenario, case and all, as its working folder
+/// target/promo/<name> is, so a run of the Bookshop or of another video at
+/// the same time keeps its own. (Two runs of one name at once share that
+/// folder too: a run is one video's.)
+fn from_script(file: &Path, script: &Path, dir: &Path) -> (PathBuf, String) {
+    let failed = |error: &dyn std::fmt::Display| -> ! {
+        panic!(
+            "{}: the database {}: {error}",
+            file.display(),
+            script.display()
+        )
+    };
+    let sql = std::fs::read_to_string(script).unwrap_or_else(|error| failed(&error));
+    let name = script.file_stem().unwrap().to_string_lossy().into_owned();
+    let video = file.file_stem().unwrap().to_string_lossy().into_owned();
+    let path = dir.join(format!("promo-{video}.sqlite"));
+    let _ = std::fs::remove_file(&path);
+    tabletist_db::fixtures::write_sqlite(&path, &sql).unwrap_or_else(|error| failed(&error));
+    (path, name)
 }
 
 #[test]
@@ -1268,8 +1269,7 @@ fn film() {
 
 #[cfg(test)]
 mod tests {
-    use super::{SCROLL, clear_exports, database, write_shipments};
-    use crate::promo::scenario::{Database, Start};
+    use super::{SCROLL, clear_exports, from_script, write_shipments};
     use tabletist_db::fixtures::{BOOKSHOP_FILES, write_bookshop_files};
 
     /// The view of the scroll tests: 400 points from 100 down.
@@ -1453,7 +1453,8 @@ mod tests {
     }
 
     /// Two videos whose scripts have the same name: each its own file,
-    /// with its own rows, and the script's name as the connection's.
+    /// with its own rows, and the script's name as the connection's. The
+    /// files go in the test's own folder, not /tmp.
     #[test]
     fn a_script_s_database_is_its_video_s_own() {
         let dir = tempfile::tempdir().unwrap();
@@ -1463,17 +1464,14 @@ mod tests {
             let script = folder.join("Bookshop.sql");
             std::fs::write(&script, format!("CREATE TABLE {table} (id INTEGER);")).unwrap();
             let file = dir.path().join(format!("{video}-promo-test.toml"));
-            database(&file, &Database::Script(script), Start::Connected)
+            from_script(&file, &script, dir.path())
         };
-        let first = made("Alpha", "alpha_rows");
-        let second = made("beta", "beta_rows");
-        assert_eq!(first.name, "Bookshop");
-        assert_eq!(second.name, "Bookshop");
-        let (first, second) = (
-            first.spec.sqlite_path.unwrap(),
-            second.spec.sqlite_path.unwrap(),
-        );
+        let (first, first_name) = made("Alpha", "alpha_rows");
+        let (second, second_name) = made("beta", "beta_rows");
+        assert_eq!(first_name, "Bookshop");
+        assert_eq!(second_name, "Bookshop");
         assert_ne!(first, second);
+        assert!(first.starts_with(dir.path()) && second.starts_with(dir.path()));
         // Named after the video, case and all, as its working folder is.
         assert_eq!(
             first.file_name().unwrap().to_string_lossy(),
@@ -1484,7 +1482,5 @@ mod tests {
         };
         assert!(holds(&first, "alpha_rows") && !holds(&first, "beta_rows"));
         assert!(holds(&second, "beta_rows") && !holds(&second, "alpha_rows"));
-        let _ = std::fs::remove_file(first);
-        let _ = std::fs::remove_file(second);
     }
 }
