@@ -38,14 +38,53 @@ impl Look {
 }
 
 /// The music under the video: the band, which builds, or a calm bed,
-/// the pad alone, for a video whose words are read, not heard.
+/// the pad alone, for a video whose words are read, not heard; or none,
+/// for a video with no sound at all, timed as a calm one is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Music {
     #[default]
     Band,
     Calm,
+    None,
 }
+
+/// What the window stands on: the look's own backdrop, or a dark one,
+/// near-black with two soft glows and a faint dot grid.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Backdrop {
+    #[default]
+    Plain,
+    Dark,
+}
+
+/// Where a still camera zooms in, in a shot: a rect of the window, in
+/// window points, how far, and from when until when, in seconds from the
+/// shot's start (until its end, where `until` says nothing).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Focus {
+    pub rect: [f32; 4],
+    #[serde(default = "focus_zoom")]
+    pub zoom: f32,
+    #[serde(default = "focus_after")]
+    pub after: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<f64>,
+}
+
+/// How far a focus zooms, and when it starts, when it does not say.
+fn focus_zoom() -> f32 {
+    1.8
+}
+
+fn focus_after() -> f64 {
+    0.3
+}
+
+/// The window, in points: a focus's rect is in it.
+const WINDOW: [f32; 2] = [1200.0, 750.0];
 
 /// How the camera films: it follows what is done, zooming in a little and
 /// back out when the action stops, or it keeps still on the whole window,
@@ -77,6 +116,8 @@ pub struct Scenario {
     pub music: Music,
     /// How the camera films.
     pub camera: Camera,
+    /// What the window stands on.
+    pub backdrop: Backdrop,
     /// The intro card and the outro card.
     pub intro: Intro,
     pub outro: Outro,
@@ -145,11 +186,14 @@ pub struct Intro {
     pub beats: Option<f64>,
 }
 
-/// The outro card: the line said over it, and how many beats it lasts.
+/// The outro card: the line said over it, how many beats it lasts, and
+/// the picture behind it, if any (Omarchy's look only: its words stand on
+/// a frosted panel over the picture).
 #[derive(Debug, Default, PartialEq)]
 pub struct Outro {
     pub say: Option<String>,
     pub beats: Option<f64>,
+    pub wallpaper: Option<PathBuf>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -161,19 +205,24 @@ pub enum Database {
     BookshopExports,
     /// A SQLite file, opened read-only.
     File(PathBuf),
+    /// A SQL script, a `.sql` file: a SQLite file made by it, afresh for
+    /// each run, and named after it.
+    Script(PathBuf),
 }
 
 #[derive(Debug, PartialEq)]
 pub enum Scene {
     /// The app, played: a caption under it, the line the voice says, and
     /// the steps that move it. With `beats` it is a cut of exactly that
-    /// many beats, and its `label` names the feature over it.
+    /// many beats, and its `label` names the feature over it. With a
+    /// `focus`, a still camera zooms in on what it shows.
     Shot {
         caption: Option<String>,
         say: Option<String>,
         steps: Vec<Step>,
         label: Option<String>,
         beats: Option<f64>,
+        focus: Option<Focus>,
     },
     /// A feature named on a card of its own, the app away: a headline, a
     /// line under it, and the line the voice says. With `beats` it is a
@@ -271,21 +320,42 @@ pub fn parse(text: &str, dir: &Path) -> Result<Scenario, String> {
             beats: length(beats).map_err(|error| format!("the intro's {error}"))?,
         },
     };
-    let outro = match file.outro {
-        None => Outro::default(),
-        Some(RawOutro { say, beats }) => Outro {
-            say: words(say, "the outro's say")?,
-            beats: length(beats).map_err(|error| format!("the outro's {error}"))?,
-        },
-    };
     let look = match file.look.as_deref() {
         None | Some("macos") => Look::Macos,
         Some("omarchy") => Look::Omarchy,
         Some(other) => return Err(format!("look {other:?} is not macos or omarchy")),
     };
+    let outro = match file.outro {
+        None => Outro::default(),
+        Some(RawOutro {
+            say,
+            beats,
+            wallpaper,
+        }) => Outro {
+            say: words(say, "the outro's say")?,
+            beats: length(beats).map_err(|error| format!("the outro's {error}"))?,
+            wallpaper: match wallpaper {
+                None => None,
+                Some(_) if look != Look::Omarchy => {
+                    return Err("only Omarchy's look has a wallpaper".into());
+                }
+                Some(path) if path.trim().is_empty() => {
+                    return Err("the outro's wallpaper is empty".into());
+                }
+                Some(path) => Some(place(&path, dir)),
+            },
+        },
+    };
+    if file.backdrop == Backdrop::Dark && look != Look::Macos {
+        return Err("the dark backdrop is for macOS's look".into());
+    }
+    if file.music == Music::None && file.speak {
+        return Err("with music = \"none\" there is no sound: speak = false".into());
+    }
     let database = match file.database.as_deref() {
         None | Some("bookshop") => Database::Bookshop,
         Some("bookshop-exports") => Database::BookshopExports,
+        Some(path) if path.ends_with(".sql") => Database::Script(dir.join(path)),
         Some(path) => Database::File(dir.join(path)),
     };
     if database == Database::BookshopExports {
@@ -366,7 +436,7 @@ pub fn parse(text: &str, dir: &Path) -> Result<Scenario, String> {
         .enumerate()
         .map(|(index, scene)| {
             scene
-                .read(look)
+                .read(look, file.camera)
                 .map_err(|error| format!("scene {}{error}", index + 1))
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -390,6 +460,7 @@ pub fn parse(text: &str, dir: &Path) -> Result<Scenario, String> {
         speak: file.speak,
         music: file.music,
         camera: file.camera,
+        backdrop: file.backdrop,
         intro,
         outro,
         connections: file.connections,
@@ -418,6 +489,8 @@ struct File {
     music: Music,
     #[serde(default)]
     camera: Camera,
+    #[serde(default)]
+    backdrop: Backdrop,
     intro: Option<RawIntro>,
     outro: Option<RawOutro>,
     #[serde(rename = "connection", default)]
@@ -441,12 +514,22 @@ struct RawIntro {
     beats: Option<f64>,
 }
 
-/// The outro card: a line to say, and its length.
+/// The outro card: a line to say, its length, and a picture behind it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawOutro {
     say: Option<String>,
     beats: Option<f64>,
+    wallpaper: Option<String>,
+}
+
+/// A file a scenario names: from its directory, or from the home folder
+/// where it starts `~/`.
+fn place(path: &str, dir: &Path) -> PathBuf {
+    match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => dir.join(path),
+    }
 }
 
 /// `text`, which may be absent but not empty: `what` is named if it is.
@@ -486,13 +569,14 @@ struct RawScene {
     say: Option<String>,
     label: Option<String>,
     beats: Option<f64>,
+    focus: Option<Focus>,
 }
 
 impl RawScene {
     /// The scene, or what is wrong with it, the error after its place
     /// (": ..." for the scene, ", step N: ..." for a step). Its keys are
-    /// `look`'s.
-    fn read(self, look: Look) -> Result<Scene, String> {
+    /// `look`'s; only a `camera` kept still zooms in on a focus.
+    fn read(self, look: Look, camera: Camera) -> Result<Scene, String> {
         let RawScene {
             caption,
             steps,
@@ -501,6 +585,7 @@ impl RawScene {
             say,
             label,
             beats,
+            focus,
         } = self;
         let say = words(say, ": say")?;
         let beats = length(beats).map_err(|error| format!(": {error}"))?;
@@ -520,16 +605,26 @@ impl RawScene {
                         .map_err(|error| format!(", step {}: {error}", step + 1))
                 })
                 .collect::<Result<_, _>>()?;
+            if let Some(focus) = &focus {
+                if camera != Camera::Still {
+                    return Err(": a focus is for camera = \"still\"".into());
+                }
+                focus.check().map_err(|error| format!(": focus {error}"))?;
+            }
             return Ok(Scene::Shot {
                 caption,
                 say,
                 steps,
                 label,
                 beats,
+                focus,
             });
         };
         if label.is_some() {
             return Err(": only a shot has a label".into());
+        }
+        if focus.is_some() {
+            return Err(": only a shot has a focus".into());
         }
         if !steps.is_empty() || caption.is_some() {
             return Err(": a slide has no steps and no caption".into());
@@ -546,6 +641,34 @@ impl RawScene {
             say,
             beats,
         })
+    }
+}
+
+impl Focus {
+    /// What is wrong with the focus, if anything.
+    fn check(&self) -> Result<(), String> {
+        let [x0, y0, x1, y1] = self.rect;
+        let inside = |low: f32, high: f32, most: f32| {
+            low.is_finite() && high.is_finite() && 0.0 <= low && low < high && high <= most
+        };
+        if !(inside(x0, x1, WINDOW[0]) && inside(y0, y1, WINDOW[1])) {
+            return Err(format!(
+                "rect {:?} is not x0, y0, x1, y1 inside the window's {} by {} points",
+                self.rect, WINDOW[0], WINDOW[1]
+            ));
+        }
+        if !(1.0..=3.0).contains(&self.zoom) {
+            return Err(format!("zoom {} is not between 1 and 3", self.zoom));
+        }
+        if !(self.after.is_finite() && self.after >= 0.0) {
+            return Err(format!("after {} is not 0 or more", self.after));
+        }
+        if let Some(until) = self.until
+            && !(until.is_finite() && until > self.after)
+        {
+            return Err(format!("until {until} is not after {}", self.after));
+        }
+        Ok(())
     }
 }
 
@@ -1304,6 +1427,139 @@ say = "Download it today."
     }
 
     #[test]
+    fn a_scenario_may_have_no_music_and_then_no_voice() {
+        let silent = read(
+            "title = \"T\"\nmusic = \"none\"\nspeak = false\n[[scene]]\nsteps = [{ hold = 1 }]\n",
+        )
+        .unwrap();
+        assert_eq!(silent.music, super::Music::None);
+        let error = read("title = \"T\"\nmusic = \"none\"\n[[scene]]\nsteps = [{ hold = 1 }]\n")
+            .unwrap_err();
+        assert!(error.contains("speak = false"), "{error}");
+    }
+
+    #[test]
+    fn a_scenario_may_stand_its_window_on_a_dark_backdrop() {
+        let dark = read("title = \"T\"\nbackdrop = \"dark\"\n[[scene]]\nsteps = [{ hold = 1 }]\n")
+            .unwrap();
+        assert_eq!(dark.backdrop, super::Backdrop::Dark);
+        let plain = read("title = \"T\"\n[[scene]]\nsteps = [{ hold = 1 }]\n").unwrap();
+        assert_eq!(plain.backdrop, super::Backdrop::Plain);
+        let error = read("title = \"T\"\nbackdrop = \"neon\"\n[[scene]]\nsteps = [{ hold = 1 }]\n")
+            .unwrap_err();
+        assert!(error.contains("backdrop"), "{error}");
+        let error = read(
+            "title = \"T\"\nlook = \"omarchy\"\nbackdrop = \"dark\"\n[[scene]]\nsteps = [{ hold = 1 }]\n",
+        )
+        .unwrap_err();
+        assert!(error.contains("macOS"), "{error}");
+    }
+
+    /// A still scenario whose one shot has `focus`, read.
+    fn focused(focus: &str) -> Result<super::Scenario, String> {
+        read(&format!(
+            "title = \"T\"\ncamera = \"still\"\n[[scene]]\nfocus = {focus}\nsteps = [{{ hold = 1 }}]\n"
+        ))
+    }
+
+    #[test]
+    fn a_still_shot_may_zoom_in_on_a_focus() {
+        let scenario =
+            focused("{ rect = [620, 700, 1200, 750], zoom = 1.7, after = 1.8, until = 4 }")
+                .unwrap();
+        let Scene::Shot { focus, .. } = &scenario.scenes[0] else {
+            panic!("not a shot");
+        };
+        assert_eq!(
+            *focus,
+            Some(super::Focus {
+                rect: [620.0, 700.0, 1200.0, 750.0],
+                zoom: 1.7,
+                after: 1.8,
+                until: Some(4.0),
+            })
+        );
+        let scenario = focused("{ rect = [0, 0, 600, 375] }").unwrap();
+        let Scene::Shot { focus, .. } = &scenario.scenes[0] else {
+            panic!("not a shot");
+        };
+        assert_eq!(
+            *focus,
+            Some(super::Focus {
+                rect: [0.0, 0.0, 600.0, 375.0],
+                zoom: 1.8,
+                after: 0.3,
+                until: None,
+            })
+        );
+    }
+
+    #[test]
+    fn a_focus_is_a_still_shots_and_inside_the_window() {
+        let error = read(
+            "title = \"T\"\n[[scene]]\nfocus = { rect = [0, 0, 600, 375] }\nsteps = [{ hold = 1 }]\n",
+        )
+        .unwrap_err();
+        assert!(error.contains("camera = \"still\""), "{error}");
+        let error = read(
+            "title = \"T\"\ncamera = \"still\"\n[[scene]]\nslide = \"S\"\nfocus = { rect = [0, 0, 600, 375] }\n",
+        )
+        .unwrap_err();
+        assert!(error.contains("only a shot has a focus"), "{error}");
+        for (focus, wrong) in [
+            ("{ rect = [0, 0, 1300, 375] }", "rect"),
+            ("{ rect = [600, 0, 500, 375] }", "rect"),
+            ("{ rect = [0, 0, 600, 375], zoom = 0.5 }", "zoom"),
+            ("{ rect = [0, 0, 600, 375], zoom = 4 }", "zoom"),
+            ("{ rect = [0, 0, 600, 375], after = -1 }", "after"),
+            ("{ rect = [0, 0, 600, 375], after = 2, until = 2 }", "until"),
+            ("{ rect = [0, 0, 600, 375], scale = 2 }", "scale"),
+        ] {
+            let error = focused(focus).unwrap_err();
+            assert!(error.contains(wrong), "{focus}: {error}");
+        }
+    }
+
+    #[test]
+    fn omarchys_outro_may_stand_on_a_wallpaper() {
+        let scenario = read(
+            "title = \"T\"\nlook = \"omarchy\"\n[outro]\nwallpaper = \"walls/lake.jpg\"\n[[scene]]\nsteps = [{ hold = 1 }]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            scenario.outro.wallpaper.as_deref(),
+            Some(Path::new("/scenarios/walls/lake.jpg"))
+        );
+        if let Some(home) = std::env::var_os("HOME") {
+            let scenario = read(
+                "title = \"T\"\nlook = \"omarchy\"\n[outro]\nwallpaper = \"~/walls/lake.jpg\"\n[[scene]]\nsteps = [{ hold = 1 }]\n",
+            )
+            .unwrap();
+            assert_eq!(
+                scenario.outro.wallpaper,
+                Some(Path::new(&home).join("walls/lake.jpg"))
+            );
+        }
+        let error = read(
+            "title = \"T\"\n[outro]\nwallpaper = \"walls/lake.jpg\"\n[[scene]]\nsteps = [{ hold = 1 }]\n",
+        )
+        .unwrap_err();
+        assert!(error.contains("only Omarchy"), "{error}");
+    }
+
+    #[test]
+    fn a_sql_script_is_a_database_made_afresh() {
+        let scenario = read(
+            "title = \"T\"\ndatabase = \"0.11/Bookshop.sql\"\n[[scene]]\nsteps = [{ hold = 1 }]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            scenario.database,
+            Database::Script(Path::new("/scenarios/0.11/Bookshop.sql").into())
+        );
+    }
+
+    #[test]
     fn the_music_is_the_band_or_calm() {
         let error = read("title = \"T\"\nmusic = \"loud\"\n[[scene]]\nsteps = [{ hold = 1 }]\n")
             .unwrap_err();
@@ -1451,6 +1707,7 @@ beats = 12
             Outro {
                 say: Some("Get it free.".into()),
                 beats: Some(12.0),
+                wallpaper: None,
             }
         );
     }

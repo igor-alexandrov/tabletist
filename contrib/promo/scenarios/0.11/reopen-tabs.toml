@@ -1,0 +1,49 @@
+# 0.11, #453: SQL scripts kept across a quit, and closed tabs reopened.
+title = "Tabletist 0.11"
+database = "Bookshop.sql"
+speak = false
+music = "none"
+camera = "still"
+backdrop = "dark"
+tempo = 120
+
+[intro]
+title = "Close a tab. Get it back."
+text = "Tabletist 0.11"
+beats = 3
+
+[[scene]]
+beats = 8
+say = "Write a query..."
+steps = [
+  { command = "new_sql_tab" },
+  { hold = 0.3 },
+  { type = "SELECT title, price\nFROM books\nWHERE format = 'ebook'" },
+  { press = "esc" },
+  { hold = 0.3 },
+  { command = "run_statement" },
+  { hold = 0.8 },
+]
+
+[[scene]]
+beats = 3
+say = "...close it by mistake..."
+steps = [
+  { command = "close_tab" },
+  { hold = 0.6 },
+]
+
+[[scene]]
+beats = 5
+say = "...and one key brings it back."
+steps = [
+  { command = "reopen_closed_tab" },
+  { hold = 1.2 },
+]
+
+[[scene]]
+slide = "Scripts survive a quit, too."
+beats = 2
+
+[outro]
+beats = 5

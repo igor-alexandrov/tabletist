@@ -1,0 +1,40 @@
+# 0.11, #460: the rows that point at the selected row.
+title = "Tabletist 0.11"
+database = "Bookshop.sql"
+speak = false
+music = "none"
+camera = "still"
+backdrop = "dark"
+tempo = 120
+
+[intro]
+title = "What points at this row?"
+text = "Tabletist 0.11"
+beats = 3
+
+[[scene]]
+beats = 10
+focus = { rect = [700, 540, 1200, 680], zoom = 1.7, after = 2.0 }
+say = "See which rows point at this one, and how many."
+steps = [
+  { open = "books" },
+  { hold = 0.3 },
+  { click = "The Salt Road" },
+  { hold = 0.5 },
+  { command = "show_references" },
+  { hold = 0.6 },
+  { click = "Row 1" },
+  { hold = 1.6 },
+]
+
+[[scene]]
+beats = 7
+focus = { rect = [700, 540, 1200, 680], zoom = 1.7, after = 0.0, until = 0.75 }
+say = "Open a line: those rows, already filtered."
+steps = [
+  { click = "order_items by book_id, 4 rows" },
+  { hold = 1.4 },
+]
+
+[outro]
+beats = 5

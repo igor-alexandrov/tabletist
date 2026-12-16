@@ -161,7 +161,48 @@ async function main() {
     return;
   }
 
+  // A video with no music has no sound at all: no audio track.
+  const silent = timeline.music === "none";
   const audio = path.join(work, "audio.wav");
+  fs.rmSync(audio, { force: true });
+  const mixed = silent ? null : await mix(page, timeline, audio);
+
+  // With --final, each BLUR pictures in a row are one frame's: tmix
+  // averages each run of BLUR, and select keeps the run that is exactly
+  // one frame's.
+  const fps = timeline.fps;
+  const ffmpeg = spawn(
+    "ffmpeg",
+    [
+      "-loglevel", "error", "-y",
+      "-f", "image2pipe", "-framerate", String(final ? BLUR * fps : fps), "-c:v", "png", "-i", "-",
+      ...(silent ? [] : ["-i", audio, "-map", "0:v", "-map", "1:a"]),
+      ...(final ? ["-vf", `tmix=frames=${BLUR},select='eq(mod(n\\,${BLUR})\\,${BLUR - 1})',setpts=N/(${fps}*TB)`, "-r", String(fps)] : []),
+      "-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p",
+      ...(silent ? [] : ["-af", `${mixed.limit}loudnorm=${mixed.level}`, "-ar", "48000", "-c:a", "aac", "-b:a", "192k", "-shortest"]),
+      "-movflags", "+faststart", video,
+    ],
+    { stdio: ["pipe", "inherit", "inherit"] },
+  );
+  const total = Math.round(timeline.duration * fps);
+  for (let frame = 0; frame < total; frame++) {
+    for (const time of final ? subframes(frame, fps, timeline.cuts) : [frame / fps]) {
+      await page.evaluate(time => renderAt(time), time);
+      const png = await page.screenshot({ type: "png", optimizeForSpeed: true });
+      if (!ffmpeg.stdin.write(png)) await new Promise(done => ffmpeg.stdin.once("drain", done));
+    }
+    if (frame % fps === 0) process.stdout.write(`\r${frame / fps} s of ${timeline.duration.toFixed(1)}`);
+  }
+  ffmpeg.stdin.end();
+  const code = await new Promise(done => ffmpeg.on("close", done));
+  await browser.close();
+  if (code !== 0) throw new Error(`ffmpeg stopped with ${code}`);
+  console.log(`\n${video}`);
+}
+
+// The sound, rendered by the page into `audio`, and how ffmpeg sets its
+// loudness: a limiter where it needs one, and loudnorm's second pass.
+async function mix(page, timeline, audio) {
   const sound = await page.evaluate(timeline => renderAudio(timeline), timeline);
   fs.writeFileSync(audio, Buffer.from(sound, "base64"));
 
@@ -186,39 +227,7 @@ async function main() {
     `measured_thresh=${loud.input_thresh}`, `offset=${loud.target_offset}`,
   ].join(":");
   console.log(`the mix: ${loud.input_i} LUFS, ${loud.input_tp} dBTP`);
-
-  // With --final, each BLUR pictures in a row are one frame's: tmix
-  // averages each run of BLUR, and select keeps the run that is exactly
-  // one frame's.
-  const fps = timeline.fps;
-  const ffmpeg = spawn(
-    "ffmpeg",
-    [
-      "-loglevel", "error", "-y",
-      "-f", "image2pipe", "-framerate", String(final ? BLUR * fps : fps), "-c:v", "png", "-i", "-",
-      "-i", audio,
-      "-map", "0:v", "-map", "1:a",
-      ...(final ? ["-vf", `tmix=frames=${BLUR},select='eq(mod(n\\,${BLUR})\\,${BLUR - 1})',setpts=N/(${fps}*TB)`, "-r", String(fps)] : []),
-      "-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p",
-      "-af", `${limit}loudnorm=${level}`, "-ar", "48000", "-c:a", "aac", "-b:a", "192k",
-      "-shortest", "-movflags", "+faststart", video,
-    ],
-    { stdio: ["pipe", "inherit", "inherit"] },
-  );
-  const total = Math.round(timeline.duration * fps);
-  for (let frame = 0; frame < total; frame++) {
-    for (const time of final ? subframes(frame, fps, timeline.cuts) : [frame / fps]) {
-      await page.evaluate(time => renderAt(time), time);
-      const png = await page.screenshot({ type: "png", optimizeForSpeed: true });
-      if (!ffmpeg.stdin.write(png)) await new Promise(done => ffmpeg.stdin.once("drain", done));
-    }
-    if (frame % fps === 0) process.stdout.write(`\r${frame / fps} s of ${timeline.duration.toFixed(1)}`);
-  }
-  ffmpeg.stdin.end();
-  const code = await new Promise(done => ffmpeg.on("close", done));
-  await browser.close();
-  if (code !== 0) throw new Error(`ffmpeg stopped with ${code}`);
-  console.log(`\n${video}`);
+  return { limit, level };
 }
 
 main().catch(error => {

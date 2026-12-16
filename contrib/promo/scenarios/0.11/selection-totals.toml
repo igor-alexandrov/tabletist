@@ -1,0 +1,43 @@
+# 0.11, #459: the sum, average, smallest and largest of the cells selected.
+title = "Tabletist 0.11"
+database = "Bookshop.sql"
+speak = false
+music = "none"
+camera = "still"
+backdrop = "dark"
+tempo = 120
+
+[intro]
+title = "Add up any cells"
+text = "Tabletist 0.11"
+beats = 3
+
+[[scene]]
+beats = 11
+focus = { rect = [620, 700, 1200, 750], zoom = 1.7, after = 1.8 }
+say = "Select numbers: sum, average, min and max."
+steps = [
+  { open = "books" },
+  { hold = 0.3 },
+  { click = "The Salt Road" },
+  { command = "move_column", key = "right" },
+  { hold = 0.4 },
+  { press = "shift+down", times = 4 },
+  { hold = 0.4 },
+  { press = "shift+down", times = 4 },
+  { hold = 0.4 },
+  { press = "shift+down", times = 3 },
+  { hold = 1.4 },
+]
+
+[[scene]]
+beats = 6
+focus = { rect = [620, 700, 1200, 750], zoom = 1.7, after = 0.0 }
+say = "Click one to copy it."
+steps = [
+  { click = "Sum 229.17" },
+  { hold = 1.4 },
+]
+
+[outro]
+beats = 5

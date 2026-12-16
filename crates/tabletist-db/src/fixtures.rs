@@ -28,7 +28,7 @@ pub fn write_sqlite_bookshop(path: &Path) -> Result<()> {
 }
 
 /// A new SQLite file at `path` made by `sql`.
-fn write_sqlite(path: &Path, sql: &str) -> Result<()> {
+pub fn write_sqlite(path: &Path, sql: &str) -> Result<()> {
     if path.exists() {
         return Err(Error::Io(format!("{} already exists", path.display())));
     }

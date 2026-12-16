@@ -113,6 +113,8 @@ struct Record {
     music: scenario::Music,
     /// How the camera films: `follow` or `still`.
     camera: scenario::Camera,
+    /// What the window stands on: `plain` or `dark`.
+    backdrop: scenario::Backdrop,
     /// The intro card and the outro card, where the scenario says
     /// anything of them.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -142,6 +144,9 @@ struct SceneRecord {
     /// The scene's exact length, in beats.
     #[serde(skip_serializing_if = "Option::is_none")]
     beats: Option<f64>,
+    /// Where a still camera zooms in, over a shot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    focus: Option<scenario::Focus>,
 }
 
 /// The intro or the outro card: what the voice says over it, the words
@@ -156,6 +161,9 @@ struct Card {
     text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     beats: Option<f64>,
+    /// The outro's picture, its whole path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wallpaper: Option<String>,
 }
 
 impl Card {
@@ -1116,7 +1124,34 @@ fn database(file: &Path, database: &Database, start: Start) -> Opened {
             let name = path.file_stem().unwrap().to_string_lossy().into_owned();
             sqlite(path.clone(), &name)
         }
+        Database::Script(script) => {
+            let (path, name) = from_script(file, script, &bookshop_dir());
+            sqlite(path, &name)
+        }
     }
+}
+
+/// The SQLite file a scenario's script makes in `dir`, afresh, and the
+/// connection's name: the script's. The file is the video's own: named
+/// after the scenario, case and all, as its working folder
+/// target/promo/<name> is, so a run of the Bookshop or of another video at
+/// the same time keeps its own. (Two runs of one name at once share that
+/// folder too: a run is one video's.)
+fn from_script(file: &Path, script: &Path, dir: &Path) -> (PathBuf, String) {
+    let failed = |error: &dyn std::fmt::Display| -> ! {
+        panic!(
+            "{}: the database {}: {error}",
+            file.display(),
+            script.display()
+        )
+    };
+    let sql = std::fs::read_to_string(script).unwrap_or_else(|error| failed(&error));
+    let name = script.file_stem().unwrap().to_string_lossy().into_owned();
+    let video = file.file_stem().unwrap().to_string_lossy().into_owned();
+    let path = dir.join(format!("promo-{video}.sqlite"));
+    let _ = std::fs::remove_file(&path);
+    tabletist_db::fixtures::write_sqlite(&path, &sql).unwrap_or_else(|error| failed(&error));
+    (path, name)
 }
 
 #[test]
@@ -1158,16 +1193,27 @@ fn film() {
         speak: scenario.speak,
         music: scenario.music,
         camera: scenario.camera,
+        backdrop: scenario.backdrop,
         intro: Card {
             say: scenario.intro.say.clone(),
             title: scenario.intro.title.clone(),
             text: scenario.intro.text.clone(),
             beats: scenario.intro.beats,
+            ..Card::default()
         }
         .or_none(),
         outro: Card {
             say: scenario.outro.say.clone(),
             beats: scenario.outro.beats,
+            wallpaper: scenario.outro.wallpaper.as_ref().map(|path| {
+                assert!(
+                    path.is_file(),
+                    "{}: the wallpaper {} is not a file",
+                    file.display(),
+                    path.display()
+                );
+                path.to_string_lossy().into_owned()
+            }),
             ..Card::default()
         }
         .or_none(),
@@ -1182,6 +1228,7 @@ fn film() {
                     say,
                     label,
                     beats,
+                    focus,
                     ..
                 } => SceneRecord {
                     caption: caption.clone(),
@@ -1190,6 +1237,7 @@ fn film() {
                     say: say.clone(),
                     label: label.clone(),
                     beats: *beats,
+                    focus: *focus,
                 },
                 Scene::Slide {
                     title,
@@ -1203,6 +1251,7 @@ fn film() {
                     say: say.clone(),
                     label: None,
                     beats: *beats,
+                    focus: None,
                 },
             })
             .collect(),
@@ -1220,7 +1269,7 @@ fn film() {
 
 #[cfg(test)]
 mod tests {
-    use super::{SCROLL, clear_exports, write_shipments};
+    use super::{SCROLL, clear_exports, from_script, write_shipments};
     use tabletist_db::fixtures::{BOOKSHOP_FILES, write_bookshop_files};
 
     /// The view of the scroll tests: 400 points from 100 down.
@@ -1401,5 +1450,37 @@ mod tests {
             std::fs::read_to_string(elsewhere.join("returns.csv")).unwrap(),
             "mine"
         );
+    }
+
+    /// Two videos whose scripts have the same name: each its own file,
+    /// with its own rows, and the script's name as the connection's. The
+    /// files go in the test's own folder, not /tmp.
+    #[test]
+    fn a_script_s_database_is_its_video_s_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = |video: &str, table: &str| {
+            let folder = dir.path().join(video);
+            std::fs::create_dir_all(&folder).unwrap();
+            let script = folder.join("Bookshop.sql");
+            std::fs::write(&script, format!("CREATE TABLE {table} (id INTEGER);")).unwrap();
+            let file = dir.path().join(format!("{video}-promo-test.toml"));
+            from_script(&file, &script, dir.path())
+        };
+        let (first, first_name) = made("Alpha", "alpha_rows");
+        let (second, second_name) = made("beta", "beta_rows");
+        assert_eq!(first_name, "Bookshop");
+        assert_eq!(second_name, "Bookshop");
+        assert_ne!(first, second);
+        assert!(first.starts_with(dir.path()) && second.starts_with(dir.path()));
+        // Named after the video, case and all, as its working folder is.
+        assert_eq!(
+            first.file_name().unwrap().to_string_lossy(),
+            "promo-Alpha-promo-test.sqlite"
+        );
+        let holds = |path: &std::path::Path, table: &str| {
+            String::from_utf8_lossy(&std::fs::read(path).unwrap()).contains(table)
+        };
+        assert!(holds(&first, "alpha_rows") && !holds(&first, "beta_rows"));
+        assert!(holds(&second, "beta_rows") && !holds(&second, "alpha_rows"));
     }
 }
