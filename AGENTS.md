@@ -361,6 +361,8 @@ Optional secrets (each step skips with a notice without its own):
 
 - `AUR_SSH_KEY`: push `tabletist-bin` and `tabletist` to the AUR. The AUR's
   host key is pinned in `release.yml`; update it there if the AUR rotates it.
+  There is no AUR account yet, so `packaging.yml`'s build of the source AUR
+  package is off (`if: false`); remove that line when the key is set.
 - `HOMEBREW_TAP_SSH_KEY`: the private half of a deploy key with write
   access on `igor-alexandrov/homebrew-tabletist`, and on nothing else.
   The job renders `packaging/homebrew/tabletist-formula.rb.in` with
@@ -392,8 +394,8 @@ Optional secrets (each step skips with a notice without its own):
   the job fails.
 
 Dry run without publishing: `gh workflow run release.yml -f tag=v0.0.0-dry`.
-`packaging.yml` builds and installs the DMG, the Windows installer and the
-source AUR package, builds and runs the AppImage, and builds the Homebrew
+`packaging.yml` builds and installs the DMG and the Windows installer,
+builds and runs the AppImage, and builds the Homebrew
 formula on macOS and Linux (rendered for the latest release), whenever `packaging/` changes. It also renders the winget manifests for the latest
 release and checks them against winget's schema and the downloads
 (`packaging/winget/check.sh`), and installs the Windows installer with the
