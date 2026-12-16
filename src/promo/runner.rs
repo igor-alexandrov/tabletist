@@ -1134,9 +1134,11 @@ fn database(file: &Path, database: &Database, start: Start) -> Opened {
             });
             let name = script.file_stem().unwrap().to_string_lossy().into_owned();
             // A short path, as the Bookshop's, and the video's own: named
-            // after the scenario, as its working folder is, so a run of the
-            // Bookshop or of another video at the same time keeps its own.
-            let video = file.file_stem().unwrap().to_string_lossy().to_lowercase();
+            // after the scenario, case and all, as its working folder
+            // target/promo/<name> is, so a run of the Bookshop or of another
+            // video at the same time keeps its own. (Two runs of one name
+            // at once share that folder too: a run is one video's.)
+            let video = file.file_stem().unwrap().to_string_lossy().into_owned();
             let path = bookshop_dir().join(format!("promo-{video}.sqlite"));
             let _ = std::fs::remove_file(&path);
             tabletist_db::fixtures::write_sqlite(&path, &sql).unwrap_or_else(|error| {
@@ -1463,7 +1465,7 @@ mod tests {
             let file = dir.path().join(format!("{video}-promo-test.toml"));
             database(&file, &Database::Script(script), Start::Connected)
         };
-        let first = made("alpha", "alpha_rows");
+        let first = made("Alpha", "alpha_rows");
         let second = made("beta", "beta_rows");
         assert_eq!(first.name, "Bookshop");
         assert_eq!(second.name, "Bookshop");
@@ -1472,6 +1474,11 @@ mod tests {
             second.spec.sqlite_path.unwrap(),
         );
         assert_ne!(first, second);
+        // Named after the video, case and all, as its working folder is.
+        assert_eq!(
+            first.file_name().unwrap().to_string_lossy(),
+            "promo-Alpha-promo-test.sqlite"
+        );
         let holds = |path: &std::path::Path, table: &str| {
             String::from_utf8_lossy(&std::fs::read(path).unwrap()).contains(table)
         };
