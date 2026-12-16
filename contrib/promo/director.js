@@ -540,7 +540,10 @@
         const near = framed.filter(e => e.at > t - BEHIND && e.at <= t + LEAD + AHEAD);
         if (near.length) want = view(near.map(aim));
       }
-      if (!shot && want && want !== target && !(want !== WHOLE && target !== WHOLE && resting(target, want))) {
+      // A focus is asked for: it is taken even where it is close to what
+      // the camera looks at. Only the following camera rests.
+      const rests = !focused && want && want !== WHOLE && target !== WHOLE && resting(target, want);
+      if (!shot && want && want !== target && !rests) {
         moves.push({ at: t });
         target = want;
       }
@@ -644,15 +647,23 @@
     // but where a shot has a focus: from its `after` until its `until`,
     // in seconds from the shot's start, or until the shot's end.
     const still = record.camera === "still";
-    const focus = still
-      ? record.scenes.flatMap((said, index) => {
+    // A focus held to its shot's end that the next shot takes up again,
+    // the same rect at the same zoom, is held over the cut: the next one
+    // starts as its shot does.
+    const same = (a, b) => a && b && a.zoom === b.zoom && a.rect.every((v, i) => v === b.rect[i]);
+    const focus = [];
+    if (still) {
+      record.scenes.forEach((said, index) => {
         const f = said.focus;
-        if (!f) return [];
+        if (!f) return;
         const scene = scenes[index];
+        const before = index > 0 && record.scenes[index - 1].focus;
+        const held = same(before, f) && before.until == null && focus.length > 0
+          && focus[focus.length - 1].to === scenes[index - 1].to && scenes[index - 1].to === scene.from;
         const to = f.until == null ? scene.to : Math.min(scene.to, scene.from + f.until);
-        return [{ from: scene.from + f.after, to, view: zoomed(f) }];
-      })
-      : [];
+        focus.push({ from: held ? scene.from : scene.from + f.after, to, view: zoomed(f) });
+      });
+    }
     const { camera, spot } = film(timed, outro, duration, intro.to + beat / 2, slides, still ? [] : shots, still, focus);
     const reel = scenes.some(scene => scene.beats);
     return {

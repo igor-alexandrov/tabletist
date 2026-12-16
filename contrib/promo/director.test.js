@@ -830,3 +830,29 @@ test("the timeline carries the backdrop and the outro's wallpaper", () => {
   assert.equal(dressed.backdrop, "dark");
   assert.equal(dressed.wallpaper, "/walls/lake.jpg");
 });
+
+test("a focus held to its shot's end and taken up by the next shot holds over the cut", () => {
+  const events = [{ scene: 0, frame: 1, kind: "command", keys: "⌘F", rect }, { scene: 1, frame: 2, kind: "command", keys: "⌘F", rect }];
+  const f = { rect: [600, 600, 1200, 750], zoom: 2, after: 0.3 };
+  const scenes = [{ caption: null, beats: 6, focus: f }, { caption: null, beats: 6, focus: { ...f } }];
+  const timeline = schedule({ ...record(events, scenes), speak: false, camera: "still" });
+  const cut = timeline.scenes[1].from;
+  // Across the cut and the next shot's `after`, the camera stays in.
+  for (let t = cut - 0.2; t < cut + 0.5; t += 1 / FPS) {
+    const c = timeline.camera[Math.round(t * FPS)];
+    assert.ok(Math.abs(c.zoom - 2) < 0.02, `zoom ${c.zoom.toFixed(3)} at ${t.toFixed(2)} s`);
+  }
+  // An until releases it all the same.
+  const released = [{ ...scenes[0], focus: { ...f, until: 1 } }, scenes[1]];
+  const out = schedule({ ...record(events, released), speak: false, camera: "still" });
+  assert.ok(out.camera[Math.round((out.scenes[1].from + 0.1) * FPS)].zoom < 1.5);
+});
+
+test("a focus is taken even where it is close to the one before", () => {
+  const events = [{ scene: 0, frame: 1, kind: "command", keys: "⌘F", rect }, { scene: 1, frame: 2, kind: "command", keys: "⌘F", rect }];
+  const r = [400, 300, 800, 450];
+  const scenes = [{ caption: null, beats: 6, focus: { rect: r, zoom: 1.8, after: 0 } }, { caption: null, beats: 6, focus: { rect: r, zoom: 2, after: 0 } }];
+  const timeline = schedule({ ...record(events, scenes), speak: false, camera: "still" });
+  const late = timeline.camera[Math.round((timeline.scenes[1].to - 0.6) * FPS)];
+  assert.ok(Math.abs(late.zoom - 2) < 0.02, `zoom ${late.zoom}`);
+});

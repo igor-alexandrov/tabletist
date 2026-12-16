@@ -1133,9 +1133,11 @@ fn database(file: &Path, database: &Database, start: Start) -> Opened {
                 )
             });
             let name = script.file_stem().unwrap().to_string_lossy().into_owned();
-            // A short path, as the Bookshop's, and not its file: a run of
-            // the Bookshop at the same time keeps its own.
-            let path = bookshop_dir().join(format!("promo-{}.sqlite", name.to_lowercase()));
+            // A short path, as the Bookshop's, and the video's own: named
+            // after the scenario, as its working folder is, so a run of the
+            // Bookshop or of another video at the same time keeps its own.
+            let video = file.file_stem().unwrap().to_string_lossy().to_lowercase();
+            let path = bookshop_dir().join(format!("promo-{video}.sqlite"));
             let _ = std::fs::remove_file(&path);
             tabletist_db::fixtures::write_sqlite(&path, &sql).unwrap_or_else(|error| {
                 panic!(
