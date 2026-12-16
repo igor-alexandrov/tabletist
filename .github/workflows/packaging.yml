@@ -22,7 +22,7 @@ jobs:
   macos:
     name: macOS app and DMG
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -52,7 +52,7 @@ jobs:
   windows:
     name: Windows installer (${{ matrix.target }})
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
@@ -244,7 +244,7 @@ jobs:
     name: AUR packages
     if: false
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     container: archlinux:base-devel
     steps:
       # makepkg checks the package's runtime dependencies are installed.
@@ -280,7 +280,7 @@ jobs:
   rpm:
     name: Fedora rpm
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 130
     container: fedora:latest
     steps:
       - run: dnf install -y git sudo rpm-build 'dnf-command(builddep)'
@@ -335,7 +335,7 @@ jobs:
   homebrew-formula:
     name: Homebrew formula (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
