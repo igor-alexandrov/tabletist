@@ -76,8 +76,8 @@ msgid "{done} of {total} rows"
 msgstr ""
 
 #: crates/tabletist-core/src/export_sheet.rs crates/tabletist-core/src/i18n.rs
-#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/sql_results.rs
-#: src/ui/workspace.rs
+#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/references.rs
+#: src/ui/sql_results.rs src/ui/workspace.rs
 #, rust-format
 msgid "{n} row"
 msgid_plural "{n} rows"
@@ -1599,6 +1599,10 @@ msgid "Open referenced row"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Show what points at the row"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Show saved row in sorted position"
 msgstr ""
 
@@ -1980,6 +1984,26 @@ msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Close the tables to add"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Next reading"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Previous reading"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Pick the reading"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Drop the question"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Forget remembered readings"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
@@ -3755,6 +3779,11 @@ msgstr ""
 
 #: src/ui/ask.rs
 #, rust-format
+msgid "{enter} ask again · {esc} close"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
 msgid "{enter} refine · {esc} close"
 msgstr ""
 
@@ -3834,6 +3863,10 @@ msgstr ""
 msgid "≈ {tokens} tokens"
 msgstr ""
 
+#: src/ui/ask.rs
+msgid "Forget"
+msgstr ""
+
 #. Translators: {model} is the AI model's name, such as
 #. claude-opus-5-5.
 #: src/ui/ask.rs
@@ -3898,6 +3931,20 @@ msgstr[1] ""
 #, rust-format
 msgid "names of {n} other table"
 msgid_plural "names of {n} other tables"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Remembered readings: {n}"
+msgid_plural "Remembered readings: {n}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "remembered readings: {n}"
+msgid_plural "remembered readings: {n}"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -3969,12 +4016,27 @@ msgstr ""
 msgid "Assumed"
 msgstr ""
 
+#. Translators: after an assumption's chip, a reading the person
+#. picked before and the app remembers for the connection.
 #: src/ui/ask.rs
-msgid "Accept"
+msgid " · remembered"
 msgstr ""
 
 #: src/ui/ask.rs
-msgid "Accept and run"
+msgid "Forget this reading"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Forget this reading for {connection}"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Continue"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Refine…"
 msgstr ""
 
 #: src/ui/ask.rs
@@ -3983,7 +4045,16 @@ msgid "Discard"
 msgstr ""
 
 #: src/ui/ask.rs
-msgid "Refine…"
+#, rust-format
+msgid "Remembered for {connection}"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Accept"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "Accept and run"
 msgstr ""
 
 #: src/ui/ask.rs
@@ -4089,7 +4160,38 @@ msgid "copy full payload"
 msgstr ""
 
 #: src/ui/ask.rs
+msgid "forget readings"
+msgstr ""
+
+#: src/ui/ask.rs
 msgid "back to ask>"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "the pick is remembered for {connection}"
+msgstr ""
+
+#. Translators: a key hint, j/k move between the readings the
+#. AI assistant offers.
+#: src/ui/ask.rs src/ui/connect_dialog/terminal.rs src/ui/export.rs
+#: src/ui/group_list.rs src/ui/structure.rs src/ui/workspace.rs
+msgid "choose"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "continue"
+msgstr ""
+
+#: src/ui/ask.rs
+msgid "refine"
+msgstr ""
+
+#. Translators: a key hint, Esc drops the question the AI
+#. assistant asked.
+#: src/ui/ask.rs
+msgctxt "a question"
+msgid "drop"
 msgstr ""
 
 #. Translators: a key hint, what j/k do in the
@@ -4154,6 +4256,18 @@ msgstr[1] ""
 #: src/ui/ask.rs
 #, rust-format
 msgid "{tables} and {names}"
+msgstr ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} remembered reading"
+msgid_plural "{n} remembered readings"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{what}, {readings}"
 msgstr ""
 
 #: src/ui/ask.rs
@@ -5578,11 +5692,6 @@ msgstr ""
 msgid "next"
 msgstr ""
 
-#: src/ui/connect_dialog/terminal.rs src/ui/export.rs src/ui/group_list.rs
-#: src/ui/structure.rs src/ui/workspace.rs
-msgid "choose"
-msgstr ""
-
 #: src/ui/connect_dialog/terminal.rs
 msgid "connect"
 msgstr ""
@@ -6745,7 +6854,7 @@ msgstr ""
 msgid "counted as it runs"
 msgstr ""
 
-#: src/ui/export.rs
+#: src/ui/export.rs src/ui/references.rs
 msgid "not counted"
 msgstr ""
 
@@ -7819,6 +7928,14 @@ msgstr ""
 #: src/ui/keys.rs
 #, rust-format
 msgid "{connection} has no group of its own to rename"
+msgstr ""
+
+#: src/ui/keys.rs
+msgid "No foreign key that points at this table is known"
+msgstr ""
+
+#: src/ui/keys.rs
+msgid "No row can point at this one"
 msgstr ""
 
 #: src/ui/keys.rs
@@ -9187,6 +9304,44 @@ msgstr[1] ""
 #: src/ui/redis.rs
 #, rust-format
 msgid "Value of {key}"
+msgstr ""
+
+#: src/ui/references.rs
+msgid "too slow to count"
+msgstr ""
+
+#: src/ui/references.rs
+msgid "no permission"
+msgstr ""
+
+#: src/ui/references.rs
+msgid "counting"
+msgstr ""
+
+#: src/ui/references.rs
+#, rust-format
+msgid "more than {n} row"
+msgid_plural "more than {n} rows"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/references.rs
+#, rust-format
+msgid "Referenced by {n} table"
+msgid_plural "Referenced by {n} tables"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/references.rs
+#, rust-format
+msgid "Show all {n}"
+msgid_plural "Show all {n}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/references.rs
+#, rust-format
+msgid "{table} by {columns}, {count}"
 msgstr ""
 
 #: src/ui/review.rs

@@ -1444,13 +1444,13 @@ impl Adapter for Conn {
         .await
     }
 
-    async fn count_rows(&self, query: &RowQuery) -> Result<u64> {
+    async fn count_rows(&self, query: &RowQuery, most: Option<u64>) -> Result<u64> {
         check_raw_where(query)?;
         let query = query.clone();
         let fences = self.fences.clone();
         self.browse(move |connection| {
             let binary = binary_columns(connection, &query)?;
-            let sql = Dialect::Sqlite.count_rows(&query, &binary)?;
+            let sql = Dialect::Sqlite.count_rows(&query, &binary, most)?;
             // As in `fetch_rows`: only the text with the raw WHERE.
             let _fenced = fences.fence(Fence::Filter);
             let count: i64 = connection
@@ -2905,10 +2905,10 @@ mod tests {
             let (conn, _dir) = virtual_tables().await;
             let mut query = RowQuery::new(ObjectRef::new("main", table), 10);
             let rows = |page: Result<RowPage>| page.map(|page| page.rows.len());
-            assert_eq!(conn.count_rows(&query).await, Ok(3), "{table}");
+            assert_eq!(conn.count_rows(&query, None).await, Ok(3), "{table}");
             assert_eq!(rows(conn.fetch_rows(&query).await), Ok(3), "{table}");
             query.raw_where = Some(raw.into());
-            assert_eq!(conn.count_rows(&query).await, Ok(2), "{table} {raw}");
+            assert_eq!(conn.count_rows(&query, None).await, Ok(2), "{table} {raw}");
             assert_eq!(rows(conn.fetch_rows(&query).await), Ok(2), "{table} {raw}");
         }
     }

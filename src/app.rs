@@ -48,6 +48,7 @@ mod menu;
 mod null_block_tests;
 mod quick_open;
 mod redis;
+mod references;
 mod scripts;
 mod source_names;
 #[cfg(test)]
@@ -203,6 +204,12 @@ pub struct App {
     /// id, as the file had them: a newer version may have written them,
     /// and they are written back with the others.
     table_lists_unread: std::collections::BTreeMap<String, serde_json::Value>,
+    /// The readings picked when the assistant asked, by connection id,
+    /// from assistant_readings.json. An unsaved connection's live until
+    /// the app quits.
+    pub readings: crate::assistant::readings::Kept,
+    /// The file's values this version cannot read, kept to be written back.
+    readings_unread: crate::assistant::readings::Unread,
     /// The options last chosen for each format of an export and of Copy
     /// as, from export_options.json.
     pub export: crate::export::Options,
@@ -337,6 +344,9 @@ pub struct App {
     /// How long after the last keystroke a foreign key picker's search is
     /// sent. `key_picker::DELAY`; nothing in the tests.
     pub lookup_delay: std::time::Duration,
+    /// How long the cursor rests on a row before what points at it is
+    /// counted ([`crate::references::PAUSE`]; a test sets its own).
+    pub references_pause: std::time::Duration,
     /// A text field's caret blinks, as egui's does. Not in the tests: on
     /// the harness's clock it would show in one frame and not the next,
     /// with nothing else changed.
@@ -490,6 +500,9 @@ impl App {
             crate::settings::Zone::System | crate::settings::Zone::Utc => None,
         };
         let (table_lists, table_lists_unread) = load_table_lists(&dirs.table_lists_file());
+        let (readings, readings_unread) = crate::assistant::readings::from_file(
+            crate::util::load_json(&dirs.assistant_readings_file()),
+        );
         let session = crate::session::Session::load(&dirs.session_file());
         let scripts_kept = scripts::Kept::of(crate::scripts::Scripts::load(&dirs.scripts_file()));
         let export = crate::export::Options::load(&dirs.export_options_file());
@@ -533,6 +546,8 @@ impl App {
             labels,
             table_lists,
             table_lists_unread,
+            readings,
+            readings_unread,
             export,
             exports: Vec::new(),
             export_clipboard: Default::default(),
@@ -586,6 +601,7 @@ impl App {
             window_asks: Vec::new(),
             closed_editors: Vec::new(),
             lookup_delay: crate::key_picker::DELAY,
+            references_pause: crate::references::PAUSE,
             caret_blinks: true,
             lookups: Vec::new(),
             closing: false,
@@ -1607,6 +1623,17 @@ impl App {
                 column,
                 value,
             } => self.follow_foreign_key(tab, object, vec![(column, value)]),
+            Action::ShowReferences { tab, id } => self.show_references(tab, id),
+            Action::ToggleReferences(tab) => {
+                if let Some(workspace) = self.workspace_mut(tab) {
+                    workspace.references.open = !workspace.references.open;
+                }
+            }
+            Action::ShowEveryReference { tab, id } => {
+                if let Some(workspace) = self.workspace_mut(tab) {
+                    workspace.references.every = Some(id);
+                }
+            }
             Action::OpenFiltered { tab, object, by } => {
                 self.follow_foreign_key(tab, object, by);
             }
@@ -2817,6 +2844,10 @@ impl App {
             | Action::ShowWhatIsSent { .. }
             | Action::CloseWhatIsSent { .. }
             | Action::CopyAskPayload { .. }
+            | Action::MoveChoice { .. }
+            | Action::Choose { .. }
+            | Action::DropQuestion { .. }
+            | Action::ForgetReadings { .. }
             | Action::PickAskTable { .. }
             | Action::AddAskTable { .. }
             | Action::RemoveAskTable { .. }
@@ -3715,6 +3746,11 @@ impl App {
                     let unread = self.table_lists_unread.remove(&id.0).is_some();
                     if self.table_lists.remove(&id.0).is_some() || unread {
                         self.save_table_lists();
+                    }
+                    // And the readings picked for the assistant.
+                    let unread = self.readings_unread.remove(&id.0).is_some();
+                    if self.readings.remove(&id.0).is_some() || unread {
+                        self.save_readings();
                     }
                     // And the tables its window last had.
                     if self.session.forget(&id) {
@@ -5996,6 +6032,11 @@ impl App {
                 request,
                 result,
             } => self.lookup_answered(session, request, result),
+            Event::CountedUpTo {
+                session,
+                request,
+                result,
+            } => self.reference_counted(session, request, result),
             Event::ServerVersion {
                 session,
                 request,
@@ -6299,6 +6340,53 @@ impl App {
         self.backend.send(Command::Save {
             path: self.dirs.table_lists_file(),
             file: StateFile::TableLists(lists),
+        });
+    }
+
+    /// The readings remembered for the connection `id`.
+    pub fn readings_of(&self, id: &str) -> &[crate::assistant::readings::Reading] {
+        self.readings.get(id).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// Remembers `reading` for the connection `id`, and saves.
+    pub fn remember_reading(&mut self, id: &str, reading: crate::assistant::readings::Reading) {
+        let kept = self.readings.entry(id.to_owned()).or_default();
+        crate::assistant::readings::remember(kept, reading);
+        self.save_readings();
+    }
+
+    /// Forgets the connection's reading of `phrase`, or all of its
+    /// readings, and saves if any went.
+    pub fn forget_readings(&mut self, id: &str, phrase: Option<&str>) {
+        let changed = match (self.readings.get_mut(id), phrase) {
+            (Some(kept), Some(phrase)) => crate::assistant::readings::forget(kept, phrase),
+            (Some(_), None) => self.readings.remove(id).is_some(),
+            (None, _) => false,
+        };
+        if changed {
+            self.save_readings();
+        }
+    }
+
+    /// Saves the readings of saved connections, on the backend, with the
+    /// values this version could not read as they were.
+    fn save_readings(&mut self) {
+        let saved = |id: &String| {
+            self.connections
+                .connections
+                .iter()
+                .any(|saved| saved.id.0 == *id)
+        };
+        let kept: crate::assistant::readings::Kept = self
+            .readings
+            .iter()
+            .filter(|(id, _)| saved(id))
+            .map(|(id, kept)| (id.clone(), kept.clone()))
+            .collect();
+        let file = crate::assistant::readings::to_file(&kept, &self.readings_unread);
+        self.backend.send(Command::Save {
+            path: self.dirs.assistant_readings_file(),
+            file: StateFile::AssistantReadings(crate::assistant::readings::File(file)),
         });
     }
 
@@ -10322,6 +10410,10 @@ impl App {
         if let Some(wait) = self.send_due_lookups(std::time::Instant::now()) {
             ctx.request_repaint_after(wait);
         }
+        // And the counts of what points at a row, for the cursor to rest.
+        if let Some(wait) = self.tick_references(std::time::Instant::now()) {
+            ctx.request_repaint_after(wait);
+        }
     }
 
     /// Where the keys go: the window's tab, and in its workspace the tab in
@@ -10614,12 +10706,17 @@ fn files_path(text: &str) -> Option<tabletist_db::files::Source> {
 /// Whether `statement` stands in a block the assistant suggested and
 /// flagged as changing data, which is not the person's to run until they
 /// accepted it: Run, Run all and Explain leave it out, as Accept and run
-/// does. By where its text ends: a comment the script ends with is the
-/// start of the block's statement, and the `;` put after a script that had
-/// none stands inside what was added.
+/// does. By where its text and its `;` end: a comment just before the
+/// block is the start of the block's statement, and the `;` put after a
+/// statement that had none stands inside what was added. A statement that
+/// ends after the block is the person's, even where a comment the block
+/// ends with starts it.
 fn unaccepted(sql: &SqlTab, statement: &tabletist_db::sql::Statement) -> bool {
-    sql.suggested()
-        .is_some_and(|block| block.changes_data && statement.range.end > block.added.start)
+    sql.suggested().is_some_and(|block| {
+        block.changes_data
+            && statement.range.end > block.added.start
+            && statement.end <= block.range.end
+    })
 }
 
 /// `text` with every byte outside `range` blanked, but its line breaks: the

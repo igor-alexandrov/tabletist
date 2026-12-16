@@ -60,7 +60,9 @@ pub(crate) trait Adapter {
         (structure, page)
     }
 
-    async fn count_rows(&self, query: &RowQuery) -> Result<u64>;
+    /// See [`crate::Connection::count_rows`]. With `most`, no row past that
+    /// many is counted.
+    async fn count_rows(&self, query: &RowQuery, most: Option<u64>) -> Result<u64>;
 
     /// See [`crate::Connection::export_statement`].
     async fn export_statement(&self, query: &RowQuery, columns: &[String]) -> Result<String>;

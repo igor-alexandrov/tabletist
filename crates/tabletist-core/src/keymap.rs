@@ -224,6 +224,9 @@ pub enum When {
     /// Omarchy's card of what is sent shows over the `ask>` line, with
     /// what the request would send.
     SentCard,
+    /// The assistant asked which reading a phrase means, and its card
+    /// has the keyboard.
+    Choosing,
     /// "+ table"'s list of tables to add shows under the Ask field.
     AskTables,
     /// The card of a refused write shows in Messages.
@@ -702,6 +705,7 @@ commands! {
     DeleteSelection = "delete_selection",
     LeaveVisual = "leave_visual",
     OpenReferencedRow = "open_referenced_row",
+    ShowReferences = "show_references",
     ShowSavedRow = "show_saved_row",
     MoveInStructure = "move_in_structure",
     MoveInPlan = "move_in_plan",
@@ -801,6 +805,11 @@ commands! {
     AskTablePrevious = "ask_table_previous",
     AskTablePick = "ask_table_pick",
     CloseAskTables = "close_ask_tables",
+    NextReading = "next_reading",
+    PreviousReading = "previous_reading",
+    PickReading = "pick_reading",
+    DropQuestion = "drop_question",
+    ForgetReadings = "forget_readings",
     // Prompts and dialogs.
     ConfirmProductionWrite = "confirm_production_write",
     CancelProductionWrite = "cancel_production_write",
@@ -1263,6 +1272,7 @@ impl Command {
             C::OpenReferencedRow => {
                 info(msgid("Open referenced row"), "Open referenced row", Editing)
             }
+            C::ShowReferences => info(msgid("Show what points at the row"), "", Editing),
             C::ShowSavedRow => info(
                 msgid("Show saved row in sorted position"),
                 "Show saved row in sorted position",
@@ -1384,6 +1394,11 @@ impl Command {
             C::AskTablePrevious => info(msgid("Previous table to add"), "", Ai),
             C::AskTablePick => info(msgid("Add the highlighted table"), "", Ai),
             C::CloseAskTables => info(msgid("Close the tables to add"), "", Ai),
+            C::NextReading => info(msgid("Next reading"), "", Ai),
+            C::PreviousReading => info(msgid("Previous reading"), "", Ai),
+            C::PickReading => info(msgid("Pick the reading"), "", Ai),
+            C::DropQuestion => info(msgid("Drop the question"), "", Ai),
+            C::ForgetReadings => info(msgid("Forget remembered readings"), "", Ai),
             C::ConfirmProductionWrite => info(
                 msgid("Confirm production write"),
                 "Confirm production write",
@@ -2586,6 +2601,14 @@ pub const BINDINGS: &[Binding] = {
         bind(C::SelectRowsOfCursor, ROWS, keys(&[k("shift+space")]), NONE),
         bind(C::SelectAllRows, ROWS, keys(&[k("cmd+a")]), NONE),
         bind(C::OpenReferencedRow, GRID, NONE, keys(&[k("gd")])),
+        // The way back, beside it: the keys that point at the row, in the
+        // row panel. From a field of the panel too.
+        bind(
+            C::ShowReferences,
+            CELLS,
+            keys(&[k("cmd+alt+r")]),
+            keys(&[k("gr")]),
+        ),
         bind(C::ShowSavedRow, GRID, NONE, keys(&[k("gs")])),
         // The Structure view of a table, which is the grid's tab with its
         // columns in the rows' place. Its cursor is on the line of a
@@ -3072,6 +3095,39 @@ pub const BINDINGS: &[Binding] = {
         // added out again.
         bind(C::AddAskTable, PROMPT, NONE, keys(&[k("+")])).when(When::SentCard),
         bind(C::RemoveAskTable, PROMPT, NONE, keys(&[k("x")])).when(When::SentCard),
+        // And its `f` forgets the readings remembered for the connection.
+        // The classic popover has a link for it.
+        bind(C::ForgetReadings, PROMPT, NONE, keys(&[k("f")])).when(When::SentCard),
+        // The assistant's question: its card holds the keyboard over the
+        // field, so Omarchy's j and k are its own and type nothing.
+        bind(
+            C::NextReading,
+            PROMPT,
+            keys(&[k("down")]),
+            keys(&[k("j"), k("down")]),
+        )
+        .when(When::Choosing),
+        bind(
+            C::PreviousReading,
+            PROMPT,
+            keys(&[k("up")]),
+            keys(&[k("k"), k("up")]),
+        )
+        .when(When::Choosing),
+        bind(
+            C::PickReading,
+            PROMPT,
+            keys(&[k("enter")]),
+            keys(&[k("enter")]),
+        )
+        .when(When::Choosing),
+        bind(
+            C::DropQuestion,
+            PROMPT,
+            keys(&[k("esc")]),
+            keys(&[k("esc")]),
+        )
+        .when(When::Choosing),
         // "+ table"'s list, read from its filter field.
         bind(
             C::AskTableNext,

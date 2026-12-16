@@ -177,6 +177,9 @@ mod reading_csv_tests;
 pub mod redis;
 #[cfg(test)]
 mod redis_tests;
+pub mod references;
+#[cfg(test)]
+mod references_tests;
 pub mod review;
 pub mod row_form;
 pub mod row_panel;
@@ -194,6 +197,7 @@ mod sidebar_find_tests;
 mod source_names_tests;
 pub mod sql_complete;
 pub mod sql_editor;
+pub mod sql_gaps;
 pub mod sql_results;
 pub mod sql_text;
 pub mod start;

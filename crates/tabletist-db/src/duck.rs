@@ -2294,14 +2294,14 @@ impl Adapter for Conn {
         .await
     }
 
-    async fn count_rows(&self, query: &RowQuery) -> Result<u64> {
+    async fn count_rows(&self, query: &RowQuery, most: Option<u64>) -> Result<u64> {
         check_raw_where(query)?;
         let query = query.clone();
         let attached = Arc::clone(&self.attached);
         self.run(move |connection| {
             read_only(connection, |connection| {
                 let binary = binary_columns(connection, &query.object, &attached)?;
-                let sql = Dialect::DuckDb.count_rows(&query, &binary)?;
+                let sql = Dialect::DuckDb.count_rows(&query, &binary, most)?;
                 let count: i64 = connection
                     .query_row(
                         &sql.text,

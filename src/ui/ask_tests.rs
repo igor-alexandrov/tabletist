@@ -31,7 +31,7 @@ use crate::theme::Look;
 const SCRIPT: &str = "select 1;";
 const BLOCK: &str = "select 2;";
 /// The script with the block under it.
-const BOTH: &str = "select 1;\n\nselect 2;";
+const BOTH: &str = "select 1;\n\n-- ✦ the second one\nselect 2;";
 
 /// A connection that takes writes and speaks as `driver`, in `look`, with
 /// the assistant on and a new SQL editor that holds `text` and has the
@@ -188,6 +188,7 @@ fn suggest_flagged(harness: &mut Harness, block: &str, changes_data: bool) {
             says: "What it does.".into(),
             assumed: Vec::new(),
             changes_data,
+            question: None,
             used: Used {
                 tokens_in: 900,
                 tokens_out: 40,
@@ -326,7 +327,10 @@ fn cmd_enter_on_a_block_flagged_as_changing_data_accepts_it_and_runs_nothing() {
         accept_and_run_key(&mut harness);
         let editor = sql(&harness, tab, id);
         assert_eq!(editor.suggestion, None, "terminal: {terminal}");
-        assert_eq!(editor.text, "select 1;\n\ndelete from users;");
+        assert_eq!(
+            editor.text,
+            "select 1;\n\n-- ✦ the second one\ndelete from users;"
+        );
         // The key was the block's: the editor's Run did not read it too.
         assert!(runs(&harness).is_empty(), "terminal: {terminal}");
     }
@@ -444,7 +448,10 @@ fn window_rewritten_chords() {
         suggest(&mut harness, "select 3;");
         accept_and_run_key(&mut harness);
         let editor = sql(&harness, tab, id);
-        assert_eq!(editor.text, "select 1;\n\nselect 2;\n\nselect 3;");
+        assert_eq!(
+            editor.text,
+            "select 1;\n\n-- ✦ the second one\nselect 2;\n\n-- ✦ the second one\nselect 3;"
+        );
         assert_eq!(editor.suggestion, None);
         assert_eq!(runs(&harness), [vec!["select 3".to_owned()]], "{terminal}");
     }
@@ -482,7 +489,12 @@ fn after_a_backspace_in_the_script_tab_is_the_editors_and_esc_discards_nothing()
         // The editor writes the script itself: no action says so.
         harness.press(Key::Backspace, Modifiers::NONE);
         let moved = sql(&harness, tab, id).text.clone();
-        assert_eq!(moved, "select 1;\nselect 2;", "terminal: {terminal}");
+        // At the block's first column the backspace joins its line to the
+        // request's line over it.
+        assert_eq!(
+            moved, "select 1;\n\n-- ✦ the second oneselect 2;",
+            "terminal: {terminal}"
+        );
         assert_eq!(sql(&harness, tab, id).suggested(), None);
 
         // Tab indents, as it does in a script with no block.
@@ -674,6 +686,7 @@ fn answer_of(sql: &str, assumed: Vec<Assumed>, changes_data: bool) -> Answer {
         says: "Counts the orders of each user.".into(),
         assumed,
         changes_data,
+        question: None,
         used: Used {
             tokens_in: 912,
             tokens_out: 1_240,
@@ -1327,7 +1340,7 @@ fn the_hint_row_leaves_out_accept_and_run_for_a_block_that_changes_data() {
     assert_eq!(sql(&harness, tab, id).suggestion, None);
     assert_eq!(
         sql(&harness, tab, id).text,
-        "select 1;\n\ndelete from users;"
+        "select 1;\n\n-- ✦ the second one\ndelete from users;"
     );
     assert!(runs(&harness).is_empty());
     assert!(!says(&mut harness, "tab accept"));
@@ -1553,7 +1566,7 @@ fn accept_and_run_is_disabled_for_a_block_that_changes_data() {
     assert_eq!(sql(&harness, tab, id).suggestion, None);
     assert_eq!(
         sql(&harness, tab, id).text,
-        "select 1;\n\ndelete from users;"
+        "select 1;\n\n-- ✦ the second one\ndelete from users;"
     );
     assert!(runs(&harness).is_empty());
 }
@@ -1577,7 +1590,10 @@ fn the_buttons_do_what_the_keys_do() {
     suggest(&mut harness, "select 3;");
     harness.click("Accept and run");
     let editor = sql(&harness, tab, id);
-    assert_eq!(editor.text, "select 1;\n\nselect 2;\n\nselect 3;");
+    assert_eq!(
+        editor.text,
+        "select 1;\n\n-- ✦ the second one\nselect 2;\n\n-- ✦ the second one\nselect 3;"
+    );
     assert_eq!(editor.suggestion, None);
     assert_eq!(runs(&harness), [vec!["select 3".to_owned()]]);
 }
@@ -2883,4 +2899,773 @@ fn plus_in_omarchy_s_card_lists_the_tables_and_x_takes_the_last_out() {
     harness.press(Key::Escape, Modifiers::NONE);
     assert!(!picking(&harness, tab, id));
     assert!(asking(&harness, tab, id));
+}
+
+// Needs a choice: the assistant's question, the pick remembered for the
+// connection, and where the remembered readings show.
+
+/// The two readings the fixture's question offers.
+const PUBLISHED_ON: &str = "book_editions.published_on";
+const CREATED_AT: &str = "book_editions.created_at";
+
+/// Asks over the editor's script and gets a question back: "published"
+/// reads two ways. Returns the tab and the editor.
+fn questioned(harness: &mut Harness) -> (ConnTabId, TabId) {
+    use crate::assistant::ask::{Choice, Question};
+    let tab = harness.app.active_tab_id();
+    let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+    let answer = Answer {
+        sql: String::new(),
+        says: "\u{201c}Published\u{201d} could mean two columns. Which one do you mean?".into(),
+        question: Some(Box::new(Question {
+            phrase: "published".into(),
+            says: "\u{201c}Published\u{201d} could mean two columns. Which one do you mean?".into(),
+            choices: vec![
+                Choice {
+                    reading: PUBLISHED_ON.into(),
+                    note: "date · the edition's publication date".into(),
+                },
+                Choice {
+                    reading: CREATED_AT.into(),
+                    note: "timestamp · when the row was added".into(),
+                },
+            ],
+        })),
+        ..answer_of("", Vec::new(), false)
+    };
+    answered_with(harness, answer, Sent::default());
+    let ask = sql(harness, tab, id).ask.as_ref().expect("the field stays");
+    assert!(matches!(ask.phase, AskPhase::Choosing { picked: 0, .. }));
+    assert!(sql(harness, tab, id).suggested().is_none(), "nothing lands");
+    (tab, id)
+}
+
+/// The reading the question's card points at.
+fn picked(harness: &Harness, tab: ConnTabId, id: TabId) -> Option<usize> {
+    match &sql(harness, tab, id).ask.as_ref()?.phase {
+        AskPhase::Choosing { picked, .. } => Some(*picked),
+        _ => None,
+    }
+}
+
+/// The look's key to the next reading: ↓, and `j` in Omarchy.
+fn next_reading(harness: &mut Harness) {
+    match harness.app.look.terminal {
+        true => {
+            letter(harness, Key::J, "j");
+            harness.settle();
+        }
+        false => {
+            harness.press(Key::ArrowDown, Modifiers::NONE);
+            harness.settle();
+        }
+    }
+}
+
+fn conn_of(harness: &Harness, tab: ConnTabId) -> String {
+    harness.app.workspace(tab).unwrap().conn_id.0.clone()
+}
+
+fn published_reading() -> crate::assistant::readings::Reading {
+    crate::assistant::readings::Reading {
+        phrase: "published".into(),
+        reading: PUBLISHED_ON.into(),
+    }
+}
+
+/// The readings the last Ask sent carried.
+fn last_ask_readings(harness: &Harness) -> Vec<crate::assistant::readings::Reading> {
+    let mut sent = harness.app.backend.sent.iter().rev();
+    sent.find_map(|command| match command {
+        Command::Ask { ask, .. } => Some(ask.readings.clone()),
+        _ => None,
+    })
+    .expect("an Ask was sent")
+}
+
+#[test]
+fn a_question_is_answered_by_a_pick_that_goes_with_the_request_again() {
+    for look in looks() {
+        let (mut harness, _, _) = editor(look, Driver::Sqlite, SCRIPT);
+        let (tab, id) = questioned(&mut harness);
+        let before = asks(&harness).len();
+        next_reading(&mut harness);
+        assert_eq!(picked(&harness, tab, id), Some(1), "{look:?}");
+        // It wraps.
+        next_reading(&mut harness);
+        assert_eq!(picked(&harness, tab, id), Some(0), "{look:?}");
+        next_reading(&mut harness);
+        // The line is read while the question shows: `j` typed nothing.
+        let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert_eq!(ask.line, "the second one", "{look:?}");
+        harness.press(Key::Enter, Modifiers::NONE);
+        harness.settle();
+        let conn = conn_of(&harness, tab);
+        let kept = harness.app.readings_of(&conn);
+        assert_eq!(kept.len(), 1, "{look:?}");
+        assert_eq!(kept[0].reading, CREATED_AT, "{look:?}");
+        // The same request goes again, with the pick.
+        let sent = asks(&harness);
+        assert_eq!(sent.len(), before + 1, "{look:?}");
+        assert_eq!(sent.last().unwrap().2, "the second one");
+        assert_eq!(last_ask_readings(&harness)[0].reading, CREATED_AT);
+        let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+        assert!(matches!(ask.phase, AskPhase::Waiting { .. }), "{look:?}");
+    }
+}
+
+#[test]
+fn esc_drops_the_question_and_the_field_keeps_its_line() {
+    for look in looks() {
+        let (mut harness, _, _) = editor(look, Driver::Sqlite, SCRIPT);
+        let (tab, id) = questioned(&mut harness);
+        let before = asks(&harness).len();
+        harness.press(Key::Escape, Modifiers::NONE);
+        harness.settle();
+        let ask = sql(&harness, tab, id)
+            .ask
+            .as_ref()
+            .expect("the field stays");
+        assert_eq!(ask.phase, AskPhase::Typing, "{look:?}");
+        assert_eq!(ask.line, "the second one", "{look:?}");
+        assert!(field_has_keyboard(&harness, tab, id), "{look:?}");
+        assert_eq!(asks(&harness).len(), before, "{look:?}");
+        assert!(harness.app.readings_of(&conn_of(&harness, tab)).is_empty());
+    }
+}
+
+#[test]
+fn every_request_on_the_connection_carries_its_readings() {
+    let (mut harness, tab, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let conn = conn_of(&harness, tab);
+    harness.app.remember_reading(&conn, published_reading());
+    suggest(&mut harness, BLOCK);
+    assert_eq!(last_ask_readings(&harness), vec![published_reading()]);
+}
+
+#[test]
+fn the_classic_question_lists_its_readings_and_a_click_picks_one() {
+    let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let (tab, _) = questioned(&mut harness);
+    let tree = harness.settle();
+    for reading in [PUBLISHED_ON, CREATED_AT] {
+        assert!(
+            node(&tree, reading, Role::RadioButton).is_some(),
+            "{reading}"
+        );
+    }
+    assert!(has_button(&mut harness, "Continue"));
+    assert!(has_button(&mut harness, "Refine…"));
+    assert!(has_button(&mut harness, "Discard"));
+    assert!(says(&mut harness, "Remembered for Fixture · dev"));
+    harness.click(CREATED_AT);
+    harness.settle();
+    let conn = conn_of(&harness, tab);
+    assert_eq!(harness.app.readings_of(&conn)[0].reading, CREATED_AT);
+}
+
+#[test]
+fn a_remembered_chip_says_so_and_its_cross_forgets_it() {
+    let (mut harness, tab, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let conn = conn_of(&harness, tab);
+    harness.app.remember_reading(&conn, published_reading());
+    let assumed = vec![Assumed {
+        phrase: "published".into(),
+        reading: PUBLISHED_ON.into(),
+        guess: false,
+    }];
+    answered_with(
+        &mut harness,
+        answer_of(BLOCK, assumed, false),
+        Sent::default(),
+    );
+    let tree = harness.settle();
+    assert!(
+        labels(&tree)
+            .iter()
+            .any(|label| label.ends_with(" · remembered")),
+        "{:?}",
+        labels(&tree)
+    );
+    harness.click("Forget this reading");
+    harness.settle();
+    assert!(harness.app.readings_of(&conn).is_empty());
+}
+
+/// The other reading of a remembered phrase is not the remembered one.
+#[test]
+fn a_chip_with_another_reading_of_the_phrase_is_not_remembered() {
+    for look in looks() {
+        let (mut harness, tab, _) = editor(look, Driver::Sqlite, SCRIPT);
+        let conn = conn_of(&harness, tab);
+        harness.app.remember_reading(&conn, published_reading());
+        let assumed = vec![Assumed {
+            phrase: "published".into(),
+            reading: CREATED_AT.into(),
+            guess: true,
+        }];
+        answered_with(
+            &mut harness,
+            answer_of(BLOCK, assumed, false),
+            Sent::default(),
+        );
+        let tree = harness.settle();
+        assert!(
+            !labels(&tree)
+                .iter()
+                .any(|label| label.ends_with(" · remembered")),
+            "{look:?} {:?}",
+            labels(&tree)
+        );
+    }
+}
+
+/// Down and Enter in one frame pick the next reading, not the one shown.
+#[test]
+fn down_and_enter_in_one_frame_pick_the_next_reading() {
+    let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let (tab, _) = questioned(&mut harness);
+    harness.frame(vec![
+        crate::testing::key(Key::ArrowDown, Modifiers::NONE),
+        crate::testing::release(Key::ArrowDown, Modifiers::NONE),
+        crate::testing::key(Key::Enter, Modifiers::NONE),
+    ]);
+    harness.frame(vec![crate::testing::release(Key::Enter, Modifiers::NONE)]);
+    harness.settle();
+    let conn = conn_of(&harness, tab);
+    assert_eq!(harness.app.readings_of(&conn)[0].reading, CREATED_AT);
+}
+
+/// A click that cannot send now (the connection is down) still shows its
+/// reading picked, for Enter to send it later.
+#[test]
+fn a_click_that_cannot_send_leaves_its_reading_picked() {
+    let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let (tab, id) = questioned(&mut harness);
+    let session = harness.app.workspace(tab).unwrap().session;
+    harness.app.apply(Action::Backend(Event::Disconnected {
+        session,
+        error: tabletist_db::Error::ConnectionLost("reset".into()),
+    }));
+    harness.app.apply(Action::Choose {
+        tab,
+        sql_tab: id,
+        at: Some(1),
+    });
+    assert_eq!(picked(&harness, tab, id), Some(1));
+}
+
+/// A pick in one editor works out again what another editor of the
+/// connection shows it would send: its readings changed.
+#[test]
+fn a_pick_works_out_again_what_another_editor_shows_it_sends() {
+    let (mut harness, tab, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    harness.app.apply(Action::NewSqlTab(tab));
+    harness.settle();
+    questioned(&mut harness);
+    let before = harness.app.backend.sent.len();
+    harness.press(Key::Enter, Modifiers::NONE);
+    harness.settle();
+    assert_eq!(previews_since(&harness, before).len(), 1);
+}
+
+/// Enter and Down in one frame pick the reading shown: the move came after.
+#[test]
+fn enter_and_down_in_one_frame_pick_the_reading_shown() {
+    let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let (tab, _) = questioned(&mut harness);
+    harness.frame(vec![
+        crate::testing::key(Key::Enter, Modifiers::NONE),
+        crate::testing::release(Key::Enter, Modifiers::NONE),
+        crate::testing::key(Key::ArrowDown, Modifiers::NONE),
+    ]);
+    harness.frame(vec![crate::testing::release(
+        Key::ArrowDown,
+        Modifiers::NONE,
+    )]);
+    harness.settle();
+    let conn = conn_of(&harness, tab);
+    assert_eq!(harness.app.readings_of(&conn)[0].reading, PUBLISHED_ON);
+}
+
+#[test]
+fn what_is_sent_counts_the_readings_and_forgets_them() {
+    let (mut harness, tab, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let conn = conn_of(&harness, tab);
+    harness.app.remember_reading(&conn, published_reading());
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    assert!(says(&mut harness, "Remembered readings: 1"));
+    harness.click("Forget");
+    harness.settle();
+    assert!(harness.app.readings_of(&conn).is_empty());
+}
+
+#[test]
+fn omarchys_question_stands_over_the_line_with_its_keys() {
+    let (mut harness, _, _) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    questioned(&mut harness);
+    let tree = harness.settle();
+    let all = labels(&tree);
+    for text in [
+        "\u{201c}Published\u{201d} could mean two columns. Which one do you mean?",
+        "▌ book_editions.published_on  date · the edition's publication date",
+        "  book_editions.created_at  timestamp · when the row was added",
+        "the pick is remembered for Fixture · dev",
+    ] {
+        assert!(
+            all.iter().any(|label| label.starts_with(text)),
+            "{text}: {all:?}"
+        );
+    }
+    let refine = crate::ui::keys::written_in(
+        &harness.ctx,
+        &harness.app.look,
+        KeyCommand::AskAi,
+        Scope::SqlEditor,
+    );
+    let refine = format!("{refine} refine");
+    for text in ["j/k choose", "enter continue", &refine, "esc drop"] {
+        assert!(
+            all.iter().any(|label| label.contains(text)),
+            "{text}: {all:?}"
+        );
+    }
+}
+
+#[test]
+fn omarchys_card_marks_a_remembered_reading_and_counts_them() {
+    let (mut harness, tab, _) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let conn = conn_of(&harness, tab);
+    harness.app.remember_reading(&conn, published_reading());
+    let assumed = vec![Assumed {
+        phrase: "published".into(),
+        reading: PUBLISHED_ON.into(),
+        guess: false,
+    }];
+    answered_with(
+        &mut harness,
+        answer_of(BLOCK, assumed, false),
+        Sent::default(),
+    );
+    let tree = harness.settle();
+    let all = labels(&tree);
+    assert!(
+        all.iter()
+            .any(|label| label == "assumed: published → book_editions.published_on · remembered"),
+        "{all:?}"
+    );
+    assert!(
+        all.iter()
+            .any(|label| label.contains("1 remembered reading")),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn f_on_omarchys_card_of_what_is_sent_forgets_the_readings() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let conn = conn_of(&harness, tab);
+    harness.app.remember_reading(&conn, published_reading());
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    assert!(says(&mut harness, "+ remembered readings: 1"));
+    let before = harness.app.backend.sent.len();
+    letter(&mut harness, Key::F, "f");
+    harness.settle();
+    assert!(harness.app.readings_of(&conn).is_empty());
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.line, "covers");
+    // The card is worked out again, without them.
+    assert_eq!(previews_since(&harness, before).len(), 1);
+    // With none left, `f` is the line's.
+    letter(&mut harness, Key::F, "f");
+    harness.settle();
+    let ask = sql(&harness, tab, id).ask.as_ref().unwrap();
+    assert_eq!(ask.line, "coversf");
+}
+
+/// A held `f` forgets once: its repeats are the card's, not the line's.
+#[test]
+fn a_held_f_on_omarchys_card_types_nothing_after_it_forgets() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let conn = conn_of(&harness, tab);
+    harness.app.remember_reading(&conn, published_reading());
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    let down = || {
+        vec![
+            crate::testing::key(Key::F, Modifiers::NONE),
+            egui::Event::Text("f".into()),
+        ]
+    };
+    harness.frame(down());
+    harness.frame(down());
+    harness.frame(down());
+    harness.frame(vec![crate::testing::release(Key::F, Modifiers::NONE)]);
+    harness.settle();
+    assert!(harness.app.readings_of(&conn).is_empty());
+    assert_eq!(sql(&harness, tab, id).ask.as_ref().unwrap().line, "covers");
+}
+
+/// Forgotten while the connection is down, the readings leave no body
+/// showing that still has them.
+#[test]
+fn forgetting_while_disconnected_closes_what_is_sent() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let conn = conn_of(&harness, tab);
+    harness.app.remember_reading(&conn, published_reading());
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    let session = harness.app.workspace(tab).unwrap().session;
+    harness.app.apply(Action::Backend(Event::Disconnected {
+        session,
+        error: tabletist_db::Error::ConnectionLost("reset".into()),
+    }));
+    harness
+        .app
+        .apply(Action::ForgetReadings { tab, phrase: None });
+    harness.settle();
+    assert!(sql(&harness, tab, id).ask.as_ref().unwrap().sent.is_none());
+}
+
+/// With nothing added, a held `x` is the line's, every repeat of it.
+#[test]
+fn a_held_x_with_nothing_added_types_in_the_line() {
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, SCRIPT);
+    let request = what_is_sent_of(&mut harness, "covers");
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    let down = || {
+        vec![
+            crate::testing::key(Key::X, Modifiers::NONE),
+            egui::Event::Text("x".into()),
+        ]
+    };
+    harness.frame(down());
+    harness.frame(down());
+    harness.frame(down());
+    harness.frame(vec![crate::testing::release(Key::X, Modifiers::NONE)]);
+    harness.settle();
+    assert_eq!(
+        sql(&harness, tab, id).ask.as_ref().unwrap().line,
+        "coversxxx"
+    );
+}
+
+/// The readings file the app saved last, as it went to the backend.
+fn readings_saved(harness: &Harness) -> Option<serde_json::Value> {
+    let mut sent = harness.app.backend.sent.iter().rev();
+    let to = harness.app.dirs.assistant_readings_file();
+    sent.find_map(|command| match command {
+        Command::Save {
+            file: crate::backend::StateFile::AssistantReadings(file),
+            path,
+        } if *path == to => Some(serde_json::json!(file.0)),
+        _ => None,
+    })
+}
+
+/// Deleting the connection drops its readings, in memory and in the file.
+#[test]
+fn a_pick_is_saved_for_the_connection_and_deleting_the_connection_drops_it() {
+    let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
+    let (tab, _) = questioned(&mut harness);
+    harness.press(Key::Enter, Modifiers::NONE);
+    harness.settle();
+    let conn = conn_of(&harness, tab);
+    let saved = readings_saved(&harness).expect("the readings were saved");
+    assert_eq!(saved[&conn][0]["reading"], PUBLISHED_ON);
+    assert!(harness.app.readings.contains_key(&conn));
+    let id = harness.app.workspace(tab).unwrap().conn_id.clone();
+    harness.app.apply(Action::DeleteConnection(id));
+    harness.settle();
+    assert!(!harness.app.readings.contains_key(&conn));
+    let saved = readings_saved(&harness).expect("saved again");
+    assert!(saved.get(&conn).is_none(), "{saved}");
+}
+
+/// Two statements: a block asked for with the cursor in the first lands
+/// between them.
+const TWO: &str = "select 1;\nselect 3;";
+/// [`TWO`] with the block after its first statement and its request over
+/// it: the request is line 3, the block line 4, and `select 3;` line 5,
+/// from its 44th character.
+const BETWEEN: &str = "select 1;\n\n-- ✦ the second one\nselect 2;\nselect 3;";
+
+/// The number the gutter writes for the 1-based `line`, absolute, in the
+/// look: Omarchy writes a suggested line's with a `+` before it.
+fn number(harness: &Harness, line: usize, suggested: bool) -> String {
+    match suggested && harness.app.look.terminal {
+        true => format!("+ {line}"),
+        false => line.to_string(),
+    }
+}
+
+/// Where the node that reads `text` sits, whatever it is: the card's
+/// sentence is a label in the Mac's look, and text in Omarchy's.
+fn said_at(tree: &egui::accesskit::TreeUpdate, text: &str) -> Option<egui::Rect> {
+    let (_, node) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label().or_else(|| node.value()) == Some(text))?;
+    let rect = node.bounds()?;
+    Some(egui::Rect::from_min_max(
+        egui::pos2(rect.x0 as f32, rect.y0 as f32),
+        egui::pos2(rect.x1 as f32, rect.y1 as f32),
+    ))
+}
+
+#[test]
+fn a_block_lands_after_the_cursors_statement_with_its_card_in_a_gap_under_it() {
+    for look in looks() {
+        for wraps in [false, true] {
+            let (mut harness, tab, id) = editor(look, Driver::Sqlite, TWO);
+            harness.app.settings.line_numbers = Some(crate::settings::LineNumbers::Absolute);
+            harness.app.settings.wrap = wraps;
+            put_cursor(&mut harness, tab, id, 0);
+            suggest(&mut harness, BLOCK);
+            let at = format!("terminal {}, wraps {wraps}", look.terminal);
+            assert_eq!(sql(&harness, tab, id).text, BETWEEN, "{at}");
+            let tree = harness.settle();
+            let card = said_at(&tree, "What it does.").expect("the card's sentence");
+            let block = harness.painted_rect(&number(&harness, 4, true));
+            let block = block.expect("the block's number");
+            let after = harness.painted_rect(&number(&harness, 5, false));
+            let after = after.expect("the next line's number");
+            // The block, then its card, then the line after it.
+            assert!(block.bottom() <= card.top(), "{at}: {block:?} {card:?}");
+            assert!(after.top() >= card.bottom(), "{at}: {after:?} {card:?}");
+            // Discard takes out what went in: the script is as it was.
+            harness.app.apply(Action::DiscardAi { tab, sql_tab: id });
+            assert_eq!(sql(&harness, tab, id).text, TWO, "{at}");
+        }
+    }
+}
+
+#[test]
+fn a_press_in_the_gap_around_the_card_keeps_the_caret_and_the_keyboard() {
+    for look in looks() {
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, TWO);
+        harness.app.settings.line_numbers = Some(crate::settings::LineNumbers::Absolute);
+        put_cursor(&mut harness, tab, id, 0);
+        suggest(&mut harness, BLOCK);
+        let caret = sql(&harness, tab, id).cursor;
+        let tree = harness.settle();
+        let card = said_at(&tree, "What it does.").expect("the card's sentence");
+        let block = harness.painted_rect(&number(&harness, 4, true)).unwrap();
+        // Just over the card's sentence, under the block's line: in the
+        // gap, over the text's side.
+        assert!(block.bottom() < card.top() - 3.0);
+        let pos = egui::pos2(card.left() + 2.0, card.top() - 3.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        harness.frame(vec![egui::Event::PointerMoved(pos)]);
+        harness.frame(vec![press(true)]);
+        harness.frame(vec![press(false)]);
+        harness.settle();
+        let editor = sql(&harness, tab, id);
+        assert_eq!(editor.cursor, caret, "terminal {}", look.terminal);
+        assert!(editor.suggested().is_some());
+        assert!(editor_has_keyboard(&harness, tab, id));
+    }
+}
+
+/// A guard more than a test of the gap itself, which `sql_gaps`' own
+/// tests move the caret over: the keys still go from line to line with
+/// the card between them.
+#[test]
+fn the_caret_goes_over_the_gap_between_the_block_and_the_next_line() {
+    // The Mac's arrows, which go by the rows drawn.
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, TWO);
+    put_cursor(&mut harness, tab, id, 0);
+    suggest(&mut harness, BLOCK);
+    // A character index: the request line has a three-byte one.
+    put_cursor(&mut harness, tab, id, 31);
+    harness.press(Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(sql(&harness, tab, id).cursor, 43);
+    harness.press(Key::ArrowUp, Modifiers::NONE);
+    assert_eq!(sql(&harness, tab, id).cursor, 33);
+    assert!(sql(&harness, tab, id).suggested().is_some());
+    // Omarchy's `j`, which goes by the script's lines.
+    let (mut harness, tab, id) = editor(Look::omarchy(), Driver::Sqlite, TWO);
+    vim_mode(&mut harness, false);
+    put_cursor(&mut harness, tab, id, 0);
+    suggest(&mut harness, BLOCK);
+    assert!(!harness.vim_inserting());
+    // A character index: the request line has a three-byte one.
+    put_cursor(&mut harness, tab, id, 31);
+    for (key, text, at) in [(Key::J, "j", 43), (Key::K, "k", 33)] {
+        harness.frame(vec![
+            crate::testing::key(key, Modifiers::NONE),
+            egui::Event::Text(text.into()),
+            crate::testing::release(key, Modifiers::NONE),
+        ]);
+        harness.settle();
+        assert_eq!(sql(&harness, tab, id).cursor, at, "{text}");
+    }
+    assert!(sql(&harness, tab, id).suggested().is_some());
+}
+
+#[test]
+fn the_card_s_buttons_in_the_gap_are_the_card_s_not_the_script_s() {
+    // Refine… in the gap: the field opens with the keyboard, the caret
+    // stays where it was.
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, TWO);
+    put_cursor(&mut harness, tab, id, 0);
+    suggest(&mut harness, BLOCK);
+    let caret = sql(&harness, tab, id).cursor;
+    harness.click("Refine…");
+    harness.settle();
+    assert!(asking(&harness, tab, id));
+    assert_eq!(sql(&harness, tab, id).cursor, caret);
+    // Discard in the gap: the script is as it was.
+    let (mut harness, tab, id) = editor(Look::macos(), Driver::Sqlite, TWO);
+    put_cursor(&mut harness, tab, id, 0);
+    suggest(&mut harness, BLOCK);
+    harness.click("Discard");
+    harness.settle();
+    assert_eq!(sql(&harness, tab, id).text, TWO);
+    assert!(sql(&harness, tab, id).suggested().is_none());
+}
+
+#[test]
+fn a_block_that_ends_in_a_comment_has_its_card_under_its_own_last_line() {
+    // The line break put after the block is the script's, not the block's:
+    // the card stands under `select 2; -- the second`, and `select 3;` is
+    // drawn under the card, not as the block's.
+    for look in looks() {
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, "select 1; select 3;");
+        harness.app.settings.line_numbers = Some(crate::settings::LineNumbers::Absolute);
+        put_cursor(&mut harness, tab, id, 0);
+        suggest(&mut harness, "select 2; -- the second");
+        let at = format!("terminal {}", look.terminal);
+        let text = &sql(&harness, tab, id).text;
+        assert_eq!(
+            text, "select 1;\n\n-- ✦ the second one\nselect 2; -- the second\n select 3;",
+            "{at}"
+        );
+        let tree = harness.settle();
+        let card = said_at(&tree, "What it does.").expect("the card's sentence");
+        let block = harness
+            .painted_rect(&number(&harness, 4, true))
+            .expect("the block's number");
+        let after = harness.painted_rect(&number(&harness, 5, false));
+        let after = after.expect("the next line's number, not the block's");
+        assert!(block.bottom() <= card.top(), "{at}: {block:?} {card:?}");
+        assert!(after.top() >= card.bottom(), "{at}: {after:?} {card:?}");
+    }
+}
+
+/// Where the 1-based `line`'s number is painted, with absolute numbers.
+fn line_at(harness: &mut Harness, line: usize) -> egui::Rect {
+    harness.settle();
+    harness
+        .painted_rect(&line.to_string())
+        .unwrap_or_else(|| panic!("line {line}'s number"))
+}
+
+#[test]
+fn the_field_opens_in_a_gap_under_the_cursors_statement() {
+    for look in looks() {
+        let at = format!("terminal {}", look.terminal);
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, TWO);
+        harness.app.settings.line_numbers = Some(crate::settings::LineNumbers::Absolute);
+        put_cursor(&mut harness, tab, id, 0);
+        let (first, second) = (line_at(&mut harness, 1), line_at(&mut harness, 2));
+        type_ask(&mut harness, "covers");
+        let tree = harness.settle();
+        let field = said_at(&tree, "covers").expect("the field's line");
+        // Under the statement and over the line after it, which moved
+        // down; nothing over the script moved it.
+        assert_eq!(line_at(&mut harness, 1), first, "{at}");
+        let moved = line_at(&mut harness, 2);
+        assert!(first.bottom() <= field.top(), "{at}: {first:?} {field:?}");
+        assert!(moved.top() >= field.bottom(), "{at}: {moved:?} {field:?}");
+        assert!(moved.top() > second.top(), "{at}");
+        assert!(field_has_keyboard(&harness, tab, id), "{at}");
+        // Esc closes it, and its gap: the line is back where it was.
+        harness.press(Key::Escape, Modifiers::NONE);
+        assert_eq!(sql(&harness, tab, id).ask, None, "{at}");
+        assert_eq!(line_at(&mut harness, 2), second, "{at}");
+        assert!(editor_has_keyboard(&harness, tab, id), "{at}");
+    }
+}
+
+#[test]
+fn the_field_stays_under_its_statement_when_the_caret_moves_on() {
+    for look in looks() {
+        let at = format!("terminal {}", look.terminal);
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, TWO);
+        harness.app.settings.line_numbers = Some(crate::settings::LineNumbers::Absolute);
+        put_cursor(&mut harness, tab, id, 0);
+        type_ask(&mut harness, "covers");
+        put_cursor(&mut harness, tab, id, TWO.len());
+        let tree = harness.settle();
+        let field = said_at(&tree, "covers").expect("the field's line");
+        assert!(line_at(&mut harness, 1).bottom() <= field.top(), "{at}");
+        assert!(line_at(&mut harness, 2).top() >= field.bottom(), "{at}");
+        // Its answer lands there.
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        let (session, request, _) = asks(&harness).pop().expect("an Ask was sent");
+        harness.app.apply(Action::Backend(Event::Asked {
+            session,
+            request,
+            result: Ok(AskAnswered {
+                answer: answer_of(BLOCK, Vec::new(), false),
+                sent: two_tables_and_names(),
+                took: Duration::from_millis(1_800),
+            }),
+        }));
+        let asked = "select 1;\n\n-- ✦ covers\nselect 2;\nselect 3;";
+        assert_eq!(sql(&harness, tab, id).text, asked, "{at}");
+    }
+}
+
+#[test]
+fn what_the_field_says_stands_under_it_in_the_gap() {
+    for look in looks() {
+        let at = format!("terminal {}", look.terminal);
+        let (mut harness, tab, id) = editor(look, Driver::Sqlite, TWO);
+        harness.app.settings.line_numbers = Some(crate::settings::LineNumbers::Absolute);
+        put_cursor(&mut harness, tab, id, 0);
+        type_ask(&mut harness, "covers");
+        let failed = AskFailure::Ask(AskFailed::Provider(Failed::Unreachable));
+        sql_mut(&mut harness, tab, id).ask.as_mut().unwrap().phase = AskPhase::Failed(failed);
+        let tree = harness.settle();
+        let field = said_at(&tree, "covers").expect("the field's line");
+        let says = [
+            "The provider could not be reached.",
+            "the provider could not be reached.",
+        ]
+        .into_iter()
+        .find_map(|text| said_at(&tree, text))
+        .expect("the failure's sentence");
+        let after = line_at(&mut harness, 2);
+        assert!(field.bottom() <= says.top(), "{at}: {field:?} {says:?}");
+        assert!(after.top() >= says.bottom(), "{at}: {after:?} {says:?}");
+    }
+}
+
+/// The mark of a request's line is drawn in every look, not as a box.
+#[test]
+fn every_look_draws_the_mark_of_a_request_s_line() {
+    for look in Look::ALL {
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        harness.settle();
+        let role = crate::typography::TextRole::pick(
+            &look,
+            crate::typography::TextRole::Code,
+            crate::typography::TextRole::OCode,
+        );
+        let font = role.font_id(look.faces);
+        let has = harness.ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, "✦"));
+        assert!(has, "{}: a box instead of ✦", look.name);
+    }
 }

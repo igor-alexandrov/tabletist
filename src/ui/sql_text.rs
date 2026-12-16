@@ -17,6 +17,7 @@ use crate::model::{Action, Completion, ConnTabId, SqlTab, TabId, TextPrint};
 use crate::settings::Indent;
 use crate::theme::{Look, Palette};
 use crate::typography::{Text, TextRole};
+use crate::ui::sql_gaps::Gap;
 use crate::ui::{Paint, widgets};
 use crate::vim;
 
@@ -63,10 +64,53 @@ fn runs(tokens: &[Token], text: &str, palette: &Palette) -> Vec<(Range<usize>, C
         // The tokens cover the text; were one missing, its text is plain.
         push(at..token.range.start, palette.text);
         at = token.range.end;
-        push(token.range.clone(), color_of(token.kind, palette));
+        match asks(token, text) {
+            // A request's line: the `--` faint, the mark in the accent,
+            // the request dim.
+            true => {
+                let mark = token.range.start + "-- ".len();
+                let after = mark + '✦'.len_utf8();
+                push(token.range.start..mark, palette.faint);
+                push(mark..after, palette.accent);
+                push(after..token.range.end, palette.dim);
+            }
+            false => push(token.range.clone(), color_of(token.kind, palette)),
+        }
     }
     push(at..text.len(), palette.text);
     runs
+}
+
+/// Whether `token` of `text` is a request's comment (`ASKED`).
+fn asks(token: &Token, text: &str) -> bool {
+    token.kind == TokenKind::Comment
+        && text[token.range.clone()].starts_with(crate::app::ask::ASKED)
+}
+
+/// The lines (from 1) of `text` that are a request's line: their first
+/// code is a request's comment.
+fn asked_lines(tokens: &[Token], text: &str) -> Vec<usize> {
+    let mut lines = Vec::new();
+    let (mut line, mut first) = (1, true);
+    for token in tokens {
+        let said = &text[token.range.clone()];
+        let breaks = said.matches('\n').count();
+        if token.kind == TokenKind::Whitespace {
+            if breaks > 0 {
+                line += breaks;
+                first = true;
+            }
+            continue;
+        }
+        if first && asks(token, text) {
+            lines.push(line);
+        }
+        first = false;
+        // A break inside another token (a string, a block comment) moves
+        // the line on.
+        line += breaks;
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -85,6 +129,8 @@ pub(crate) struct Parsed {
     statements: Vec<Statement>,
     /// The script's tokens, for the completion list.
     pub(crate) tokens: Vec<Token>,
+    /// Its requests' lines (`asked_lines`).
+    asks: Vec<usize>,
 }
 
 /// `text` parsed, from egui's memory for the editor `id` when that is of
@@ -111,6 +157,7 @@ pub(crate) fn parsed(
         of,
         runs: runs(&tokens, text, palette),
         statements: sql::statements_from(text, &tokens),
+        asks: asked_lines(&tokens, text),
         tokens,
     });
     ctx.data_mut(|data| data.insert_temp(id, Arc::clone(&parsed)));
@@ -139,7 +186,7 @@ pub(crate) fn keyboard_is_free(ctx: &egui::Context, tab: ConnTabId, id: TabId) -
     })
 }
 
-/// Whether a block that landed under `sql`'s script since its editor last
+/// Whether a block that landed in `sql`'s script since its editor last
 /// drew brings the keyboard to the script as the editor draws it: where
 /// the keyboard is free to take (`keyboard_is_free`). The block's keys
 /// are its own from that frame on.
@@ -201,13 +248,14 @@ pub fn scroll_offset(ctx: &egui::Context, tab: ConnTabId, id: TabId) -> Option<e
 /// A text edit layouter for the editor `id` that colours `dialect`'s
 /// tokens. It wraps a long line at the width it is given where `wraps`
 /// (Settings › Editor's Wrap), and otherwise never: one galley row per
-/// line, and the lines scroll.
+/// line, and the lines scroll. It leaves `gaps` open between lines.
 pub fn layouter(
     look: &Look,
     palette: &Palette,
     dialect: Dialect,
     id: Id,
     wraps: bool,
+    gaps: Vec<Gap>,
 ) -> impl FnMut(&Ui, &dyn egui::TextBuffer, f32) -> Arc<Galley> + use<> {
     let (faces, role, palette) = (look.faces, role(look), *palette);
     move |ui, buffer, width| {
@@ -225,7 +273,7 @@ pub fn layouter(
         if wraps && width.is_finite() {
             laid = laid.wrap(width);
         }
-        laid.layout(ui.ctx()).galley
+        super::sql_gaps::open(laid.layout(ui.ctx()).galley, &gaps)
     }
 }
 
@@ -523,7 +571,7 @@ struct Edited {
     /// `:` typed in vim's normal or visual mode.
     prompt: bool,
     /// The app changed the script since the last frame: a block the
-    /// assistant suggested went under it, or came out.
+    /// assistant suggested went in, or came out.
     landed: bool,
     /// What the card under a suggested block asks for.
     asked: Vec<Action>,
@@ -645,7 +693,11 @@ pub fn show(
     tab: ConnTabId,
     sql_tab: &mut SqlTab,
     settings: &crate::settings::Settings,
-    dialect: Dialect,
+    (dialect, remembered, context): (
+        Dialect,
+        super::ask::Remembered<'_>,
+        Option<&crate::app::ask::Context>,
+    ),
     tree_has_arrows: bool,
 ) -> Vec<Action> {
     let shown = Shown::of(settings, paint.look, paint.palette, paint.locale);
@@ -674,7 +726,7 @@ pub fn show(
     let hold_escape = listing || sql_tab.suggested().is_some();
     let mut field = shown.field((editor, &name), &gutter, dialect, hold_escape, false);
     field.takes_keyboard = takes_keyboard;
-    let card = Some((tab, paint));
+    let card = Some((tab, paint, remembered, context));
     let (mut edited, place) = draw_text(ui, sql_tab, (&field, &gutter), locale, card);
     actions.append(&mut edited.asked);
     // A script the field or vim's keys wrote this frame (a letter, an
@@ -738,6 +790,7 @@ pub fn show(
         error: error_line,
         statement,
         block,
+        asks: &parsed.asks,
     };
     draw_lines(ui, &shown, &gutter, &place, &edited, &lines, false);
     actions
@@ -771,6 +824,7 @@ pub fn preview(
         error: None,
         statement: None,
         block: None,
+        asks: &[],
     };
     draw_lines(ui, &shown, &gutter, &place, &edited, &lines, true);
     // The rows as laid out, with the field's 8 above and under them.
@@ -788,14 +842,16 @@ pub fn preview_height(ui: &Ui, look: &Look, text: &str) -> f32 {
 
 /// The editor's text field, scrolling beside the gutter, and the gutter's
 /// press (not the preview's). With `card` (the editor's connection tab,
-/// and what it draws with), the card of a block the assistant suggested
-/// stands under the script and scrolls with it.
+/// what it draws with, and what the Ask field's Context line says), the
+/// open Ask field stands in a gap under the statement its answer lands
+/// after, or, with none open, the card of a block the assistant
+/// suggested in a gap under the block; either scrolls with the script.
 fn draw_text(
     ui: &mut Ui,
     sql_tab: &mut SqlTab,
     (field, gutter): (&Field<'_>, &Gutter),
     locale: Locale,
-    card: Option<(ConnTabId, Paint)>,
+    card: Option<Carded<'_>>,
 ) -> (Edited, Place) {
     let pane = ui.max_rect();
     let editor = field.id;
@@ -811,9 +867,32 @@ fn draw_text(
         .id_salt("scroll")
         .auto_shrink([false, false])
         .show(&mut child, |ui| {
-            let mut edited = edit(ui, sql_tab, field);
-            if let Some((tab, paint)) = card
-                && carded(sql_tab, field)
+            // The open Ask field stands in a gap under its statement; with
+            // none, the card of a suggested block in a gap under it.
+            let gap = card.as_ref().and_then(|_| gap_of(ui.ctx(), sql_tab, field));
+            let opened = gap.map(|(gap, _)| gap);
+            // A field that opens, or asks for the keyboard, is brought
+            // into view: as it was asked, before its keys take the ask.
+            let opening = sql_tab.ask.as_ref().is_some_and(|ask| ask.focus);
+            // The field's keys go before the script's.
+            let keys = match (&card, gap) {
+                (Some((tab, paint, remembered, _)), Some((_, Opened::Field))) => {
+                    super::ask::field_keys_first(ui, *paint, (*tab, sql_tab), *remembered)
+                }
+                _ => Vec::new(),
+            };
+            let mut edited = edit(ui, sql_tab, field, opened.as_slice());
+            edited.asked.extend(keys);
+            // Typing that moved the line the gap is under, or took the
+            // block out, or a field that opened or closed, laid the text
+            // with the gap where it was: once more.
+            let now = card.as_ref().and_then(|_| gap_of(ui.ctx(), sql_tab, field));
+            let line = |gap: Option<(Gap, Opened)>| gap.map(|(gap, opened)| (gap.line, opened));
+            if line(now) != line(gap) {
+                ui.ctx().request_discard("the gap moved");
+            }
+            if let Some((tab, paint, remembered, context)) = card
+                && let Some((gap, opened)) = gap
             {
                 // Under the text; the terminal look's stands 12 in from
                 // the pane's sides, under the gutter too.
@@ -824,7 +903,22 @@ fn draw_text(
                         text_pane.right() - 16.0,
                     ),
                 };
-                suggestion_card(ui, sql_tab, &mut edited, across, (tab, paint));
+                match opened {
+                    Opened::Card => suggestion_card(
+                        ui,
+                        sql_tab,
+                        &mut edited,
+                        (across, gap),
+                        (tab, paint, remembered),
+                    ),
+                    Opened::Field => ask_field(
+                        ui,
+                        sql_tab,
+                        &mut edited,
+                        (across, gap, opening),
+                        (tab, paint, remembered, context),
+                    ),
+                }
             }
             edited
         });
@@ -875,39 +969,219 @@ fn draw_text(
     (edited, place)
 }
 
-/// Whether the card of a suggested block stands under `sql_tab`'s script
-/// in `field`: the field then ends at its last line, where it fills its
-/// pane else.
-fn carded(sql_tab: &SqlTab, field: &Field<'_>) -> bool {
-    !field.read_only && sql_tab.suggested().is_some()
+/// What the editor draws its gap's contents with: its connection tab,
+/// what it paints with, the readings remembered for the connection, and
+/// what the Ask field's Context line says.
+type Carded<'a> = (
+    ConnTabId,
+    Paint,
+    super::ask::Remembered<'a>,
+    Option<&'a crate::app::ask::Context>,
+);
+
+/// What stands in the editor's gap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opened {
+    /// The open Ask field.
+    Field,
+    /// The card of a suggested block.
+    Card,
 }
 
-/// The card of the block the assistant suggested, under the script and
-/// `across` the pane: it stays put when a long line scrolls sideways. It
-/// is brought into view in the frame its block lands. What its buttons
-/// ask for goes to `edited`.
+/// The gap in `field` and what stands in it: the open Ask field's, under
+/// the line its answer lands after (a refining field's under its block),
+/// as tall as it was last drawn with the room over and under it; else
+/// the card's (`card_gap`). None in the preview's field.
+fn gap_of(ctx: &egui::Context, sql_tab: &SqlTab, field: &Field<'_>) -> Option<(Gap, Opened)> {
+    if field.read_only {
+        return None;
+    }
+    if sql_tab.ask.is_none() {
+        return card_gap(ctx, sql_tab, field).map(|gap| (gap, Opened::Card));
+    }
+    // Worked out again only when what it is read from changed: the
+    // script, where the answer lands, and the block a field refines.
+    let ask = sql_tab.ask.as_ref()?;
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        let lands = ask.lands.as_ref().map(|lands| (lands.at, &lands.then));
+        let block = sql_tab
+            .suggested()
+            .map(|suggestion| suggestion.range.clone());
+        (&sql_tab.text, ask.refines, lands, block, sql_tab.cursor).hash(&mut hasher);
+        hasher.finish()
+    };
+    let kept = field.id.with("field-line");
+    let line = match ctx.data(|data| data.get_temp::<(u64, usize)>(kept)) {
+        Some((was, line)) if was == key => line,
+        _ => {
+            let line = crate::app::ask::field_line(Some(field.dialect), sql_tab)?;
+            ctx.data_mut(|data| data.insert_temp(kept, (key, line)));
+            line
+        }
+    };
+    let height = ctx.data(|data| data.get_temp::<f32>(field_height_id(field.id)));
+    let gap = Gap {
+        line,
+        height: height.unwrap_or_default(),
+    };
+    Some((gap, Opened::Field))
+}
+
+/// Where the height of the Ask field in the editor `editor`'s gap, as it
+/// was last drawn, is kept.
+fn field_height_id(editor: Id) -> Id {
+    editor.with("field-height")
+}
+
+/// The open Ask field in `gap` under its statement and `across` the pane,
+/// as `ask::field` (macOS) or `ask::terminal_field` (Omarchy) draw it. It
+/// is brought into view in the frame it is `opening` (it opens, or asks
+/// for the keyboard). A
+/// press in the gap around it gives it the keyboard. Where it is drawn
+/// taller or shorter than the gap was opened for, the gap takes its
+/// height and the frame is drawn again. What its keys and buttons ask for
+/// goes to `edited`.
+fn ask_field(
+    ui: &mut Ui,
+    sql_tab: &mut SqlTab,
+    edited: &mut Edited,
+    (across, gap, opening): (egui::Rangef, Gap, bool),
+    (tab, paint, remembered, context): Carded<'_>,
+) {
+    // 10 under the statement's last line and 12 under the field; the
+    // terminal look's 4 and 4, as the card's.
+    let (over, below) = match paint.look.terminal {
+        true => (4.0, 4.0),
+        false => (10.0, 12.0),
+    };
+    let starts = line_rows(&edited.galley);
+    // An edit this frame (Format, vim) that left fewer lines than the
+    // gap was opened under: under the last, so the field is still drawn
+    // and keeps the keyboard. The frame is drawn again.
+    let last = sql_tab.text.bytes().filter(|b| *b == b'\n').count() + 1;
+    let at = gap.line.min(last);
+    let Some(line) = edited.span(&starts, &(at..=at)) else {
+        return;
+    };
+    let under = line.max;
+    let room = Rect::from_x_y_ranges(
+        ui.max_rect().x_range(),
+        egui::Rangef::new(under, under + gap.height),
+    );
+    let field = super::ask::field_id(tab, sql_tab.id);
+    // A drag too, which the text's own would take; never the keyboard,
+    // which Tab would give a place nothing is drawn.
+    let pressed = ui.interact(
+        room,
+        edited.response.id.with("field-gap"),
+        Sense::CLICK | Sense::DRAG,
+    );
+    if pressed.is_pointer_button_down_on() || pressed.clicked() {
+        ui.memory_mut(|memory| memory.request_focus(field));
+    }
+    let place = Rect::from_x_y_ranges(across, egui::Rangef::new(under + over, f32::INFINITY));
+    // It may reach under the gutter, which the text is cut at.
+    let clip = ui.clip_rect();
+    let reach = egui::Rangef::new(clip.left().min(across.min), clip.right());
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt("ask-field-gap"));
+    child.set_clip_rect(Rect::from_x_y_ranges(reach, clip.y_range()));
+    let (drawn, asked) = match paint.look.terminal {
+        true => super::ask::terminal_field(
+            &mut child,
+            paint,
+            (tab, sql_tab),
+            (context, remembered),
+            place,
+        ),
+        false => super::ask::field(
+            &mut child,
+            paint,
+            (tab, sql_tab),
+            (context, remembered),
+            place,
+        ),
+    };
+    edited.asked.extend(asked);
+    let height = (over + drawn + below).round();
+    ui.data_mut(|data| data.insert_temp(field_height_id(edited.response.id), height));
+    if (height - gap.height).abs() >= 0.5 {
+        ui.ctx()
+            .request_discard("the field's gap takes the field's height");
+    }
+    if opening {
+        let shown = Rect::from_x_y_ranges(across, egui::Rangef::new(under, under + height));
+        ui.scroll_to_rect(shown.expand(8.0), None);
+    }
+}
+
+/// Where the height of the card under the editor `editor`'s suggested
+/// block, as it was last drawn, is kept.
+fn card_height_id(editor: Id) -> Id {
+    editor.with("card-height")
+}
+
+/// The gap the card of the block suggested in `sql_tab` stands in, in
+/// `field`: under the block's last line, as tall as the card was last
+/// drawn with the room over and under it. None where no card shows: no
+/// block, the preview's field, or a field open that refines the block,
+/// which is what there is to read and press then.
+fn card_gap(ctx: &egui::Context, sql_tab: &SqlTab, field: &Field<'_>) -> Option<Gap> {
+    if field.read_only || sql_tab.ask.is_some() {
+        return None;
+    }
+    let suggestion = sql_tab.suggested()?;
+    let before = sql_tab.text.get(..suggestion.range.end)?;
+    let line = before.bytes().filter(|b| *b == b'\n').count() + 1;
+    let height = ctx.data(|data| data.get_temp::<f32>(card_height_id(field.id)));
+    Some(Gap {
+        line,
+        height: height.unwrap_or_default(),
+    })
+}
+
+/// The card of the block the assistant suggested, in `gap` under the
+/// block and `across` the pane: it stays put when a long line scrolls
+/// sideways. It is brought into view in the frame its block lands. A
+/// press in the gap around it gives the script the keyboard and moves
+/// no caret. Where the card is drawn taller or shorter than the gap was
+/// opened for, the gap takes its height and the frame is drawn again.
+/// What its buttons ask for goes to `edited`.
 fn suggestion_card(
     ui: &mut Ui,
     sql_tab: &SqlTab,
     edited: &mut Edited,
-    across: egui::Rangef,
-    (tab, paint): (ConnTabId, Paint),
+    (across, gap): (egui::Rangef, Gap),
+    (tab, paint, remembered): (ConnTabId, Paint, super::ask::Remembered<'_>),
 ) {
     let Some(suggestion) = sql_tab.suggested() else {
         return;
     };
-    // While the field refines the block, the field is what there is to
-    // read and press.
-    if sql_tab.ask.is_some() {
-        return;
-    }
     // 10 under the block's last line, and 12 under the card; the
     // terminal look's 4 and 4.
     let (over, below) = match paint.look.terminal {
         true => (4.0, 4.0),
         false => (10.0, 12.0),
     };
-    let under = edited.response.rect.bottom();
+    let starts = line_rows(&edited.galley);
+    let Some(line) = edited.span(&starts, &(gap.line..=gap.line)) else {
+        return;
+    };
+    let under = line.max;
+    let room = Rect::from_x_y_ranges(
+        ui.max_rect().x_range(),
+        egui::Rangef::new(under, under + gap.height),
+    );
+    // A press there gives the script the keys, as the gutter does, and
+    // leaves its caret where it was. It senses a drag too: a press the
+    // text's own drag took would put the caret there.
+    let gap_id = edited.response.id.with("card-gap");
+    let pressed = ui.interact(room, gap_id, Sense::CLICK | Sense::DRAG);
+    if pressed.is_pointer_button_down_on() || pressed.clicked() {
+        ui.memory_mut(|memory| memory.request_focus(edited.response.id));
+        edited.focused = true;
+    }
     let place = Rect::from_x_y_ranges(across, egui::Rangef::new(under + over, f32::INFINITY));
     let mut child = ui.new_child(
         egui::UiBuilder::new()
@@ -919,12 +1193,15 @@ fn suggestion_card(
     let clip = ui.clip_rect();
     let reach = egui::Rangef::new(clip.left().min(across.min), clip.right());
     child.set_clip_rect(Rect::from_x_y_ranges(reach, clip.y_range()));
-    edited.asked = super::ask::card(&mut child, paint, tab, sql_tab.id, suggestion);
+    edited.asked = super::ask::card(&mut child, paint, tab, sql_tab.id, (suggestion, remembered));
     let drawn = child.min_rect();
-    // The scrolled content grows by the card: a sliver down its side.
-    let left = ui.max_rect().left();
-    let sliver = Rect::from_min_max(pos2(left, under), pos2(left + 1.0, drawn.bottom() + below));
-    ui.allocate_rect(sliver, Sense::hover());
+    let height = (over + drawn.height() + below).round();
+    let id = card_height_id(edited.response.id);
+    ui.data_mut(|data| data.insert_temp(id, height));
+    if (height - gap.height).abs() >= 0.5 {
+        ui.ctx()
+            .request_discard("the card's gap takes the card's height");
+    }
     if edited.landed {
         ui.scroll_to_rect(drawn.expand(8.0), None);
     }
@@ -940,6 +1217,8 @@ struct Lines<'a> {
     error: Option<usize>,
     statement: Option<egui::Rangef>,
     block: Option<(RangeInclusive<usize>, egui::Rangef)>,
+    /// The requests' lines (from 1).
+    asks: &'a [usize],
 }
 
 /// Behind the text, the statement's band and bar and the cursor's line;
@@ -991,6 +1270,18 @@ fn draw_lines(
     // And its bar is green, whatever statement the cursor is in.
     if let Some((_, y)) = &lines.block {
         behind.push(fill(across(bar, *y), palette.success));
+    }
+    // A request's line: on macOS a faint wash of the accent behind its
+    // text; in both looks the accent's bar beside it.
+    for &line in lines.asks {
+        let Some(y) = edited.span(lines.starts, &(line..=line)) else {
+            continue;
+        };
+        if !look.terminal {
+            let text = egui::Rangef::new(bar.max, pane.right());
+            behind.push(fill(across(text, y), palette.accent_faint));
+        }
+        behind.push(fill(across(bar, y), palette.accent));
     }
     ui.painter().set(place.backdrop, Shape::Vec(behind));
     // The numbers of the rows in sight, where the gutter has numbers.
@@ -2083,7 +2374,7 @@ fn vim_range(text: &str, step: &vim::Step, mode: vim::Mode) -> CCursorRange {
 }
 
 /// The text field itself: edits the tab's text and reports its cursor.
-fn edit(ui: &mut Ui, sql_tab: &mut SqlTab, field: &Field<'_>) -> Edited {
+fn edit(ui: &mut Ui, sql_tab: &mut SqlTab, field: &Field<'_>, gaps: &[Gap]) -> Edited {
     // What waited from the frame before goes first.
     restore_later(ui, field);
     let inserted = insert_completion(ui.ctx(), field.id, sql_tab);
@@ -2139,14 +2430,8 @@ fn edit(ui: &mut Ui, sql_tab: &mut SqlTab, field: &Field<'_>) -> Edited {
     let line = ui.fonts_mut(|fonts| fonts.row_height(&font)) + ui.spacing().extra_text_line_spacing;
     let (top, least_bottom) = (8.0, 8.0);
     let room = (ui.available_height() - top - least_bottom).max(line);
-    // With a suggested block's card under the script, the field ends at
-    // its last line: the card follows it.
-    let (rows, bottom) = if carded(sql_tab, field) {
-        (1.0, 0.0)
-    } else {
-        let rows = (room / line).floor();
-        (rows, (least_bottom + room - rows * line).floor())
-    };
+    let rows = (room / line).floor();
+    let bottom = (least_bottom + room - rows * line).floor();
     let margin = Margin {
         left: field.left,
         right: 16,
@@ -2159,6 +2444,7 @@ fn edit(ui: &mut Ui, sql_tab: &mut SqlTab, field: &Field<'_>) -> Edited {
         field.dialect,
         field.id,
         field.wraps,
+        gaps.to_vec(),
     );
     // Wrapped, as wide as the pane, which the layouter wraps at.
     let width = if field.wraps {
@@ -2361,6 +2647,26 @@ mod tests {
     }
 
     #[test]
+    fn a_request_s_line_is_faint_marked_and_dim() {
+        let palette = Palette::light();
+        let text = "-- ✦ images\nselect 1; -- ✦ after a statement\n  -- ✦ again";
+        let tokens = sql::tokenize(Dialect::Sqlite, text);
+        let runs = runs(&tokens, text, &palette);
+        let colour = |part: &str| {
+            let at = text.find(part).unwrap();
+            runs.iter()
+                .find(|(range, _)| range.contains(&at))
+                .unwrap()
+                .1
+        };
+        assert_eq!(colour("--"), palette.faint);
+        assert_eq!(colour("✦"), palette.accent);
+        assert_eq!(colour("images"), palette.dim);
+        // One after a statement is coloured, but is no request's line.
+        assert_eq!(colour("after"), palette.dim);
+        assert_eq!(asked_lines(&tokens, text), vec![1, 3]);
+    }
+    #[test]
     fn a_script_is_coloured_in_runs_that_cover_it() {
         let palette = Palette::light();
         let text = "SELECT name, 42 FROM books -- all\nWHERE kind = 'é'";
@@ -2403,7 +2709,7 @@ mod tests {
         let mut harness = crate::testing::Harness::new();
         harness.frame_with(|ui| {
             let id = Id::unique("an editor");
-            let mut layouter = layouter(&look, &palette, Dialect::Postgres, id, false);
+            let mut layouter = layouter(&look, &palette, Dialect::Postgres, id, false, Vec::new());
             // A width to wrap at is not taken: lines scroll instead.
             galleys.push(layouter(ui, &long, 100.0));
             galleys.push(layouter(ui, &String::new(), 100.0));
@@ -2453,7 +2759,7 @@ mod tests {
         let mut harness = crate::testing::Harness::new();
         harness.frame_with(|ui| {
             let id = Id::unique("an editor");
-            let mut wrapping = layouter(&look, &palette, Dialect::Postgres, id, true);
+            let mut wrapping = layouter(&look, &palette, Dialect::Postgres, id, true, Vec::new());
             galleys.push(wrapping(ui, &long, 300.0));
             galleys.push(wrapping(ui, &String::new(), 300.0));
             galleys.push(wrapping(ui, &"a\nb\n".to_owned(), 300.0));
@@ -2674,7 +2980,7 @@ mod tests {
                     indent: Indent::Tab,
                     wraps: false,
                 };
-                focused = edit(ui, sql, &field).focused;
+                focused = edit(ui, sql, &field, &[]).focused;
             });
         });
         // As `Harness::frame_with` does: a delta dropped unapplied panics.

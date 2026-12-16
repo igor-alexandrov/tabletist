@@ -1469,8 +1469,10 @@ async fn structure_reads(
         // The keys that point at the table: the same catalog, read from
         // the other end. A partitioned table that has such a key has a
         // row for each of its partitions too, all pointing here: only the
-        // key itself is listed. The copies name their parent in a column
-        // servers before version 11 do not have.
+        // key itself is listed. A table that is a partition is pointed at
+        // by a copy alone, of the key that points at the whole: a copy is
+        // left out only where its parent points here too. The copies name
+        // their parent in a column servers before version 11 do not have.
         client.query_typed(
             concat!(
                 "SELECT con.conname::text, cn.nspname::text, cc.relname::text, \
@@ -1485,7 +1487,10 @@ async fn structure_reads(
              JOIN pg_class cc ON cc.oid = con.conrelid \
              JOIN pg_namespace cn ON cn.oid = cc.relnamespace \
              WHERE con.confrelid = ", relation!(), " AND con.contype = 'f' \
-               AND COALESCE((to_jsonb(con) ->> 'conparentid')::oid, 0) = 0 \
+               AND NOT EXISTS ( \
+                   SELECT 1 FROM pg_constraint up \
+                   WHERE up.oid = (to_jsonb(con) ->> 'conparentid')::oid \
+                     AND up.confrelid = con.confrelid) \
              ORDER BY cn.nspname, cc.relname, con.conname"
             ),
             params,
@@ -1730,9 +1735,9 @@ impl Adapter for Conn {
         self.stream_text(text, batch, to, stop).await
     }
 
-    async fn count_rows(&self, query: &RowQuery) -> Result<u64> {
+    async fn count_rows(&self, query: &RowQuery, most: Option<u64>) -> Result<u64> {
         let binary = self.binary_columns(query).await?;
-        let sql = Dialect::Postgres.count_rows(query, &binary)?;
+        let sql = Dialect::Postgres.count_rows(query, &binary, most)?;
         let client = self.client.lock().await;
         let (_, messages) = read_statement(&client, &sql.text).await?;
         messages
@@ -2305,7 +2310,7 @@ mod tests {
         assert_eq!(conn.shape(&page).await.unwrap().1, Vec::new());
 
         for (query, expected, asks) in [(&page, 2, 1), (&by_bytes, 1, 2)] {
-            let (count, asked) = counted(&trips, conn.count_rows(query)).await;
+            let (count, asked) = counted(&trips, conn.count_rows(query, None)).await;
             assert_eq!(count.unwrap(), expected, "{query:?}");
             assert_eq!(asked, asks, "{query:?}");
         }

@@ -79,6 +79,15 @@ pub struct Sort {
     pub dir: SortDir,
 }
 
+/// What [`crate::Connection::count_up_to`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counted {
+    /// At most the rows that were asked for.
+    pub rows: u64,
+    /// There are more than that.
+    pub more: bool,
+}
+
 /// One page of one object's rows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RowQuery {

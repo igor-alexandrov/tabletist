@@ -148,8 +148,8 @@ msgstr[0] "{n} byte"
 msgstr[1] "{n} bytes"
 
 #: crates/tabletist-core/src/export_sheet.rs crates/tabletist-core/src/i18n.rs
-#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/sql_results.rs
-#: src/ui/workspace.rs
+#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/references.rs
+#: src/ui/sql_results.rs src/ui/workspace.rs
 #, rust-format
 msgid "{n} row"
 msgid_plural "{n} rows"
@@ -1187,6 +1187,10 @@ msgstr ""
 "Baixar e instalar a versão oferecida, ou reiniciar com ela, nas configurações"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Drop the question"
+msgstr "Descartar a pergunta"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Duplicate connection"
 msgstr "Duplicar conexão"
 
@@ -1360,6 +1364,10 @@ msgstr "Recolher, entrar ou subir em uma árvore JSON"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Fold, or go in or up, in a plan"
 msgstr "Recolher, entrar ou subir em um plano"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Forget remembered readings"
+msgstr "Esquecer as interpretações lembradas"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Forget the API key, in the settings"
@@ -1676,6 +1684,10 @@ msgid "Next plan tip"
 msgstr "Próxima dica do plano"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Next reading"
+msgstr "Próxima interpretação"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Next row in inspector"
 msgstr "Próxima linha no inspetor"
 
@@ -1844,6 +1856,10 @@ msgid "Pick the export's file in the system's dialog"
 msgstr "Escolher o arquivo da exportação na caixa de diálogo do sistema"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Pick the reading"
+msgstr "Escolher a interpretação"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Previous button of the toast"
 msgstr "Botão anterior da notificação"
 
@@ -1882,6 +1898,10 @@ msgstr "Página anterior"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Previous part of the window"
 msgstr "Parte anterior da janela"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Previous reading"
+msgstr "Interpretação anterior"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Previous row in inspector"
@@ -2178,6 +2198,10 @@ msgstr "Mostrar no log os detalhes da chamada selecionada ou fechá-los"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show the structure"
 msgstr "Mostrar a estrutura"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show what points at the row"
+msgstr "Mostrar o que aponta para a linha"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show where the selected agent works"
@@ -3754,6 +3778,12 @@ msgstr[1] "{n} tabelas descritas"
 msgid "{what} returned"
 msgstr "retornou {what}"
 
+#. Translators: after an assumption's chip, a reading the person
+#. picked before and the app remembers for the connection.
+#: src/ui/ask.rs
+msgid " · remembered"
+msgstr " · lembrada"
+
 #. Translators: {phrase} is a few words of the person's request,
 #. {reading} the column or condition they were read as.
 #: src/ui/ask.rs
@@ -3827,6 +3857,10 @@ msgid "Context"
 msgstr "Contexto"
 
 #: src/ui/ask.rs
+msgid "Continue"
+msgstr "Continuar"
+
+#: src/ui/ask.rs
 msgid "Describe the query you want…"
 msgstr "Descreva a consulta que você quer…"
 
@@ -3838,6 +3872,19 @@ msgstr "Descartar"
 #: src/ui/ask.rs
 msgid "Explain and the plan tree work without AI."
 msgstr "O Explain e a árvore do plano funcionam sem IA."
+
+#: src/ui/ask.rs
+msgid "Forget"
+msgstr "Esquecer"
+
+#: src/ui/ask.rs
+msgid "Forget this reading"
+msgstr "Esquecer esta interpretação"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Forget this reading for {connection}"
+msgstr "Esquecer esta interpretação para {connection}"
 
 #: src/ui/ask.rs
 #, rust-format
@@ -3875,6 +3922,18 @@ msgstr "Refinar a instrução sugerida"
 #: src/ui/ask.rs
 msgid "Refine…"
 msgstr "Refinar…"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Remembered for {connection}"
+msgstr "Lembrada para {connection}"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Remembered readings: {n}"
+msgid_plural "Remembered readings: {n}"
+msgstr[0] "Interpretações lembradas: {n}"
+msgstr[1] "Interpretações lembradas: {n}"
 
 #: src/ui/ask.rs src/ui/connect_dialog/agents.rs
 #, rust-format
@@ -4006,14 +4065,32 @@ msgstr "voltar"
 msgid "back to ask>"
 msgstr "voltar ao ask>"
 
+#. Translators: a key hint, j/k move between the readings the
+#. AI assistant offers.
+#: src/ui/ask.rs src/ui/connect_dialog/terminal.rs src/ui/export.rs
+#: src/ui/group_list.rs src/ui/structure.rs src/ui/workspace.rs
+msgid "choose"
+msgstr "selecionar"
+
 #: src/ui/ask.rs
 #, rust-format
 msgid "columns of {tables}"
 msgstr "colunas de {tables}"
 
 #: src/ui/ask.rs
+msgid "continue"
+msgstr "continuar"
+
+#: src/ui/ask.rs
 msgid "copy full payload"
 msgstr "copiar o pedido inteiro"
+
+#. Translators: a key hint, Esc drops the question the AI
+#. assistant asked.
+#: src/ui/ask.rs
+msgctxt "a question"
+msgid "drop"
+msgstr "descartar"
 
 #. Translators: a key hint, what Esc does to a statement the AI
 #. assistant suggested: takes it out of the script.
@@ -4021,6 +4098,10 @@ msgstr "copiar o pedido inteiro"
 msgctxt "a suggested statement"
 msgid "drop"
 msgstr "descartar"
+
+#: src/ui/ask.rs
+msgid "forget readings"
+msgstr "esquecer interpretações"
 
 #: src/ui/ask.rs
 #, rust-format
@@ -4093,6 +4174,17 @@ msgid "reading the schema…"
 msgstr "lendo o esquema…"
 
 #: src/ui/ask.rs
+msgid "refine"
+msgstr "refinar"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "remembered readings: {n}"
+msgid_plural "remembered readings: {n}"
+msgstr[0] "interpretações lembradas: {n}"
+msgstr[1] "interpretações lembradas: {n}"
+
+#: src/ui/ask.rs
 msgid "rows, column stats, results, credentials, host · never"
 msgstr "linhas, estatísticas de colunas, resultados, credenciais, host · nunca"
 
@@ -4132,6 +4224,11 @@ msgstr[0] "o script do editor · {n} linha"
 msgstr[1] "o script do editor · {n} linhas"
 
 #: src/ui/ask.rs
+#, rust-format
+msgid "the pick is remembered for {connection}"
+msgstr "a escolha é lembrada para {connection}"
+
+#: src/ui/ask.rs
 msgid "this request will send"
 msgstr "este pedido vai enviar"
 
@@ -4158,6 +4255,11 @@ msgstr "{assumed} · um palpite: os valores não são enviados"
 
 #: src/ui/ask.rs
 #, rust-format
+msgid "{enter} ask again · {esc} close"
+msgstr "{enter} perguntar de novo · {esc} fechar"
+
+#: src/ui/ask.rs
+#, rust-format
 msgid "{enter} ask · {esc} close"
 msgstr "{enter} perguntar · {esc} fechar"
 
@@ -4170,6 +4272,13 @@ msgstr "{enter} refinar · {esc} fechar"
 #, rust-format
 msgid "{names}, schema only"
 msgstr "{names}, só o esquema"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{n} remembered reading"
+msgid_plural "{n} remembered readings"
+msgstr[0] "{n} interpretação lembrada"
+msgstr[1] "{n} interpretações lembradas"
 
 #: src/ui/ask.rs
 #, rust-format
@@ -4211,6 +4320,11 @@ msgstr "{tables} e {names}"
 #, rust-format
 msgid "{tables} and {names}, schema only"
 msgstr "{tables} e {names}, só o esquema"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "{what}, {readings}"
+msgstr "{what}, {readings}"
 
 #. Translators: {tokens} is a count shortened as "1.1K".
 #: src/ui/ask.rs
@@ -5758,11 +5872,6 @@ msgstr ""
 "as alterações esperam {key}; os arquivos .duckdb mudam no lugar, em uma "
 "transação"
 
-#: src/ui/connect_dialog/terminal.rs src/ui/export.rs src/ui/group_list.rs
-#: src/ui/structure.rs src/ui/workspace.rs
-msgid "choose"
-msgstr "selecionar"
-
 #: src/ui/connect_dialog/terminal.rs
 msgid "connect"
 msgstr "conectar"
@@ -7050,7 +7159,7 @@ msgstr "não depois de uma gravação"
 msgid "not connected"
 msgstr "não conectado"
 
-#: src/ui/export.rs
+#: src/ui/export.rs src/ui/references.rs
 msgid "not counted"
 msgstr "não contado"
 
@@ -7999,6 +8108,14 @@ msgstr "{table} só tem a coluna da chave"
 #, rust-format
 msgid "{table} matching \"{text}\""
 msgstr "{table} correspondendo a “{text}”"
+
+#: src/ui/keys.rs
+msgid "No foreign key that points at this table is known"
+msgstr "Nenhuma chave estrangeira conhecida aponta para esta tabela"
+
+#: src/ui/keys.rs
+msgid "No row can point at this one"
+msgstr "Nenhuma linha pode apontar para esta"
 
 #: src/ui/keys.rs
 msgid "Row yanked"
@@ -9428,6 +9545,44 @@ msgid "{n} more"
 msgid_plural "{n} more"
 msgstr[0] "mais {n}"
 msgstr[1] "mais {n}"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "Referenced by {n} table"
+msgid_plural "Referenced by {n} tables"
+msgstr[0] "Referenciada por {n} tabela"
+msgstr[1] "Referenciada por {n} tabelas"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "Show all {n}"
+msgid_plural "Show all {n}"
+msgstr[0] "Mostrar todas as {n}"
+msgstr[1] "Mostrar todas as {n}"
+
+#: src/ui/references.rs
+msgid "counting"
+msgstr "contando"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "more than {n} row"
+msgid_plural "more than {n} rows"
+msgstr[0] "mais de {n} linha"
+msgstr[1] "mais de {n} linhas"
+
+#: src/ui/references.rs
+msgid "no permission"
+msgstr "sem permissão"
+
+#: src/ui/references.rs
+msgid "too slow to count"
+msgstr "lento demais para contar"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "{table} by {columns}, {count}"
+msgstr "{table} por {columns}, {count}"
 
 #: src/ui/review.rs
 msgid "Copied SQL"

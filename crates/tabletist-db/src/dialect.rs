@@ -1452,10 +1452,23 @@ impl Dialect {
     }
 
     /// `classes` as for [`Dialect::select_rows`].
-    pub fn count_rows(self, query: &RowQuery, classes: &[(String, ColumnClass)]) -> Result<Sql> {
+    /// With `most`, the count stops at that many rows: the database reads
+    /// no further once it has found them.
+    pub fn count_rows(
+        self,
+        query: &RowQuery,
+        classes: &[(String, ColumnClass)],
+        most: Option<u64>,
+    ) -> Result<Sql> {
         let mut binds = Binds::default();
-        let mut text = format!("SELECT count(*) FROM {}", self.qualified(&query.object));
-        text.push_str(&self.where_clause(query, classes, &mut binds)?);
+        let table = self.qualified(&query.object);
+        let kept = self.where_clause(query, classes, &mut binds)?;
+        let text = match most {
+            None => format!("SELECT count(*) FROM {table}{kept}"),
+            Some(most) => {
+                format!("SELECT count(*) FROM (SELECT 1 FROM {table}{kept} LIMIT {most}) AS found")
+            }
+        };
         Ok(Sql {
             text,
             params: binds.params,
@@ -1707,7 +1720,7 @@ mod tests {
              AND `paid` = TRUE ORDER BY `id` DESC LIMIT 101 OFFSET 0"
         );
         let count = Dialect::BigQuery
-            .count_rows(&q, &classes)
+            .count_rows(&q, &classes, None)
             .expect("a test's filters read");
         assert!(
             count
@@ -2110,7 +2123,7 @@ mod tests {
             );
             // The count asks the same.
             let count = dialect
-                .count_rows(&q, &binary)
+                .count_rows(&q, &binary, None)
                 .expect("a test's filters read");
             assert!(count.text.ends_with(&format!("WHERE {id} IN (?, ?)")));
             // Without the page's.
@@ -2329,7 +2342,7 @@ mod tests {
         }];
         q.offset = 300;
         let sql = Dialect::Sqlite
-            .count_rows(&q, &[])
+            .count_rows(&q, &[], None)
             .expect("a test's filters read");
         assert_eq!(
             sql.text,

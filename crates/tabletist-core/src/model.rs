@@ -327,6 +327,20 @@ pub enum Action {
         tab: ConnTabId,
         id: TabId,
     },
+    /// Show the keys that point at the selected row of the tab `id`, in
+    /// the row panel, and put the keyboard on the first.
+    ShowReferences {
+        tab: ConnTabId,
+        id: TabId,
+    },
+    /// Open or close the row panel's list of the keys that point at its
+    /// row.
+    ToggleReferences(ConnTabId),
+    /// List every key that points at the tab's rows, not the first few.
+    ShowEveryReference {
+        tab: ConnTabId,
+        id: TabId,
+    },
     /// Follow the foreign key of the selected cell's column (`gd`).
     FollowSelectedKey {
         tab: ConnTabId,
@@ -1160,6 +1174,31 @@ pub enum Action {
         sql_tab: TabId,
         table: tabletist_db::ObjectRef,
     },
+    /// Point the assistant's question at its next choice, or with `back`
+    /// the one before, wrapping.
+    MoveChoice {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        back: bool,
+    },
+    /// Pick the question's choice `at`, or the one pointed at: it is
+    /// remembered for the connection and the request goes again.
+    Choose {
+        tab: ConnTabId,
+        sql_tab: TabId,
+        at: Option<usize>,
+    },
+    /// Drop the assistant's question: the field keeps its line.
+    DropQuestion {
+        tab: ConnTabId,
+        sql_tab: TabId,
+    },
+    /// Forget the reading of `phrase` remembered for the tab's
+    /// connection, or with none all of its readings.
+    ForgetReadings {
+        tab: ConnTabId,
+        phrase: Option<String>,
+    },
     /// Refine the suggested block: the Ask field opens with the request
     /// that brought it, and the answer takes its place.
     RefineAi {
@@ -1718,6 +1757,8 @@ pub struct Workspace {
     pub label_refused: Option<(TabId, String, crate::labels::Refused)>,
     /// Fold or unfold the row panel's documents on the next frame (`za`).
     pub fold_documents: Option<TabId>,
+    /// The row panel's list of the keys that point at its row.
+    pub references: crate::references::References,
     /// When the session last connected, in seconds since the Unix epoch
     /// (the connection bar's card says how long ago).
     pub connected_at: Option<u64>,
@@ -7130,6 +7171,60 @@ pub struct Ask {
     /// block's place, while the block is still the script's as it was
     /// suggested.
     pub refines: bool,
+    /// Where the answer goes, as the script stood when the field opened:
+    /// set as it opens (as it is sent, for a field that refines a block,
+    /// whose answer takes the block's place).
+    pub lands: Option<Landing>,
+}
+
+/// A place in the script as it stood when a request was sent: the byte
+/// `at` of `then`. `Debug` is written by hand and prints the script's
+/// length, not the script.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Landing {
+    pub at: usize,
+    pub then: String,
+}
+
+impl Landing {
+    /// Where `at` is in `now`, the script edited since: the same byte
+    /// where the edit came after it, moved by what the edit added or took
+    /// where it came before it, and the end of what the edit wrote where
+    /// the edit spans it.
+    pub fn in_script(&self, now: &str) -> usize {
+        let then = self.then.as_bytes();
+        let (at, now_bytes) = (self.at.min(then.len()), now.as_bytes());
+        let prefix = then
+            .iter()
+            .zip(now_bytes)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let most = then.len().min(now_bytes.len()) - prefix;
+        let suffix = then
+            .iter()
+            .rev()
+            .zip(now_bytes.iter().rev())
+            .take(most)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let moved = if at <= prefix {
+            at
+        } else if at >= then.len() - suffix {
+            at + now_bytes.len() - then.len()
+        } else {
+            now_bytes.len() - suffix
+        };
+        now.floor_char_boundary(moved)
+    }
+}
+
+impl std::fmt::Debug for Landing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Landing")
+            .field("at", &self.at)
+            .field("then_bytes", &self.then.len())
+            .finish()
+    }
 }
 
 impl Ask {
@@ -7143,6 +7238,7 @@ impl Ask {
             added: Vec::new(),
             picking: None,
             refines: false,
+            lands: None,
         }
     }
 }
@@ -7157,6 +7253,7 @@ impl std::fmt::Debug for Ask {
             .field("added", &self.added.len())
             .field("picking", &self.picking)
             .field("refines", &self.refines)
+            .field("lands", &self.lands)
             .finish()
     }
 }
@@ -7232,6 +7329,12 @@ pub enum AskPhase {
     },
     /// The assistant wrote no statement and said why.
     Said(String),
+    /// The assistant asked which reading of a phrase is meant; `picked`
+    /// is the choice the card points at.
+    Choosing {
+        question: Box<crate::assistant::ask::Question>,
+        picked: usize,
+    },
     /// The request brought no answer, and why.
     Failed(crate::backend::AskFailure),
 }
@@ -7248,6 +7351,11 @@ impl std::fmt::Debug for AskPhase {
                 .field("since", since)
                 .finish(),
             Self::Said(said) => f.debug_tuple("Said").field(&said.len()).finish(),
+            Self::Choosing { question, picked } => f
+                .debug_struct("Choosing")
+                .field("question", question)
+                .field("picked", picked)
+                .finish(),
             // A database's words can quote what it holds, and the rules'
             // can name a table.
             Self::Failed(AskFailure::Schema(said)) => {
@@ -7275,10 +7383,12 @@ impl std::fmt::Debug for AskPhase {
 /// by hand and prints lengths, not text.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Suggestion {
-    /// The block's bytes in `SqlTab::text`.
+    /// The block's bytes in `SqlTab::text`, with the `;` put after it
+    /// where it had none.
     pub range: std::ops::Range<usize>,
-    /// All the script gained: the newlines put before the block, and the
-    /// block. Discarding takes these bytes out again.
+    /// All the script gained: what was put before the block (newlines,
+    /// and a `;` for a statement before it that had none), and the block.
+    /// Discarding takes these bytes out again.
     pub added: std::ops::Range<usize>,
     /// The script as it was with the block in, to notice typing.
     pub with: String,
@@ -8019,6 +8129,7 @@ impl Workspace {
             review_refused: false,
             label_refused: None,
             fold_documents: None,
+            references: crate::references::References::default(),
             connected_at: None,
             used: std::time::Instant::now(),
             woken: false,
@@ -8475,6 +8586,39 @@ impl std::fmt::Debug for PasswordPrompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn landing(at: usize, then: &str) -> Landing {
+        Landing {
+            at,
+            then: then.into(),
+        }
+    }
+
+    #[test]
+    fn a_landing_follows_the_edits_made_around_it() {
+        let then = "select 1;\nselect 3;";
+        // After it: where it was.
+        assert_eq!(landing(9, then).in_script("select 1;\nselect 3; -- x"), 9);
+        // Before it: moved by what the edit added or took.
+        assert_eq!(
+            landing(9, then).in_script("-- top\nselect 1;\nselect 3;"),
+            16
+        );
+        assert_eq!(landing(9, then).in_script(&then[2..]), 7);
+        // Unchanged.
+        assert_eq!(landing(9, then).in_script(then), 9);
+        // An edit across it: the end of what the edit wrote.
+        assert_eq!(landing(9, then).in_script("select 1 + 1; select 3;"), 14);
+    }
+
+    #[test]
+    fn a_landing_never_falls_inside_a_character() {
+        let then = "select 'é';";
+        let now = "select 'éé';";
+        let at = landing(9, then).in_script(now);
+        assert!(now.is_char_boundary(at));
+        assert_eq!(landing(99, then).in_script(then), then.len());
+    }
 
     #[test]
     fn changed_is_the_first_pane_on_the_sheet_and_not_yet_on_the_terminal_s() {

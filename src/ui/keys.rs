@@ -804,6 +804,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             .any(|event| matches!(event, egui::Event::Key { pressed: true, .. }))
     });
     let mut actions = Vec::new();
+    // The list of what points at the row has the keys: its own go before
+    // the grid's, which has the same ones.
+    if !editing && app.dialog.is_none() {
+        reference_keys(app, ctx, &mut actions);
+    }
     // The chooser of what labels that picker's list is open beside it.
     // It has no field, and every key and letter of the frame is its own:
     // they are taken here, before the shortcuts below and before the
@@ -926,7 +931,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             if asking && on(input, Command::WhatIsSent, Scope::SqlEditor).fresh {
                 actions.push(Action::ShowWhatIsSent { tab, sql_tab });
             }
-            // Omarchy's card of what is sent, over the `ask>` line: its
+            // Omarchy's card of what is sent, under the `ask>` line: its
             // keys come before the line's letters.
             if asking && let Some(last) = sent_card_shows(app, tab, sql_tab) {
                 let keys = (&**keymap, layout);
@@ -2076,24 +2081,35 @@ fn suggestion_keys(
 /// request of `sql_tab`, while the card shows what it would send: the
 /// last one added, if any. `Some(None)` where the card shows and nothing
 /// was added; `None` where no card shows. Its keys are read then, and
-/// the line's letters otherwise.
+/// the line's letters otherwise. The flag says whether the readings are
+/// remembered; the last one whether the card is shown, not worked out
+/// again (as after `x` or `f`), when it only keeps the repeats of its
+/// keys from the line.
 fn sent_card_shows(
     app: &App,
     tab: ConnTabId,
     sql_tab: TabId,
-) -> Option<Option<tabletist_db::ObjectRef>> {
-    let ask = app
-        .workspace(tab)
-        .and_then(|workspace| workspace.sql_tab(sql_tab))
+) -> Option<(Option<tabletist_db::ObjectRef>, bool, bool)> {
+    use crate::model::WhatIsSent;
+    let workspace = app.workspace(tab)?;
+    let ask = workspace
+        .sql_tab(sql_tab)
         .and_then(|sql| sql.ask.as_ref())?;
-    let shown = matches!(ask.sent, Some(crate::model::WhatIsSent::Shown { .. }));
-    shown.then(|| ask.added.last().cloned())
+    let settled = match ask.sent {
+        Some(WhatIsSent::Shown { .. }) => true,
+        Some(WhatIsSent::Reading { .. }) => false,
+        _ => return None,
+    };
+    let remembered = !app.readings_of(&workspace.conn_id.0).is_empty();
+    Some((ask.added.last().cloned(), remembered, settled))
 }
 
 /// The keys of Omarchy's card of what is sent, read before the `ask>`
 /// line under it: its copy letter copies the body the card shows, its
 /// `+` lists the tables to add, and its `x` takes out `last`, the table
-/// added last (with none, `x` is the line's). Typed fresh, a key does
+/// added last (with none, `x` is the line's), and its `f` forgets the
+/// readings `remembered` for the connection (with none, `f` is the
+/// line's). Typed fresh, a key does
 /// its work; held, it does nothing more, though a slow frame may bring
 /// several of its repeats. Either way what it typed is the card's, not
 /// the request's. A frame that typed anything besides one of them, or
@@ -2102,14 +2118,34 @@ fn sent_card_keys(
     input: &mut egui::InputState,
     (tab, sql_tab): (ConnTabId, TabId),
     (keymap, layout): (&Keymap, Layout),
-    last: Option<tabletist_db::ObjectRef>,
+    (last, remembered, settled): (Option<tabletist_db::ObjectRef>, bool, bool),
     actions: &mut Vec<Action>,
 ) {
     let when = crate::keymap::When::SentCard;
+    // Fresh where a key went down that is not a repeat, or no key event
+    // came with the letter.
+    let downs = || {
+        input.events.iter().filter_map(|event| match event {
+            egui::Event::Key {
+                pressed: true,
+                repeat,
+                ..
+            } => Some(*repeat),
+            _ => None,
+        })
+    };
+    let fresh = downs().any(|repeat| !repeat) || downs().next().is_none();
+    // With nothing left to take out or forget, a fresh letter is the
+    // line's; the repeats of one that took the last are still the card's.
     let card = |text: &str| match prompt_letter(keymap, layout, when, text) {
-        Some(Command::RemoveAskTable) if last.is_none() => None,
+        _ if !settled && fresh => None,
+        Some(Command::RemoveAskTable) if last.is_none() && fresh => None,
+        Some(Command::ForgetReadings) if !remembered && fresh => None,
         Some(
-            command @ (Command::CopyAskPayload | Command::AddAskTable | Command::RemoveAskTable),
+            command @ (Command::CopyAskPayload
+            | Command::AddAskTable
+            | Command::RemoveAskTable
+            | Command::ForgetReadings),
         ) => Some(command),
         _ => None,
     };
@@ -2132,19 +2168,6 @@ fn sent_card_keys(
     if edits {
         return;
     }
-    // Fresh where a key went down that is not a repeat, or no key event
-    // came with the letter.
-    let downs = || {
-        input.events.iter().filter_map(|event| match event {
-            egui::Event::Key {
-                pressed: true,
-                repeat,
-                ..
-            } => Some(*repeat),
-            _ => None,
-        })
-    };
-    let fresh = downs().any(|repeat| !repeat) || downs().next().is_none();
     input
         .events
         .retain(|event| !matches!(event, egui::Event::Text(_)));
@@ -2162,6 +2185,7 @@ fn sent_card_keys(
             sql_tab,
             table,
         },
+        (Command::ForgetReadings, _) => Action::ForgetReadings { tab, phrase: None },
         _ => Action::CopyAskPayload { tab, sql_tab },
     });
 }
@@ -2171,6 +2195,53 @@ fn sent_card_keys(
 fn inserts_text(event: &egui::Event) -> bool {
     crate::ui::sql_text::is_typed(event)
         || matches!(event, egui::Event::Paste(text) if !text.is_empty())
+}
+
+/// The keys of the row panel's list of what points at its row, while it has
+/// the keyboard: the ones a field of the panel has. The letters step its
+/// lines, as the arrows do by themselves, and Esc gives the keyboard back
+/// to the rows, with the panel left as it is.
+fn reference_keys(app: &App, ctx: &egui::Context, actions: &mut Vec<Action>) {
+    let Some((tab, id)) = app.active_object() else {
+        return;
+    };
+    let Some(references) = app.workspace(tab).map(|workspace| &workspace.references) else {
+        return;
+    };
+    let stops = crate::ui::references::stops(references, (tab, id));
+    let focused = ctx.memory(|memory| memory.focused());
+    let Some(mut at) = stops.iter().position(|stop| Some(*stop) == focused) else {
+        return;
+    };
+    let (keymap, layout, scope) = (&app.keymap, app.layout(), Scope::Inspector);
+    let back = |input: &mut egui::InputState| {
+        asked(input, keymap, layout, Command::BackToGrid, scope, true).fresh
+    };
+    if ctx.input_mut(back) {
+        ctx.memory_mut(|memory| memory.surrender_focus(stops[at]));
+        actions.push(Action::GridKeys(tab));
+        return;
+    }
+    // A letter that ends a key of several is not the list's.
+    let waiting: String = ctx
+        .data(|data| data.get_temp(typed_id()))
+        .unwrap_or_default();
+    if !app.look.terminal || !waiting.is_empty() {
+        return;
+    }
+    let nothing = |_: crate::keymap::When| false;
+    for char in typed_chars(ctx) {
+        let read = keymap.typed(layout, scope, &nothing, &char.to_string());
+        if read != Typed::Command(Command::MoveField) {
+            return;
+        }
+        take_char(ctx, char);
+        at = match char {
+            'k' => at.saturating_sub(1),
+            _ => (at + 1).min(stops.len() - 1),
+        };
+        ctx.memory_mut(|memory| memory.request_focus(stops[at]));
+    }
 }
 
 /// The keys of the row panel's JSON tree, where the field `field` of the
@@ -2336,6 +2407,25 @@ fn editing_keys(
         }
         let show = !object.edits.reviewing;
         actions.push(Action::ReviewEdits { tab, id, show });
+    }
+    // What points at the row, in the looks that have a chord for it: from
+    // the rows, a field of the panel or one of its buttons, where no text
+    // is typed. Not over an open editor, and not in a frame that brings a
+    // click, for the inspector's reasons below.
+    let point = |input: &mut egui::InputState| {
+        let clicked = input
+            .events
+            .iter()
+            .any(|event| matches!(event, egui::Event::PointerButton { .. }));
+        on(input, Command::ShowReferences, Scope::Grid, normal).fresh && !clicked
+    };
+    if !open
+        && !visual
+        && object.view == crate::model::ObjectView::Data
+        && ctx.input_mut(point)
+        && let Some(why) = show_references(workspace, (tab, id), actions)
+    {
+        crate::ui::toast::say(ctx, &app.look.label(&why.say(app.locale)));
     }
     // The inspector's chord puts the keyboard on the row's fields in the
     // row panel, which it shows: from wherever the table's rows show,
@@ -2722,6 +2812,30 @@ fn filter_by_cell(
     }
 }
 
+/// Shows the keys that point at the selected row of the table `id`. Returns
+/// why not, to be said, where there is none to show.
+fn show_references(
+    workspace: &Workspace,
+    (tab, id): (ConnTabId, TabId),
+    actions: &mut Vec<Action>,
+) -> Option<crate::i18n::Msgid> {
+    let object = workspace.object_tab(id)?;
+    let structure = object.structure.value.as_ref()?;
+    object.selection?;
+    let row = workspace.references.row.as_ref();
+    if row.is_some_and(|row| row.at.tab == id && !row.keys.is_empty()) {
+        actions.push(Action::ShowReferences { tab, id });
+        return None;
+    }
+    let dialect = workspace.driver.dialect()?;
+    let none = structure.referenced_by.is_empty() || !crate::references::listed(dialect);
+    Some(if none {
+        crate::i18n::msgid("No foreign key that points at this table is known")
+    } else {
+        crate::i18n::msgid("No row can point at this one")
+    })
+}
+
 /// Whether a visual selection holds `command` back: what changes or
 /// follows one cell or one row, and what copies one row. The moves, the
 /// inspector's show and hide, a save, a discard, Review SQL, a reload, the
@@ -2748,6 +2862,7 @@ fn held_back(command: Command) -> bool {
             | Command::PutRowAbove
             | Command::DeleteRow
             | Command::OpenReferencedRow
+            | Command::ShowReferences
             | Command::FilterByValue
             | Command::FilterOutValue
             | Command::ShowSavedRow
@@ -3740,6 +3855,7 @@ fn letters(
                             | Command::PutRowAbove
                             | Command::FilterByValue
                             | Command::FilterOutValue
+                            | Command::ShowReferences
                     )
             )
         })
@@ -4187,6 +4303,11 @@ fn letters(
                         actions.push(Action::OpenHolders { tab, id, row });
                     }
                     None => actions.push(Action::FollowSelectedKey { tab, object_tab }),
+                }
+            }
+            (Some(Command::ShowReferences), Some(id)) if rows_show && !tree && alone => {
+                if let Some(why) = show_references(workspace, (tab, id), actions) {
+                    crate::ui::toast::say(ctx, &app.look.label(&why.say(app.locale)));
                 }
             }
             // The table filtered by the cursor's cell, or without it. Not

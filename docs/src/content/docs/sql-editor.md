@@ -195,13 +195,26 @@ typed), or is what you typed already, :key[Enter] stays a line break.
 
 ## Ask
 
-**Ask**:look[ (Cmd/Ctrl+K; Ctrl+K in the Omarchy look)]{all}:look[ (:key[Mod+K])]{mac win linux}:look[ (:key[Ctrl+K], with the keyboard in the script)]{omarchy} opens a line :look[under the toolbar (in the Omarchy look, an `ask>` line at the foot of the editor)]{all}:look[under the toolbar]{mac win linux}:look[at the foot of the editor, `ask>`,]{omarchy} where you describe the
-query you want in plain words. :key[Enter] sends it to the assistant, and :key[Esc]
-closes the line, or cancels a request that is still out. The answer is
-written under your script as a block marked in green, with a sentence
-saying what it does and what the assistant assumed. A reading that is
-only a guess is marked as one. Nothing runs by itself, and the script
-you had is not changed.
+**Ask**:look[ (Cmd/Ctrl+K; Ctrl+K in the Omarchy look)]{all}:look[ (:key[Mod+K])]{mac win linux}:look[ (:key[Ctrl+K], with the keyboard in the script)]{omarchy} opens a line :look[in the script, under the last line of the statement your cursor is in (in the Omarchy look, an `ask>` line)]{all}:look[in the script, under the last line of the statement your cursor is in,]{mac win linux}:look[in the script, `ask>`, under the last line of the statement your cursor is in,]{omarchy} where you describe the
+query you want in plain words. The lines after it move down to make room
+for it, and come back when it closes. :key[Enter] sends it to the
+assistant, and :key[Esc] closes the line, or cancels a request that is
+still out. The answer is written where the line stood: after that
+statement, wherever your cursor has gone since, after an empty line
+(under the script when that statement is the last), as a block marked
+in green. A card under the block says what
+it does and what the assistant assumed, and the lines after the block
+move down to make room for it. A reading that is only a guess is marked
+as one. Nothing runs by itself, and the script you had is not changed.
+
+Your request goes above the block as a comment: `-- ✦ ` and what you
+asked, with a bar beside it. It stays when you accept the block and goes
+when you discard it. Until you accept the block, neither is saved. Once
+you do, the request is part of the script: it is saved with it,
+deleted and undone like any other line, and sent with it, to the
+assistant too. Ask's key on such a line opens the line with that request
+in it, as a new request (on the request of a block still waiting, it
+refines that block).
 
 :look[On macOS, Windows and Linux a **Context** line under the field names the tables your words and your script mention.]{all}:look[A **Context** line under the field names the tables your words and your script mention.]{mac win linux} What is sent is your request, the whole script in the editor, and the
 schema: the columns and keys of the tables you name, and the names of
@@ -244,19 +257,41 @@ With a block showing:
 | :key[Esc] | Discard: the script is as it was |
 
 While a block the assistant says changes data is waiting, **Run** and
-**Run all** leave it out. Where the last statement of your script has
-no `;`, one goes on a line of its own before the block, and comes out
-with it when you discard.
+**Run all** leave it out, and run the statements before and after it.
+Where the statement before the block has no `;`, one goes on a line of
+its own before the block, and comes out with it when you discard. A
+block that lands before more of your script gets a `;` after it where
+the assistant wrote none, and a line break where it ends in a `--`
+comment, so it never runs into the statement after it. A block under
+the script is written as the assistant wrote it.
 
 Typing in the script accepts the block too, and one undo takes it out
 again. :look[The card's **Accept**, **Accept and run** and **Discard** do the same (on macOS, Windows and Linux).]{all}:look[The card's **Accept**, **Accept and run** and **Discard** do the same.]{mac win linux}
 
 **Refine**:look[ (**Refine…** on the card, or Ask's key while the block shows; Ctrl+K in the Omarchy look)]{all}:look[ (**Refine…** on the card, or :key[Mod+K] while the block shows)]{mac win linux}:look[ (:key[Ctrl+K] while the block shows, which turns the line into `refine>`)]{omarchy}
-opens the line with the request that brought the block, to change it.
+opens the line under the block, with the request that brought it, to
+change it.
 The block stays in the script and goes with it. :key[Enter] sends, and
-the answer takes the block's place; :key[Esc] closes the line and leaves
+the answer takes the block's place, with your new request under the
+earlier one; :key[Esc] closes the line and leaves
 the block as it was. A block you typed in meanwhile is yours, and the
-answer goes under it.
+answer goes after the statement your cursor was in when you sent the
+request, as a new answer does.
+
+### When the assistant asks
+
+Where a word of the request reads two ways (*published* could be the
+publication date or the day the row was added), the assistant asks
+which one you mean instead of writing a statement, and nothing lands in
+the script. Pick a reading with :look[:key[Up] and :key[Down] (`j` and `k` in the Omarchy look) and :key[Enter], or on macOS, Windows and Linux with **Continue** or a click on the reading]{all}:look[:key[Up] and :key[Down] then :key[Enter] or **Continue**, or a click on the reading]{mac win linux}:look[`j` and `k` then :key[Enter]]{omarchy}: the same request goes again
+with your pick. :key[Esc] drops the question and gives you the line
+back, to say it in other words.
+
+The pick is remembered for the connection, on this computer, and goes
+with its later requests, so the assistant does not ask again. An answer
+that leans on it marks its reading *remembered*, and what is sent counts
+the readings that go. :look[To forget one, use the × on its chip (on macOS, Windows and Linux); to forget them all, **Forget** in what is sent (`f` there in the Omarchy look).]{all}:look[To forget one, use the × on its chip; to forget them all, **Forget** in what is sent.]{mac win linux}:look[To forget them, `f` in what is sent forgets them all.]{omarchy}
+Readings go with the schema: never a value of your tables.
 
 Ask needs the assistant set up in
 [Settings › AI assistant](/tabletist/settings-window/): until a key is

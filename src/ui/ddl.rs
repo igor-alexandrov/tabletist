@@ -677,7 +677,8 @@ impl Lines<'_> {
         let digit = role.width(ui.ctx(), look.faces, "0");
         let gutter = (digits as f32 * digit + 14.0 + 8.0).ceil().max(52.0);
         let top = 10.0;
-        let mut layouter = sql_text::layouter(look, palette, self.dialect, self.id, false);
+        let mut layouter =
+            sql_text::layouter(look, palette, self.dialect, self.id, false, Vec::new());
         let galley = layouter(ui, &text, f32::INFINITY);
         let text_pane = Rect::from_min_max(pos2(rect.left() + gutter, rect.top()), rect.max);
         let mut child = ui.new_child(UiBuilder::new().id_salt(self.id).max_rect(text_pane));
@@ -1176,7 +1177,8 @@ impl Field<'_> {
         }
         ui.data_mut(|data| data.insert_temp(had, has));
         let font = role.font_id(look.faces);
-        let mut layouter = sql_text::layouter(look, palette, self.dialect, self.id, false);
+        let mut layouter =
+            sql_text::layouter(look, palette, self.dialect, self.id, false, Vec::new());
         // A link to a part asked for its line at the top: where the code's
         // own rows lay it.
         let jump: Option<usize> = ui.data_mut(|data| data.remove_temp(self.id.with("jump")));
