@@ -148,8 +148,8 @@ msgstr[1] "{n} байта"
 msgstr[2] "{n} байт"
 
 #: crates/tabletist-core/src/export_sheet.rs crates/tabletist-core/src/i18n.rs
-#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/sql_results.rs
-#: src/ui/workspace.rs
+#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/references.rs
+#: src/ui/sql_results.rs src/ui/workspace.rs
 #, rust-format
 msgid "{n} row"
 msgid_plural "{n} rows"
@@ -2194,6 +2194,10 @@ msgstr "Показать подробности выбранного вызов�
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show the structure"
 msgstr "Показать структуру"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show what points at the row"
+msgstr "Показать, что ссылается на строку"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Show where the selected agent works"
@@ -7212,7 +7216,7 @@ msgstr "не после записи"
 msgid "not connected"
 msgstr "нет подключения"
 
-#: src/ui/export.rs
+#: src/ui/export.rs src/ui/references.rs
 msgid "not counted"
 msgstr "не подсчитано"
 
@@ -8174,6 +8178,14 @@ msgstr "В {table} есть только ключевой столбец"
 #, rust-format
 msgid "{table} matching \"{text}\""
 msgstr "{table} по запросу «{text}»"
+
+#: src/ui/keys.rs
+msgid "No foreign key that points at this table is known"
+msgstr "Внешних ключей, которые ссылаются на эту таблицу, не известно"
+
+#: src/ui/keys.rs
+msgid "No row can point at this one"
+msgstr "На эту строку не может ссылаться ни одна другая"
 
 #: src/ui/keys.rs
 msgid "Row yanked"
@@ -9662,6 +9674,47 @@ msgid_plural "{n} more"
 msgstr[0] "ещё {n}"
 msgstr[1] "ещё {n}"
 msgstr[2] "ещё {n}"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "Referenced by {n} table"
+msgid_plural "Referenced by {n} tables"
+msgstr[0] "Ссылается {n} таблица"
+msgstr[1] "Ссылаются {n} таблицы"
+msgstr[2] "Ссылаются {n} таблиц"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "Show all {n}"
+msgid_plural "Show all {n}"
+msgstr[0] "Показать все {n}"
+msgstr[1] "Показать все {n}"
+msgstr[2] "Показать все {n}"
+
+#: src/ui/references.rs
+msgid "counting"
+msgstr "идёт подсчёт"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "more than {n} row"
+msgid_plural "more than {n} rows"
+msgstr[0] "больше {n} строки"
+msgstr[1] "больше {n} строк"
+msgstr[2] "больше {n} строк"
+
+#: src/ui/references.rs
+msgid "no permission"
+msgstr "нет прав"
+
+#: src/ui/references.rs
+msgid "too slow to count"
+msgstr "слишком долго считать"
+
+#: src/ui/references.rs
+#, rust-format
+msgid "{table} by {columns}, {count}"
+msgstr "{table} по {columns}, {count}"
 
 #: src/ui/review.rs
 msgid "Copied SQL"

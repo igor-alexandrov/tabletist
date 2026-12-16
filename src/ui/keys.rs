@@ -804,6 +804,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             .any(|event| matches!(event, egui::Event::Key { pressed: true, .. }))
     });
     let mut actions = Vec::new();
+    // The list of what points at the row has the keys: its own go before
+    // the grid's, which has the same ones.
+    if !editing && app.dialog.is_none() {
+        reference_keys(app, ctx, &mut actions);
+    }
     // The chooser of what labels that picker's list is open beside it.
     // It has no field, and every key and letter of the frame is its own:
     // they are taken here, before the shortcuts below and before the
@@ -2192,6 +2197,53 @@ fn inserts_text(event: &egui::Event) -> bool {
         || matches!(event, egui::Event::Paste(text) if !text.is_empty())
 }
 
+/// The keys of the row panel's list of what points at its row, while it has
+/// the keyboard: the ones a field of the panel has. The letters step its
+/// lines, as the arrows do by themselves, and Esc gives the keyboard back
+/// to the rows, with the panel left as it is.
+fn reference_keys(app: &App, ctx: &egui::Context, actions: &mut Vec<Action>) {
+    let Some((tab, id)) = app.active_object() else {
+        return;
+    };
+    let Some(references) = app.workspace(tab).map(|workspace| &workspace.references) else {
+        return;
+    };
+    let stops = crate::ui::references::stops(references, (tab, id));
+    let focused = ctx.memory(|memory| memory.focused());
+    let Some(mut at) = stops.iter().position(|stop| Some(*stop) == focused) else {
+        return;
+    };
+    let (keymap, layout, scope) = (&app.keymap, app.layout(), Scope::Inspector);
+    let back = |input: &mut egui::InputState| {
+        asked(input, keymap, layout, Command::BackToGrid, scope, true).fresh
+    };
+    if ctx.input_mut(back) {
+        ctx.memory_mut(|memory| memory.surrender_focus(stops[at]));
+        actions.push(Action::GridKeys(tab));
+        return;
+    }
+    // A letter that ends a key of several is not the list's.
+    let waiting: String = ctx
+        .data(|data| data.get_temp(typed_id()))
+        .unwrap_or_default();
+    if !app.look.terminal || !waiting.is_empty() {
+        return;
+    }
+    let nothing = |_: crate::keymap::When| false;
+    for char in typed_chars(ctx) {
+        let read = keymap.typed(layout, scope, &nothing, &char.to_string());
+        if read != Typed::Command(Command::MoveField) {
+            return;
+        }
+        take_char(ctx, char);
+        at = match char {
+            'k' => at.saturating_sub(1),
+            _ => (at + 1).min(stops.len() - 1),
+        };
+        ctx.memory_mut(|memory| memory.request_focus(stops[at]));
+    }
+}
+
 /// The keys of the row panel's JSON tree, where the field `field` of the
 /// table on screen has it: they are left for the tree to answer as it is
 /// drawn (`json_view::ask`). On the field itself, the key that goes into
@@ -2355,6 +2407,25 @@ fn editing_keys(
         }
         let show = !object.edits.reviewing;
         actions.push(Action::ReviewEdits { tab, id, show });
+    }
+    // What points at the row, in the looks that have a chord for it: from
+    // the rows, a field of the panel or one of its buttons, where no text
+    // is typed. Not over an open editor, and not in a frame that brings a
+    // click, for the inspector's reasons below.
+    let point = |input: &mut egui::InputState| {
+        let clicked = input
+            .events
+            .iter()
+            .any(|event| matches!(event, egui::Event::PointerButton { .. }));
+        on(input, Command::ShowReferences, Scope::Grid, normal).fresh && !clicked
+    };
+    if !open
+        && !visual
+        && object.view == crate::model::ObjectView::Data
+        && ctx.input_mut(point)
+        && let Some(why) = show_references(workspace, (tab, id), actions)
+    {
+        crate::ui::toast::say(ctx, &app.look.label(&why.say(app.locale)));
     }
     // The inspector's chord puts the keyboard on the row's fields in the
     // row panel, which it shows: from wherever the table's rows show,
@@ -2741,6 +2812,30 @@ fn filter_by_cell(
     }
 }
 
+/// Shows the keys that point at the selected row of the table `id`. Returns
+/// why not, to be said, where there is none to show.
+fn show_references(
+    workspace: &Workspace,
+    (tab, id): (ConnTabId, TabId),
+    actions: &mut Vec<Action>,
+) -> Option<crate::i18n::Msgid> {
+    let object = workspace.object_tab(id)?;
+    let structure = object.structure.value.as_ref()?;
+    object.selection?;
+    let row = workspace.references.row.as_ref();
+    if row.is_some_and(|row| row.at.tab == id && !row.keys.is_empty()) {
+        actions.push(Action::ShowReferences { tab, id });
+        return None;
+    }
+    let dialect = workspace.driver.dialect()?;
+    let none = structure.referenced_by.is_empty() || !crate::references::listed(dialect);
+    Some(if none {
+        crate::i18n::msgid("No foreign key that points at this table is known")
+    } else {
+        crate::i18n::msgid("No row can point at this one")
+    })
+}
+
 /// Whether a visual selection holds `command` back: what changes or
 /// follows one cell or one row, and what copies one row. The moves, the
 /// inspector's show and hide, a save, a discard, Review SQL, a reload, the
@@ -2767,6 +2862,7 @@ fn held_back(command: Command) -> bool {
             | Command::PutRowAbove
             | Command::DeleteRow
             | Command::OpenReferencedRow
+            | Command::ShowReferences
             | Command::FilterByValue
             | Command::FilterOutValue
             | Command::ShowSavedRow
@@ -3759,6 +3855,7 @@ fn letters(
                             | Command::PutRowAbove
                             | Command::FilterByValue
                             | Command::FilterOutValue
+                            | Command::ShowReferences
                     )
             )
         })
@@ -4206,6 +4303,11 @@ fn letters(
                         actions.push(Action::OpenHolders { tab, id, row });
                     }
                     None => actions.push(Action::FollowSelectedKey { tab, object_tab }),
+                }
+            }
+            (Some(Command::ShowReferences), Some(id)) if rows_show && !tree && alone => {
+                if let Some(why) = show_references(workspace, (tab, id), actions) {
+                    crate::ui::toast::say(ctx, &app.look.label(&why.say(app.locale)));
                 }
             }
             // The table filtered by the cursor's cell, or without it. Not

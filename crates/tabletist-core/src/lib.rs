@@ -41,6 +41,7 @@ pub mod password_command;
 pub mod paths;
 pub mod plan_view;
 pub mod recents;
+pub mod references;
 pub mod relay;
 pub mod review;
 pub mod scripts;

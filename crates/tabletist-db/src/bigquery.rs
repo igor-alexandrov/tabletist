@@ -757,9 +757,9 @@ impl Adapter for Conn {
         self.stream_read(text, batch, to, stop).await
     }
 
-    async fn count_rows(&self, query: &RowQuery) -> Result<u64> {
+    async fn count_rows(&self, query: &RowQuery, most: Option<u64>) -> Result<u64> {
         let classes = self.column_classes(query).await?;
-        let sql = Dialect::BigQuery.count_rows(query, &classes)?;
+        let sql = Dialect::BigQuery.count_rows(query, &classes, most)?;
         let (_, rows, _) = self.query(&sql.text, &[], 1, None).await?;
         rows.first()
             .and_then(|row| row.first())

@@ -66,7 +66,7 @@ pub use dialect::{
 pub use duck::{FILE_COPY, FILE_POSITION, FileFacts, FilesRead, Unedited, set_extension_directory};
 pub use error::{Error, Named, PasswordCommandFailure, Result, SshStage, Unsaved};
 pub use lookup::{Lookup, LookupPage, LookupPart, LookupRow, Matched};
-pub use query::{Filter, FilterOp, Positions, RowPage, RowQuery, Sort, SortDir};
+pub use query::{Counted, Filter, FilterOp, Positions, RowPage, RowQuery, Sort, SortDir};
 pub use script::{
     ColumnOrigin, Origin, ResultTable, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome,
     StatementResult, StopFlag, TableOrigin,
@@ -727,13 +727,28 @@ impl Connection {
     }
 
     pub async fn count_rows(&self, query: &RowQuery) -> Result<u64> {
+        self.count(query, None).await
+    }
+
+    /// How many rows of `query`'s table its filters keep, counted no
+    /// further than `most`: a count whose answer is read, not added up,
+    /// need not read a large table to its end.
+    pub async fn count_up_to(&self, query: &RowQuery, most: u64) -> Result<Counted> {
+        let found = self.count(query, Some(most.saturating_add(1))).await?;
+        Ok(Counted {
+            rows: found.min(most),
+            more: found > most,
+        })
+    }
+
+    async fn count(&self, query: &RowQuery, most: Option<u64>) -> Result<u64> {
         match &self.inner {
-            Inner::Sqlite(conn) => conn.count_rows(query).await,
-            Inner::Postgres(conn) => conn.count_rows(query).await,
-            Inner::MySql(conn) => conn.count_rows(query).await,
-            Inner::BigQuery(conn) => conn.count_rows(query).await,
-            Inner::Redis(conn) => conn.count_rows(query).await,
-            Inner::Files(conn) => conn.count_rows(query).await,
+            Inner::Sqlite(conn) => conn.count_rows(query, most).await,
+            Inner::Postgres(conn) => conn.count_rows(query, most).await,
+            Inner::MySql(conn) => conn.count_rows(query, most).await,
+            Inner::BigQuery(conn) => conn.count_rows(query, most).await,
+            Inner::Redis(conn) => conn.count_rows(query, most).await,
+            Inner::Files(conn) => conn.count_rows(query, most).await,
         }
     }
 

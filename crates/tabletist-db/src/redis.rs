@@ -1102,7 +1102,7 @@ impl Adapter for Conn {
         Err(Error::Unsupported(NO_SQL))
     }
 
-    async fn count_rows(&self, _query: &RowQuery) -> Result<u64> {
+    async fn count_rows(&self, _query: &RowQuery, _most: Option<u64>) -> Result<u64> {
         Err(Error::Unsupported(NO_SQL))
     }
 

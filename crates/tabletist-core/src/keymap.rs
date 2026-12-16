@@ -705,6 +705,7 @@ commands! {
     DeleteSelection = "delete_selection",
     LeaveVisual = "leave_visual",
     OpenReferencedRow = "open_referenced_row",
+    ShowReferences = "show_references",
     ShowSavedRow = "show_saved_row",
     MoveInStructure = "move_in_structure",
     MoveInPlan = "move_in_plan",
@@ -1271,6 +1272,7 @@ impl Command {
             C::OpenReferencedRow => {
                 info(msgid("Open referenced row"), "Open referenced row", Editing)
             }
+            C::ShowReferences => info(msgid("Show what points at the row"), "", Editing),
             C::ShowSavedRow => info(
                 msgid("Show saved row in sorted position"),
                 "Show saved row in sorted position",
@@ -2599,6 +2601,14 @@ pub const BINDINGS: &[Binding] = {
         bind(C::SelectRowsOfCursor, ROWS, keys(&[k("shift+space")]), NONE),
         bind(C::SelectAllRows, ROWS, keys(&[k("cmd+a")]), NONE),
         bind(C::OpenReferencedRow, GRID, NONE, keys(&[k("gd")])),
+        // The way back, beside it: the keys that point at the row, in the
+        // row panel. From a field of the panel too.
+        bind(
+            C::ShowReferences,
+            CELLS,
+            keys(&[k("cmd+alt+r")]),
+            keys(&[k("gr")]),
+        ),
         bind(C::ShowSavedRow, GRID, NONE, keys(&[k("gs")])),
         // The Structure view of a table, which is the grid's tab with its
         // columns in the rows' place. Its cursor is on the line of a

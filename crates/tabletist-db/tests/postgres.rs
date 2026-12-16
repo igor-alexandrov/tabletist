@@ -4553,6 +4553,46 @@ async fn a_structure_lists_the_keys_that_point_at_its_table() {
     assert_eq!(orders.acts(), Some(tabletist_db::Acts::Deletes));
 }
 
+/// A partitioned table that has a key is listed once. And a partition of a
+/// table that is pointed at is pointed at by the same keys: its rows are
+/// the whole table's.
+#[tokio::test]
+async fn a_partition_lists_the_keys_that_point_at_the_whole_table() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let admin = admin().await;
+    admin
+        .batch_execute(
+            "DROP SCHEMA IF EXISTS refs_parts CASCADE; CREATE SCHEMA refs_parts;
+             SET search_path TO refs_parts;
+             CREATE TABLE orders (id int, year int, PRIMARY KEY (id, year))
+                 PARTITION BY LIST (year);
+             CREATE TABLE orders_2025 PARTITION OF orders FOR VALUES IN (2025);
+             CREATE TABLE orders_2026 PARTITION OF orders FOR VALUES IN (2026)
+                 PARTITION BY LIST (id);
+             CREATE TABLE orders_2026_1 PARTITION OF orders_2026 FOR VALUES IN (1);
+             CREATE TABLE lines (order_id int, year int,
+                 FOREIGN KEY (order_id, year) REFERENCES orders (id, year))
+                 PARTITION BY LIST (year);
+             CREATE TABLE lines_2025 PARTITION OF lines FOR VALUES IN (2025);
+             CREATE TABLE lines_2026 PARTITION OF lines FOR VALUES IN (2026)",
+        )
+        .await
+        .unwrap();
+    for table in ["orders", "orders_2025", "orders_2026", "orders_2026_1"] {
+        let object = ObjectRef::new("refs_parts", table);
+        let keys = connection.describe(&object).await.unwrap().referenced_by;
+        let said: Vec<_> = keys.iter().map(|key| key.table.as_str()).collect();
+        assert_eq!(said, ["lines"], "{table}");
+        assert_eq!(keys[0].columns, ["order_id", "year"], "{table}");
+    }
+    admin
+        .batch_execute("DROP SCHEMA refs_parts CASCADE")
+        .await
+        .unwrap();
+}
+
 /// The rows of the last statement of `outcome`.
 fn last_rows(outcome: &ScriptOutcome) -> &StatementOutcome {
     &outcome.results.last().expect("a statement ran").outcome

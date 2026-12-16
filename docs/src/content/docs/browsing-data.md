@@ -145,6 +145,33 @@ A foreign key has a link next to it that opens the row it points to.
 Under a UUIDv7 or a ULID the panel says when it was made, as
 [the grid](#the-data-grid) does under the pointer.
 
+### What points at a row
+
+Where foreign keys of other tables point at the table, a line at the foot
+of the row panel says how many: **Referenced by 3 tables**. Open it, or press
+:key[Mod+Alt+R]{omarchy="`gr`"}, for a line for each key, with the table, the
+key's columns and the number of rows that point at the selected row. Choose a
+line to open that table filtered to those rows. A key of the table to itself
+is listed too, and a table of another schema is named with it.
+
+Listing the keys asks the database for nothing. The rows are counted only
+while the list is open, once the selection has rested on a row:
+
+- A count stops at 1,000 rows and shows as **1,000+**.
+- A count that takes longer than two seconds is cancelled and shows as
+  **too slow to count**. PostgreSQL makes no index for a foreign key by
+  itself, so this is what a large table without one comes to. The line still
+  opens the rows.
+- Counts wait for everything else. A page you ask for while one runs stops
+  it, and it runs again afterwards. Moving to another row cancels it.
+- A table you have no permission to read says **no permission**.
+
+The first ten keys are listed and counted, and **Show all** lists the rest.
+The list starts closed on every connection, production included, and the
+counts are not kept in the history. It is there on PostgreSQL, MySQL,
+MariaDB and SQLite. A new row, and a row that holds a NULL where a key
+points, has nothing that points at it.
+
 ## Structure
 
 Switch a table from **Rows** to **Structure** to read its columns, indexes

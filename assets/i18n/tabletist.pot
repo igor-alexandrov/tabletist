@@ -76,8 +76,8 @@ msgid "{done} of {total} rows"
 msgstr ""
 
 #: crates/tabletist-core/src/export_sheet.rs crates/tabletist-core/src/i18n.rs
-#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/sql_results.rs
-#: src/ui/workspace.rs
+#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/references.rs
+#: src/ui/sql_results.rs src/ui/workspace.rs
 #, rust-format
 msgid "{n} row"
 msgid_plural "{n} rows"
@@ -1596,6 +1596,10 @@ msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Open referenced row"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Show what points at the row"
 msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs
@@ -6850,7 +6854,7 @@ msgstr ""
 msgid "counted as it runs"
 msgstr ""
 
-#: src/ui/export.rs
+#: src/ui/export.rs src/ui/references.rs
 msgid "not counted"
 msgstr ""
 
@@ -7924,6 +7928,14 @@ msgstr ""
 #: src/ui/keys.rs
 #, rust-format
 msgid "{connection} has no group of its own to rename"
+msgstr ""
+
+#: src/ui/keys.rs
+msgid "No foreign key that points at this table is known"
+msgstr ""
+
+#: src/ui/keys.rs
+msgid "No row can point at this one"
 msgstr ""
 
 #: src/ui/keys.rs
@@ -9292,6 +9304,44 @@ msgstr[1] ""
 #: src/ui/redis.rs
 #, rust-format
 msgid "Value of {key}"
+msgstr ""
+
+#: src/ui/references.rs
+msgid "too slow to count"
+msgstr ""
+
+#: src/ui/references.rs
+msgid "no permission"
+msgstr ""
+
+#: src/ui/references.rs
+msgid "counting"
+msgstr ""
+
+#: src/ui/references.rs
+#, rust-format
+msgid "more than {n} row"
+msgid_plural "more than {n} rows"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/references.rs
+#, rust-format
+msgid "Referenced by {n} table"
+msgid_plural "Referenced by {n} tables"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/references.rs
+#, rust-format
+msgid "Show all {n}"
+msgid_plural "Show all {n}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/references.rs
+#, rust-format
+msgid "{table} by {columns}, {count}"
 msgstr ""
 
 #: src/ui/review.rs

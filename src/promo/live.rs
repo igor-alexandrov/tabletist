@@ -290,6 +290,19 @@ impl Live {
                     .runtime
                     .block_on(opened(&self.connection, *session, command)?.count_rows(query)),
             }],
+            Command::CountUpTo {
+                session,
+                request,
+                query,
+                most,
+                ..
+            } => vec![Event::CountedUpTo {
+                session: *session,
+                request: *request,
+                result: self.runtime.block_on(
+                    opened(&self.connection, *session, command)?.count_up_to(query, *most),
+                ),
+            }],
             Command::Lookup {
                 session,
                 request,

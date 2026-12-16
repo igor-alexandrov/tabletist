@@ -408,6 +408,8 @@ pub fn show(
     let focus = workspace
         .object_tab(id)
         .and_then(|object| object.focus_field);
+    // And the first line of what points at the row, where it was asked for.
+    let keys = std::mem::take(&mut workspace.references.focus);
     let actions = draw(
         ui,
         paint,
@@ -415,7 +417,7 @@ pub fn show(
         workspace,
         around,
         editor.as_mut(),
-        focus,
+        (focus, keys),
     );
     if let Some(object) = workspace.object_tab_mut(id) {
         row_form::put_editor(object, editor);
@@ -424,7 +426,8 @@ pub fn show(
 }
 
 /// The panel itself. `editor` is the tab's editor where the panel draws
-/// it, and `focus` the column whose field takes the keyboard.
+/// it, and `focus` the column whose field takes the keyboard; with `keys`
+/// the first line of what points at the row does.
 fn draw(
     ui: &mut egui::Ui,
     paint: Paint,
@@ -432,7 +435,7 @@ fn draw(
     workspace: &mut Workspace,
     around: Around<'_>,
     editor: Option<&mut Editor>,
-    focus: Option<usize>,
+    (focus, keys): (Option<usize>, bool),
 ) -> Vec<Action> {
     let Paint {
         locale,
@@ -1168,11 +1171,18 @@ fn draw(
             } else {
                 1.0 + 12.0 + 32.0 + 8.0 + note + 12.0
             };
+            let foot =
+                Rect::from_min_max(pos2(full.left(), full.bottom() - footer_height), full.max);
+            // Over the footer, what points at the row; the fields have the
+            // rest.
+            let references = &workspace.references;
+            let pointed = object.map_or(0.0, |object| {
+                super::references::height(references, object, &look, foot.top() - top)
+            });
             let body = Rect::from_min_max(
                 pos2(full.left(), top),
-                pos2(full.right(), full.bottom() - footer_height),
+                pos2(full.right(), foot.top() - pointed),
             );
-            let foot = Rect::from_min_max(pos2(full.left(), body.bottom()), full.max);
             if source.table && fresh.is_some() {
                 let why = locked.as_deref();
                 let (drop, another) = new_row_footer(ui, foot, why, &look, &palette, locale);
@@ -1464,6 +1474,13 @@ fn draw(
                         }
                     }
                 });
+            // After the fields, as the keyboard comes to it.
+            if let Some(object) = object.filter(|_| pointed > 0.0) {
+                let place = Rect::from_min_max(body.left_bottom(), foot.right_top());
+                let asked =
+                    super::references::show(ui, paint, tab, object, references, place, keys);
+                actions.extend(asked);
+            }
             ending.append(&mut form.ending);
             // The field that was owed the keyboard was drawn and has it:
             // the reducer forgets the request. A field that was not drawn
