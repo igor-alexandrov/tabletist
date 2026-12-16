@@ -1,0 +1,36 @@
+# 0.11, #454: a swatch for rgb(), hsl() and oklch() values.
+title = "Tabletist 0.11"
+database = "Bookshop.sql"
+speak = false
+music = "none"
+camera = "still"
+backdrop = "dark"
+tempo = 120
+
+[intro]
+title = "See the colour"
+text = "Tabletist 0.11"
+beats = 3
+
+[[scene]]
+beats = 9
+focus = { rect = [300, 210, 1200, 560], zoom = 1.35, after = 1.0 }
+say = "rgb(), hsl() and oklch() colours now get a swatch."
+steps = [
+  { open = "genres" },
+  { hold = 2.2 },
+]
+
+[[scene]]
+beats = 8
+focus = { rect = [300, 210, 1200, 560], zoom = 1.35, after = 0.0 }
+say = "In the grid and the row panel too."
+steps = [
+  { click = "Poetry" },
+  { hold = 0.5 },
+  { command = "toggle_inspector" },
+  { hold = 1.6 },
+]
+
+[outro]
+beats = 5

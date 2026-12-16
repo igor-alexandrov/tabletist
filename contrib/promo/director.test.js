@@ -779,3 +779,54 @@ test("a still camera shows the whole window throughout", () => {
     assert.equal(c.y, HEIGHT / 2);
   }
 });
+
+test("a still camera zooms in on a shot's focus, from its after until its until, and back out", () => {
+  const events = [{ scene: 0, frame: 1, kind: "command", keys: "⌘F", rect }];
+  const scenes = [{ caption: null, beats: 8, focus: { rect: [600, 600, 1200, 750], zoom: 2, after: 1, until: 3 } }];
+  const timeline = schedule({ ...record(events, scenes), speak: false, camera: "still" });
+  const from = timeline.scenes[0].from;
+  const at = t => timeline.camera[Math.round(t * FPS)];
+  // Before its after, the whole window.
+  assert.equal(at(from + 0.9).zoom, 1);
+  // Well into it, the focus: its middle, at its zoom, kept inside the window.
+  const close = at(from + 2.9);
+  assert.ok(Math.abs(close.zoom - 2) < 0.02, `zoom ${close.zoom}`);
+  assert.ok(Math.abs(close.x - (WIDTH - WIDTH / 4)) < 2 && Math.abs(close.y - (HEIGHT - HEIGHT / 4)) < 2, JSON.stringify(close));
+  // Well after its until, the whole window again.
+  assert.ok(Math.abs(at(from + 3.9).zoom - 1) < 0.02, `zoom ${at(from + 3.9).zoom}`);
+  // A camera that follows takes no focus of its own: the director gets
+  // none, as the runner refuses one.
+  const following = schedule({ ...record(events, scenes), speak: false }).camera;
+  assert.ok(following.every(c => c.zoom < 1.9));
+});
+
+test("a focus with no until holds through its shot, and the outro shows the whole window", () => {
+  const events = [{ scene: 0, frame: 1, kind: "command", keys: "⌘F", rect }];
+  const scenes = [{ caption: null, beats: 6, focus: { rect: [0, 0, 300, 200], zoom: 1.5, after: 0 } }];
+  const timeline = schedule({ ...record(events, scenes), speak: false, camera: "still", outro: { beats: 4 } });
+  const close = timeline.camera[Math.round((timeline.scenes[0].to - 0.6) * FPS)];
+  assert.ok(Math.abs(close.zoom - 1.5) < 0.02, `zoom ${close.zoom}`);
+  assert.ok(Math.abs(timeline.camera[timeline.camera.length - 1].zoom - 1) < 0.02);
+});
+
+test("a video with no music is timed as a calm one, and makes no sound at all", () => {
+  const events = [
+    ...typing("SELECT"),
+    { scene: 0, frame: 10, kind: "click", rect, where: { x: 150, y: 110 } },
+  ];
+  const line = "Test reads every file to its end, and says which one won't read, and why.";
+  const said = { ...record(events, [{ say: line }]), speak: false };
+  assert.deepEqual(place({ ...said, music: "none" }).scenes, place({ ...said, music: "calm" }).scenes);
+  const silent = schedule({ ...said, music: "none" });
+  assert.deepEqual(silent.sounds, []);
+  assert.equal(silent.music, "none");
+});
+
+test("the timeline carries the backdrop and the outro's wallpaper", () => {
+  const events = [{ scene: 0, frame: 1, kind: "command", keys: "⌘F", rect }];
+  assert.equal(schedule(record(events)).backdrop, "plain");
+  assert.equal(schedule(record(events)).wallpaper, null);
+  const dressed = schedule({ ...record(events), backdrop: "dark", outro: { wallpaper: "/walls/lake.jpg" } });
+  assert.equal(dressed.backdrop, "dark");
+  assert.equal(dressed.wallpaper, "/walls/lake.jpg");
+});

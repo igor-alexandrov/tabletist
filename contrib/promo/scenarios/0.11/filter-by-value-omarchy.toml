@@ -1,0 +1,44 @@
+# 0.11, #455: filter a table by a cell's value.
+title = "Tabletist 0.11"
+database = "Bookshop.sql"
+speak = false
+music = "none"
+camera = "still"
+look = "omarchy"
+tempo = 120
+
+[intro]
+title = "Filter by a cell's value"
+text = "Tabletist 0.11"
+beats = 3
+
+[[scene]]
+beats = 9
+focus = { rect = [280, 100, 1200, 430], zoom = 1.35, after = 2.1 }
+say = "One key filters the table by the value under the cursor."
+steps = [
+  { open = "books" },
+  { hold = 0.3 },
+  { click = "A Field Guide to Fog" },
+  { hold = 0.3 },
+  { command = "move_column", key = "l", times = 2 },
+  { hold = 0.5 },
+  { command = "filter_by_value" },
+  { hold = 1.4 },
+]
+
+[[scene]]
+beats = 8
+focus = { rect = [280, 100, 1200, 430], zoom = 1.35, after = 0.0 }
+say = "Another filters a value out."
+steps = [
+  { click = "The Quiet Ledger" },
+  { hold = 0.6 },
+  { command = "filter_out_value" },
+  { hold = 1.4 },
+]
+
+[outro]
+# The wallpaper is Omarchy's own: the video is filmed on Omarchy, with its themes installed.
+wallpaper = "~/.local/share/omarchy/themes/retro-82/backgrounds/7-the-journey.webp"
+beats = 5

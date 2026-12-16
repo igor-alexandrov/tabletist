@@ -169,7 +169,8 @@
     const beat = 60 / record.tempo, bar = 4 * beat;
     const random = seeded(record.title);
     // A calm bed has no beat to land on: its scenes end when they are done.
-    const calm = record.music === "calm";
+    // A video with no music is timed as a calm one.
+    const calm = unhurried(record);
     const timed = [], scenes = [], voices = [];
     // When the last line read leaves the screen. Over a calm bed a line
     // read, of a card or a shot, shows once it has: the line is pushed at
@@ -372,6 +373,10 @@
     return all;
   }
 
+  // Whether the video is timed as a calm one: over a calm bed, or with
+  // no music at all.
+  const unhurried = record => record.music === "calm" || record.music === "none";
+
   // The lit area round a box: a little room on each side.
   const lit = (x0, y0, x1, y1) => ({ x0: x0 - 12, y0: y0 - 8, x1: x1 + 12, y1: y1 + 8, alpha: 1 });
 
@@ -396,6 +401,18 @@
       Math.min(...rects.map(r => r[0])), Math.min(...rects.map(r => r[1])),
       Math.max(...rects.map(r => r[2])), Math.max(...rects.map(r => r[3])),
     ];
+  }
+
+  // What the camera looks at for a scene's focus: the rect's middle at
+  // the focus's zoom, kept inside the window.
+  function zoomed({ rect: [x0, y0, x1, y1], zoom }) {
+    const half = { x: WIDTH / 2 / zoom, y: HEIGHT / 2 / zoom };
+    return {
+      x: clamp((x0 + x1) / 2, half.x, WIDTH - half.x),
+      y: clamp((y0 + y1) / 2, half.y, HEIGHT - half.y),
+      zoom,
+      area: lit(x0, y0, x1, y1),
+    };
   }
 
   // What the camera looks at to frame a cut's result: `rects` filling
@@ -487,8 +504,9 @@
   // let go and show the whole window. In each of `shots`, the cuts, it is
   // set straight on the cut's framing at its first frame, and pushes in.
   // A `still` camera shows the whole window throughout, with no drift:
-  // only the spotlight follows what is done.
-  function film(timed, outro, duration, hold = 0, away = [], shots = [], still = false) {
+  // only the spotlight follows what is done; but in each of `focus`, it
+  // springs in on the focus's view, and back out after it.
+  function film(timed, outro, duration, hold = 0, away = [], shots = [], still = false, focus = []) {
     const framed = timed.filter(e => e.rect);
     const acts = timed.filter(e => e.kind !== "point");
     let target = WHOLE;
@@ -515,7 +533,9 @@
       const since = ending ? null : quiet(acts, t);
       const settled = ending || since !== null;
       let want = null;
-      if (still || settled || t < hold) want = WHOLE;
+      const focused = ending ? null : focus.find(f => t >= f.from - 1e-9 && t < f.to - 1e-9);
+      if (focused) want = focused.view;
+      else if (still || settled || t < hold) want = WHOLE;
       else {
         const near = framed.filter(e => e.at > t - BEHIND && e.at <= t + LEAD + AHEAD);
         if (near.length) want = view(near.map(aim));
@@ -620,9 +640,20 @@
       if (!scene.beats || scene.slide) return [];
       return [{ from: scene.from, to: scene.to, view: result(timed.filter(e => e.scene === index), scene) }];
     });
-    // A still camera shows the whole window throughout, cuts and all.
+    // A still camera shows the whole window throughout, cuts and all,
+    // but where a shot has a focus: from its `after` until its `until`,
+    // in seconds from the shot's start, or until the shot's end.
     const still = record.camera === "still";
-    const { camera, spot } = film(timed, outro, duration, intro.to + beat / 2, slides, still ? [] : shots, still);
+    const focus = still
+      ? record.scenes.flatMap((said, index) => {
+        const f = said.focus;
+        if (!f) return [];
+        const scene = scenes[index];
+        const to = f.until == null ? scene.to : Math.min(scene.to, scene.from + f.until);
+        return [{ from: scene.from + f.after, to, view: zoomed(f) }];
+      })
+      : [];
+    const { camera, spot } = film(timed, outro, duration, intro.to + beat / 2, slides, still ? [] : shots, still, focus);
     const reel = scenes.some(scene => scene.beats);
     return {
       title: record.title,
@@ -644,7 +675,8 @@
       clicks: timed.filter(e => e.kind === "click").map(e => ({ at: e.at, x: e.where.x, y: e.where.y })),
       // A cut has no keycap: its label stands alone.
       keycaps: timed.filter(e => e.kind === "command" && !e.cut).map(e => ({ at: e.at, until: e.at + KEYCAP, keys: e.keys })),
-      sounds: sounds(timed, outro, slides.filter(card => !card.beats), seeded(`${record.title} keys`), reel, record.music === "calm"),
+      // A video with no music has no sound at all.
+      sounds: record.music === "none" ? [] : sounds(timed, outro, slides.filter(card => !card.beats), seeded(`${record.title} keys`), reel, record.music === "calm"),
       reel,
       cuts,
       voices: voices.filter(v => v.file).map(({ at, file, seconds, text }) => ({ at, file, seconds, text })),
@@ -653,6 +685,9 @@
       subtitles: reel && record.speak !== false ? [] : subtitles(voices),
       speak: record.speak !== false,
       music: record.music || "band",
+      // What the window stands on, and the picture behind the outro.
+      backdrop: record.backdrop || "plain",
+      wallpaper: (record.outro && record.outro.wallpaper) || null,
     };
   }
 

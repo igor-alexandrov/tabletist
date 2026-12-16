@@ -1,0 +1,41 @@
+# 0.11, #461: when a UUIDv7 or a ULID was made.
+title = "Tabletist 0.11"
+database = "Bookshop.sql"
+speak = false
+music = "none"
+camera = "still"
+look = "omarchy"
+tempo = 120
+
+[intro]
+title = "When was this id made?"
+text = "Tabletist 0.11"
+beats = 3
+
+[[scene]]
+beats = 10
+focus = { rect = [740, 120, 1200, 220], zoom = 1.7, after = 2.5 }
+say = "A UUIDv7 says when it was made."
+steps = [
+  { open = "orders" },
+  { hold = 0.3 },
+  { click = "Row 12" },
+  { hold = 0.5 },
+  { command = "toggle_inspector" },
+  { hold = 1.8 },
+]
+
+[[scene]]
+beats = 7
+say = "ULIDs too."
+steps = [
+  { open = "shipments" },
+  { hold = 0.3 },
+  { click = "01M92K6CGXYV6G7R6PG5AJ8N7H" },
+  { hold = 1.6 },
+]
+
+[outro]
+# The wallpaper is Omarchy's own: the video is filmed on Omarchy, with its themes installed.
+wallpaper = "~/.local/share/omarchy/themes/everforest/backgrounds/1-tree-tops.webp"
+beats = 5

@@ -113,6 +113,8 @@ struct Record {
     music: scenario::Music,
     /// How the camera films: `follow` or `still`.
     camera: scenario::Camera,
+    /// What the window stands on: `plain` or `dark`.
+    backdrop: scenario::Backdrop,
     /// The intro card and the outro card, where the scenario says
     /// anything of them.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -142,6 +144,9 @@ struct SceneRecord {
     /// The scene's exact length, in beats.
     #[serde(skip_serializing_if = "Option::is_none")]
     beats: Option<f64>,
+    /// Where a still camera zooms in, over a shot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    focus: Option<scenario::Focus>,
 }
 
 /// The intro or the outro card: what the voice says over it, the words
@@ -156,6 +161,9 @@ struct Card {
     text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     beats: Option<f64>,
+    /// The outro's picture, its whole path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wallpaper: Option<String>,
 }
 
 impl Card {
@@ -1116,6 +1124,27 @@ fn database(file: &Path, database: &Database, start: Start) -> Opened {
             let name = path.file_stem().unwrap().to_string_lossy().into_owned();
             sqlite(path.clone(), &name)
         }
+        Database::Script(script) => {
+            let sql = std::fs::read_to_string(script).unwrap_or_else(|error| {
+                panic!(
+                    "{}: the database {}: {error}",
+                    file.display(),
+                    script.display()
+                )
+            });
+            let name = script.file_stem().unwrap().to_string_lossy().into_owned();
+            // A short path, as the Bookshop's.
+            let path = bookshop_dir().join(format!("{}.sqlite", name.to_lowercase()));
+            let _ = std::fs::remove_file(&path);
+            tabletist_db::fixtures::write_sqlite(&path, &sql).unwrap_or_else(|error| {
+                panic!(
+                    "{}: the database {}: {error}",
+                    file.display(),
+                    script.display()
+                )
+            });
+            sqlite(path, &name)
+        }
     }
 }
 
@@ -1158,16 +1187,27 @@ fn film() {
         speak: scenario.speak,
         music: scenario.music,
         camera: scenario.camera,
+        backdrop: scenario.backdrop,
         intro: Card {
             say: scenario.intro.say.clone(),
             title: scenario.intro.title.clone(),
             text: scenario.intro.text.clone(),
             beats: scenario.intro.beats,
+            ..Card::default()
         }
         .or_none(),
         outro: Card {
             say: scenario.outro.say.clone(),
             beats: scenario.outro.beats,
+            wallpaper: scenario.outro.wallpaper.as_ref().map(|path| {
+                assert!(
+                    path.is_file(),
+                    "{}: the wallpaper {} is not a file",
+                    file.display(),
+                    path.display()
+                );
+                path.to_string_lossy().into_owned()
+            }),
             ..Card::default()
         }
         .or_none(),
@@ -1182,6 +1222,7 @@ fn film() {
                     say,
                     label,
                     beats,
+                    focus,
                     ..
                 } => SceneRecord {
                     caption: caption.clone(),
@@ -1190,6 +1231,7 @@ fn film() {
                     say: say.clone(),
                     label: label.clone(),
                     beats: *beats,
+                    focus: *focus,
                 },
                 Scene::Slide {
                     title,
@@ -1203,6 +1245,7 @@ fn film() {
                     say: say.clone(),
                     label: None,
                     beats: *beats,
+                    focus: None,
                 },
             })
             .collect(),
