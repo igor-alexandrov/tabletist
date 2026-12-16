@@ -658,8 +658,11 @@
         if (!f) return;
         const scene = scenes[index];
         const before = index > 0 && record.scenes[index - 1].focus;
-        const held = same(before, f) && before.until == null && focus.length > 0
-          && focus[focus.length - 1].to === scenes[index - 1].to && scenes[index - 1].to === scene.from;
+        // A focus that never started, its shot shorter than its after,
+        // has nothing to hold.
+        const last = focus[focus.length - 1];
+        const held = same(before, f) && before.until == null && last && last.from < last.to
+          && last.to === scenes[index - 1].to && scenes[index - 1].to === scene.from;
         const to = f.until == null ? scene.to : Math.min(scene.to, scene.from + f.until);
         focus.push({ from: held ? scene.from : scene.from + f.after, to, view: zoomed(f) });
       });

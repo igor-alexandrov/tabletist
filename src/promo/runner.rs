@@ -1266,7 +1266,8 @@ fn film() {
 
 #[cfg(test)]
 mod tests {
-    use super::{SCROLL, clear_exports, write_shipments};
+    use super::{SCROLL, clear_exports, database, write_shipments};
+    use crate::promo::scenario::{Database, Start};
     use tabletist_db::fixtures::{BOOKSHOP_FILES, write_bookshop_files};
 
     /// The view of the scroll tests: 400 points from 100 down.
@@ -1447,5 +1448,36 @@ mod tests {
             std::fs::read_to_string(elsewhere.join("returns.csv")).unwrap(),
             "mine"
         );
+    }
+
+    /// Two videos whose scripts have the same name: each its own file,
+    /// with its own rows, and the script's name as the connection's.
+    #[test]
+    fn a_script_s_database_is_its_video_s_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = |video: &str, table: &str| {
+            let folder = dir.path().join(video);
+            std::fs::create_dir_all(&folder).unwrap();
+            let script = folder.join("Bookshop.sql");
+            std::fs::write(&script, format!("CREATE TABLE {table} (id INTEGER);")).unwrap();
+            let file = dir.path().join(format!("{video}-promo-test.toml"));
+            database(&file, &Database::Script(script), Start::Connected)
+        };
+        let first = made("alpha", "alpha_rows");
+        let second = made("beta", "beta_rows");
+        assert_eq!(first.name, "Bookshop");
+        assert_eq!(second.name, "Bookshop");
+        let (first, second) = (
+            first.spec.sqlite_path.unwrap(),
+            second.spec.sqlite_path.unwrap(),
+        );
+        assert_ne!(first, second);
+        let holds = |path: &std::path::Path, table: &str| {
+            String::from_utf8_lossy(&std::fs::read(path).unwrap()).contains(table)
+        };
+        assert!(holds(&first, "alpha_rows") && !holds(&first, "beta_rows"));
+        assert!(holds(&second, "beta_rows") && !holds(&second, "alpha_rows"));
+        let _ = std::fs::remove_file(first);
+        let _ = std::fs::remove_file(second);
     }
 }

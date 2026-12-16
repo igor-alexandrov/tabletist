@@ -856,3 +856,17 @@ test("a focus is taken even where it is close to the one before", () => {
   const late = timeline.camera[Math.round((timeline.scenes[1].to - 0.6) * FPS)];
   assert.ok(Math.abs(late.zoom - 2) < 0.02, `zoom ${late.zoom}`);
 });
+
+test("a focus that never started, its shot shorter than its after, holds nothing over the cut", () => {
+  const events = [{ scene: 0, frame: 1, kind: "command", keys: "⌘F", rect }, { scene: 1, frame: 2, kind: "command", keys: "⌘F", rect }];
+  const f = { rect: [600, 600, 1200, 750], zoom: 2, after: 0.5 };
+  // At tempo 120 half a beat is 0.25 s: the first focus has no time at all.
+  const scenes = [{ caption: null, beats: 0.5, focus: f }, { caption: null, beats: 6, focus: { ...f } }];
+  const timeline = schedule({ ...record(events, scenes), speak: false, camera: "still" });
+  const cut = timeline.scenes[1].from;
+  // The next shot's after is kept: the camera is still out just before it.
+  const early = timeline.camera[Math.round((cut + 0.45) * FPS)];
+  assert.ok(early.zoom < 1.05, `zoom ${early.zoom.toFixed(3)} before the after`);
+  const later = timeline.camera[Math.round((cut + 2) * FPS)];
+  assert.ok(Math.abs(later.zoom - 2) < 0.02, `zoom ${later.zoom.toFixed(3)}`);
+});
