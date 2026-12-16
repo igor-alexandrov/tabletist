@@ -476,8 +476,60 @@ enum Lands {
     },
 }
 
+/// What starts a request's line in the script: a comment in every
+/// dialect the assistant writes for (MySQL needs the space after `--`).
+pub(crate) const ASKED: &str = "-- ✦ ";
+
+/// The script's line for `request`: on one line, whatever it was typed on.
+pub(crate) fn asked_line(request: &str) -> String {
+    let flat: String = request
+        .chars()
+        .filter(|c| *c != '\r')
+        .map(|c| if c == '\n' { ' ' } else { c })
+        .collect();
+    format!("{ASKED}{}", flat.trim())
+}
+
+/// The request a script's `line` holds, where it is a request's line.
+pub(crate) fn asked_in(line: &str) -> Option<&str> {
+    // As the editor marks it (`sql_text::asks`): the whole of `ASKED`.
+    line.trim_start().strip_prefix(ASKED).map(str::trim)
+}
+
+/// The request on the line of `text` the `cursor` is on, with where the
+/// line starts: where the line's first code, read in `dialect`, is a
+/// request's comment (`ASKED`), and not a line inside a string or a
+/// block comment.
+fn asked_at(
+    dialect: Option<tabletist_db::Dialect>,
+    text: &str,
+    cursor: usize,
+) -> Option<(usize, String)> {
+    use tabletist_db::sql::TokenKind;
+    // Text set from elsewhere may leave the cursor inside a character.
+    let cursor = text.floor_char_boundary(cursor.min(text.len()));
+    let start = text[..cursor].rfind('\n').map_or(0, |n| n + 1);
+    let end = text[start..].find('\n').map_or(text.len(), |n| start + n);
+    let tokens = tabletist_db::sql::tokenize(dialect?, text);
+    let first = tokens
+        .iter()
+        .filter(|token| token.range.end > start)
+        .find(|token| token.kind != TokenKind::Whitespace)?;
+    // One that starts before the line (a string, a block comment) holds it.
+    if first.range.start < start || first.range.start >= end || first.kind != TokenKind::Comment {
+        return None;
+    }
+    let said = &text[first.range.clone()];
+    said.starts_with(ASKED)
+        .then(|| asked_in(said))
+        .flatten()
+        .map(|line| (start, line.to_owned()))
+}
+
 /// Puts the assistant's statement into `sql`'s script as a block of its
-/// own, where `lands` says. Under the script: after an empty line, or
+/// own, where `lands` says. Over the block go the requests that brought
+/// it (`ASKED` lines): a refine's `earlier` ones, then its own, unless it
+/// is the last one again. Under the script: after an empty line, or
 /// alone in an empty script; after a last statement with no `;` one goes
 /// on a line of its own first, so the block is a statement of its own to
 /// Run and Run all. Inside it: between what `lands` puts before and
@@ -489,8 +541,24 @@ enum Lands {
 /// (`sql_text::block_takes_keyboard`), and leaves it where the person is
 /// typing somewhere else. One behind another tab takes it when its tab
 /// comes to the front.
-fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool, lands: Lands) {
+fn put_block(
+    sql: &mut SqlTab,
+    answered: AskAnswered,
+    shown: bool,
+    (lands, earlier): (Lands, Vec<String>),
+) {
     let AskAnswered { answer, sent, took } = answered;
+    let (asked, tables) = sql
+        .ask
+        .take()
+        .map(|ask| (ask.line, ask.added))
+        .unwrap_or_default();
+    let mut thread = earlier;
+    let own = asked_line(&asked);
+    if thread.last() != Some(&own) {
+        thread.push(own);
+    }
+    let thread: String = thread.iter().map(|line| format!("{line}\n")).collect();
     // As the assistant wrote it, but the blank it ends with: the block
     // ends on its last line, where its card's gap opens.
     let written = answer.sql.trim_end();
@@ -506,6 +574,7 @@ fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool, lands: Lands)
                 (_, false) => "\n\n",
             };
             sql.text.push_str(gap);
+            sql.text.push_str(&thread);
             let start = sql.text.len();
             sql.text.push_str(written);
             let end = sql.text.len();
@@ -518,7 +587,7 @@ fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool, lands: Lands)
                 true => "",
                 false => close,
             };
-            let block = format!("{gap}{written}{close}");
+            let block = format!("{gap}{thread}{written}{close}");
             sql.text.insert_str(byte, &block);
             // A line break after it is what was added, not the block: the
             // block ends on its own last line.
@@ -526,14 +595,14 @@ fn put_block(sql: &mut SqlTab, answered: AskAnswered, shown: bool, lands: Lands)
                 "\n" => byte + block.len() - 1,
                 _ => byte + block.len(),
             };
-            (byte, byte + gap.len(), end, byte + block.len())
+            (
+                byte,
+                byte + gap.len() + thread.len(),
+                end,
+                byte + block.len(),
+            )
         }
     };
-    let (asked, tables) = sql
-        .ask
-        .take()
-        .map(|ask| (ask.line, ask.added))
-        .unwrap_or_default();
     sql.suggestion = Some(Suggestion {
         range: start..end,
         added: from..added,
@@ -570,27 +639,36 @@ fn answer_replaces_block(sql: &SqlTab, result: &Result<AskAnswered, AskFailure>)
 
 /// Takes the suggested block out of `sql`'s script with what was put in
 /// with it, as Discard does, for the answer that refines it to go where
-/// it was: returns that byte, and what went before the block there. The
+/// it was: returns that byte, what went before the block there but the
+/// requests' lines, and those lines, which go back over the answer. The
 /// script the editor last saw is kept for its undo.
-fn take_block_out(sql: &mut SqlTab) -> Option<(usize, String)> {
+fn take_block_out(sql: &mut SqlTab) -> Option<(usize, String, Vec<String>)> {
     let suggestion = sql.suggestion.take()?;
     let gap = sql
         .text
         .get(suggestion.added.start..suggestion.range.start)?;
-    let gap = gap.to_owned();
+    let mut earlier = Vec::new();
+    let mut rest = String::new();
+    for line in gap.split_inclusive('\n') {
+        match asked_in(line) {
+            Some(_) => earlier.push(line.trim().to_owned()),
+            None => rest.push_str(line),
+        }
+    }
+    let gap = rest;
     sql.text.get(suggestion.added.clone())?;
     let before = sql.text.clone();
     let at = suggestion.added.start;
     sql.text.replace_range(suggestion.added, "");
     sql.pending_block.get_or_insert(before);
-    Some((at, gap))
+    Some((at, gap, earlier))
 }
 
 impl App {
     /// The Ask field's actions, and the suggested block's.
     pub(super) fn ask_action(&mut self, action: Action) {
         match action {
-            Action::AskAi { tab, sql_tab } => self.open_ask(tab, sql_tab),
+            Action::AskAi { tab, sql_tab } => self.open_ask(tab, sql_tab, true),
             Action::SendAsk { tab, sql_tab } => self.send_ask(tab, sql_tab),
             Action::CloseAsk { tab, sql_tab } => self.close_ask(tab, sql_tab),
             Action::AcceptAi { tab, sql_tab, run } => self.accept_ai(tab, sql_tab, run),
@@ -644,7 +722,7 @@ impl App {
                 table,
             } => self.change_added(tab, sql_tab, |added| added.retain(|kept| *kept != table)),
             // Over a block, opening the field refines it.
-            Action::RefineAi { tab, sql_tab } => self.open_ask(tab, sql_tab),
+            Action::RefineAi { tab, sql_tab } => self.open_ask(tab, sql_tab, false),
             _ => {}
         }
     }
@@ -680,11 +758,13 @@ impl App {
     /// where the assistant is off, nor on a connection without SQL
     /// (Redis). Opened while a block is suggested, it refines the block:
     /// it starts with the request that brought it, and its answer takes
-    /// the block's place. The key is looked for where nothing has looked
+    /// the block's place. Ask's key (`on_line`) on a request's line
+    /// (`asked_at`) starts it with that request instead, a new ask, unless
+    /// the line is the suggested block's own. The key is looked for where nothing has looked
     /// yet, and an open field that waits for a line, or says no key is
     /// set up, says what is known of the key now: one may have been set
     /// up in Settings since.
-    fn open_ask(&mut self, tab: ConnTabId, id: TabId) {
+    fn open_ask(&mut self, tab: ConnTabId, id: TabId, on_line: bool) {
         let offered = |workspace| offered(&self.settings, workspace);
         if !self.workspace(tab).is_some_and(offered) {
             return;
@@ -710,13 +790,28 @@ impl App {
                 }
             }
             None => {
+                // Ask's key on a request's line that is not the suggested
+                // block's own: that request again, as a new ask.
+                let asked = match on_line {
+                    true => asked_at(dialect, &sql.text, sql.cursor),
+                    false => None,
+                };
+                let own = |at: usize| {
+                    sql.suggested()
+                        .is_some_and(|suggestion| suggestion.added.contains(&at))
+                };
+                let again = asked.filter(|(at, _)| !own(*at)).map(|(_, line)| line);
                 // A refine starts from the request that brought the block,
                 // with the tables it added.
-                let refined = sql
-                    .suggested()
-                    .map(|suggestion| (suggestion.asked.clone(), suggestion.tables.clone()));
+                let refined = match again {
+                    Some(_) => None,
+                    None => sql
+                        .suggested()
+                        .map(|suggestion| (suggestion.asked.clone(), suggestion.tables.clone())),
+                };
                 let refines = refined.is_some();
                 let (line, added) = refined.unwrap_or_default();
+                let line = again.unwrap_or(line);
                 let mut ask = Ask::new(line, phase);
                 ask.added = added;
                 ask.refines = refines;
@@ -1115,10 +1210,15 @@ impl App {
                 Ok(answered) => closing(dialect, &answered.answer.sql),
                 Err(_) => "",
             };
+            // A refine's earlier requests go back over its answer.
+            let earlier = replaced
+                .as_ref()
+                .map(|(_, _, earlier)| earlier.clone())
+                .unwrap_or_default();
             let lands = match replaced {
                 // Where it was, as it was, unless only blank follows now.
-                Some((byte, _)) if sql.text[byte..].trim().is_empty() => under,
-                Some((byte, gap)) => Lands::At { byte, gap, close },
+                Some((byte, _, _)) if sql.text[byte..].trim().is_empty() => under,
+                Some((byte, gap, _)) => Lands::At { byte, gap, close },
                 None => {
                     let sent_at = sql.ask.as_ref().and_then(|ask| ask.lands.as_ref());
                     let at = sent_at.map(|lands| landed_at(dialect, lands, &statements, &sql.text));
@@ -1137,7 +1237,7 @@ impl App {
                     }
                 }
             };
-            Some((conn, sql, shown, lands))
+            Some((conn, sql, shown, (lands, earlier)))
         });
         let (conn, sql, shown, lands) = found?;
         let phase = match result {
@@ -1702,7 +1802,7 @@ mod tests {
         suggested(&mut harness, tab, id, "select 1;", "select 2;", false);
 
         let editor = sql(&harness, tab, id);
-        assert_eq!(editor.text, "select 1;\n\nselect 2;");
+        assert_eq!(editor.text, "select 1;\n\n-- ✦ the second one\nselect 2;");
         let suggestion = editor.suggestion.as_ref().expect("a suggestion");
         let end = editor.text.len();
         assert_eq!(suggestion.range, end - 9..end);
@@ -1917,7 +2017,10 @@ mod tests {
             (session, request),
             Ok(answer("select 2;", false)),
         );
-        assert_eq!(sql(&harness, tab, id).text, "select 1;\n\nselect 2;");
+        assert_eq!(
+            sql(&harness, tab, id).text,
+            "select 1;\n\n-- ✦ the second one\nselect 2;"
+        );
         assert_eq!(sql(&harness, tab, id).ask, None);
     }
 
@@ -2018,7 +2121,10 @@ mod tests {
         let (mut harness, tab, id) = editor();
         suggested(&mut harness, tab, id, script, "select 'да';", false);
         let editor = sql(&harness, tab, id);
-        assert_eq!(editor.text, format!("{script}\n\nselect 'да';"));
+        assert_eq!(
+            editor.text,
+            format!("{script}\n\n-- ✦ the second one\nselect 'да';")
+        );
         let suggestion = editor.suggested().expect("a suggestion");
         assert_eq!(&editor.text[suggestion.range.clone()], "select 'да';");
         assert_eq!(suggestion.added, script.len()..editor.text.len());
@@ -2060,7 +2166,7 @@ mod tests {
         });
         let editor = sql(&harness, tab, id);
         assert_eq!(editor.suggestion, None);
-        assert_eq!(editor.text, "select 1;\n\nselect 2;");
+        assert_eq!(editor.text, "select 1;\n\n-- ✦ the second one\nselect 2;");
         assert_eq!(editor.go_to, Some(range.end));
         assert!(runs(&harness).is_empty());
 
@@ -2074,7 +2180,10 @@ mod tests {
         });
         let editor = sql(&harness, tab, id);
         assert_eq!(editor.suggestion, None);
-        assert_eq!(editor.text, "select 1;\n\nselect 2;\n\nselect 3;");
+        assert_eq!(
+            editor.text,
+            "select 1;\n\n-- ✦ the second one\nselect 2;\n\n-- ✦ the second one\nselect 3;"
+        );
         assert_eq!(runs(&harness), [vec!["select 3".to_owned()]]);
         assert!(editor.is_running());
         // The selection the run was sent with is not left behind.
@@ -2107,7 +2216,10 @@ mod tests {
         let editor = sql(&harness, tab, id);
         // Accepted, as the plain accept does, and nothing runs.
         assert_eq!(editor.suggestion, None);
-        assert_eq!(editor.text, "select 1;\n\ndelete from users;");
+        assert_eq!(
+            editor.text,
+            "select 1;\n\n-- ✦ the second one\ndelete from users;"
+        );
         assert!(runs(&harness).is_empty());
         assert!(!editor.is_running());
     }
@@ -2247,7 +2359,10 @@ mod tests {
             sql_tab: id,
             how: Some(Explain::Estimate),
         });
-        assert_eq!(runs(&harness), [["EXPLAIN delete from users"]]);
+        assert_eq!(
+            runs(&harness),
+            [["EXPLAIN -- ✦ the second one\ndelete from users"]]
+        );
     }
 
     /// Asks `line` with the cursor at `cursor` in `script`, and gets
@@ -2273,7 +2388,7 @@ mod tests {
                 "select 1;\nselect 3;",
                 0,
                 "select 2;",
-                "select 1;\n\nselect 2;\nselect 3;",
+                "select 1;\n\n-- ✦ the second one\nselect 2;\nselect 3;",
             ),
             // Spaces after the `;`, and a CRLF line end: at the end of the
             // line, after them.
@@ -2281,41 +2396,41 @@ mod tests {
                 "select 1;   \nselect 3;",
                 0,
                 "select 2;",
-                "select 1;   \n\nselect 2;\nselect 3;",
+                "select 1;   \n\n-- ✦ the second one\nselect 2;\nselect 3;",
             ),
             (
                 "select 1;\r\nselect 3;",
                 0,
                 "select 2;",
-                "select 1;\r\n\nselect 2;\nselect 3;",
+                "select 1;\r\n\n-- ✦ the second one\nselect 2;\nselect 3;",
             ),
             // The cursor at the first statement's `;` is in it still.
             (
                 "select 1;\nselect 3;",
                 9,
                 "select 2;",
-                "select 1;\n\nselect 2;\nselect 3;",
+                "select 1;\n\n-- ✦ the second one\nselect 2;\nselect 3;",
             ),
             // A comment after it on its line stays with it.
             (
                 "select 1; -- one\nselect 3;",
                 3,
                 "select 2;",
-                "select 1; -- one\n\nselect 2;\nselect 3;",
+                "select 1; -- one\n\n-- ✦ the second one\nselect 2;\nselect 3;",
             ),
             // Two on one line: right after the first.
             (
                 "select 1; select 3;",
                 0,
                 "select 2;",
-                "select 1;\n\nselect 2; select 3;",
+                "select 1;\n\n-- ✦ the second one\nselect 2; select 3;",
             ),
             // A block with no `;` gets one: the next statement is its own.
             (
                 "select 1;\nselect 3;",
                 0,
                 "select 2",
-                "select 1;\n\nselect 2;\nselect 3;",
+                "select 1;\n\n-- ✦ the second one\nselect 2;\nselect 3;",
             ),
             // Comments after a statement with no `;` are part of it: under
             // the script, as before.
@@ -2323,21 +2438,21 @@ mod tests {
                 "select 1 -- one\n-- two",
                 0,
                 "select 2;",
-                "select 1 -- one\n-- two\n;\n\nselect 2;",
+                "select 1 -- one\n-- two\n;\n\n-- ✦ the second one\nselect 2;",
             ),
             // A `;` on a line of its own, after a comment: after it.
             (
                 "select 1 -- one\n;\nselect 3;",
                 0,
                 "select 2;",
-                "select 1 -- one\n;\n\nselect 2;\nselect 3;",
+                "select 1 -- one\n;\n\n-- ✦ the second one\nselect 2;\nselect 3;",
             ),
             // In the last statement: under the script, as before.
             (
                 "select 1;\nselect 3;\n",
                 12,
                 "select 2;",
-                "select 1;\nselect 3;\n\nselect 2;",
+                "select 1;\nselect 3;\n\n-- ✦ the second one\nselect 2;",
             ),
         ] {
             let (mut harness, tab, id) = editor();
@@ -2373,48 +2488,48 @@ mod tests {
             (
                 "select 1; /* note\nmore */\nselect 3;",
                 "select 2;",
-                "select 1;\n\nselect 2; /* note\nmore */\nselect 3;",
+                "select 1;\n\n-- ✦ the second one\nselect 2; /* note\nmore */\nselect 3;",
             ),
             // A block that ends in a line comment, before a statement on
             // the same line: that one on the next line.
             (
                 "select 1; select 3;",
                 "select 2; -- the second",
-                "select 1;\n\nselect 2; -- the second\n select 3;",
+                "select 1;\n\n-- ✦ the second one\nselect 2; -- the second\n select 3;",
             ),
             // A block that ends in a line break: the block ends on its
             // last line all the same.
             (
                 "select 1;\nselect 3;",
                 "select 2;\n",
-                "select 1;\n\nselect 2;\nselect 3;",
+                "select 1;\n\n-- ✦ the second one\nselect 2;\nselect 3;",
             ),
             // One that ends in `;` and a line comment, at a line's end:
             // the line break there is enough.
             (
                 "select 1;\nselect 3;",
                 "select 2; -- the second",
-                "select 1;\n\nselect 2; -- the second\nselect 3;",
+                "select 1;\n\n-- ✦ the second one\nselect 2; -- the second\nselect 3;",
             ),
             // A line comment that ends in `*/` runs to the end of its
             // line all the same.
             (
                 "select 1; select 3;",
                 "select 2; -- note */",
-                "select 1;\n\nselect 2; -- note */\n select 3;",
+                "select 1;\n\n-- ✦ the second one\nselect 2; -- note */\n select 3;",
             ),
             // A block that ends in a line comment: its `;` on a line of
             // its own.
             (
                 "select 1;\nselect 3;",
                 "select 2 -- the second",
-                "select 1;\n\nselect 2 -- the second\n;\nselect 3;",
+                "select 1;\n\n-- ✦ the second one\nselect 2 -- the second\n;\nselect 3;",
             ),
             // One that ends in a closed comment: after it.
             (
                 "select 1;\nselect 3;",
                 "select 2 /* the second */",
-                "select 1;\n\nselect 2 /* the second */;\nselect 3;",
+                "select 1;\n\n-- ✦ the second one\nselect 2 /* the second */;\nselect 3;",
             ),
         ] {
             let (mut harness, tab, id) = editor();
@@ -2440,7 +2555,7 @@ mod tests {
         );
         assert_eq!(
             sql(&harness, tab, id).text,
-            "select 1; -- one\n\nselect 2, 2;\nselect 3;"
+            "select 1; -- one\n\n-- ✦ the second one\nselect 2, 2;\nselect 3;"
         );
         harness.app.apply(Action::DiscardAi { tab, sql_tab: id });
         assert_eq!(sql(&harness, tab, id).text, script);
@@ -2460,15 +2575,18 @@ mod tests {
         answered(&mut harness, asked, Ok(answer("select 2;", false)));
         assert_eq!(
             sql(&harness, tab, id).text,
-            "select 0;\nselect 1;\n\nselect 2;\nselect 3;\nselect 4;"
+            "select 0;\nselect 1;\n\n-- ✦ the second one\nselect 2;\nselect 3;\nselect 4;"
         );
         // Its statement edited or deleted while the request is out: after
         // the statement where the edits moved its place, never inside one.
         for (edited, with) in [
-            ("\nselect 3;", "\nselect 3;\n\nselect 2;"),
+            (
+                "\nselect 3;",
+                "\nselect 3;\n\n-- ✦ the second one\nselect 2;",
+            ),
             (
                 "select 11;\nselect 3;",
-                "select 11;\n\nselect 2;\nselect 3;",
+                "select 11;\n\n-- ✦ the second one\nselect 2;\nselect 3;",
             ),
         ] {
             let (mut harness, tab, id) = editor();
@@ -2502,7 +2620,7 @@ mod tests {
         );
         assert_eq!(
             sql(&harness, tab, id).text,
-            "select 1;\n\nselect 2;\nselect 3;"
+            "select 1;\n\n-- ✦ the second one\nselect 2;\nselect 3;"
         );
     }
 
@@ -2537,7 +2655,7 @@ mod tests {
             "select 2\n  from t;",
         );
         harness.app.apply(Action::RefineAi { tab, sql_tab: id });
-        assert_eq!(line(&harness), Some(4));
+        assert_eq!(line(&harness), Some(5));
     }
 
     #[test]
@@ -2573,6 +2691,116 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_is_put_under_its_request_and_discard_takes_both_out() {
+        let (mut harness, tab, id) = editor();
+        let script = ("select 1;\nselect 3;", 0);
+        suggested_at(&mut harness, (tab, id), script, "select 2;");
+        let editor = sql(&harness, tab, id);
+        let with = "select 1;\n\n-- ✦ the second one\nselect 2;\nselect 3;";
+        assert_eq!(editor.text, with);
+        // The block is the statement alone: the request is above it.
+        let range = editor.suggested().unwrap().range.clone();
+        assert_eq!(&editor.text[range], "select 2;");
+        harness.app.apply(Action::DiscardAi { tab, sql_tab: id });
+        assert_eq!(sql(&harness, tab, id).text, "select 1;\nselect 3;");
+    }
+
+    #[test]
+    fn a_refine_writes_its_request_under_the_earlier_one() {
+        let (mut harness, tab, id) = editor();
+        let script = ("select 1;\nselect 3;", 0);
+        suggested_at(&mut harness, (tab, id), script, "select 2;");
+        harness.app.apply(Action::RefineAi { tab, sql_tab: id });
+        let refine = sql_mut(&mut harness, tab, id).ask.as_mut().unwrap();
+        refine.line = "only even ones".into();
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        let (session, request, _) = *asks(&harness).last().unwrap();
+        let refined = Ok(answer("select 2, 2;", false));
+        answered(&mut harness, (session, request), refined);
+        assert_eq!(
+            sql(&harness, tab, id).text,
+            "select 1;\n\n-- ✦ the second one\n-- ✦ only even ones\nselect 2, 2;\nselect 3;"
+        );
+        // Discard takes the whole thread out with the block.
+        harness.app.apply(Action::DiscardAi { tab, sql_tab: id });
+        assert_eq!(sql(&harness, tab, id).text, "select 1;\nselect 3;");
+    }
+
+    #[test]
+    fn a_refine_sent_unchanged_does_not_write_its_request_twice() {
+        let (mut harness, tab, id) = editor();
+        suggested_at(&mut harness, (tab, id), ("select 1;", 0), "select 2;");
+        harness.app.apply(Action::RefineAi { tab, sql_tab: id });
+        harness.app.apply(Action::SendAsk { tab, sql_tab: id });
+        let (session, request, _) = *asks(&harness).last().unwrap();
+        let refined = Ok(answer("select 22;", false));
+        answered(&mut harness, (session, request), refined);
+        let with = "select 1;\n\n-- ✦ the second one\nselect 22;";
+        assert_eq!(sql(&harness, tab, id).text, with);
+    }
+
+    #[test]
+    fn ask_on_a_request_s_line_starts_from_that_request() {
+        let (mut harness, tab, id) = editor();
+        let editor = sql_mut(&mut harness, tab, id);
+        editor.text = "-- ✦ images per kind\nselect 1;\n\nselect 2;".into();
+        // Inside the mark, as text set from elsewhere may leave it.
+        editor.cursor = 4;
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        let editor = sql(&harness, tab, id);
+        let ask = editor.ask.as_ref().unwrap();
+        assert_eq!(ask.line, "images per kind");
+        assert!(!ask.refines);
+        // Its answer lands under the statement the line is over.
+        let dialect = Some(tabletist_db::Dialect::Sqlite);
+        assert_eq!(super::field_line(dialect, editor), Some(2));
+    }
+
+    #[test]
+    fn ask_on_a_line_inside_a_string_is_no_request() {
+        let text = "select '\n-- ✦ example\n';";
+        let dialect = Some(tabletist_db::Dialect::Sqlite);
+        assert_eq!(super::asked_at(dialect, text, 12), None);
+        // Indented, it is one.
+        let at = super::asked_at(dialect, "  -- ✦ example\nselect 1;", 5);
+        assert_eq!(at, Some((0, "example".to_owned())));
+    }
+
+    #[test]
+    fn ask_on_a_request_s_line_beside_a_suggested_block_asks_anew() {
+        let (mut harness, tab, id) = editor();
+        let script = "-- ✦ images per kind\nselect 1;";
+        suggested_at(&mut harness, (tab, id), (script, script.len()), "select 2;");
+        // On the earlier request's line: that request, a new ask.
+        sql_mut(&mut harness, tab, id).cursor = 2;
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        let ask = sql(&harness, tab, id).ask.clone().unwrap();
+        assert_eq!((ask.line.as_str(), ask.refines), ("images per kind", false));
+        harness.app.apply(Action::CloseAsk { tab, sql_tab: id });
+        // On the block's own request's line: a refine of the block.
+        let editor = sql_mut(&mut harness, tab, id);
+        editor.cursor = editor.text.find("-- ✦ the second").unwrap();
+        harness.app.apply(Action::AskAi { tab, sql_tab: id });
+        let ask = sql(&harness, tab, id).ask.clone().unwrap();
+        assert_eq!((ask.line.as_str(), ask.refines), ("the second one", true));
+        harness.app.apply(Action::CloseAsk { tab, sql_tab: id });
+        // Refine… on the card refines, wherever the cursor is.
+        sql_mut(&mut harness, tab, id).cursor = 2;
+        harness.app.apply(Action::RefineAi { tab, sql_tab: id });
+        assert!(sql(&harness, tab, id).ask.as_ref().unwrap().refines);
+    }
+
+    #[test]
+    fn a_request_on_several_lines_is_written_on_one() {
+        assert_eq!(super::asked_line("a\nb\r\n c"), "-- ✦ a b  c");
+        let line = super::asked_in("  -- ✦ images per kind\n");
+        assert_eq!(line, Some("images per kind"));
+        assert_eq!(super::asked_in("-- images"), None);
+        // Only what the editor marks as one.
+        assert_eq!(super::asked_in("-- ✦images"), None);
+    }
+
+    #[test]
     fn a_refine_of_a_block_between_statements_puts_its_answer_in_the_blocks_place() {
         let (mut harness, tab, id) = editor();
         suggested_at(
@@ -2591,7 +2819,7 @@ mod tests {
         );
         assert_eq!(
             sql(&harness, tab, id).text,
-            "select 1;\n\nselect 2, 2;\nselect 3;"
+            "select 1;\n\n-- ✦ the second one\nselect 2, 2;\nselect 3;"
         );
         harness.app.apply(Action::DiscardAi { tab, sql_tab: id });
         assert_eq!(sql(&harness, tab, id).text, "select 1;\nselect 3;");
@@ -2600,10 +2828,13 @@ mod tests {
     #[test]
     fn a_block_under_a_script_with_no_semicolon_is_a_statement_of_its_own() {
         for (script, with) in [
-            ("select 1", "select 1\n;\n\nselect 2;"),
-            ("select 1 -- one\n", "select 1 -- one\n;\n\nselect 2;"),
+            ("select 1", "select 1\n;\n\n-- ✦ the second one\nselect 2;"),
+            (
+                "select 1 -- one\n",
+                "select 1 -- one\n;\n\n-- ✦ the second one\nselect 2;",
+            ),
             // A comment alone is no statement to end.
-            ("-- notes", "-- notes\n\nselect 2;"),
+            ("-- notes", "-- notes\n\n-- ✦ the second one\nselect 2;"),
         ] {
             let (mut harness, tab, id) = editor();
             suggested(&mut harness, tab, id, script, "select 2;", false);
@@ -2623,7 +2854,10 @@ mod tests {
             sql_tab: id,
             all: true,
         });
-        assert_eq!(runs(&harness), [["select 1", "select 2"]]);
+        assert_eq!(
+            runs(&harness),
+            [["select 1", "-- ✦ the second one\nselect 2"]]
+        );
     }
 
     #[test]
@@ -2653,12 +2887,15 @@ mod tests {
         harness.app.apply(Action::SqlTyped { tab, sql_tab: id });
         let editor = sql(&harness, tab, id);
         assert_eq!(editor.suggestion, None);
-        assert_eq!(editor.text, "select 1;\n\nselect 2; -- mine now");
+        assert_eq!(
+            editor.text,
+            "select 1;\n\n-- ✦ the second one\nselect 2; -- mine now"
+        );
         // Nothing is left to discard.
         harness.app.apply(Action::DiscardAi { tab, sql_tab: id });
         assert_eq!(
             sql(&harness, tab, id).text,
-            "select 1;\n\nselect 2; -- mine now"
+            "select 1;\n\n-- ✦ the second one\nselect 2; -- mine now"
         );
     }
 
@@ -3379,7 +3616,7 @@ mod tests {
         let asked = ask(&mut harness, tab, id, "the second one");
         answered(&mut harness, asked, Ok(answer("SELECT 2;", false)));
         let with_block = sql(&harness, tab, id).text.clone();
-        assert_eq!(with_block, "select 1\n;\n\nSELECT 2;");
+        assert_eq!(with_block, "select 1\n;\n\n-- ✦ the second one\nSELECT 2;");
         harness.app.apply(Action::RefineAi { tab, sql_tab: id });
         let ask_now = sql(&harness, tab, id).ask.as_ref().unwrap();
         assert!(ask_now.refines);
@@ -3396,7 +3633,10 @@ mod tests {
         );
         let editor = sql(&harness, tab, id);
         // In the block's place, with the same newlines before it.
-        assert_eq!(editor.text, "select 1\n;\n\nSELECT 2, 2;");
+        assert_eq!(
+            editor.text,
+            "select 1\n;\n\n-- ✦ the second one\n-- ✦ the second one, twice\nSELECT 2, 2;"
+        );
         assert_eq!(editor.ask, None);
         let block = editor.suggested().expect("the answer is suggested");
         assert_eq!(&editor.text[block.range.clone()], "SELECT 2, 2;");
@@ -3440,7 +3680,7 @@ mod tests {
         );
         assert_eq!(
             sql(&harness, tab, id).text,
-            "select 1;\n\nSELECT 2; -- mine\n\nSELECT 3;"
+            "select 1;\n\n-- ✦ the second one\nSELECT 2; -- mine\n\n-- ✦ the second one\nSELECT 3;"
         );
     }
 
@@ -3457,7 +3697,7 @@ mod tests {
         words.answer.says = "It does that already.".into();
         answered(&mut harness, (session, request), Ok(words));
         let editor = sql(&harness, tab, id);
-        assert_eq!(editor.text, "select 1;\n\nSELECT 2;");
+        assert_eq!(editor.text, "select 1;\n\n-- ✦ the second one\nSELECT 2;");
         assert!(editor.suggested().is_some());
         assert!(matches!(
             editor.ask.as_ref().map(|ask| &ask.phase),
