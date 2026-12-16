@@ -237,8 +237,12 @@ jobs:
           test -f squashfs-root/.DirIcon
           grep -x 'X-AppImage-Version=0.0.0-dev' squashfs-root/dev.tabletist.Tabletist.desktop
 
+  # Off until there is an AUR account: without AUR_SSH_KEY the release
+  # publishes nothing to the AUR, and this hour-long build would only guard
+  # packages no one can install. Remove the `if` when the key is set.
   arch:
     name: AUR packages
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     container: archlinux:base-devel
