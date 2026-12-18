@@ -124,6 +124,8 @@ fn a_tables_rows_have_no_pane_above_or_below() {
     let tab = harness.connect_fake();
     harness.click("users");
     harness.answer_rows(crate::testing::page(5, false));
+    // Opening the table gave its rows the keys: to the tree and back.
+    harness.press(Key::H, Modifiers::CTRL);
     harness.press(Key::L, Modifiers::CTRL);
     assert_eq!(focused_name(&harness.settle()), "Rows");
     for key in [Key::J, Key::K] {
