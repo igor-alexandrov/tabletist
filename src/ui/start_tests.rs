@@ -118,8 +118,8 @@ fn second_window(harness: &mut Harness, saved: SavedConnection) -> ConnTabId {
 /// back when the last tab closes.
 #[test]
 fn the_start_screen_shows_with_no_tab_and_comes_back_when_the_last_closes() {
-    // The terminal's line names the table under the sidebar's cursor once
-    // the click left it there, in the place of "no table open".
+    // The terminal's line names the table under the sidebar's cursor while
+    // the sidebar has the keyboard, in the place of "no table open".
     for (look, said, back) in [
         (Look::macos(), "No table open", "No table open"),
         (
@@ -133,6 +133,8 @@ fn the_start_screen_shows_with_no_tab_and_comes_back_when_the_last_closes() {
         assert!(!harness.has("Select a table or view in the sidebar"));
         harness.click("book_covers");
         assert!(!harness.has(said), "{}: a tab is open", look.name);
+        // The click gave the rows the keyboard: back to the sidebar.
+        harness.app.apply(Action::GiveTreeKeys(tab));
         let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
         harness.app.apply(Action::CloseTab { tab, id });
         assert!(harness.has(back), "{}: the last tab closed", look.name);

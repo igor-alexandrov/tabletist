@@ -96,3 +96,33 @@ fn reload_from_a_sql_editor_reloads_nothing() {
         assert_eq!(tree_loads(&harness), before, "{name}: from the results");
     }
 }
+
+/// How many pages of rows have been asked for.
+fn row_fetches(harness: &Harness) -> usize {
+    let sent = harness.app.backend.sent.iter();
+    sent.filter(|command| matches!(command, Command::FetchRows { .. }))
+        .count()
+}
+
+/// A table opened by a click in the sidebar takes the keyboard, in every
+/// look, as one opened with Enter does: Reload reloads its rows.
+#[test]
+fn a_table_opened_by_a_click_in_the_tree_takes_the_keyboard_and_its_reload() {
+    for look in Look::ALL {
+        let name = look.name;
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        let tab = harness.connect_fake();
+        harness.click("users");
+        harness.answer_rows(crate::testing::page(5, false));
+        harness.settle();
+        let workspace = harness.app.workspace(tab).unwrap();
+        assert_eq!(workspace.pane, Pane::Grid, "{name}: the rows have the keys");
+        // The tree's cursor is still on the table it opened.
+        assert!(workspace.tree.cursor.is_some(), "{name}: the cursor moved");
+        let (rows, tree) = (row_fetches(&harness), tree_loads(&harness));
+        reload(&mut harness);
+        assert_eq!(row_fetches(&harness), rows + 1, "{name}: the rows again");
+        assert_eq!(tree_loads(&harness), tree, "{name}: not the tree");
+    }
+}

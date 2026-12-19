@@ -1600,6 +1600,17 @@ fn tree_row(
         ui.painter()
             .circle_filled(pos2(highlight.right() - 10.0, center), 4.0, palette.danger);
     }
+    // A click puts the keyboard cursor here and gives the tree the arrows,
+    // before the row's own action: a table or view it opens takes them
+    // from the tree, as Enter on it does, so its rows have the keys
+    // (Reload reloads them). A secondary click too: its menu is about
+    // this row, and the tree keeps the arrows.
+    if response.clicked() || response.secondary_clicked() {
+        actions.push(Action::SetTreeCursor {
+            tab,
+            node: row.node.clone(),
+        });
+    }
     match &row.node {
         TreeNode::Group(schema, prefix) if response.clicked() => {
             actions.push(Action::ToggleGroup {
@@ -1626,15 +1637,6 @@ fn tree_row(
             }
         }
         _ => {}
-    }
-    // A click also puts the keyboard cursor here and gives the tree the
-    // arrows (after the row's own action, which may give them to the grid).
-    // A secondary click too: its menu is about this row.
-    if response.clicked() || response.secondary_clicked() {
-        actions.push(Action::SetTreeCursor {
-            tab,
-            node: row.node.clone(),
-        });
     }
     if let TreeNode::Object(object, kind) = &row.node {
         object_menu(&response, (tab, object, *kind), locale, skin, actions);

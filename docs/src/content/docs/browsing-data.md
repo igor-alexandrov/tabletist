@@ -28,7 +28,8 @@ shows them.
 
 ## The data grid
 
-A table opens on its data. The grid marks primary keys and foreign keys,
+A table opens on its data, with the keyboard on its rows, whether you
+click it in the sidebar or press :key[Enter] on it. The grid marks primary keys and foreign keys,
 shows JSON at a glance, and draws enum, CHECK and boolean values as colored
 tags.
 

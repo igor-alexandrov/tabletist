@@ -3476,7 +3476,9 @@ value_tags   = true
         let mut harness = Harness::new();
         harness.set_look(Look::omarchy());
         let tab = with_page(&mut harness);
-        // Opening from the sidebar leaves the keys with the tree.
+        // Opening from the sidebar gives the rows the keys; ctrl+h goes
+        // back to the tree.
+        harness.press(Key::H, Modifiers::CTRL);
         assert_eq!(
             harness.app.workspace(tab).unwrap().pane,
             crate::model::Pane::Tree
@@ -3493,6 +3495,8 @@ value_tags   = true
         let mut harness = Harness::new();
         harness.set_look(Look::omarchy());
         let tab = with_page(&mut harness);
+        // Opening from the sidebar gave the rows the keys: back to the tree.
+        harness.press(Key::H, Modifiers::CTRL);
         let flat = |harness: &Harness| harness.app.workspace(tab).unwrap().tree.flat;
         let before = flat(&harness);
         type_key(&mut harness, Key::T, "t");
@@ -5474,8 +5478,8 @@ value_tags   = true
         tab
     }
 
-    /// Gives the grid the arrow keys, as clicking into it does (opening a
-    /// table from the sidebar leaves them with the tree).
+    /// Gives the grid the arrow keys, as clicking into it or opening a
+    /// table from the sidebar does.
     fn focus_grid(harness: &mut Harness, tab: crate::model::ConnTabId) {
         harness.app.workspace_mut(tab).unwrap().pane = crate::model::Pane::Grid;
     }
@@ -5796,8 +5800,11 @@ value_tags   = true
         let (mut harness, tab) = tree_harness();
         let id = with_sql_result(&mut harness, tab, 3);
         harness.press(Key::Escape, Modifiers::NONE);
-        // A table opened from the tree leaves the arrows there.
+        // A table opened from the tree takes the arrows; the person gives
+        // them back to the tree, and a click on the editor's tab leaves
+        // them there.
         harness.click("users");
+        harness.app.apply(crate::model::Action::GiveTreeKeys(tab));
         harness.click("Query 1 tab");
         let pane = |harness: &Harness| harness.app.workspace(tab).unwrap().pane;
         assert_eq!(pane(&harness), crate::model::Pane::Tree);
@@ -8599,16 +8606,16 @@ value_tags   = true
             harness.painted
         );
         // A table tab keeps its own line. Clicked in the tree, the table
-        // opens with the keyboard on the tree: the tree's keys, then the
-        // rows' once they have it.
+        // opens with the keyboard on its rows: the rows' keys, then the
+        // tree's once it has it.
         harness.click("users");
         harness.answer_rows(crate::testing::page(5, false));
         harness.settle();
-        assert!(painted(&harness, "j/k move"), "{:?}", harness.painted);
-        harness.press(Key::L, Modifiers::CTRL);
-        harness.settle();
         assert!(painted(&harness, "j/k row"), "{:?}", harness.painted);
         assert!(!painted(&harness, "ctrl+enter run"));
+        harness.press(Key::H, Modifiers::CTRL);
+        harness.settle();
+        assert!(painted(&harness, "j/k move"), "{:?}", harness.painted);
     }
 
     #[test]
@@ -12198,14 +12205,12 @@ value_tags   = true
     }
 
     #[test]
-    fn clicking_the_tree_sends_arrows_there_and_the_grid_takes_them_back() {
+    fn the_tree_with_the_arrows_moves_and_the_grid_takes_them_back() {
         let (mut harness, tab) = tree_harness();
         harness.click("orders");
         harness.answer_rows(crate::testing::page(3, false));
-        assert_eq!(
-            harness.app.workspace(tab).unwrap().pane,
-            crate::model::Pane::Tree
-        );
+        // Opening the table gave its rows the arrows: back to the tree.
+        harness.app.apply(crate::model::Action::GiveTreeKeys(tab));
         harness.press(Key::ArrowDown, Modifiers::NONE);
         let workspace = harness.app.workspace(tab).unwrap();
         assert_eq!(
@@ -12240,6 +12245,8 @@ value_tags   = true
         let (mut harness, tab) = tree_harness();
         harness.click("users");
         harness.answer_rows(crate::testing::page(3, false));
+        // Opening the table gave its rows the keys: back to the tree.
+        harness.app.apply(crate::model::Action::GiveTreeKeys(tab));
         let cursor = |harness: &Harness| harness.app.workspace(tab).unwrap().tree.cursor.clone();
         let table = |name| {
             Some(crate::model::TreeNode::Object(
@@ -13983,7 +13990,7 @@ value_tags   = true
     #[test]
     fn f6_steps_through_the_parts_of_the_window() {
         for look in crate::theme::Look::ALL {
-            let (mut harness, _tab) = tree_harness();
+            let (mut harness, tab) = tree_harness();
             harness.set_look(look);
             harness.click("orders");
             harness.answer_rows(crate::testing::page(3, true));
@@ -13991,7 +13998,9 @@ value_tags   = true
                 harness.press(Key::F6, modifiers);
                 focused_name(&harness.settle())
             };
-            // From the tree, where opening the table left the arrows.
+            // From the tree, given the arrows back after opening the table
+            // gave them to its rows.
+            harness.app.apply(crate::model::Action::GiveTreeKeys(tab));
             let forward: Vec<String> = (0..6)
                 .map(|_| step(&mut harness, Modifiers::NONE))
                 .collect();
@@ -14031,17 +14040,20 @@ value_tags   = true
         harness.click("orders");
         harness.answer_rows(crate::testing::page(3, true));
         let pane = |harness: &Harness| harness.app.workspace(tab).unwrap().pane;
-        harness.press(Key::L, Modifiers::CTRL);
-        assert_eq!(focused_name(&harness.settle()), "Rows");
+        // Opening the table gave its rows the keys.
         assert_eq!(pane(&harness), crate::model::Pane::Grid);
         harness.press(Key::H, Modifiers::CTRL);
         assert_eq!(focused_name(&harness.settle()), "Objects");
         assert_eq!(pane(&harness), crate::model::Pane::Tree);
+        harness.press(Key::L, Modifiers::CTRL);
+        assert_eq!(focused_name(&harness.settle()), "Rows");
+        assert_eq!(pane(&harness), crate::model::Pane::Grid);
         // The other looks leave those keys alone.
         let (mut harness, tab) = tree_harness();
         harness.set_look(crate::theme::Look::macos());
         harness.click("orders");
         harness.answer_rows(crate::testing::page(3, true));
+        harness.app.apply(crate::model::Action::GiveTreeKeys(tab));
         harness.press(Key::L, Modifiers::CTRL);
         assert_eq!(focused_name(&harness.settle()), "");
         assert_eq!(
@@ -14198,7 +14210,11 @@ value_tags   = true
                 .any(|(rect, fill)| *fill == color && rect.width() < 4.0 && rect.height() > 10.0)
         };
         let (accent, muted) = (harness.app.palette.accent, harness.app.palette.dim);
-        // Opening left the arrows with the tree.
+        // Opening gave the rows the arrows: the row is marked quietly.
+        harness.settle();
+        assert!(bar(&harness, muted));
+        // Back in the tree, it is marked in the accent.
+        harness.press(Key::H, Modifiers::CTRL);
         harness.settle();
         assert!(bar(&harness, accent) && !bar(&harness, muted));
         // A click in the grid takes them there.
@@ -14228,9 +14244,11 @@ value_tags   = true
 
     #[test]
     fn command_r_refreshes_the_tree_from_the_tree() {
-        let (mut harness, _tab) = tree_harness();
+        let (mut harness, tab) = tree_harness();
         harness.click("orders");
         harness.answer_rows(crate::testing::page(3, false));
+        // Opening the table gave its rows the keys: back to the tree.
+        harness.app.apply(crate::model::Action::GiveTreeKeys(tab));
         let before = harness.app.backend.sent.len();
         harness.press(Key::R, Modifiers::COMMAND);
         assert!(
