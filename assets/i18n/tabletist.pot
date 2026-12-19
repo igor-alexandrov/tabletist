@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-15 08:48-0500\n"
+"POT-Creation-Date: 2026-12-19 09:57-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2050,6 +2050,18 @@ msgstr ""
 msgid "Close the Explain menu"
 msgstr ""
 
+#: crates/tabletist-core/src/keymap.rs
+msgid "Run and roll back, to explain a write"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs src/ui/explain_ask.rs
+msgid "Explain without running"
+msgstr ""
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Cancel Explain analyze of a write"
+msgstr ""
+
 #: crates/tabletist-core/src/keymap.rs src/ui/conflict_prompt.rs
 msgid "Overwrite"
 msgstr ""
@@ -2092,12 +2104,13 @@ msgstr ""
 
 #: crates/tabletist-core/src/keymap.rs src/ui/calendar.rs
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/data_view.rs src/ui/every_row_prompt.rs src/ui/export.rs
-#: src/ui/export_toast.rs src/ui/history.rs src/ui/host_key_prompt.rs
-#: src/ui/password_prompt.rs src/ui/pending_bar.rs src/ui/picker.rs
-#: src/ui/redis.rs src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
-#: src/ui/settings/terminal.rs src/ui/settings/updates.rs src/ui/sql_results.rs
-#: src/ui/structure.rs src/ui/workspace.rs src/ui/write_prompts.rs
+#: src/ui/data_view.rs src/ui/every_row_prompt.rs src/ui/explain_ask.rs
+#: src/ui/export.rs src/ui/export_toast.rs src/ui/history.rs
+#: src/ui/host_key_prompt.rs src/ui/password_prompt.rs src/ui/pending_bar.rs
+#: src/ui/picker.rs src/ui/redis.rs src/ui/settings/keyboard_sheet.rs
+#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs
+#: src/ui/settings/updates.rs src/ui/sql_results.rs src/ui/structure.rs
+#: src/ui/workspace.rs src/ui/write_prompts.rs
 msgid "Cancel"
 msgstr ""
 
@@ -4416,10 +4429,12 @@ msgstr ""
 msgid "The time of the save, by the database's clock"
 msgstr ""
 
-#: src/ui/cell_editor.rs src/ui/connect_dialog/terminal.rs src/ui/export.rs
-#: src/ui/settings/keyboard_terminal.rs src/ui/settings/terminal.rs
-#: src/ui/settings/updates_terminal.rs src/ui/workspace.rs
-#: src/ui/write_prompts.rs
+#. Translators: a key hint: closes the question
+#. and runs nothing.
+#: src/ui/cell_editor.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/explain_ask.rs src/ui/export.rs src/ui/settings/keyboard_terminal.rs
+#: src/ui/settings/terminal.rs src/ui/settings/updates_terminal.rs
+#: src/ui/workspace.rs src/ui/write_prompts.rs
 msgid "cancel"
 msgstr ""
 
@@ -6593,6 +6608,67 @@ msgstr ""
 #: src/ui/every_row_prompt.rs src/ui/history.rs src/ui/picker.rs
 #: src/ui/settings/terminal.rs src/ui/structure.rs
 msgid "yes"
+msgstr ""
+
+#. Translators: the title of the question before Explain
+#. analyze runs a statement that writes.
+#: src/ui/explain_ask.rs
+msgid "Run this statement to measure it?"
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid ""
+"PostgreSQL refused it in a read-only transaction, so it writes. Explain "
+"analyze can run it in a write transaction and roll it back."
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid "This connection is read-only"
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid ""
+"PostgreSQL refused this statement in a read-only transaction, so it writes. "
+"Explain analyze can't run it here."
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid "A rollback does not undo everything:"
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid "Sequences it advances stay advanced."
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid "What its triggers do outside the database stays done."
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid "The rows it changes stay locked while it runs."
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid "Run and roll back"
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid ""
+"a rollback does not undo: sequences it advances · what its triggers do "
+"outside the database · row locks while it runs"
+msgstr ""
+
+#. Translators: a key hint: runs the statement
+#. Explain analyze asked about in a write
+#. transaction, and rolls it back.
+#: src/ui/explain_ask.rs src/ui/workspace.rs
+msgid "run and roll back"
+msgstr ""
+
+#. Translators: a key hint: plain Explain, the
+#. estimates, in place of Explain analyze.
+#: src/ui/explain_ask.rs src/ui/workspace.rs
+msgid "explain without running"
 msgstr ""
 
 #: src/ui/explain_button.rs
@@ -12034,6 +12110,10 @@ msgid "Format the SQL"
 msgstr ""
 
 #: src/ui/sql_editor.rs
+msgid "Explain analyze · asking"
+msgstr ""
+
+#: src/ui/sql_editor.rs
 #, rust-format
 msgid "Explain analyze · {took} · rolled back"
 msgstr ""
@@ -12094,6 +12174,15 @@ msgstr ""
 #: src/ui/sql_editor.rs
 #, rust-format
 msgid "ln {line}:{column}"
+msgstr ""
+
+#: src/ui/sql_results.rs
+#, rust-format
+msgid "Explain analyze · statement at line {line} · waiting for your answer"
+msgstr ""
+
+#: src/ui/sql_results.rs
+msgid "Nothing has run yet."
 msgstr ""
 
 #: src/ui/sql_results.rs
@@ -12974,6 +13063,13 @@ msgstr ""
 #. vim's modes are.
 #: src/ui/workspace.rs
 msgid "MENU"
+msgstr ""
+
+#. Translators: the terminal status line's mode
+#. while the question before Explain analyze of a
+#. write is open, in capitals as vim's modes are.
+#: src/ui/workspace.rs
+msgid "ASK"
 msgstr ""
 
 #. Translators: the terminal status line's mode while a
