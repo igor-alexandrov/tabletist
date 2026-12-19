@@ -5437,3 +5437,97 @@ async fn a_view_named_like_a_table_of_another_database_is_not_offered_for_deleti
     };
     assert_eq!(refused, Err(expected));
 }
+
+/// Runs `text` (setup statements, then an EXPLAIN last) and reads the last
+/// statement's rows as MySQL's plan: `None` when they are none.
+async fn mysql_plan(connection: &Connection, text: &str) -> Option<tabletist_db::plan::Plan> {
+    let outcome = run(connection, text, 1000).await.unwrap();
+    let last = outcome.results.last().unwrap();
+    let StatementOutcome::Rows {
+        columns,
+        rows,
+        truncated,
+        ..
+    } = &last.outcome
+    else {
+        panic!("{text}: {:?}", last.outcome);
+    };
+    match tabletist_db::plan::read_result(tabletist_db::Dialect::MySql, columns, rows, *truncated) {
+        tabletist_db::plan::ResultPlan::Plan { plan, .. } => Some(plan),
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn mysql_s_plans_read_as_trees() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    // MariaDB writes its plans otherwise (#476).
+    if on_mariadb(&connection).await {
+        return;
+    }
+    let query = "SELECT u.name, count(*) AS n FROM users u JOIN orders o ON o.user_id = u.id \
+                 WHERE o.total > 0 GROUP BY u.name ORDER BY n DESC";
+    // EXPLAIN ANALYZE ran it: every step that ran has what it did.
+    let analyzed = mysql_plan(&connection, &format!("EXPLAIN ANALYZE {query}"))
+        .await
+        .expect("EXPLAIN ANALYZE reads as a plan");
+    assert!(analyzed.analyzed(), "{analyzed:?}");
+    assert!(analyzed.timed, "{analyzed:?}");
+    assert!(analyzed.nodes.len() >= 3, "{analyzed:?}");
+    assert!(analyzed.nodes[0].actual.is_some(), "{analyzed:?}");
+    assert!(
+        analyzed
+            .nodes
+            .iter()
+            .any(|node| node.target.contains('u') && node.estimate.is_some()),
+        "{analyzed:?}"
+    );
+    // FORMAT=TREE: the same steps, estimated.
+    let tree = mysql_plan(&connection, &format!("EXPLAIN FORMAT=TREE {query}"))
+        .await
+        .expect("FORMAT=TREE reads as a plan");
+    assert!(!tree.analyzed(), "{tree:?}");
+    let operations = |plan: &tabletist_db::plan::Plan| -> Vec<String> {
+        plan.nodes
+            .iter()
+            .map(|node| node.operation.clone())
+            .collect()
+    };
+    assert_eq!(operations(&tree), operations(&analyzed));
+    assert!(tree.total > 0.0, "{tree:?}");
+    // Plain EXPLAIN is MySQL's table: no plan.
+    assert!(
+        mysql_plan(&connection, &format!("EXPLAIN FORMAT=TRADITIONAL {query}"))
+            .await
+            .is_none()
+    );
+    // FORMAT=JSON's version 1 stays a grid; version 2 (MySQL 8.3 on) is
+    // the tree again, with no Hash step of its own.
+    let versions = run(&connection, "SET explain_json_format_version = 2", 10).await;
+    if versions.is_ok() {
+        assert!(
+            mysql_plan(
+                &connection,
+                &format!("SET explain_json_format_version = 1; EXPLAIN FORMAT=JSON {query}")
+            )
+            .await
+            .is_none()
+        );
+        let json = mysql_plan(
+            &connection,
+            &format!("SET explain_json_format_version = 2; EXPLAIN FORMAT=JSON {query}"),
+        )
+        .await
+        .expect("FORMAT=JSON version 2 reads as a plan");
+        let steps = |plan: &tabletist_db::plan::Plan| -> Vec<String> {
+            operations(plan)
+                .into_iter()
+                .filter(|operation| operation != "Hash")
+                .collect()
+        };
+        assert_eq!(steps(&json), steps(&tree));
+        assert!(!json.analyzed(), "{json:?}");
+    }
+}
