@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-15 08:48-0500\n"
+"POT-Creation-Date: 2026-12-19 09:58-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -8973,6 +8973,14 @@ msgid "secrets: keyring"
 msgstr "segredos: chaveiro"
 
 #: src/ui/plan_view.rs
+msgid "Actual"
+msgstr "Real"
+
+#: src/ui/plan_view.rs
+msgid "As written"
+msgstr "Como escrito"
+
+#: src/ui/plan_view.rs
 msgid "Buffers"
 msgstr "Buffers"
 
@@ -8985,12 +8993,30 @@ msgid "Cheap branches start folded."
 msgstr "Ramos baratos começam recolhidos."
 
 #: src/ui/plan_view.rs
+msgid "Condition"
+msgstr "Condição"
+
+#: src/ui/plan_view.rs
 msgid "Cost"
 msgstr "Custo"
 
 #: src/ui/plan_view.rs
 msgid "Cost (self)"
 msgstr "Custo (próprio)"
+
+#: src/ui/plan_view.rs
+msgid ""
+"Cost is MySQL's estimate in its own units, children excluded; – where MySQL "
+"gives none."
+msgstr ""
+"O custo é a estimativa do MySQL em unidades próprias, sem as operações "
+"filhas; – onde o MySQL não dá nenhuma."
+
+#: src/ui/plan_view.rs
+msgid "Cost is MySQL's estimate, children excluded · – where MySQL gives none"
+msgstr ""
+"O custo é a estimativa do MySQL, sem as operações filhas · – onde o MySQL "
+"não dá nenhuma"
 
 #: src/ui/plan_view.rs
 msgid "Cost is the planner's estimate in its own units, children excluded"
@@ -9039,6 +9065,18 @@ msgstr "Ramos rápidos começam recolhidos"
 #: src/ui/plan_view.rs
 msgid "Fast branches start folded."
 msgstr "Ramos rápidos começam recolhidos."
+
+#: src/ui/plan_view.rs
+msgid "MySQL costs only joins and scans"
+msgstr "O MySQL estima o custo só de junções e leituras"
+
+#: src/ui/plan_view.rs
+msgid ""
+"MySQL costs only the joins and scans. EXPLAIN ANALYZE runs it and measures "
+"time and rows."
+msgstr ""
+"O MySQL estima o custo só das junções e leituras. EXPLAIN ANALYZE executa a "
+"instrução e mede o tempo e as linhas."
 
 #: src/ui/plan_view.rs
 msgid "Operation"
@@ -9097,8 +9135,24 @@ msgid "Time is per operation, children excluded, loops counted"
 msgstr "O tempo é por operação, sem as operações filhas, contando os loops"
 
 #: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted · – where MySQL "
+"gives no estimate"
+msgstr ""
+"O tempo é por operação, sem as operações filhas, contando os loops · – onde "
+"o MySQL não dá estimativa"
+
+#: src/ui/plan_view.rs
 msgid "Time is per operation, children excluded, loops counted."
 msgstr "O tempo é por operação, sem as operações filhas, contando os loops."
+
+#: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted; – where MySQL gives "
+"no estimate."
+msgstr ""
+"O tempo é por operação, sem as operações filhas, contando os loops; – onde o "
+"MySQL não dá estimativa."
 
 #: src/ui/plan_view.rs
 msgid "Total cost"
@@ -9135,12 +9189,27 @@ msgid "copy plan"
 msgstr "copiar plano"
 
 #: src/ui/plan_view.rs
+#, rust-format
+msgid "cost {cost} · rows {rows}"
+msgstr "custo {cost} · linhas {rows}"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "first row {first} · last row {last} · rows {rows} · loops {loops}"
+msgstr ""
+"primeira linha {first} · última linha {last} · linhas {rows} · loops {loops}"
+
+#: src/ui/plan_view.rs
 msgid "first, last"
 msgstr "primeira, última"
 
 #: src/ui/plan_view.rs
 msgid "fold, open"
 msgstr "recolher, abrir"
+
+#: src/ui/plan_view.rs
+msgid "never executed"
+msgstr "nunca executada"
 
 #. Translators: a key hint: shows the plan as the
 #. text PostgreSQL wrote, not as a tree.
