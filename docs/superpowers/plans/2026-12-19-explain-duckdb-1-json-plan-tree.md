@@ -1411,3 +1411,10 @@ index a46dad5d..e7ec2e64 100644
   2. `EXPLAIN (ANALYZE, FORMAT JSON)` of the same: Total time, Rows returned, Data read; the hottest operator marked; a file's scan names it.
   3. `EXPLAIN SELECT 1`: DuckDB's boxes, as rows.
   4. Both looks, light and dark.
+
+### After review (PR #482)
+
+- `target` takes `Filename(s)` as DuckDB wrote it: a string is one path (several files are one glob, `…/*.csv`), a list a path each, each named by `Path::file_name`. A folder named `Bookshop, 2026` is no longer split.
+- Until PR 2 gives Files the button, the estimate's hint names the typed statement: "EXPLAIN (ANALYZE, FORMAT JSON) runs it and measures each operation." (terminal: "EXPLAIN ANALYZE measures").
+- The footer says a file is read by "an operation such as Read Csv or Read Parquet": JSON and Excel files have readers of their own.
+- The view decides by `match` on `Source`, every variant named, so a new engine does not compile until it is decided for.

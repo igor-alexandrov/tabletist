@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-19 10:25-0500\n"
+"POT-Creation-Date: 2026-12-19 11:14-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -8835,17 +8835,13 @@ msgid ""
 msgstr ""
 
 #: src/ui/plan_view.rs
-msgid "Explain analyze measures"
-msgstr ""
-
-#: src/ui/plan_view.rs
 msgid ""
 "Estimates only: nothing ran. DuckDB gives no costs, so nothing is weighed or "
 "marked."
 msgstr ""
 
 #: src/ui/plan_view.rs
-msgid "Explain analyze runs it, measures each operation and rolls it back."
+msgid "EXPLAIN (ANALYZE, FORMAT JSON) runs it and measures each operation."
 msgstr ""
 
 #: src/ui/plan_view.rs
@@ -8858,14 +8854,14 @@ msgstr ""
 
 #: src/ui/plan_view.rs
 msgid ""
-"DuckDB's plan before it runs names no file: a file is read by Read Csv or "
-"Read Parquet, with its columns"
+"DuckDB's plan before it runs names no file: a file is read by an operation "
+"such as Read Csv or Read Parquet, with its columns"
 msgstr ""
 
 #: src/ui/plan_view.rs
 msgid ""
-"DuckDB's plan before it runs names no file: a file is read by Read Csv or "
-"Read Parquet, with its columns."
+"DuckDB's plan before it runs names no file: a file is read by an operation "
+"such as Read Csv or Read Parquet, with its columns."
 msgstr ""
 
 #: src/ui/plan_view.rs

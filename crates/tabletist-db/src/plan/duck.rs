@@ -138,7 +138,8 @@ fn node(object: &Map<String, Value>, parent: Option<usize>, depth: usize, analyz
             .unwrap_or(0.0),
         loops: 1.0,
     });
-    let files = info.get("Filename(s)").map(shown);
+    let file_value = info.get("Filename(s)");
+    let files = file_value.map(shown);
     let mut properties: Vec<Property> = FIRST
         .iter()
         .filter_map(|&name| Some(line(name, info.get(name)?)))
@@ -177,7 +178,7 @@ fn node(object: &Map<String, Value>, parent: Option<usize>, depth: usize, analyz
     }
     Node {
         operation: spelled(kind(object)),
-        target: target(info, files.as_deref()),
+        target: target(info, file_value),
         estimate,
         actual,
         properties,
@@ -226,14 +227,26 @@ fn spelled(kind: &str) -> String {
 /// The words after the operation: the file it reads (its name, without
 /// the folder), or its table; else its condition, its filters, its order
 /// or its groups; a scan of a file not yet named, its columns and filters.
-fn target(info: &Map<String, Value>, files: Option<&str>) -> String {
+fn target(info: &Map<String, Value>, files: Option<&Value>) -> String {
     if let Some(files) = files {
-        // Several files are written with commas between.
-        return files
-            .split(", ")
-            .map(|file| file.rsplit(['/', '\\']).next().unwrap_or(file))
-            .collect::<Vec<_>>()
-            .join(", ");
+        // A string is one path, a glob for several files (`…/*.csv`); a
+        // list, a path each. A path may hold ", " itself.
+        let name = |path: &str| {
+            std::path::Path::new(path).file_name().map_or_else(
+                || path.to_owned(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        };
+        return match files {
+            Value::Array(paths) => paths
+                .iter()
+                .filter_map(Value::as_str)
+                .map(name)
+                .collect::<Vec<_>>()
+                .join(", "),
+            Value::String(path) => name(path),
+            other => other.to_string(),
+        };
     }
     let said = |key: &str| info.get(key).map(shown);
     if let Some(table) = said("Table") {
@@ -375,6 +388,17 @@ mod tests {
                 .sum();
             assert!(node.actual.unwrap().total_ms.unwrap() >= below - 1e-9);
         }
+    }
+
+    #[test]
+    fn a_file_is_named_by_its_own_name_whatever_its_folder_holds() {
+        let info = Map::new();
+        let one = Value::String("/data/Bookshop, 2026/orders.csv".into());
+        assert_eq!(target(&info, Some(&one)), "orders.csv");
+        let glob = Value::String("/data/Bookshop, 2026/*.csv".into());
+        assert_eq!(target(&info, Some(&glob)), "*.csv");
+        let many = serde_json::json!(["/data/a, b/orders.csv", "/data/returns.csv"]);
+        assert_eq!(target(&info, Some(&many)), "orders.csv, returns.csv");
     }
 
     #[test]

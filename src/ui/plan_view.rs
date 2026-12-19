@@ -143,7 +143,10 @@ impl Columns {
 /// Whether `plan`'s nodes have a weight to show: a time, or a cost. DuckDB
 /// costs nothing before it runs.
 fn weighed(plan: &Plan, analyzed: bool) -> bool {
-    analyzed || plan.source != Source::DuckDb
+    match plan.source {
+        Source::Postgres => true,
+        Source::DuckDb => analyzed,
+    }
 }
 
 /// Draws the plan in `rect`: its tree, or its text as PostgreSQL wrote it.
@@ -277,7 +280,10 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         after: None,
     };
     let mut stats: Vec<Stat> = Vec::new();
-    let duckdb = plan.source == Source::DuckDb;
+    let duckdb = match plan.source {
+        Source::Postgres => false,
+        Source::DuckDb => true,
+    };
     if analyzed {
         if let Some(execution) = plan
             .execution_ms
@@ -438,7 +444,7 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
                     locale,
                     "Estimates only, nothing ran · DuckDB gives no costs: nothing weighed or marked",
                 )),
-                paint.said(gettext(locale, "Explain analyze measures")),
+                paint.said(gettext(locale, "EXPLAIN ANALYZE measures")),
             ),
             (false, true) => (
                 gettext(
@@ -448,7 +454,7 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
                 .into_owned(),
                 gettext(
                     locale,
-                    "Explain analyze runs it, measures each operation and rolls it back.",
+                    "EXPLAIN (ANALYZE, FORMAT JSON) runs it and measures each operation.",
                 )
                 .into_owned(),
             ),
@@ -591,7 +597,12 @@ pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Source
         }
     };
     let joint = if look.terminal { " · " } else { " " };
-    if source == Source::DuckDb {
+    // Each engine named, so a new one is decided for here.
+    let duckdb = match source {
+        Source::Postgres => false,
+        Source::DuckDb => true,
+    };
+    if duckdb {
         // DuckDB's time is every thread's; before it runs, nothing is
         // weighed, so nothing folds, and its plan names no file.
         let first = match (look.terminal, timed) {
@@ -605,11 +616,11 @@ pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Source
             ),
             (true, false) => gettext(
                 locale,
-                "DuckDB's plan before it runs names no file: a file is read by Read Csv or Read Parquet, with its columns",
+                "DuckDB's plan before it runs names no file: a file is read by an operation such as Read Csv or Read Parquet, with its columns",
             ),
             (false, false) => gettext(
                 locale,
-                "DuckDB's plan before it runs names no file: a file is read by Read Csv or Read Parquet, with its columns.",
+                "DuckDB's plan before it runs names no file: a file is read by an operation such as Read Csv or Read Parquet, with its columns.",
             ),
         };
         let second = timed.then(|| {

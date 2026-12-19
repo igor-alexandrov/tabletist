@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-19 10:25-0500\n"
+"POT-Creation-Date: 2026-12-19 11:14-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -9116,19 +9116,24 @@ msgstr "Прочитано данных"
 
 #: src/ui/plan_view.rs
 msgid ""
-"DuckDB's plan before it runs names no file: a file is read by Read Csv or "
-"Read Parquet, with its columns"
+"DuckDB's plan before it runs names no file: a file is read by an operation "
+"such as Read Csv or Read Parquet, with its columns"
 msgstr ""
-"План DuckDB до выполнения не называет файлов: файл читают Read Csv или Read "
-"Parquet, с его столбцами"
+"План DuckDB до выполнения не называет файлов: файл читает операция вроде "
+"Read Csv или Read Parquet, с его столбцами"
 
 #: src/ui/plan_view.rs
 msgid ""
-"DuckDB's plan before it runs names no file: a file is read by Read Csv or "
-"Read Parquet, with its columns."
+"DuckDB's plan before it runs names no file: a file is read by an operation "
+"such as Read Csv or Read Parquet, with its columns."
 msgstr ""
-"План DuckDB до выполнения не называет файлов: файл читают Read Csv или Read "
-"Parquet, с его столбцами."
+"План DuckDB до выполнения не называет файлов: файл читает операция вроде "
+"Read Csv или Read Parquet, с его столбцами."
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN (ANALYZE, FORMAT JSON) runs it and measures each operation."
+msgstr ""
+"EXPLAIN (ANALYZE, FORMAT JSON) выполняет запрос и измеряет каждую операцию."
 
 #: src/ui/plan_view.rs
 msgid "EXPLAIN ANALYZE measures"
@@ -9173,15 +9178,6 @@ msgstr ""
 #: src/ui/plan_view.rs
 msgid "Execution"
 msgstr "Выполнение"
-
-#: src/ui/plan_view.rs
-msgid "Explain analyze measures"
-msgstr "Explain analyze измеряет"
-
-#: src/ui/plan_view.rs
-msgid "Explain analyze runs it, measures each operation and rolls it back."
-msgstr ""
-"Explain analyze выполняет запрос, измеряет каждую операцию и откатывает его."
 
 #: src/ui/plan_view.rs
 msgid "Fast branches start folded"
