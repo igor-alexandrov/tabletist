@@ -1,0 +1,60 @@
+{
+  "query": "/* select#1 */ select `p`.`name` AS `publisher`,count(0) AS `covers` from `bookshop`.`book_covers` `c` join `bookshop`.`publishers` `p` where ((`p`.`id` = `c`.`publisher_id`) and (`c`.`kind` = 'ebook') and (`c`.`created_at` >= <cache>((now() - interval 90 day)))) group by `p`.`name` order by `covers` desc",
+  "inputs": [
+    {
+      "operation": "Table scan on <temporary>",
+      "access_type": "table",
+      "inputs": [
+        {
+          "operation": "Aggregate using temporary table",
+          "access_type": "temp_table_aggregate",
+          "inputs": [
+            {
+              "join_algorithm": "hash",
+              "operation": "Inner hash join (p.id = c.publisher_id)",
+              "access_type": "join",
+              "estimated_rows": 1790,
+              "estimated_total_cost": 48211,
+              "estimated_first_row_cost": 48211,
+              "hash_condition": ["(p.id = c.publisher_id)"],
+              "join_type": "inner join",
+              "inputs": [
+                {
+                  "operation": "Filter: ((c.kind = 'ebook') and (c.created_at >= <cache>((now() - interval 90 day))))",
+                  "access_type": "filter",
+                  "condition": "((c.kind = 'ebook') and (c.created_at >= <cache>((now() - interval 90 day))))",
+                  "estimated_rows": 1790,
+                  "estimated_total_cost": 26300,
+                  "inputs": [
+                    {
+                      "operation": "Table scan on c",
+                      "access_type": "table",
+                      "table_name": "book_covers",
+                      "alias": "c",
+                      "schema_name": "bookshop",
+                      "estimated_rows": 2400000,
+                      "estimated_total_cost": 26300
+                    }
+                  ]
+                },
+                {
+                  "operation": "Table scan on p",
+                  "access_type": "table",
+                  "table_name": "publishers",
+                  "alias": "p",
+                  "schema_name": "bookshop",
+                  "estimated_rows": 412,
+                  "estimated_total_cost": 42
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "operation": "Sort: covers DESC",
+  "access_type": "sort",
+  "sort_fields": ["covers DESC"],
+  "json_schema_version": "2.0"
+}
