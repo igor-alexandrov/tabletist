@@ -454,7 +454,10 @@ impl Plan {
     /// Whether the plan is its steps alone, with no number to show:
     /// SQLite's.
     pub fn shape_only(&self) -> bool {
-        self.engine == Engine::Sqlite
+        match self.engine {
+            Engine::Postgres => false,
+            Engine::Sqlite => true,
+        }
     }
 
     /// Whether the plan ran (`EXPLAIN ANALYZE`): its rows are found, not
