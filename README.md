@@ -23,8 +23,12 @@ query, or edit a row and review the SQL before you save.
 | Linux | [Download the AppImage or tarball](https://igor.works/tabletist/download/) for x86_64 or aarch64. Both require glibc 2.39 or newer. |
 | Fedora 43+ | `sudo dnf copr enable aleksandrov/tabletist` then `sudo dnf install tabletist` |
 
-**Try it without a database.** Run `tabletist --demo` from a terminal and
-open the `big` table to sort and filter 100,000 rows. The demo uses a
+**Try it without a database.** Run `tabletist --demo` from a terminal.
+For the Linux AppImage, [make it executable](https://igor.works/tabletist/download/#try-it-the-appimage)
+and run `./tabletist-<version>-x86_64.AppImage --demo` from its folder,
+substituting the version and architecture you downloaded.
+
+Open the `big` table to sort and filter 100,000 rows. The demo uses a
 temporary SQLite database and leaves your saved connections alone.
 
 ## Why Tabletist?
@@ -41,8 +45,8 @@ temporary SQLite database and leaves your saved connections alone.
   the slowest operation and flags large errors in row estimates.
 - **Stay on the keyboard.** Jump to a table with quick open, follow foreign
   keys and write SQL with completion and optional Vim bindings. On
-  [Omarchy](https://igor.works/tabletist/omarchy/), Tabletist follows your
-  desktop theme as you switch it.
+  [Omarchy](https://igor.works/tabletist/your-look/#the-omarchy-look),
+  Tabletist follows your desktop theme as you switch it.
 - **Give coding agents read-only access.** Choose which connections to share
   over [MCP](https://igor.works/tabletist/agents/), set limits and inspect
   the log of calls.
