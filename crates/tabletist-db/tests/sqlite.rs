@@ -4247,3 +4247,81 @@ async fn a_rolled_back_write_run_is_refused_on_a_read_only_session() {
         .await;
     assert!(matches!(refused, Err(Error::ReadOnly)), "{refused:?}");
 }
+
+#[tokio::test]
+async fn a_query_plan_reads_as_a_tree_of_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bookshop.db");
+    tabletist_db::fixtures::write_sqlite_bookshop(&path).unwrap();
+    let connection = Connection::connect_with(
+        &ConnectSpec::sqlite(&path),
+        &Secrets::default(),
+        &HostKeys::default(),
+        Access::ReadOnly,
+    )
+    .await
+    .unwrap();
+    let text = "EXPLAIN QUERY PLAN
+SELECT p.name AS publisher, count(*) AS covers
+  FROM book_covers c
+  JOIN books b ON b.id = c.book_id
+  JOIN publishers p ON p.id = b.publisher_id
+ WHERE c.kind = 'ebook'
+   AND b.id IN (SELECT oi.book_id FROM order_items oi
+                  JOIN orders o ON o.id = oi.order_id)
+ GROUP BY p.name
+ ORDER BY covers DESC";
+    let outcome = run(&connection, text).await.unwrap();
+    let StatementOutcome::Rows {
+        columns,
+        rows,
+        truncated,
+        ..
+    } = &outcome.results[0].outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    let tabletist_db::plan::ResultPlan::Plan { plan, text } =
+        tabletist_db::plan::read_result(Dialect::Sqlite, columns, rows, *truncated)
+    else {
+        panic!("no plan in {columns:?} {rows:?}");
+    };
+    assert!(plan.shape_only());
+    let shape: Vec<(&str, usize)> = plan
+        .nodes
+        .iter()
+        .map(|node| (&*node.operation, node.depth))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            ("SEARCH", 0),
+            ("LIST SUBQUERY 1", 0),
+            ("SCAN", 1),
+            ("SEARCH", 1),
+            ("SEARCH", 0),
+            ("REUSE LIST SUBQUERY 1", 0),
+            ("SEARCH", 0),
+            ("USE TEMP B-TREE FOR GROUP BY", 0),
+            ("USE TEMP B-TREE FOR ORDER BY", 0),
+        ],
+        "{text}"
+    );
+    assert_eq!(plan.nodes[2].target, "oi");
+    assert!(text.starts_with("QUERY PLAN\n|--SEARCH c USING "), "{text}");
+    // SQLite's plain EXPLAIN is its program, not a plan: the grid shows it.
+    let outcome = run(&connection, "EXPLAIN SELECT 1").await.unwrap();
+    let StatementOutcome::Rows {
+        columns,
+        rows,
+        truncated,
+        ..
+    } = &outcome.results[0].outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(
+        tabletist_db::plan::read_result(Dialect::Sqlite, columns, rows, *truncated),
+        tabletist_db::plan::ResultPlan::None
+    );
+}

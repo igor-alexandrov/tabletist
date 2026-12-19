@@ -1171,3 +1171,196 @@ fn only_the_lines_in_view_are_built() {
     // A scan has no lines of its own: its details are their padding.
     assert!(next.top() - scan.top() > line + 6.0, "{scan:?} {next:?}");
 }
+
+/// SQLite's answer to `EXPLAIN QUERY PLAN` for the Bookshop's covers by
+/// publisher: a row per step, its id, its parent's and its words.
+fn sqlite_steps() -> StatementOutcome {
+    let steps: [(i64, i64, &str); 9] = [
+        (
+            7,
+            0,
+            "SEARCH c USING COVERING INDEX book_covers_book_id_kind (book_id=? AND kind=?)",
+        ),
+        (12, 0, "LIST SUBQUERY 1"),
+        (15, 12, "SCAN oi"),
+        (17, 12, "SEARCH o USING INTEGER PRIMARY KEY (rowid=?)"),
+        (36, 0, "SEARCH b USING INTEGER PRIMARY KEY (rowid=?)"),
+        (40, 0, "REUSE LIST SUBQUERY 1"),
+        (46, 0, "SEARCH p USING INTEGER PRIMARY KEY (rowid=?)"),
+        (49, 0, "USE TEMP B-TREE FOR GROUP BY"),
+        (84, 0, "USE TEMP B-TREE FOR ORDER BY"),
+    ];
+    let column = |name: &str| ColumnMeta {
+        name: name.to_owned(),
+        type_name: String::new(),
+        kind: ValueKind::Other,
+    };
+    StatementOutcome::Rows {
+        columns: ["id", "parent", "notused", "detail"].map(column).to_vec(),
+        rows: steps
+            .iter()
+            .map(|&(id, parent, detail)| {
+                vec![
+                    Value::Int(id),
+                    Value::Int(parent),
+                    Value::Int(0),
+                    Value::Text(detail.into()),
+                ]
+            })
+            .collect(),
+        truncated: false,
+        origins: Vec::new(),
+    }
+}
+
+/// How SQLite's shell draws [`sqlite_steps`].
+const SQLITE_DRAWN: &str = "QUERY PLAN
+|--SEARCH c USING COVERING INDEX book_covers_book_id_kind (book_id=? AND kind=?)
+|--LIST SUBQUERY 1
+|  |--SCAN oi
+|  `--SEARCH o USING INTEGER PRIMARY KEY (rowid=?)
+|--SEARCH b USING INTEGER PRIMARY KEY (rowid=?)
+|--REUSE LIST SUBQUERY 1
+|--SEARCH p USING INTEGER PRIMARY KEY (rowid=?)
+|--USE TEMP B-TREE FOR GROUP BY
+`--USE TEMP B-TREE FOR ORDER BY";
+
+/// A SQL editor on SQLite in `look` that ran a typed `EXPLAIN QUERY PLAN`
+/// and got [`sqlite_steps`], with Results holding the keys.
+fn ran_on_sqlite(look: Look) -> (Harness, ConnTabId) {
+    let mut harness = Harness::new();
+    harness.set_look(look);
+    let tab = harness.connect_fake();
+    harness.app.workspace_mut(tab).unwrap().driver = Driver::Sqlite;
+    harness.press(Key::T, Modifiers::COMMAND);
+    harness.frame(vec![egui::Event::Paste(
+        "EXPLAIN QUERY PLAN SELECT 1".into(),
+    )]);
+    harness.settle();
+    harness.press(Key::Enter, Modifiers::COMMAND);
+    harness.answer_sql(Ok(script_outcome(vec![sqlite_steps()])), None);
+    harness.settle();
+    harness.leave_editor();
+    harness.app.apply(Action::GridKeys(tab));
+    harness.settle();
+    (harness, tab)
+}
+
+/// Whether any run of painted text holds `text`.
+fn painted_with(harness: &mut Harness, text: &str) -> bool {
+    harness.settle();
+    harness
+        .painted
+        .iter()
+        .any(|(painted, _)| painted.contains(text))
+}
+
+#[test]
+fn a_sqlite_plan_draws_its_steps_and_no_numbers() {
+    for look in Look::ALL {
+        let (mut harness, _tab) = ran_on_sqlite(look);
+        let said = |text: &str| {
+            if look.terminal {
+                text.to_lowercase()
+            } else {
+                text.to_owned()
+            }
+        };
+        let note = if look.terminal {
+            "no costs, rows or times, nothing ran · scan reads a whole table, search reads part of it through an index"
+        } else {
+            "SQLite's plan has no costs, rows or times: nothing ran."
+        };
+        for text in [
+            "SEARCH".to_owned(),
+            "c USING COVERING INDEX book_covers_book_id_kind (book_id=? AND kind=?)".to_owned(),
+            "LIST SUBQUERY 1".to_owned(),
+            "oi".to_owned(),
+            said("Steps"),
+            "9".to_owned(),
+            note.to_owned(),
+            said("Plan · statement at line 1 · 14 ms"),
+        ] {
+            assert!(
+                shows(&mut harness, &text),
+                "{text} in {}: {:?}",
+                look.name,
+                labels(&harness.settle())
+            );
+        }
+        for text in [
+            "Cost (self)",
+            "Self cost",
+            "Rows (est.)",
+            "Width",
+            "Where the cost goes",
+        ] {
+            assert!(!shows(&mut harness, &said(text)), "{text} in {}", look.name);
+        }
+        // No step has details: no hint offers them, in the footer or in
+        // the terminal's mode line.
+        assert!(!painted_with(&mut harness, "details"), "{}", look.name);
+        assert!(!harness.has("Row 1"), "{}", look.name);
+    }
+}
+
+#[test]
+fn a_sqlite_plan_walks_and_folds_but_opens_no_details() {
+    for look in Look::ALL {
+        let (mut harness, tab) = ran_on_sqlite(look);
+        if look.terminal {
+            type_keys(&mut harness, "j");
+        } else {
+            harness.press(Key::ArrowDown, Modifiers::NONE);
+        }
+        assert_eq!(sql(&harness, tab).plan_view.cursor, 1, "{}", look.name);
+        harness.press(Key::Enter, Modifiers::NONE);
+        assert_eq!(sql(&harness, tab).plan_view.details, None, "{}", look.name);
+        if look.terminal {
+            type_keys(&mut harness, "h");
+        } else {
+            harness.press(Key::ArrowLeft, Modifiers::NONE);
+        }
+        assert!(!shows(&mut harness, "oi"), "{} folds", look.name);
+        assert!(shows(&mut harness, "2 steps inside"), "{}", look.name);
+    }
+}
+
+#[test]
+fn raw_shows_sqlite_s_drawing_and_copy_takes_all_of_it() {
+    for look in Look::ALL {
+        let (mut harness, tab) = ran_on_sqlite(look);
+        let id = sql(&harness, tab).id;
+        harness.app.apply(Action::PlanKey {
+            tab,
+            id,
+            key: PlanKey::Raw,
+        });
+        assert!(
+            painted_with(
+                &mut harness,
+                "|  `--SEARCH o USING INTEGER PRIMARY KEY (rowid=?)"
+            ),
+            "{}",
+            look.name
+        );
+        if !look.terminal {
+            assert!(shows(
+                &mut harness,
+                "The plan as SQLite's shell draws it. Select to copy part of it."
+            ));
+        }
+        harness.copied = None;
+        if look.terminal {
+            type_keys(&mut harness, "yy");
+        } else {
+            harness.copy(false);
+        }
+        assert_eq!(
+            harness.copied.as_deref(),
+            Some(SQLITE_DRAWN),
+            "{}",
+            look.name
+        );
+    }
+}
