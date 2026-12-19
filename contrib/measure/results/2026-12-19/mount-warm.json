@@ -1,0 +1,15 @@
+{
+  "what": "mount",
+  "cold": false,
+  "command": [
+    "./tabletist-0.11.1-x86_64.AppImage"
+  ],
+  "path": "/home/igor/Work/tabletist/.bench-0.11.1/tabletist-0.11.1-x86_64.AppImage",
+  "sha256": "28eef89e1231aab2a78919963ff3b02a47e5127487c320de93048ef81b32798a",
+  "mount": {
+    "n": 20,
+    "median": 0.0026505370042286813,
+    "min": 0.0020738779567182064,
+    "max": 0.0036637299926951528
+  }
+}

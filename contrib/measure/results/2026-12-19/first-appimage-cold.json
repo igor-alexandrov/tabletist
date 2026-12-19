@@ -1,0 +1,190 @@
+{
+  "what": "startup",
+  "cold": true,
+  "evicted": [
+    "./tabletist-0.11.1-x86_64.AppImage"
+  ],
+  "fresh_profile": true,
+  "seed": null,
+  "env": [],
+  "command": [
+    "./tabletist-0.11.1-x86_64.AppImage"
+  ],
+  "path": "/home/igor/Work/tabletist/.bench-0.11.1/tabletist-0.11.1-x86_64.AppImage",
+  "sha256": "28eef89e1231aab2a78919963ff3b02a47e5127487c320de93048ef81b32798a",
+  "window": {
+    "n": 20,
+    "median": 0.175424853048753,
+    "min": 0.17257226002402604,
+    "max": 0.19459696300327778
+  },
+  "settled": {
+    "n": 20,
+    "median": 0.17627671046648175,
+    "min": 0.17322652507573366,
+    "max": 0.19555189600214362
+  },
+  "capture_interval": 0.01652497553732246,
+  "runs": [
+    {
+      "window": 0.18038570298813283,
+      "settled": 0.18139847600832582,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.01674735255073756
+    },
+    {
+      "window": 0.18780960398726165,
+      "settled": 0.18880400201305747,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.01650570158381015
+    },
+    {
+      "window": 0.17479414399713278,
+      "settled": 0.17593188292812556,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.0165470689535141
+    },
+    {
+      "window": 0.19459696300327778,
+      "settled": 0.19555189600214362,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.016510736022610217
+    },
+    {
+      "window": 0.17424641002435237,
+      "settled": 0.17492071306332946,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.01663180999457836
+    },
+    {
+      "window": 0.1726532420143485,
+      "settled": 0.1735669580521062,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.016226820007432252
+    },
+    {
+      "window": 0.17257226002402604,
+      "settled": 0.17322652507573366,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.01632011600304395
+    },
+    {
+      "window": 0.1727168329525739,
+      "settled": 0.1732968179276213,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.01640970999142155
+    },
+    {
+      "window": 0.1745611660880968,
+      "settled": 0.17516490607522428,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.01640896446770057
+    },
+    {
+      "window": 0.1740956879220903,
+      "settled": 0.17470342596061528,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.016750103095546365
+    },
+    {
+      "window": 0.19068690098356456,
+      "settled": 0.19132586801424623,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.016636583488434553
+    },
+    {
+      "window": 0.17489835410378873,
+      "settled": 0.1754863440291956,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.016879678005352616
+    },
+    {
+      "window": 0.17595135199371725,
+      "settled": 0.17662153800483793,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.016505221487022936
+    },
+    {
+      "window": 0.17645420297048986,
+      "settled": 0.17704022000543773,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.016539215052034706
+    },
+    {
+      "window": 0.18068089592270553,
+      "settled": 0.18138538592029363,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.016540903481654823
+    },
+    {
+      "window": 0.17341184802353382,
+      "settled": 0.17423234798479825,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.016441154992207885
+    },
+    {
+      "window": 0.17932070698589087,
+      "settled": 0.1803428779821843,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.016887994017452
+    },
+    {
+      "window": 0.17345070198643953,
+      "settled": 0.17413950292393565,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.016709461982827634
+    },
+    {
+      "window": 0.18625920196063817,
+      "settled": 0.1879115329356864,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.016455066041089594
+    },
+    {
+      "window": 0.17606096307281405,
+      "settled": 0.17682647902984172,
+      "settled_on_first_capture": true,
+      "xwayland": false,
+      "windows": 1,
+      "capture_interval": 0.016340915928594768
+    }
+  ]
+}
