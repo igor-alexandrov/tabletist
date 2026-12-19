@@ -1,0 +1,230 @@
+{
+    "io": {
+        "total_bytes_read": 5973487,
+        "total_bytes_written": 0
+    },
+    "operator": [
+        {
+            "extra_info": {},
+            "intermediate_rows": 0,
+            "intermediate_size_bytes": 0,
+            "timing": 0.0,
+            "type": "RESULT_COLLECTOR",
+            "children": [
+                {
+                    "extra_info": {},
+                    "intermediate_rows": 0,
+                    "intermediate_size_bytes": 0,
+                    "timing": 0.0,
+                    "type": "EXECUTE",
+                    "children": [
+                        {
+                            "extra_info": {},
+                            "intermediate_rows": 0,
+                            "intermediate_size_bytes": 0,
+                            "timing": 2.6e-7,
+                            "type": "EXPLAIN_ANALYZE",
+                            "children": [
+                                {
+                                    "extra_info": {
+                                        "Order By": "sold DESC",
+                                        "Estimated Cardinality": "59"
+                                    },
+                                    "intermediate_rows": 38,
+                                    "intermediate_size_bytes": 1216,
+                                    "timing": 0.000149593,
+                                    "type": "ORDER_BY",
+                                    "children": [
+                                        {
+                                            "extra_info": {
+                                                "Groups": "#0",
+                                                "Aggregates": "sum(#1)",
+                                                "Estimated Cardinality": "59"
+                                            },
+                                            "intermediate_rows": 38,
+                                            "intermediate_size_bytes": 1216,
+                                            "timing": 0.06156499700000002,
+                                            "type": "HASH_GROUP_BY",
+                                            "children": [
+                                                {
+                                                    "extra_info": {
+                                                        "Projections": [
+                                                            "name",
+                                                            "quantity"
+                                                        ],
+                                                        "Estimated Cardinality": "299665"
+                                                    },
+                                                    "intermediate_rows": 802418,
+                                                    "intermediate_size_bytes": 19262744,
+                                                    "timing": 0.00008978299999999998,
+                                                    "type": "PROJECTION",
+                                                    "children": [
+                                                        {
+                                                            "extra_info": {
+                                                                "Join Type": "INNER",
+                                                                "Conditions": "CAST(book_id AS HUGEINT) = CAST(id AS HUGEINT)",
+                                                                "Estimated Cardinality": "299665"
+                                                            },
+                                                            "intermediate_rows": 802418,
+                                                            "intermediate_size_bytes": 19262744,
+                                                            "timing": 0.147236454,
+                                                            "type": "HASH_JOIN",
+                                                            "children": [
+                                                                {
+                                                                    "extra_info": {
+                                                                        "Function": "READ_PARQUET",
+                                                                        "Projections": [
+                                                                            "book_id",
+                                                                            "quantity"
+                                                                        ],
+                                                                        "Filters": "(price > 20.00)",
+                                                                        "Estimated Cardinality": "240976",
+                                                                        "Total Files Read": "1",
+                                                                        "Filename(s)": "/Users/reader/Data/bookshop-exports/order_items.parquet"
+                                                                    },
+                                                                    "intermediate_rows": 802418,
+                                                                    "intermediate_size_bytes": 14211800,
+                                                                    "row_groups_scanned": 12,
+                                                                    "rows_scanned": 802418,
+                                                                    "timing": 0.14360522299999998,
+                                                                    "total_row_groups_to_scan": 12,
+                                                                    "type": "TABLE_SCAN"
+                                                                },
+                                                                {
+                                                                    "extra_info": {
+                                                                        "Join Type": "INNER",
+                                                                        "Conditions": "publisher_id = id",
+                                                                        "Estimated Cardinality": "24871"
+                                                                    },
+                                                                    "intermediate_rows": 20000,
+                                                                    "intermediate_size_bytes": 482304,
+                                                                    "timing": 0.000472891,
+                                                                    "type": "HASH_JOIN",
+                                                                    "children": [
+                                                                        {
+                                                                            "extra_info": {
+                                                                                "Function": "READ_CSV",
+                                                                                "Projections": [
+                                                                                    "id",
+                                                                                    "publisher_id"
+                                                                                ],
+                                                                                "Estimated Cardinality": "24871",
+                                                                                "Total Files Read": "1",
+                                                                                "Filename(s)": "/Users/reader/Data/bookshop-exports/books.csv"
+                                                                            },
+                                                                            "intermediate_rows": 20000,
+                                                                            "intermediate_size_bytes": 324608,
+                                                                            "row_groups_scanned": 0,
+                                                                            "rows_scanned": 20000,
+                                                                            "timing": 0.0017270130000000001,
+                                                                            "total_row_groups_to_scan": 0,
+                                                                            "type": "TABLE_SCAN"
+                                                                        },
+                                                                        {
+                                                                            "extra_info": {
+                                                                                "Function": "READ_CSV",
+                                                                                "Projections": [
+                                                                                    "id",
+                                                                                    "name"
+                                                                                ],
+                                                                                "Estimated Cardinality": "59",
+                                                                                "Total Files Read": "1",
+                                                                                "Filename(s)": "/Users/reader/Data/bookshop-exports/publishers.csv"
+                                                                            },
+                                                                            "intermediate_rows": 38,
+                                                                            "intermediate_size_bytes": 912,
+                                                                            "row_groups_scanned": 0,
+                                                                            "rows_scanned": 38,
+                                                                            "timing": 0.00008029100000000001,
+                                                                            "total_row_groups_to_scan": 0,
+                                                                            "type": "TABLE_SCAN"
+                                                                        }
+                                                                    ]
+                                                                }
+                                                            ]
+                                                        }
+                                                    ]
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "optimizer": {
+        "aggregate_function_rewriter": 0.000013155,
+        "aggregate_reuse": 0.00001028,
+        "build_side_probe_side": 0.000013365,
+        "column_lifetime": 0.000016692,
+        "common_aggregate": 0.000002404,
+        "common_subexpressions": 0.000001983,
+        "common_subplan": 0.000069251,
+        "cte_filter_pusher": 0.000001082,
+        "cte_inlining": 0.000001333,
+        "deliminator": 0.000002926,
+        "duplicate_groups": 0.000004348,
+        "empty_result_pullup": 0.000001192,
+        "expression_rewriter": 0.000087395,
+        "filter_pullup": 0.000009548,
+        "filter_pushdown": 0.00007359,
+        "grouping_sets": 0.000001203,
+        "in_clause": 0.000001082,
+        "join_elimination": 0.000010209,
+        "join_filter_pushdown": 0.000047199,
+        "join_order": 0.000229294,
+        "late_materialization": 0.000001102,
+        "limit_pushdown": 7.71e-7,
+        "outer_join_simplification": 0.000009508,
+        "partial_aggregate_pushdown": 0.000006642,
+        "partitioned_execution": 0.000001984,
+        "projection_placement": 0.000002875,
+        "projection_pullup": 0.000013395,
+        "redundant_order_keys": 0.000004589,
+        "regex_range": 6.41e-7,
+        "reorder_filter": 0.000002134,
+        "row_group_pruner": 8.82e-7,
+        "row_number_rewriter": 0.000001052,
+        "sampling_pushdown": 5.01e-7,
+        "scalar_fn_pushdown": 0.000002875,
+        "statistics_propagation": 0.000075202,
+        "top_n": 7.21e-7,
+        "top_n_window_elimination": 0.00000561,
+        "total_time": 0.001034184,
+        "type_pushdown": 0.00000554,
+        "unnest_rewriter": 0.000001262,
+        "unused_columns": 0.000034425,
+        "window_self_join": 0.000001402
+    },
+    "physical_planner": {
+        "column_binding": 0.000008005,
+        "create_plan": 0.000044634,
+        "resolve_types": 8.02e-7,
+        "total_time": 0.000062238
+    },
+    "planner": {
+        "binding_time": 0.032114473,
+        "total_time": 0.016306728
+    },
+    "query": {
+        "cpu_time": 0.354926505,
+        "sql": "EXPLAIN (ANALYZE, FORMAT JSON) SELECT p.name AS publisher, sum(oi.quantity) AS sold FROM order_items oi JOIN books b ON b.id = oi.book_id JOIN publishers p ON p.id = b.publisher_id WHERE oi.price > 20 GROUP BY p.name ORDER BY sold DESC",
+        "total_intermediate_rows": 2447368,
+        "total_intermediate_size_bytes": 53547544,
+        "total_row_groups_scanned": 12,
+        "total_row_groups_to_scan": 12,
+        "total_rows_scanned": 822456,
+        "total_time": 0.059704078
+    },
+    "system": {
+        "blocked_thread_time": 0.0,
+        "peak_buffer_memory": 47049808,
+        "peak_streaming_buffer_size": 0,
+        "peak_temp_dir_size": 0,
+        "total_memory_allocated": 60145664
+    }
+}
