@@ -113,6 +113,13 @@ Tabletist is young. These are the limits you are most likely to meet:
 - The Brazilian Portuguese translation has not had a native speaker's
   review yet.
 
+## Compare desktop clients
+
+The [TablePlus comparison](/tabletist/tableplus-alternative/) walks through
+reviewing a pending edit. The [DBeaver comparison](/tabletist/dbeaver-alternative/)
+takes a query from schema inspection to CSV export. Both use the sample
+database and cover which engines each client supports.
+
 ## Open source
 
 Tabletist is free and open source under the MIT license. The code, the
