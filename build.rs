@@ -1,4 +1,4 @@
-//! Packs Linux release relocations and embeds Windows resources.
+//! Packs x86_64 Linux release relocations and embeds Windows resources.
 //! The gettext catalogs are tabletist-core's (its build.rs).
 
 fn main() {
@@ -6,12 +6,9 @@ fn main() {
     // edit anywhere in the package.
     println!("cargo:rerun-if-changed=build.rs");
     // RELR shrinks the relocation table without changing the machine code.
-    // Both Linux release targets require glibc 2.39, which supports RELR.
+    // Ubuntu 24.04's ARM64 linker ignores -z pack-relative-relocs.
     if std::env::var("PROFILE").as_deref() == Ok("release")
-        && matches!(
-            std::env::var("TARGET").as_deref(),
-            Ok("x86_64-unknown-linux-gnu" | "aarch64-unknown-linux-gnu")
-        )
+        && std::env::var("TARGET").as_deref() == Ok("x86_64-unknown-linux-gnu")
     {
         println!("cargo:rustc-link-arg-bin=tabletist=-Wl,-z,pack-relative-relocs");
     }
