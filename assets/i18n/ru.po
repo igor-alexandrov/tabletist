@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-15 08:48-0500\n"
+"POT-Creation-Date: 2026-12-19 11:08-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -9079,6 +9079,14 @@ msgid "secrets: keyring"
 msgstr "секреты: связка ключей"
 
 #: src/ui/plan_view.rs
+msgid "Actual"
+msgstr "Фактически"
+
+#: src/ui/plan_view.rs
+msgid "As written"
+msgstr "Как записано"
+
+#: src/ui/plan_view.rs
 msgid "Buffers"
 msgstr "Буферы"
 
@@ -9091,12 +9099,29 @@ msgid "Cheap branches start folded."
 msgstr "Дешёвые ветви сначала свёрнуты."
 
 #: src/ui/plan_view.rs
+msgid "Condition"
+msgstr "Условие"
+
+#: src/ui/plan_view.rs
 msgid "Cost"
 msgstr "Стоимость"
 
 #: src/ui/plan_view.rs
 msgid "Cost (self)"
 msgstr "Стоимость (своя)"
+
+#: src/ui/plan_view.rs
+msgid ""
+"Cost is MySQL's estimate in its own units, children excluded; – where MySQL "
+"gives none."
+msgstr ""
+"Стоимость: оценка MySQL в его собственных единицах, без дочерних операций; – "
+"где MySQL её не даёт."
+
+#: src/ui/plan_view.rs
+msgid "Cost is MySQL's estimate, children excluded · – where MySQL gives none"
+msgstr ""
+"Стоимость: оценка MySQL, без дочерних операций · – где MySQL её не даёт"
 
 #: src/ui/plan_view.rs
 msgid "Cost is the planner's estimate in its own units, children excluded"
@@ -9147,6 +9172,18 @@ msgid "Fast branches start folded."
 msgstr "Быстрые ветви сначала свёрнуты."
 
 #: src/ui/plan_view.rs
+msgid "MySQL costs only joins and scans"
+msgstr "MySQL оценивает только соединения и чтения"
+
+#: src/ui/plan_view.rs
+msgid ""
+"MySQL costs only the joins and scans. EXPLAIN ANALYZE runs it and measures "
+"time and rows."
+msgstr ""
+"MySQL оценивает только соединения и чтения. EXPLAIN ANALYZE выполняет запрос "
+"и измеряет время и строки."
+
+#: src/ui/plan_view.rs
 msgid "Operation"
 msgstr "Операция"
 
@@ -9185,6 +9222,12 @@ msgid "Self time"
 msgstr "Своё время"
 
 #: src/ui/plan_view.rs
+msgid "The plan as MySQL wrote it. Select to copy part of it."
+msgstr ""
+"План в том виде, в каком его вывел MySQL. Выделите часть, чтобы скопировать "
+"её."
+
+#: src/ui/plan_view.rs
 msgid "The plan as PostgreSQL wrote it. Select to copy part of it."
 msgstr ""
 "План в том виде, в каком его вывел PostgreSQL. Выделите часть, чтобы "
@@ -9204,8 +9247,24 @@ msgid "Time is per operation, children excluded, loops counted"
 msgstr "Время каждой операции, без дочерних, с учётом циклов"
 
 #: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted · – where MySQL "
+"gives no estimate"
+msgstr ""
+"Время каждой операции, без дочерних, с учётом циклов · – где MySQL не даёт "
+"оценки"
+
+#: src/ui/plan_view.rs
 msgid "Time is per operation, children excluded, loops counted."
 msgstr "Время каждой операции, без дочерних, с учётом циклов."
+
+#: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted; – where MySQL gives "
+"no estimate."
+msgstr ""
+"Время каждой операции, без дочерних, с учётом циклов; – где MySQL не даёт "
+"оценки."
 
 #: src/ui/plan_view.rs
 msgid "Total cost"
@@ -9242,6 +9301,18 @@ msgid "copy plan"
 msgstr "копировать план"
 
 #: src/ui/plan_view.rs
+#, rust-format
+msgid "cost {cost} · rows {rows}"
+msgstr "стоимость {cost} · строк {rows}"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "first row {first} · last row {last} · rows {rows} · loops {loops}"
+msgstr ""
+"первая строка {first} · последняя строка {last} · строк {rows} · циклов "
+"{loops}"
+
+#: src/ui/plan_view.rs
 msgid "first, last"
 msgstr "первая, последняя"
 
@@ -9249,8 +9320,12 @@ msgstr "первая, последняя"
 msgid "fold, open"
 msgstr "свернуть, открыть"
 
+#: src/ui/plan_view.rs
+msgid "never executed"
+msgstr "не выполнялась"
+
 #. Translators: a key hint: shows the plan as the
-#. text PostgreSQL wrote, not as a tree.
+#. text the database wrote, not as a tree.
 #: src/ui/plan_view.rs src/ui/sql_results.rs src/ui/workspace.rs
 msgid "raw"
 msgstr "текст"

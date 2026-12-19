@@ -3546,7 +3546,7 @@ fn status_line(
                     (
                         Command::ShowPlanRaw,
                         // Translators: a key hint: shows the plan as the
-                        // text PostgreSQL wrote, not as a tree.
+                        // text the database wrote, not as a tree.
                         msgid("raw"),
                     ),
                     copy_plan,
