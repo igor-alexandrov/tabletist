@@ -45,6 +45,12 @@ fn words(writes: Result<(), NoWrites>) -> (Msgid, Msgid) {
     }
 }
 
+/// The most the statement takes of the window's height: a third of it,
+/// and at least four lines' worth. More scrolls.
+fn statement_room(ctx: &egui::Context) -> f32 {
+    (ctx.content_rect().height() / 3.0).max(80.0)
+}
+
 /// The answer Enter gives: Run and roll back where it is offered.
 fn default_answer(runs: bool) -> ExplainAnswer {
     if runs {
@@ -141,10 +147,17 @@ fn sheet(
             .inner_margin(Margin::symmetric(10, 8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                Text::one(look, TextRole::Code, &ask.statement.text, palette.text)
-                    .wrap(ui.available_width())
-                    .layout(ui.ctx())
-                    .label(ui);
+                // A long one scrolls: what a rollback does not undo and the
+                // answers stay on screen under it.
+                egui::ScrollArea::vertical()
+                    .id_salt("explain-ask-statement")
+                    .max_height(statement_room(ui.ctx()))
+                    .show(ui, |ui| {
+                        Text::one(look, TextRole::Code, &ask.statement.text, palette.text)
+                            .wrap(ui.available_width())
+                            .layout(ui.ctx())
+                            .label(ui);
+                    });
             });
         if runs {
             ui.add_space(12.0);
@@ -254,8 +267,6 @@ fn terminal(
     });
     if typed {
         *answer = Some(ExplainAnswer::WithoutRunning);
-    } else if enter {
-        *answer = Some(default_answer(runs));
     }
     let (title, why) = words(ask.writes);
     let (title, why) = (skin.say(title), skin.say(why));
@@ -286,13 +297,22 @@ fn terminal(
                         .label(ui);
                     ui.add_space(8.0);
                     // The statement, set off by a rule at its left.
+                    // A long one scrolls, as on macOS.
                     let laid = Text::one(look, role, &ask.statement.text, palette.text)
                         .wrap(width - 12.0)
                         .layout(ui.ctx());
-                    let (place, _) =
-                        ui.allocate_exact_size(vec2(width, laid.height() + 12.0), Sense::hover());
+                    let shown = egui::ScrollArea::vertical()
+                        .id_salt("explain-ask-statement")
+                        .max_height(statement_room(ui.ctx()))
+                        .show(ui, |ui| {
+                            let (place, _) = ui.allocate_exact_size(
+                                vec2(width, laid.height() + 12.0),
+                                Sense::hover(),
+                            );
+                            laid.paint(ui.painter(), pos2(place.left() + 12.0, place.top() + 6.0));
+                        });
+                    let place = shown.inner_rect;
                     widgets::vline(ui, place.left() + 1.0, place.y_range(), palette.outline);
-                    laid.paint(ui.painter(), pos2(place.left() + 12.0, place.top() + 6.0));
                     widgets::announce(ui, place, &ask.statement.text);
                     if runs {
                         ui.add_space(8.0);
@@ -336,6 +356,14 @@ fn terminal(
             }
             hints.push((&estimate_key, &estimate, Some(&*names.1), ExplainAnswer::WithoutRunning));
             hints.push((&cancel_key, &cancel, Some(&*names.2), ExplainAnswer::Cancel));
+            // Enter answers as the hint whose button has the keyboard, and
+            // as the default from anywhere else, as the sheet's does.
+            if enter && answer.is_none() {
+                let focused = hints.iter().find(|(_, _, name, _)| {
+                    name.is_some_and(|name| ButtonSpec::new(name).has_keyboard(ui))
+                });
+                *answer = Some(focused.map_or(default_answer(runs), |hint| hint.3));
+            }
             let small = widgets::secondary(look);
             let y = foot.center().y + 0.5;
             let mut x = foot.left() + 14.0;

@@ -2775,7 +2775,8 @@ Tasks 14–20 were built as written, but for these:
 - **`answer_explain` checks `explains()` too,** with the database, so an answer on a tab moved off PostgreSQL sends nothing.
 - **macOS Enter.** `ExplainRunAndRollBack` is bound to Enter in both layouts, so the keyboard help shows ↩. Enter still answers as the button that has the keyboard, and as Explain without running where Run and roll back is not offered.
 - **The terminal box's keys** are drawn from the left, `enter run and roll back · e explain without running · esc cancel`, as `OmarchyExplainWrite` draws them, not with `terminal_dialog::keys`, which puts them at the right.
-- **The footer while asking** says "Explain analyze · asking", and the switch's name ("Read-only") from `workspace.run_mode(sql)`.
+- **The footer while asking** says "Explain analyze · asking", and the switch's name ("Read-only") from `workspace.run_mode(sql)`. It wins over an Ask suggestion's line, and no selection size or totals of the last result show meanwhile.
+- **From review (#480):** the terminal box's Enter answers as the hint whose button has the keyboard, as the sheet's does, so Tab to Cancel and Enter cancels. The statement scrolls past a third of the window's height in both looks, so what a rollback does not undo and the answers stay on screen.
 - **Step 2's `a_write_explained_before_the_ask_shows_postgres_words_and_no_card`** became `a_refusal_while_another_dialog_is_open_shows_postgres_words_and_no_card` in `explain_ask_tests.rs`: with another dialog open no question comes, and Messages show PostgreSQL's words with no card.
 
 ### Task 14: The ask in the model

@@ -1495,17 +1495,19 @@ fn footer(
     let sent = sql
         .suggested()
         .map(|suggestion| super::ask::sent(suggestion, locale));
+    // The question before Explain analyze of a write comes first: nothing
+    // of the result or the suggestion it stands over is said meanwhile.
     let (whose, summary, note) = match sent {
-        Some((whose, facts)) => (Some(whose), Some(facts), None),
-        None if asking => (
+        _ if asking => (
             None,
             Some(asking_summary(locale, false)),
             Some(mode_name(workspace.run_mode(sql)).say(locale).into_owned()),
         ),
+        Some((whose, facts)) => (Some(whose), Some(facts), None),
         None => (None, run_summary(sql, locale, false), end_note(sql, locale)),
     };
     // How much of the result is selected, and what its numbers come to.
-    let shows = super::keys::shows_grid(sql);
+    let shows = super::keys::shows_grid(sql) && !asking;
     let selected = sql.selection_size().filter(|_| shows).map(|size| {
         let rows = sql
             .range
