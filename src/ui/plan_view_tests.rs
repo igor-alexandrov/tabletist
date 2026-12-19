@@ -14,6 +14,35 @@ use crate::ui::tests::type_keys;
 
 const ANALYZE: &str = include_str!("../../crates/tabletist-db/fixtures/plans/analyze.txt");
 const ESTIMATE: &str = include_str!("../../crates/tabletist-db/fixtures/plans/estimate.txt");
+const DUCKDB_ANALYZE: &str =
+    include_str!("../../crates/tabletist-db/fixtures/plans/duckdb_analyze.json");
+const DUCKDB_ESTIMATE: &str =
+    include_str!("../../crates/tabletist-db/fixtures/plans/duckdb_estimate.json");
+
+/// DuckDB's answer to `EXPLAIN (FORMAT JSON)`: its key and its JSON.
+fn duckdb_rows(key: &str, text: &str) -> StatementOutcome {
+    let column = |name: &str| ColumnMeta {
+        name: name.to_owned(),
+        type_name: "VARCHAR".to_owned(),
+        kind: ValueKind::Text,
+    };
+    StatementOutcome::Rows {
+        columns: vec![column("explain_key"), column("explain_value")],
+        rows: vec![vec![Value::Text(key.into()), Value::Text(text.into())]],
+        truncated: false,
+        origins: Vec::new(),
+    }
+}
+
+/// A SQL editor on a Files connection in `look` that ran a typed EXPLAIN
+/// and got DuckDB's `plan`, with Results holding the keys.
+fn ran_duckdb(look: Look, plan: StatementOutcome) -> (Harness, ConnTabId) {
+    let (mut harness, tab) = explained_on(Harness::new(), Driver::Files, look, plan);
+    harness.leave_editor();
+    harness.app.apply(Action::GridKeys(tab));
+    harness.settle();
+    (harness, tab)
+}
 
 fn plan_rows(text: &str, truncated: bool) -> StatementOutcome {
     StatementOutcome::Rows {
@@ -49,11 +78,20 @@ fn ran_in(harness: Harness, look: Look, plan: StatementOutcome) -> (Harness, Con
 
 /// A SQL editor on PostgreSQL in `look`, in the window of `harness`, that
 /// ran a typed EXPLAIN and got `plan`: the script keeps the keyboard.
-fn explained(mut harness: Harness, look: Look, plan: StatementOutcome) -> (Harness, ConnTabId) {
+fn explained(harness: Harness, look: Look, plan: StatementOutcome) -> (Harness, ConnTabId) {
+    explained_on(harness, Driver::Postgres, look, plan)
+}
+
+/// [`explained`] on a connection of `driver`: its engine's plans are read.
+fn explained_on(
+    mut harness: Harness,
+    driver: Driver,
+    look: Look,
+    plan: StatementOutcome,
+) -> (Harness, ConnTabId) {
     harness.set_look(look);
     let tab = harness.connect_fake();
-    // Only PostgreSQL's plans are read.
-    harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+    harness.app.workspace_mut(tab).unwrap().driver = driver;
     harness.press(Key::T, Modifiers::COMMAND);
     harness.frame(vec![egui::Event::Paste("EXPLAIN ANALYZE SELECT 1".into())]);
     harness.settle();
@@ -910,7 +948,12 @@ fn the_footer_note_is_whole_sentences_or_ends_with_an_ellipsis() {
                 let (mut harness, _tab) = narrow(look, locale, width, ANALYZE);
                 let pane = pane(&mut harness);
                 let (_, footer) = strip_and_footer(&look, pane);
-                let note = crate::ui::plan_view::tree_note(&look, locale, true);
+                let note = crate::ui::plan_view::tree_note(
+                    &look,
+                    locale,
+                    true,
+                    tabletist_db::plan::Source::Postgres,
+                );
                 let second = note.second.as_deref().unwrap_or_default();
                 let both = format!("{}{}{second}", note.first, note.joint);
                 // The note is the footer's text that begins as it does, if
@@ -1170,4 +1213,129 @@ fn only_the_lines_in_view_are_built() {
     let (_, _, line, _) = crate::ui::plan_view::heights(&look);
     // A scan has no lines of its own: its details are their padding.
     assert!(next.top() - scan.top() > line + 6.0, "{scan:?} {next:?}");
+}
+
+#[test]
+fn duckdb_s_analyzed_plan_says_its_total_time_and_what_it_read() {
+    for look in Look::ALL {
+        let (mut harness, _tab) = ran_duckdb(look, duckdb_rows("analyzed_plan", DUCKDB_ANALYZE));
+        let said = |text: &str| {
+            if look.terminal {
+                text.to_lowercase()
+            } else {
+                text.to_owned()
+            }
+        };
+        let read = if look.terminal { "read" } else { "Data read" };
+        for text in [
+            said("Total time"),
+            "60 ms".to_owned(),
+            read.to_owned(),
+            "6.0 MB".to_owned(),
+            "Hash Join".to_owned(),
+            "order_items.parquet".to_owned(),
+            "147 ms".to_owned(),
+            "41% of time".to_owned(),
+            said("Time (self)"),
+        ] {
+            let text = if look.terminal && text == "time (self)" {
+                "self time".to_owned()
+            } else {
+                text
+            };
+            assert!(
+                shows(&mut harness, &text),
+                "{text} in {}: {:?}",
+                look.name,
+                labels(&harness.settle())
+            );
+        }
+        assert!(!shows(&mut harness, &said("Planning")), "{}", look.name);
+        assert!(!shows(&mut harness, &said("Buffers")), "{}", look.name);
+        assert!(!harness.has("Row 1"), "{}", look.name);
+    }
+}
+
+#[test]
+fn duckdb_s_estimate_has_its_rows_alone() {
+    for look in Look::ALL {
+        let (mut harness, _tab) = ran_duckdb(look, duckdb_rows("physical_plan", DUCKDB_ESTIMATE));
+        let said = |text: &str| {
+            if look.terminal {
+                text.to_lowercase()
+            } else {
+                text.to_owned()
+            }
+        };
+        for text in [
+            said("Estimated rows"),
+            said("Rows (est.)"),
+            "Read Parquet".to_owned(),
+            "book_id, quantity · (price > 20.00)".to_owned(),
+            "240,976".to_owned(),
+        ] {
+            assert!(
+                shows(&mut harness, &text),
+                "{text} in {}: {:?}",
+                look.name,
+                labels(&harness.settle())
+            );
+        }
+        for text in [
+            "Total cost",
+            "Cost (self)",
+            "Self cost",
+            "Width",
+            "Where the cost goes",
+            "Cost",
+        ] {
+            assert!(!shows(&mut harness, &said(text)), "{text} in {}", look.name);
+        }
+        // Nothing weighed: nothing marked, nothing folded.
+        assert!(
+            !harness
+                .painted
+                .iter()
+                .any(|(painted, _)| painted.contains("% of cost") || painted.contains("inside")),
+            "{}",
+            look.name
+        );
+    }
+}
+
+#[test]
+fn raw_shows_duckdb_s_json_as_it_came() {
+    for look in Look::ALL {
+        let (mut harness, tab) = ran_duckdb(look, duckdb_rows("physical_plan", DUCKDB_ESTIMATE));
+        let id = sql(&harness, tab).id;
+        harness.app.apply(Action::PlanKey {
+            tab,
+            id,
+            key: PlanKey::Raw,
+        });
+        harness.settle();
+        let drawn = harness
+            .painted
+            .iter()
+            .any(|(painted, _)| painted.contains("\"Estimated Cardinality\""));
+        assert!(drawn, "{}", look.name);
+        if !look.terminal {
+            assert!(shows(
+                &mut harness,
+                "The plan as DuckDB wrote it, in JSON. Select to copy part of it."
+            ));
+        }
+        harness.copied = None;
+        if look.terminal {
+            type_keys(&mut harness, "yy");
+        } else {
+            harness.copy(false);
+        }
+        assert_eq!(
+            harness.copied.as_deref(),
+            Some(DUCKDB_ESTIMATE),
+            "{}",
+            look.name
+        );
+    }
 }
