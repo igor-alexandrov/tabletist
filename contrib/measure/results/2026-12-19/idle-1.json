@@ -1,0 +1,36 @@
+{
+  "what": "memory",
+  "command": [
+    "./tabletist"
+  ],
+  "path": "/home/igor/Work/tabletist/.bench-0.11.1/tabletist",
+  "sha256": "8ea972ab2a862b2b1a75dae0767d9d25af3356dd03082605a13fa752dbdc2d6e",
+  "fresh_profile": true,
+  "seed": null,
+  "env": [],
+  "steps": [
+    {
+      "step": "idle after the start",
+      "pid": 3425067,
+      "rss": 128376832,
+      "pss": 82260992,
+      "private": 76165120,
+      "gpu": {
+        "vram": 40960,
+        "gtt": 53039104,
+        "cpu": 0
+      },
+      "tree": {
+        "processes": 1,
+        "rss": 128376832,
+        "pss": 82260992,
+        "private": 76165120,
+        "gpu": {
+          "vram": 40960,
+          "gtt": 53039104,
+          "cpu": 0
+        }
+      }
+    }
+  ]
+}

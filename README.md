@@ -74,18 +74,19 @@ developers find it.
 
 ## Performance
 
-These results are for **Tabletist 0.5.0**, measured on Linux with Hyprland,
-an AMD Ryzen AI MAX+ 395 and 128 GB of RAM. Startup measures the time from
-launching the unpacked binary until the first screen settles.
+We measured **Tabletist 0.11.1** on Linux x86_64 with Hyprland, an AMD
+Ryzen AI MAX+ 395 and 128 GB of RAM. Startup runs from launching the
+unpacked binary with an empty profile to seeing a stable connection picker.
 
-| Measurement | Result |
+| Measurement | Median |
 | --- | ---: |
-| Startup, warm cache (median of 20 runs) | **89 ms** |
-| Startup, cold cache (median of 20 runs) | 108 ms |
-| Memory at the first screen (PSS + GPU) | 134.0 MiB |
-| Memory with 100,000 SQLite rows loaded (PSS + GPU) | 161.1 MiB |
+| Startup, warm cache (20 runs) | **90 ms** |
+| Startup, cold cache (20 runs) | 115 ms |
+| Memory at the first screen (PSS + GPU, 3 runs) | 129.1 MiB |
+| Memory with 100,000 SQLite rows loaded (PSS + GPU, 5 runs) | 157.8 MiB |
 
-[Compare nine database clients and reproduce the measurements](contrib/measure/README.md).
+The AppImage took 156 ms warm and 176 ms cold.
+[See the raw results, reproduce the tests and compare releases](contrib/measure/README.md#results-2026-12-19).
 
 ## Build from source
 
