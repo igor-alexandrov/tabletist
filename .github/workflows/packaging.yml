@@ -223,6 +223,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev desktop-file-utils fuse3
       - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Check that the Linux binary uses packed relative relocations
+        run: readelf -d "target/${{ matrix.target }}/release/tabletist" | grep -F '(RELR)'
       - name: AppImage
         run: |
           mkdir -p dist

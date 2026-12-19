@@ -1,10 +1,20 @@
-//! For a Windows program built on Windows, embeds its icon and version
-//! details. The gettext catalogs are tabletist-core's (its build.rs).
+//! Packs Linux release relocations and embeds Windows resources.
+//! The gettext catalogs are tabletist-core's (its build.rs).
 
 fn main() {
     // Without a line of its own, cargo would run the script again after an
     // edit anywhere in the package.
     println!("cargo:rerun-if-changed=build.rs");
+    // RELR shrinks the relocation table without changing the machine code.
+    // Both Linux release targets require glibc 2.39, which supports RELR.
+    if std::env::var("PROFILE").as_deref() == Ok("release")
+        && matches!(
+            std::env::var("TARGET").as_deref(),
+            Ok("x86_64-unknown-linux-gnu" | "aarch64-unknown-linux-gnu")
+        )
+    {
+        println!("cargo:rustc-link-arg-bin=tabletist=-Wl,-z,pack-relative-relocs");
+    }
     embed_windows_resources();
 }
 
