@@ -51,6 +51,8 @@ For Igor's yes or no. Each row is something the boards and the spec don't draw o
 
 The ask's Enter: the boards make **Run and roll back** the primary button on macOS, and `enter run and roll back` on Omarchy. Enter answers that way in both looks: the run is rolled back.
 
+Igor said yes to the four rows about the ask (the read-only session, `NoWrites::Unconfirmed`, Results while asking, another dialog open) on 2026-12-19, for #474.
+
 ## Files
 
 **Step 1: tabletist-db**
@@ -2763,6 +2765,18 @@ Stop. Step 3 starts from `main` once this PR is merged.
 ---
 
 # Step 3: the ask before a write
+
+## Step 3 as built (#474)
+
+Tasks 14–20 were built as written, but for these:
+
+- **No `SqlTab::explain_open`.** Step 2 dropped it, so `ExplainOpen::Asking { line }` is read off `Dialog::ExplainWrite` as `Menu` is read off `Dialog::ExplainMenu`: `Dialog::explain_open(tab, id)` in the model answers both. The status line's `StatusAsked` reads it (and the question's `writes`, for the read-only hint), and the SQL editor gets it beside the pick, `sql_editor::show(…, (explain, open), …)`. It passes the line on to `sql_results::show` (`asking`) and the footer, and `status_summary` takes an `asking` flag. Nothing is left to clear: Task 16's `explain_open = None` lines are gone with the field.
+- **`explain_refused` asks itself.** One function on `App` checks, forgets the attempt (`abandon_run`, so the last result stays for Cancel) and opens the question. There is no `ask_explain`. Its number is taken only once it asks.
+- **`answer_explain` checks `explains()` too,** with the database, so an answer on a tab moved off PostgreSQL sends nothing.
+- **macOS Enter.** `ExplainRunAndRollBack` is bound to Enter in both layouts, so the keyboard help shows ↩. Enter still answers as the button that has the keyboard, and as Explain without running where Run and roll back is not offered.
+- **The terminal box's keys** are drawn from the left, `enter run and roll back · e explain without running · esc cancel`, as `OmarchyExplainWrite` draws them, not with `terminal_dialog::keys`, which puts them at the right.
+- **The footer while asking** says "Explain analyze · asking", and the switch's name ("Read-only") from `workspace.run_mode(sql)`.
+- **Step 2's `a_write_explained_before_the_ask_shows_postgres_words_and_no_card`** became `a_refusal_while_another_dialog_is_open_shows_postgres_words_and_no_card` in `explain_ask_tests.rs`: with another dialog open no question comes, and Messages show PostgreSQL's words with no card.
 
 ### Task 14: The ask in the model
 
