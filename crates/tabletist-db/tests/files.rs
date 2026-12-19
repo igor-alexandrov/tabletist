@@ -673,3 +673,53 @@ async fn a_duckdb_file_named_as_a_catalog_schema_leaves_the_others_readable() {
         assert!(schemas.iter().any(|s| s == schema), "{schemas:?}");
     }
 }
+
+/// The columns and rows of a script of one statement, which must be rows.
+async fn result(
+    connection: &Connection,
+    text: &str,
+) -> (Vec<tabletist_db::ColumnMeta>, Vec<Vec<Value>>) {
+    match script(connection, text).await.unwrap().remove(0) {
+        StatementOutcome::Rows { columns, rows, .. } => (columns, rows),
+        other => panic!("{text}: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn duckdb_s_json_plans_read_as_a_tree_and_its_boxes_do_not() {
+    use tabletist_db::plan::{ResultPlan, Source as PlanSource, read_result};
+    let (connection, _dir) = exports().await;
+    let query = "SELECT count(*) FROM orders o JOIN returns r ON r.order_id = o.id";
+    for (explain, analyzed) in [
+        ("EXPLAIN (FORMAT JSON)", false),
+        ("EXPLAIN (ANALYZE, FORMAT JSON)", true),
+    ] {
+        let text = format!("{explain} {query}");
+        let (columns, rows) = result(&connection, &text).await;
+        let ResultPlan::Plan { plan, .. } = read_result(Dialect::DuckDb, &columns, &rows, false)
+        else {
+            panic!("{text}: no plan in {columns:?}");
+        };
+        assert_eq!(plan.source, PlanSource::DuckDb);
+        assert_eq!(plan.analyzed(), analyzed, "{text}");
+        assert_eq!(plan.timed, analyzed, "{text}");
+        assert!(
+            plan.nodes
+                .iter()
+                .any(|node| node.operation.contains("Join")),
+            "{text}: {:?}",
+            plan.nodes
+        );
+        if analyzed {
+            assert!(plan.nodes.iter().any(|node| node.target == "orders.csv"));
+            assert!(plan.execution_ms.is_some());
+        }
+    }
+    // Its plain EXPLAIN draws boxes: the grid shows them.
+    let text = format!("EXPLAIN {query}");
+    let (columns, rows) = result(&connection, &text).await;
+    assert_eq!(
+        read_result(Dialect::DuckDb, &columns, &rows, false),
+        ResultPlan::None
+    );
+}
