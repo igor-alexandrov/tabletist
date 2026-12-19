@@ -1,11 +1,11 @@
-//! A plan in Results: PostgreSQL's `EXPLAIN` as a tree of its operations,
-//! each with its own time (or cost), the node that takes most of it and
-//! the estimates far off marked, branches folding; or its text as
-//! PostgreSQL wrote it.
+//! A plan in Results: PostgreSQL's or DuckDB's `EXPLAIN` as a tree of its
+//! operations, each with its own time (or cost), the node that takes most
+//! of it and the estimates far off marked, branches folding; or its text
+//! as the engine wrote it.
 
 use crate::plan_view::{PlanKey, PlanView};
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
-use tabletist_db::plan::{Node, Plan, Summary};
+use tabletist_db::plan::{Node, Plan, Source, Summary};
 
 use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, numbers, pgettext, pmsgid};
 use crate::keymap::Command;
@@ -100,12 +100,25 @@ struct Columns {
     bar: Option<(f32, f32)>,
     rows: f32,
     estimate: f32,
+    /// Whether the plan's nodes are weighed: without, the line has its
+    /// rows alone (DuckDB's estimates have no cost).
+    weighed: bool,
 }
 
 impl Columns {
     /// The columns of a line from `left` to `right`.
-    fn of(look: &Look, left: f32, right: f32) -> Self {
+    fn of(look: &Look, left: f32, right: f32, weighed: bool) -> Self {
         let (value_width, bar_width, rows_width, estimate_width) = widths(look);
+        if !weighed {
+            return Self {
+                names: right - rows_width - 8.0,
+                value: right,
+                bar: None,
+                rows: right,
+                estimate: right,
+                weighed,
+            };
+        }
         let estimate = right;
         let rows = estimate - estimate_width;
         let bar_right = rows - rows_width;
@@ -122,7 +135,17 @@ impl Columns {
             bar,
             rows,
             estimate,
+            weighed,
         }
+    }
+}
+
+/// Whether `plan`'s nodes have a weight to show: a time, or a cost. DuckDB
+/// costs nothing before it runs.
+fn weighed(plan: &Plan, analyzed: bool) -> bool {
+    match plan.source {
+        Source::Postgres => true,
+        Source::DuckDb => analyzed,
     }
 }
 
@@ -210,6 +233,16 @@ fn percent(locale: Locale, share: f64) -> String {
     )
 }
 
+/// Bytes as the export toasts write them: 41.6 MB, 312 KB, 640 bytes.
+fn size(locale: Locale, bytes: u64) -> String {
+    numbers::decimal_size(locale, bytes).unwrap_or_else(|| {
+        fill(
+            &ngettext(locale, "{n} byte", "{n} bytes", bytes),
+            &[("{n}", &numbers::number(locale, bytes))],
+        )
+    })
+}
+
 fn rows_text(locale: Locale, rows: f64) -> String {
     numbers::number(locale, rows.round().max(0.0) as u64)
 }
@@ -247,12 +280,22 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         after: None,
     };
     let mut stats: Vec<Stat> = Vec::new();
+    let duckdb = match plan.source {
+        Source::Postgres => false,
+        Source::DuckDb => true,
+    };
     if analyzed {
         if let Some(execution) = plan
             .execution_ms
             .or_else(|| root.actual.and_then(|actual| actual.total_ms))
         {
-            stats.push(stat(msgid("Execution"), ms(locale, execution)));
+            // DuckDB's is the run's time, its planning in it.
+            let label = if duckdb {
+                msgid("Total time")
+            } else {
+                msgid("Execution")
+            };
+            stats.push(stat(label, ms(locale, execution)));
         }
         if let Some(planning) = plan.planning_ms {
             stats.push(stat(msgid("Planning"), ms(locale, planning)));
@@ -265,6 +308,15 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
                 msgid("Rows returned")
             };
             stats.push(stat(label, rows_text(locale, actual.rows * actual.loops)));
+        }
+        if let Some(bytes) = plan.bytes_read {
+            // The terminal's board says it in one word.
+            let label = if look.terminal {
+                pmsgid("bytes", "Read")
+            } else {
+                msgid("Data read")
+            };
+            stats.push(stat(label, size(locale, bytes)));
         }
         if let Some(buffers) = root.buffers {
             let all = buffers.shared_hit + buffers.shared_read;
@@ -283,10 +335,12 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
             });
         }
     } else if let Some(estimate) = root.estimate {
-        stats.push(stat(
-            msgid("Total cost"),
-            decimal(locale, estimate.total_cost),
-        ));
+        if !duckdb {
+            stats.push(stat(
+                msgid("Total cost"),
+                decimal(locale, estimate.total_cost),
+            ));
+        }
         stats.push(stat(
             msgid("Estimated rows"),
             rows_text(locale, estimate.rows),
@@ -371,20 +425,39 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
     if !analyzed {
         // That nothing ran, and how to run it: cut to leave the bar its
         // least where the first sentence still fits whole.
-        let (first, second) = if look.terminal {
-            (
+        let (first, second) = match (look.terminal, duckdb) {
+            (true, false) => (
                 paint.said(gettext(locale, "Estimates only, nothing ran")),
                 paint.said(gettext(locale, "EXPLAIN ANALYZE measures")),
-            )
-        } else {
-            (
+            ),
+            (false, false) => (
                 gettext(locale, "Estimates only: nothing ran.").into_owned(),
                 gettext(
                     locale,
                     "EXPLAIN ANALYZE runs it and measures time and rows.",
                 )
                 .into_owned(),
-            )
+            ),
+            // DuckDB's also says why nothing is weighed.
+            (true, true) => (
+                paint.said(gettext(
+                    locale,
+                    "Estimates only, nothing ran · DuckDB gives no costs: nothing weighed or marked",
+                )),
+                paint.said(gettext(locale, "EXPLAIN ANALYZE measures")),
+            ),
+            (false, true) => (
+                gettext(
+                    locale,
+                    "Estimates only: nothing ran. DuckDB gives no costs, so nothing is weighed or marked.",
+                )
+                .into_owned(),
+                gettext(
+                    locale,
+                    "EXPLAIN (ANALYZE, FORMAT JSON) runs it and measures each operation.",
+                )
+                .into_owned(),
+            ),
         };
         let room = strip.room();
         let room = if width(&first) <= room - strip.gap - bar_least {
@@ -418,9 +491,9 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         }
     }
     // The bar and its label go together where the bar would be shorter
-    // than its least.
+    // than its least; with nothing weighed, there is none.
     let room = strip.room();
-    if room < bar_least {
+    if room < bar_least || !weighed(plan, analyzed) {
         return;
     }
     let x = strip.take(ui, room);
@@ -514,7 +587,55 @@ impl Strip {
 
 /// The tree's footer words: what its numbers are, and that the light
 /// branches start folded.
-pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool) -> Note {
+pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Source) -> Note {
+    // The terminal look writes its words in lower case.
+    let said = |text: std::borrow::Cow<'_, str>| {
+        if look.terminal {
+            text.to_lowercase()
+        } else {
+            text.into_owned()
+        }
+    };
+    let joint = if look.terminal { " · " } else { " " };
+    // Each engine named, so a new one is decided for here.
+    let duckdb = match source {
+        Source::Postgres => false,
+        Source::DuckDb => true,
+    };
+    if duckdb {
+        // DuckDB's time is every thread's; before it runs, nothing is
+        // weighed, so nothing folds, and its plan names no file.
+        let first = match (look.terminal, timed) {
+            (true, true) => gettext(
+                locale,
+                "Time is per operation, children excluded, every thread's time added",
+            ),
+            (false, true) => gettext(
+                locale,
+                "Time is per operation, children excluded, every thread's time added.",
+            ),
+            (true, false) => gettext(
+                locale,
+                "DuckDB's plan before it runs names no file: a file is read by an operation such as Read Csv or Read Parquet, with its columns",
+            ),
+            (false, false) => gettext(
+                locale,
+                "DuckDB's plan before it runs names no file: a file is read by an operation such as Read Csv or Read Parquet, with its columns.",
+            ),
+        };
+        let second = timed.then(|| {
+            said(if look.terminal {
+                gettext(locale, "Fast branches start folded")
+            } else {
+                gettext(locale, "Fast branches start folded.")
+            })
+        });
+        return Note {
+            first: said(first),
+            second,
+            joint,
+        };
+    }
     // Two sentences on macOS, two parts of one line in the terminal: each
     // look's words are its own msgids, the full stops inside them.
     let (first, second) = match (look.terminal, timed) {
@@ -547,18 +668,10 @@ pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool) -> Note {
             gettext(locale, "Cheap branches start folded."),
         ),
     };
-    // The terminal look writes its words in lower case.
-    let said = |text: std::borrow::Cow<'_, str>| {
-        if look.terminal {
-            text.to_lowercase()
-        } else {
-            text.into_owned()
-        }
-    };
     Note {
         first: said(first),
         second: Some(said(second)),
-        joint: if look.terminal { " · " } else { " " },
+        joint,
     }
 }
 
@@ -636,7 +749,12 @@ fn tree(
         ui.painter()
             .rect_filled(header, CornerRadius::ZERO, palette.panel);
     }
-    let columns = Columns::of(look, header.left(), header.right() - side);
+    let columns = Columns::of(
+        look,
+        header.left(),
+        header.right() - side,
+        weighed(plan, analyzed),
+    );
     let center = header.center().y;
     let value_name = match (look.terminal, plan.timed) {
         (true, true) => msgid("Self time"),
@@ -665,13 +783,15 @@ fn tree(
         header.left() + side,
         center,
     );
-    widgets::paint_text_right(ui, columns.value, center, head(value_name));
     widgets::paint_text_right(ui, columns.rows, center, head(rows_name));
-    widgets::paint_text_right(ui, columns.estimate, center, head(estimate_name));
+    if columns.weighed {
+        widgets::paint_text_right(ui, columns.value, center, head(value_name));
+        widgets::paint_text_right(ui, columns.estimate, center, head(estimate_name));
+    }
     widgets::hline(ui, header.x_range(), header.bottom() - 0.5, palette.outline);
     // The footer: what the numbers are, and the keys.
     let footer = Rect::from_min_max(pos2(rect.left(), rect.bottom() - footer_height), rect.max);
-    let note = tree_note(look, locale, plan.timed);
+    let note = tree_note(look, locale, plan.timed, plan.source);
     let keys = |command| {
         crate::ui::keys::written(ui.ctx(), look, command)
             .as_str()
@@ -1064,12 +1184,14 @@ fn draw_line(
     };
     let value_role = if hot { paint.strong() } else { paint.body() };
     let value_color = if hot { palette.danger } else { palette.text };
-    widgets::paint_text_right(
-        ui,
-        columns.value,
-        center,
-        paint.text(value_role, value.as_deref().unwrap_or(""), value_color),
-    );
+    if columns.weighed {
+        widgets::paint_text_right(
+            ui,
+            columns.value,
+            center,
+            paint.text(value_role, value.as_deref().unwrap_or(""), value_color),
+        );
+    }
     if let Some((bar_right, bar_width)) = columns.bar {
         let bar = Rect::from_min_max(
             pos2(bar_right - bar_width, center - 4.0),
@@ -1097,16 +1219,18 @@ fn draw_line(
     } else {
         palette.secondary
     };
-    widgets::paint_text_right(
-        ui,
-        columns.estimate,
-        center,
-        paint.text(
-            paint.mono(),
-            estimate.as_deref().unwrap_or(""),
-            estimate_color,
-        ),
-    );
+    if columns.weighed {
+        widgets::paint_text_right(
+            ui,
+            columns.estimate,
+            center,
+            paint.text(
+                paint.mono(),
+                estimate.as_deref().unwrap_or(""),
+                estimate_color,
+            ),
+        );
+    }
     twisty
 }
 
@@ -1297,12 +1421,18 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
         })
         .inner;
     if let Some(footer) = footer {
-        let note = Note {
-            first: gettext(
+        let first = match shown.plan.source {
+            Source::Postgres => gettext(
                 locale,
                 "The plan as PostgreSQL wrote it. Select to copy part of it.",
-            )
-            .into_owned(),
+            ),
+            Source::DuckDb => gettext(
+                locale,
+                "The plan as DuckDB wrote it, in JSON. Select to copy part of it.",
+            ),
+        };
+        let note = Note {
+            first: first.into_owned(),
             second: None,
             joint: "",
         };

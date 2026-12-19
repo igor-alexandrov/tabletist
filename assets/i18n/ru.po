@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-15 08:48-0500\n"
+"POT-Creation-Date: 2026-12-19 11:14-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -139,7 +139,7 @@ msgstr "{done} из {total} строк"
 msgid "{file} already exists. Nothing was replaced."
 msgstr "{file} уже существует. Ничего не заменено."
 
-#: crates/tabletist-core/src/export_sheet.rs
+#: crates/tabletist-core/src/export_sheet.rs src/ui/plan_view.rs
 #, rust-format
 msgid "{n} byte"
 msgid_plural "{n} bytes"
@@ -9111,6 +9111,31 @@ msgstr ""
 "операций."
 
 #: src/ui/plan_view.rs
+msgid "Data read"
+msgstr "Прочитано данных"
+
+#: src/ui/plan_view.rs
+msgid ""
+"DuckDB's plan before it runs names no file: a file is read by an operation "
+"such as Read Csv or Read Parquet, with its columns"
+msgstr ""
+"План DuckDB до выполнения не называет файлов: файл читает операция вроде "
+"Read Csv или Read Parquet, с его столбцами"
+
+#: src/ui/plan_view.rs
+msgid ""
+"DuckDB's plan before it runs names no file: a file is read by an operation "
+"such as Read Csv or Read Parquet, with its columns."
+msgstr ""
+"План DuckDB до выполнения не называет файлов: файл читает операция вроде "
+"Read Csv или Read Parquet, с его столбцами."
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN (ANALYZE, FORMAT JSON) runs it and measures each operation."
+msgstr ""
+"EXPLAIN (ANALYZE, FORMAT JSON) выполняет запрос и измеряет каждую операцию."
+
+#: src/ui/plan_view.rs
 msgid "EXPLAIN ANALYZE measures"
 msgstr "EXPLAIN ANALYZE измеряет"
 
@@ -9131,8 +9156,24 @@ msgid "Estimates only, nothing ran"
 msgstr "Только оценки, ничего не выполнялось"
 
 #: src/ui/plan_view.rs
+msgid ""
+"Estimates only, nothing ran · DuckDB gives no costs: nothing weighed or "
+"marked"
+msgstr ""
+"Только оценки, ничего не выполнялось · DuckDB не даёт стоимости: ничего не "
+"взвешено и не отмечено"
+
+#: src/ui/plan_view.rs
 msgid "Estimates only: nothing ran."
 msgstr "Только оценки: ничего не выполнялось."
+
+#: src/ui/plan_view.rs
+msgid ""
+"Estimates only: nothing ran. DuckDB gives no costs, so nothing is weighed or "
+"marked."
+msgstr ""
+"Только оценки: ничего не выполнялось. DuckDB не даёт стоимости, поэтому "
+"ничего не взвешено и не отмечено."
 
 #: src/ui/plan_view.rs
 msgid "Execution"
@@ -9169,6 +9210,11 @@ msgid "Raw"
 msgstr "Текст"
 
 #: src/ui/plan_view.rs
+msgctxt "bytes"
+msgid "Read"
+msgstr "Прочитано"
+
+#: src/ui/plan_view.rs
 msgid "Rows (est.)"
 msgstr "Строки (оц.)"
 
@@ -9183,6 +9229,11 @@ msgstr "Своя стоимость"
 #: src/ui/plan_view.rs
 msgid "Self time"
 msgstr "Своё время"
+
+#: src/ui/plan_view.rs
+msgid "The plan as DuckDB wrote it, in JSON. Select to copy part of it."
+msgstr ""
+"План в JSON, как его записал DuckDB. Выделите, чтобы скопировать часть."
 
 #: src/ui/plan_view.rs
 msgid "The plan as PostgreSQL wrote it. Select to copy part of it."
@@ -9200,6 +9251,14 @@ msgid "Time (self)"
 msgstr "Время (своё)"
 
 #: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, every thread's time added"
+msgstr "Время каждой операции, без дочерних, с суммой по всем потокам"
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, every thread's time added."
+msgstr "Время каждой операции, без дочерних, с суммой по всем потокам."
+
+#: src/ui/plan_view.rs
 msgid "Time is per operation, children excluded, loops counted"
 msgstr "Время каждой операции, без дочерних, с учётом циклов"
 
@@ -9210,6 +9269,10 @@ msgstr "Время каждой операции, без дочерних, с у
 #: src/ui/plan_view.rs
 msgid "Total cost"
 msgstr "Общая стоимость"
+
+#: src/ui/plan_view.rs
+msgid "Total time"
+msgstr "Общее время"
 
 #: src/ui/plan_view.rs
 msgid "Tree"
