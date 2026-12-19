@@ -37,6 +37,7 @@ export function url(page: Page): string {
  */
 export function body(page: Page): string {
 	return writtenOut((page.body ?? '').replace(/\r\n/g, '\n'))
+		.replace('<Demo />', '[Watch the 15-second demo](/tabletist/assets/images/macos-core-loop.webp)')
 		.replace(/^import .*\n/gm, '')
 		.replace(/^<CardGrid>\n[\s\S]*?^<\/CardGrid>\n/m, '')
 		.replace(/^<footer class="home-footer">\n[\s\S]*?^<\/footer>\n?/m, '')
