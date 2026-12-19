@@ -1,7 +1,7 @@
-//! A plan in Results: PostgreSQL's `EXPLAIN` as a tree of its operations,
-//! each with its own time (or cost), the node that takes most of it and
-//! the estimates far off marked, branches folding; or its text as
-//! PostgreSQL wrote it.
+//! A plan in Results: PostgreSQL's or MySQL's `EXPLAIN` as a tree of its
+//! operations, each with its own time (or cost), the node that takes most
+//! of it and the estimates far off marked, branches folding; or its text
+//! as the engine wrote it.
 
 use crate::plan_view::{PlanKey, PlanView};
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
@@ -128,7 +128,7 @@ impl Columns {
     }
 }
 
-/// Draws the plan in `rect`: its tree, or its text as PostgreSQL wrote it.
+/// Draws the plan in `rect`: its tree, or its text as the engine wrote it.
 pub fn show(
     ui: &mut Ui,
     rect: Rect,
@@ -376,7 +376,7 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         // That nothing ran, and how to run it: cut to leave the bar its
         // least where the first sentence still fits whole.
         // MySQL's also says why some steps have no cost.
-        let mysql = plan.source == Source::MySql;
+        let mysql = is_mysql(plan.source);
         let (first, second) = if look.terminal {
             (
                 paint.said(gettext(locale, "Estimates only, nothing ran")),
@@ -535,8 +535,7 @@ pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Source
     // Two sentences on macOS, two parts of one line in the terminal: each
     // look's words are its own msgids, the full stops inside them. MySQL's
     // first part also says what a dash stands for.
-    let mysql = source == Source::MySql;
-    let first = match (look.terminal, timed, mysql) {
+    let first = match (look.terminal, timed, is_mysql(source)) {
         (true, true, true) => Some(gettext(
             locale,
             "Time is per operation, children excluded, loops counted · – where MySQL gives no estimate",
@@ -1114,7 +1113,7 @@ fn draw_line(
             value_role,
             value
                 .as_deref()
-                .unwrap_or(if plan.source == Source::MySql && !plan.timed {
+                .unwrap_or(if is_mysql(plan.source) && !plan.timed {
                     NONE
                 } else {
                     ""
@@ -1206,7 +1205,16 @@ const NONE: &str = "–";
 /// Whether the tree has its fourth number column: the estimate beside
 /// what was found, or PostgreSQL's widths. MySQL has no widths.
 fn fourth_column(plan: &Plan, analyzed: bool) -> bool {
-    analyzed || plan.source == Source::Postgres
+    analyzed || !is_mysql(plan.source)
+}
+
+/// Whether MySQL wrote the plan. A match, so that an engine added to
+/// `Source` must be decided for here.
+fn is_mysql(source: Source) -> bool {
+    match source {
+        Source::Postgres => false,
+        Source::MySql => true,
+    }
 }
 
 /// How a details line's value is written: an expression (a filter, a
@@ -1384,7 +1392,7 @@ impl Details {
     }
 }
 
-/// Draws the plan's text as PostgreSQL wrote it, to read and select.
+/// Draws the plan's text as the engine wrote it, to read and select.
 /// Returns whether it was clicked or a drag started on it.
 fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
     let Paint {
@@ -1424,7 +1432,7 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
         .show(&mut child, |ui| {
             // A label that can be selected, as the JSON view's lines are:
             // not a field, so the keys stay the plan view's. Laid out
-            // unwrapped, as PostgreSQL wrote it.
+            // unwrapped, as the engine wrote it.
             // In lines as close as the board's: the editor's code role sets
             // them further apart.
             let role = TextRole::pick(look, TextRole::InspectorValue, TextRole::OBody);
@@ -1435,10 +1443,16 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
         .inner;
     if let Some(footer) = footer {
         let note = Note {
-            first: gettext(
-                locale,
-                "The plan as PostgreSQL wrote it. Select to copy part of it.",
-            )
+            first: match shown.plan.source {
+                Source::Postgres => gettext(
+                    locale,
+                    "The plan as PostgreSQL wrote it. Select to copy part of it.",
+                ),
+                Source::MySql => gettext(
+                    locale,
+                    "The plan as MySQL wrote it. Select to copy part of it.",
+                ),
+            }
             .into_owned(),
             second: None,
             joint: "",

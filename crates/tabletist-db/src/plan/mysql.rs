@@ -21,12 +21,14 @@ pub const CONDITION: &str = "Condition";
 /// anything but `->`, or a step stands deeper than one below the last.
 pub(super) fn read_text(text: &str) -> Option<Plan> {
     // Each step with how far in it stands; a line that is no step goes on
-    // the one before it (a condition's string that holds a line break).
+    // the one before it (a condition's string that holds a line break),
+    // and so does a line inside a string, even one that starts with `->`.
     let mut lines: Vec<(usize, String)> = Vec::new();
+    let mut quoted = false;
     for line in text.lines() {
         let line = line.trim_end_matches('\r');
         let indent = line.len() - line.trim_start_matches(' ').len();
-        match line[indent..].strip_prefix("->") {
+        match line[indent..].strip_prefix("->").filter(|_| !quoted) {
             Some(step) => lines.push((indent, step.trim_start().to_owned())),
             None => {
                 let (_, last) = lines.last_mut()?;
@@ -34,6 +36,7 @@ pub(super) fn read_text(text: &str) -> Option<Plan> {
                 last.push_str(line);
             }
         }
+        quoted = still_quoted(quoted, line);
     }
     if lines.first().is_none_or(|(indent, _)| *indent != 0) {
         return None;
@@ -61,12 +64,35 @@ pub(super) fn read_text(text: &str) -> Option<Plan> {
     Some(plan)
 }
 
+/// Whether a string is still open after `line`, given whether one was
+/// open before it: a `'` opens or closes one, `\'` and `''` inside one do
+/// neither.
+fn still_quoted(mut quoted: bool, line: &str) -> bool {
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if quoted => {
+                chars.next();
+            }
+            '\'' => quoted = !quoted,
+            _ => {}
+        }
+    }
+    quoted
+}
+
 /// Reads `EXPLAIN FORMAT=JSON`'s version 2: an object with an
-/// `operation`, its children under `inputs`. `None` for version 1 (its
+/// `operation`, its children under `inputs` and the subqueries of its
+/// select list under `inputs_from_select_list`. From MySQL 9.2 that
+/// object stands under `query_plan`. `None` for version 1 (its
 /// `query_block`) and anything else.
 pub(super) fn read_json(text: &str) -> Option<Plan> {
-    let Value::Object(root) = serde_json::from_str::<Value>(text).ok()? else {
+    let Value::Object(outer) = serde_json::from_str::<Value>(text).ok()? else {
         return None;
+    };
+    let root = match outer.get("query_plan") {
+        Some(Value::Object(inner)) => inner,
+        _ => &outer,
     };
     root.get("operation")?.as_str()?;
     let mut plan = Plan {
@@ -75,8 +101,15 @@ pub(super) fn read_json(text: &str) -> Option<Plan> {
     };
     // Each object waiting to be read, with the step it hangs under: the
     // first child is read before its siblings, as the text lists them.
-    let mut waiting: Vec<(&Map<String, Value>, Option<usize>)> = vec![(&root, None)];
-    while let Some((object, parent)) = waiting.pop() {
+    let mut waiting: Vec<(&Map<String, Value>, Option<usize>)> = vec![(root, None)];
+    while let Some((object, mut parent)) = waiting.pop() {
+        // A subquery's heading (`Select #2 (subquery in projection;
+        // dependent)`) is a step of its own above it, as the text has it.
+        if let Some(heading) = object.get("heading").and_then(Value::as_str)
+            && parent.is_some()
+        {
+            parent = Some(push(&mut plan, parent, heading, heading));
+        }
         let written = object
             .get("operation")
             .and_then(Value::as_str)
@@ -90,7 +123,10 @@ pub(super) fn read_json(text: &str) -> Option<Plan> {
             rows: number("estimated_rows").unwrap_or(0.0),
             width: 0,
         });
-        if let Some(loops) = number("actual_loops") {
+        // A step that never ran has its loops as null, or as 0.
+        if object.get("actual_loops").is_some_and(Value::is_null) {
+            node.never_executed = true;
+        } else if let Some(loops) = number("actual_loops") {
             node.never_executed = loops == 0.0;
             node.actual = (loops > 0.0).then(|| Actual {
                 startup_ms: number("actual_first_row_ms"),
@@ -99,10 +135,14 @@ pub(super) fn read_json(text: &str) -> Option<Plan> {
                 loops,
             });
         }
-        if let Some(Value::Array(inputs)) = object.get("inputs") {
-            for input in inputs.iter().rev() {
-                if let Value::Object(input) = input {
-                    waiting.push((input, Some(index)));
+        // Its inputs first, then its select list's subqueries, as the
+        // text lists them; pushed last to first, so read first to last.
+        for key in ["inputs_from_select_list", "inputs"] {
+            if let Some(Value::Array(inputs)) = object.get(key) {
+                for input in inputs.iter().rev() {
+                    if let Value::Object(input) = input {
+                        waiting.push((input, Some(index)));
+                    }
                 }
             }
         }
@@ -441,6 +481,67 @@ pub(super) mod tests {
         );
         assert!(plan.nodes[1].never_executed);
         assert!(plan.analyzed());
+    }
+
+    #[test]
+    fn a_line_inside_a_string_is_no_step_even_after_an_arrow() {
+        let text = "-> Filter: (t.note = 'a\n-> b')  (cost=1 rows=1)\n    -> Table scan on t  (cost=1 rows=1)";
+        let plan = read_text(text).unwrap();
+        assert_eq!(plan.nodes.len(), 2);
+        assert_eq!(plan.nodes[0].target, "t.note = 'a\n-> b'");
+        assert_eq!(plan.nodes[0].estimate.unwrap().total_cost, 1.0);
+        assert_eq!(plan.nodes[1].parent, Some(0));
+    }
+
+    #[test]
+    fn a_quote_written_twice_or_escaped_keeps_the_string_open() {
+        assert!(!still_quoted(false, "x = 'it''s'"));
+        assert!(!still_quoted(false, r"x = 'it\'s'"));
+        assert!(still_quoted(false, "x = 'a"));
+        assert!(!still_quoted(true, "b')"));
+    }
+
+    #[test]
+    fn json_with_null_loops_never_ran() {
+        let text = r#"{"operation": "Table scan on c", "estimated_total_cost": 2.5,
+            "actual_first_row_ms": 0.1, "actual_last_row_ms": 0.9, "actual_rows": 0,
+            "actual_loops": 1, "inputs": [
+              {"operation": "Table scan on p", "estimated_total_cost": 1,
+               "actual_first_row_ms": null, "actual_last_row_ms": null,
+               "actual_rows": null, "actual_loops": null}]}"#;
+        let plan = read_json(text).unwrap();
+        assert!(plan.nodes[1].never_executed);
+        assert_eq!(plan.nodes[1].actual, None);
+        assert!(!plan.nodes[0].never_executed);
+    }
+
+    #[test]
+    fn json_reads_select_list_subqueries_under_their_heading() {
+        let text = r#"{"operation": "Table scan on u", "estimated_total_cost": 3,
+            "inputs_from_select_list": [
+              {"heading": "Select #2 (subquery in projection; dependent)",
+               "operation": "Aggregate: sum(o.total)", "estimated_total_cost": 2,
+               "inputs": [{"operation": "Index lookup on o using user_id (user_id=u.id)",
+                           "estimated_total_cost": 1}]}]}"#;
+        let plan = read_json(text).unwrap();
+        assert_eq!(
+            steps(&plan),
+            vec![
+                ("Table scan", "on u", 0),
+                ("Select #2", "subquery in projection; dependent", 1),
+                ("Aggregate", "sum(o.total)", 2),
+                ("Index lookup", "on o using user_id (user_id=u.id)", 3),
+            ]
+        );
+        assert_eq!(plan.nodes[1].estimate, None);
+    }
+
+    #[test]
+    fn json_under_query_plan_is_read() {
+        let text = r#"{"query": "select 1", "query_plan": {"operation": "Rows fetched before execution",
+            "estimated_total_cost": 0, "estimated_rows": 1}, "json_schema_version": "2.0"}"#;
+        let plan = read_json(text).unwrap();
+        assert_eq!(plan.nodes[0].operation, "Rows fetched before execution");
     }
 
     #[test]

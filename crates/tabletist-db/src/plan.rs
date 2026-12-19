@@ -270,11 +270,23 @@ impl Plan {
             } else {
                 own_left.and_then(finite)
             };
-            let below_cost: f64 = node
-                .children
-                .iter()
-                .filter_map(|&child| Some(cost(&self.nodes[child])? * edge_runs[child]))
-                .sum();
+            // A child with no estimate (MySQL's Hash) passes its
+            // children's cost up, as with time.
+            let mut below_cost = 0.0;
+            let mut through: Vec<(usize, f64)> =
+                node.children.iter().map(|&child| (child, 1.0)).collect();
+            while let Some((child, times)) = through.pop() {
+                let times = times * edge_runs[child];
+                match cost(&self.nodes[child]) {
+                    Some(own) => below_cost += own * times,
+                    None => through.extend(
+                        self.nodes[child]
+                            .children
+                            .iter()
+                            .map(|&below| (below, times)),
+                    ),
+                }
+            }
             let self_cost =
                 cost(node).and_then(|own| finite((own - below_cost).max(0.0) * runs[at]));
             measures.push((self_ms, self_cost));
@@ -2062,7 +2074,11 @@ Execution Time: 1.0 ms
         let plan = mysql_plan(mysql::tests::TREE);
         assert!(!plan.timed);
         assert_eq!(plan.nodes[0].self_cost, None);
-        assert_eq!(plan.nodes[3].self_cost, Some(48211.0 - 26300.0));
+        // The join less the probe side and, through Hash, the build side.
+        assert_eq!(plan.nodes[3].self_cost, Some(48211.0 - 26300.0 - 42.0));
+        // So the text and the JSON, which has no Hash, cost the same.
+        assert_eq!(plan.total, 48211.0);
+        assert_eq!(mysql_plan(mysql::tests::JSON).total, plan.total);
         assert_eq!(plan.nodes[4].self_cost, Some(0.0));
         assert_eq!(plan.nodes[5].self_cost, Some(26300.0));
         assert_eq!(plan.hottest, Some(5));

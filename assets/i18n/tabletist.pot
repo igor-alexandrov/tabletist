@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-19 09:58-0500\n"
+"POT-Creation-Date: 2026-12-19 11:08-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -8926,7 +8926,7 @@ msgid "copy plan"
 msgstr ""
 
 #. Translators: a key hint: shows the plan as the
-#. text PostgreSQL wrote, not as a tree.
+#. text the database wrote, not as a tree.
 #: src/ui/plan_view.rs src/ui/sql_results.rs src/ui/workspace.rs
 msgid "raw"
 msgstr ""
@@ -8996,6 +8996,10 @@ msgstr ""
 
 #: src/ui/plan_view.rs
 msgid "The plan as PostgreSQL wrote it. Select to copy part of it."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "The plan as MySQL wrote it. Select to copy part of it."
 msgstr ""
 
 #: src/ui/plan_view.rs

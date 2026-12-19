@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-19 09:58-0500\n"
+"POT-Creation-Date: 2026-12-19 11:08-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -9117,6 +9117,10 @@ msgid "Self time"
 msgstr "Tempo próprio"
 
 #: src/ui/plan_view.rs
+msgid "The plan as MySQL wrote it. Select to copy part of it."
+msgstr "O plano como o MySQL o escreveu. Selecione para copiar parte dele."
+
+#: src/ui/plan_view.rs
 msgid "The plan as PostgreSQL wrote it. Select to copy part of it."
 msgstr ""
 "O plano como o PostgreSQL o escreveu. Selecione para copiar parte dele."
@@ -9212,7 +9216,7 @@ msgid "never executed"
 msgstr "nunca executada"
 
 #. Translators: a key hint: shows the plan as the
-#. text PostgreSQL wrote, not as a tree.
+#. text the database wrote, not as a tree.
 #: src/ui/plan_view.rs src/ui/sql_results.rs src/ui/workspace.rs
 msgid "raw"
 msgstr "texto"

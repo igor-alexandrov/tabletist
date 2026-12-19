@@ -1256,6 +1256,21 @@ fn mysql_s_analyzed_plan_draws_as_a_tree() {
 }
 
 #[test]
+fn mysql_s_raw_says_mysql_wrote_it() {
+    let (mut harness, tab) = ran_on_mysql(Look::macos(), mysql_cell(MYSQL_ANALYZE));
+    harness.press(Key::Num2, CONTROL_CMD);
+    assert!(sql(&harness, tab).plan_view.raw);
+    assert!(shows(
+        &mut harness,
+        "The plan as MySQL wrote it. Select to copy part of it."
+    ));
+    assert!(!shows(
+        &mut harness,
+        "The plan as PostgreSQL wrote it. Select to copy part of it."
+    ));
+}
+
+#[test]
 fn mysql_s_estimates_have_no_width_column() {
     for look in Look::ALL {
         let (mut harness, _tab) = ran_on_mysql(look, mysql_cell(MYSQL_TREE));
