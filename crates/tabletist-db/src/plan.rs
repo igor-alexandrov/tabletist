@@ -1,8 +1,9 @@
-//! A query plan as PostgreSQL writes it, read from `EXPLAIN`'s text or
-//! JSON into one tree, with the numbers the plan view shows: each node's
+//! A query plan as PostgreSQL or DuckDB writes it, read from `EXPLAIN`'s
+//! text or JSON into one tree, with the numbers the plan view shows: each node's
 //! own time or cost, the node that takes most of it, and estimates that
 //! are far off.
 
+mod duck;
 mod explain;
 mod json;
 mod text;
@@ -17,14 +18,28 @@ pub const FAR_OFF: f64 = 10.0;
 /// A branch under this share of the plan's weight starts folded.
 const FOLD_BELOW: f64 = 0.02;
 
+/// Which engine wrote a plan: what its numbers and lines can hold.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Source {
+    #[default]
+    Postgres,
+    /// No costs, widths, planning time or buffers: an estimate is its rows
+    /// alone (its costs 0). Analyzed, the time the run took and the bytes
+    /// it read.
+    DuckDb,
+}
+
 /// One plan.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Plan {
+    pub source: Source,
     /// Every node in pre-order: the root first, each node before its
     /// children, each child after its elder siblings' whole branches.
     pub nodes: Vec<Node>,
     pub planning_ms: Option<f64>,
     pub execution_ms: Option<f64>,
+    /// What the run read from its files (DuckDB's).
+    pub bytes_read: Option<u64>,
     /// The plan's lines other than its two times (triggers, JIT, the
     /// planner's buffers), as written.
     pub notes: Vec<Property>,
@@ -646,7 +661,8 @@ pub fn read_result(
 ) -> ResultPlan {
     match dialect {
         Dialect::Postgres => {}
-        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => {
+        Dialect::DuckDb => return read_duckdb(columns, rows),
+        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => {
             return ResultPlan::None;
         }
     }
@@ -674,6 +690,29 @@ pub fn read_result(
     };
     match plan {
         Some(plan) => ResultPlan::Plan { plan, text },
+        None => ResultPlan::None,
+    }
+}
+
+/// DuckDB answers `EXPLAIN (FORMAT JSON)` in two columns, `explain_key`
+/// and `explain_value`: one row, its key `physical_plan` (or, analyzed,
+/// `analyzed_plan`) and its JSON. Its plain `EXPLAIN` draws boxes in the
+/// same columns: not read, the grid shows it.
+fn read_duckdb(columns: &[ColumnMeta], rows: &[Vec<Value>]) -> ResultPlan {
+    let ([key_column, value_column], [row]) = (columns, rows) else {
+        return ResultPlan::None;
+    };
+    if key_column.name != "explain_key" || value_column.name != "explain_value" {
+        return ResultPlan::None;
+    }
+    let (Some(Value::Text(key)), Some(Value::Text(text))) = (row.first(), row.get(1)) else {
+        return ResultPlan::None;
+    };
+    match duck::read(key, text).map(Plan::measure) {
+        Some(plan) => ResultPlan::Plan {
+            plan,
+            text: text.to_string(),
+        },
         None => ResultPlan::None,
     }
 }
@@ -1801,7 +1840,7 @@ Execution Time: 1.0 ms
     }
 
     #[test]
-    fn only_postgresql_rows_are_read_as_a_plan() {
+    fn only_postgresql_rows_are_read_as_a_postgresql_plan() {
         // `SELECT 'Seq Scan on t' AS "QUERY PLAN"` names its column so too.
         let (columns, rows) = plan_rows(ANALYZE);
         for dialect in [
@@ -1816,6 +1855,81 @@ Execution Time: 1.0 ms
                 "{dialect:?}"
             );
         }
+    }
+
+    const DUCKDB_ESTIMATE: &str = include_str!("../fixtures/plans/duckdb_estimate.json");
+    const DUCKDB_ANALYZE: &str = include_str!("../fixtures/plans/duckdb_analyze.json");
+
+    fn duckdb_rows(key: &str, text: &str) -> (Vec<ColumnMeta>, Vec<Vec<Value>>) {
+        let column = |name: &str| ColumnMeta {
+            name: name.to_owned(),
+            type_name: "VARCHAR".to_owned(),
+            kind: ValueKind::Text,
+        };
+        (
+            vec![column("explain_key"), column("explain_value")],
+            vec![vec![Value::Text(key.into()), Value::Text(text.into())]],
+        )
+    }
+
+    #[test]
+    fn duckdb_s_json_is_a_plan_its_text_as_it_came() {
+        let (columns, rows) = duckdb_rows("physical_plan", DUCKDB_ESTIMATE);
+        let ResultPlan::Plan { plan, text } = read_result(Dialect::DuckDb, &columns, &rows, false)
+        else {
+            panic!("no plan");
+        };
+        assert_eq!(plan.source, Source::DuckDb);
+        assert_eq!(text, DUCKDB_ESTIMATE);
+        assert!(!plan.analyzed());
+        // No costs: nothing weighed, nothing marked, nothing folded.
+        assert!(!plan.timed);
+        assert_eq!(plan.total, 0.0);
+        assert_eq!(plan.hottest, None);
+        assert!((0..plan.nodes.len()).all(|node| !plan.starts_folded(node)));
+    }
+
+    #[test]
+    fn duckdb_s_analyzed_json_weighs_each_operator_by_its_own_time() {
+        let (columns, rows) = duckdb_rows("analyzed_plan", DUCKDB_ANALYZE);
+        let ResultPlan::Plan { plan, .. } = read_result(Dialect::DuckDb, &columns, &rows, false)
+        else {
+            panic!("no plan");
+        };
+        assert!(plan.analyzed() && plan.timed);
+        // Each operator's self time is DuckDB's own timing, in ms.
+        let join = plan
+            .nodes
+            .iter()
+            .position(|node| node.operation == "Hash Join")
+            .unwrap();
+        assert!(close(plan.nodes[join].self_ms.unwrap(), 147.236454));
+        let scan = plan
+            .nodes
+            .iter()
+            .position(|node| node.target == "order_items.parquet")
+            .unwrap();
+        assert!(close(plan.nodes[scan].self_ms.unwrap(), 143.605223));
+        assert_eq!(plan.hottest, Some(join));
+        // 802,418 rows found for 299,665 guessed: not 10 times off.
+        assert!(!plan.far_off(join));
+    }
+
+    #[test]
+    fn duckdb_s_boxes_and_other_rows_are_no_plan() {
+        let boxes = "┌───────────────────────────┐\n│         ORDER_BY          │";
+        for (key, text) in [("physical_plan", boxes), ("physical_plan", "[]")] {
+            let (columns, rows) = duckdb_rows(key, text);
+            assert_eq!(
+                read_result(Dialect::DuckDb, &columns, &rows, false),
+                ResultPlan::None
+            );
+        }
+        let (columns, rows) = plan_rows(ANALYZE);
+        assert_eq!(
+            read_result(Dialect::DuckDb, &columns, &rows, false),
+            ResultPlan::None
+        );
     }
 
     #[test]
