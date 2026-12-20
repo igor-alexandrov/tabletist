@@ -77,6 +77,20 @@ pub fn is_explain(dialect: Dialect, text: &str) -> bool {
         .is_some_and(|word| word == "EXPLAIN")
 }
 
+/// Whether `engine` acts on `text` while it prepares it, so that even
+/// explained it changes the session: SQLite sets a `PRAGMA` such as
+/// `cache_size`, `page_size` or `foreign_keys` then, and a rollback does
+/// not undo it. By its first word, as [`is_explain`]: a courtesy that
+/// keeps Explain's "nothing runs", never a protection.
+pub fn acts_when_prepared(engine: Engine, text: &str) -> bool {
+    match engine {
+        Engine::Sqlite => words(Dialect::Sqlite, text)
+            .first()
+            .is_some_and(|word| word == "PRAGMA"),
+        Engine::Postgres | Engine::MySql => false,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -101,6 +115,18 @@ mod tests {
         assert_eq!(analyze.range, statement.range);
         let estimate = explained(Engine::Postgres, &statement, Explain::Estimate).unwrap();
         assert_eq!(estimate.text, "EXPLAIN SELECT title\n  FROM books");
+    }
+
+    #[test]
+    fn sqlite_s_pragma_acts_when_prepared() {
+        for text in ["PRAGMA cache_size = 1234", "pragma main.foreign_keys = ON"] {
+            assert!(acts_when_prepared(Engine::Sqlite, text), "{text}");
+        }
+        for text in ["SELECT 1", "SELECT * FROM pragma_table_info('books')"] {
+            assert!(!acts_when_prepared(Engine::Sqlite, text), "{text}");
+        }
+        assert!(!acts_when_prepared(Engine::Postgres, "PRAGMA x"));
+        assert!(!acts_when_prepared(Engine::MySql, "PRAGMA x"));
     }
 
     #[test]

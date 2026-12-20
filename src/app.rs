@@ -8771,6 +8771,15 @@ impl App {
             self.said = Some(said.into_owned());
             return;
         }
+        // SQLite sets a PRAGMA as it prepares it, explained or not.
+        if tabletist_db::plan::acts_when_prepared(engine, &statement.text) {
+            let said = crate::i18n::gettext(
+                self.locale,
+                "SQLite has no plan for a PRAGMA: run it with Run",
+            );
+            self.said = Some(said.into_owned());
+            return;
+        }
         let Some(sent) = tabletist_db::plan::explained(engine, &statement, how) else {
             return;
         };

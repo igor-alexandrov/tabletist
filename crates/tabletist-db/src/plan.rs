@@ -12,7 +12,7 @@ mod text;
 
 use crate::{ColumnMeta, Value};
 
-pub use explain::{Explain, analyzes, explained, is_explain};
+pub use explain::{Explain, acts_when_prepared, analyzes, explained, is_explain};
 pub use mysql::{AS_WRITTEN, CONDITION};
 
 /// How far off an estimate must be, either way, to be marked.

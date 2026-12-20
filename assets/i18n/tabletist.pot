@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 11:57-0500\n"
+"POT-Creation-Date: 2026-12-20 17:22-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2779,6 +2779,10 @@ msgstr ""
 
 #: src/app.rs
 msgid "This statement is already an EXPLAIN: run it with Run"
+msgstr ""
+
+#: src/app.rs
+msgid "SQLite has no plan for a PRAGMA: run it with Run"
 msgstr ""
 
 #: src/app.rs

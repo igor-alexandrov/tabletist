@@ -193,6 +193,23 @@ fn sqlite_s_keys_explain_and_say_there_is_no_explain_analyze() {
 }
 
 #[test]
+fn sqlite_s_explain_sends_no_pragma_and_says_why() {
+    // SQLite sets `cache_size` as it prepares the statement, explained
+    // or not: Explain sends nothing, so the setting stays as it was.
+    let (mut harness, _tab) = editor_on(Driver::Sqlite, Look::macos(), "PRAGMA cache_size = 1234");
+    harness.press(Key::E, Modifiers::COMMAND);
+    assert_eq!(runs(&harness), 0);
+    assert_eq!(
+        crate::ui::toast::said(&harness.ctx).as_deref(),
+        Some("SQLite has no plan for a PRAGMA: run it with Run")
+    );
+    // The control: a query is explained.
+    let (mut harness, _tab) = editor_on(Driver::Sqlite, Look::macos(), "SELECT 1");
+    harness.press(Key::E, Modifiers::COMMAND);
+    assert_eq!(sent_text(&harness), "EXPLAIN QUERY PLAN SELECT 1");
+}
+
+#[test]
 fn the_menu_opens_from_its_chevron_and_picks_by_click_and_by_key() {
     for look in Look::ALL {
         let (mut harness, _tab) = editor(look, "SELECT 1");
