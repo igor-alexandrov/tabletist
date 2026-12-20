@@ -1,11 +1,13 @@
 //! A query plan as PostgreSQL or DuckDB writes it, read from `EXPLAIN`'s
 //! text or JSON into one tree, with the numbers the plan view shows: each node's
 //! own time or cost, the node that takes most of it, and estimates that
-//! are far off.
+//! are far off. SQLite's `EXPLAIN QUERY PLAN` is read into the same tree,
+//! its steps alone.
 
 mod duck;
 mod explain;
 mod json;
+mod sqlite;
 mod text;
 
 use crate::{ColumnMeta, Dialect, Value};
@@ -18,11 +20,14 @@ pub const FAR_OFF: f64 = 10.0;
 /// A branch under this share of the plan's weight starts folded.
 const FOLD_BELOW: f64 = 0.02;
 
-/// Which engine wrote a plan: what its numbers and lines can hold.
+/// Whose plan it is: whose words its steps are in, and what it says.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Source {
+pub enum Engine {
+    /// Each node with its estimates, and with its times when analyzed.
     #[default]
     Postgres,
+    /// Each step's words alone: no costs, rows or times.
+    Sqlite,
     /// No costs, widths, planning time or buffers: an estimate is its rows
     /// alone (its costs 0). Analyzed, the time the run took and the bytes
     /// it read.
@@ -32,7 +37,7 @@ pub enum Source {
 /// One plan.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Plan {
-    pub source: Source,
+    pub engine: Engine,
     /// Every node in pre-order: the root first, each node before its
     /// children, each child after its elder siblings' whole branches.
     pub nodes: Vec<Node>,
@@ -453,6 +458,16 @@ impl Plan {
         })
     }
 
+    /// Whether the plan is its steps alone, with no number to show:
+    /// SQLite's.
+    pub fn shape_only(&self) -> bool {
+        match self.engine {
+            Engine::Postgres => false,
+            Engine::Sqlite => true,
+            Engine::DuckDb => false,
+        }
+    }
+
     /// Whether the plan ran (`EXPLAIN ANALYZE`): its rows are found, not
     /// guessed.
     pub fn analyzed(&self) -> bool {
@@ -643,7 +658,8 @@ pub enum ResultPlan {
     /// Not a plan: the grid shows them.
     #[default]
     None,
-    /// A plan, and its text as PostgreSQL wrote it (the JSON as it came).
+    /// A plan, and its text as PostgreSQL wrote it (the JSON as it came),
+    /// or as SQLite's shell draws SQLite's.
     Plan { plan: Plan, text: String },
     /// A text plan the row limit cut: the grid shows it, and says so.
     Cut,
@@ -651,8 +667,9 @@ pub enum ResultPlan {
 
 /// Reads a statement's rows, from a database of `dialect`, as a plan.
 /// PostgreSQL answers `EXPLAIN` in one column named `QUERY PLAN`: a row
-/// per line of text, or one cell of JSON. Other engines' plans are not
-/// read, even under a column of that name.
+/// per line of text, or one cell of JSON. SQLite answers `EXPLAIN QUERY
+/// PLAN` in four columns, a row per step, and DuckDB its JSON in two.
+/// Other engines' plans are not read, even under columns of those names.
 pub fn read_result(
     dialect: Dialect,
     columns: &[ColumnMeta],
@@ -661,8 +678,9 @@ pub fn read_result(
 ) -> ResultPlan {
     match dialect {
         Dialect::Postgres => {}
+        Dialect::Sqlite => return sqlite::read_result(columns, rows, truncated),
         Dialect::DuckDb => return read_duckdb(columns, rows),
-        Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => {
+        Dialect::MySql | Dialect::BigQuery => {
             return ResultPlan::None;
         }
     }
@@ -1879,7 +1897,7 @@ Execution Time: 1.0 ms
         else {
             panic!("no plan");
         };
-        assert_eq!(plan.source, Source::DuckDb);
+        assert_eq!(plan.engine, Engine::DuckDb);
         assert_eq!(text, DUCKDB_ESTIMATE);
         assert!(!plan.analyzed());
         // No costs: nothing weighed, nothing marked, nothing folded.

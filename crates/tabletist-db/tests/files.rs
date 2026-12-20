@@ -687,7 +687,7 @@ async fn result(
 
 #[tokio::test]
 async fn duckdb_s_json_plans_read_as_a_tree_and_its_boxes_do_not() {
-    use tabletist_db::plan::{ResultPlan, Source as PlanSource, read_result};
+    use tabletist_db::plan::{Engine, ResultPlan, read_result};
     let (connection, _dir) = exports().await;
     let query = "SELECT count(*) FROM orders o JOIN returns r ON r.order_id = o.id";
     for (explain, analyzed) in [
@@ -700,7 +700,7 @@ async fn duckdb_s_json_plans_read_as_a_tree_and_its_boxes_do_not() {
         else {
             panic!("{text}: no plan in {columns:?}");
         };
-        assert_eq!(plan.source, PlanSource::DuckDb);
+        assert_eq!(plan.engine, Engine::DuckDb);
         assert_eq!(plan.analyzed(), analyzed, "{text}");
         assert_eq!(plan.timed, analyzed, "{text}");
         assert!(

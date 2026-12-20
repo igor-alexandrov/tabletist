@@ -1,0 +1,58 @@
+{
+  "what": "sizes",
+  "tag": "v0.11.1",
+  "assets": [
+    {
+      "asset": "checksums.txt",
+      "download": 1092
+    },
+    {
+      "asset": "checksums.txt.sig",
+      "download": 64
+    },
+    {
+      "asset": "tabletist-0.11.1-aarch64.AppImage",
+      "download": 38504968
+    },
+    {
+      "asset": "tabletist-0.11.1-x86_64.AppImage",
+      "download": 41769464
+    },
+    {
+      "asset": "tabletist-v0.11.1-aarch64-pc-windows-msvc-setup.exe",
+      "download": 23566899
+    },
+    {
+      "asset": "tabletist-v0.11.1-aarch64-pc-windows-msvc.zip",
+      "download": 32081468,
+      "binary": 86472192
+    },
+    {
+      "asset": "tabletist-v0.11.1-aarch64-unknown-linux-gnu.tar.gz",
+      "download": 41671343,
+      "binary": 102818520
+    },
+    {
+      "asset": "tabletist-v0.11.1-macos-universal.dmg",
+      "download": 84655097
+    },
+    {
+      "asset": "tabletist-v0.11.1-source.tar.gz",
+      "download": 26321757
+    },
+    {
+      "asset": "tabletist-v0.11.1-x86_64-pc-windows-msvc-setup.exe",
+      "download": 24760463
+    },
+    {
+      "asset": "tabletist-v0.11.1-x86_64-pc-windows-msvc.zip",
+      "download": 32945416,
+      "binary": 88927744
+    },
+    {
+      "asset": "tabletist-v0.11.1-x86_64-unknown-linux-gnu.tar.gz",
+      "download": 45194040,
+      "binary": 116890872
+    }
+  ]
+}

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-19 11:14-0500\n"
+"POT-Creation-Date: 2026-12-19 23:23-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -9082,6 +9082,10 @@ msgid "Fast branches start folded."
 msgstr "Ramos rápidos começam recolhidos."
 
 #: src/ui/plan_view.rs
+msgid "No costs, rows or times, nothing ran"
+msgstr "Sem custos, linhas ou tempos, nada foi executado"
+
+#: src/ui/plan_view.rs
 msgid "Operation"
 msgstr "Operação"
 
@@ -9117,12 +9121,27 @@ msgid "Rows returned"
 msgstr "Linhas retornadas"
 
 #: src/ui/plan_view.rs
+msgid "SCAN reads a whole table; SEARCH reads part of it through an index."
+msgstr "SCAN lê a tabela inteira; SEARCH lê parte dela por um índice."
+
+#: src/ui/plan_view.rs
+msgid "SQLite's plan has no costs, rows or times: nothing ran."
+msgstr ""
+"O plano do SQLite não tem custos, linhas nem tempos: nada foi executado."
+
+#: src/ui/plan_view.rs
 msgid "Self cost"
 msgstr "Custo próprio"
 
 #: src/ui/plan_view.rs
 msgid "Self time"
 msgstr "Tempo próprio"
+
+#. Translators: a figure over a query plan's tree: how many
+#. steps the plan has.
+#: src/ui/plan_view.rs
+msgid "Steps"
+msgstr "Passos"
 
 #: src/ui/plan_view.rs
 msgid "The plan as DuckDB wrote it, in JSON. Select to copy part of it."
@@ -9133,6 +9152,22 @@ msgstr ""
 msgid "The plan as PostgreSQL wrote it. Select to copy part of it."
 msgstr ""
 "O plano como o PostgreSQL o escreveu. Selecione para copiar parte dele."
+
+#: src/ui/plan_view.rs
+msgid "The plan as SQLite's shell draws it. Select to copy part of it."
+msgstr ""
+"O plano como o shell do SQLite o desenha. Selecione para copiar parte dele."
+
+#: src/ui/plan_view.rs
+msgid "The steps SQLite chose, in its own words"
+msgstr "Os passos que o SQLite escolheu, com as palavras dele"
+
+#: src/ui/plan_view.rs
+msgid ""
+"The steps SQLite chose, in its own words, each under the step it belongs to."
+msgstr ""
+"Os passos que o SQLite escolheu, com as palavras dele, cada um sob o passo a "
+"que pertence."
 
 #: src/ui/plan_view.rs
 msgctxt "duration"
@@ -9216,6 +9251,10 @@ msgid "raw"
 msgstr "texto"
 
 #: src/ui/plan_view.rs
+msgid "scan reads a whole table, search reads part of it through an index"
+msgstr "scan lê a tabela inteira, search lê parte dela por um índice"
+
+#: src/ui/plan_view.rs
 #, rust-format
 msgid "{count} cheap operation inside"
 msgid_plural "{count} cheap operations inside"
@@ -9228,6 +9267,13 @@ msgid "{count} fast operation inside"
 msgid_plural "{count} fast operations inside"
 msgstr[0] "{count} operação rápida dentro"
 msgstr[1] "{count} operações rápidas dentro"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{count} step inside"
+msgid_plural "{count} steps inside"
+msgstr[0] "{count} passo dentro"
+msgstr[1] "{count} passos dentro"
 
 #. Translators: a share, as in "92%".
 #: src/ui/plan_view.rs

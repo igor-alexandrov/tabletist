@@ -45,8 +45,13 @@
 .hero .sl-flex {
 	align-items: center;
 }
+.hero .copy {
+	text-align: center;
+	text-wrap: balance;
+}
 .hero .actions {
 	justify-content: center;
+	column-gap: clamp(0.5rem, 3vw, 2rem);
 }
 .shot-grid {
 	display: grid;

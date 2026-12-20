@@ -6,7 +6,7 @@
 
 use serde_json::{Map, Value};
 
-use super::{Actual, Estimate, Node, Plan, Property, Source};
+use super::{Actual, Engine, Estimate, Node, Plan, Property};
 
 /// The operators DuckDB wraps an analyzed statement in: not the
 /// statement's own.
@@ -37,7 +37,7 @@ const READ: &[&str] = &["Estimated Cardinality", "Filename(s)", "Total Files Rea
 pub(super) fn read(key: &str, text: &str) -> Option<Plan> {
     let value: Value = serde_json::from_str(text).ok()?;
     let mut plan = Plan {
-        source: Source::DuckDb,
+        engine: Engine::DuckDb,
         ..Plan::default()
     };
     match key {
@@ -323,7 +323,7 @@ mod tests {
     #[test]
     fn an_estimate_reads_duckdb_s_names_and_what_each_works_on() {
         let plan = read("physical_plan", ESTIMATE).unwrap();
-        assert_eq!(plan.source, Source::DuckDb);
+        assert_eq!(plan.engine, Engine::DuckDb);
         assert_eq!(
             lines(&plan),
             vec![

@@ -1,0 +1,60 @@
+{
+  "what": "memory",
+  "command": [
+    "./old/tabletist",
+    "--demo"
+  ],
+  "path": "/home/igor/Work/tabletist/.bench-0.11.1/old/tabletist",
+  "sha256": "ba1116f98434cf0536c795744f0f7dafc1a8e09227bbc6421983c0705f066ae8",
+  "fresh_profile": true,
+  "seed": null,
+  "env": [],
+  "steps": [
+    {
+      "step": "connected",
+      "pid": 74279,
+      "rss": 138149888,
+      "pss": 92917760,
+      "private": 86876160,
+      "gpu": {
+        "vram": 40960,
+        "gtt": 65622016,
+        "cpu": 0
+      },
+      "tree": {
+        "processes": 1,
+        "rss": 138149888,
+        "pss": 92917760,
+        "private": 86876160,
+        "gpu": {
+          "vram": 40960,
+          "gtt": 65622016,
+          "cpu": 0
+        }
+      }
+    },
+    {
+      "step": "all 100,000 rows loaded",
+      "pid": 74279,
+      "rss": 154558464,
+      "pss": 109270016,
+      "private": 103219200,
+      "gpu": {
+        "vram": 40960,
+        "gtt": 60092416,
+        "cpu": 0
+      },
+      "tree": {
+        "processes": 1,
+        "rss": 154558464,
+        "pss": 109270016,
+        "private": 103219200,
+        "gpu": {
+          "vram": 40960,
+          "gtt": 60092416,
+          "cpu": 0
+        }
+      }
+    }
+  ]
+}

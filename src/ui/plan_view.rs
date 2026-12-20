@@ -1,11 +1,13 @@
 //! A plan in Results: PostgreSQL's or DuckDB's `EXPLAIN` as a tree of its
 //! operations, each with its own time (or cost), the node that takes most
 //! of it and the estimates far off marked, branches folding; or its text
-//! as the engine wrote it.
+//! as the engine wrote it. SQLite's `EXPLAIN QUERY PLAN` as the same tree
+//! of its steps alone, with no numbers; or its text as SQLite's shell
+//! draws it.
 
 use crate::plan_view::{PlanKey, PlanView};
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
-use tabletist_db::plan::{Node, Plan, Source, Summary};
+use tabletist_db::plan::{Engine, Node, Plan, Summary};
 
 use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, numbers, pgettext, pmsgid};
 use crate::keymap::Command;
@@ -106,6 +108,18 @@ struct Columns {
 }
 
 impl Columns {
+    /// A plan of steps alone: the names to `right`, and no numbers.
+    fn names_only(right: f32) -> Self {
+        Self {
+            names: right,
+            value: right,
+            bar: None,
+            rows: right,
+            estimate: right,
+            weighed: false,
+        }
+    }
+
     /// The columns of a line from `left` to `right`.
     fn of(look: &Look, left: f32, right: f32, weighed: bool) -> Self {
         let (value_width, bar_width, rows_width, estimate_width) = widths(look);
@@ -143,9 +157,10 @@ impl Columns {
 /// Whether `plan`'s nodes have a weight to show: a time, or a cost. DuckDB
 /// costs nothing before it runs.
 fn weighed(plan: &Plan, analyzed: bool) -> bool {
-    match plan.source {
-        Source::Postgres => true,
-        Source::DuckDb => analyzed,
+    match plan.engine {
+        Engine::Postgres => true,
+        Engine::Sqlite => false,
+        Engine::DuckDb => analyzed,
     }
 }
 
@@ -280,11 +295,19 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         after: None,
     };
     let mut stats: Vec<Stat> = Vec::new();
-    let duckdb = match plan.source {
-        Source::Postgres => false,
-        Source::DuckDb => true,
+    let duckdb = match plan.engine {
+        Engine::Postgres | Engine::Sqlite => false,
+        Engine::DuckDb => true,
     };
-    if analyzed {
+    let shape_only = plan.shape_only();
+    if shape_only {
+        stats.push(stat(
+            // Translators: a figure over a query plan's tree: how many
+            // steps the plan has.
+            msgid("Steps"),
+            numbers::number(locale, plan.nodes.len() as u64),
+        ));
+    } else if analyzed {
         if let Some(execution) = plan
             .execution_ms
             .or_else(|| root.actual.and_then(|actual| actual.total_ms))
@@ -424,8 +447,31 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
     };
     if !analyzed {
         // That nothing ran, and how to run it: cut to leave the bar its
-        // least where the first sentence still fits whole.
-        let (first, second) = match (look.terminal, duckdb) {
+        // least where the first sentence still fits whole. A plan of steps
+        // alone has no bar: what it lacks, and what its two reads mean.
+        let (first, second) = if shape_only && look.terminal {
+            (
+                paint.said(gettext(locale, "No costs, rows or times, nothing ran")),
+                paint.said(gettext(
+                    locale,
+                    "scan reads a whole table, search reads part of it through an index",
+                )),
+            )
+        } else if shape_only {
+            (
+                gettext(
+                    locale,
+                    "SQLite's plan has no costs, rows or times: nothing ran.",
+                )
+                .into_owned(),
+                gettext(
+                    locale,
+                    "SCAN reads a whole table; SEARCH reads part of it through an index.",
+                )
+                .into_owned(),
+            )
+        } else {
+            match (look.terminal, duckdb) {
             (true, false) => (
                 paint.said(gettext(locale, "Estimates only, nothing ran")),
                 paint.said(gettext(locale, "EXPLAIN ANALYZE measures")),
@@ -458,9 +504,10 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
                 )
                 .into_owned(),
             ),
+            }
         };
         let room = strip.room();
-        let room = if width(&first) <= room - strip.gap - bar_least {
+        let room = if weighed(plan, analyzed) && width(&first) <= room - strip.gap - bar_least {
             room - strip.gap - bar_least
         } else {
             room
@@ -587,7 +634,7 @@ impl Strip {
 
 /// The tree's footer words: what its numbers are, and that the light
 /// branches start folded.
-pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Source) -> Note {
+pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, engine: Engine) -> Note {
     // The terminal look writes its words in lower case.
     let said = |text: std::borrow::Cow<'_, str>| {
         if look.terminal {
@@ -598,9 +645,9 @@ pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Source
     };
     let joint = if look.terminal { " · " } else { " " };
     // Each engine named, so a new one is decided for here.
-    let duckdb = match source {
-        Source::Postgres => false,
-        Source::DuckDb => true,
+    let duckdb = match engine {
+        Engine::Postgres | Engine::Sqlite => false,
+        Engine::DuckDb => true,
     };
     if duckdb {
         // DuckDB's time is every thread's; before it runs, nothing is
@@ -672,6 +719,24 @@ pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Source
         first: said(first),
         second: Some(said(second)),
         joint,
+    }
+}
+
+/// The footer words of a tree of steps alone: what it shows.
+pub(super) fn steps_note(look: &Look, locale: Locale) -> Note {
+    let first = if look.terminal {
+        gettext(locale, "The steps SQLite chose, in its own words").to_lowercase()
+    } else {
+        gettext(
+            locale,
+            "The steps SQLite chose, in its own words, each under the step it belongs to.",
+        )
+        .into_owned()
+    };
+    Note {
+        first,
+        second: None,
+        joint: "",
     }
 }
 
@@ -749,12 +814,17 @@ fn tree(
         ui.painter()
             .rect_filled(header, CornerRadius::ZERO, palette.panel);
     }
-    let columns = Columns::of(
-        look,
-        header.left(),
-        header.right() - side,
-        weighed(plan, analyzed),
-    );
+    let shape_only = plan.shape_only();
+    let columns = if shape_only {
+        Columns::names_only(header.right() - side)
+    } else {
+        Columns::of(
+            look,
+            header.left(),
+            header.right() - side,
+            weighed(plan, analyzed),
+        )
+    };
     let center = header.center().y;
     let value_name = match (look.terminal, plan.timed) {
         (true, true) => msgid("Self time"),
@@ -783,7 +853,9 @@ fn tree(
         header.left() + side,
         center,
     );
-    widgets::paint_text_right(ui, columns.rows, center, head(rows_name));
+    if !shape_only {
+        widgets::paint_text_right(ui, columns.rows, center, head(rows_name));
+    }
     if columns.weighed {
         widgets::paint_text_right(ui, columns.value, center, head(value_name));
         widgets::paint_text_right(ui, columns.estimate, center, head(estimate_name));
@@ -791,7 +863,11 @@ fn tree(
     widgets::hline(ui, header.x_range(), header.bottom() - 0.5, palette.outline);
     // The footer: what the numbers are, and the keys.
     let footer = Rect::from_min_max(pos2(rect.left(), rect.bottom() - footer_height), rect.max);
-    let note = tree_note(look, locale, plan.timed, plan.source);
+    let note = if shape_only {
+        steps_note(look, locale)
+    } else {
+        tree_note(look, locale, plan.timed, plan.engine)
+    };
     let keys = |command| {
         crate::ui::keys::written(ui.ctx(), look, command)
             .as_str()
@@ -800,7 +876,7 @@ fn tree(
     // Both keys of a pair: ↑ ↓, ← →; the terminal's keymap writes its
     // pairs as one (j/k).
     let pair = |command| crate::ui::keys::written_all(ui.ctx(), look, command).replace(", ", " ");
-    let hints: Vec<(String, Msgid)> = if look.terminal {
+    let mut hints: Vec<(String, Msgid)> = if look.terminal {
         let ends = format!("{}/{}", keys(Command::PlanTop), keys(Command::PlanBottom));
         vec![
             (pair(Command::MoveInPlan), msgid("move")),
@@ -819,6 +895,10 @@ fn tree(
             (keys(Command::ShowPlanRaw), msgid("raw")),
         ]
     };
+    // A step has no details to open.
+    if shape_only {
+        hints.retain(|(_, word)| *word != msgid("details"));
+    }
     // Where the footer is short of room, the hints least wanted go first.
     let drops = if look.terminal {
         [msgid("first, last"), msgid("fold")]
@@ -1083,7 +1163,9 @@ fn draw_line(
     let sub = if folded && branch {
         let count = plan.descendants(node);
         // Each pair written in its own ngettext call, so both are extracted.
-        let inside = if plan.timed {
+        let inside = if plan.shape_only() {
+            ngettext(locale, "{count} step inside", "{count} steps inside", count)
+        } else if plan.timed {
             ngettext(
                 locale,
                 "{count} fast operation inside",
@@ -1175,7 +1257,10 @@ fn draw_line(
         widgets::announce(ui, at.intersect(names), &mark);
         x += width + mark_gap;
     }
-    // The numbers.
+    // The numbers: none for a step alone.
+    if plan.shape_only() {
+        return twisty;
+    }
     let hot = plan.hottest == Some(node);
     let value = if plan.timed {
         item.self_ms.map(|value| ms(locale, value))
@@ -1421,12 +1506,16 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
         })
         .inner;
     if let Some(footer) = footer {
-        let first = match shown.plan.source {
-            Source::Postgres => gettext(
+        let first = match shown.plan.engine {
+            Engine::Postgres => gettext(
                 locale,
                 "The plan as PostgreSQL wrote it. Select to copy part of it.",
             ),
-            Source::DuckDb => gettext(
+            Engine::Sqlite => gettext(
+                locale,
+                "The plan as SQLite's shell draws it. Select to copy part of it.",
+            ),
+            Engine::DuckDb => gettext(
                 locale,
                 "The plan as DuckDB wrote it, in JSON. Select to copy part of it.",
             ),

@@ -117,7 +117,11 @@ The operation that takes the most is marked in red with its share ("92% of time"
 
 Text plans and `FORMAT JSON` plans both show as a tree. A text plan longer than the row limit shows as rows, with a note; where **Show all** is offered (a run that only read), it reads the plan as a tree.
 
-On a Files connection, run `EXPLAIN (FORMAT JSON)` or `EXPLAIN (ANALYZE, FORMAT JSON)` and Results shows DuckDB's plan as a tree too, its operations named as DuckDB names them (Hash Join, Table Scan, Read Csv). Analyzed, each line shows the time the operation took itself, every thread's time added, and the summary shows the run's total time, the rows it returned and the data it read. DuckDB gives no costs, so before a plan runs each line shows only the rows DuckDB expects, and nothing is weighed or marked. Its plan before it runs names no file: each file is read by an operation named for its format, such as Read Csv, Read Parquet or Read Json. DuckDB's plain `EXPLAIN` draws its plan in boxes, which show as rows. Only PostgreSQL and DuckDB results are read as plans.
+Run an `EXPLAIN QUERY PLAN` on SQLite and Results shows its steps as a tree, each under the step it belongs to, in SQLite's own words: `SCAN` reads a whole table and `SEARCH` reads part of it through an index. SQLite's plan has no costs, rows or times, so nothing is marked, nothing starts folded, and a step has no details to open. **Raw** shows the plan as SQLite's shell draws it, and **Copy plan** copies that text. SQLite's plain `EXPLAIN`, its program, shows as rows.
+
+On a Files connection, run `EXPLAIN (FORMAT JSON)` or `EXPLAIN (ANALYZE, FORMAT JSON)` and Results shows DuckDB's plan as a tree too, its operations named as DuckDB names them (Hash Join, Table Scan, Read Csv). Analyzed, each line shows the time the operation took itself, every thread's time added, and the summary shows the run's total time, the rows it returned and the data it read. DuckDB gives no costs, so before a plan runs each line shows only the rows DuckDB expects, and nothing is weighed or marked. Its plan before it runs names no file: each file is read by an operation named for its format, such as Read Csv, Read Parquet or Read Json. DuckDB's plain `EXPLAIN` draws its plan in boxes, which show as rows.
+
+Only PostgreSQL, SQLite and DuckDB results are read as plans.
 
 ## Format
 
