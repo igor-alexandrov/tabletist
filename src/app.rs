@@ -2789,6 +2789,7 @@ impl App {
                     self.explain_statement(tab, id, Some(how));
                 }
             }
+            Action::AnswerExplain { answer, refocus } => self.answer_explain(answer, refocus),
             Action::RunSqlAgain { tab, sql_tab } => self.run_sql_again(tab, sql_tab),
             Action::ShowAllRows { tab, sql_tab } => self.show_all_rows(tab, sql_tab),
             Action::RunWithoutTimeout { tab, sql_tab } => self.run_without_timeout(tab, sql_tab),
@@ -3782,6 +3783,12 @@ impl App {
                 }
             }
             Action::CloseDialog => {
+                // The question before Explain analyze of a write closes as
+                // its Cancel does.
+                if matches!(self.dialog, Some(Dialog::ExplainWrite(_))) {
+                    self.answer_explain(crate::model::ExplainAnswer::Cancel, false);
+                    return;
+                }
                 // The Explain menu tells its editor it closed. Any other
                 // dialog goes. The conflict question leaves its line for
                 // the rows it did not get an answer for.
@@ -6076,6 +6083,12 @@ impl App {
                 result,
                 cancel,
             } => {
+                // An Explain analyze the server refused as a write asks
+                // before it runs again: the attempt itself ran nothing, and
+                // is kept neither as a run nor in History.
+                if self.explain_refused(session, request, &result) {
+                    return;
+                }
                 // An answer for a closed tab or a replaced run finds no
                 // editor waiting for it.
                 let Some(workspace) = self
@@ -8697,7 +8710,7 @@ impl App {
     /// read-write run in flight, no question open. Explain analyze runs
     /// it read-only whatever the tab's switch says. PostgreSQL refuses a
     /// write there (SQLSTATE 25006), and the app asks before running it
-    /// again (step 3). Plain Explain never runs it. Neither takes a row
+    /// again (`explain_refused`). Plain Explain never runs it. Neither takes a row
     /// limit; both keep the tab's timeout.
     fn explain_statement(
         &mut self,
@@ -8749,6 +8762,112 @@ impl App {
         };
         let explained = crate::model::Explained { how, statement };
         let mode = tabletist_db::ScriptMode::ReadOnly;
+        self.send_run_as(tab, id, vec![sent], mode, caps, Some(explained));
+    }
+
+    /// Opens the question for the answer to `request`, when it is an
+    /// Explain analyze the server refused as a write, and no other dialog
+    /// is open (one the person opened is not taken away: the run then ends
+    /// as any refused run). The attempt is forgotten, and the last result
+    /// stays for Cancel to bring back. Returns whether it asked.
+    fn explain_refused(
+        &mut self,
+        session: SessionId,
+        request: RequestId,
+        result: &Result<tabletist_db::ScriptOutcome, tabletist_db::Error>,
+    ) -> bool {
+        if self.dialog.is_some() {
+            return false;
+        }
+        let Some(tab) = self.tab_for_session(session) else {
+            return false;
+        };
+        let Some(workspace) = self.workspace_mut(tab) else {
+            return false;
+        };
+        let driver = workspace.driver;
+        let (writes, on) = (
+            workspace.sql_writes(),
+            crate::model::RanOn(workspace.spec.clone()),
+        );
+        let Some(sql) = workspace
+            .sql_tabs_mut()
+            .find(|sql| sql.run.pending == Some(request))
+        else {
+            return false;
+        };
+        let Some(explained) = sql.explain_refused(request, result, driver).cloned() else {
+            return false;
+        };
+        let (id, caps) = (
+            sql.id,
+            sql.in_flight
+                .as_ref()
+                .map(|run| run.caps)
+                .unwrap_or_default(),
+        );
+        sql.abandon_run();
+        let asked = self.next_id();
+        self.dialog = Some(Dialog::ExplainWrite(Box::new(crate::model::ExplainAsk {
+            tab,
+            id,
+            asked,
+            on,
+            statement: explained.statement,
+            caps,
+            writes,
+        })));
+        true
+    }
+
+    /// The answer to the question before Explain analyze of a write. A
+    /// tab closed meanwhile, or now on another database, sends nothing.
+    /// Run and roll back is checked again here: a session that came back
+    /// read-only sends nothing. With `refocus` the editor gets the
+    /// keyboard back, which it had when the question came.
+    fn answer_explain(&mut self, answer: crate::model::ExplainAnswer, refocus: bool) {
+        use crate::model::ExplainAnswer;
+        use tabletist_db::ScriptMode;
+        use tabletist_db::plan::Explain;
+        let Some(Dialog::ExplainWrite(ask)) = self
+            .dialog
+            .take_if(|dialog| matches!(dialog, Dialog::ExplainWrite(_)))
+        else {
+            return;
+        };
+        let crate::model::ExplainAsk {
+            tab,
+            id,
+            on,
+            statement,
+            caps,
+            ..
+        } = *ask;
+        let Some(sql) = self.sql_tab_mut(tab, id) else {
+            return;
+        };
+        sql.focus_editor |= refocus;
+        let (how, mode) = match answer {
+            ExplainAnswer::Cancel => return,
+            ExplainAnswer::WithoutRunning => (Explain::Estimate, ScriptMode::ReadOnly),
+            ExplainAnswer::RunAndRollBack => (Explain::Analyze, ScriptMode::WriteRolledBack),
+        };
+        let Some(workspace) = self
+            .workspace(tab)
+            .filter(|workspace| workspace.spec == on.0 && workspace.explains())
+        else {
+            return;
+        };
+        if mode == ScriptMode::WriteRolledBack && workspace.sql_writes().is_err() {
+            return;
+        }
+        let Some(dialect) = workspace.driver.dialect() else {
+            return;
+        };
+        let Some(sent) = tabletist_db::plan::explained(dialect, &statement, how) else {
+            return;
+        };
+        let explained = crate::model::Explained { how, statement };
         self.send_run_as(tab, id, vec![sent], mode, caps, Some(explained));
     }
 
@@ -16639,6 +16758,167 @@ masked = ["orders.email"]
         assert_eq!(harness.app.explain, Explain::Estimate);
     }
 
+    use crate::model::NoWrites;
+    use crate::testing::refused_write;
+
+    /// An Explain analyze of a write on PostgreSQL, sent and refused: the
+    /// question is open. `read_only` is the saved connection's box.
+    fn refused_explain(read_only: bool) -> (Harness, ConnTabId, TabId) {
+        let mut harness = Harness::new();
+        let tab = harness.connect_fake_as(read_only);
+        harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+        harness.app.apply(Action::NewSqlTab(tab));
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        type_sql(&mut harness, tab, id, "UPDATE users SET name = 'x'", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        (harness, tab, id)
+    }
+
+    fn answer_explain(harness: &mut Harness, answer: crate::model::ExplainAnswer) {
+        harness.app.apply(Action::AnswerExplain {
+            answer,
+            refocus: false,
+        });
+    }
+
+    #[test]
+    fn a_refused_explain_analyze_asks_and_keeps_nothing_of_the_attempt() {
+        let (harness, tab, id) = refused_explain(false);
+        let Some(Dialog::ExplainWrite(ask)) = &harness.app.dialog else {
+            panic!("no question: {:?}", harness.app.dialog);
+        };
+        assert_eq!(ask.statement.text, "UPDATE users SET name = 'x'");
+        assert_eq!(ask.writes, Ok(()));
+        assert_eq!(ask.caps.limit, u32::MAX);
+        let editor = sql(&harness, tab, id);
+        assert!(!editor.is_running());
+        assert!(editor.last_run().is_none(), "the refused attempt is no run");
+        assert!(
+            !harness
+                .app
+                .backend
+                .sent
+                .iter()
+                .any(|sent| matches!(sent, Command::History(_))),
+            "nor in History"
+        );
+        assert_eq!(
+            harness.app.dialog.as_ref().unwrap().explain_open(tab, id),
+            Some(crate::model::ExplainOpen::Asking { line: 1 })
+        );
+    }
+
+    #[test]
+    fn cancel_brings_the_last_result_back() {
+        let mut harness = Harness::new();
+        let tab = harness.connect_fake_as(false);
+        harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+        harness.app.apply(Action::NewSqlTab(tab));
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        type_sql(&mut harness, tab, id, "SELECT 1", 0);
+        run(&mut harness, tab, id, false);
+        harness.answer_sql(Ok(script_outcome(vec![rows_outcome(5)])), None);
+        type_sql(&mut harness, tab, id, "UPDATE users SET name = 'x'", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        assert!(matches!(harness.app.dialog, Some(Dialog::ExplainWrite(_))));
+        let sent = harness.app.backend.sent.len();
+        answer_explain(&mut harness, crate::model::ExplainAnswer::Cancel);
+        assert_eq!(runs_since(&harness, sent), 0);
+        assert!(harness.app.dialog.is_none());
+        assert_eq!(
+            sql(&harness, tab, id).dims().0,
+            5,
+            "the last result is back"
+        );
+    }
+
+    #[test]
+    fn run_and_roll_back_sends_it_rolled_back_and_the_others_do_what_they_say() {
+        let (mut harness, _tab, _id) = refused_explain(false);
+        answer_explain(&mut harness, crate::model::ExplainAnswer::RunAndRollBack);
+        assert_eq!(
+            sent_run(&harness),
+            (
+                vec!["EXPLAIN (ANALYZE, BUFFERS) UPDATE users SET name = 'x'".to_owned()],
+                tabletist_db::ScriptMode::WriteRolledBack,
+                u32::MAX
+            )
+        );
+        assert!(harness.app.dialog.is_none());
+        let (mut harness, _tab, _id) = refused_explain(false);
+        answer_explain(&mut harness, crate::model::ExplainAnswer::WithoutRunning);
+        assert_eq!(
+            sent_run(&harness),
+            (
+                vec!["EXPLAIN UPDATE users SET name = 'x'".to_owned()],
+                tabletist_db::ScriptMode::ReadOnly,
+                u32::MAX
+            )
+        );
+        // Closed as any dialog is, it is a Cancel.
+        let (mut harness, _tab, _id) = refused_explain(false);
+        let sent = harness.app.backend.sent.len();
+        harness.app.apply(Action::CloseDialog);
+        assert_eq!(runs_since(&harness, sent), 0);
+        assert!(harness.app.dialog.is_none());
+    }
+
+    #[test]
+    fn a_read_only_session_is_asked_without_run_and_roll_back() {
+        let (mut harness, _tab, _id) = refused_explain(true);
+        let Some(Dialog::ExplainWrite(ask)) = &harness.app.dialog else {
+            panic!("no question");
+        };
+        assert_eq!(ask.writes, Err(NoWrites::ReadOnlyConnection));
+        // A Run and roll back that comes anyway sends nothing.
+        let sent = harness.app.backend.sent.len();
+        answer_explain(&mut harness, crate::model::ExplainAnswer::RunAndRollBack);
+        assert_eq!(runs_since(&harness, sent), 0);
+    }
+
+    #[test]
+    fn an_unconfirmed_production_connection_is_asked_without_run_and_roll_back() {
+        let mut harness = Harness::new();
+        let tab = harness.connect_fake_as(false);
+        let workspace = harness.app.workspace_mut(tab).unwrap();
+        workspace.driver = Driver::Postgres;
+        workspace.environment = crate::env::Environment::Production;
+        harness.app.apply(Action::NewSqlTab(tab));
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        type_sql(&mut harness, tab, id, "UPDATE users SET name = 'x'", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        let Some(Dialog::ExplainWrite(ask)) = &harness.app.dialog else {
+            panic!("no question");
+        };
+        assert_eq!(ask.writes, Err(NoWrites::Unconfirmed));
+        let sent = harness.app.backend.sent.len();
+        answer_explain(&mut harness, crate::model::ExplainAnswer::RunAndRollBack);
+        assert_eq!(runs_since(&harness, sent), 0);
+    }
+
+    #[test]
+    fn an_answer_for_a_tab_now_on_another_database_sends_nothing() {
+        let (mut harness, tab, _id) = refused_explain(false);
+        harness.app.workspace_mut(tab).unwrap().spec.database = "elsewhere".into();
+        let sent = harness.app.backend.sent.len();
+        answer_explain(&mut harness, crate::model::ExplainAnswer::RunAndRollBack);
+        assert_eq!(runs_since(&harness, sent), 0);
+    }
+
+    #[test]
+    fn a_refusal_while_another_dialog_is_open_ends_as_a_run() {
+        let mut harness = Harness::new();
+        let (tab, id) = postgres_sql(&mut harness, "UPDATE users SET name = 'x'", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        harness.app.dialog = Some(Dialog::About);
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        assert!(matches!(harness.app.dialog, Some(Dialog::About)));
+        assert!(sql(&harness, tab, id).last_run().is_some());
+    }
+
     #[test]
     fn explain_runs_read_only_in_a_read_write_tab_with_the_tabs_timeout() {
         let mut harness = Harness::new();
@@ -16691,10 +16971,26 @@ masked = ["orders.email"]
         type_sql(&mut harness, tab, id, "SELECT setval('ids', 9)", 0);
         explain(&mut harness, tab, id, None);
         harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        // The refusal asks: nothing to run again, with the question open
+        // or after its Cancel.
+        assert!(matches!(harness.app.dialog, Some(Dialog::ExplainWrite(_))));
         let sent = harness.app.backend.sent.len();
         harness.app.apply(Action::RunSqlAgain { tab, sql_tab: id });
         assert_eq!(runs_since(&harness, sent), 0);
+        harness.app.apply(Action::AnswerExplain {
+            answer: crate::model::ExplainAnswer::Cancel,
+            refocus: false,
+        });
+        harness.app.apply(Action::RunSqlAgain { tab, sql_tab: id });
+        assert_eq!(runs_since(&harness, sent), 0);
         assert!(harness.app.dialog.is_none());
+        // Nor after plain Explain, whose refusal ends as a run.
+        explain(&mut harness, tab, id, Some(Explain::Estimate));
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        assert!(harness.app.dialog.is_none());
+        let sent = harness.app.backend.sent.len();
+        harness.app.apply(Action::RunSqlAgain { tab, sql_tab: id });
+        assert_eq!(runs_since(&harness, sent), 0);
     }
 
     #[test]

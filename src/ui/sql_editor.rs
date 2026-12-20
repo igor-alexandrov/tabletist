@@ -62,7 +62,8 @@ fn split_at(height: f32, room: f32) -> Option<f32> {
 /// `tab`, and returns what it asks for, in the order its toolbar, editor,
 /// results and splitter ask. The editor edits the tab's text in place.
 /// `context` is what the Ask field's Context line says, while it is open.
-/// `explain` is the Explain mode picked last: the Explain button's face.
+/// `explain` is the Explain mode picked last: the Explain button's face,
+/// and `open` the Explain menu or question open over this editor.
 #[allow(clippy::too_many_arguments)] // one call site; the pieces are unrelated
 pub fn show(
     ui: &mut Ui,
@@ -70,7 +71,10 @@ pub fn show(
     (tab, id): (ConnTabId, TabId),
     workspace: &mut Workspace,
     settings: &Settings,
-    explain: tabletist_db::plan::Explain,
+    (explain, open): (
+        tabletist_db::plan::Explain,
+        Option<crate::model::ExplainOpen>,
+    ),
     keymap: &Keymap,
     (context, readings): (
         Option<&crate::app::ask::Context>,
@@ -84,7 +88,14 @@ pub fn show(
     } = paint;
     let mut actions = toolbar(ui, paint, tab, id, workspace, settings, explain);
     if !look.terminal {
-        footer(ui, paint, tab, id, workspace, settings);
+        footer(
+            ui,
+            paint,
+            (tab, id),
+            workspace,
+            settings,
+            asking(open).is_some(),
+        );
     }
     let Some(split) = workspace.sql_tab(id).map(|sql| sql.split) else {
         return actions;
@@ -139,8 +150,15 @@ pub fn show(
     }
     if let Some(sql) = workspace.sql_tab(id) {
         let mut child = pane(ui, results, "sql-results");
-        let asked =
-            super::sql_results::show(&mut child, paint, tab, workspace, sql, settings, keymap);
+        let asked = super::sql_results::show(
+            &mut child,
+            paint,
+            tab,
+            (workspace, sql),
+            settings,
+            keymap,
+            asking(open),
+        );
         actions.extend(asked);
     }
     // After the panes, so the band takes the pointer where they meet it.
@@ -1305,6 +1323,26 @@ fn menu(
     menu::choices(&response, rect.width(), look, palette, choices)
 }
 
+/// The line of the statement the question before Explain analyze of a
+/// write asks about, while it is open over this editor.
+fn asking(open: Option<crate::model::ExplainOpen>) -> Option<usize> {
+    match open {
+        Some(crate::model::ExplainOpen::Asking { line }) => Some(line),
+        Some(crate::model::ExplainOpen::Menu) | None => None,
+    }
+}
+
+/// The footer's and the status line's words while the question before
+/// Explain analyze of a write is open: "Explain analyze · asking".
+fn asking_summary(locale: Locale, lower: bool) -> String {
+    let said = gettext(locale, "Explain analyze · asking");
+    if lower {
+        said.to_lowercase()
+    } else {
+        said.into_owned()
+    }
+}
+
 /// Whether the last run ended and ran something. A run that failed as a
 /// whole ran nothing, and leaves no last run.
 fn ran(sql: &SqlTab) -> bool {
@@ -1429,13 +1467,16 @@ fn end_note(sql: &SqlTab, locale: Locale) -> Option<String> {
 
 /// The macOS and standard footer: the result's rows and time and what
 /// became of the transaction; at the right the cursor and the server.
+/// While the question before Explain analyze of a write is open
+/// (`asking`), the result's place says so, and the note keeps only the
+/// switch's name.
 fn footer(
     ui: &mut Ui,
     paint: Paint,
-    tab: ConnTabId,
-    id: TabId,
+    (tab, id): (ConnTabId, TabId),
     workspace: &Workspace,
     settings: &Settings,
+    asking: bool,
 ) {
     let Paint {
         locale,
@@ -1454,12 +1495,19 @@ fn footer(
     let sent = sql
         .suggested()
         .map(|suggestion| super::ask::sent(suggestion, locale));
+    // The question before Explain analyze of a write comes first: nothing
+    // of the result or the suggestion it stands over is said meanwhile.
     let (whose, summary, note) = match sent {
+        _ if asking => (
+            None,
+            Some(asking_summary(locale, false)),
+            Some(mode_name(workspace.run_mode(sql)).say(locale).into_owned()),
+        ),
         Some((whose, facts)) => (Some(whose), Some(facts), None),
         None => (None, run_summary(sql, locale, false), end_note(sql, locale)),
     };
     // How much of the result is selected, and what its numbers come to.
-    let shows = super::keys::shows_grid(sql);
+    let shows = super::keys::shows_grid(sql) && !asking;
     let selected = sql.selection_size().filter(|_| shows).map(|size| {
         let rows = sql
             .range
@@ -1598,8 +1646,9 @@ pub fn vim_mode(
 /// The right end of the terminal's status line on an editor: "ln 12:21 ·
 /// 5 rows · 14 ms · rolled back", or after a run sent to write "ln 3:1 ·
 /// 12 rows affected · 14 ms · committed". `None` where no editor is in
-/// front of `workspace`.
-pub fn status_summary(workspace: &Workspace, locale: Locale) -> Option<String> {
+/// front of `workspace`. While the question before Explain analyze of a
+/// write is open (`asking`): "ln 4:47 · explain analyze · asking".
+pub fn status_summary(workspace: &Workspace, locale: Locale, asking: bool) -> Option<String> {
     let sql = workspace.active_sql_tab()?;
     let (line, column) = sql.line_col();
     let mut parts = vec![
@@ -1607,6 +1656,10 @@ pub fn status_summary(workspace: &Workspace, locale: Locale) -> Option<String> {
             .replace("{line}", &line.to_string())
             .replace("{column}", &column.to_string()),
     ];
+    if asking {
+        parts.push(asking_summary(locale, true));
+        return Some(parts.join(" · "));
+    }
     parts.extend(run_summary(sql, locale, true));
     // A run from the Explain button: its summary says it already.
     if let Some(run) = sql
@@ -2049,8 +2102,8 @@ mod tests {
                 if look.terminal {
                     // The terminal's status line, which has no footer.
                     let workspace = harness.app.workspace(tab).unwrap();
-                    let status =
-                        status_summary(workspace, harness.app.locale).expect("an editor shows");
+                    let status = status_summary(workspace, harness.app.locale, false)
+                        .expect("an editor shows");
                     let (_, said) = status.split_once(" · ").expect("after the cursor");
                     assert_eq!(
                         said,
@@ -2081,7 +2134,7 @@ mod tests {
             let said = |harness: &mut Harness| {
                 if look.terminal {
                     let workspace = harness.app.workspace(tab).unwrap();
-                    let status = status_summary(workspace, harness.app.locale);
+                    let status = status_summary(workspace, harness.app.locale, false);
                     status
                         .expect("an editor shows")
                         .ends_with("3 rows · 14 ms · nothing to commit")

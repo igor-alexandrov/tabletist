@@ -1,13 +1,13 @@
-//! A plan in Results: PostgreSQL's `EXPLAIN` as a tree of its operations,
-//! each with its own time (or cost), the node that takes most of it and
-//! the estimates far off marked, branches folding; or its text as
-//! PostgreSQL wrote it. SQLite's `EXPLAIN QUERY PLAN` as the same tree of
-//! its steps alone, with no numbers; or its text as SQLite's shell draws
-//! it.
+//! A plan in Results: PostgreSQL's or MySQL's `EXPLAIN` as a tree of its
+//! operations, each with its own time (or cost), the node that takes most
+//! of it and the estimates far off marked, branches folding; or its text
+//! as the engine wrote it. SQLite's `EXPLAIN QUERY PLAN` as the same tree
+//! of its steps alone, with no numbers; or its text as SQLite's shell
+//! draws it.
 
 use crate::plan_view::{PlanKey, PlanView};
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
-use tabletist_db::plan::{Node, Plan, Summary};
+use tabletist_db::plan::{AS_WRITTEN, CONDITION, Engine, Node, Plan, Summary};
 
 use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, numbers, pgettext, pmsgid};
 use crate::keymap::Command;
@@ -116,9 +116,11 @@ impl Columns {
         }
     }
 
-    /// The columns of a line from `left` to `right`.
-    fn of(look: &Look, left: f32, right: f32) -> Self {
+    /// The columns of a line from `left` to `right`; without the last
+    /// (`estimate`) where the plan has nothing for it.
+    fn of(look: &Look, left: f32, right: f32, estimate: bool) -> Self {
         let (value_width, bar_width, rows_width, estimate_width) = widths(look);
+        let estimate_width = if estimate { estimate_width } else { 0.0 };
         let estimate = right;
         let rows = estimate - estimate_width;
         let bar_right = rows - rows_width;
@@ -139,7 +141,7 @@ impl Columns {
     }
 }
 
-/// Draws the plan in `rect`: its tree, or its text as PostgreSQL wrote it.
+/// Draws the plan in `rect`: its tree, or its text as the engine wrote it.
 pub fn show(
     ui: &mut Ui,
     rect: Rect,
@@ -303,7 +305,9 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
                 ..stat(msgid("Buffers"), numbers::number(locale, all))
             });
         }
-    } else if let Some(estimate) = root.estimate {
+    } else if let Some(estimate) = plan.nodes.iter().find_map(|node| node.estimate) {
+        // MySQL estimates no sort or temporary table: the totals are the
+        // highest step's that has them.
         stats.push(stat(
             msgid("Total cost"),
             decimal(locale, estimate.total_cost),
@@ -393,6 +397,8 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         // That nothing ran, and how to run it: cut to leave the bar its
         // least where the first sentence still fits whole. A plan of steps
         // alone has no bar: what it lacks, and what its two reads mean.
+        // MySQL's also says why some steps have no cost.
+        let mysql = is_mysql(plan.engine);
         let (first, second) = if shape_only && look.terminal {
             (
                 paint.said(gettext(locale, "No costs, rows or times, nothing ran")),
@@ -417,15 +423,26 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         } else if look.terminal {
             (
                 paint.said(gettext(locale, "Estimates only, nothing ran")),
-                paint.said(gettext(locale, "EXPLAIN ANALYZE measures")),
+                paint.said(if mysql {
+                    gettext(locale, "MySQL costs only joins and scans")
+                } else {
+                    gettext(locale, "EXPLAIN ANALYZE measures")
+                }),
             )
         } else {
             (
                 gettext(locale, "Estimates only: nothing ran.").into_owned(),
-                gettext(
-                    locale,
-                    "EXPLAIN ANALYZE runs it and measures time and rows.",
-                )
+                if mysql {
+                    gettext(
+                        locale,
+                        "MySQL costs only the joins and scans. EXPLAIN ANALYZE runs it and measures time and rows.",
+                    )
+                } else {
+                    gettext(
+                        locale,
+                        "EXPLAIN ANALYZE runs it and measures time and rows.",
+                    )
+                }
                 .into_owned(),
             )
         };
@@ -557,10 +574,30 @@ impl Strip {
 
 /// The tree's footer words: what its numbers are, and that the light
 /// branches start folded.
-pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool) -> Note {
+pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Engine) -> Note {
     // Two sentences on macOS, two parts of one line in the terminal: each
-    // look's words are its own msgids, the full stops inside them.
-    let (first, second) = match (look.terminal, timed) {
+    // look's words are its own msgids, the full stops inside them. MySQL's
+    // first part also says what a dash stands for.
+    let first = match (look.terminal, timed, is_mysql(source)) {
+        (true, true, true) => Some(gettext(
+            locale,
+            "Time is per operation, children excluded, loops counted · – where MySQL gives no estimate",
+        )),
+        (true, false, true) => Some(gettext(
+            locale,
+            "Cost is MySQL's estimate, children excluded · – where MySQL gives none",
+        )),
+        (false, true, true) => Some(gettext(
+            locale,
+            "Time is per operation, children excluded, loops counted; – where MySQL gives no estimate.",
+        )),
+        (false, false, true) => Some(gettext(
+            locale,
+            "Cost is MySQL's estimate in its own units, children excluded; – where MySQL gives none.",
+        )),
+        (_, _, false) => None,
+    };
+    let (postgres, second) = match (look.terminal, timed) {
         (true, true) => (
             gettext(
                 locale,
@@ -599,7 +636,7 @@ pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool) -> Note {
         }
     };
     Note {
-        first: said(first),
+        first: said(first.unwrap_or(postgres)),
         second: Some(said(second)),
         joint: if look.terminal { " · " } else { " " },
     }
@@ -701,7 +738,12 @@ fn tree(
     let columns = if shape_only {
         Columns::names_only(header.right() - side)
     } else {
-        Columns::of(look, header.left(), header.right() - side)
+        Columns::of(
+            look,
+            header.left(),
+            header.right() - side,
+            fourth_column(plan, analyzed),
+        )
     };
     let center = header.center().y;
     let value_name = match (look.terminal, plan.timed) {
@@ -734,6 +776,8 @@ fn tree(
     if !shape_only {
         widgets::paint_text_right(ui, columns.value, center, head(value_name));
         widgets::paint_text_right(ui, columns.rows, center, head(rows_name));
+    }
+    if fourth_column(plan, analyzed) {
         widgets::paint_text_right(ui, columns.estimate, center, head(estimate_name));
     }
     widgets::hline(ui, header.x_range(), header.bottom() - 0.5, palette.outline);
@@ -742,7 +786,7 @@ fn tree(
     let note = if shape_only {
         steps_note(look, locale)
     } else {
-        tree_note(look, locale, plan.timed)
+        tree_note(look, locale, plan.timed, plan.engine)
     };
     let keys = |command| {
         crate::ui::keys::written(ui.ctx(), look, command)
@@ -822,7 +866,8 @@ fn tree(
     // thousands open.
     area.show_viewport(&mut child, |ui, viewport| {
         let width = ui.available_width();
-        let mut details = open.map(|at| Details::lay(ui, &plan.nodes[shown[at]], width, paint));
+        let mut details =
+            open.map(|at| Details::lay(ui, plan, &plan.nodes[shown[at]], width, paint));
         let extra = details.as_ref().map_or(0.0, Details::height);
         let places = Places {
             line: line_height,
@@ -1149,7 +1194,17 @@ fn draw_line(
         ui,
         columns.value,
         center,
-        paint.text(value_role, value.as_deref().unwrap_or(""), value_color),
+        paint.text(
+            value_role,
+            value
+                .as_deref()
+                .unwrap_or(if is_mysql(plan.engine) && !plan.timed {
+                    NONE
+                } else {
+                    ""
+                }),
+            value_color,
+        ),
     );
     if let Some((bar_right, bar_width)) = columns.bar {
         let bar = Rect::from_min_max(
@@ -1166,7 +1221,7 @@ fn draw_line(
                 .rect_filled(fill_rect, round, bar_color(plan, node, paint));
         }
     }
-    let (rows, estimate) = numbers_of(item, analyzed, locale);
+    let (rows, estimate) = numbers_of(item, plan.engine, analyzed, locale);
     widgets::paint_text_right(
         ui,
         columns.rows,
@@ -1193,26 +1248,61 @@ fn draw_line(
 
 /// A line's rows and what the planner guessed: its rows when it ran, or
 /// its width when nothing ran.
-fn numbers_of(item: &Node, analyzed: bool, locale: Locale) -> (String, Option<String>) {
+fn numbers_of(
+    item: &Node,
+    source: Engine,
+    analyzed: bool,
+    locale: Locale,
+) -> (String, Option<String>) {
+    // MySQL leaves some steps without an estimate: the cell says so.
+    let none = || match source {
+        Engine::Postgres | Engine::Sqlite => None,
+        Engine::MySql => Some(NONE.to_owned()),
+    };
+    let estimated = |estimate: Option<tabletist_db::plan::Estimate>| {
+        estimate
+            .map(|estimate| rows_text(locale, estimate.rows))
+            .or_else(none)
+    };
     match (item.actual, item.estimate) {
         (Some(actual), estimate) => {
             let mut rows = rows_text(locale, actual.rows);
             if actual.loops > 1.0 {
                 rows = format!("{rows} × {}", numbers::number(locale, actual.loops as u64));
             }
-            (
-                rows,
-                estimate.map(|estimate| rows_text(locale, estimate.rows)),
-            )
+            (rows, estimated(estimate))
         }
-        (None, Some(estimate)) if !analyzed => (
-            rows_text(locale, estimate.rows),
-            Some(numbers::number(locale, estimate.width)),
-        ),
-        (None, estimate) => (
-            String::new(),
-            estimate.map(|estimate| rows_text(locale, estimate.rows)),
-        ),
+        (None, estimate) if !analyzed => match source {
+            Engine::Postgres | Engine::Sqlite => (
+                estimate.map_or_else(String::new, |estimate| rows_text(locale, estimate.rows)),
+                estimate.map(|estimate| numbers::number(locale, estimate.width)),
+            ),
+            // No width: the estimate's rows are the last column.
+            Engine::MySql => (estimated(estimate).unwrap_or_default(), None),
+        },
+        (None, estimate) => (String::new(), estimated(estimate)),
+    }
+}
+
+/// What a cell holds where the engine gave no number.
+const NONE: &str = "–";
+
+/// Whether the tree has its fourth number column: the estimate beside
+/// what was found, or PostgreSQL's widths. MySQL has no widths.
+fn fourth_column(plan: &Plan, analyzed: bool) -> bool {
+    match plan.engine {
+        Engine::Postgres => true,
+        Engine::MySql => analyzed,
+        Engine::Sqlite => false,
+    }
+}
+
+/// Whether MySQL wrote the plan. A match, so that an engine added to
+/// `Engine` must be decided for here.
+fn is_mysql(engine: Engine) -> bool {
+    match engine {
+        Engine::Postgres | Engine::Sqlite => false,
+        Engine::MySql => true,
     }
 }
 
@@ -1220,7 +1310,9 @@ fn numbers_of(item: &Node, analyzed: bool, locale: Locale) -> (String, Option<St
 /// condition, a key, an output list) in mono, as PostgreSQL wrote it;
 /// any other in the macOS look's semibold sans. All mono in the terminal.
 fn value_role(look: &Look, name: &str) -> TextRole {
-    let expression = name.ends_with("Cond")
+    let expression = name == CONDITION
+        || name == AS_WRITTEN
+        || name.ends_with("Cond")
         || name.ends_with("Key")
         || name.ends_with("Output")
         || (name.ends_with("Filter") && !name.starts_with("Rows Removed"));
@@ -1241,6 +1333,71 @@ fn details_left(item: &Node, look: &Look) -> f32 {
     16.0 + item.depth as f32 * indent + 36.0
 }
 
+/// A node's lines under its details: its key (the line's name as the
+/// engine wrote it), the name shown, and the value. PostgreSQL's lines as
+/// written. MySQL's condition, then what it guessed and what it found, in
+/// the app's words, then the step's line as MySQL wrote it.
+fn detail_lines(source: Engine, item: &Node, paint: Paint<'_>) -> Vec<(String, String, String)> {
+    let locale = paint.locale;
+    let said = |text: Msgid| paint.said(text.say(locale).into_owned());
+    match source {
+        Engine::Postgres | Engine::Sqlite => item
+            .properties
+            .iter()
+            .map(|line| (line.name.clone(), line.name.clone(), line.value.clone()))
+            .collect(),
+        Engine::MySql => {
+            let mut lines = Vec::new();
+            if let Some(condition) = item.property(CONDITION) {
+                lines.push((
+                    CONDITION.to_owned(),
+                    said(msgid("Condition")),
+                    condition.to_owned(),
+                ));
+            }
+            if let Some(estimate) = item.estimate {
+                let value = fill(
+                    &gettext(locale, "cost {cost} · rows {rows}"),
+                    &[
+                        ("{cost}", &decimal(locale, estimate.total_cost)),
+                        ("{rows}", &rows_text(locale, estimate.rows)),
+                    ],
+                );
+                lines.push((String::new(), said(msgid("Estimate")), paint.said(value)));
+            }
+            if item.never_executed {
+                let value = gettext(locale, "never executed").into_owned();
+                lines.push((String::new(), said(msgid("Actual")), paint.said(value)));
+            } else if let Some(actual) = item.actual {
+                let time = |value: Option<f64>| {
+                    value.map_or_else(|| NONE.to_owned(), |value| ms(locale, value))
+                };
+                let value = fill(
+                    &gettext(
+                        locale,
+                        "first row {first} · last row {last} · rows {rows} · loops {loops}",
+                    ),
+                    &[
+                        ("{first}", &time(actual.startup_ms)),
+                        ("{last}", &time(actual.total_ms)),
+                        ("{rows}", &rows_text(locale, actual.rows)),
+                        ("{loops}", &rows_text(locale, actual.loops)),
+                    ],
+                );
+                lines.push((String::new(), said(msgid("Actual")), paint.said(value)));
+            }
+            if let Some(written) = item.property(AS_WRITTEN) {
+                lines.push((
+                    AS_WRITTEN.to_owned(),
+                    said(msgid("As written")),
+                    written.to_owned(),
+                ));
+            }
+            lines
+        }
+    }
+}
+
 /// A node's lines under its own, laid out: each name, then its value as
 /// written, which may run over more than one line.
 struct Details {
@@ -1254,15 +1411,15 @@ struct Details {
 impl Details {
     /// Lays out `item`'s lines for a line `width` wide: each value wraps
     /// at the room right of the names, the pane's side kept.
-    fn lay(ui: &Ui, item: &Node, width: f32, paint: Paint<'_>) -> Self {
+    fn lay(ui: &Ui, plan: &Plan, item: &Node, width: f32, paint: Paint<'_>) -> Self {
         let Paint { look, palette, .. } = paint;
         let line = if look.terminal { 20.0 } else { 18.0 };
-        let names: Vec<Laid> = item
-            .properties
+        let entries = detail_lines(plan.engine, item, paint);
+        let names: Vec<Laid> = entries
             .iter()
-            .map(|property| {
+            .map(|(_, name, _)| {
                 paint
-                    .text(paint.secondary(), &property.name, palette.secondary)
+                    .text(paint.secondary(), name, palette.secondary)
                     .layout(ui.ctx())
             })
             .collect();
@@ -1273,14 +1430,10 @@ impl Details {
         let wrap = (width - 16.0 - details_left(item, look) - values_at).max(VALUE_AT_LEAST);
         let lines = names
             .into_iter()
-            .zip(&item.properties)
-            .map(|(name, property)| {
+            .zip(&entries)
+            .map(|(name, (key, _, value))| {
                 let value = paint
-                    .text(
-                        value_role(look, &property.name),
-                        &property.value,
-                        palette.text,
-                    )
+                    .text(value_role(look, key), value, palette.text)
                     .wrap(wrap)
                     .layout(ui.ctx());
                 let height = value.height().max(line);
@@ -1328,7 +1481,7 @@ impl Details {
     }
 }
 
-/// Draws the plan's text as PostgreSQL wrote it, to read and select.
+/// Draws the plan's text as the engine wrote it, to read and select.
 /// Returns whether it was clicked or a drag started on it.
 fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
     let Paint {
@@ -1368,7 +1521,7 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
         .show(&mut child, |ui| {
             // A label that can be selected, as the JSON view's lines are:
             // not a field, so the keys stay the plan view's. Laid out
-            // unwrapped, as PostgreSQL wrote it.
+            // unwrapped, as the engine wrote it.
             // In lines as close as the board's: the editor's code role sets
             // them further apart.
             let role = TextRole::pick(look, TextRole::InspectorValue, TextRole::OBody);
@@ -1378,16 +1531,19 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
         })
         .inner;
     if let Some(footer) = footer {
-        let first = if shown.plan.shape_only() {
-            gettext(
-                locale,
-                "The plan as SQLite's shell draws it. Select to copy part of it.",
-            )
-        } else {
-            gettext(
+        let first = match shown.plan.engine {
+            Engine::Postgres => gettext(
                 locale,
                 "The plan as PostgreSQL wrote it. Select to copy part of it.",
-            )
+            ),
+            Engine::MySql => gettext(
+                locale,
+                "The plan as MySQL wrote it. Select to copy part of it.",
+            ),
+            Engine::Sqlite => gettext(
+                locale,
+                "The plan as SQLite's shell draws it. Select to copy part of it.",
+            ),
         };
         let note = Note {
             first: first.into_owned(),

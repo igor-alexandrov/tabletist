@@ -1098,6 +1098,12 @@ pub enum Action {
     /// Pick a mode in the menu: it closes, the mode is the face's from now
     /// on, and it runs.
     PickExplain(tabletist_db::plan::Explain),
+    /// The answer to the question before Explain analyze runs a write.
+    /// With `refocus` the editor gets the keyboard back.
+    AnswerExplain {
+        answer: ExplainAnswer,
+        refocus: bool,
+    },
     /// The card of a refused write: run the statements of the editor's
     /// last run again, in a read-write transaction.
     RunSqlAgain {
@@ -3992,6 +3998,8 @@ pub enum Dialog {
     CopyAs(Box<CopyAsMenu>),
     /// The Explain button's menu of its two modes.
     ExplainMenu(Box<ExplainMenu>),
+    /// The question before Explain analyze runs a statement that writes.
+    ExplainWrite(Box<ExplainAsk>),
     /// The Export sheet (the terminal look's float) over a table's tab.
     Export(Box<crate::export_sheet::ExportSheet>),
     /// The terminal look's `:export cancel` with two or more exports
@@ -4153,6 +4161,38 @@ pub struct LeavePrompt {
     /// One of the tabs is saving: only the window's close is asked about
     /// then, and the prompt says what leaving a save comes to.
     pub saving: bool,
+}
+
+/// Asks before Explain analyze runs again, in a write transaction that is
+/// rolled back, a statement PostgreSQL refused as a write in the
+/// read-only one. Nothing is sent before the answer.
+#[derive(Debug)]
+pub struct ExplainAsk {
+    pub tab: ConnTabId,
+    pub id: TabId,
+    /// This question's own number, from `App::next_id`.
+    pub asked: u64,
+    /// Where the run goes: no answer sends anything once the tab is on
+    /// another database.
+    pub on: RanOn,
+    /// The statement, as the editor holds it.
+    pub statement: tabletist_db::sql::Statement,
+    /// The refused run's caps: no row limit, the tab's timeout.
+    pub caps: RunCaps,
+    /// Whether Run and roll back is offered, or why not: a read-only
+    /// session, or a production connection whose writes are asked about
+    /// first.
+    pub writes: Result<(), NoWrites>,
+}
+
+/// An answer to [`ExplainAsk`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExplainAnswer {
+    /// Run it in a write transaction, and roll it back.
+    RunAndRollBack,
+    /// Plain Explain: the estimates, and nothing runs.
+    WithoutRunning,
+    Cancel,
 }
 
 /// Asks before a run of the SQL editor that writes to every row of a
@@ -6869,6 +6909,25 @@ pub struct Explained {
 pub enum ExplainOpen {
     /// The menu of the two modes.
     Menu,
+    /// The question before Explain analyze runs a statement that writes:
+    /// the statement's line, which Results name meanwhile.
+    Asking { line: usize },
+}
+
+impl Dialog {
+    /// The Explain button's menu or question, when this dialog is one of
+    /// them and is open over the editor `id` of `tab`.
+    pub fn explain_open(&self, tab: ConnTabId, id: TabId) -> Option<ExplainOpen> {
+        match self {
+            Self::ExplainMenu(menu) if menu.tab == tab && menu.id == id => Some(ExplainOpen::Menu),
+            Self::ExplainWrite(ask) if ask.tab == tab && ask.id == id => {
+                Some(ExplainOpen::Asking {
+                    line: ask.statement.first_line,
+                })
+            }
+            _ => None,
+        }
+    }
 }
 
 /// A SQL editor run the backend has not answered yet.
@@ -7680,6 +7739,38 @@ impl SqlTab {
         self.in_flight
             .as_ref()
             .is_some_and(|run| run.mode == tabletist_db::ScriptMode::Write)
+    }
+
+    /// The statement to ask about, when the answer to `request` is the
+    /// run in flight's, that run is an Explain analyze sent read-only, and
+    /// the server refused it as a write (SQLSTATE 25006, by
+    /// `format::refuses_writes`). The server says what writes, never the
+    /// statement's name.
+    pub fn explain_refused(
+        &self,
+        request: RequestId,
+        result: &Result<tabletist_db::ScriptOutcome, Error>,
+        driver: tabletist_db::Driver,
+    ) -> Option<&Explained> {
+        if self.run.pending != Some(request) {
+            return None;
+        }
+        let run = self.in_flight.as_ref()?;
+        if run.mode != tabletist_db::ScriptMode::ReadOnly {
+            return None;
+        }
+        let explained = run
+            .explain
+            .as_ref()
+            .filter(|explained| explained.how == tabletist_db::plan::Explain::Analyze)?;
+        let refused = result.as_ref().ok()?.results.iter().any(|result| {
+            matches!(
+                &result.outcome,
+                tabletist_db::StatementOutcome::Error { error, .. }
+                    if crate::format::refuses_writes(error, driver)
+            )
+        });
+        refused.then_some(explained)
     }
 
     /// How long the run in flight has been going.
@@ -8714,6 +8805,104 @@ mod tests {
         let outcome = crate::fixtures::script_outcome(outcomes);
         assert!(sql.finish_run(request, Ok(outcome), cancel, Postgres));
         sql
+    }
+
+    #[test]
+    fn an_explain_analyze_refused_as_a_write_is_one_to_ask_about() {
+        use tabletist_db::Driver::Postgres;
+        use tabletist_db::plan::Explain;
+        let refused = || {
+            Ok(crate::fixtures::script_outcome(vec![
+                crate::fixtures::refused_write(),
+            ]))
+        };
+        let request = crate::backend::RequestId(9);
+        // In flight, the answer not taken yet.
+        let pending = |how| {
+            let mut sql = SqlTab::new(TabId(1), 1, 1_000, None);
+            sql.text = "UPDATE books SET title = 'x'".into();
+            let all = tabletist_db::sql::statements(tabletist_db::Dialect::Postgres, &sql.text);
+            let statement = all[0].clone();
+            let sent =
+                tabletist_db::plan::explained(tabletist_db::Dialect::Postgres, &statement, how)
+                    .unwrap();
+            let _ = sql.start_explain(
+                request,
+                sent,
+                Explained { how, statement },
+                (tabletist_db::ScriptMode::ReadOnly, RunMode::ReadOnly),
+                RunCaps::default(),
+                None,
+            );
+            sql
+        };
+        let sql = pending(Explain::Analyze);
+        let asked = sql.explain_refused(request, &refused(), Postgres).unwrap();
+        assert_eq!(asked.statement.text, "UPDATE books SET title = 'x'");
+        // Not another request's answer, not plain Explain, not another error.
+        assert!(
+            sql.explain_refused(crate::backend::RequestId(8), &refused(), Postgres)
+                .is_none()
+        );
+        assert!(
+            pending(Explain::Estimate)
+                .explain_refused(request, &refused(), Postgres)
+                .is_none()
+        );
+        let other = Ok(crate::fixtures::script_outcome(vec![
+            crate::fixtures::error_outcome("syntax", None),
+        ]));
+        assert!(sql.explain_refused(request, &other, Postgres).is_none());
+        // Nor a run of the typed kind.
+        let mut typed = SqlTab::new(TabId(2), 2, 1_000, None);
+        let statements =
+            tabletist_db::sql::statements(tabletist_db::Dialect::Postgres, "UPDATE t SET n = 1");
+        let _ = typed.start_run_with(
+            request,
+            statements,
+            (tabletist_db::ScriptMode::ReadOnly, RunMode::ReadOnly),
+            RunCaps::default(),
+            None,
+        );
+        assert!(
+            typed
+                .explain_refused(request, &refused(), Postgres)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_question_before_explain_analyze_is_read_off_the_dialog() {
+        let statement = tabletist_db::sql::statements(
+            tabletist_db::Dialect::Postgres,
+            "\n\nUPDATE books SET title = 'x'",
+        )
+        .remove(0);
+        let dialog = Dialog::ExplainWrite(Box::new(ExplainAsk {
+            tab: ConnTabId(3),
+            id: TabId(4),
+            asked: 1,
+            on: RanOn(here()),
+            statement,
+            caps: RunCaps::default(),
+            writes: Ok(()),
+        }));
+        assert_eq!(
+            dialog.explain_open(ConnTabId(3), TabId(4)),
+            Some(ExplainOpen::Asking { line: 3 })
+        );
+        assert_eq!(dialog.explain_open(ConnTabId(3), TabId(5)), None);
+        assert_eq!(dialog.explain_open(ConnTabId(2), TabId(4)), None);
+        let menu = Dialog::ExplainMenu(Box::new(ExplainMenu {
+            tab: ConnTabId(3),
+            id: TabId(4),
+            lit: 0,
+        }));
+        assert_eq!(
+            menu.explain_open(ConnTabId(3), TabId(4)),
+            Some(ExplainOpen::Menu)
+        );
+        assert_eq!(Dialog::About.explain_open(ConnTabId(3), TabId(4)), None);
     }
 
     #[test]
