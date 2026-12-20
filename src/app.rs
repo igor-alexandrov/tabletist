@@ -8098,7 +8098,13 @@ impl App {
             .retain(|id| open.iter().any(|session| session.id == *id));
         let mut new = Vec::new();
         for session in open {
-            if session.agent.is_some() && self.agents.told.insert(session.id.clone()) {
+            // A command line's session lasts one command: the person ran it,
+            // or a program of theirs did, and is not told of each.
+            let told = match session.transport {
+                tabletist_mcp::Transport::Stdio => true,
+                tabletist_mcp::Transport::Cli => false,
+            };
+            if told && session.agent.is_some() && self.agents.told.insert(session.id.clone()) {
                 new.push(crate::model::agent_name(session));
             }
         }
