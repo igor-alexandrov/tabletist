@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-19 10:22-0500\n"
+"POT-Creation-Date: 2026-12-19 23:25-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -8902,6 +8902,10 @@ msgid "Estimates only, nothing ran"
 msgstr ""
 
 #: src/ui/plan_view.rs
+msgid "MySQL costs only joins and scans"
+msgstr ""
+
+#: src/ui/plan_view.rs
 msgid "EXPLAIN ANALYZE measures"
 msgstr ""
 
@@ -8910,7 +8914,35 @@ msgid "Estimates only: nothing ran."
 msgstr ""
 
 #: src/ui/plan_view.rs
+msgid ""
+"MySQL costs only the joins and scans. EXPLAIN ANALYZE runs it and measures "
+"time and rows."
+msgstr ""
+
+#: src/ui/plan_view.rs
 msgid "EXPLAIN ANALYZE runs it and measures time and rows."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted · – where MySQL "
+"gives no estimate"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Cost is MySQL's estimate, children excluded · – where MySQL gives none"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted; – where MySQL gives "
+"no estimate."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid ""
+"Cost is MySQL's estimate in its own units, children excluded; – where MySQL "
+"gives none."
 msgstr ""
 
 #: src/ui/plan_view.rs
@@ -9001,7 +9033,7 @@ msgid "copy plan"
 msgstr ""
 
 #. Translators: a key hint: shows the plan as the
-#. text PostgreSQL wrote, not as a tree.
+#. text the database wrote, not as a tree.
 #: src/ui/plan_view.rs src/ui/sql_results.rs src/ui/workspace.rs
 msgid "raw"
 msgstr ""
@@ -9051,11 +9083,41 @@ msgid "{times}× off"
 msgstr ""
 
 #: src/ui/plan_view.rs
-msgid "The plan as SQLite's shell draws it. Select to copy part of it."
+msgid "Condition"
+msgstr ""
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "cost {cost} · rows {rows}"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "never executed"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Actual"
+msgstr ""
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "first row {first} · last row {last} · rows {rows} · loops {loops}"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "As written"
 msgstr ""
 
 #: src/ui/plan_view.rs
 msgid "The plan as PostgreSQL wrote it. Select to copy part of it."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "The plan as MySQL wrote it. Select to copy part of it."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "The plan as SQLite's shell draws it. Select to copy part of it."
 msgstr ""
 
 #: src/ui/plan_view.rs
