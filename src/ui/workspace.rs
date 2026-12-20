@@ -2876,8 +2876,10 @@ struct StatusAsked {
     /// front: read off the dialog.
     explain_open: Option<crate::model::ExplainOpen>,
     /// Whether the question before Explain analyze of a write offers Run
-    /// and roll back, or why not: read off the dialog too.
-    explain_writes: Result<(), crate::model::NoWrites>,
+    /// and roll back, and whether it has its `e` (not MySQL's, which has
+    /// Enter alone): read off the dialog too.
+    explain_runs: bool,
+    explain_e: bool,
 }
 
 /// The terminal look's line for the exports, as the progress and states
@@ -3074,9 +3076,15 @@ fn status_asked(app: &App, tab: ConnTabId) -> Option<StatusAsked> {
             .as_ref()
             .zip(workspace.active_tab)
             .and_then(|(dialog, id)| dialog.explain_open(tab, id)),
-        explain_writes: match &app.dialog {
-            Some(crate::model::Dialog::ExplainWrite(ask)) => ask.writes,
-            _ => Ok(()),
+        explain_runs: match &app.dialog {
+            Some(crate::model::Dialog::ExplainWrite(ask)) => ask.runs(),
+            _ => true,
+        },
+        explain_e: match &app.dialog {
+            Some(crate::model::Dialog::ExplainWrite(ask)) => {
+                ask.writes.is_err() || ask.engine.rolls_back()
+            }
+            _ => true,
         },
     })
 }
@@ -3633,8 +3641,11 @@ fn status_line(
                     ];
                     // Where the question offers no write, its Enter
                     // explains without running, and so does its hint.
-                    if asked.explain_writes.is_err() {
+                    if !asked.explain_runs {
                         pairs[0].1 = msgid("explain without running");
+                    }
+                    if !asked.explain_e {
+                        pairs.remove(1);
                     }
                     pairs
                 }

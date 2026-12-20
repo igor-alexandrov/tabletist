@@ -1,8 +1,9 @@
 //! The statement the Explain button sends: the one at the caret, wrapped
-//! in PostgreSQL's `EXPLAIN` or SQLite's `EXPLAIN QUERY PLAN`, and where
-//! an error PostgreSQL places in what was sent falls in the statement the
-//! editor holds.
+//! in PostgreSQL's `EXPLAIN`, MySQL's `EXPLAIN FORMAT=TREE` / `EXPLAIN
+//! ANALYZE` or SQLite's `EXPLAIN QUERY PLAN`, and where an error the
+//! server places in what was sent falls in the statement the editor holds.
 
+use super::Engine;
 use crate::Dialect;
 use crate::sql::{Statement, words};
 
@@ -18,51 +19,49 @@ pub enum Explain {
 }
 
 impl Explain {
-    /// The words put before the statement on `dialect`, or `None` where
-    /// the button explains nothing: every engine but PostgreSQL and
-    /// SQLite, whose plans the plan view reads. Text, never `FORMAT JSON`:
-    /// Raw shows PostgreSQL's own words (the spec's Decision 7). SQLite
+    /// The words put before the statement for `engine`, or `None` where
+    /// the button explains nothing. Text, never `FORMAT JSON`: Raw shows
+    /// the engine's own words (the spec's Decision 7). MySQL's estimates
+    /// are `FORMAT=TREE`, the tree its `EXPLAIN ANALYZE` writes. SQLite
     /// has its query plan alone, and no Explain analyze.
-    pub fn prefix(self, dialect: Dialect) -> Option<&'static str> {
-        match (dialect, self) {
-            (Dialect::Postgres, Self::Analyze) => Some("EXPLAIN (ANALYZE, BUFFERS) "),
-            (Dialect::Postgres, Self::Estimate) => Some("EXPLAIN "),
-            (Dialect::Sqlite, Self::Estimate) => Some("EXPLAIN QUERY PLAN "),
-            (Dialect::Sqlite, Self::Analyze)
-            | (Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb, _) => None,
+    pub fn prefix(self, engine: Engine) -> Option<&'static str> {
+        match (engine, self) {
+            (Engine::Postgres, Self::Analyze) => Some("EXPLAIN (ANALYZE, BUFFERS) "),
+            (Engine::Postgres, Self::Estimate) => Some("EXPLAIN "),
+            (Engine::MySql, Self::Analyze) => Some("EXPLAIN ANALYZE "),
+            (Engine::MySql, Self::Estimate) => Some("EXPLAIN FORMAT=TREE "),
+            (Engine::Sqlite, Self::Estimate) => Some("EXPLAIN QUERY PLAN "),
+            (Engine::Sqlite, Self::Analyze) => None,
         }
     }
 
-    /// A 1-based character position PostgreSQL gave in the text sent, as
+    /// A 1-based character position the server gave in the text sent, as
     /// one in the statement the editor holds. `None` inside the words put
     /// before it, and on an engine the button does not explain.
-    pub fn in_statement(self, dialect: Dialect, position: usize) -> Option<usize> {
-        let before = self.prefix(dialect)?.chars().count();
+    pub fn in_statement(self, engine: Engine, position: usize) -> Option<usize> {
+        let before = self.prefix(engine)?.chars().count();
         position
             .checked_sub(before)
             .filter(|position| *position >= 1)
     }
 }
 
-/// Whether the Explain button has Explain analyze on `dialect`, and so
-/// two modes and a menu of them: PostgreSQL's. SQLite's button has one
-/// mode, Explain.
-pub fn analyzes(dialect: Dialect) -> bool {
-    match dialect {
-        Dialect::Postgres => true,
-        Dialect::Sqlite | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => false,
-    }
+/// Whether the Explain button has Explain analyze for `engine`, and so
+/// two modes and a menu of them: PostgreSQL's and MySQL's. SQLite's
+/// button has one mode, Explain.
+pub fn analyzes(engine: Engine) -> bool {
+    Explain::Analyze.prefix(engine).is_some()
 }
 
-/// `statement` wrapped as `how` asks, on `dialect`: the text sent, with
+/// `statement` wrapped as `how` asks, for `engine`: the text sent, with
 /// the statement's place in the editor (its range and lines) kept. `None`
 /// where the button explains nothing.
 ///
 /// Its `text` is not the editor's text in `range`, so never ask it for
 /// [`Statement::line_col`]: a position the server gives in it goes
 /// through [`Explain::in_statement`] to `statement`'s own.
-pub fn explained(dialect: Dialect, statement: &Statement, how: Explain) -> Option<Statement> {
-    let prefix = how.prefix(dialect)?;
+pub fn explained(engine: Engine, statement: &Statement, how: Explain) -> Option<Statement> {
+    let prefix = how.prefix(engine)?;
     Some(Statement {
         text: format!("{prefix}{}", statement.text),
         ..statement.clone()
@@ -92,7 +91,7 @@ mod tests {
     #[test]
     fn each_mode_wraps_the_statement_in_its_own_words() {
         let statement = at("SELECT 1;\nSELECT title\n  FROM books;", 12);
-        let analyze = explained(Dialect::Postgres, &statement, Explain::Analyze).unwrap();
+        let analyze = explained(Engine::Postgres, &statement, Explain::Analyze).unwrap();
         assert_eq!(
             analyze.text,
             "EXPLAIN (ANALYZE, BUFFERS) SELECT title\n  FROM books"
@@ -100,33 +99,39 @@ mod tests {
         // Its place in the editor stays the statement's.
         assert_eq!(analyze.first_line, statement.first_line);
         assert_eq!(analyze.range, statement.range);
-        let estimate = explained(Dialect::Postgres, &statement, Explain::Estimate).unwrap();
+        let estimate = explained(Engine::Postgres, &statement, Explain::Estimate).unwrap();
         assert_eq!(estimate.text, "EXPLAIN SELECT title\n  FROM books");
-    }
-
-    #[test]
-    fn only_postgres_and_sqlite_are_explained() {
-        let statement = at("SELECT 1", 0);
-        for dialect in [Dialect::MySql, Dialect::BigQuery, Dialect::DuckDb] {
-            for how in [Explain::Analyze, Explain::Estimate] {
-                assert_eq!(explained(dialect, &statement, how), None);
-            }
-        }
     }
 
     #[test]
     fn sqlite_is_asked_for_its_query_plan_and_never_analyzed() {
         let all = statements(Dialect::Sqlite, "SELECT 1;\nSELECT title FROM books;");
         let statement = statement_at(&all, 12).cloned().unwrap();
-        let sent = explained(Dialect::Sqlite, &statement, Explain::Estimate).unwrap();
+        let sent = explained(Engine::Sqlite, &statement, Explain::Estimate).unwrap();
         assert_eq!(sent.text, "EXPLAIN QUERY PLAN SELECT title FROM books");
         assert_eq!(sent.range, statement.range);
         assert_eq!(
-            explained(Dialect::Sqlite, &statement, Explain::Analyze),
+            explained(Engine::Sqlite, &statement, Explain::Analyze),
             None
         );
-        assert!(analyzes(Dialect::Postgres));
-        assert!(!analyzes(Dialect::Sqlite));
+        assert!(analyzes(Engine::Postgres));
+        assert!(analyzes(Engine::MySql));
+        assert!(!analyzes(Engine::Sqlite));
+    }
+
+    #[test]
+    fn mysql_is_asked_for_its_tree_and_its_analyze() {
+        let all = statements(Dialect::MySql, "SELECT 1;\nSELECT title FROM books;");
+        let statement = statement_at(&all, 12).cloned().unwrap();
+        let tree = explained(Engine::MySql, &statement, Explain::Estimate).unwrap();
+        assert_eq!(tree.text, "EXPLAIN FORMAT=TREE SELECT title FROM books");
+        assert_eq!(tree.range, statement.range);
+        let analyze = explained(Engine::MySql, &statement, Explain::Analyze).unwrap();
+        assert_eq!(analyze.text, "EXPLAIN ANALYZE SELECT title FROM books");
+        assert_eq!(
+            Explain::Analyze.in_statement(Engine::MySql, "EXPLAIN ANALYZE ".len() + 1),
+            Some(1)
+        );
     }
 
     #[test]
@@ -134,17 +139,17 @@ mod tests {
         let prefix = "EXPLAIN (ANALYZE, BUFFERS) ".chars().count();
         // The statement's first character.
         assert_eq!(
-            Explain::Analyze.in_statement(Dialect::Postgres, prefix + 1),
+            Explain::Analyze.in_statement(Engine::Postgres, prefix + 1),
             Some(1)
         );
         assert_eq!(
-            Explain::Estimate.in_statement(Dialect::Postgres, "EXPLAIN ".len() + 7),
+            Explain::Estimate.in_statement(Engine::Postgres, "EXPLAIN ".len() + 7),
             Some(7)
         );
         // Inside the words put before it: none of the statement's.
-        assert_eq!(Explain::Analyze.in_statement(Dialect::Postgres, 3), None);
+        assert_eq!(Explain::Analyze.in_statement(Engine::Postgres, 3), None);
         assert_eq!(
-            Explain::Analyze.in_statement(Dialect::Postgres, prefix),
+            Explain::Analyze.in_statement(Engine::Postgres, prefix),
             None
         );
     }

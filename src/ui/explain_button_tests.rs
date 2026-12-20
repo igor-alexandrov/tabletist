@@ -104,9 +104,9 @@ fn a_toolbar_too_narrow_for_any_shape_leaves_the_button_out() {
 }
 
 #[test]
-fn there_is_no_button_on_mysql() {
+fn there_is_no_button_on_bigquery() {
     for look in Look::ALL {
-        let (mut harness, _tab) = editor_on(Driver::MySql, look, "SELECT 1");
+        let (mut harness, _tab) = editor_on(Driver::BigQuery, look, "SELECT 1");
         harness.settle();
         for face in ["Explain analyze", "Explain"] {
             assert!(!harness.has(face) && !harness.has(&face.to_lowercase()));

@@ -4179,10 +4179,20 @@ pub struct ExplainAsk {
     pub statement: tabletist_db::sql::Statement,
     /// The refused run's caps: no row limit, the tab's timeout.
     pub caps: RunCaps,
-    /// Whether Run and roll back is offered, or why not: a read-only
-    /// session, or a production connection whose writes are asked about
-    /// first.
+    /// Whether the session can write, or why not: a read-only session,
+    /// or a production connection whose writes are asked about first.
     pub writes: Result<(), NoWrites>,
+    /// Whose refusal it was: the question's words, and whether Run and
+    /// roll back can be offered at all.
+    pub engine: tabletist_db::plan::Engine,
+}
+
+impl ExplainAsk {
+    /// Whether Run and roll back is offered: the session can write, and
+    /// the engine rolls a write back whole (not MySQL).
+    pub fn runs(&self) -> bool {
+        self.writes.is_ok() && self.engine.rolls_back()
+    }
 }
 
 /// An answer to [`ExplainAsk`].
@@ -6770,7 +6780,7 @@ impl SqlRun {
         ),
         outcome: tabletist_db::ScriptOutcome,
         cancel: Option<crate::backend::CancelReason>,
-        dialect: tabletist_db::Dialect,
+        engine: Option<tabletist_db::plan::Engine>,
     ) -> Self {
         // One result per statement that started, in order.
         let error_mark = statements
@@ -6785,7 +6795,7 @@ impl SqlRun {
                 let (statement, position) = match &explain {
                     Some(explained) => (
                         &explained.statement,
-                        position.and_then(|at| explained.how.in_statement(dialect, at)),
+                        position.and_then(|at| explained.how.in_statement(explained.engine, at)),
                     ),
                     None => (statement, *position),
                 };
@@ -6808,7 +6818,7 @@ impl SqlRun {
                     truncated,
                     ..
                 } => Some(tabletist_db::plan::read_result(
-                    dialect, columns, rows, *truncated,
+                    engine, columns, rows, *truncated,
                 )),
                 _ => None,
             })
@@ -6898,6 +6908,9 @@ impl TextPrint {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Explained {
     pub how: tabletist_db::plan::Explain,
+    /// Whose words were put before the statement: an error's place in
+    /// what was sent is found through them.
+    pub engine: tabletist_db::plan::Engine,
     pub statement: tabletist_db::sql::Statement,
 }
 
@@ -7682,7 +7695,7 @@ impl SqlTab {
         request: RequestId,
         result: Result<tabletist_db::ScriptOutcome, Error>,
         cancel: Option<crate::backend::CancelReason>,
-        dialect: tabletist_db::Dialect,
+        engine: Option<tabletist_db::plan::Engine>,
     ) -> bool {
         if self.run.pending != Some(request) {
             return false;
@@ -7709,7 +7722,7 @@ impl SqlTab {
             .unwrap_or_default();
         self.run.finish(
             request,
-            result.map(|outcome| SqlRun::new(ran, outcome, cancel, dialect)),
+            result.map(|outcome| SqlRun::new(ran, outcome, cancel, engine)),
         )
     }
 
@@ -8067,17 +8080,22 @@ impl Workspace {
         }
     }
 
+    /// The engine whose plans this workspace's results are read as, where
+    /// the plan view reads them (`plan::Engine::of`): a MySQL session's
+    /// once its server has said it is not MariaDB.
+    pub fn plan_engine(&self) -> Option<tabletist_db::plan::Engine> {
+        tabletist_db::plan::Engine::of(self.driver, self.server_version.value.as_deref())
+    }
+
     /// Whether the SQL editors of this workspace have the Explain button:
-    /// PostgreSQL's plans and SQLite's are the ones the plan view reads.
-    /// MySQL's is a later issue.
+    /// where its plans are read, and the engine has Explain's words
+    /// (PostgreSQL's, MySQL's and SQLite's).
     pub fn explains(&self) -> bool {
-        match self.driver {
-            tabletist_db::Driver::Postgres | tabletist_db::Driver::Sqlite => true,
-            tabletist_db::Driver::MySql
-            | tabletist_db::Driver::BigQuery
-            | tabletist_db::Driver::Redis
-            | tabletist_db::Driver::Files => false,
-        }
+        self.plan_engine().is_some_and(|engine| {
+            tabletist_db::plan::Explain::Estimate
+                .prefix(engine)
+                .is_some()
+        })
     }
 
     /// Whether a SQL editor of this workspace can run read-write, or why
@@ -8767,7 +8785,7 @@ mod tests {
             request,
             Ok(outcome),
             cancel,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         sql
     }
@@ -8788,12 +8806,18 @@ mod tests {
         let statement = tabletist_db::sql::statement_at(&all, sql.cursor)
             .cloned()
             .unwrap();
-        let sent = tabletist_db::plan::explained(Postgres, &statement, how).unwrap();
+        let sent =
+            tabletist_db::plan::explained(tabletist_db::plan::Engine::Postgres, &statement, how)
+                .unwrap();
         let request = crate::backend::RequestId(9);
         let _ = sql.start_explain(
             request,
             sent,
-            Explained { how, statement },
+            Explained {
+                how,
+                engine: tabletist_db::plan::Engine::Postgres,
+                statement,
+            },
             (tabletist_db::ScriptMode::ReadOnly, RunMode::ReadOnly),
             RunCaps {
                 limit: u32::MAX,
@@ -8802,7 +8826,12 @@ mod tests {
             Some(RanOn(here())),
         );
         let outcome = crate::fixtures::script_outcome(outcomes);
-        assert!(sql.finish_run(request, Ok(outcome), cancel, Postgres));
+        assert!(sql.finish_run(
+            request,
+            Ok(outcome),
+            cancel,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         sql
     }
 
@@ -8822,13 +8851,20 @@ mod tests {
             sql.text = "UPDATE books SET title = 'x'".into();
             let all = tabletist_db::sql::statements(tabletist_db::Dialect::Postgres, &sql.text);
             let statement = all[0].clone();
-            let sent =
-                tabletist_db::plan::explained(tabletist_db::Dialect::Postgres, &statement, how)
-                    .unwrap();
+            let sent = tabletist_db::plan::explained(
+                tabletist_db::plan::Engine::Postgres,
+                &statement,
+                how,
+            )
+            .unwrap();
             let _ = sql.start_explain(
                 request,
                 sent,
-                Explained { how, statement },
+                Explained {
+                    how,
+                    engine: tabletist_db::plan::Engine::Postgres,
+                    statement,
+                },
                 (tabletist_db::ScriptMode::ReadOnly, RunMode::ReadOnly),
                 RunCaps::default(),
                 None,
@@ -8885,6 +8921,7 @@ mod tests {
             statement,
             caps: RunCaps::default(),
             writes: Ok(()),
+            engine: tabletist_db::plan::Engine::Postgres,
         }));
         assert_eq!(
             dialog.explain_open(ConnTabId(3), TabId(4)),
@@ -8955,24 +8992,30 @@ mod tests {
     }
 
     #[test]
-    fn postgres_and_sqlite_explain() {
+    fn the_button_is_where_a_plan_engine_is() {
         let mut workspace = crate::fixtures::workspace();
+        workspace.driver = tabletist_db::Driver::Postgres;
+        assert!(workspace.explains());
+        workspace.driver = tabletist_db::Driver::MySql;
+        // Not before the server says which it is.
+        assert!(!workspace.explains());
+        workspace.server_version.value = Some("MySQL 8.4.3".into());
+        assert!(workspace.explains());
+        assert_eq!(
+            workspace.plan_engine(),
+            Some(tabletist_db::plan::Engine::MySql)
+        );
+        workspace.server_version.value = Some("MariaDB 11.4.2".into());
+        assert!(!workspace.explains());
+        workspace.driver = tabletist_db::Driver::Sqlite;
+        assert!(workspace.explains());
         for driver in [
-            tabletist_db::Driver::Postgres,
-            tabletist_db::Driver::MySql,
-            tabletist_db::Driver::Sqlite,
             tabletist_db::Driver::BigQuery,
             tabletist_db::Driver::Redis,
             tabletist_db::Driver::Files,
         ] {
             workspace.driver = driver;
-            assert_eq!(
-                workspace.explains(),
-                matches!(
-                    driver,
-                    tabletist_db::Driver::Postgres | tabletist_db::Driver::Sqlite
-                )
-            );
+            assert!(!workspace.explains(), "{driver:?}");
         }
     }
 
@@ -9003,7 +9046,12 @@ mod tests {
             truncated: false,
             origins: Vec::new(),
         }]);
-        assert!(sql.finish_run(request, Ok(outcome), None, tabletist_db::Dialect::Postgres));
+        assert!(sql.finish_run(
+            request,
+            Ok(outcome),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         let (plan, shown) = sql.shown_plan().unwrap();
         assert_eq!(plan.nodes.len(), 6);
         assert_eq!(shown, text.trim_end());
@@ -9038,7 +9086,12 @@ mod tests {
             truncated: true,
             origins: Vec::new(),
         }]);
-        assert!(sql.finish_run(request, Ok(outcome), None, tabletist_db::Dialect::Postgres));
+        assert!(sql.finish_run(
+            request,
+            Ok(outcome),
+            None,
+            Some(tabletist_db::plan::Engine::Postgres)
+        ));
         assert!(sql.shown_plan().is_none());
         assert!(sql.plan_cut());
     }
@@ -9745,7 +9798,7 @@ mod tests {
             RequestId(9),
             Ok(outcome.clone()),
             cancel,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         assert!(!sql.is_running() && sql.running_for().is_none());
         assert!(sql.in_flight.is_none());
@@ -9765,7 +9818,7 @@ mod tests {
             RequestId(9),
             Ok(Default::default()),
             None,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         assert_eq!(sql.run.pending, Some(RequestId(10)));
         assert!(sql.run.value.is_none());
@@ -9780,7 +9833,7 @@ mod tests {
             RequestId(9),
             Ok(Default::default()),
             None,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         assert!(idle.run.needs_load());
     }
@@ -9793,7 +9846,7 @@ mod tests {
             RequestId(9),
             Ok(Default::default()),
             None,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         let _ = sql.start_run(RequestId(10), script("SELECT 2"), READ);
         let lost = Error::ConnectionLost("the server went away".into());
@@ -9801,7 +9854,7 @@ mod tests {
             RequestId(10),
             Err(lost.clone()),
             None,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         assert!(!sql.is_running() && sql.in_flight.is_none());
         assert_eq!(sql.run.error, Some(lost));
@@ -9818,7 +9871,7 @@ mod tests {
             RequestId(9),
             Ok(Default::default()),
             None,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         let _ = sql.start_run(RequestId(10), script("SELECT 2"), READ);
         sql.abandon_run();
@@ -9830,7 +9883,7 @@ mod tests {
             RequestId(10),
             Ok(Default::default()),
             None,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         // Abandoning nothing changes nothing.
         sql.abandon_run();
@@ -9964,7 +10017,7 @@ mod tests {
             RequestId(20),
             Err(lost),
             None,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         assert!(sql.run.value.is_none() && sql.run.loaded.is_none());
         assert_eq!(readings(&sql), (None, false, (0, 0), None));
@@ -9977,7 +10030,7 @@ mod tests {
             RequestId(20),
             Ok(Default::default()),
             None,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         assert_eq!(readings(&sql), (None, false, (0, 0), None));
         run_script(&mut sql, "SELECT 2", vec![rows_outcome(2)]);
@@ -10070,7 +10123,7 @@ mod tests {
             RequestId(20),
             Err(Error::LeftReadOnly),
             None,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         assert_eq!(readings(&sql), (None, false, (0, 0), None));
         // The run after it is never answered (its session is gone).
@@ -10092,7 +10145,7 @@ mod tests {
             RequestId(30),
             Err(refused),
             None,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         assert_eq!(readings(&sql), (None, false, (0, 0), Some(2)));
     }
@@ -10118,7 +10171,7 @@ mod tests {
             RequestId(20),
             Err(refused),
             None,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         assert_eq!(sql.error_mark(), Some((4, None)));
         // A run that failed as a whole for another reason marks nothing:
@@ -10129,7 +10182,7 @@ mod tests {
             RequestId(21),
             Err(lost),
             None,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         assert!(sql.run.value.is_none());
         assert_eq!(sql.error_mark(), None);
@@ -10165,7 +10218,7 @@ mod tests {
             RequestId(30),
             Err(refused),
             None,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         assert_eq!(sql.error_mark(), Some((2, None)));
         sql.text.insert(0, '\n');
@@ -10185,7 +10238,7 @@ mod tests {
             RequestId(9),
             Ok(outcome),
             None,
-            tabletist_db::Dialect::Postgres
+            Some(tabletist_db::plan::Engine::Postgres)
         ));
         assert_eq!(sql.error_mark(), None);
         // A later run that never answers leaves the older run's mark with

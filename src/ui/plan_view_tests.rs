@@ -1394,7 +1394,10 @@ fn ran_on_mysql(look: Look, plan: StatementOutcome) -> (Harness, ConnTabId) {
     let mut harness = Harness::new();
     harness.set_look(look);
     let tab = harness.connect_fake();
-    harness.app.workspace_mut(tab).unwrap().driver = Driver::MySql;
+    // A MySQL server, by its version: MariaDB's plans are not read yet.
+    let workspace = harness.app.workspace_mut(tab).unwrap();
+    workspace.driver = Driver::MySql;
+    workspace.server_version.value = Some("MySQL 8.4.3".into());
     harness.press(Key::T, Modifiers::COMMAND);
     harness.frame(vec![egui::Event::Paste("EXPLAIN ANALYZE SELECT 1".into())]);
     harness.settle();

@@ -438,8 +438,7 @@ fn toolbar(
     };
     // SQLite's button has one mode, Explain, and no menu.
     let menu = workspace
-        .driver
-        .dialect()
+        .plan_engine()
         .is_some_and(tabletist_db::plan::analyzes);
     let explain = if menu {
         explain

@@ -6101,6 +6101,7 @@ impl App {
                 let Some(dialect) = workspace.driver.dialect() else {
                     return;
                 };
+                let engine = workspace.plan_engine();
                 let base = history::entry_on(workspace, crate::history::Source::Sql, String::new());
                 let Some(sql) = workspace
                     .sql_tabs_mut()
@@ -6135,7 +6136,7 @@ impl App {
                     .as_ref()
                     .is_some_and(|run| changed_catalog(dialect, &run.statements, &result));
                 let messages = opens_messages(&result, cancel);
-                if sql.finish_run(request, result, cancel, dialect) {
+                if sql.finish_run(request, result, cancel, engine) {
                     sql.set_cursor(None, Reach::End);
                     sql.pane = if messages {
                         ResultPane::Messages
@@ -8699,15 +8700,15 @@ impl App {
     }
 
     /// Explains the statement at the editor's caret as `how` asks, or in
-    /// the mode picked last. Only on PostgreSQL and SQLite, whose plans
-    /// the plan view reads. SQLite has one mode, Explain: asking it for
-    /// Explain analyze says so in the status line and sends nothing.
-    /// Only what Run would send now: a connected session, no read-write
-    /// run in flight, no question open. Explain analyze runs
+    /// the mode picked last. Only where the plan view reads the engine's
+    /// plans: PostgreSQL, MySQL and SQLite. SQLite has one mode, Explain:
+    /// asking it for Explain analyze says so in the status line and sends
+    /// nothing. Only what Run would send now: a connected session, no
+    /// read-write run in flight, no question open. Explain analyze runs
     /// it read-only whatever the tab's switch says. PostgreSQL refuses a
     /// write there (SQLSTATE 25006), and the app asks before running it
-    /// again (`explain_refused`). Plain Explain never runs it. Neither takes a row
-    /// limit; both keep the tab's timeout.
+    /// again (`explain_refused`). Plain Explain never runs it. Neither
+    /// takes a row limit; both keep the tab's timeout.
     fn explain_statement(
         &mut self,
         tab: ConnTabId,
@@ -8720,7 +8721,8 @@ impl App {
         if !workspace.takes_commands() || !workspace.explains() || self.dialog.is_some() {
             return;
         }
-        let Some(dialect) = workspace.driver.dialect() else {
+        let (Some(dialect), Some(engine)) = (workspace.driver.dialect(), workspace.plan_engine())
+        else {
             return;
         };
         let Some(sql) = workspace.sql_tab(id) else {
@@ -8730,23 +8732,22 @@ impl App {
             return;
         }
         // One mode where there is no Explain analyze: Explain.
-        let analyzes = tabletist_db::plan::analyzes(dialect);
+        let analyzes = tabletist_db::plan::analyzes(engine);
         let how = match how {
             Some(how) => how,
             None if analyzes => self.explain,
             None => tabletist_db::plan::Explain::Estimate,
         };
         if how == tabletist_db::plan::Explain::Analyze && !analyzes {
-            let said = match dialect {
-                tabletist_db::Dialect::Sqlite => {
+            let said = match engine {
+                tabletist_db::plan::Engine::Sqlite => {
                     crate::i18n::gettext(self.locale, "SQLite has no Explain analyze")
                 }
-                // Never here: PostgreSQL analyzes, and the rest have no
-                // Explain button. A new engine decides its own words.
-                tabletist_db::Dialect::Postgres
-                | tabletist_db::Dialect::MySql
-                | tabletist_db::Dialect::BigQuery
-                | tabletist_db::Dialect::DuckDb => return,
+                // Never here: both analyze. A new engine decides its own
+                // words.
+                tabletist_db::plan::Engine::Postgres | tabletist_db::plan::Engine::MySql => {
+                    return;
+                }
             };
             self.said = Some(said.into_owned());
             return;
@@ -8770,14 +8771,18 @@ impl App {
             self.said = Some(said.into_owned());
             return;
         }
-        let Some(sent) = tabletist_db::plan::explained(dialect, &statement, how) else {
+        let Some(sent) = tabletist_db::plan::explained(engine, &statement, how) else {
             return;
         };
         let caps = crate::model::RunCaps {
             limit: u32::MAX,
             timeout: sql.timeout,
         };
-        let explained = crate::model::Explained { how, statement };
+        let explained = crate::model::Explained {
+            how,
+            engine,
+            statement,
+        };
         let mode = tabletist_db::ScriptMode::ReadOnly;
         self.send_run_as(tab, id, vec![sent], mode, caps, Some(explained));
     }
@@ -8803,6 +8808,9 @@ impl App {
             return false;
         };
         let driver = workspace.driver;
+        let Some(engine) = workspace.plan_engine() else {
+            return false;
+        };
         let (writes, on) = (
             workspace.sql_writes(),
             crate::model::RanOn(workspace.spec.clone()),
@@ -8833,6 +8841,7 @@ impl App {
             statement: explained.statement,
             caps,
             writes,
+            engine,
         })));
         true
     }
@@ -8858,6 +8867,7 @@ impl App {
             on,
             statement,
             caps,
+            engine,
             ..
         } = *ask;
         let Some(sql) = self.sql_tab_mut(tab, id) else {
@@ -8875,22 +8885,27 @@ impl App {
         else {
             return;
         };
-        if mode == ScriptMode::WriteRolledBack && workspace.sql_writes().is_err() {
+        // Nor where the engine cannot roll a write back whole (MySQL),
+        // whose question never offers it.
+        if mode == ScriptMode::WriteRolledBack
+            && (workspace.sql_writes().is_err() || !engine.rolls_back())
+        {
             return;
         }
-        let Some(dialect) = workspace.driver.dialect() else {
+        let Some(sent) = tabletist_db::plan::explained(engine, &statement, how) else {
             return;
         };
-        let Some(sent) = tabletist_db::plan::explained(dialect, &statement, how) else {
-            return;
+        let explained = crate::model::Explained {
+            how,
+            engine,
+            statement,
         };
-        let explained = crate::model::Explained { how, statement };
         self.send_run_as(tab, id, vec![sent], mode, caps, Some(explained));
     }
 
     /// Opens the Explain button's menu over the editor, its keys on the
-    /// mode in use. Not while another dialog is open, nor off PostgreSQL
-    /// (SQLite's button has one mode, and no menu), nor while the
+    /// mode in use. Not while another dialog is open, nor where the
+    /// button has one mode and no menu (SQLite's), nor while the
     /// editor's read-write run is in flight: a pick would run nothing
     /// then.
     fn open_explain_menu(&mut self, tab: ConnTabId, id: TabId) {
@@ -8906,8 +8921,7 @@ impl App {
             .filter(|workspace| workspace.explains())
             .filter(|workspace| {
                 workspace
-                    .driver
-                    .dialect()
+                    .plan_engine()
                     .is_some_and(tabletist_db::plan::analyzes)
             })
         else {
@@ -16719,6 +16733,49 @@ masked = ["orders.email"]
         (tab, id)
     }
 
+    /// A SQL editor on a MySQL session whose server named itself
+    /// `version`, with `text` typed, its cursor at `cursor`.
+    fn mysql_sql(
+        harness: &mut Harness,
+        version: &str,
+        text: &str,
+        cursor: usize,
+    ) -> (ConnTabId, TabId) {
+        let (tab, id) = new_sql(harness);
+        let workspace = harness.app.workspace_mut(tab).unwrap();
+        workspace.driver = Driver::MySql;
+        workspace.server_version.value = Some(version.into());
+        type_sql(harness, tab, id, text, cursor);
+        (tab, id)
+    }
+
+    #[test]
+    fn mysql_explains_with_its_tree_and_its_analyze() {
+        let mut harness = Harness::new();
+        let (tab, id) = mysql_sql(&mut harness, "MySQL 8.4.3", "SELECT 2", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        assert_eq!(
+            sent_run(&harness),
+            (
+                vec!["EXPLAIN ANALYZE SELECT 2".to_owned()],
+                tabletist_db::ScriptMode::ReadOnly,
+                u32::MAX
+            )
+        );
+        harness.answer_sql(Ok(script_outcome(vec![rows_outcome(1)])), None);
+        explain(&mut harness, tab, id, Some(Explain::Estimate));
+        assert_eq!(sent_run(&harness).0, ["EXPLAIN FORMAT=TREE SELECT 2"]);
+    }
+
+    #[test]
+    fn mariadb_has_no_explain_yet() {
+        let mut harness = Harness::new();
+        let (tab, id) = mysql_sql(&mut harness, "MariaDB 11.4.2", "SELECT 2", 0);
+        let before = harness.app.backend.sent.len();
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        assert_eq!(harness.app.backend.sent.len(), before, "nothing sent");
+    }
+
     fn explain(harness: &mut Harness, tab: ConnTabId, id: TabId, how: Option<Explain>) {
         harness.app.apply(Action::Explain {
             tab,
@@ -16804,6 +16861,29 @@ masked = ["orders.email"]
             answer,
             refocus: false,
         });
+    }
+
+    #[test]
+    fn mysql_s_refused_write_asks_without_run_and_roll_back() {
+        let mut harness = Harness::new();
+        let tab = harness.connect_fake_as(false);
+        let workspace = harness.app.workspace_mut(tab).unwrap();
+        workspace.driver = Driver::MySql;
+        workspace.server_version.value = Some("MySQL 8.4.3".into());
+        harness.app.apply(Action::NewSqlTab(tab));
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        type_sql(&mut harness, tab, id, "UPDATE users SET name = 'x'", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        let Some(Dialog::ExplainWrite(ask)) = &harness.app.dialog else {
+            panic!("no question: {:?}", harness.app.dialog);
+        };
+        assert_eq!(ask.writes, Ok(()));
+        assert!(!ask.runs(), "a rollback on MySQL does not undo every write");
+        // An answer that is not offered sends nothing.
+        let before = harness.app.backend.sent.len();
+        answer_explain(&mut harness, crate::model::ExplainAnswer::RunAndRollBack);
+        assert_eq!(harness.app.backend.sent.len(), before);
     }
 
     #[test]
@@ -16965,10 +17045,10 @@ masked = ["orders.email"]
     }
 
     #[test]
-    fn explain_sends_nothing_off_postgres_and_sqlite_or_for_an_explain() {
+    fn explain_sends_nothing_where_no_plan_is_read_or_for_an_explain() {
         let mut harness = Harness::new();
         let (tab, id) = new_sql(&mut harness);
-        harness.app.workspace_mut(tab).unwrap().driver = tabletist_db::Driver::MySql;
+        harness.app.workspace_mut(tab).unwrap().driver = tabletist_db::Driver::BigQuery;
         type_sql(&mut harness, tab, id, "SELECT 1", 0);
         let sent = harness.app.backend.sent.len();
         explain(&mut harness, tab, id, None);

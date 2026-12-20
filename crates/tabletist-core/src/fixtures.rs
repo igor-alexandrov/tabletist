@@ -768,7 +768,12 @@ pub fn run_script(
     let request = RequestId(sql.run.loaded.map_or(9, |last| last.0 + 1));
     let statements = tabletist_db::sql::statements(dialect, text);
     let _ = sql.start_run(request, statements, tabletist_db::ScriptMode::ReadOnly);
-    assert!(sql.finish_run(request, Ok(script_outcome(outcomes)), None, dialect));
+    assert!(sql.finish_run(
+        request,
+        Ok(script_outcome(outcomes)),
+        None,
+        Some(tabletist_db::plan::Engine::Postgres)
+    ));
 }
 
 /// The Omarchy template rendered for Tokyo Night.
