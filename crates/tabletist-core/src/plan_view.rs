@@ -101,6 +101,8 @@ impl PlanView {
             }
             PlanKey::Fold if branch => self.flip(self.cursor),
             PlanKey::Fold => {}
+            // A plan of steps alone has nothing more to show of one.
+            PlanKey::Details if plan.shape_only() => {}
             PlanKey::Details => {
                 self.details = (self.details != Some(self.cursor)).then_some(self.cursor);
             }
@@ -202,6 +204,20 @@ mod tests {
         };
         view.apply(&plan, PlanKey::Details);
         assert_eq!(view.details, Some(3));
+        view.apply(&plan, PlanKey::Details);
+        assert_eq!(view.details, None);
+    }
+
+    #[test]
+    fn a_plan_of_steps_alone_opens_no_details() {
+        let plan = Plan {
+            engine: tabletist_db::plan::Engine::Sqlite,
+            ..plan()
+        };
+        let mut view = PlanView {
+            cursor: 3,
+            ..PlanView::default()
+        };
         view.apply(&plan, PlanKey::Details);
         assert_eq!(view.details, None);
     }

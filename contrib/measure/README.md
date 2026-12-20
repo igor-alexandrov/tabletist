@@ -13,7 +13,7 @@ are removed when the run ends, and so is every demo profile the run left
 behind. The pictures the script compares are the window's own buffer
 (`grim -T`, through `ext-foreign-toplevel-list`), not the output: what the
 app drew, with no wallpaper, animation or lock screen in it. So it works
-with the session locked too, as it was for the results below.
+with the session locked too, as it was for the November results.
 
 ## What each number is
 
@@ -52,8 +52,8 @@ into a throwaway profile, and connects to it.
 
 *Warm* runs one launch after another, so the app's files are in the page
 cache. *Cold* (`--cold`) drops the launched file from the page cache before
-each run (`posix_fadvise(POSIX_FADV_DONTNEED)`, no root needed; `fincore
-<file>` shows it worked). It cannot drop the shared libraries other
+each run (`posix_fadvise(POSIX_FADV_DONTNEED)`, no root needed).
+Use `fincore <file>` to check. It cannot drop the shared libraries other
 programs have mapped (Mesa, Wayland, fontconfig) or the system fonts, so a
 cold run is "the app's file is not cached", not a first start after a
 reboot. Keep the files on a disk: a file on tmpfs cannot be dropped.
@@ -113,14 +113,119 @@ and reports each one's size, and the size of the binary inside each Linux
     ~/.cargo/bin/cargo build --locked --release
     contrib/measure/measure.py startup --runs 20 -- target/release/tabletist --demo
     contrib/measure/measure.py startup --runs 20 --cold -- target/release/tabletist --demo
-    contrib/measure/measure.py startup --runs 20 -- ./tabletist-0.5.0-x86_64.AppImage --demo
-    contrib/measure/measure.py mount --runs 20 ./tabletist-0.5.0-x86_64.AppImage
+    contrib/measure/measure.py startup --runs 20 -- ./tabletist-0.11.1-x86_64.AppImage --demo
+    contrib/measure/measure.py mount --runs 20 ./tabletist-0.11.1-x86_64.AppImage
     contrib/measure/measure.py memory -- target/release/tabletist --demo
-    contrib/measure/measure.py sizes v0.5.0
+    contrib/measure/measure.py sizes v0.11.1
 
 Run nothing else heavy meanwhile: a build on every core doubles the spread.
 `python3 -m unittest discover contrib/measure` tests the script's
 arithmetic and parsing.
+
+## Results, 2026-12-19
+
+We measured the [v0.11.1 release](https://github.com/igor-alexandrov/tabletist/releases/tag/v0.11.1)
+alongside v0.5.0 on the same machine. The
+[raw reports](results/2026-12-19/) include the executable hashes and
+individual startup times. Files beginning with `baseline-` are v0.5.0.
+The [November comparison](#results-2026-11-09) below is the original
+nine-client test. We did not rerun the other clients in December.
+
+The x86_64 Linux packages were checked against each release's signed
+checksums. Both binaries ran from disk on an AMD Ryzen AI MAX+ 395 with
+Radeon 8060S graphics, 128 GB RAM and a WD_BLACK SN7100 NVMe drive
+(btrfs). The desktop ran Omarchy, Linux 7.3.6, Hyprland 0.57.2 and Mesa
+26.3.1. The 1440×900 headless output at scale 1 gave a 1416×850 window.
+The tests ran in separate batches with varying background activity.
+
+### First screen
+
+Each launch used an empty profile and opened the connection picker.
+Times are medians of 20 launches after one warm-up, with the full range
+in parentheses. Cold runs ask Linux to evict the executable or AppImage
+before each launch. Shared libraries and fonts can stay cached.
+
+| Linux x86_64 | Warm cache | Cold cache |
+| --- | ---: | ---: |
+| 0.5.0 binary | 92 ms (88 to 106) | 111 ms (106 to 117) |
+| 0.11.1 binary | 90 ms (85 to 174) | 115 ms (112 to 128) |
+| 0.11.1 AppImage | 156 ms (149 to 175) | 176 ms (173 to 196) |
+
+The two binaries’ startup ranges overlap. The warm v0.11.1 run at
+174 ms is included. One warm AppImage batch was interrupted before it
+finished, so we repeated that entire batch. Mounting alone took 2.7 ms
+warm and 6.5 ms cold (medians of 20 runs). Startup includes that time.
+
+### Memory with a SQLite result
+
+We measured the unpacked binaries with a fresh profile for each run.
+Idle figures are medians of three runs. For the other two samples,
+we opened the demo, measured it with the `users` table visible, then
+loaded all 100,000 rows of `SELECT id, label, bucket FROM big` into a
+single result. We checked the row count in the window on each run.
+The figures are medians of five runs, in MiB.
+
+| Version and state | PSS | GPU | PSS + GPU |
+| --- | ---: | ---: | ---: |
+| 0.5.0, first screen | 83.1 | 50.6 | 133.7 |
+| 0.5.0, connected | 88.6 | 62.6 | 151.2 |
+| 0.5.0, 100,000 rows | 104.3 | 57.3 | 161.7 |
+| 0.11.1, first screen | 78.5 | 50.6 | 129.1 |
+| 0.11.1, connected | 84.4 | 62.6 | 147.0 |
+| 0.11.1, 100,000 rows | 100.5 | 57.3 | 157.8 |
+
+Totals are medians of the per-run sums, rounded once. The median
+increase in PSS from the connected demo to the full result was
+15.6 MiB in v0.5.0 and 16.0 MiB in v0.11.1.
+
+### Release sizes
+
+The x86_64 Linux archive grew from 18.4 MiB to 43.1 MiB between
+[v0.5.0](results/2026-11-09/sizes-v0.5.0.json) and v0.11.1. The
+unpacked executable grew from 43.2 MiB to 111.5 MiB.
+
+The [release report](results/2026-12-19/sizes-v0.11.1.json) lists exact
+byte counts. The binary column measures the executable inside the archive.
+Only the Linux x86_64 packages were run.
+
+| v0.11.1 package | Download | Binary |
+| --- | ---: | ---: |
+| Linux aarch64 AppImage | 36.7 MiB |  |
+| Linux aarch64 tar.gz | 39.7 MiB | 98.1 MiB |
+| Linux x86_64 AppImage | 39.8 MiB |  |
+| Linux x86_64 tar.gz | 43.1 MiB | 111.5 MiB |
+| Windows aarch64 setup.exe | 22.5 MiB |  |
+| Windows aarch64 zip | 30.6 MiB | 82.5 MiB |
+| Windows x86_64 setup.exe | 23.6 MiB |  |
+| Windows x86_64 zip | 31.4 MiB | 84.8 MiB |
+| macOS universal dmg | 80.7 MiB |  |
+
+### Repeat the December measurements
+
+Run from the repository root with the unpacked binary at `./tabletist`.
+For the baseline, substitute the v0.5.0 binary. For the AppImage, repeat
+the two startup commands with the AppImage in place of the binary.
+
+```sh
+m=contrib/measure/measure.py
+"$m" startup --fresh-profile --runs 20 -- ./tabletist
+"$m" startup --fresh-profile --runs 20 --cold -- ./tabletist
+"$m" mount --runs 20 ./tabletist-0.11.1-x86_64.AppImage
+"$m" mount --runs 20 --cold ./tabletist-0.11.1-x86_64.AppImage
+"$m" sizes v0.11.1
+
+for i in 1 2 3; do
+  "$m" memory --fresh-profile --idle-only -- ./tabletist
+done
+
+# Omarchy keys. Inspect each result capture for the full row count.
+query="type:select id, label, bucket from big"
+for i in 1 2 3 4 5; do
+  "$m" memory --fresh-profile --shot "rows-$i" \
+    --steps "sample:connected;CTRL+t;wait:0.8;$query;CTRL+Return;wait:2;Escape;wait:0.3;a;wait:6;settle;sample:all 100,000 rows loaded;shot:loaded" \
+    -- ./tabletist --demo
+done
+```
 
 ## Results, 2026-11-09
 

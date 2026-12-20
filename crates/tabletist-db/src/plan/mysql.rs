@@ -9,7 +9,7 @@
 
 use serde_json::{Map, Value};
 
-use super::{Actual, Estimate, Node, Plan, Property, Source, unwrapped};
+use super::{Actual, Engine, Estimate, Node, Plan, Property, unwrapped};
 
 /// The line a step is written in, kept as a detail under this name.
 pub const AS_WRITTEN: &str = "As written";
@@ -42,7 +42,7 @@ pub(super) fn read_text(text: &str) -> Option<Plan> {
         return None;
     }
     let mut plan = Plan {
-        source: Source::MySql,
+        engine: Engine::MySql,
         ..Plan::default()
     };
     // The step open at each depth, the deepest last.
@@ -96,7 +96,7 @@ pub(super) fn read_json(text: &str) -> Option<Plan> {
     };
     root.get("operation")?.as_str()?;
     let mut plan = Plan {
-        source: Source::MySql,
+        engine: Engine::MySql,
         ..Plan::default()
     };
     // Each object waiting to be read, with the step it hangs under: the
@@ -314,7 +314,7 @@ pub(super) mod tests {
     #[test]
     fn the_analyzed_tree_reads_into_steps() {
         let plan = read_text(ANALYZE).unwrap();
-        assert_eq!(plan.source, Source::MySql);
+        assert_eq!(plan.engine, Engine::MySql);
         assert_eq!(
             steps(&plan),
             [
@@ -439,7 +439,7 @@ pub(super) mod tests {
     #[test]
     fn json_version_2_reads_into_the_same_steps() {
         let plan = read_json(JSON).unwrap();
-        assert_eq!(plan.source, Source::MySql);
+        assert_eq!(plan.engine, Engine::MySql);
         assert_eq!(
             steps(&plan),
             [

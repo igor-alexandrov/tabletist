@@ -1,11 +1,13 @@
 //! A plan in Results: PostgreSQL's or MySQL's `EXPLAIN` as a tree of its
 //! operations, each with its own time (or cost), the node that takes most
 //! of it and the estimates far off marked, branches folding; or its text
-//! as the engine wrote it.
+//! as the engine wrote it. SQLite's `EXPLAIN QUERY PLAN` as the same tree
+//! of its steps alone, with no numbers; or its text as SQLite's shell
+//! draws it.
 
 use crate::plan_view::{PlanKey, PlanView};
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
-use tabletist_db::plan::{AS_WRITTEN, CONDITION, Node, Plan, Source, Summary};
+use tabletist_db::plan::{AS_WRITTEN, CONDITION, Engine, Node, Plan, Summary};
 
 use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, numbers, pgettext, pmsgid};
 use crate::keymap::Command;
@@ -103,6 +105,17 @@ struct Columns {
 }
 
 impl Columns {
+    /// A plan of steps alone: the names to `right`, and no numbers.
+    fn names_only(right: f32) -> Self {
+        Self {
+            names: right,
+            value: right,
+            bar: None,
+            rows: right,
+            estimate: right,
+        }
+    }
+
     /// The columns of a line from `left` to `right`; without the last
     /// (`estimate`) where the plan has nothing for it.
     fn of(look: &Look, left: f32, right: f32, estimate: bool) -> Self {
@@ -249,7 +262,15 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         after: None,
     };
     let mut stats: Vec<Stat> = Vec::new();
-    if analyzed {
+    let shape_only = plan.shape_only();
+    if shape_only {
+        stats.push(stat(
+            // Translators: a figure over a query plan's tree: how many
+            // steps the plan has.
+            msgid("Steps"),
+            numbers::number(locale, plan.nodes.len() as u64),
+        ));
+    } else if analyzed {
         if let Some(execution) = plan
             .execution_ms
             .or_else(|| root.actual.and_then(|actual| actual.total_ms))
@@ -374,10 +395,32 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
     };
     if !analyzed {
         // That nothing ran, and how to run it: cut to leave the bar its
-        // least where the first sentence still fits whole.
+        // least where the first sentence still fits whole. A plan of steps
+        // alone has no bar: what it lacks, and what its two reads mean.
         // MySQL's also says why some steps have no cost.
-        let mysql = is_mysql(plan.source);
-        let (first, second) = if look.terminal {
+        let mysql = is_mysql(plan.engine);
+        let (first, second) = if shape_only && look.terminal {
+            (
+                paint.said(gettext(locale, "No costs, rows or times, nothing ran")),
+                paint.said(gettext(
+                    locale,
+                    "scan reads a whole table, search reads part of it through an index",
+                )),
+            )
+        } else if shape_only {
+            (
+                gettext(
+                    locale,
+                    "SQLite's plan has no costs, rows or times: nothing ran.",
+                )
+                .into_owned(),
+                gettext(
+                    locale,
+                    "SCAN reads a whole table; SEARCH reads part of it through an index.",
+                )
+                .into_owned(),
+            )
+        } else if look.terminal {
             (
                 paint.said(gettext(locale, "Estimates only, nothing ran")),
                 paint.said(if mysql {
@@ -404,7 +447,7 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
             )
         };
         let room = strip.room();
-        let room = if width(&first) <= room - strip.gap - bar_least {
+        let room = if !shape_only && width(&first) <= room - strip.gap - bar_least {
             room - strip.gap - bar_least
         } else {
             room
@@ -437,7 +480,7 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
     // The bar and its label go together where the bar would be shorter
     // than its least.
     let room = strip.room();
-    if room < bar_least {
+    if shape_only || room < bar_least {
         return;
     }
     let x = strip.take(ui, room);
@@ -531,7 +574,7 @@ impl Strip {
 
 /// The tree's footer words: what its numbers are, and that the light
 /// branches start folded.
-pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Source) -> Note {
+pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Engine) -> Note {
     // Two sentences on macOS, two parts of one line in the terminal: each
     // look's words are its own msgids, the full stops inside them. MySQL's
     // first part also says what a dash stands for.
@@ -596,6 +639,24 @@ pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Source
         first: said(first.unwrap_or(postgres)),
         second: Some(said(second)),
         joint: if look.terminal { " · " } else { " " },
+    }
+}
+
+/// The footer words of a tree of steps alone: what it shows.
+pub(super) fn steps_note(look: &Look, locale: Locale) -> Note {
+    let first = if look.terminal {
+        gettext(locale, "The steps SQLite chose, in its own words").to_lowercase()
+    } else {
+        gettext(
+            locale,
+            "The steps SQLite chose, in its own words, each under the step it belongs to.",
+        )
+        .into_owned()
+    };
+    Note {
+        first,
+        second: None,
+        joint: "",
     }
 }
 
@@ -673,8 +734,17 @@ fn tree(
         ui.painter()
             .rect_filled(header, CornerRadius::ZERO, palette.panel);
     }
-    let fourth = fourth_column(plan, analyzed);
-    let columns = Columns::of(look, header.left(), header.right() - side, fourth);
+    let shape_only = plan.shape_only();
+    let columns = if shape_only {
+        Columns::names_only(header.right() - side)
+    } else {
+        Columns::of(
+            look,
+            header.left(),
+            header.right() - side,
+            fourth_column(plan, analyzed),
+        )
+    };
     let center = header.center().y;
     let value_name = match (look.terminal, plan.timed) {
         (true, true) => msgid("Self time"),
@@ -703,15 +773,21 @@ fn tree(
         header.left() + side,
         center,
     );
-    widgets::paint_text_right(ui, columns.value, center, head(value_name));
-    widgets::paint_text_right(ui, columns.rows, center, head(rows_name));
-    if fourth {
+    if !shape_only {
+        widgets::paint_text_right(ui, columns.value, center, head(value_name));
+        widgets::paint_text_right(ui, columns.rows, center, head(rows_name));
+    }
+    if fourth_column(plan, analyzed) {
         widgets::paint_text_right(ui, columns.estimate, center, head(estimate_name));
     }
     widgets::hline(ui, header.x_range(), header.bottom() - 0.5, palette.outline);
     // The footer: what the numbers are, and the keys.
     let footer = Rect::from_min_max(pos2(rect.left(), rect.bottom() - footer_height), rect.max);
-    let note = tree_note(look, locale, plan.timed, plan.source);
+    let note = if shape_only {
+        steps_note(look, locale)
+    } else {
+        tree_note(look, locale, plan.timed, plan.engine)
+    };
     let keys = |command| {
         crate::ui::keys::written(ui.ctx(), look, command)
             .as_str()
@@ -720,7 +796,7 @@ fn tree(
     // Both keys of a pair: ↑ ↓, ← →; the terminal's keymap writes its
     // pairs as one (j/k).
     let pair = |command| crate::ui::keys::written_all(ui.ctx(), look, command).replace(", ", " ");
-    let hints: Vec<(String, Msgid)> = if look.terminal {
+    let mut hints: Vec<(String, Msgid)> = if look.terminal {
         let ends = format!("{}/{}", keys(Command::PlanTop), keys(Command::PlanBottom));
         vec![
             (pair(Command::MoveInPlan), msgid("move")),
@@ -739,6 +815,10 @@ fn tree(
             (keys(Command::ShowPlanRaw), msgid("raw")),
         ]
     };
+    // A step has no details to open.
+    if shape_only {
+        hints.retain(|(_, word)| *word != msgid("details"));
+    }
     // Where the footer is short of room, the hints least wanted go first.
     let drops = if look.terminal {
         [msgid("first, last"), msgid("fold")]
@@ -1004,7 +1084,9 @@ fn draw_line(
     let sub = if folded && branch {
         let count = plan.descendants(node);
         // Each pair written in its own ngettext call, so both are extracted.
-        let inside = if plan.timed {
+        let inside = if plan.shape_only() {
+            ngettext(locale, "{count} step inside", "{count} steps inside", count)
+        } else if plan.timed {
             ngettext(
                 locale,
                 "{count} fast operation inside",
@@ -1096,7 +1178,10 @@ fn draw_line(
         widgets::announce(ui, at.intersect(names), &mark);
         x += width + mark_gap;
     }
-    // The numbers.
+    // The numbers: none for a step alone.
+    if plan.shape_only() {
+        return twisty;
+    }
     let hot = plan.hottest == Some(node);
     let value = if plan.timed {
         item.self_ms.map(|value| ms(locale, value))
@@ -1113,7 +1198,7 @@ fn draw_line(
             value_role,
             value
                 .as_deref()
-                .unwrap_or(if is_mysql(plan.source) && !plan.timed {
+                .unwrap_or(if is_mysql(plan.engine) && !plan.timed {
                     NONE
                 } else {
                     ""
@@ -1136,7 +1221,7 @@ fn draw_line(
                 .rect_filled(fill_rect, round, bar_color(plan, node, paint));
         }
     }
-    let (rows, estimate) = numbers_of(item, plan.source, analyzed, locale);
+    let (rows, estimate) = numbers_of(item, plan.engine, analyzed, locale);
     widgets::paint_text_right(
         ui,
         columns.rows,
@@ -1165,14 +1250,14 @@ fn draw_line(
 /// its width when nothing ran.
 fn numbers_of(
     item: &Node,
-    source: Source,
+    source: Engine,
     analyzed: bool,
     locale: Locale,
 ) -> (String, Option<String>) {
     // MySQL leaves some steps without an estimate: the cell says so.
     let none = || match source {
-        Source::Postgres => None,
-        Source::MySql => Some(NONE.to_owned()),
+        Engine::Postgres | Engine::Sqlite => None,
+        Engine::MySql => Some(NONE.to_owned()),
     };
     let estimated = |estimate: Option<tabletist_db::plan::Estimate>| {
         estimate
@@ -1188,12 +1273,12 @@ fn numbers_of(
             (rows, estimated(estimate))
         }
         (None, estimate) if !analyzed => match source {
-            Source::Postgres => (
+            Engine::Postgres | Engine::Sqlite => (
                 estimate.map_or_else(String::new, |estimate| rows_text(locale, estimate.rows)),
                 estimate.map(|estimate| numbers::number(locale, estimate.width)),
             ),
             // No width: the estimate's rows are the last column.
-            Source::MySql => (estimated(estimate).unwrap_or_default(), None),
+            Engine::MySql => (estimated(estimate).unwrap_or_default(), None),
         },
         (None, estimate) => (String::new(), estimated(estimate)),
     }
@@ -1205,15 +1290,19 @@ const NONE: &str = "–";
 /// Whether the tree has its fourth number column: the estimate beside
 /// what was found, or PostgreSQL's widths. MySQL has no widths.
 fn fourth_column(plan: &Plan, analyzed: bool) -> bool {
-    analyzed || !is_mysql(plan.source)
+    match plan.engine {
+        Engine::Postgres => true,
+        Engine::MySql => analyzed,
+        Engine::Sqlite => false,
+    }
 }
 
 /// Whether MySQL wrote the plan. A match, so that an engine added to
-/// `Source` must be decided for here.
-fn is_mysql(source: Source) -> bool {
-    match source {
-        Source::Postgres => false,
-        Source::MySql => true,
+/// `Engine` must be decided for here.
+fn is_mysql(engine: Engine) -> bool {
+    match engine {
+        Engine::Postgres | Engine::Sqlite => false,
+        Engine::MySql => true,
     }
 }
 
@@ -1248,16 +1337,16 @@ fn details_left(item: &Node, look: &Look) -> f32 {
 /// engine wrote it), the name shown, and the value. PostgreSQL's lines as
 /// written. MySQL's condition, then what it guessed and what it found, in
 /// the app's words, then the step's line as MySQL wrote it.
-fn detail_lines(source: Source, item: &Node, paint: Paint<'_>) -> Vec<(String, String, String)> {
+fn detail_lines(source: Engine, item: &Node, paint: Paint<'_>) -> Vec<(String, String, String)> {
     let locale = paint.locale;
     let said = |text: Msgid| paint.said(text.say(locale).into_owned());
     match source {
-        Source::Postgres => item
+        Engine::Postgres | Engine::Sqlite => item
             .properties
             .iter()
             .map(|line| (line.name.clone(), line.name.clone(), line.value.clone()))
             .collect(),
-        Source::MySql => {
+        Engine::MySql => {
             let mut lines = Vec::new();
             if let Some(condition) = item.property(CONDITION) {
                 lines.push((
@@ -1325,7 +1414,7 @@ impl Details {
     fn lay(ui: &Ui, plan: &Plan, item: &Node, width: f32, paint: Paint<'_>) -> Self {
         let Paint { look, palette, .. } = paint;
         let line = if look.terminal { 20.0 } else { 18.0 };
-        let entries = detail_lines(plan.source, item, paint);
+        let entries = detail_lines(plan.engine, item, paint);
         let names: Vec<Laid> = entries
             .iter()
             .map(|(_, name, _)| {
@@ -1442,18 +1531,22 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
         })
         .inner;
     if let Some(footer) = footer {
+        let first = match shown.plan.engine {
+            Engine::Postgres => gettext(
+                locale,
+                "The plan as PostgreSQL wrote it. Select to copy part of it.",
+            ),
+            Engine::MySql => gettext(
+                locale,
+                "The plan as MySQL wrote it. Select to copy part of it.",
+            ),
+            Engine::Sqlite => gettext(
+                locale,
+                "The plan as SQLite's shell draws it. Select to copy part of it.",
+            ),
+        };
         let note = Note {
-            first: match shown.plan.source {
-                Source::Postgres => gettext(
-                    locale,
-                    "The plan as PostgreSQL wrote it. Select to copy part of it.",
-                ),
-                Source::MySql => gettext(
-                    locale,
-                    "The plan as MySQL wrote it. Select to copy part of it.",
-                ),
-            }
-            .into_owned(),
+            first: first.into_owned(),
             second: None,
             joint: "",
         };

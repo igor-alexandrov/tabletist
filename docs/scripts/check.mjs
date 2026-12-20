@@ -55,6 +55,19 @@ for (const page of pages) {
 	}
 }
 
+// A plain link still plays the demo without JavaScript. The animation is
+// large, so the page must not load it before the reader asks.
+const home = readFileSync(join(dist, 'index.html'), 'utf8');
+const demo = '/tabletist/assets/images/macos-core-loop.webp';
+const watch = home.match(/<a\b[^>]*id="watch-demo"[^>]*>/)?.[0];
+if (!watch?.includes(`href="${demo}"`) || !home.includes('<dialog aria-labelledby="demo-title"')) {
+	fail('index.html: missing demo link or dialog');
+}
+if (home.includes(`src="${demo}"`)) fail('index.html: demo loads on page open');
+if (!readFileSync(join(dist, 'index.md'), 'utf8').includes(`](${demo})`)) {
+	fail('index.md: missing demo link');
+}
+
 // What the Jekyll site served at these URLs stays.
 for (const file of ['llms.txt', 'llms-full.txt', 'robots.txt', 'sitemap.xml', 'sitemap-0.xml', 'index.md', '404.html']) {
 	if (!existsSync(join(dist, file))) fail(`${file} is not in the site`);

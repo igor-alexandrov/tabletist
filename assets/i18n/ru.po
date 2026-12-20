@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-19 11:08-0500\n"
+"POT-Creation-Date: 2026-12-19 23:25-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -9184,6 +9184,10 @@ msgstr ""
 "и измеряет время и строки."
 
 #: src/ui/plan_view.rs
+msgid "No costs, rows or times, nothing ran"
+msgstr "Ни стоимости, ни строк, ни времени, ничего не выполнялось"
+
+#: src/ui/plan_view.rs
 msgid "Operation"
 msgstr "Операция"
 
@@ -9214,12 +9218,26 @@ msgid "Rows returned"
 msgstr "Возвращено строк"
 
 #: src/ui/plan_view.rs
+msgid "SCAN reads a whole table; SEARCH reads part of it through an index."
+msgstr "SCAN читает всю таблицу; SEARCH читает её часть через индекс."
+
+#: src/ui/plan_view.rs
+msgid "SQLite's plan has no costs, rows or times: nothing ran."
+msgstr "В плане SQLite нет стоимости, строк и времени: ничего не выполнялось."
+
+#: src/ui/plan_view.rs
 msgid "Self cost"
 msgstr "Своя стоимость"
 
 #: src/ui/plan_view.rs
 msgid "Self time"
 msgstr "Своё время"
+
+#. Translators: a figure over a query plan's tree: how many
+#. steps the plan has.
+#: src/ui/plan_view.rs
+msgid "Steps"
+msgstr "Шаги"
 
 #: src/ui/plan_view.rs
 msgid "The plan as MySQL wrote it. Select to copy part of it."
@@ -9232,6 +9250,21 @@ msgid "The plan as PostgreSQL wrote it. Select to copy part of it."
 msgstr ""
 "План в том виде, в каком его вывел PostgreSQL. Выделите часть, чтобы "
 "скопировать её."
+
+#: src/ui/plan_view.rs
+msgid "The plan as SQLite's shell draws it. Select to copy part of it."
+msgstr ""
+"План так, как его рисует оболочка SQLite. Выделите, чтобы скопировать часть."
+
+#: src/ui/plan_view.rs
+msgid "The steps SQLite chose, in its own words"
+msgstr "Шаги, выбранные SQLite, её словами"
+
+#: src/ui/plan_view.rs
+msgid ""
+"The steps SQLite chose, in its own words, each under the step it belongs to."
+msgstr ""
+"Шаги, выбранные SQLite, её словами, каждый под шагом, к которому относится."
 
 #: src/ui/plan_view.rs
 msgctxt "duration"
@@ -9331,6 +9364,10 @@ msgid "raw"
 msgstr "текст"
 
 #: src/ui/plan_view.rs
+msgid "scan reads a whole table, search reads part of it through an index"
+msgstr "scan читает всю таблицу, search читает её часть через индекс"
+
+#: src/ui/plan_view.rs
 #, rust-format
 msgid "{count} cheap operation inside"
 msgid_plural "{count} cheap operations inside"
@@ -9345,6 +9382,14 @@ msgid_plural "{count} fast operations inside"
 msgstr[0] "{count} быстрая операция внутри"
 msgstr[1] "{count} быстрые операции внутри"
 msgstr[2] "{count} быстрых операций внутри"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{count} step inside"
+msgid_plural "{count} steps inside"
+msgstr[0] "{count} шаг внутри"
+msgstr[1] "{count} шага внутри"
+msgstr[2] "{count} шагов внутри"
 
 #. Translators: a share, as in "92%".
 #: src/ui/plan_view.rs
