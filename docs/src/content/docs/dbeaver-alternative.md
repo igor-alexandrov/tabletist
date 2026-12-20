@@ -23,8 +23,15 @@ are read-only, and Redis has a key browser without a command console.
 
 ## From a schema to a CSV report
 
-[Download Tabletist](/tabletist/download/) and run `tabletist --demo`
-to open the [SQLite sample](/tabletist/getting-started/#look-around-first).
+[Download Tabletist](/tabletist/download/) and open the
+[sample database](/tabletist/getting-started/#look-around-first) from a terminal.
+If you installed the macOS app in **Applications**, run
+
+```sh
+/Applications/Tabletist.app/Contents/MacOS/tabletist --demo
+```
+
+If `tabletist` is on your `PATH`, run `tabletist --demo`.
 
 1. Open `orders` in the sidebar. In [Structure](/tabletist/browsing-data/#structure),
    find the foreign key from `user_id` to `users.id`.

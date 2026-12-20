@@ -24,9 +24,15 @@ against the work you do each day.
 
 ## Try a change without touching your database
 
-[Download Tabletist](/tabletist/download/) and start the
-[sample database](/tabletist/getting-started/#look-around-first) from a
-terminal with `tabletist --demo`.
+[Download Tabletist](/tabletist/download/) and open the
+[sample database](/tabletist/getting-started/#look-around-first) from a terminal.
+If you installed the macOS app in **Applications**, run
+
+```sh
+/Applications/Tabletist.app/Contents/MacOS/tabletist --demo
+```
+
+If `tabletist` is on your `PATH`, run `tabletist --demo`.
 
 1. In `users`, find the row with ID **2** and change the name from
    `Bob` to `Robert`. Finish editing the cell.
