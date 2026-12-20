@@ -1,0 +1,53 @@
+<dialog aria-labelledby="demo-title">
+	<form method="dialog">
+		<strong id="demo-title">Review a price change on macOS</strong>
+		<button autofocus>Close</button>
+	</form>
+	<img width="1280" height="720" alt="Filter books, edit a price and preview the SQL. When another edit conflicts, Tabletist shows the original, current and proposed prices." />
+</dialog>
+
+<script>
+	const link = document.querySelector<HTMLAnchorElement>('#watch-demo');
+	const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-labelledby="demo-title"]');
+	const image = dialog?.querySelector('img');
+	if (link && dialog && image && typeof dialog.showModal === 'function') {
+		link.setAttribute('aria-haspopup', 'dialog');
+		link.addEventListener('click', (event) => {
+			if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+			event.preventDefault();
+			image.src = link.href;
+			dialog.showModal();
+		});
+		dialog.addEventListener('close', () => image.removeAttribute('src'));
+	}
+</script>
+
+<style>
+	dialog {
+		margin: auto;
+		width: min(90vw, 80rem, 140vh);
+		padding: 0;
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 0.75rem;
+		background: var(--sl-color-bg);
+		color: var(--sl-color-white);
+	}
+	dialog::backdrop { background: rgb(0 0 0 / 70%); }
+	form {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+		padding: 0.75rem 1rem;
+	}
+	button {
+		color: inherit;
+		font: inherit;
+		background: var(--sl-color-gray-6);
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 0.4rem;
+		padding: 0.25rem 0.75rem;
+		cursor: pointer;
+	}
+	img { display: block; width: 100%; height: auto; margin: 0; }
+</style>

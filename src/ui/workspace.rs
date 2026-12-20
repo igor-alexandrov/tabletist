@@ -3438,6 +3438,11 @@ fn status_line(
     let plan_shown = workspace
         .active_sql_tab()
         .and_then(crate::ui::keys::shows_plan);
+    // A plan of steps alone (SQLite's) has no details to open.
+    let plan_details = workspace
+        .active_sql_tab()
+        .and_then(|sql| sql.shown_plan())
+        .is_some_and(|(plan, _)| !plan.shape_only());
     let (results_key, editor_key) = (key(Command::FocusResults), key(Command::PaneUp));
     egui::Panel::bottom(egui::Id::unique(("status-line", tab.0)))
         .exact_size(STATUS_LINE)
@@ -3548,7 +3553,7 @@ fn status_line(
                 // shown in Results: copies all of its text.
                 msgid("copy plan"),
             );
-            let plan_pairs: Vec<(Command, Msgid)> = match plan_mode {
+            let mut plan_pairs: Vec<(Command, Msgid)> = match plan_mode {
                 Some(true) => vec![
                     (
                         Command::OpenPlanDetails,
@@ -3575,6 +3580,9 @@ fn status_line(
                 ],
                 None => Vec::new(),
             };
+            if !plan_details {
+                plan_pairs.retain(|(command, _)| *command != Command::OpenPlanDetails);
+            }
             let plan_hints: Vec<(crate::keymap::Written, std::borrow::Cow<'_, str>)> = plan_pairs
                 .into_iter()
                 .map(|(command, word)| (key(command), word.say(locale)))

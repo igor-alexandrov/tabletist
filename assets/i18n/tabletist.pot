@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-19 09:57-0500\n"
+"POT-Creation-Date: 2026-12-19 10:22-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -8829,6 +8829,12 @@ msgctxt "percent"
 msgid "{n}%"
 msgstr ""
 
+#. Translators: a figure over a query plan's tree: how many
+#. steps the plan has.
+#: src/ui/plan_view.rs
+msgid "Steps"
+msgstr ""
+
 #: src/ui/plan_view.rs
 msgid "Execution"
 msgstr ""
@@ -8873,6 +8879,22 @@ msgstr ""
 
 #: src/ui/plan_view.rs
 msgid "Where the cost goes"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "No costs, rows or times, nothing ran"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "scan reads a whole table, search reads part of it through an index"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "SQLite's plan has no costs, rows or times: nothing ran."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "SCAN reads a whole table; SEARCH reads part of it through an index."
 msgstr ""
 
 #: src/ui/plan_view.rs
@@ -8921,6 +8943,15 @@ msgstr ""
 
 #: src/ui/plan_view.rs
 msgid "Cheap branches start folded."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "The steps SQLite chose, in its own words"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid ""
+"The steps SQLite chose, in its own words, each under the step it belongs to."
 msgstr ""
 
 #: src/ui/plan_view.rs
@@ -8985,6 +9016,13 @@ msgstr ""
 
 #: src/ui/plan_view.rs
 #, rust-format
+msgid "{count} step inside"
+msgid_plural "{count} steps inside"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/plan_view.rs
+#, rust-format
 msgid "{count} fast operation inside"
 msgid_plural "{count} fast operations inside"
 msgstr[0] ""
@@ -9010,6 +9048,10 @@ msgstr ""
 #: src/ui/plan_view.rs
 #, rust-format
 msgid "{times}× off"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "The plan as SQLite's shell draws it. Select to copy part of it."
 msgstr ""
 
 #: src/ui/plan_view.rs
