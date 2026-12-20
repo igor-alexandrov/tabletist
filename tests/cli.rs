@@ -733,9 +733,14 @@ mod command_line {
                         .await
                         .unwrap()
                 });
-                if calls.len() >= count || Instant::now() > deadline {
+                if calls.len() >= count {
                     return calls;
                 }
+                assert!(
+                    Instant::now() < deadline,
+                    "{} calls in the log, and {count} were awaited",
+                    calls.len()
+                );
                 std::thread::sleep(Duration::from_millis(20));
             }
         }

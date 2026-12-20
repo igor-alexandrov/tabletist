@@ -87,7 +87,7 @@ async fn answer<G: Gateway>(
             let listed = find(connection)?;
             note.request = Some(kept(table));
             let asked = [table.clone()];
-            let described = access::describe(gateway, stop, &listed, &asked, "describe")
+            let described = access::describe(gateway, stop, &listed, &asked, "describe", |_| true)
                 .await?
                 .pop()
                 .map(|(_, described)| described);
@@ -102,7 +102,8 @@ async fn answer<G: Gateway>(
                     code::TABLE_HIDDEN,
                     format!("{echo} is hidden from agents on this connection."),
                 )),
-                Some(Described::NotFound) | None => Err(Refused::new(
+                // One name, and nothing it has to fit: never left out.
+                Some(Described::NotFound | Described::LeftOut) | None => Err(Refused::new(
                     code::UNKNOWN_TABLE,
                     format!(
                         "No table or view named {echo}. `tabletist tables` lists them; write \

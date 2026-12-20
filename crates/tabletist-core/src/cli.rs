@@ -286,21 +286,26 @@ pub fn failed(format: Format, failed: &Failed) -> ExitCode {
 /// Says why a command failed, on stderr: JSON where the answer would have
 /// been JSON. Its exit code.
 fn report(format: Format, failed: &Failed) -> u8 {
-    let mut stderr = std::io::stderr();
     // Nothing comes of a stderr that is closed.
-    let _ = match format {
-        Format::Json | Format::Jsonl => writeln!(
-            stderr,
-            "{}",
-            serde_json::json!({
-                "error": { "code": failed.code, "message": failed.message }
-            })
-        ),
-        Format::Table | Format::Csv => {
-            writeln!(stderr, "tabletist: {} ({})", failed.message, failed.code)
-        }
-    };
+    let _ = writeln!(std::io::stderr(), "{}", said(format, failed));
     exit_code(&failed.code)
+}
+
+/// The line that says why a command failed.
+fn said(format: Format, failed: &Failed) -> String {
+    match format {
+        Format::Json | Format::Jsonl => serde_json::json!({
+            "error": { "code": failed.code, "message": failed.message }
+        })
+        .to_string(),
+        // A database's error can quote a row's value: written as text,
+        // never as what a terminal would act on.
+        Format::Table | Format::Csv => format!(
+            "tabletist: {} ({})",
+            output::plain(&failed.message),
+            failed.code
+        ),
+    }
 }
 
 /// What a command says when the app could not be reached.
@@ -487,6 +492,17 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_is_said_as_text_a_terminal_does_not_act_on() {
+        let failed = Failed::new("query_failed", "invalid input: \"\x1b]0;owned\x07\"");
+        let line = said(Format::Table, &failed);
+        assert!(!line.contains('\x1b') && !line.contains('\x07'), "{line:?}");
+        assert!(line.ends_with("(query_failed)"), "{line:?}");
+        let json: serde_json::Value = serde_json::from_str(&said(Format::Json, &failed)).unwrap();
+        assert_eq!(json["error"]["message"], failed.message);
+        assert!(!said(Format::Json, &failed).contains('\x1b'));
+    }
+
+    #[test]
     fn a_terminal_gets_a_table_and_anything_else_json() {
         assert_eq!(Format::default_for(true), Format::Table);
         assert_eq!(Format::default_for(false), Format::Json);
@@ -627,9 +643,14 @@ mod tests {
                         let log = tabletist_mcp::Log::open_to_read(&path).unwrap().unwrap();
                         log.latest(100).await.unwrap()
                     });
-                    if calls.len() >= count || Instant::now() > deadline {
+                    if calls.len() >= count {
                         return calls;
                     }
+                    assert!(
+                        Instant::now() < deadline,
+                        "{} calls in the log, and {count} were awaited",
+                        calls.len()
+                    );
                     std::thread::sleep(Duration::from_millis(20));
                 }
             }
@@ -1086,6 +1107,47 @@ mod tests {
                 connection: "Bookshop · dev".into(),
             });
             assert_eq!(refused(&next).0, "unknown_connection");
+        }
+
+        #[test]
+        fn a_call_that_waited_while_the_rules_changed_runs_nothing() {
+            let mut app = App::start(shop);
+            let endpoint = app.endpoint();
+            let holding = std::thread::spawn({
+                let endpoint = endpoint.clone();
+                move || asked(&endpoint, &slow_query())
+            });
+            calling(&mut app);
+            std::thread::sleep(Duration::from_millis(300));
+            // Read under the rules as they are, then waits its turn.
+            let waiting = std::thread::spawn(move || {
+                asked(
+                    &endpoint,
+                    &Request::Query {
+                        connection: "Bookshop · dev".into(),
+                        sql: "SELECT count(*) FROM books".into(),
+                        params: Vec::new(),
+                        asked: Asked::default(),
+                    },
+                )
+            });
+            std::thread::sleep(Duration::from_millis(300));
+            // Books hidden meanwhile: the call holding the connection ends,
+            // and the one that waited is not run under the old rules.
+            let mut hidden = shop(&app.file());
+            hidden[0].agents.tables = tabletist_db::agent::Tables::AllExcept(vec![
+                "book_covers".parse().unwrap(),
+                "books".parse().unwrap(),
+            ]);
+            app.policy(crate::backend::agentable(&hidden));
+            assert_eq!(refused(&holding.join().unwrap()).0, "cancelled");
+            let waited = waiting.join().unwrap();
+            let (code, message) = refused(&waited);
+            assert_eq!(code, "connection_unavailable");
+            assert!(message.contains("changed"), "{message}");
+            // Called again, it is the rules as they are now.
+            let again = app.query("SELECT count(*) FROM books", Vec::new(), Asked::default());
+            assert_eq!(refused(&again).0, "table_hidden");
         }
 
         #[test]

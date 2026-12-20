@@ -133,6 +133,30 @@ impl Refused {
         )
     }
 
+    /// The time the caller asked for ran out: less than the connection
+    /// allows.
+    pub(crate) fn timeout_asked(limit: Duration) -> Self {
+        Self::new(
+            code::TIMEOUT,
+            format!(
+                "The query was stopped after {}, the limit this call asked for.",
+                seconds(limit)
+            ),
+        )
+    }
+
+    /// The connection's settings for agents changed while the call waited
+    /// for it.
+    pub(crate) fn changed(connection: &str) -> Self {
+        Self::new(
+            code::CONNECTION_UNAVAILABLE,
+            format!(
+                "What agents may read on {connection} changed while the call waited for it. Call \
+                 again."
+            ),
+        )
+    }
+
     pub(crate) fn cancelled() -> Self {
         Self::new(code::CANCELLED, "The call was cancelled.")
     }

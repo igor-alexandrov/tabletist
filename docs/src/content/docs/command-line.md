@@ -238,7 +238,13 @@ line feeds between them. A field with a comma, a quote or a line end is
 quoted, its quotes doubled. NULL is an empty field and an empty text is
 `""`. Bytes are `[binary N bytes]`, and a cut text is its start. CSV has
 no room for the rest: that rows were left out, or texts cut, is said on
-standard error.
+standard error. `describe` writes a column's possible values as a JSON
+list.
+
+Each value is written as the database has it, so a text that begins with
+`=`, `+`, `-` or `@` is that text. A spreadsheet may read such a value as
+a formula when it opens the file: import it as text, or read the JSON
+where the data is not yours.
 
 ### Table
 
@@ -261,9 +267,12 @@ tabletist tables "Bookshop · production" --format jsonl | jq -r .name
 # A report to a spreadsheet.
 tabletist query "Bookshop · production" --file monthly.sql --format csv > monthly.csv
 
-# Stop at the first failure, and say which.
-if ! tabletist query "Bookshop · production" --file check.sql --format json > out.json; then
-  echo "check failed with $?" >&2
+# Stop at the first failure, and say with which code.
+tabletist query "Bookshop · production" --file check.sql --format json > out.json
+status=$?
+if [ "$status" -ne 0 ]; then
+  echo "check failed with $status" >&2
+  exit "$status"
 fi
 ```
 

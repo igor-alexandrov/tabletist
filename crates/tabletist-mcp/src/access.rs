@@ -381,6 +381,8 @@ pub enum Described {
     NotFound,
     /// It is one, and the caller may not read it.
     Hidden,
+    /// Not looked up: the answer had no room for it, or for one before it.
+    LeftOut,
 }
 
 /// What a caller asks a read to keep within: less than the connection's
@@ -460,7 +462,43 @@ pub(crate) fn settle<T>(
     match (result, stop.why()) {
         (_, Some(Why::Stopped)) => Err(Refused::stopped()),
         (Ok(done), _) => Ok(done),
-        (Err(failure), why) => Err(Refused::failed(failure, &listed.name, limits, why)),
+        (Err(failure), why) => {
+            let refused = Refused::failed(failure, &listed.name, limits, why);
+            // A time the caller asked for, below the connection's, is the
+            // call's limit and not the connection's.
+            match refused.code == code::TIMEOUT && limits.timeout < listed.limits.timeout {
+                true => Err(Refused::timeout_asked(limits.timeout)),
+                false => Err(refused),
+            }
+        }
+    }
+}
+
+/// Opens `listed`'s session for this call. A connection whose settings for
+/// agents changed after `listed` was read, while the call waited for its
+/// turn or opened, is refused: the call would run with rules that are no
+/// longer the connection's. One that changes after this is ended by the
+/// gateway, which holds the session as it is now.
+async fn open<G: Gateway>(
+    gateway: &G,
+    stop: &Stop,
+    listed: &Listed,
+    limits: Limits,
+) -> Result<G::Session, Refused> {
+    let session = settle(
+        gateway.open(&listed.id, stop.token()).await,
+        stop,
+        listed,
+        limits,
+    )?;
+    let now = gateway
+        .connections()
+        .into_iter()
+        .find(|now| now.id == listed.id);
+    match now {
+        Some(now) if now == *listed => Ok(session),
+        Some(_) => Err(Refused::changed(&listed.name)),
+        None => Err(Refused::unknown_connection(&listed.name)),
     }
 }
 
@@ -482,12 +520,7 @@ where
     G: Gateway,
     F: AsyncFnOnce(&G::Session, &Hidden) -> Result<T, Failure>,
 {
-    let session = settle(
-        gateway.open(&listed.id, stop.token()).await,
-        stop,
-        listed,
-        listed.limits,
-    )?;
+    let session = open(gateway, stop, listed, listed.limits).await?;
     let done = within(stop, listed.limits, async {
         let hidden = session.hidden(&listed.sources).await?;
         hidden
@@ -559,12 +592,17 @@ pub(crate) async fn schemas<G: Gateway>(
 /// What each of `asked` is made of, in order. A name that is no table of
 /// the connection is not found, one that is hidden is hidden. At most
 /// [`MAX_TABLES`] names, each at most [`MAX_NAME_BYTES`].
+///
+/// `fits` is asked of each description: once it says no, that name and
+/// every one after it are left out, and nothing more is asked of the
+/// database for them.
 pub(crate) async fn describe<G: Gateway>(
     gateway: &G,
     stop: &Stop,
     listed: &Listed,
     asked: &[String],
     tool: &str,
+    mut fits: impl FnMut(&TableDescription) -> bool + Send,
 ) -> Result<Vec<(String, Described)>, Refused> {
     if asked.len() > MAX_TABLES {
         return Err(Refused::new(
@@ -583,7 +621,12 @@ pub(crate) async fn describe<G: Gateway>(
         // Each schema's tables, read once.
         let mut listings: HashMap<String, Vec<ObjectInfo>> = HashMap::new();
         let mut described = Vec::with_capacity(asked.len());
+        let mut full = false;
         for name in asked {
+            if full {
+                described.push((name.clone(), Described::LeftOut));
+                continue;
+            }
             // Twenty tables are a hundred catalog queries. A call that was
             // ended stops between two tables, whatever the gateway does.
             if stop.token().is_cancelled() {
@@ -610,7 +653,12 @@ pub(crate) async fn describe<G: Gateway>(
             let structure = session.describe(&object).await?;
             let foreign = home.as_deref() != Some(object.schema.as_str());
             let table = table(&object, object_kind, foreign, &structure, hidden);
-            described.push((name.clone(), Described::Table(Box::new(table))));
+            if fits(&table) {
+                described.push((name.clone(), Described::Table(Box::new(table))));
+            } else {
+                full = true;
+                described.push((name.clone(), Described::LeftOut));
+            }
         }
         Ok(described)
     })
@@ -797,12 +845,7 @@ pub(crate) async fn read<G: Gateway>(
     let read = tokio::task::spawn_blocking(move || agent::check_read(dialect, &text, &params))
         .await
         .map_err(|_| Refused::from(agent::Refusal::NotParsed))??;
-    let session = settle(
-        gateway.open(&listed.id, stop.token()).await,
-        stop,
-        listed,
-        limits,
-    )?;
+    let session = open(gateway, stop, listed, limits).await?;
     note.ran_as = Some(dialect.agent_support().execution.ran_as());
     let reading = session.read(&read, limits, &listed.sources);
     let answer = within(stop, limits, reading).await;
@@ -1055,6 +1098,190 @@ mod tests {
         assert!(json.get("id").is_none());
         let bigquery = ConnectionInfo::of(&listed(Dialect::BigQuery, Sources::default()));
         assert_eq!(bigquery.json()["execution"], "query_job");
+    }
+
+    /// A gateway of one connection whose schema `main` has three tables,
+    /// counting what it is asked to describe.
+    struct Counted {
+        described: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    struct CountedSession {
+        described: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Gateway for Counted {
+        type Session = CountedSession;
+
+        fn connections(&self) -> Vec<Listed> {
+            vec![listed(Dialect::Sqlite, Sources::default())]
+        }
+
+        async fn open(
+            &self,
+            _id: &str,
+            _stop: &tokio_util::sync::CancellationToken,
+        ) -> Result<CountedSession, Failure> {
+            Ok(CountedSession {
+                described: self.described.clone(),
+            })
+        }
+    }
+
+    impl Session for CountedSession {
+        async fn schemas(&self) -> Result<Schemas, Failure> {
+            Ok(Schemas {
+                names: vec!["main".into()],
+                home: Some("main".into()),
+            })
+        }
+
+        async fn objects(&self, _schema: &str) -> Result<Vec<ObjectInfo>, Failure> {
+            Ok(["a", "b", "c"]
+                .map(|name| ObjectInfo {
+                    name: name.into(),
+                    kind: ObjectKind::Table,
+                    estimated_rows: None,
+                })
+                .to_vec())
+        }
+
+        async fn describe(&self, _object: &ObjectRef) -> Result<Structure, Failure> {
+            self.described
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Structure::default())
+        }
+
+        async fn hidden(&self, _sources: &Sources) -> Result<Hidden, Failure> {
+            Ok(Hidden::masking(
+                Dialect::Sqlite,
+                &tabletist_db::agent::Catalog::default(),
+                &Tables::All,
+                &[],
+            ))
+        }
+
+        async fn read(
+            &self,
+            _read: &tabletist_db::agent::Read,
+            _limits: Limits,
+            _sources: &Sources,
+        ) -> Result<tabletist_db::agent::Answer, Failure> {
+            Err(Failure::Unavailable)
+        }
+    }
+
+    #[tokio::test]
+    async fn once_a_table_does_not_fit_the_rest_are_left_out_unasked() {
+        let described = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let gateway = Counted {
+            described: described.clone(),
+        };
+        let shop = listed(Dialect::Sqlite, Sources::default());
+        let asked: Vec<String> = ["a", "nothing", "b", "c"].map(String::from).to_vec();
+        // Room for one table.
+        let mut room = 1_u32;
+        let fits = |_: &TableDescription| {
+            let fits = room > 0;
+            room = room.saturating_sub(1);
+            fits
+        };
+        let got = describe(&gateway, &Stop::new(), &shop, &asked, "describe", fits)
+            .await
+            .unwrap();
+        let what: Vec<(&str, &str)> = got
+            .iter()
+            .map(|(name, what)| {
+                let said = match what {
+                    Described::Table(_) => "table",
+                    Described::NotFound => "not found",
+                    Described::Hidden => "hidden",
+                    Described::LeftOut => "left out",
+                };
+                (name.as_str(), said)
+            })
+            .collect();
+        assert_eq!(
+            what,
+            [
+                ("a", "table"),
+                ("nothing", "not found"),
+                ("b", "left out"),
+                ("c", "left out"),
+            ]
+        );
+        // `b` was described to find it did not fit; `c` was never asked.
+        assert_eq!(described.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_connection_whose_rules_changed_while_the_call_waited_is_refused() {
+        /// Lists the connection with other rules once it is open.
+        struct Changing(std::sync::atomic::AtomicBool);
+
+        impl Gateway for Changing {
+            type Session = CountedSession;
+
+            fn connections(&self) -> Vec<Listed> {
+                match self.0.load(std::sync::atomic::Ordering::SeqCst) {
+                    false => vec![listed(Dialect::Sqlite, Sources::default())],
+                    true => vec![listed(Dialect::Sqlite, hiding())],
+                }
+            }
+
+            async fn open(
+                &self,
+                _id: &str,
+                _stop: &tokio_util::sync::CancellationToken,
+            ) -> Result<CountedSession, Failure> {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(CountedSession {
+                    described: std::sync::Arc::default(),
+                })
+            }
+        }
+
+        let gateway = Changing(std::sync::atomic::AtomicBool::new(false));
+        let before = find(&gateway, "Shop · dev").unwrap();
+        let mut note = Note::default();
+        let refused = read(
+            &gateway,
+            &Stop::new(),
+            &before,
+            "SELECT 1",
+            Vec::new(),
+            Asked::default(),
+            &mut note,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.code, code::CONNECTION_UNAVAILABLE);
+        assert!(refused.message.contains("changed"), "{}", refused.message);
+        // And neither did discovery run on the old rules.
+        let gateway = Changing(std::sync::atomic::AtomicBool::new(false));
+        let refused = schemas(&gateway, &Stop::new(), &before).await.unwrap_err();
+        assert_eq!(refused.code, code::CONNECTION_UNAVAILABLE);
+    }
+
+    #[test]
+    fn a_time_the_caller_asked_for_is_said_to_be_its_own() {
+        let shop = listed(Dialect::Sqlite, Sources::default());
+        let asked = Limits {
+            rows: 500,
+            timeout: Duration::from_secs(2),
+        };
+        let stop = Stop::new();
+        let refused = settle::<()>(Err(Error::Timeout.into()), &stop, &shop, asked).unwrap_err();
+        assert_eq!(
+            refused.message,
+            "The query was stopped after 2 s, the limit this call asked for."
+        );
+        let refused =
+            settle::<()>(Err(Error::Timeout.into()), &stop, &shop, shop.limits).unwrap_err();
+        assert_eq!(
+            refused.message,
+            "The query was stopped after 10 s, this connection's limit."
+        );
     }
 
     #[test]

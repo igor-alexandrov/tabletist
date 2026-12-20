@@ -410,10 +410,16 @@ impl<G: Gateway> Server<G> {
         if let Some(response) = response {
             let mut line = serde_json::to_vec(&response).unwrap_or_default();
             line.push(b'\n');
-            // Nobody may be reading.
-            let _ = writer.write_all(&line).await;
-            let _ = writer.flush().await;
-            let _ = writer.shutdown().await;
+            // Nobody may be reading, and a command that reads nothing must
+            // not hold the session open: the answer is given its time, and
+            // let go of with the stream after it. The call is in the log
+            // already.
+            let sent = async {
+                writer.write_all(&line).await?;
+                writer.flush().await?;
+                writer.shutdown().await
+            };
+            let _ = tokio::time::timeout(LAST_ANSWERS, sent).await;
         }
         live.stop.end(Why::Client);
         let _ = live.in_flight.write().await;

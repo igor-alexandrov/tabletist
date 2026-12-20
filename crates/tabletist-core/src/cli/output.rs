@@ -46,7 +46,7 @@ pub fn write(
         Response::Capabilities { connection } => capabilities_out(connection, format, style, out),
         Response::Schemas { schemas } => schemas_out(schemas, format, style, out),
         Response::Tables { schema, tables } => tables_out(schema, tables, format, style, out),
-        Response::Described { table } => described_out(table, format, style, out),
+        Response::Described { table } => described_out(table, format, style, out, notes),
         Response::Rows { rows } => rows_out(rows, format, style, out, notes),
         // The caller reports a refusal on stderr: nothing for stdout.
         Response::Refused { .. } => Ok(()),
@@ -407,6 +407,7 @@ fn described_out(
     format: Format,
     style: Style,
     out: &mut dyn Write,
+    notes: &mut dyn Write,
 ) -> io::Result<()> {
     match format {
         Format::Json => document(out, &described_json(table)),
@@ -424,11 +425,18 @@ fn described_out(
                     "masked",
                     "generated",
                     "default",
+                    "values",
                     "comment",
                 ]
                 .map(Some),
             )?;
-            table.columns.iter().try_for_each(|column| {
+            for column in &table.columns {
+                // The values a column may hold, as a JSON list: a value
+                // may have a comma in it.
+                let values = column
+                    .values
+                    .as_ref()
+                    .map(|values| json!(values).to_string());
                 csv_row(
                     out,
                     [
@@ -438,18 +446,45 @@ fn described_out(
                         Some(yes(column.masked)),
                         Some(yes(column.generated)),
                         column.default.as_ref().map(Text::as_str),
+                        values.as_deref(),
                         column.comment.as_ref().map(Text::as_str),
                     ],
-                )
-            })
+                )?;
+            }
+            // CSV has no room to say a text was cut: it is said beside it.
+            let cut = table
+                .columns
+                .iter()
+                .flat_map(|column| [&column.default, &column.comment])
+                .filter(|text| matches!(text, Some(Text::Cut { .. })))
+                .count();
+            if cut > 0 {
+                writeln!(
+                    notes,
+                    "tabletist: {} cut at {MAX_CELL_CHARS} characters. --format json says how \
+                     long each was.",
+                    count(cut, "default or comment was", "defaults or comments were")
+                )?;
+            }
+            Ok(())
         }
         Format::Table => {
-            writeln!(out, "{}.{} ({})", table.schema, table.name, table.kind)?;
+            writeln!(
+                out,
+                "{}.{} ({})",
+                plain(&table.schema),
+                plain(&table.name),
+                plain(&table.kind)
+            )?;
             if let Some(comment) = &table.comment {
                 writeln!(out, "{}", plain(&shown_text(comment)))?;
             }
             if let Some(column) = &table.reads_masked {
-                writeln!(out, "Reads the masked column {column}: it may not be read.")?;
+                writeln!(
+                    out,
+                    "Reads the masked column {}: it may not be read.",
+                    plain(column)
+                )?;
             }
             writeln!(out)?;
             let rows = table
@@ -777,7 +812,7 @@ impl Shown {
 /// `text` with nothing a terminal would act on: a line end, a tab and
 /// every other control character written as its escape, so that a value
 /// stays on its row and cannot move the cursor or change the colours.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -818,7 +853,12 @@ fn grid(
     rows: Vec<Vec<Shown>>,
     style: Style,
 ) -> io::Result<()> {
-    let headers: Vec<String> = headers.iter().map(|header| plain(header)).collect();
+    // A header is a column's name, which a statement may make as long as
+    // it likes: it is cut as a value is.
+    let headers: Vec<String> = headers
+        .iter()
+        .map(|header| fitted(&plain(header), MAX_SHOWN))
+        .collect();
     let rows: Vec<Vec<Shown>> = rows
         .into_iter()
         .map(|row| {
@@ -893,7 +933,7 @@ fn grid(
 
 #[cfg(test)]
 mod tests {
-    use tabletist_mcp::{Capabilities, Column};
+    use tabletist_mcp::{Capabilities, Column, TableDescription, Text};
 
     use super::*;
 
@@ -1149,6 +1189,86 @@ mod tests {
                 .lines()
                 .any(|line| line.starts_with("write ") && line.ends_with(" no")),
             "{table}"
+        );
+    }
+
+    #[test]
+    fn a_long_name_is_cut_as_a_long_value_is() {
+        let long = "n".repeat(10_000);
+        let shown = rows(
+            vec![column(&long, Kind::Text)],
+            vec![vec![Cell::Text("a".into())]; 3],
+            None,
+        );
+        let (out, _) = written(&answer(shown), Format::Table);
+        let widest = out.lines().map(UnicodeWidthStr::width).max().unwrap();
+        assert!(widest <= MAX_SHOWN, "{widest}");
+        assert!(out.lines().next().unwrap().ends_with('…'));
+    }
+
+    fn orders() -> TableDescription {
+        let column = |name: &str| tabletist_mcp::ColumnDescription {
+            name: name.into(),
+            type_name: "text".into(),
+            nullable: true,
+            masked: false,
+            generated: false,
+            default: None,
+            values: None,
+            comment: None,
+        };
+        TableDescription {
+            name: "ord\x1b[2Jers".into(),
+            schema: "public".into(),
+            foreign: false,
+            kind: "table".into(),
+            reads_masked: Some("customers.e\x1bmail".into()),
+            comment: None,
+            columns: vec![
+                tabletist_mcp::ColumnDescription {
+                    values: Some(vec!["new".into(), "paid, in full".into()]),
+                    ..column("status")
+                },
+                tabletist_mcp::ColumnDescription {
+                    comment: Some(Text::Cut {
+                        start: "said".into(),
+                        characters: 5_000,
+                    }),
+                    ..column("note")
+                },
+            ],
+            primary_key: Vec::new(),
+            foreign_keys: Vec::new(),
+            referenced_by: Vec::new(),
+            indexes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_description_in_csv_has_its_values_and_says_what_was_cut() {
+        let described = Response::Described { table: orders() };
+        let (out, notes) = written(&described, Format::Csv);
+        assert_eq!(
+            out,
+            "name,type,nullable,masked,generated,default,values,comment\n\
+             status,text,yes,no,no,,\"[\"\"new\"\",\"\"paid, in full\"\"]\",\n\
+             note,text,yes,no,no,,,said\n"
+        );
+        assert_eq!(
+            notes,
+            "tabletist: 1 default or comment was cut at 2000 characters. --format json says how \
+             long each was.\n"
+        );
+    }
+
+    #[test]
+    fn a_description_shows_the_names_the_catalog_gives_as_text() {
+        let described = Response::Described { table: orders() };
+        let (out, _) = written(&described, Format::Table);
+        assert!(!out.contains('\x1b'), "{out:?}");
+        assert!(
+            out.starts_with("public.ord\\u{1b}[2Jers (table)\n"),
+            "{out:?}"
         );
     }
 

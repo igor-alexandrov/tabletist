@@ -84,7 +84,19 @@ async fn run<G: Gateway>(
     note.connection = Some((listed.id.clone(), listed.name.clone()));
     let described = match tables {
         None => list(access::listing(gateway, stop, &listed, None).await?),
-        Some(tables) => describe(access::describe(gateway, stop, &listed, tables, NAME).await?),
+        Some(tables) => {
+            let mut room = Room::new();
+            // Each name comes back at most once more: as not found, or as
+            // left out.
+            for name in tables {
+                room.take(&json!(name));
+            }
+            // A table is described while the answer has room for it: the
+            // database is asked nothing for the names after one that has
+            // none.
+            let fits = |table: &access::TableDescription| room.take(&table.json());
+            describe(access::describe(gateway, stop, &listed, tables, NAME, fits).await?)
+        }
     };
     note.rows = Some(described.tables);
     note.columns = described.columns;
@@ -170,34 +182,20 @@ fn list(listing: Listing) -> Answered {
 
 /// What each name asked for is made of. A name that is no table of the
 /// connection is listed as not found, one that is hidden as hidden, and the
-/// others are described all the same. Tables that do not fit the answer
-/// are named as left out, and so is every name after the first of them.
+/// others are described. Tables that did not fit the answer are named as
+/// left out, and so is every name after the first of them.
 fn describe(described: Vec<(String, Described)>) -> Answered {
-    let mut room = Room::new();
-    // Each name comes back at most once more: as not found, or as left out.
-    for (name, _) in &described {
-        room.take(&json!(name));
-    }
     let mut tables = Vec::new();
     let (mut not_found, mut left_out, mut hidden_ones) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut columns, mut full) = (0, false);
+    let mut columns = 0;
     for (name, what) in described {
-        if full {
-            left_out.push(name);
-            continue;
-        }
         match what {
             Described::NotFound => not_found.push(name),
             Described::Hidden => hidden_ones.push(name),
+            Described::LeftOut => left_out.push(name),
             Described::Table(table) => {
-                let entry = table.json();
-                if room.take(&entry) {
-                    tables.push(entry);
-                    columns += table.columns.len() as u64;
-                } else {
-                    full = true;
-                    left_out.push(name);
-                }
+                columns += table.columns.len() as u64;
+                tables.push(table.json());
             }
         }
     }
