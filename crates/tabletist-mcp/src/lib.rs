@@ -17,6 +17,7 @@
 //! Nothing here listens, and nothing in the app starts it yet: a
 //! [`Server`] serves whatever transport it is handed.
 
+mod access;
 mod answer;
 mod gateway;
 mod log;
@@ -26,7 +27,11 @@ mod server;
 mod stop;
 mod tools;
 
-pub use answer::{MAX_ANSWER_BYTES, MAX_CELL_CHARS};
+pub use access::{
+    Asked, Capabilities, ColumnDescription, ConnectionInfo, Described, ForeignKey, Guard, Index,
+    Listing, Object, ReferencedBy, SchemaList, TableDescription, Text,
+};
+pub use answer::{Cell, Column, Cut, Kind, MAX_ANSWER_BYTES, MAX_CELL_CHARS, Rows};
 pub use gateway::{Failure, Gateway, Listed, Schemas, Session};
 pub use log::{Entry, Log, LogError, LogFilter, Logged, Opened, Page};
 pub use refusal::{Refused, code};

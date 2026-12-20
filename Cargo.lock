@@ -6957,6 +6957,7 @@ dependencies = [
  "log",
  "rmcp",
  "rusqlite",
+ "serde",
  "serde_json",
  "tabletist-db",
  "tempfile",

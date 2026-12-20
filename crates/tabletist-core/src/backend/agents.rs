@@ -43,6 +43,8 @@ pub struct Agentable {
     /// What an agent calls it: its name and its environment, with a number
     /// after it where another connection would be called the same.
     pub name: String,
+    /// Its environment's word ("production"), where it has one.
+    pub environment: Option<String>,
     pub spec: ConnectSpec,
     pub password: PasswordMode,
     pub ssh_secret: PasswordMode,
@@ -90,18 +92,12 @@ pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
             AgentAccess::Read => true,
         })
         // Agents get no Redis connection in this version, whatever its
-        // table says: one is never opened for them.
-        .filter(|(saved, _)| match saved.spec.driver {
-            tabletist_db::Driver::Redis => false,
-            tabletist_db::Driver::Postgres
-            | tabletist_db::Driver::MySql
-            | tabletist_db::Driver::Sqlite
-            | tabletist_db::Driver::BigQuery
-            | tabletist_db::Driver::Files => true,
-        })
+        // table says: one is never opened for them (it has no SQL).
+        .filter(|(saved, _)| saved.spec.driver.agent_support().is_some())
         .map(|(saved, name)| Agentable {
             id: saved.id.clone(),
             name,
+            environment: saved.environment.named(Platform::Native),
             spec: saved.spec.clone(),
             password: saved.password,
             ssh_secret: saved.ssh_secret,
@@ -838,6 +834,10 @@ struct Inner {
     /// Counted up by [`AppGateway::close_all`]: a session opened before it
     /// is closed when its call lets it go.
     epoch: std::sync::atomic::AtomicU64,
+    /// The calls that hold a connection's session now, by what each opened
+    /// it as: cancelled when the policy takes the connection away or
+    /// changes it, so that a revoked call does not run on.
+    holding: Mutex<HashMap<ConnectionId, (Agentable, CancellationToken)>>,
 }
 
 impl Inner {
@@ -882,6 +882,7 @@ impl AppGateway {
                 policy: Mutex::default(),
                 turns: Mutex::default(),
                 epoch: std::sync::atomic::AtomicU64::new(0),
+                holding: Mutex::default(),
             }),
         }
     }
@@ -895,6 +896,14 @@ impl AppGateway {
             host_keys,
         };
         self.close_free(|open| !self.inner.keeps(&open.opened_for, open.epoch));
+        // A call on a connection agents may not use any more, or not as it
+        // was, is ended: what it reads was revoked.
+        let policy = lock(&self.inner.policy);
+        for (opened_for, revoked) in lock(&self.inner.holding).values() {
+            if !policy.connections.iter().any(|now| now == opened_for) {
+                revoked.cancel();
+            }
+        }
     }
 
     /// Closes every connection no call holds, and the others once their
@@ -947,6 +956,7 @@ impl Gateway for AppGateway {
                 Some(Listed {
                     id: agentable.id.0.clone(),
                     name: agentable.name.clone(),
+                    environment: agentable.environment.clone(),
                     dialect: agentable.spec.driver.dialect()?,
                     limits: agentable.limits,
                     sources: agentable.sources.clone(),
@@ -1007,11 +1017,21 @@ impl Gateway for AppGateway {
             .as_ref()
             .map(|open| open.connection.cancel_handle())
             .ok_or(Failure::Unavailable)?;
+        let revoked = CancellationToken::new();
+        lock(&self.inner.holding)
+            .insert(agentable.id.clone(), (agentable.clone(), revoked.clone()));
+        // Taken away while it was being held: a policy that came between
+        // the last look and the line above found nothing to cancel.
+        if self.find(id).is_none_or(|(now, _)| now != agentable) {
+            revoked.cancel();
+        }
         Ok(AppSession {
             open,
             gateway: Arc::clone(&self.inner),
+            id: agentable.id.clone(),
             database: agentable.spec.database.clone(),
             stop: stop.clone(),
+            revoked,
             cancel,
             lost: std::sync::atomic::AtomicBool::new(false),
         })
@@ -1130,8 +1150,13 @@ async fn opened(
 pub struct AppSession {
     open: OwnedMutexGuard<Option<Open>>,
     gateway: Arc<Inner>,
+    /// The connection's id, which [`Inner::holding`] has it by.
+    id: ConnectionId,
     database: String,
     stop: CancellationToken,
+    /// Cancelled when the policy takes the connection away while this
+    /// call holds it.
+    revoked: CancellationToken,
     cancel: CancelHandle,
     /// Set when the session answered that it is lost: it is closed when the
     /// call lets it go, and the next call opens it again.
@@ -1143,6 +1168,8 @@ pub struct AppSession {
 /// was closed meanwhile. Else kept for the next call.
 impl Drop for AppSession {
     fn drop(&mut self) {
+        // The turn is still held here: no other call holds the connection.
+        lock(&self.gateway.holding).remove(&self.id);
         let lost = self.lost.load(std::sync::atomic::Ordering::SeqCst);
         let kept = self
             .open
@@ -1193,6 +1220,7 @@ impl AppSession {
         tokio::select! {
             done = &mut work => return done,
             () = self.stop.cancelled() => {}
+            () = self.revoked.cancelled() => {}
         }
         if let Some(flag) = flag {
             flag.stop();
@@ -1877,6 +1905,46 @@ mod tests {
             .await
             .unwrap();
         let count = read(&next, Dialect::Sqlite, "SELECT count(*) FROM books").await;
+        assert_eq!(the_int(&count.unwrap()), 12);
+    }
+
+    #[tokio::test]
+    async fn a_statement_on_a_connection_turned_off_meanwhile_is_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = ConnectSpec::sqlite(bookshop(dir.path(), "bookshop.db"));
+        let connection = saved("shop", "Bookshop", Environment::Dev, spec);
+        let gateway = gateway(connection.clone());
+        // Nobody stops the call: only the policy changes.
+        let stop = CancellationToken::new();
+        let session = gateway.open("shop", &stop).await.unwrap();
+        let slow = slow();
+        let started = Instant::now();
+        let (ended, ()) = tokio::join!(read(&session, Dialect::Sqlite, &slow), async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let mut off = connection.clone();
+            off.agents.access = AgentAccess::Off;
+            gateway.set_policy(agentable(&[off]), HostKeys::default());
+        });
+        assert!(
+            matches!(ended, Err(Failure::Database(Error::Cancelled))),
+            "{ended:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        drop(session);
+        assert!(lock(&gateway.inner.holding).is_empty());
+        // And it cannot be opened again.
+        assert!(matches!(
+            gateway.open("shop", &stop).await,
+            Err(Failure::Unavailable)
+        ));
+        // A policy that leaves a held connection as it was ends nothing.
+        gateway.set_policy(
+            agentable(std::slice::from_ref(&connection)),
+            HostKeys::default(),
+        );
+        let session = gateway.open("shop", &stop).await.unwrap();
+        gateway.set_policy(agentable(&[connection]), HostKeys::default());
+        let count = read(&session, Dialect::Sqlite, "SELECT count(*) FROM books").await;
         assert_eq!(the_int(&count.unwrap()), 12);
     }
 

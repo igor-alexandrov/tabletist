@@ -22,6 +22,15 @@ pub mod code {
     pub const QUERY_FAILED: &str = "query_failed";
     pub const CANCELLED: &str = "cancelled";
     pub const SERVER_STOPPED: &str = "server_stopped";
+    /// A caller asked for a limit no read can keep (the command line's).
+    pub const INVALID_ARGUMENTS: &str = "invalid_arguments";
+    /// A schema the connection does not have (the command line's).
+    pub const UNKNOWN_SCHEMA: &str = "unknown_schema";
+    /// A table the connection does not have (the command line's).
+    pub const UNKNOWN_TABLE: &str = "unknown_table";
+    /// A table the caller may not read (the command line's: the check's
+    /// own word for it).
+    pub const TABLE_HIDDEN: &str = "table_hidden";
 }
 
 /// A call that was not answered.
@@ -69,6 +78,15 @@ impl Refused {
         Self::new(
             code::UNKNOWN_CONNECTION,
             format!("No connection named {name}. list_connections has the names."),
+        )
+    }
+
+    /// The connection has no schema of that name.
+    pub(crate) fn unknown_schema(name: &str) -> Self {
+        let name: String = name.chars().take(MAX_ECHO_CHARS).collect();
+        Self::new(
+            code::UNKNOWN_SCHEMA,
+            format!("No schema named {name}. `tabletist schemas` has the names."),
         )
     }
 
@@ -241,6 +259,10 @@ mod tests {
                 code::QUERY_FAILED,
                 code::CANCELLED,
                 code::SERVER_STOPPED,
+                code::INVALID_ARGUMENTS,
+                code::UNKNOWN_SCHEMA,
+                code::UNKNOWN_TABLE,
+                code::TABLE_HIDDEN,
             ],
             [
                 "unknown_connection",
@@ -252,6 +274,10 @@ mod tests {
                 "query_failed",
                 "cancelled",
                 "server_stopped",
+                "invalid_arguments",
+                "unknown_schema",
+                "unknown_table",
+                "table_hidden",
             ]
         );
     }
