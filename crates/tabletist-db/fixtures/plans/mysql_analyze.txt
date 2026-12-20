@@ -1,0 +1,8 @@
+-> Sort: covers DESC  (actual time=1287..1287 rows=412 loops=1)
+    -> Table scan on <temporary>  (actual time=1286..1286 rows=412 loops=1)
+        -> Aggregate using temporary table  (actual time=1286..1286 rows=412 loops=1)
+            -> Inner hash join (p.id = c.publisher_id)  (cost=48211 rows=1790) (actual time=8.2..1265 rows=18204 loops=1)
+                -> Filter: ((c.kind = 'ebook') and (c.created_at >= <cache>((now() - interval 90 day))))  (cost=26300 rows=1790) (actual time=0.31..1240 rows=18204 loops=1)
+                    -> Table scan on c  (cost=26300 rows=2.4e+6) (actual time=0.29..1102 rows=2.4e+6 loops=1)
+                -> Hash
+                    -> Table scan on p  (cost=42 rows=412) (actual time=0.05..0.4 rows=412 loops=1)

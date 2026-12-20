@@ -4882,3 +4882,52 @@ async fn a_results_rows_are_offered_for_deleting_only_where_it_shows_one_tables_
         Err(NotDeletable::NotLast)
     );
 }
+
+/// The two answers to the question before Explain analyze of a write, sent
+/// as the app sends them: Explain without running plans it and runs
+/// nothing; Run and roll back measures it and leaves nothing changed.
+#[tokio::test]
+async fn the_explain_answers_send_what_they_say() {
+    use tabletist_db::plan::Explain;
+    let Some(connection) = connect_as(Access::Writable).await else {
+        return;
+    };
+    let admin = admin().await;
+    scratch(&admin, "explain_answers").await;
+    admin
+        .batch_execute("INSERT INTO explain_answers VALUES (1), (2)")
+        .await
+        .unwrap();
+    let statement = script("DELETE FROM explain_answers").remove(0);
+    let send = |how, mode| {
+        let sent = vec![
+            tabletist_db::plan::explained(tabletist_db::Dialect::Postgres, &statement, how)
+                .unwrap(),
+        ];
+        let connection = &connection;
+        async move {
+            within(connection.run_script(&sent, u32::MAX, mode, &StopFlag::new()))
+                .await
+                .unwrap()
+        }
+    };
+    let estimate = send(Explain::Estimate, ScriptMode::ReadOnly).await;
+    assert!(
+        matches!(estimate.results[0].outcome, StatementOutcome::Rows { .. }),
+        "{estimate:?}"
+    );
+    let measured = send(Explain::Analyze, ScriptMode::WriteRolledBack).await;
+    assert!(
+        matches!(measured.results[0].outcome, StatementOutcome::Rows { .. }),
+        "{measured:?}"
+    );
+    assert_eq!(measured.end, ScriptEnd::RolledBack);
+    assert_eq!(
+        counted(&admin, "SELECT count(*) FROM explain_answers").await,
+        2
+    );
+    admin
+        .batch_execute("DROP TABLE explain_answers")
+        .await
+        .unwrap();
+}

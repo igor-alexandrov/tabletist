@@ -194,15 +194,17 @@ pub fn forget(ctx: &egui::Context, tab: ConnTabId, id: TabId) {
 }
 
 /// Draws the results of `sql`, a SQL editor of `workspace` in the
-/// connection tab `tab`, and returns what they ask for.
+/// connection tab `tab`, and returns what they ask for. `asking` is the
+/// line of the statement the question before Explain analyze of a write
+/// asks about, while it is open: nothing has run then.
 pub fn show(
     ui: &mut Ui,
     paint: Paint,
     tab: ConnTabId,
-    workspace: &Workspace,
-    sql: &SqlTab,
+    (workspace, sql): (&Workspace, &SqlTab),
     settings: &Settings,
     keymap: &Keymap,
+    asking: Option<usize>,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     let results = Results {
@@ -210,6 +212,7 @@ pub fn show(
         sql,
         settings,
         keymap,
+        asking,
     };
     draw(ui, paint, tab, &results, &mut actions);
     actions
@@ -223,6 +226,9 @@ struct Results<'a> {
     sql: &'a SqlTab,
     settings: &'a Settings,
     keymap: &'a Keymap,
+    /// The line of the statement the question before Explain analyze of a
+    /// write asks about, while it is open.
+    asking: Option<usize>,
 }
 
 /// The editor a pane is drawn for.
@@ -261,6 +267,7 @@ fn draw(ui: &mut Ui, paint: Paint, tab: ConnTabId, from: &Results<'_>, actions: 
         sql,
         settings,
         keymap,
+        asking,
     } = *from;
     let env = Env {
         look: &look,
@@ -283,10 +290,32 @@ fn draw(ui: &mut Ui, paint: Paint, tab: ConnTabId, from: &Results<'_>, actions: 
     let state = state(sql);
     let pane = ui.max_rect();
     let top = Rect::from_min_size(pane.min, vec2(pane.width(), header_height(&look)));
-    header(ui, top, &head(sql, &state, &env), &place, &env, actions);
+    let head = match asking {
+        // The question before Explain analyze of a write is open: the bar
+        // says so, as `MacExplainWrite` draws it, and counts nothing.
+        Some(line) => Head {
+            count: None,
+            info: Some(env.said(|words| {
+                words.fill(
+                    msgid("Explain analyze · statement at line {line} · waiting for your answer"),
+                    &[("{line}", &line.to_string())],
+                )
+            })),
+            running: None,
+            errors: 0,
+        },
+        None => head(sql, &state, &env),
+    };
+    header(ui, top, &head, &place, &env, actions);
     let rest = Rect::from_min_max(top.left_bottom(), pane.max);
     let mut body = ui.new_child(egui::UiBuilder::new().id_salt("body").max_rect(rest));
     body.set_clip_rect(rest.intersect(ui.clip_rect()));
+    // Nothing ran: the refused attempt is kept as no run.
+    if asking.is_some() {
+        let said = env.said(|words| words.say(msgid("Nothing has run yet.")));
+        note(&body, rest, &said, palette.secondary, &env);
+        return;
+    }
     match (state, sql.pane) {
         (State::Idle, _) => {
             let (keys, _) = super::sql_editor::run_keys(ui.ctx(), &look);

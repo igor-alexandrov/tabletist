@@ -337,7 +337,12 @@ fn sql_editor(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId, sql_tab: TabId) 
             (tab, sql_tab),
             workspace,
             &app.settings,
-            app.explain,
+            (
+                app.explain,
+                app.dialog
+                    .as_ref()
+                    .and_then(|dialog| dialog.explain_open(tab, sql_tab)),
+            ),
             &app.keymap,
             (
                 context.as_deref().map(|(_, context)| context),
@@ -2870,6 +2875,9 @@ struct StatusAsked {
     /// The Explain button's menu or question, open over the editor in
     /// front: read off the dialog.
     explain_open: Option<crate::model::ExplainOpen>,
+    /// Whether the question before Explain analyze of a write offers Run
+    /// and roll back, or why not: read off the dialog too.
+    explain_writes: Result<(), crate::model::NoWrites>,
 }
 
 /// The terminal look's line for the exports, as the progress and states
@@ -3061,13 +3069,14 @@ fn status_asked(app: &App, tab: ConnTabId) -> Option<StatusAsked> {
         labels,
         editing: editing_asked(app, tab),
         export: export_line(app),
-        explain_open: match &app.dialog {
-            Some(crate::model::Dialog::ExplainMenu(menu))
-                if menu.tab == tab && workspace.active_tab == Some(menu.id) =>
-            {
-                Some(crate::model::ExplainOpen::Menu)
-            }
-            _ => None,
+        explain_open: app
+            .dialog
+            .as_ref()
+            .zip(workspace.active_tab)
+            .and_then(|(dialog, id)| dialog.explain_open(tab, id)),
+        explain_writes: match &app.dialog {
+            Some(crate::model::Dialog::ExplainWrite(ask)) => ask.writes,
+            _ => Ok(()),
         },
     })
 }
@@ -3241,7 +3250,11 @@ fn status_line(
         return;
     }
     let read_only = workspace.access == tabletist_db::Access::ReadOnly;
-    let editor = super::sql_editor::status_summary(workspace, locale);
+    let asking = matches!(
+        asked.explain_open,
+        Some(crate::model::ExplainOpen::Asking { .. })
+    );
+    let editor = super::sql_editor::status_summary(workspace, locale, asking);
     let on_editor = editor.is_some();
     // Vim's mode, where the editor has the keyboard: the line starts with
     // it, as vim's does, and out of normal mode Esc goes to normal mode.
@@ -3551,7 +3564,7 @@ fn status_line(
                     (
                         Command::ShowPlanRaw,
                         // Translators: a key hint: shows the plan as the
-                        // text PostgreSQL wrote, not as a tree.
+                        // text the database wrote, not as a tree.
                         msgid("raw"),
                     ),
                     copy_plan,
@@ -3596,6 +3609,35 @@ fn status_line(
                         msgid("close"),
                     ),
                 ],
+                Some(crate::model::ExplainOpen::Asking { .. }) => {
+                    let mut pairs = vec![
+                        (
+                            Command::ExplainRunAndRollBack,
+                            // Translators: a key hint: runs the statement
+                            // Explain analyze asked about in a write
+                            // transaction, and rolls it back.
+                            msgid("run and roll back"),
+                        ),
+                        (
+                            Command::ExplainWithoutRunning,
+                            // Translators: a key hint: plain Explain, the
+                            // estimates, in place of Explain analyze.
+                            msgid("explain without running"),
+                        ),
+                        (
+                            Command::CancelExplain,
+                            // Translators: a key hint: closes the question
+                            // and runs nothing.
+                            msgid("cancel"),
+                        ),
+                    ];
+                    // Where the question offers no write, its Enter
+                    // explains without running, and so does its hint.
+                    if asked.explain_writes.is_err() {
+                        pairs[0].1 = msgid("explain without running");
+                    }
+                    pairs
+                }
                 None => Vec::new(),
             };
             let menu_hints: Vec<(crate::keymap::Written, std::borrow::Cow<'_, str>)> = menu_pairs
@@ -3945,6 +3987,10 @@ fn status_line(
                         // while the Explain menu is open, in capitals as
                         // vim's modes are.
                         crate::model::ExplainOpen::Menu => msgid("MENU").say(locale),
+                        // Translators: the terminal status line's mode
+                        // while the question before Explain analyze of a
+                        // write is open, in capitals as vim's modes are.
+                        crate::model::ExplainOpen::Asking { .. } => msgid("ASK").say(locale),
                     };
                     let text = Text::one(&look, TextRole::OModeLine, &label, palette.accent);
                     left += widgets::paint_label(ui, left, y, text) + gap;

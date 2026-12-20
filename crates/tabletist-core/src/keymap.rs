@@ -301,6 +301,8 @@ pub enum When {
     CopyAs,
     /// The Explain button's menu is open: its keys move, pick and close.
     ExplainMenu,
+    /// The question before Explain analyze runs a statement that writes.
+    ExplainAsk,
     /// The database menu is open: the keys of its rows.
     DatabaseMenu,
     /// The Export sheet (the terminal look's float) is open.
@@ -822,6 +824,9 @@ commands! {
     MoveInExplainMenu = "move_in_explain_menu",
     PickExplain = "pick_explain",
     CloseExplainMenu = "close_explain_menu",
+    ExplainRunAndRollBack = "explain_run_and_roll_back",
+    ExplainWithoutRunning = "explain_without_running",
+    CancelExplain = "cancel_explain",
     ConflictOverwrite = "conflict_overwrite",
     ConflictUseServer = "conflict_use_server",
     ConflictKeepMine = "conflict_keep_mine",
@@ -1418,6 +1423,11 @@ impl Command {
             C::MoveInExplainMenu => info(msgid("Move in the Explain menu"), "", Prompts),
             C::PickExplain => info(msgid("Run the highlighted Explain mode"), "", Prompts),
             C::CloseExplainMenu => info(msgid("Close the Explain menu"), "", Prompts),
+            C::ExplainRunAndRollBack => {
+                info(msgid("Run and roll back, to explain a write"), "", Prompts)
+            }
+            C::ExplainWithoutRunning => info(msgid("Explain without running"), "", Prompts),
+            C::CancelExplain => info(msgid("Cancel Explain analyze of a write"), "", Prompts),
             C::ConflictOverwrite => info(msgid("Overwrite"), "", Prompts),
             C::ConflictUseServer => info(msgid("Use the server's values"), "", Prompts),
             C::ConflictKeepMine => info(msgid("Keep mine and reload"), "", Prompts),
@@ -3220,6 +3230,31 @@ pub const BINDINGS: &[Binding] = {
             keys(&[k("esc")]),
         )
         .when(When::ExplainMenu),
+        // The question before Explain analyze runs a write: the boards'
+        // `enter run and roll back · e explain without running · esc
+        // cancel`. macOS answers with the dialog's buttons, Enter the
+        // primary one's.
+        bind(
+            C::ExplainRunAndRollBack,
+            PROMPT,
+            keys(&[k("enter")]),
+            keys(&[k("enter")]),
+        )
+        .when(When::ExplainAsk),
+        bind(
+            C::ExplainWithoutRunning,
+            PROMPT,
+            control("dialog button"),
+            keys(&[k("e"), k("E")]).shown("e"),
+        )
+        .when(When::ExplainAsk),
+        bind(
+            C::CancelExplain,
+            PROMPT,
+            keys(&[k("esc")]),
+            keys(&[k("esc")]),
+        )
+        .when(When::ExplainAsk),
         bind(C::ConflictOverwrite, PROMPT, NONE, keys(&[k("o")])).when(When::Conflict),
         bind(C::ConflictUseServer, PROMPT, NONE, keys(&[k("s")])).when(When::Conflict),
         bind(
@@ -5873,6 +5908,18 @@ mod tests {
         assert_eq!(omarchy(Command::PickExplain), "enter");
         assert_eq!(omarchy(Command::CloseExplainMenu), "esc");
         assert_eq!(mac(Command::PickExplain), "↩");
+    }
+
+    #[test]
+    fn the_explain_ask_has_its_keys() {
+        let keymap = Keymap::default();
+        let mac = |command| keymap.label(Layout::Mac, command);
+        let omarchy = |command| keymap.label(Layout::Omarchy, command);
+        assert_eq!(omarchy(Command::ExplainRunAndRollBack), "enter");
+        assert_eq!(omarchy(Command::ExplainWithoutRunning), "e");
+        assert_eq!(omarchy(Command::CancelExplain), "esc");
+        assert_eq!(mac(Command::ExplainRunAndRollBack), "↩");
+        assert_eq!(mac(Command::CancelExplain), mac(Command::CloseExplainMenu));
     }
 
     #[test]

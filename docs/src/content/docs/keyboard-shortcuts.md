@@ -248,6 +248,7 @@ look. The Omarchy look has [its own](/tabletist/keyboard-shortcuts/#editing-in-t
 | Mod+E | [Explain](/tabletist/sql-editor/#plans) the statement at the cursor, in the mode picked last |
 | Mod+Alt+E | Explain analyze the statement at the cursor: run it, measure it, roll it back |
 | Up, Down; Enter; Esc | In the Explain menu, which the Explain button's ▾ opens: move; run the highlighted mode; close |
+| Enter; Esc | When Explain analyze asks before running a statement that writes: run and roll back (explain without running, where that is all it offers); cancel |
 | Mod+. | Cancel the run |
 | Mod+Shift+F | Format |
 | Mod+K | [Ask](/tabletist/sql-editor/#ask): describe a query in plain words. In its line, Enter sends and Esc closes |
@@ -635,6 +636,7 @@ A save can ask you something first. Each question has its own keys:
 | Ctrl+E | [Explain](/tabletist/sql-editor/#plans) the statement at the cursor, in the mode picked last |
 | Ctrl+Shift+E | Open the Explain menu. The status line says MENU while it is open |
 | `j` `k`; Enter; Esc | In the Explain menu: move; run the highlighted mode; close |
+| Enter; `e`; Esc | When Explain analyze asks before running a statement that writes, and the status line says ASK: run and roll back (explain without running, where that is all it offers); explain without running; cancel |
 | Ctrl+C | Cancel the run, while one runs. With none running it copies |
 | Esc, Ctrl+[ | In insert mode, normal mode. In normal mode, leave the editor: the letters below are read from then on |
 | Ctrl+R | In normal mode: redo |

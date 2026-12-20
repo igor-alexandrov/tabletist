@@ -347,46 +347,6 @@ fn a_run_from_the_button_is_named_by_its_mode() {
 }
 
 #[test]
-fn a_write_explained_before_the_ask_shows_postgres_words_and_no_card() {
-    // On a connection that writes, in a Read-write tab: the card would
-    // offer to run it again to write, which would commit the UPDATE.
-    let mut harness = Harness::new();
-    harness.set_look(Look::macos());
-    let tab = harness.connect_fake_as(false);
-    harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
-    harness.press(Key::T, Modifiers::COMMAND);
-    harness.frame(vec![egui::Event::Paste(
-        "UPDATE users SET name = 'x'".into(),
-    )]);
-    harness.settle();
-    let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
-    harness.app.apply(Action::SetSqlMode {
-        tab,
-        sql_tab: id,
-        mode: crate::model::RunMode::ReadWrite,
-    });
-    harness.press(Key::E, Modifiers::COMMAND);
-    harness.answer_sql(
-        Ok(crate::testing::script_outcome(vec![
-            crate::testing::refused_write(),
-        ])),
-        None,
-    );
-    // PostgreSQL's words are in Messages.
-    assert!(shows(
-        &mut harness,
-        "cannot execute UPDATE in a read-only transaction"
-    ));
-    for offer in [
-        "Run in a read-write transaction",
-        "Allow writes in this tab",
-        "Edit connection",
-    ] {
-        assert!(!harness.has(offer), "{offer}");
-    }
-}
-
-#[test]
 fn the_terminal_mode_line_says_menu_while_the_menu_is_open() {
     let (mut harness, tab) = editor(Look::omarchy(), "SELECT 1");
     let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
