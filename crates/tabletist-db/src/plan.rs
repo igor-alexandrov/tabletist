@@ -1,18 +1,20 @@
-//! A query plan as PostgreSQL or DuckDB writes it, read from `EXPLAIN`'s
-//! text or JSON into one tree, with the numbers the plan view shows: each node's
-//! own time or cost, the node that takes most of it, and estimates that
-//! are far off. SQLite's `EXPLAIN QUERY PLAN` is read into the same tree,
-//! its steps alone.
+//! A query plan as PostgreSQL, MySQL or DuckDB writes it, read from
+//! `EXPLAIN`'s text or JSON into one tree, with the numbers the plan view
+//! shows: each node's own time or cost, the node that takes most of it,
+//! and estimates that are far off. SQLite's `EXPLAIN QUERY PLAN` is read
+//! into the same tree, its steps alone.
 
 mod duck;
 mod explain;
 mod json;
+mod mysql;
 mod sqlite;
 mod text;
 
 use crate::{ColumnMeta, Dialect, Value};
 
 pub use explain::{Explain, explained, is_explain};
+pub use mysql::{AS_WRITTEN, CONDITION};
 
 /// How far off an estimate must be, either way, to be marked.
 pub const FAR_OFF: f64 = 10.0;
@@ -26,6 +28,9 @@ pub enum Engine {
     /// Each node with its estimates, and with its times when analyzed.
     #[default]
     Postgres,
+    /// No planning time, buffers or widths; no estimate for a sort or a
+    /// temporary table; each step's line kept as [`AS_WRITTEN`].
+    MySql,
     /// Each step's words alone: no costs, rows or times.
     Sqlite,
     /// No costs, widths, planning time or buffers: an estimate is its rows
@@ -217,6 +222,23 @@ impl Plan {
             }
         }
         let wall = |at: usize| spent(&self.nodes[at]).map(|ms| ms / divisor[at]);
+        // A step with no numbers of its own (MySQL's Hash) passes its
+        // children's time up to its parent.
+        let wall_through = |at: usize| -> Option<f64> {
+            let mut through = vec![at];
+            let mut sum: Option<f64> = None;
+            while let Some(at) = through.pop() {
+                let node = &self.nodes[at];
+                match wall(at) {
+                    Some(ms) => *sum.get_or_insert(0.0) += ms,
+                    None if node.actual.is_none() && !node.never_executed => {
+                        through.extend(&node.children);
+                    }
+                    None => {}
+                }
+            }
+            sum
+        };
         // The subplans each node holds the time of, besides its children's:
         // the CTE it scans, and the InitPlans it ran by reading them.
         let mut reads: Vec<Vec<usize>> = (0..count)
@@ -241,7 +263,7 @@ impl Plan {
                     !(label.starts_with("CTE ")
                         || (label.starts_with("InitPlan") && !is_gather(node)))
                 })
-                .filter_map(|&child| wall(child))
+                .filter_map(|&child| wall_through(child))
                 .sum();
             // A reader keeps what it did, not the subplan it read: a
             // subplan's time is shared out over its readers, first come
@@ -260,11 +282,23 @@ impl Plan {
             } else {
                 own_left.and_then(finite)
             };
-            let below_cost: f64 = node
-                .children
-                .iter()
-                .filter_map(|&child| Some(cost(&self.nodes[child])? * edge_runs[child]))
-                .sum();
+            // A child with no estimate (MySQL's Hash) passes its
+            // children's cost up, as with time.
+            let mut below_cost = 0.0;
+            let mut through: Vec<(usize, f64)> =
+                node.children.iter().map(|&child| (child, 1.0)).collect();
+            while let Some((child, times)) = through.pop() {
+                let times = times * edge_runs[child];
+                match cost(&self.nodes[child]) {
+                    Some(own) => below_cost += own * times,
+                    None => through.extend(
+                        self.nodes[child]
+                            .children
+                            .iter()
+                            .map(|&below| (below, times)),
+                    ),
+                }
+            }
             let self_cost =
                 cost(node).and_then(|own| finite((own - below_cost).max(0.0) * runs[at]));
             measures.push((self_ms, self_cost));
@@ -290,7 +324,11 @@ impl Plan {
     /// (`loop - outer` over the inner's cost), which covers a Memoize.
     fn inner_runs(&self, parent: usize, child: usize) -> Option<f64> {
         let parent_node = &self.nodes[parent];
-        if !parent_node.operation.starts_with("Nested Loop") {
+        // PostgreSQL's "Nested Loop Left Join", MySQL's "Nested loop
+        // inner join".
+        if !parent_node.operation.starts_with("Nested Loop")
+            && !parent_node.operation.starts_with("Nested loop")
+        {
             return None;
         }
         let mut sides = parent_node
@@ -462,7 +500,7 @@ impl Plan {
     /// SQLite's.
     pub fn shape_only(&self) -> bool {
         match self.engine {
-            Engine::Postgres => false,
+            Engine::Postgres | Engine::MySql => false,
             Engine::Sqlite => true,
             Engine::DuckDb => false,
         }
@@ -667,9 +705,12 @@ pub enum ResultPlan {
 
 /// Reads a statement's rows, from a database of `dialect`, as a plan.
 /// PostgreSQL answers `EXPLAIN` in one column named `QUERY PLAN`: a row
-/// per line of text, or one cell of JSON. SQLite answers `EXPLAIN QUERY
-/// PLAN` in four columns, a row per step, and DuckDB its JSON in two.
-/// Other engines' plans are not read, even under columns of those names.
+/// per line of text, or one cell of JSON. MySQL answers in one cell of a
+/// column named `EXPLAIN`: the tree of `EXPLAIN ANALYZE` and `FORMAT=TREE`,
+/// or `FORMAT=JSON`'s version 2; its table (plain `EXPLAIN`) is no plan
+/// here. SQLite answers `EXPLAIN QUERY PLAN` in four columns, a row per
+/// step, and DuckDB its JSON in two. Other engines' plans are not read,
+/// even under columns of those names.
 pub fn read_result(
     dialect: Dialect,
     columns: &[ColumnMeta],
@@ -678,9 +719,10 @@ pub fn read_result(
 ) -> ResultPlan {
     match dialect {
         Dialect::Postgres => {}
+        Dialect::MySql => return read_mysql(columns, rows),
         Dialect::Sqlite => return sqlite::read_result(columns, rows, truncated),
         Dialect::DuckDb => return read_duckdb(columns, rows),
-        Dialect::MySql | Dialect::BigQuery => {
+        Dialect::BigQuery => {
             return ResultPlan::None;
         }
     }
@@ -730,6 +772,39 @@ fn read_duckdb(columns: &[ColumnMeta], rows: &[Vec<Value>]) -> ResultPlan {
         Some(plan) => ResultPlan::Plan {
             plan,
             text: text.to_string(),
+        },
+        None => ResultPlan::None,
+    }
+}
+
+/// MySQL's one cell under `EXPLAIN`, read as a plan.
+fn read_mysql(columns: &[ColumnMeta], rows: &[Vec<Value>]) -> ResultPlan {
+    let ([column], [row]) = (columns, rows) else {
+        return ResultPlan::None;
+    };
+    if column.name != "EXPLAIN" {
+        return ResultPlan::None;
+    }
+    let text = match row.first() {
+        Some(Value::Text(text)) => text.to_string(),
+        Some(Value::Bytes(bytes)) => match std::str::from_utf8(bytes) {
+            Ok(text) => text.to_owned(),
+            Err(_) => return ResultPlan::None,
+        },
+        _ => return ResultPlan::None,
+    };
+    let start = text.trim_start();
+    let plan = if start.starts_with("->") {
+        mysql::read_text(&text)
+    } else if start.starts_with('{') {
+        mysql::read_json(&text)
+    } else {
+        None
+    };
+    match plan {
+        Some(plan) => ResultPlan::Plan {
+            plan: plan.measure(),
+            text,
         },
         None => ResultPlan::None,
     }
@@ -2023,5 +2098,124 @@ Execution Time: 1.0 ms
             read_result(Dialect::Postgres, &columns, &null, false),
             ResultPlan::None
         );
+    }
+
+    fn mysql_cell(text: &str) -> (Vec<ColumnMeta>, Vec<Vec<Value>>) {
+        let column = ColumnMeta {
+            name: "EXPLAIN".to_owned(),
+            type_name: "VARCHAR".to_owned(),
+            kind: ValueKind::Text,
+        };
+        (vec![column], vec![vec![Value::Text(text.into())]])
+    }
+
+    #[test]
+    fn mysql_s_one_explain_cell_is_a_plan() {
+        for text in [
+            mysql::tests::ANALYZE,
+            mysql::tests::TREE,
+            mysql::tests::JSON,
+        ] {
+            let (columns, rows) = mysql_cell(text);
+            let ResultPlan::Plan { plan, text: kept } =
+                read_result(Dialect::MySql, &columns, &rows, false)
+            else {
+                panic!("no plan: {text}");
+            };
+            assert_eq!(plan.engine, Engine::MySql);
+            assert_eq!(kept, text);
+        }
+        // As bytes, as a binary collation hands it over.
+        let (columns, _) = mysql_cell("");
+        let bytes = vec![vec![Value::Bytes(mysql::tests::TREE.as_bytes().into())]];
+        assert!(matches!(
+            read_result(Dialect::MySql, &columns, &bytes, false),
+            ResultPlan::Plan { .. }
+        ));
+    }
+
+    #[test]
+    fn mysql_s_table_and_other_columns_are_no_plan() {
+        let (columns, rows) = mysql_cell(mysql::tests::TREE);
+        // Plain EXPLAIN: a table of id, select_type, table…
+        let table = vec![vec![Value::Text("1".into())]];
+        assert_eq!(
+            read_result(Dialect::MySql, &columns, &table, false),
+            ResultPlan::None
+        );
+        let mut other = columns.clone();
+        other[0].name = "QUERY PLAN".to_owned();
+        assert_eq!(
+            read_result(Dialect::MySql, &other, &rows, false),
+            ResultPlan::None
+        );
+        let two_rows = [rows.clone(), rows.clone()].concat();
+        assert_eq!(
+            read_result(Dialect::MySql, &columns, &two_rows, false),
+            ResultPlan::None
+        );
+        let version_1 = mysql_cell(r#"{"query_block": {"select_id": 1}}"#).1;
+        assert_eq!(
+            read_result(Dialect::MySql, &columns, &version_1, false),
+            ResultPlan::None
+        );
+        // PostgreSQL's reader never sees MySQL's tree.
+        assert_eq!(
+            read_result(Dialect::Postgres, &columns, &rows, false),
+            ResultPlan::None
+        );
+    }
+
+    fn mysql_plan(text: &str) -> Plan {
+        let (columns, rows) = mysql_cell(text);
+        match read_result(Dialect::MySql, &columns, &rows, false) {
+            ResultPlan::Plan { plan, .. } => plan,
+            _ => panic!("no plan"),
+        }
+    }
+
+    #[test]
+    fn mysql_s_self_time_takes_its_children_off() {
+        let plan = mysql_plan(mysql::tests::ANALYZE);
+        assert!(plan.timed);
+        let own: Vec<Option<f64>> = plan.nodes.iter().map(|node| node.self_ms).collect();
+        let near = |got: Option<f64>, want: f64| (got.unwrap() - want).abs() < 1e-6;
+        assert!(near(own[0], 1.0), "{own:?}");
+        assert!(near(own[1], 0.0), "{own:?}");
+        assert!(near(own[2], 21.0), "{own:?}");
+        // The join less the probe side and, through Hash, the build side.
+        assert!(near(own[3], 1265.0 - 1240.0 - 0.4), "{own:?}");
+        assert!(near(own[4], 1240.0 - 1102.0), "{own:?}");
+        assert!(near(own[5], 1102.0), "{own:?}");
+        assert_eq!(own[6], None);
+        assert_eq!(plan.hottest, Some(5));
+        assert!(plan.far_off(3) && plan.far_off(4));
+        assert!(!plan.far_off(5));
+    }
+
+    #[test]
+    fn mysql_s_self_cost_takes_its_children_off() {
+        let plan = mysql_plan(mysql::tests::TREE);
+        assert!(!plan.timed);
+        assert_eq!(plan.nodes[0].self_cost, None);
+        // The join less the probe side and, through Hash, the build side.
+        assert_eq!(plan.nodes[3].self_cost, Some(48211.0 - 26300.0 - 42.0));
+        // So the text and the JSON, which has no Hash, cost the same.
+        assert_eq!(plan.total, 48211.0);
+        assert_eq!(mysql_plan(mysql::tests::JSON).total, plan.total);
+        assert_eq!(plan.nodes[4].self_cost, Some(0.0));
+        assert_eq!(plan.nodes[5].self_cost, Some(26300.0));
+        assert_eq!(plan.hottest, Some(5));
+    }
+
+    #[test]
+    fn mysql_s_nested_loop_takes_its_inner_side_once_a_row() {
+        let text = "-> Nested loop inner join  (cost=460 rows=412)\n    \
+                    -> Table scan on p  (cost=42 rows=412)\n    \
+                    -> Index lookup on c using publisher (publisher_id=p.id)  (cost=1 rows=4)";
+        let plan = mysql_plan(text);
+        // 460 less 42 and 412 lookups of 1 each.
+        assert_eq!(plan.nodes[0].self_cost, Some(6.0));
+        assert_eq!(plan.nodes[2].self_cost, Some(412.0));
     }
 }

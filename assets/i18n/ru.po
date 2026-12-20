@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-19 23:23-0500\n"
+"POT-Creation-Date: 2026-12-20 08:58-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -833,14 +833,19 @@ msgstr "В конец DDL"
 
 #: crates/tabletist-core/src/keymap.rs src/ui/calendar.rs
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/data_view.rs src/ui/every_row_prompt.rs src/ui/export.rs
-#: src/ui/export_toast.rs src/ui/history.rs src/ui/host_key_prompt.rs
-#: src/ui/password_prompt.rs src/ui/pending_bar.rs src/ui/picker.rs
-#: src/ui/redis.rs src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
-#: src/ui/settings/terminal.rs src/ui/settings/updates.rs src/ui/sql_results.rs
-#: src/ui/structure.rs src/ui/workspace.rs src/ui/write_prompts.rs
+#: src/ui/data_view.rs src/ui/every_row_prompt.rs src/ui/explain_ask.rs
+#: src/ui/export.rs src/ui/export_toast.rs src/ui/history.rs
+#: src/ui/host_key_prompt.rs src/ui/password_prompt.rs src/ui/pending_bar.rs
+#: src/ui/picker.rs src/ui/redis.rs src/ui/settings/keyboard_sheet.rs
+#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs
+#: src/ui/settings/updates.rs src/ui/sql_results.rs src/ui/structure.rs
+#: src/ui/workspace.rs src/ui/write_prompts.rs
 msgid "Cancel"
 msgstr "Отменить"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Cancel Explain analyze of a write"
+msgstr "Отменить Explain analyze записи"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Cancel a run that changes every row"
@@ -1232,6 +1237,10 @@ msgstr "Explain"
 #: crates/tabletist-core/src/keymap.rs src/ui/explain_button.rs
 msgid "Explain analyze"
 msgstr "Explain analyze"
+
+#: crates/tabletist-core/src/keymap.rs src/ui/explain_ask.rs
+msgid "Explain without running"
+msgstr "Explain без выполнения"
 
 #: crates/tabletist-core/src/keymap.rs src/app/commands.rs
 msgid "Export a table…"
@@ -2041,6 +2050,10 @@ msgstr "Откатить"
 #: crates/tabletist-core/src/keymap.rs src/app/commands.rs src/ui/sql_editor.rs
 msgid "Run all"
 msgstr "Выполнить все"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Run and roll back, to explain a write"
+msgstr "Выполнить и откатить, чтобы объяснить запись"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Run anyway, when a run changes every row"
@@ -4650,10 +4663,12 @@ msgstr "Будет сохранено как {stored}"
 msgid "apply"
 msgstr "применить"
 
-#: src/ui/cell_editor.rs src/ui/connect_dialog/terminal.rs src/ui/export.rs
-#: src/ui/settings/keyboard_terminal.rs src/ui/settings/terminal.rs
-#: src/ui/settings/updates_terminal.rs src/ui/workspace.rs
-#: src/ui/write_prompts.rs
+#. Translators: a key hint: closes the question
+#. and runs nothing.
+#: src/ui/cell_editor.rs src/ui/connect_dialog/terminal.rs
+#: src/ui/explain_ask.rs src/ui/export.rs src/ui/settings/keyboard_terminal.rs
+#: src/ui/settings/terminal.rs src/ui/settings/updates_terminal.rs
+#: src/ui/workspace.rs src/ui/write_prompts.rs
 msgid "cancel"
 msgstr "отменить"
 
@@ -6792,6 +6807,74 @@ msgstr "нет"
 #: src/ui/settings/terminal.rs src/ui/structure.rs
 msgid "yes"
 msgstr "да"
+
+#: src/ui/explain_ask.rs
+msgid "A rollback does not undo everything:"
+msgstr "Откат отменяет не всё:"
+
+#: src/ui/explain_ask.rs
+msgid ""
+"PostgreSQL refused it in a read-only transaction, so it writes. Explain "
+"analyze can run it in a write transaction and roll it back."
+msgstr ""
+"PostgreSQL отклонил его в транзакции только для чтения, значит, запрос "
+"пишет. Explain analyze может выполнить его в транзакции с записью и откатить "
+"её."
+
+#: src/ui/explain_ask.rs
+msgid ""
+"PostgreSQL refused this statement in a read-only transaction, so it writes. "
+"Explain analyze can't run it here."
+msgstr ""
+"PostgreSQL отклонил этот запрос в транзакции только для чтения, значит, "
+"запрос пишет. Explain analyze не может выполнить его здесь."
+
+#: src/ui/explain_ask.rs
+msgid "Run and roll back"
+msgstr "Выполнить и откатить"
+
+#. Translators: the title of the question before Explain
+#. analyze runs a statement that writes.
+#: src/ui/explain_ask.rs
+msgid "Run this statement to measure it?"
+msgstr "Выполнить этот запрос, чтобы измерить его?"
+
+#: src/ui/explain_ask.rs
+msgid "Sequences it advances stay advanced."
+msgstr "Последовательности, которые он сдвинет, останутся сдвинутыми."
+
+#: src/ui/explain_ask.rs
+msgid "The rows it changes stay locked while it runs."
+msgstr "Строки, которые он меняет, заблокированы, пока он выполняется."
+
+#: src/ui/explain_ask.rs
+msgid "This connection is read-only"
+msgstr "Это подключение только для чтения"
+
+#: src/ui/explain_ask.rs
+msgid "What its triggers do outside the database stays done."
+msgstr "То, что его триггеры делают вне базы данных, останется сделанным."
+
+#: src/ui/explain_ask.rs
+msgid ""
+"a rollback does not undo: sequences it advances · what its triggers do "
+"outside the database · row locks while it runs"
+msgstr ""
+"откат не отменяет: сдвинутые им последовательности · действия его триггеров "
+"вне базы данных · блокировки строк, пока он выполняется"
+
+#. Translators: a key hint: plain Explain, the
+#. estimates, in place of Explain analyze.
+#: src/ui/explain_ask.rs src/ui/workspace.rs
+msgid "explain without running"
+msgstr "explain без выполнения"
+
+#. Translators: a key hint: runs the statement
+#. Explain analyze asked about in a write
+#. transaction, and rolls it back.
+#: src/ui/explain_ask.rs src/ui/workspace.rs
+msgid "run and roll back"
+msgstr "выполнить и откатить"
 
 #: src/ui/explain_button.rs
 msgid "Estimates only. Nothing runs."
@@ -9079,6 +9162,14 @@ msgid "secrets: keyring"
 msgstr "секреты: связка ключей"
 
 #: src/ui/plan_view.rs
+msgid "Actual"
+msgstr "Фактически"
+
+#: src/ui/plan_view.rs
+msgid "As written"
+msgstr "Как записано"
+
+#: src/ui/plan_view.rs
 msgid "Buffers"
 msgstr "Буферы"
 
@@ -9091,12 +9182,29 @@ msgid "Cheap branches start folded."
 msgstr "Дешёвые ветви сначала свёрнуты."
 
 #: src/ui/plan_view.rs
+msgid "Condition"
+msgstr "Условие"
+
+#: src/ui/plan_view.rs
 msgid "Cost"
 msgstr "Стоимость"
 
 #: src/ui/plan_view.rs
 msgid "Cost (self)"
 msgstr "Стоимость (своя)"
+
+#: src/ui/plan_view.rs
+msgid ""
+"Cost is MySQL's estimate in its own units, children excluded; – where MySQL "
+"gives none."
+msgstr ""
+"Стоимость: оценка MySQL в его собственных единицах, без дочерних операций; – "
+"где MySQL её не даёт."
+
+#: src/ui/plan_view.rs
+msgid "Cost is MySQL's estimate, children excluded · – where MySQL gives none"
+msgstr ""
+"Стоимость: оценка MySQL, без дочерних операций · – где MySQL её не даёт"
 
 #: src/ui/plan_view.rs
 msgid "Cost is the planner's estimate in its own units, children excluded"
@@ -9188,6 +9296,18 @@ msgid "Fast branches start folded."
 msgstr "Быстрые ветви сначала свёрнуты."
 
 #: src/ui/plan_view.rs
+msgid "MySQL costs only joins and scans"
+msgstr "MySQL оценивает только соединения и чтения"
+
+#: src/ui/plan_view.rs
+msgid ""
+"MySQL costs only the joins and scans. EXPLAIN ANALYZE runs it and measures "
+"time and rows."
+msgstr ""
+"MySQL оценивает только соединения и чтения. EXPLAIN ANALYZE выполняет запрос "
+"и измеряет время и строки."
+
+#: src/ui/plan_view.rs
 msgid "No costs, rows or times, nothing ran"
 msgstr "Ни стоимости, ни строк, ни времени, ничего не выполнялось"
 
@@ -9254,6 +9374,12 @@ msgstr ""
 "План в JSON, как его записал DuckDB. Выделите, чтобы скопировать часть."
 
 #: src/ui/plan_view.rs
+msgid "The plan as MySQL wrote it. Select to copy part of it."
+msgstr ""
+"План в том виде, в каком его вывел MySQL. Выделите часть, чтобы скопировать "
+"её."
+
+#: src/ui/plan_view.rs
 msgid "The plan as PostgreSQL wrote it. Select to copy part of it."
 msgstr ""
 "План в том виде, в каком его вывел PostgreSQL. Выделите часть, чтобы "
@@ -9296,8 +9422,24 @@ msgid "Time is per operation, children excluded, loops counted"
 msgstr "Время каждой операции, без дочерних, с учётом циклов"
 
 #: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted · – where MySQL "
+"gives no estimate"
+msgstr ""
+"Время каждой операции, без дочерних, с учётом циклов · – где MySQL не даёт "
+"оценки"
+
+#: src/ui/plan_view.rs
 msgid "Time is per operation, children excluded, loops counted."
 msgstr "Время каждой операции, без дочерних, с учётом циклов."
+
+#: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted; – where MySQL gives "
+"no estimate."
+msgstr ""
+"Время каждой операции, без дочерних, с учётом циклов; – где MySQL не даёт "
+"оценки."
 
 #: src/ui/plan_view.rs
 msgid "Total cost"
@@ -9338,6 +9480,18 @@ msgid "copy plan"
 msgstr "копировать план"
 
 #: src/ui/plan_view.rs
+#, rust-format
+msgid "cost {cost} · rows {rows}"
+msgstr "стоимость {cost} · строк {rows}"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "first row {first} · last row {last} · rows {rows} · loops {loops}"
+msgstr ""
+"первая строка {first} · последняя строка {last} · строк {rows} · циклов "
+"{loops}"
+
+#: src/ui/plan_view.rs
 msgid "first, last"
 msgstr "первая, последняя"
 
@@ -9345,8 +9499,12 @@ msgstr "первая, последняя"
 msgid "fold, open"
 msgstr "свернуть, открыть"
 
+#: src/ui/plan_view.rs
+msgid "never executed"
+msgstr "не выполнялась"
+
 #. Translators: a key hint: shows the plan as the
-#. text PostgreSQL wrote, not as a tree.
+#. text the database wrote, not as a tree.
 #: src/ui/plan_view.rs src/ui/sql_results.rs src/ui/workspace.rs
 msgid "raw"
 msgstr "текст"
@@ -12554,6 +12712,10 @@ msgstr ""
 "откатывается"
 
 #: src/ui/sql_editor.rs
+msgid "Explain analyze · asking"
+msgstr "Explain analyze · ждёт ответа"
+
+#: src/ui/sql_editor.rs
 #, rust-format
 msgid "Explain analyze · {took} · rolled back"
 msgstr "Explain analyze · {took} · откачено"
@@ -12710,6 +12872,11 @@ msgstr ""
 
 #: src/ui/sql_results.rs
 #, rust-format
+msgid "Explain analyze · statement at line {line} · waiting for your answer"
+msgstr "Explain analyze · запрос в строке {line} · ждёт вашего ответа"
+
+#: src/ui/sql_results.rs
+#, rust-format
 msgid "Explain analyze · statement at line {line} · {took} · rolled back"
 msgstr "Explain analyze · запрос в строке {line} · {took} · откачено"
 
@@ -12779,6 +12946,10 @@ msgstr "Не выполнялся"
 #: src/ui/sql_results.rs
 msgid "Nothing changed."
 msgstr "Ничего не изменилось."
+
+#: src/ui/sql_results.rs
+msgid "Nothing has run yet."
+msgstr "Ещё ничего не выполнено."
 
 #: src/ui/sql_results.rs
 msgid "Pick a cell of the rows first"
@@ -13252,6 +13423,13 @@ msgid_plural "-{n} to delete"
 msgstr[0] "-{n} к удалению"
 msgstr[1] "-{n} к удалению"
 msgstr[2] "-{n} к удалению"
+
+#. Translators: the terminal status line's mode
+#. while the question before Explain analyze of a
+#. write is open, in capitals as vim's modes are.
+#: src/ui/workspace.rs
+msgid "ASK"
+msgstr "ВОПРОС"
 
 #: src/ui/workspace.rs
 #, rust-format

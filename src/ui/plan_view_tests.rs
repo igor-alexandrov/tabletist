@@ -1408,6 +1408,159 @@ fn raw_shows_sqlite_s_drawing_and_copy_takes_all_of_it() {
     }
 }
 
+const MYSQL_ANALYZE: &str =
+    include_str!("../../crates/tabletist-db/fixtures/plans/mysql_analyze.txt");
+const MYSQL_TREE: &str = include_str!("../../crates/tabletist-db/fixtures/plans/mysql_tree.txt");
+
+/// MySQL's answer to an EXPLAIN: one cell under `EXPLAIN`.
+fn mysql_cell(text: &str) -> StatementOutcome {
+    StatementOutcome::Rows {
+        columns: vec![ColumnMeta {
+            name: "EXPLAIN".to_owned(),
+            type_name: "VARCHAR".to_owned(),
+            kind: ValueKind::Text,
+        }],
+        rows: vec![vec![Value::Text(text.into())]],
+        truncated: false,
+        origins: Vec::new(),
+    }
+}
+
+/// A SQL editor on MySQL in `look` that ran a typed EXPLAIN and got
+/// `plan`, with Results holding the keys.
+fn ran_on_mysql(look: Look, plan: StatementOutcome) -> (Harness, ConnTabId) {
+    let mut harness = Harness::new();
+    harness.set_look(look);
+    let tab = harness.connect_fake();
+    harness.app.workspace_mut(tab).unwrap().driver = Driver::MySql;
+    harness.press(Key::T, Modifiers::COMMAND);
+    harness.frame(vec![egui::Event::Paste("EXPLAIN ANALYZE SELECT 1".into())]);
+    harness.settle();
+    harness.press(Key::Enter, Modifiers::COMMAND);
+    harness.answer_sql(Ok(script_outcome(vec![plan])), None);
+    harness.settle();
+    harness.leave_editor();
+    harness.app.apply(Action::GridKeys(tab));
+    harness.settle();
+    (harness, tab)
+}
+
+#[test]
+fn mysql_s_analyzed_plan_draws_as_a_tree() {
+    for look in Look::ALL {
+        let (mut harness, _tab) = ran_on_mysql(look, mysql_cell(MYSQL_ANALYZE));
+        // The scan on c is the sixth line: bring it into view.
+        for _ in 0..5 {
+            harness.press(Key::ArrowDown, Modifiers::NONE);
+        }
+        let said = |text: &str| {
+            if look.terminal {
+                text.to_lowercase()
+            } else {
+                text.to_owned()
+            }
+        };
+        for text in [
+            "Table scan".to_owned(),
+            "on c".to_owned(),
+            "Inner hash join".to_owned(),
+            "86% of time".to_owned(),
+            "10× off".to_owned(),
+            "1,102 ms".to_owned(),
+            "1,287 ms".to_owned(),
+            said("Execution"),
+            // MySQL gives no estimate for the sort.
+            "–".to_owned(),
+        ] {
+            assert!(
+                shows(&mut harness, &text),
+                "{text} in {}: {:?}",
+                look.name,
+                labels(&harness.settle())
+            );
+        }
+        // MySQL reports no planning time and no buffers.
+        assert!(!shows(&mut harness, &said("Planning")), "{}", look.name);
+        assert!(!shows(&mut harness, &said("Buffers")), "{}", look.name);
+        assert!(!harness.has("Row 1"), "{}", look.name);
+    }
+}
+
+#[test]
+fn mysql_s_raw_says_mysql_wrote_it() {
+    let (mut harness, tab) = ran_on_mysql(Look::macos(), mysql_cell(MYSQL_ANALYZE));
+    harness.press(Key::Num2, CONTROL_CMD);
+    assert!(sql(&harness, tab).plan_view.raw);
+    assert!(shows(
+        &mut harness,
+        "The plan as MySQL wrote it. Select to copy part of it."
+    ));
+    assert!(!shows(
+        &mut harness,
+        "The plan as PostgreSQL wrote it. Select to copy part of it."
+    ));
+}
+
+#[test]
+fn mysql_s_estimates_have_no_width_column() {
+    for look in Look::ALL {
+        let (mut harness, _tab) = ran_on_mysql(look, mysql_cell(MYSQL_TREE));
+        for _ in 0..5 {
+            harness.press(Key::ArrowDown, Modifiers::NONE);
+        }
+        let said = |text: &str| {
+            if look.terminal {
+                text.to_lowercase()
+            } else {
+                text.to_owned()
+            }
+        };
+        for text in [
+            said("Total cost"),
+            said("Rows (est.)"),
+            "48,211".to_owned(),
+            "1,790".to_owned(),
+            "55% of cost".to_owned(),
+        ] {
+            assert!(
+                shows(&mut harness, &text),
+                "{text} in {}: {:?}",
+                look.name,
+                labels(&harness.settle())
+            );
+        }
+        assert!(!shows(&mut harness, &said("Width")), "{}", look.name);
+    }
+}
+
+#[test]
+fn mysql_s_details_say_what_was_guessed_found_and_written() {
+    let (mut harness, tab) = ran_on_mysql(Look::macos(), mysql_cell(MYSQL_ANALYZE));
+    for _ in 0..5 {
+        harness.press(Key::ArrowDown, Modifiers::NONE);
+    }
+    harness.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(sql(&harness, tab).plan_view.details, Some(5));
+    for text in [
+        "Estimate",
+        "cost 26,300 · rows 2,400,000",
+        "Actual",
+        "first row 0.29 ms · last row 1,102 ms · rows 2,400,000 · loops 1",
+        "As written",
+        "Table scan on c  (cost=26300 rows=2.4e+6) (actual time=0.29..1102 rows=2.4e+6 loops=1)",
+    ] {
+        assert!(
+            shows(&mut harness, text),
+            "{text}: {:?}",
+            labels(&harness.settle())
+        );
+    }
+    // The filter's condition, in its details.
+    harness.press(Key::ArrowUp, Modifiers::NONE);
+    harness.press(Key::Enter, Modifiers::NONE);
+    assert!(shows(&mut harness, "Condition"));
+}
+
 #[test]
 fn duckdb_s_analyzed_plan_says_its_total_time_and_what_it_read() {
     for look in Look::ALL {

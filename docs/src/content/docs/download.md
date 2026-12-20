@@ -66,6 +66,9 @@ of the old folder.
 
 ## Linux
 
+To try Tabletist before installing it, [run the Linux demo and compare
+the two interfaces](/tabletist/linux-database-client/).
+
 ### Arch Linux and Omarchy
 
 The AUR packages (`tabletist-bin` and `tabletist`) are not published yet.

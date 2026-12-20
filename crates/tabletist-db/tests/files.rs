@@ -514,7 +514,9 @@ async fn nested_moments_infinities_and_nulls_are_written_out() {
     let found = rows(
         &connection,
         "SELECT [TIMESTAMPTZ '2024-01-01 12:00:00+00'], 'infinity'::TIMESTAMP, \
-         '-infinity'::DATE, [1, NULL], ['a']",
+         '-infinity'::DATE, [1, NULL], ['a'], \
+         {'id': 1, 'times': [to_timestamp(0), NULL]::TIMESTAMPTZ[2]}, \
+         map([1], [to_timestamp(0)])",
     )
     .await;
     assert_eq!(
@@ -525,6 +527,8 @@ async fn nested_moments_infinities_and_nulls_are_written_out() {
             Value::Text("-infinity".into()),
             Value::Text("[1, NULL]".into()),
             Value::Text("[\"a\"]".into()),
+            Value::Text("{id: 1, times: [1970-01-01 00:00:00, NULL]}".into()),
+            Value::Text("{1: 1970-01-01 00:00:00}".into()),
         ]
     );
 }
