@@ -184,10 +184,27 @@ fn property(plan: &mut Plan, at: usize, name: &str, value: String) {
     });
 }
 
-/// What a step did, from its `r_loops`: none when it holds none (an
+/// How often a step ran: its `r_loops`, or once for a step that counted
+/// what it did without them (an UPDATE's or DELETE's table). `None` for
+/// an estimate.
+fn loops(object: &Map<String, Value>) -> Option<f64> {
+    number(object, "r_loops").or_else(|| {
+        [
+            "r_rows",
+            "r_table_time_ms",
+            "r_other_time_ms",
+            "r_total_time_ms",
+        ]
+        .iter()
+        .any(|key| object.contains_key(*key))
+        .then_some(1.0)
+    })
+}
+
+/// What a step did, from its [`loops`]: none when it holds none (an
 /// estimate), never executed at 0.
 fn ran(plan: &mut Plan, at: usize, object: &Map<String, Value>, rows: f64) {
-    let Some(loops) = number(object, "r_loops") else {
+    let Some(loops) = loops(object) else {
         return;
     };
     if loops <= 0.0 {
@@ -359,7 +376,74 @@ fn joined_item(
         }
         return Some(at);
     }
+    // A join through a buffer: its condition is checked as the buffered
+    // rows meet each batch of the rows before them.
+    if let Some(join) = item.get("block-nl-join").and_then(Value::as_object) {
+        let at = steps(plan, own, join, parent)?;
+        block_join(plan, own, at, join);
+        return Some(at);
+    }
+    // A table whose index is chosen again for each row before it.
+    if let Some(checked) = item
+        .get("range-checked-for-each-record")
+        .and_then(Value::as_object)
+    {
+        let at = steps(plan, own, checked, parent)?;
+        let node = &mut plan.nodes[at];
+        node.operation = "Index range scan".to_owned();
+        node.target = format!("{} (re-planned for each iteration)", node.target);
+        return Some(at);
+    }
     steps(plan, own, item, parent)
+}
+
+/// A buffered join's numbers on its table's step `at`: its condition
+/// with the table's, its time with the table's, and the rows it kept
+/// as the rows the table gave.
+fn block_join(plan: &mut Plan, own: &mut Own, at: usize, join: &Map<String, Value>) {
+    if let Some(condition) = text(join, "attached_condition") {
+        let properties = &mut plan.nodes[at].properties;
+        match properties
+            .iter_mut()
+            .find(|property| property.name == CONDITION)
+        {
+            Some(property) => property.value = format!("({}) and ({condition})", property.value),
+            None => properties.push(Property {
+                name: CONDITION.to_owned(),
+                value: condition,
+            }),
+        }
+    }
+    let spent = ["r_unpack_time_ms", "r_other_time_ms"]
+        .iter()
+        .filter_map(|key| number(join, key))
+        .reduce(|left, right| left + right);
+    if let Some(spent) = spent {
+        own.ms[at] = Some(own.ms[at].unwrap_or(0.0) + spent);
+    }
+    // The join met each buffered row once per batch of the rows before.
+    let (Some(batches), Some(kept)) = (number(join, "r_loops"), number(join, "r_filtered")) else {
+        return;
+    };
+    let node = &mut plan.nodes[at];
+    let Some(actual) = node.actual.as_mut() else {
+        return;
+    };
+    let given = actual.rows * actual.loops * batches * kept / 100.0;
+    actual.rows = given / actual.loops.max(1.0);
+    let read: Option<f64> = node
+        .properties
+        .iter()
+        .find(|property| property.name == ROWS_READ)
+        .and_then(|property| property.value.parse().ok());
+    if let (Some(read), Some(property)) = (
+        read.filter(|read| *read > 0.0),
+        node.properties
+            .iter_mut()
+            .find(|property| property.name == KEPT),
+    ) {
+        property.value = format!("{}", given / read * 100.0);
+    }
 }
 
 /// A table's step: how it is read, from `access_type`; what MariaDB
@@ -435,7 +519,7 @@ fn table_step(
         property(plan, at, ROWS_EXAMINED, format!("{rows}"));
         property(plan, at, FILTERED, format!("{filtered}"));
     }
-    if let (Some(read), Some(loops)) = (number(table, "r_rows"), number(table, "r_loops")) {
+    if let (Some(read), Some(loops)) = (number(table, "r_rows"), loops(table)) {
         property(plan, at, ROWS_READ, format!("{}", read * loops));
         property(plan, at, KEPT, format!("{kept}"));
     }
@@ -461,6 +545,8 @@ pub(super) mod tests {
     const SUBQUERY: &str = include_str!("../../fixtures/plans/mariadb_subquery.json");
     const SEMIJOIN: &str = include_str!("../../fixtures/plans/mariadb_semijoin.json");
     const DERIVED: &str = include_str!("../../fixtures/plans/mariadb_derived.json");
+    const BLOCK_JOIN: &str = include_str!("../../fixtures/plans/mariadb_block_join.json");
+    const RANGE_CHECKED: &str = include_str!("../../fixtures/plans/mariadb_range_checked.json");
     const UNION: &str = include_str!("../../fixtures/plans/mariadb_union.json");
     const WINDOW: &str = include_str!("../../fixtures/plans/mariadb_window.json");
     const UPDATE: &str = include_str!("../../fixtures/plans/mariadb_update.json");
@@ -657,6 +743,48 @@ pub(super) mod tests {
 
     fn close(left: f64, right: f64) -> bool {
         (left - right).abs() < 1e-9
+    }
+
+    #[test]
+    fn a_write_s_table_ran_once_without_r_loops() {
+        let plan = read(UPDATE).unwrap().measure();
+        assert!(plan.analyzed());
+        let table = plan.nodes[1].actual.unwrap();
+        assert_eq!((table.rows, table.loops), (9.0, 1.0));
+        assert!(close(table.total_ms.unwrap(), 0.068494905 + 0.004425176));
+        assert_eq!(plan.nodes[1].property(ROWS_READ), Some("9"));
+    }
+
+    #[test]
+    fn a_buffered_join_s_table_keeps_what_the_join_kept() {
+        let plan = read(BLOCK_JOIN).unwrap().measure();
+        assert_eq!(
+            shape(&plan),
+            own(&[
+                (0, "Nested loop 2 tables"),
+                (1, "Index range scan on p using PRIMARY"),
+                (1, "Table scan on c"),
+            ])
+        );
+        let c = &plan.nodes[2];
+        assert_eq!(c.property(CONDITION), Some("c.publisher_id + 0 = p.`id`"));
+        // 30000 rows read, met by 3 rows of p, 0.242% of the pairs kept.
+        let given = 30000.0 * 3.0 * 0.242222222 / 100.0;
+        assert!(close(c.actual.unwrap().rows, given));
+        let kept: f64 = c.property(KEPT).unwrap().parse().unwrap();
+        assert!(close(kept, given / 30000.0 * 100.0));
+        // The join's time is the table's.
+        let spent = 1.252080367 + 0.247517867 + 0.817912045 + 1.273264351;
+        assert!(close(c.self_ms.unwrap(), spent));
+    }
+
+    #[test]
+    fn a_table_re_planned_for_each_row_says_so() {
+        let plan = read(RANGE_CHECKED).unwrap();
+        assert_eq!(plan.nodes.len(), 3);
+        assert_eq!(plan.nodes[2].operation, "Index range scan");
+        assert_eq!(plan.nodes[2].target, "on c (re-planned for each iteration)");
+        assert_eq!(plan.nodes[2].actual.unwrap().loops, 3.0);
     }
 
     #[test]

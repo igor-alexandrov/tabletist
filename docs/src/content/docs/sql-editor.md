@@ -123,11 +123,11 @@ Text plans and `FORMAT JSON` plans both show as a tree. A text plan longer than 
 
 On MySQL, plain `EXPLAIN` (MySQL's table) and the first version of `FORMAT=JSON` stay rows; its second version (`SET explain_json_format_version = 2`, the default from MySQL 9.5) shows as a tree. MySQL reports no planning time, buffers or widths, and no estimate for a sort or a temporary table: those cells show –. An operation's details show its condition, what MySQL estimated and found, and its line as MySQL wrote it.
 
-On MariaDB, a typed `ANALYZE FORMAT=JSON` shows as a tree. Remember that `ANALYZE` runs the statement. Each table is one line, named as MySQL names it ("Table scan", "Single-row index lookup"), and tables joined together hang under one Nested loop line, in the order they are joined. MariaDB times and costs only its tables and sorts, each by itself: other lines show –. The summary shows the pages the tables read instead of buffers. An operation's details show its conditions, the rows it read and the share its condition kept, and its pages. `EXPLAIN FORMAT=JSON` and plain `EXPLAIN` stay rows for now.
+On MariaDB, a typed `ANALYZE FORMAT=JSON` shows as a tree. Remember that `ANALYZE` runs the statement. Each table is one line, named as MySQL names it ("Table scan", "Single-row index lookup"), and tables joined together hang under one Nested loop line, in the order they are joined. MariaDB times only its tables and sorts and costs only its tables, each by itself: other lines show –. The summary shows the pages the tables read instead of buffers. An operation's details show its conditions, the rows it read and the share its condition kept, and its pages. `EXPLAIN FORMAT=JSON` and plain `EXPLAIN` stay rows for now.
 
 Run an `EXPLAIN QUERY PLAN` on SQLite and Results shows its steps as a tree, each under the step it belongs to, in SQLite's own words: `SCAN` reads a whole table and `SEARCH` reads part of it through an index. SQLite's plan has no costs, rows or times, so nothing is marked, nothing starts folded, and a step has no details to open. **Raw** shows the plan as SQLite's shell draws it, and **Copy plan** copies that text. SQLite's plain `EXPLAIN`, its program, shows as rows.
 
-Only PostgreSQL, MySQL and SQLite results are read as plans.
+Only PostgreSQL, MySQL, MariaDB and SQLite results are read as plans.
 
 ## Format
 
