@@ -538,6 +538,6 @@ Do each in both looks.
 - [ ] The toolbar has **Explain analyze ⌘E** with ▾ (`explain analyze ctrl+e ▾`), and the menu has both modes.
 - [ ] With the caret in the step 1 hand test's Bookshop query, Explain analyze shows the tree with times. The bar reads "Explain analyze · statement at line N · time". Raw shows MySQL's `EXPLAIN ANALYZE` text.
 - [ ] Explain (from the menu) shows the estimates tree. Raw starts with `->`, as `FORMAT=TREE` writes it.
-- [ ] Explain analyze on `UPDATE books SET title = title WHERE id = 1` opens "Explain it without running it?". It has Explain without running and Cancel, and no Run and roll back. Enter shows the estimates, and nothing is written.
+- [ ] Explain analyze on `UPDATE books b JOIN publishers p ON p.id = b.publisher_id SET b.title = b.title` (MySQL measures multi-table writes only; a single-table `UPDATE` gets MySQL's "doesn't yet support" error in Messages) opens "Explain it without running it?". It has Explain without running and Cancel, and no Run and roll back. Enter shows the estimates, and nothing is written.
 - [ ] On a read-only connection, the same opens "This connection is read-only" with MySQL named.
 - [ ] A MariaDB connection (port 53307) has no Explain button.

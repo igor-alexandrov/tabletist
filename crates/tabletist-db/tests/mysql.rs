@@ -5438,6 +5438,41 @@ async fn a_view_named_like_a_table_of_another_database_is_not_offered_for_deleti
     assert_eq!(refused, Err(expected));
 }
 
+#[tokio::test]
+async fn mysql_s_explain_button_words_read_as_plans() {
+    use tabletist_db::plan::{Engine, Explain};
+    let Some(connection) = connect().await else {
+        return;
+    };
+    // MariaDB has no button yet (#476).
+    if on_mariadb(&connection).await {
+        return;
+    }
+    let query = "SELECT u.name FROM users u JOIN orders o ON o.user_id = u.id";
+    for how in [Explain::Analyze, Explain::Estimate] {
+        let prefix = how.prefix(Engine::MySql).unwrap();
+        let plan = mysql_plan(&connection, &format!("{prefix}{query}"))
+            .await
+            .unwrap_or_else(|| panic!("{how:?} reads as a plan"));
+        assert_eq!(plan.analyzed(), how == Explain::Analyze, "{plan:?}");
+    }
+    // Explain analyze goes read-only, as `run` sends it: a write it would
+    // run is refused, 25006. (MySQL measures multi-table writes only.)
+    let analyze = Explain::Analyze.prefix(Engine::MySql).unwrap();
+    let write = "UPDATE users u JOIN orders o ON o.user_id = u.id SET u.name = u.name";
+    let outcome = run(&connection, &format!("{analyze}{write}"), 10)
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            &outcome.results.last().unwrap().outcome,
+            StatementOutcome::Error { error: Error::Query { code: Some(code), .. }, .. }
+                if code == "25006"
+        ),
+        "{outcome:?}"
+    );
+}
+
 /// Runs `text` (setup statements, then an EXPLAIN last) and reads the last
 /// statement's rows as MySQL's plan: `None` when they are none.
 async fn mysql_plan(connection: &Connection, text: &str) -> Option<tabletist_db::plan::Plan> {
