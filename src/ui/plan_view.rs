@@ -508,7 +508,7 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
                     locale,
                     "Estimates only, nothing ran · DuckDB gives no costs: nothing weighed or marked",
                 )),
-                paint.said(gettext(locale, "EXPLAIN ANALYZE measures")),
+                paint.said(gettext(locale, "EXPLAIN (ANALYZE, FORMAT JSON) measures")),
             ),
             (false, true) => (
                 gettext(

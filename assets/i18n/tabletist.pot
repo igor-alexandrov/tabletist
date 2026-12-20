@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 08:58-0500\n"
+"POT-Creation-Date: 2026-12-20 09:12-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -8940,6 +8940,10 @@ msgstr ""
 msgid ""
 "Estimates only, nothing ran · DuckDB gives no costs: nothing weighed or "
 "marked"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN (ANALYZE, FORMAT JSON) measures"
 msgstr ""
 
 #: src/ui/plan_view.rs

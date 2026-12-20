@@ -46,18 +46,18 @@ pub(super) fn read(key: &str, text: &str) -> Option<Plan> {
             let [root] = value.as_array()?.as_slice() else {
                 return None;
             };
-            add(&mut plan, root.as_object()?, None, 0, false);
+            add(&mut plan, root.as_object()?, None, 0, false)?;
         }
         "analyzed_plan" => {
             let profile = value.as_object()?;
             let mut root = profile.get("operator")?.as_array()?.first()?.as_object()?;
-            while WRAPPERS.contains(&kind(root)) {
-                let [child] = children(root)[..] else {
+            while WRAPPERS.contains(&kind(root)?) {
+                let [child] = children(root)?[..] else {
                     return None;
                 };
                 root = child;
             }
-            add(&mut plan, root, None, 0, true);
+            add(&mut plan, root, None, 0, true)?;
             let query = profile.get("query").and_then(Value::as_object);
             plan.execution_ms = query
                 .and_then(|query| query.get("total_time")?.as_f64())
@@ -72,44 +72,51 @@ pub(super) fn read(key: &str, text: &str) -> Option<Plan> {
     Some(plan)
 }
 
-/// The operator's kind: `name` before it runs, `type` after.
-fn kind(object: &Map<String, Value>) -> &str {
+/// The operator's kind: `name` before it runs, `type` after. `None` for
+/// an object with neither: no operator, so no plan.
+fn kind(object: &Map<String, Value>) -> Option<&str> {
     object
         .get("type")
         .or_else(|| object.get("name"))
         .and_then(Value::as_str)
-        .unwrap_or("UNKNOWN")
 }
 
-fn children(object: &Map<String, Value>) -> Vec<&Map<String, Value>> {
-    object
-        .get("children")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_object)
-        .collect()
+/// The operator's children; `None` where one is not an object.
+fn children(object: &Map<String, Value>) -> Option<Vec<&Map<String, Value>>> {
+    let Some(children) = object.get("children") else {
+        return Some(Vec::new());
+    };
+    children.as_array()?.iter().map(Value::as_object).collect()
 }
 
-/// Adds `object` and its children, in pre-order.
+/// Adds `object` and its children, in pre-order. `None` where a node is
+/// no operator.
 fn add(
     plan: &mut Plan,
     object: &Map<String, Value>,
     parent: Option<usize>,
     depth: usize,
     analyzed: bool,
-) {
+) -> Option<()> {
     let index = plan.nodes.len();
-    plan.nodes.push(node(object, parent, depth, analyzed));
+    plan.nodes
+        .push(node(kind(object)?, object, parent, depth, analyzed));
     if let Some(parent) = parent {
         plan.nodes[parent].children.push(index);
     }
-    for child in children(object) {
-        add(plan, child, Some(index), depth + 1, analyzed);
+    for child in children(object)? {
+        add(plan, child, Some(index), depth + 1, analyzed)?;
     }
+    Some(())
 }
 
-fn node(object: &Map<String, Value>, parent: Option<usize>, depth: usize, analyzed: bool) -> Node {
+fn node(
+    kind: &str,
+    object: &Map<String, Value>,
+    parent: Option<usize>,
+    depth: usize,
+    analyzed: bool,
+) -> Node {
     let empty = Map::new();
     let info = object
         .get("extra_info")
@@ -177,7 +184,7 @@ fn node(object: &Map<String, Value>, parent: Option<usize>, depth: usize, analyz
         });
     }
     Node {
-        operation: spelled(kind(object)),
+        operation: spelled(kind),
         target: target(info, file_value),
         estimate,
         actual,
@@ -414,5 +421,39 @@ mod tests {
         assert_eq!(read("physical_plan", "[]"), None);
         assert_eq!(read("analyzed_plan", "{}"), None);
         assert_eq!(read("logical_plan", ESTIMATE), None);
+    }
+
+    #[test]
+    fn a_node_with_no_operator_is_no_plan_whatever_its_name() {
+        // An empty root, an empty child, a child that is no object.
+        assert_eq!(read("physical_plan", "[{}]"), None);
+        assert_eq!(
+            read(
+                "physical_plan",
+                r#"[{"name": "PROJECTION", "children": [{}]}]"#
+            ),
+            None
+        );
+        assert_eq!(
+            read(
+                "physical_plan",
+                r#"[{"name": "PROJECTION", "children": [1]}]"#
+            ),
+            None
+        );
+        assert_eq!(
+            read(
+                "analyzed_plan",
+                r#"{"operator": [{"type": "RESULT_COLLECTOR", "children": [{}]}]}"#
+            ),
+            None
+        );
+        // A name DuckDB may add later still reads.
+        let plan = read(
+            "physical_plan",
+            r#"[{"name": "NEW_THING", "children": []}]"#,
+        )
+        .unwrap();
+        assert_eq!(plan.nodes[0].operation, "New Thing");
     }
 }
