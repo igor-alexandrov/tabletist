@@ -75,6 +75,9 @@ mod env_tests;
 pub mod every_row_prompt;
 #[cfg(test)]
 mod every_row_tests;
+pub mod explain_ask;
+#[cfg(test)]
+mod explain_ask_tests;
 pub mod explain_button;
 #[cfg(test)]
 mod explain_button_tests;
@@ -396,6 +399,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .and_then(|workspace| workspace.sql_tab(prompt.id))
             .is_some();
         let asked = every_row_prompt::show(&ui.ctx().clone(), paint, prompt, editor_open);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::ExplainWrite(ask)) = &app.dialog {
+        let editor_open = app
+            .workspace(ask.tab)
+            .and_then(|workspace| workspace.sql_tab(ask.id))
+            .is_some();
+        let asked = explain_ask::show(&ui.ctx().clone(), paint, ask, editor_open);
         app.actions.extend(asked);
     }
     if let Some(Dialog::Conflict(prompt)) = &mut app.dialog {
