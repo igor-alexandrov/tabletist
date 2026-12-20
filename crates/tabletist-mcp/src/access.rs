@@ -543,6 +543,19 @@ pub(crate) async fn listing<G: Gateway>(
     found.map_err(|schema| Refused::unknown_schema(&schema))
 }
 
+/// The schemas of the connection.
+pub(crate) async fn schemas<G: Gateway>(
+    gateway: &G,
+    stop: &Stop,
+    listed: &Listed,
+) -> Result<SchemaList, Refused> {
+    discover(gateway, stop, listed, async |session, _hidden| {
+        let Schemas { names, home } = session.schemas().await?;
+        Ok(SchemaList { names, home })
+    })
+    .await
+}
+
 /// What each of `asked` is made of, in order. A name that is no table of
 /// the connection is not found, one that is hidden is hidden. At most
 /// [`MAX_TABLES`] names, each at most [`MAX_NAME_BYTES`].

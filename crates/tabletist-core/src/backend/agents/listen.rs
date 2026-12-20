@@ -421,20 +421,27 @@ async fn greet<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     if stop.is_cancelled() {
         return refuse(&mut stream, endpoint::NOT_RUNNING).await;
     }
-    if stream
-        .write_all(&endpoint::line_of(&Answer::Ok))
-        .await
-        .is_err()
-    {
+    let project = reply.cwd.as_deref().and_then(endpoint::project);
+    let client = reply.client.unwrap_or(endpoint::Client::Mcp);
+    let (answer, transport) = match client {
+        endpoint::Client::Mcp => (Answer::Ok, Transport::Stdio),
+        endpoint::Client::Cli => (
+            Answer::Cli {
+                protocol: tabletist_mcp::wire::PROTOCOL,
+            },
+            Transport::Cli,
+        ),
+    };
+    if stream.write_all(&endpoint::line_of(&answer)).await.is_err() {
         return;
     }
-    let origin = Origin {
-        transport: Transport::Stdio,
-        project: reply.cwd.as_deref().and_then(endpoint::project),
-    };
+    let origin = Origin { transport, project };
     // Boxed: the session's future is deep, too deep for the compiler to
     // lay out inside this one.
-    Box::pin(server.serve(stream, origin)).await;
+    match client {
+        endpoint::Client::Mcp => Box::pin(server.serve(stream, origin)).await,
+        endpoint::Client::Cli => Box::pin(server.serve_cli(stream, origin)).await,
+    }
     drop(held);
 }
 
@@ -521,6 +528,7 @@ mod tests {
         let reply = Reply {
             proof: endpoint::prove(key, Side::Relay, &theirs),
             cwd: Some("/home/ada/src/bookshop".into()),
+            client: None,
         };
         stream.write_all(&endpoint::line_of(&reply)).await.unwrap();
         let last = answer(&mut stream).await;

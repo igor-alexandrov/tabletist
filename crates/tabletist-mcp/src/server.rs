@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value as Json};
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{RwLock, broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -14,22 +14,36 @@ use crate::gateway::Gateway;
 use crate::log::{Entry, Log};
 use crate::refusal::Refused;
 use crate::stop::{Stop, Why};
-use crate::tools::{self, Done, Invalid};
+use crate::tools::{self, Done, Invalid, Note};
+use crate::wire;
 
 /// How an agent is connected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
     /// Through `tabletist mcp`, which the agent starts.
     Stdio,
+    /// Through a command of `tabletist`'s own (`tabletist query`): one
+    /// request, one answer. Which protocol a connection speaks says it, not
+    /// who is at the other end.
+    Cli,
 }
 
 impl Transport {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Stdio => "stdio",
+            Self::Cli => "cli",
         }
     }
 }
+
+/// What a command-line session's agent is called in the log: a label for
+/// how the calls came, never who made them.
+pub const CLI_AGENT: &str = "tabletist CLI";
+
+/// How long the command line is given to send its request once its
+/// connection is taken.
+const REQUEST_TIME: Duration = Duration::from_secs(10);
 
 /// Where a session comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,6 +282,23 @@ impl Drop for Running<'_> {
     }
 }
 
+/// A call that has begun: when it came, and its place among the session's
+/// calls until it is in the log.
+struct Begun<'a> {
+    arrived: SystemTime,
+    started: Instant,
+    /// How many of the session's calls were running before it.
+    before: usize,
+    _in_flight: tokio::sync::RwLockReadGuard<'a, ()>,
+    _running: Running<'a>,
+}
+
+/// How a call ended, for the log: its answer's size, or its refusal.
+enum Ended<'a> {
+    Answered(usize),
+    Refused(&'a Refused),
+}
+
 /// The MCP server. A clone is the same server.
 ///
 /// Nothing in it listens: whoever has a transport an agent is on the other
@@ -322,10 +353,84 @@ impl<G: Gateway> Server<G> {
     where
         T: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
+        let (live, open) = self.open_session(origin, None);
+        crate::protocol::serve(self.clone(), live.clone(), io).await;
+        // Nobody is there to read an answer now.
+        live.stop.end(Why::Client);
+        let _ = live.in_flight.write().await;
+        drop(open);
+    }
+
+    /// Serves one command line on `io`: reads its request, a line of
+    /// [`wire::Request`], answers it with a line of [`wire::Response`], and
+    /// closes. The command line's end, or any byte more from it, stops the
+    /// call, as an MCP client's end does. It returns when the call is in
+    /// the log.
+    pub async fn serve_cli<T>(&self, io: T, origin: Origin)
+    where
+        T: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    {
+        let (live, open) = self.open_session(origin, Some(CLI_AGENT));
+        let (reader, mut writer) = tokio::io::split(io);
+        let mut reader = tokio::io::BufReader::new(reader);
+        let read = tokio::select! {
+            biased;
+            () = live.stop.ended() => None,
+            read = tokio::time::timeout(REQUEST_TIME, read_line(&mut reader)) => Some(read),
+        };
+        let response = match read {
+            // Stopped, or gone, before it asked: nothing to answer.
+            None | Some(Ok(Ok(None))) => None,
+            Some(Ok(Ok(Some(line)))) => match serde_json::from_slice::<wire::Request>(&line) {
+                Ok(request) => {
+                    // Its end, or anything more it sends, is that it is gone.
+                    let gone = CancellationToken::new();
+                    // Boxed, as an MCP session is: the call's future is
+                    // deep, too deep to lay out on a thread's stack.
+                    let mut call = Box::pin(self.cli_call(&live, &request, &gone));
+                    let mut more = [0u8; 1];
+                    Some(tokio::select! {
+                        response = &mut call => response,
+                        _ = reader.read(&mut more) => {
+                            gone.cancel();
+                            call.await
+                        }
+                    })
+                }
+                // Its words go nowhere: anything may send them.
+                Err(_) => Some(wire::Response::Refused {
+                    code: crate::refusal::code::INVALID_ARGUMENTS.to_owned(),
+                    message: "Tabletist could not read the command's request. Run the same \
+                              version of tabletist as the app."
+                        .to_owned(),
+                }),
+            },
+            Some(_) => None,
+        };
+        if let Some(response) = response {
+            let mut line = serde_json::to_vec(&response).unwrap_or_default();
+            line.push(b'\n');
+            // Nobody may be reading.
+            let _ = writer.write_all(&line).await;
+            let _ = writer.flush().await;
+            let _ = writer.shutdown().await;
+        }
+        live.stop.end(Why::Client);
+        let _ = live.in_flight.write().await;
+        drop(open);
+    }
+
+    /// A new session, among the open ones until the guard is dropped.
+    /// `agent` names it now, where its protocol says who it is.
+    fn open_session(&self, origin: Origin, agent: Option<&str>) -> (Arc<Live>, Open<G>) {
+        let named = OnceLock::new();
+        if let Some(agent) = agent {
+            let _ = named.set(agent.to_owned());
+        }
         let live = Arc::new(Live {
             id: uuid::Uuid::new_v4().to_string(),
             origin,
-            agent: OnceLock::new(),
+            agent: named,
             connected_at: SystemTime::now(),
             calls: AtomicU64::new(0),
             stop: self.inner.stop.child(),
@@ -340,11 +445,7 @@ impl<G: Gateway> Server<G> {
             server: self.clone(),
             live: live.clone(),
         };
-        crate::protocol::serve(self.clone(), live.clone(), io).await;
-        // Nobody is there to read an answer now.
-        live.stop.end(Why::Client);
-        let _ = live.in_flight.write().await;
-        drop(open);
+        (live, open)
     }
 
     /// Told when what [`Server::open_sessions`] says has changed: a
@@ -394,6 +495,49 @@ impl<G: Gateway> Server<G> {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Counts a call of `live`'s in, and notes the connection it names.
+    async fn begin<'a>(&self, live: &'a Live, connection: Option<&str>) -> Begun<'a> {
+        let arrived = SystemTime::now();
+        let started = Instant::now();
+        let in_flight = live.in_flight.read().await;
+        let (running, before) = Running::count(&live.running);
+        // The session works where the call names, from the moment it comes:
+        // a call that runs for seconds is there the while.
+        let named = connection.and_then(|name| {
+            self.inner
+                .gateway
+                .connections()
+                .into_iter()
+                .find(|listed| listed.name == name)
+                .map(|listed| listed.id)
+        });
+        live.called(arrived, named.as_deref());
+        Begun {
+            arrived,
+            started,
+            before,
+            _in_flight: in_flight,
+            _running: running,
+        }
+    }
+
+    /// Runs `work` with a stop of its own, which `cancelled` ends: the
+    /// client's cancel of this call, or its end.
+    async fn guarded<T>(
+        stop: &Stop,
+        cancelled: &CancellationToken,
+        work: impl std::future::Future<Output = T>,
+    ) -> T {
+        tokio::pin!(work);
+        tokio::select! {
+            done = &mut work => done,
+            () = cancelled.cancelled() => {
+                stop.end(Why::Client);
+                work.await
+            }
+        }
+    }
+
     /// Runs one call of `live`'s and writes it to the log. `cancelled` is
     /// the client's own cancel of this call.
     pub(crate) async fn call(
@@ -403,24 +547,9 @@ impl<G: Gateway> Server<G> {
         arguments: &Map<String, Json>,
         cancelled: &CancellationToken,
     ) -> Result<Reply, Invalid> {
-        let arrived = SystemTime::now();
-        let started = Instant::now();
-        let _in_flight = live.in_flight.read().await;
-        let (_running, before) = Running::count(&live.running);
-        // The session works where the call names, from the moment it comes:
-        // a call that runs for seconds is there the while.
-        let named = arguments
-            .get("connection")
-            .and_then(Json::as_str)
-            .and_then(|name| {
-                self.inner
-                    .gateway
-                    .connections()
-                    .into_iter()
-                    .find(|listed| listed.name == name)
-            })
-            .map(|listed| listed.id);
-        live.called(arrived, named.as_deref());
+        let begun = self
+            .begin(live, arguments.get("connection").and_then(Json::as_str))
+            .await;
         let stop = live.stop.child();
         let refuse = |refused: Refused| {
             known(name).map(|()| Done {
@@ -431,32 +560,86 @@ impl<G: Gateway> Server<G> {
         let done = match live.stop.why() {
             // A session that was stopped is given nothing more.
             Some(why) => refuse(Refused::session_ended(why)),
-            None if before >= MAX_CALLS_AT_ONCE => refuse(Refused::too_many_calls()),
+            None if begun.before >= MAX_CALLS_AT_ONCE => refuse(Refused::too_many_calls()),
             None => {
-                let work = tools::call(&self.inner.gateway, &stop, name, arguments);
-                tokio::pin!(work);
-                tokio::select! {
-                    done = &mut work => done,
-                    () = cancelled.cancelled() => {
-                        stop.end(Why::Client);
-                        work.await
-                    }
-                }
+                // Boxed: a tool's future holds a connect of every engine,
+                // and inline it would make each session's that much
+                // larger.
+                let work = Box::pin(tools::call(&self.inner.gateway, &stop, name, arguments));
+                Self::guarded(&stop, cancelled, work).await
             }
         }?;
-        live.calls.fetch_add(1, Ordering::Relaxed);
         let Done { answer, note } = done;
-        let named = note.connection.as_ref().map(|(id, _)| id.as_str());
-        live.called(arrived, named);
         let reply = match answer {
             // A map of JSON values is always written.
             Ok(json) => Reply::Answer(serde_json::to_string(&json).unwrap_or_default()),
             Err(refused) => Reply::Refused(refused),
         };
-        let took = note.took.unwrap_or_else(|| started.elapsed());
-        let (result, code, message, bytes) = match &reply {
-            Reply::Answer(text) => ("ok", None, None, Some(text.len())),
-            Reply::Refused(refused) => (
+        let ended = match &reply {
+            Reply::Answer(text) => Ended::Answered(text.len()),
+            Reply::Refused(refused) => Ended::Refused(refused),
+        };
+        self.record(live, begun, name, note, ended).await;
+        Ok(reply)
+    }
+
+    /// Runs one command-line request of `live`'s and writes it to the log.
+    /// `cancelled` is the command line's end.
+    async fn cli_call(
+        &self,
+        live: &Live,
+        request: &wire::Request,
+        cancelled: &CancellationToken,
+    ) -> wire::Response {
+        let begun = self.begin(live, request.connection()).await;
+        let stop = live.stop.child();
+        let (answer, note) = match live.stop.why() {
+            Some(why) => (Err(Refused::session_ended(why)), Note::default()),
+            None => {
+                let work = Box::pin(crate::cli::run(&self.inner.gateway, &stop, request));
+                Self::guarded(&stop, cancelled, work).await
+            }
+        };
+        let response = match answer {
+            Ok(response) => response,
+            Err(refused) => {
+                let ended = Ended::Refused(&refused);
+                self.record(live, begun, request.operation(), note, ended)
+                    .await;
+                return wire::Response::Refused {
+                    code: refused.code.to_owned(),
+                    message: refused.message,
+                };
+            }
+        };
+        let bytes = serde_json::to_vec(&response).map_or(0, |line| line.len());
+        self.record(
+            live,
+            begun,
+            request.operation(),
+            note,
+            Ended::Answered(bytes),
+        )
+        .await;
+        response
+    }
+
+    /// Writes a call that ended to the log, and tells who listens.
+    async fn record(
+        &self,
+        live: &Live,
+        begun: Begun<'_>,
+        name: &str,
+        note: Note,
+        ended: Ended<'_>,
+    ) {
+        live.calls.fetch_add(1, Ordering::Relaxed);
+        let named = note.connection.as_ref().map(|(id, _)| id.as_str());
+        live.called(begun.arrived, named);
+        let took = note.took.unwrap_or_else(|| begun.started.elapsed());
+        let (result, code, message, bytes) = match ended {
+            Ended::Answered(bytes) => ("ok", None, None, Some(bytes)),
+            Ended::Refused(refused) => (
                 refused.result(),
                 Some(refused.code),
                 Some(refused.for_the_log().to_owned()),
@@ -471,7 +654,7 @@ impl<G: Gateway> Server<G> {
         let (connection_id, connection) = note.connection.unzip();
         let agent = live.agent.get().map_or(UNNAMED, String::as_str).to_owned();
         let mut call = Call {
-            at: arrived,
+            at: begun.arrived,
             session: live.id.clone(),
             agent: agent.clone(),
             connection: connection_id.clone(),
@@ -490,7 +673,7 @@ impl<G: Gateway> Server<G> {
             took,
         };
         let entry = Entry {
-            at_ms: millis(arrived.duration_since(UNIX_EPOCH).unwrap_or_default()),
+            at_ms: millis(begun.arrived.duration_since(UNIX_EPOCH).unwrap_or_default()),
             session: live.id.clone(),
             agent,
             project: live.origin.project.clone(),
@@ -520,8 +703,34 @@ impl<G: Gateway> Server<G> {
         }
         // Nobody may be listening.
         let _ = self.inner.calls.send(call);
-        Ok(reply)
+        drop(begun);
     }
+}
+
+/// Reads one line of the command line's, at most
+/// [`crate::protocol::MAX_MESSAGE_BYTES`]: `None` where it ended before a
+/// byte.
+async fn read_line<R: tokio::io::AsyncBufRead + Unpin>(
+    from: &mut R,
+) -> std::io::Result<Option<Vec<u8>>> {
+    use tokio::io::AsyncBufReadExt;
+    let mut line = Vec::new();
+    let limit = crate::protocol::MAX_MESSAGE_BYTES as u64;
+    let read = (&mut *from)
+        .take(limit + 1)
+        .read_until(b'\n', &mut line)
+        .await?;
+    if read == 0 {
+        return Ok(None);
+    }
+    if line.last() != Some(&b'\n') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "the request is cut short, or too long",
+        ));
+    }
+    line.pop();
+    Ok(Some(line))
 }
 
 /// Whether there is a tool of this name.

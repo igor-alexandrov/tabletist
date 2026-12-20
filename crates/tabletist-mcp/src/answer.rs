@@ -307,6 +307,13 @@ pub fn bound(answer: &Answer, max_bytes: usize) -> Result<Rows, TooWide> {
     })
 }
 
+impl Rows {
+    /// The answer's JSON, as `run_query` gives it.
+    pub fn json(&self) -> Map<String, Json> {
+        json(self)
+    }
+}
+
 /// `rows` as an MCP answer's JSON.
 pub fn json(rows: &Rows) -> Map<String, Json> {
     let mut json = Map::new();

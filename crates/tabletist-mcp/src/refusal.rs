@@ -66,6 +66,15 @@ impl Refused {
         }
     }
 
+    /// The same refusal, its sentence said otherwise; what the log keeps
+    /// in its place, where it keeps another, stays.
+    pub(crate) fn reworded(self, say: impl FnOnce(&str) -> String) -> Self {
+        Self {
+            message: say(&self.message),
+            ..self
+        }
+    }
+
     /// The sentence as the log keeps it.
     pub(crate) fn for_the_log(&self) -> &str {
         self.logged.as_deref().unwrap_or(&self.message)

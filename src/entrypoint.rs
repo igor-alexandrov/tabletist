@@ -2,11 +2,21 @@
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
 /// Command-line flags.
 #[derive(Debug, Parser)]
-#[command(name = "tabletist", version, about = "A native database client")]
+#[command(
+    name = "tabletist",
+    version,
+    about = "A native database client",
+    after_help = "Without a command, Tabletist opens its window. The commands read the \
+                  connections you open to agents, through the running Tabletist, with an \
+                  agent's rights: turn agents on in Settings first. Exit codes: 0 success, 1 \
+                  internal, 2 invalid arguments, 3 Tabletist unavailable, 4 unknown \
+                  connection, 5 refused, 6 query failed, 7 timeout, 8 cancelled, 9 connection \
+                  unavailable, 130 interrupted."
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Sub>,
@@ -38,6 +48,211 @@ pub enum Sub {
         #[arg(long, hide = true)]
         endpoint: Option<PathBuf>,
     },
+    /// List the connections you may read: their names, engines and limits.
+    Connections {
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Show what you may do on a connection, and its limits.
+    Capabilities {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// List a connection's schemas.
+    Schemas {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// List the tables and views of a schema: the connection's own without --schema.
+    Tables {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// The schema to list.
+        #[arg(long)]
+        schema: Option<String>,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Describe a table or view: its columns, keys and indexes.
+    Describe {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// The table, or schema.table for one of another schema.
+        table: String,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Run one statement that reads, with its values bound as parameters.
+    #[command(
+        group(ArgGroup::new("input").required(true).args(["sql", "file", "stdin"])),
+        after_help = "Examples:\n  tabletist query Bookshop 'SELECT count(*) FROM orders'\n  \
+                      tabletist query Bookshop 'SELECT * FROM orders WHERE id = $1' --params '[42]'\n  \
+                      tabletist query Bookshop --file report.sql --format csv\n  \
+                      echo 'SELECT 1' | tabletist query Bookshop --stdin"
+    )]
+    Query {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// The statement: one SELECT, WITH, VALUES or EXPLAIN of one.
+        sql: Option<String>,
+        /// Read the statement from this file.
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// Read the statement from standard input.
+        #[arg(long)]
+        stdin: bool,
+        /// The statement's parameters, as a JSON array: '[42, "Dune", null]'.
+        #[arg(long, value_name = "JSON")]
+        params: Option<String>,
+        /// Return at most this many rows (never more than the connection allows).
+        #[arg(long, value_name = "ROWS", value_parser = clap::value_parser!(u32).range(1..))]
+        limit: Option<u32>,
+        /// Stop the statement after this many seconds (never later than the connection allows).
+        #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
+        timeout: Option<u64>,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Print a shell's completion script for these commands.
+    Completions {
+        /// bash, zsh, fish, powershell or elvish.
+        shell: clap_complete::Shell,
+    },
+}
+
+/// What every command that reads takes.
+#[derive(Debug, Args)]
+pub struct Common {
+    /// How to write the answer. Default: table on a terminal, json otherwise.
+    #[arg(long, value_enum)]
+    format: Option<FormatArg>,
+    /// The folder of the app's socket and key, for tests.
+    #[arg(long, hide = true)]
+    endpoint: Option<PathBuf>,
+}
+
+/// `--format`.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum FormatArg {
+    Table,
+    Json,
+    Jsonl,
+    Csv,
+}
+
+impl From<FormatArg> for crate::cli::Format {
+    fn from(format: FormatArg) -> Self {
+        match format {
+            FormatArg::Table => Self::Table,
+            FormatArg::Json => Self::Json,
+            FormatArg::Jsonl => Self::Jsonl,
+            FormatArg::Csv => Self::Csv,
+        }
+    }
+}
+
+/// `--timeout`: whole or fractional seconds, more than none, as
+/// milliseconds.
+fn parse_seconds(text: &str) -> Result<u64, String> {
+    let seconds: f64 = text
+        .trim()
+        .parse()
+        .map_err(|_| format!("not a number of seconds: {text:?}"))?;
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return Err("the timeout is more than 0 seconds".into());
+    }
+    let millis = (seconds * 1_000.0).ceil();
+    Ok(if millis >= u64::MAX as f64 {
+        u64::MAX
+    } else {
+        millis as u64
+    })
+}
+
+/// Runs a command of `tabletist`'s own, before the logger, the settings
+/// and the window: none of them is needed, and stdout is the answer's.
+fn command(sub: Sub) -> std::process::ExitCode {
+    use crate::cli::{Invocation, Source};
+    use tabletist_mcp::wire::Request;
+    let invocation = |request: Request, common: Common| Invocation {
+        request,
+        format: common.format.map(Into::into),
+        endpoint: common.endpoint,
+    };
+    let invocation = match sub {
+        Sub::Mcp { endpoint } => return crate::relay::main(endpoint),
+        Sub::Completions { shell } => {
+            let mut stdout = std::io::stdout();
+            clap_complete::generate(shell, &mut Cli::command(), "tabletist", &mut stdout);
+            return std::process::ExitCode::SUCCESS;
+        }
+        Sub::Connections { common } => invocation(Request::Connections, common),
+        Sub::Capabilities { connection, common } => {
+            invocation(Request::Capabilities { connection }, common)
+        }
+        Sub::Schemas { connection, common } => invocation(Request::Schemas { connection }, common),
+        Sub::Tables {
+            connection,
+            schema,
+            common,
+        } => invocation(Request::Tables { connection, schema }, common),
+        Sub::Describe {
+            connection,
+            table,
+            common,
+        } => invocation(Request::Describe { connection, table }, common),
+        Sub::Query {
+            connection,
+            sql,
+            file,
+            stdin,
+            params,
+            limit,
+            timeout,
+            common,
+        } => {
+            let format = common.format.map(Into::into).unwrap_or_else(|| {
+                use std::io::IsTerminal;
+                crate::cli::Format::default_for(std::io::stdout().is_terminal())
+            });
+            // clap lets exactly one of the three through.
+            let source = match (sql, file, stdin) {
+                (Some(sql), _, _) => Source::Text(sql),
+                (None, Some(file), _) => Source::File(file),
+                (None, None, _) => Source::Stdin,
+            };
+            let read =
+                crate::cli::statement(source, &mut std::io::stdin().lock()).and_then(|sql| {
+                    let params = match params {
+                        Some(text) => crate::cli::params(&text)?,
+                        None => Vec::new(),
+                    };
+                    Ok((sql, params))
+                });
+            let (sql, params) = match read {
+                Ok(read) => read,
+                Err(failed) => return crate::cli::failed(format, &failed),
+            };
+            let asked = tabletist_mcp::Asked {
+                rows: limit,
+                timeout_ms: timeout,
+            };
+            invocation(
+                Request::Query {
+                    connection,
+                    sql,
+                    params,
+                    asked,
+                },
+                common,
+            )
+        }
+    };
+    crate::cli::main(invocation)
 }
 
 fn parse_size(text: &str) -> Result<[f32; 2], String> {
@@ -71,10 +286,12 @@ pub fn run() -> std::process::ExitCode {
     let launch = fastframe_update::intercept(&crate::update::CONFIG);
     let cli = Cli::parse_from(&launch.arguments);
     // Before the logger, the settings and the window: the relay writes
-    // nothing but the protocol to stdout and shows no dialog.
-    if let Some(Sub::Mcp { endpoint }) = cli.command {
-        return crate::relay::main(endpoint);
-    }
+    // nothing but the protocol to stdout and shows no dialog, and a
+    // command writes nothing but its answer.
+    let cli = match cli.command {
+        Some(sub) => return command(sub),
+        None => cli,
+    };
     match main(cli, launch) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {

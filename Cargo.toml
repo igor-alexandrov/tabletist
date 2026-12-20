@@ -42,8 +42,13 @@ path = "src/main.rs"
 [dependencies]
 # Errors at the binary edge (startup, eframe) where callers only report them.
 anyhow = "1"
-# Command-line flags: --verbose and the demo/screenshot flags.
+# Command-line flags: --verbose and the demo/screenshot flags, and the
+# commands (`tabletist query`, …).
 clap = { version = "4.5", features = ["derive"] }
+# `tabletist completions <shell>`: the completion scripts for bash, zsh,
+# fish and PowerShell, written from the commands clap knows, so they never
+# fall behind them. New: it depends on clap alone.
+clap_complete = "4.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"

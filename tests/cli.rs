@@ -509,3 +509,562 @@ mod mcp {
         assert_eq!(message, tabletist::endpoint::NOT_RUNNING);
     }
 }
+
+#[test]
+fn the_commands_are_listed_and_query_says_its_inputs() {
+    let help = tabletist().arg("--help").output().expect("run tabletist");
+    assert!(help.status.success());
+    let said = String::from_utf8_lossy(&help.stdout);
+    for command in [
+        "connections",
+        "capabilities",
+        "schemas",
+        "tables",
+        "describe",
+        "query",
+        "completions",
+        "mcp",
+    ] {
+        assert!(said.contains(command), "{command}: {said}");
+    }
+    let query = tabletist()
+        .args(["query", "--help"])
+        .output()
+        .expect("run tabletist");
+    let said = String::from_utf8_lossy(&query.stdout);
+    for option in [
+        "--file",
+        "--stdin",
+        "--params",
+        "--limit",
+        "--timeout",
+        "--format",
+    ] {
+        assert!(said.contains(option), "{option}: {said}");
+    }
+}
+
+#[test]
+fn a_query_takes_its_statement_from_one_place_and_says_so_otherwise() {
+    let dir = tempfile::tempdir().unwrap();
+    let endpoint = dir.path().join("run");
+    for arguments in [
+        // None.
+        &["query", "Bookshop"][..],
+        // Two.
+        &["query", "Bookshop", "SELECT 1", "--stdin"],
+        &["query", "Bookshop", "--file", "a.sql", "--stdin"],
+        // A limit of nothing, and a time of nothing.
+        &["query", "Bookshop", "SELECT 1", "--limit", "0"],
+        &["query", "Bookshop", "SELECT 1", "--timeout", "0"],
+        &["query", "Bookshop", "SELECT 1", "--format", "xml"],
+    ] {
+        let output = tabletist()
+            .args(arguments)
+            .arg("--endpoint")
+            .arg(&endpoint)
+            .output()
+            .expect("run tabletist");
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+        assert!(output.stdout.is_empty(), "{arguments:?}");
+    }
+    // Parameters that are no JSON array: said as JSON, on stderr.
+    let output = tabletist()
+        .args([
+            "query", "Bookshop", "SELECT ?", "--params", "{", "--format", "json",
+        ])
+        .arg("--endpoint")
+        .arg(&endpoint)
+        .output()
+        .expect("run tabletist");
+    assert_eq!(output.status.code(), Some(2));
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "invalid_params");
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn without_the_app_a_command_says_so_and_ends_with_its_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = tabletist()
+        .args(["connections", "--format", "json", "--endpoint"])
+        .arg(dir.path().join("run"))
+        .output()
+        .expect("run tabletist");
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stdout.is_empty());
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "not_running");
+    let output = tabletist()
+        .args(["connections", "--format", "table", "--endpoint"])
+        .arg(dir.path().join("run"))
+        .output()
+        .expect("run tabletist");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        said.starts_with("tabletist: Tabletist is not running")
+            && said.ends_with("(not_running)\n"),
+        "{said}"
+    );
+}
+
+#[test]
+fn each_shell_gets_its_completions() {
+    for (shell, says) in [
+        ("bash", "_tabletist()"),
+        ("zsh", "#compdef tabletist"),
+        ("fish", "complete -c tabletist"),
+        ("powershell", "Register-ArgumentCompleter"),
+    ] {
+        let output = tabletist()
+            .args(["completions", shell])
+            .output()
+            .expect("run tabletist");
+        assert!(output.status.success(), "{shell}");
+        let script = String::from_utf8_lossy(&output.stdout);
+        assert!(script.contains(says), "{shell}");
+        assert!(script.contains("query"), "{shell}");
+    }
+}
+
+/// The commands against the app's agent server, run as a person or a
+/// script runs them.
+#[cfg(any(unix, windows))]
+mod command_line {
+    use std::io::{Read, Write};
+    use std::path::PathBuf;
+    use std::process::{Output, Stdio};
+    use std::time::{Duration, Instant};
+
+    use serde_json::{Value, json};
+    use tabletist::backend::{
+        AgentsCommand, AgentsEvent, Backend, Command, Event, Waker, agentable,
+    };
+    use tabletist::connections::{
+        AgentAccess, Agents, ConnectionId, PasswordMode, SavedConnection,
+    };
+    use tabletist::env::Environment;
+    use tabletist::secrets::Keyring;
+    use tabletist_db::{ConnectSpec, HostKeys};
+
+    use super::tabletist;
+
+    const WAIT: Duration = Duration::from_secs(20);
+
+    /// The app, serving one Bookshop to agents, and where it listens.
+    struct Served {
+        backend: Backend,
+        dir: tempfile::TempDir,
+    }
+
+    impl Served {
+        fn start() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let database = dir.path().join("shop.db");
+            tabletist_db::fixtures::write_sqlite_bookshop(&database).unwrap();
+            let connection = SavedConnection {
+                id: ConnectionId("shop".into()),
+                name: "Bookshop".into(),
+                group: None,
+                environment: Environment::Dev,
+                read_only: None,
+                password: PasswordMode::None,
+                ssh_secret: PasswordMode::None,
+                password_command: Vec::new(),
+                spec: ConnectSpec::sqlite(database),
+                agents: Agents {
+                    access: AgentAccess::Read,
+                    ..Agents::default()
+                },
+            };
+            let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+            backend.send(Command::Agents(AgentsCommand::Policy {
+                connections: agentable(&[connection]),
+                host_keys: HostKeys::default(),
+            }));
+            backend.send(Command::Agents(AgentsCommand::Start {
+                log: dir.path().join("agents.sqlite3"),
+                log_days: 30,
+                endpoint: Some(dir.path().join("run")),
+            }));
+            let deadline = Instant::now() + WAIT;
+            'started: loop {
+                for event in backend.poll() {
+                    match event {
+                        Event::Agents(AgentsEvent::Started { .. }) => break 'started,
+                        Event::Agents(AgentsEvent::Failed(why)) => panic!("{why}"),
+                        _ => {}
+                    }
+                }
+                assert!(Instant::now() < deadline, "the server did not start");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Self { backend, dir }
+        }
+
+        fn endpoint(&self) -> PathBuf {
+            self.dir.path().join("run")
+        }
+
+        fn command(&self, arguments: &[&str]) -> std::process::Command {
+            let mut command = tabletist();
+            command
+                .args(arguments)
+                .arg("--endpoint")
+                .arg(self.endpoint());
+            command
+        }
+
+        fn run(&self, arguments: &[&str]) -> Output {
+            self.command(arguments).output().expect("run tabletist")
+        }
+
+        /// The calls in the log, the newest first, once there are `count`.
+        fn logged(&self, count: usize) -> Vec<tabletist_mcp::Entry> {
+            let path = self.dir.path().join("agents.sqlite3");
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let deadline = Instant::now() + WAIT;
+            loop {
+                let calls = runtime.block_on(async {
+                    tabletist_mcp::Log::open_to_read(&path)
+                        .unwrap()
+                        .unwrap()
+                        .latest(100)
+                        .await
+                        .unwrap()
+                });
+                if calls.len() >= count || Instant::now() > deadline {
+                    return calls;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    impl Served {
+        /// Waits until a command's session has made a call.
+        #[cfg(unix)]
+        fn wait_for_a_call(&mut self) {
+            let deadline = Instant::now() + WAIT;
+            loop {
+                for event in self.backend.poll() {
+                    if let Event::Agents(AgentsEvent::Sessions(open)) = event
+                        && open.iter().any(|session| {
+                            session.transport == tabletist_mcp::Transport::Cli
+                                && session.last_call_at.is_some()
+                        })
+                    {
+                        return;
+                    }
+                }
+                assert!(Instant::now() < deadline, "no command called");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    impl Drop for Served {
+        fn drop(&mut self) {
+            self.backend.send(Command::Agents(AgentsCommand::Stop));
+        }
+    }
+
+    fn json_of(output: &Output) -> Value {
+        assert!(
+            output.status.success(),
+            "{:?}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    #[test]
+    fn a_script_reads_the_bookshop_in_every_format() {
+        let served = Served::start();
+        // Not a terminal: JSON, unasked.
+        let listed = json_of(&served.run(&["connections"]));
+        assert_eq!(listed["connections"][0]["name"], "Bookshop · dev");
+        assert_eq!(
+            listed["connections"][0]["limits"],
+            json!({ "rows": 500, "timeout_seconds": 10 })
+        );
+        let tables = json_of(&served.run(&["tables", "Bookshop · dev"]));
+        assert_eq!(tables["schema"], "main");
+        let described = json_of(&served.run(&["describe", "Bookshop · dev", "books"]));
+        assert_eq!(described["name"], "books");
+        assert_eq!(described["primary_key"], json!(["id"]));
+
+        // Bound, never written into the statement.
+        let read = json_of(&served.run(&[
+            "query",
+            "Bookshop · dev",
+            "SELECT id, title FROM books WHERE title = ?",
+            "--params",
+            r#"["Lanterns"]"#,
+        ]));
+        assert_eq!(read["rows"], json!([[3, "Lanterns"]]));
+        assert_eq!(read["columns"][0]["kind"], "numeric");
+        let quoted = json_of(&served.run(&[
+            "query",
+            "Bookshop · dev",
+            "SELECT count(*) FROM books WHERE title = ?",
+            "--params",
+            r#"["x' OR '1'='1"]"#,
+        ]));
+        assert_eq!(quoted["rows"], json!([[0]]));
+
+        // From a file, and from stdin.
+        let file = served.dir.path().join("report.sql");
+        std::fs::write(&file, "SELECT 'é' AS a, NULL AS a, '' AS b").unwrap();
+        let csv = served.run(&[
+            "query",
+            "Bookshop · dev",
+            "--file",
+            file.to_str().unwrap(),
+            "--format",
+            "csv",
+        ]);
+        assert!(csv.status.success());
+        assert_eq!(String::from_utf8_lossy(&csv.stdout), "a,a,b\né,,\"\"\n");
+        let mut child = served
+            .command(&["query", "Bookshop · dev", "--stdin", "--format", "jsonl"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"SELECT id FROM books ORDER BY id LIMIT 2")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let lines: Vec<Value> = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[1], json!([1]));
+        assert_eq!(lines[3]["row_count"], 2);
+
+        // A limit that cuts, and the table a person reads.
+        let table = served.run(&[
+            "query",
+            "Bookshop · dev",
+            "SELECT id FROM books ORDER BY id",
+            "--limit",
+            "2",
+            "--format",
+            "table",
+        ]);
+        let said = String::from_utf8_lossy(&table.stdout);
+        assert!(said.starts_with("id\n──\n 1\n 2\n(2 rows, "), "{said}");
+        assert!(said.contains("row limit"), "{said}");
+        assert!(!said.contains('\x1b'));
+
+        // Refused, with a code and the exit code that goes with it.
+        for (arguments, code, exit) in [
+            (
+                vec!["query", "Bookshop · dev", "DELETE FROM books"],
+                "not_read_only",
+                5,
+            ),
+            (
+                vec!["query", "Nothing", "SELECT 1"],
+                "unknown_connection",
+                4,
+            ),
+            (
+                vec!["describe", "Bookshop · dev", "nothing"],
+                "unknown_table",
+                4,
+            ),
+            (
+                vec!["query", "Bookshop · dev", "SELECT * FROM nothing"],
+                "query_failed",
+                6,
+            ),
+        ] {
+            let output = served.run(&arguments);
+            assert_eq!(output.status.code(), Some(exit), "{arguments:?}");
+            assert!(output.stdout.is_empty(), "{arguments:?}");
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["error"]["code"], code, "{arguments:?}");
+        }
+        let logged = served.logged(12);
+        assert!(logged.iter().all(|entry| entry.transport == "cli"));
+        let bound = logged
+            .iter()
+            .find(|entry| entry.params.as_deref() == Some(r#"["Lanterns"]"#))
+            .unwrap();
+        assert_eq!(bound.result, "ok");
+    }
+
+    #[test]
+    fn a_reader_that_stops_early_ends_the_command_quietly() {
+        let served = Served::start();
+        // Far more than a pipe holds before its reader reads.
+        let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n \
+                   WHERE i < 400) SELECT i, printf('%.400c', 'x') FROM n";
+        let mut child = served
+            .command(&["query", "Bookshop · dev", sql, "--format", "csv"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut first = [0u8; 16];
+        stdout.read_exact(&mut first).unwrap();
+        drop(stdout);
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(!said.contains("panicked"), "{said}");
+    }
+
+    /// How long a command takes against a running app, beside the
+    /// program's own start (`--version`) and an MCP client's session
+    /// through `tabletist mcp`. Run by hand, in release:
+    /// `cargo test --release --test cli -- --ignored --nocapture measure`.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn measure_the_command_line() {
+        use std::io::BufRead;
+        let served = Served::start();
+        let runs = 30;
+        let timed = |what: &str, run: &mut dyn FnMut()| {
+            run();
+            let mut took: Vec<Duration> = (0..runs)
+                .map(|_| {
+                    let started = Instant::now();
+                    run();
+                    started.elapsed()
+                })
+                .collect();
+            took.sort();
+            let ms = |at: usize| took[at].as_secs_f64() * 1_000.0;
+            println!(
+                "{what:<44} median {:>6.1} ms   p90 {:>6.1} ms   min {:>6.1} ms",
+                ms(runs / 2),
+                ms(runs * 9 / 10),
+                ms(0)
+            );
+        };
+        timed("tabletist --version", &mut || {
+            assert!(
+                tabletist()
+                    .arg("--version")
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
+        });
+        timed("tabletist connections --format json", &mut || {
+            assert!(
+                served
+                    .run(&["connections", "--format", "json"])
+                    .status
+                    .success()
+            );
+        });
+        timed("tabletist describe books --format json", &mut || {
+            let output = served.run(&["describe", "Bookshop · dev", "books", "--format", "json"]);
+            assert!(output.status.success());
+        });
+        timed("tabletist query count(*) --format json", &mut || {
+            let output = served.run(&[
+                "query",
+                "Bookshop · dev",
+                "SELECT count(*) FROM books",
+                "--format",
+                "json",
+            ]);
+            assert!(output.status.success());
+        });
+        timed("tabletist query 500 rows --format csv", &mut || {
+            let output = served.run(&[
+                "query",
+                "Bookshop · dev",
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500) \
+                 SELECT i, printf('%.100c', 'x') FROM n",
+                "--format",
+                "csv",
+            ]);
+            assert!(output.status.success());
+        });
+        timed("tabletist mcp: initialize + run_query", &mut || {
+            let mut child = tabletist()
+                .args(["mcp", "--endpoint"])
+                .arg(served.endpoint())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+            let messages = [
+                json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                    "protocolVersion": "2025-11-25", "capabilities": {},
+                    "clientInfo": { "name": "measure", "version": "1" } } }),
+                json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+                json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+                    "name": "run_query", "arguments": {
+                        "connection": "Bookshop · dev", "sql": "SELECT count(*) FROM books" } } }),
+            ];
+            for message in messages {
+                writeln!(stdin, "{message}").unwrap();
+                if message.get("id").is_some() {
+                    lines.next().unwrap().unwrap();
+                }
+            }
+            drop(stdin);
+            child.wait().unwrap();
+        });
+    }
+
+    /// Ctrl+C: the command ends with 130, and the app stops the statement.
+    #[cfg(unix)]
+    #[test]
+    fn an_interrupted_query_is_stopped_at_the_database() {
+        let mut served = Served::start();
+        let tables: Vec<String> = (1..=6).map(|n| format!("order_items t{n}")).collect();
+        let sum: Vec<String> = (1..=6).map(|n| format!("t{n}.quantity")).collect();
+        let slow = format!(
+            "SELECT count(*) FROM {} WHERE {} < 0",
+            tables.join(", "),
+            sum.join(" + ")
+        );
+        let child = served
+            .command(&["query", "Bookshop · dev", &slow])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Once the app has the command's call: the statement takes minutes.
+        served.wait_for_a_call();
+        let interrupted = std::process::Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(interrupted.success());
+        let started = Instant::now();
+        let output = child.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(130),
+            "{:?}: {said}",
+            output.status
+        );
+        let error: Value = serde_json::from_str(&said).unwrap();
+        assert_eq!(error["error"]["code"], "cancelled");
+        assert!(output.stdout.is_empty());
+        let logged = served.logged(1);
+        assert_eq!(logged[0].tool, "run_query");
+        assert_eq!(logged[0].result, "cancelled");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+}
