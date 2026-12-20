@@ -5452,7 +5452,12 @@ async fn mysql_plan(connection: &Connection, text: &str) -> Option<tabletist_db:
     else {
         panic!("{text}: {:?}", last.outcome);
     };
-    match tabletist_db::plan::read_result(tabletist_db::Dialect::MySql, columns, rows, *truncated) {
+    match tabletist_db::plan::read_result(
+        Some(tabletist_db::plan::Engine::MySql),
+        columns,
+        rows,
+        *truncated,
+    ) {
         tabletist_db::plan::ResultPlan::Plan { plan, .. } => Some(plan),
         _ => None,
     }
