@@ -1391,15 +1391,25 @@ fn mysql_cell(text: &str) -> StatementOutcome {
 /// A SQL editor on MySQL in `look` that ran a typed EXPLAIN and got
 /// `plan`, with Results holding the keys.
 fn ran_on_mysql(look: Look, plan: StatementOutcome) -> (Harness, ConnTabId) {
+    ran_on(look, "MySQL 8.4.3", "EXPLAIN ANALYZE SELECT 1", plan)
+}
+
+/// `plan` as a MariaDB server's answer to a typed `ANALYZE FORMAT=JSON`.
+fn ran_on_mariadb(look: Look, plan: StatementOutcome) -> (Harness, ConnTabId) {
+    ran_on(look, "MariaDB 11.4.2", "ANALYZE FORMAT=JSON SELECT 1", plan)
+}
+
+/// `plan` as the answer to `typed` on a MySQL-driver server that names
+/// itself `version`: the version tells MySQL and MariaDB apart.
+fn ran_on(look: Look, version: &str, typed: &str, plan: StatementOutcome) -> (Harness, ConnTabId) {
     let mut harness = Harness::new();
     harness.set_look(look);
     let tab = harness.connect_fake();
-    // A MySQL server, by its version: MariaDB's plans are not read yet.
     let workspace = harness.app.workspace_mut(tab).unwrap();
     workspace.driver = Driver::MySql;
-    workspace.server_version.value = Some("MySQL 8.4.3".into());
+    workspace.server_version.value = Some(version.into());
     harness.press(Key::T, Modifiers::COMMAND);
-    harness.frame(vec![egui::Event::Paste("EXPLAIN ANALYZE SELECT 1".into())]);
+    harness.frame(vec![egui::Event::Paste(typed.into())]);
     harness.settle();
     harness.press(Key::Enter, Modifiers::COMMAND);
     harness.answer_sql(Ok(script_outcome(vec![plan])), None);
@@ -1547,7 +1557,7 @@ fn mariadb_cell(text: &str) -> StatementOutcome {
 #[test]
 fn mariadb_s_analyzed_plan_draws_as_a_tree() {
     for look in Look::ALL {
-        let (mut harness, _tab) = ran_on_mysql(look, mariadb_cell(MARIADB_ANALYZE));
+        let (mut harness, _tab) = ran_on_mariadb(look, mariadb_cell(MARIADB_ANALYZE));
         let said = |text: &str| {
             if look.terminal {
                 text.to_lowercase()
@@ -1583,7 +1593,7 @@ fn mariadb_s_analyzed_plan_draws_as_a_tree() {
 
 #[test]
 fn mariadb_s_details_say_what_a_table_read_and_kept() {
-    let (mut harness, tab) = ran_on_mysql(Look::macos(), mariadb_cell(MARIADB_ANALYZE));
+    let (mut harness, tab) = ran_on_mariadb(Look::macos(), mariadb_cell(MARIADB_ANALYZE));
     for _ in 0..3 {
         harness.press(Key::ArrowDown, Modifiers::NONE);
     }

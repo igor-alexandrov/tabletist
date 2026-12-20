@@ -29,7 +29,8 @@ impl Explain {
             (Engine::Postgres, Self::Estimate) => Some("EXPLAIN "),
             (Engine::MySql, Self::Analyze) => Some("EXPLAIN ANALYZE "),
             (Engine::MySql, Self::Estimate) => Some("EXPLAIN FORMAT=TREE "),
-            (Engine::Sqlite, _) => None,
+            // MariaDB's button is #476's step 2.
+            (Engine::Sqlite | Engine::MariaDb, _) => None,
         }
     }
 

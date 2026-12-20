@@ -9007,6 +9007,11 @@ mod tests {
         );
         workspace.server_version.value = Some("MariaDB 11.4.2".into());
         assert!(!workspace.explains());
+        // Its typed ANALYZE FORMAT=JSON is read; the button is #476's step 2.
+        assert_eq!(
+            workspace.plan_engine(),
+            Some(tabletist_db::plan::Engine::MariaDb)
+        );
         for driver in [
             tabletist_db::Driver::Sqlite,
             tabletist_db::Driver::BigQuery,

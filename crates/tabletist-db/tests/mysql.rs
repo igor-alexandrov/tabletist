@@ -5487,8 +5487,10 @@ async fn mysql_plan(connection: &Connection, text: &str) -> Option<tabletist_db:
     else {
         panic!("{text}: {:?}", last.outcome);
     };
+    // The engine as the app tells it: by the server's version.
+    let version = connection.server_version().await.unwrap();
     match tabletist_db::plan::read_result(
-        Some(tabletist_db::plan::Engine::MySql),
+        tabletist_db::plan::Engine::of(tabletist_db::Driver::MySql, Some(&version)),
         columns,
         rows,
         *truncated,
