@@ -196,6 +196,9 @@ jobs:
           if ($found -notlike '*\tabletist.com') { throw "tabletist runs $found" }
           & "$app\tabletist.com" connections --format json --endpoint "$env:TEMP\no-tabletist-here" 2>$null
           if ($LASTEXITCODE -ne 3) { throw "tabletist.com connections without the app exited $LASTEXITCODE" }
+          # The step ends with the last native command's exit code: that 3
+          # was the one asked for.
+          $global:LASTEXITCODE = 0
           $marker = "$app\tabletist-installer.txt"
           if (-not (Test-Path $marker)) { throw "no installer marker" }
           $text = (Get-Content $marker -Raw).Trim()
