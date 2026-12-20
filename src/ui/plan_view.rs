@@ -300,14 +300,14 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         if let Some(planning) = plan.planning_ms {
             stats.push(stat(msgid("Planning"), ms(locale, planning)));
         }
-        if let Some(actual) = root.actual {
+        if let Some(rows) = rows_returned(plan) {
             // The terminal's board says it in one word.
             let label = if look.terminal {
                 msgid("Rows")
             } else {
                 msgid("Rows returned")
             };
-            stats.push(stat(label, rows_text(locale, actual.rows * actual.loops)));
+            stats.push(stat(label, rows_text(locale, rows)));
         }
         // MariaDB counts each table's pages by itself: the plan's are
         // all of them.
@@ -340,23 +340,30 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
                 ..stat(label, numbers::number(locale, all))
             });
         }
-    } else if plan.engine == Engine::MariaDb {
-        // MariaDB costs each table by itself, and guesses no rows for the
-        // query as a whole.
-        if plan.total > 0.0 {
-            stats.push(stat(msgid("Total cost"), decimal(locale, plan.total)));
+    } else {
+        match plan.engine {
+            // MariaDB costs each table by itself, and guesses no rows for
+            // the query as a whole.
+            Engine::MariaDb => {
+                if plan.total > 0.0 {
+                    stats.push(stat(msgid("Total cost"), decimal(locale, plan.total)));
+                }
+            }
+            // MySQL estimates no sort or temporary table: the totals are
+            // the highest step's that has them.
+            Engine::Postgres | Engine::MySql | Engine::Sqlite => {
+                if let Some(estimate) = plan.nodes.iter().find_map(|node| node.estimate) {
+                    stats.push(stat(
+                        msgid("Total cost"),
+                        decimal(locale, estimate.total_cost),
+                    ));
+                    stats.push(stat(
+                        msgid("Estimated rows"),
+                        rows_text(locale, estimate.rows),
+                    ));
+                }
+            }
         }
-    } else if let Some(estimate) = plan.nodes.iter().find_map(|node| node.estimate) {
-        // MySQL estimates no sort or temporary table: the totals are the
-        // highest step's that has them.
-        stats.push(stat(
-            msgid("Total cost"),
-            decimal(locale, estimate.total_cost),
-        ));
-        stats.push(stat(
-            msgid("Estimated rows"),
-            rows_text(locale, estimate.rows),
-        ));
     }
     let center = rect.center().y;
     let (above, below) = (center - 9.0, center + 9.0);
@@ -474,21 +481,19 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         } else {
             (
                 gettext(locale, "Estimates only: nothing ran.").into_owned(),
-                if plan.engine == Engine::MySql {
-                    gettext(
+                match plan.engine {
+                    Engine::MySql => gettext(
                         locale,
                         "MySQL costs only the joins and scans. EXPLAIN ANALYZE runs it and measures time and rows.",
-                    )
-                } else if plan.engine == Engine::MariaDb {
-                    gettext(
+                    ),
+                    Engine::MariaDb => gettext(
                         locale,
                         "ANALYZE FORMAT=JSON runs it and measures time and rows.",
-                    )
-                } else {
-                    gettext(
+                    ),
+                    Engine::Postgres | Engine::Sqlite => gettext(
                         locale,
                         "EXPLAIN ANALYZE runs it and measures time and rows.",
-                    )
+                    ),
                 }
                 .into_owned(),
             )
@@ -1265,13 +1270,11 @@ fn draw_line(
         center,
         paint.text(
             value_role,
-            value.as_deref().unwrap_or(
-                if plan.engine == Engine::MariaDb || (plan.engine == Engine::MySql && !plan.timed) {
-                    NONE
-                } else {
-                    ""
-                },
-            ),
+            value.as_deref().unwrap_or(match plan.engine {
+                Engine::MariaDb => NONE,
+                Engine::MySql if !plan.timed => NONE,
+                Engine::Postgres | Engine::MySql | Engine::Sqlite => "",
+            }),
             value_color,
         ),
     );
@@ -1317,6 +1320,30 @@ fn draw_line(
 
 /// A line's rows and what the planner guessed: its rows when it ran, or
 /// its width when nothing ran.
+/// The rows the query returned: its top step's. MariaDB counts none on a
+/// join, a temporary table or a window step: there they are the last
+/// step's under it that counts them, the join's last table over all its
+/// loops. A write returns none.
+fn rows_returned(plan: &Plan) -> Option<f64> {
+    let mut at = 0;
+    loop {
+        let node = plan.nodes.get(at)?;
+        if let Some(actual) = node.actual {
+            return Some(actual.rows * actual.loops);
+        }
+        match plan.engine {
+            Engine::MariaDb if !matches!(node.operation.as_str(), "Update" | "Delete") => {
+                at = *node
+                    .children
+                    .iter()
+                    .rev()
+                    .find(|&&child| plan.nodes[child].label.is_none())?;
+            }
+            Engine::Postgres | Engine::MySql | Engine::MariaDb | Engine::Sqlite => return None,
+        }
+    }
+}
+
 fn numbers_of(
     item: &Node,
     source: Engine,
@@ -1363,9 +1390,13 @@ fn numbers_of(
                 }
             }
         }
-        // A step MariaDB counts no rows for.
-        (None, estimate) if source == Engine::MariaDb => (NONE.to_owned(), estimated(estimate)),
-        (None, estimate) => (String::new(), estimated(estimate)),
+        (None, estimate) => match source {
+            // A step MariaDB counts no rows for.
+            Engine::MariaDb => (NONE.to_owned(), estimated(estimate)),
+            Engine::Postgres | Engine::MySql | Engine::Sqlite => {
+                (String::new(), estimated(estimate))
+            }
+        },
     }
 }
 
@@ -1964,6 +1995,42 @@ mod tests {
         assert_eq!(kept_share(locale, 0.5), "0.5%");
         assert_eq!(kept_share(locale, 0.0059), "0.01%");
         assert_eq!(kept_share(locale, 0.0), "0%");
+    }
+
+    #[test]
+    fn mariadb_s_join_returned_its_last_table_s_rows() {
+        use tabletist_db::plan::{Actual, Node};
+        let table = |rows: f64, loops: f64| Node {
+            parent: Some(0),
+            depth: 1,
+            actual: Some(Actual {
+                startup_ms: None,
+                total_ms: None,
+                rows,
+                loops,
+            }),
+            ..Node::default()
+        };
+        let mut plan = Plan {
+            engine: Engine::MariaDb,
+            nodes: vec![
+                Node {
+                    operation: "Nested loop".to_owned(),
+                    children: vec![1, 2],
+                    ..Node::default()
+                },
+                table(25.0, 1.0),
+                table(2.0, 25.0),
+            ],
+            ..Plan::default()
+        };
+        assert_eq!(rows_returned(&plan), Some(50.0));
+        // A write returns none, and another engine's top step says it all.
+        plan.nodes[0].operation = "Update".to_owned();
+        assert_eq!(rows_returned(&plan), None);
+        plan.nodes[0].operation = "Nested loop".to_owned();
+        plan.engine = Engine::MySql;
+        assert_eq!(rows_returned(&plan), None);
     }
 
     #[test]

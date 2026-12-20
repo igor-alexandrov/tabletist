@@ -83,27 +83,27 @@ struct Own {
 
 impl Own {
     /// Sets each step's time and cost to its own and its children's, the
-    /// way `measure` takes them apart again: a step without its own
-    /// passes its children's up.
+    /// way `measure` takes them apart again. A step that ran has a time
+    /// and a step with an estimate a cost, its children's when it has
+    /// none of its own. `measure` looks past a child with neither, as
+    /// the sums here do.
     fn add_up(&self, plan: &mut Plan) {
         let count = plan.nodes.len();
         let mut ms = vec![None::<f64>; count];
         let mut cost = vec![None::<f64>; count];
         // Children come after their parent: from the last node back.
         for at in (0..count).rev() {
-            let through = |sums: &[Option<f64>], own: &[Option<f64>]| {
-                let mut sum = 0.0;
-                let mut waiting: Vec<usize> = plan.nodes[at].children.clone();
-                while let Some(child) = waiting.pop() {
-                    match (own[child], sums[child]) {
-                        (Some(_), Some(child_sum)) => sum += child_sum,
-                        _ => waiting.extend(&plan.nodes[child].children),
-                    }
-                }
-                sum
-            };
-            ms[at] = self.ms[at].map(|own| own + through(&ms, &self.ms));
-            cost[at] = self.cost[at].map(|own| own + through_cost(plan, at, &cost));
+            let node = &plan.nodes[at];
+            if node.actual.is_some() {
+                let below = below(plan, at, &ms, |child| {
+                    child.actual.is_none() && !child.never_executed
+                });
+                ms[at] = Some(self.ms[at].unwrap_or(0.0) + below);
+            }
+            if node.estimate.is_some() {
+                let below = below(plan, at, &cost, |child| child.estimate.is_none());
+                cost[at] = Some(self.cost[at].unwrap_or(0.0) + below);
+            }
         }
         for (at, node) in plan.nodes.iter_mut().enumerate() {
             if let (Some(actual), Some(total)) = (node.actual.as_mut(), ms[at]) {
@@ -116,13 +116,19 @@ impl Own {
     }
 }
 
-/// The costs `measure` takes off a step's: its children's that have one.
-fn through_cost(plan: &Plan, at: usize, cost: &[Option<f64>]) -> f64 {
-    plan.nodes[at]
-        .children
-        .iter()
-        .filter_map(|&child| cost[child])
-        .sum()
+/// What `measure` takes off a step: its children's sums, looking through
+/// each child without one that `passes` lets it look through.
+fn below(plan: &Plan, at: usize, sums: &[Option<f64>], passes: impl Fn(&Node) -> bool) -> f64 {
+    let mut sum = 0.0;
+    let mut waiting: Vec<usize> = plan.nodes[at].children.clone();
+    while let Some(child) = waiting.pop() {
+        match sums[child] {
+            Some(child_sum) => sum += child_sum,
+            None if passes(&plan.nodes[child]) => waiting.extend(&plan.nodes[child].children),
+            None => {}
+        }
+    }
+    sum
 }
 
 fn number(object: &Map<String, Value>, key: &str) -> Option<f64> {
@@ -256,10 +262,17 @@ fn steps(
             "Sort",
             text(sort, "sort_key").unwrap_or_default(),
         );
-        let rows = number(sort, "r_output_rows").unwrap_or(0.0);
+        // A sort with a limit may count more rows than it gives: the rows
+        // read back from it are what it gave, or else no more than the
+        // limit.
+        let limit = number(sort, "r_limit");
+        let rows = number(object, "r_rows").unwrap_or_else(|| {
+            let output = number(sort, "r_output_rows").unwrap_or(0.0);
+            limit.map_or(output, |limit| output.min(limit))
+        });
         ran(plan, at, sort, rows);
         own.ms[at] = number(sort, "r_total_time_ms");
-        if let Some(limit) = number(sort, "r_limit") {
+        if let Some(limit) = limit {
             property(plan, at, "Limit", format!("{limit}"));
         }
         steps(plan, own, sort, Some(at));
@@ -640,6 +653,69 @@ pub(super) mod tests {
         ));
         assert!(close(plan.nodes[0].self_ms.unwrap(), 0.014268936));
         assert_eq!(plan.hottest, Some(2));
+    }
+
+    fn close(left: f64, right: f64) -> bool {
+        (left - right).abs() < 1e-9
+    }
+
+    #[test]
+    fn a_sort_with_a_limit_gave_the_rows_read_back_from_it() {
+        // It counts 6 rows out of a 5-row priority queue; 5 are read back.
+        let plan = read(DERIVED).unwrap();
+        assert_eq!(plan.nodes[0].operation, "Sort");
+        assert_eq!(plan.nodes[0].actual.unwrap().rows, 5.0);
+    }
+
+    #[test]
+    fn a_derived_table_over_an_uncosted_step_keeps_its_own_cost() {
+        // A GROUP BY in the derived query: a temporary table, no cost.
+        let plan = read(
+            r#"{"query_block": {"select_id": 1, "nested_loop": [{"table": {
+                "table_name": "<derived2>", "access_type": "ALL",
+                "rows": 10, "cost": 5, "filtered": 100,
+                "materialized": {"query_block": {"select_id": 2,
+                    "temporary_table": {"nested_loop": [{"table": {
+                        "table_name": "orders", "access_type": "ALL",
+                        "rows": 100, "cost": 3, "filtered": 100}}]}}}}}]}}"#,
+        )
+        .unwrap()
+        .measure();
+        assert_eq!(plan.nodes[1].operation, "Temporary table");
+        assert!(close(plan.nodes[0].self_cost.unwrap(), 5.0));
+        assert!(close(plan.nodes[2].self_cost.unwrap(), 3.0));
+    }
+
+    #[test]
+    fn a_derived_union_s_time_is_its_parts_not_the_derived_table_s() {
+        let part = |select: u8, table: &str, ms: f64| {
+            format!(
+                r#"{{"query_block": {{"select_id": {select}, "nested_loop": [{{"table": {{
+                    "table_name": "{table}", "access_type": "ALL", "r_loops": 1,
+                    "rows": 2, "r_rows": 2, "cost": 1, "filtered": 100,
+                    "r_filtered": 100, "r_table_time_ms": {ms},
+                    "r_other_time_ms": 0}}}}]}}}}"#
+            )
+        };
+        let text = format!(
+            r#"{{"query_block": {{"select_id": 1, "r_loops": 1, "r_total_time_ms": 1,
+                "nested_loop": [{{"table": {{"table_name": "<derived2>",
+                "access_type": "ALL", "r_loops": 1, "rows": 4, "r_rows": 4,
+                "cost": 1, "filtered": 100, "r_filtered": 100,
+                "r_table_time_ms": 0.1, "r_other_time_ms": 0.2,
+                "materialized": {{"query_block": {{"union_result": {{
+                    "table_name": "<union2,3>", "access_type": "ALL",
+                    "r_loops": 1, "r_rows": 4,
+                    "query_specifications": [{}, {}]}}}}}}}}}}]}}}}"#,
+            part(2, "books", 0.5),
+            part(3, "authors", 0.25),
+        );
+        let plan = read(&text).unwrap().measure();
+        assert_eq!(plan.nodes[1].operation, "Union");
+        assert!(close(plan.nodes[0].self_ms.unwrap(), 0.3));
+        assert!(close(plan.nodes[1].self_ms.unwrap(), 0.0));
+        assert!(close(plan.nodes[2].self_ms.unwrap(), 0.5));
+        assert!(close(plan.nodes[3].self_ms.unwrap(), 0.25));
     }
 
     #[test]
