@@ -1318,8 +1318,6 @@ fn draw_line(
     twisty
 }
 
-/// A line's rows and what the planner guessed: its rows when it ran, or
-/// its width when nothing ran.
 /// The rows the query returned: its top step's. MariaDB counts none for
 /// the query as a whole: only a top sort or union gives what the query
 /// gave. A table's or a join's rows are what was read for the steps above
@@ -1342,6 +1340,8 @@ fn rows_returned(plan: &Plan) -> Option<f64> {
     }
 }
 
+/// A line's rows and what the planner guessed: its rows when it ran, or
+/// its width when nothing ran.
 fn numbers_of(
     item: &Node,
     source: Engine,
