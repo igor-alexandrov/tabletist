@@ -1320,27 +1320,25 @@ fn draw_line(
 
 /// A line's rows and what the planner guessed: its rows when it ran, or
 /// its width when nothing ran.
-/// The rows the query returned: its top step's. MariaDB counts none on a
-/// join, a temporary table or a window step: there they are the last
-/// step's under it that counts them, the join's last table over all its
-/// loops. A write returns none.
+/// The rows the query returned: its top step's. MariaDB counts none for
+/// the query as a whole: only a top sort or union gives what the query
+/// gave. A table's or a join's rows are what was read for the steps above
+/// (a count of them returns one row), and a sort over an UPDATE or
+/// DELETE gives back none.
 fn rows_returned(plan: &Plan) -> Option<f64> {
-    let mut at = 0;
-    loop {
-        let node = plan.nodes.get(at)?;
-        if let Some(actual) = node.actual {
-            return Some(actual.rows * actual.loops);
+    let root = plan.nodes.first()?;
+    let actual = root.actual?;
+    let rows = actual.rows * actual.loops;
+    match plan.engine {
+        Engine::MariaDb => {
+            let gives = matches!(root.operation.as_str(), "Sort" | "Union");
+            let writes = plan
+                .nodes
+                .iter()
+                .any(|node| matches!(node.operation.as_str(), "Update" | "Delete"));
+            (gives && !writes).then_some(rows)
         }
-        match plan.engine {
-            Engine::MariaDb if !matches!(node.operation.as_str(), "Update" | "Delete") => {
-                at = *node
-                    .children
-                    .iter()
-                    .rev()
-                    .find(|&&child| plan.nodes[child].label.is_none())?;
-            }
-            Engine::Postgres | Engine::MySql | Engine::MariaDb | Engine::Sqlite => return None,
-        }
+        Engine::Postgres | Engine::MySql | Engine::Sqlite => Some(rows),
     }
 }
 
@@ -1998,11 +1996,10 @@ mod tests {
     }
 
     #[test]
-    fn mariadb_s_join_returned_its_last_table_s_rows() {
+    fn mariadb_returns_only_a_top_sort_s_or_union_s_rows() {
         use tabletist_db::plan::{Actual, Node};
-        let table = |rows: f64, loops: f64| Node {
-            parent: Some(0),
-            depth: 1,
+        let ran = |operation: &str, rows: f64, loops: f64| Node {
+            operation: operation.to_owned(),
             actual: Some(Actual {
                 startup_ms: None,
                 total_ms: None,
@@ -2011,26 +2008,54 @@ mod tests {
             }),
             ..Node::default()
         };
-        let mut plan = Plan {
-            engine: Engine::MariaDb,
-            nodes: vec![
-                Node {
-                    operation: "Nested loop".to_owned(),
-                    children: vec![1, 2],
-                    ..Node::default()
-                },
-                table(25.0, 1.0),
-                table(2.0, 25.0),
-            ],
+        let plan = |engine: Engine, nodes: Vec<Node>| Plan {
+            engine,
+            nodes,
             ..Plan::default()
         };
-        assert_eq!(rows_returned(&plan), Some(50.0));
-        // A write returns none, and another engine's top step says it all.
-        plan.nodes[0].operation = "Update".to_owned();
-        assert_eq!(rows_returned(&plan), None);
-        plan.nodes[0].operation = "Nested loop".to_owned();
-        plan.engine = Engine::MySql;
-        assert_eq!(rows_returned(&plan), None);
+        let sort = || ran("Sort", 5.0, 1.0);
+        assert_eq!(
+            rows_returned(&plan(
+                Engine::MariaDb,
+                vec![sort(), ran("Table scan", 412.0, 1.0)]
+            )),
+            Some(5.0)
+        );
+        assert_eq!(
+            rows_returned(&plan(Engine::MariaDb, vec![ran("Union", 7.0, 1.0)])),
+            Some(7.0)
+        );
+        // SELECT count(*): the table's rows are what the count read.
+        let counted = vec![ran("Table scan", 91000.0, 1.0)];
+        assert_eq!(rows_returned(&plan(Engine::MariaDb, counted.clone())), None);
+        assert_eq!(rows_returned(&plan(Engine::MySql, counted)), Some(91000.0));
+        // A join counts no rows of its own; its tables' are read for above.
+        let joined = vec![
+            Node {
+                operation: "Nested loop".to_owned(),
+                ..Node::default()
+            },
+            ran("Table scan", 25.0, 1.0),
+            ran("Index lookup", 2.0, 25.0),
+        ];
+        assert_eq!(rows_returned(&plan(Engine::MariaDb, joined)), None);
+        // UPDATE … ORDER BY … LIMIT and DELETE … ORDER BY sort what they
+        // write, and give back nothing.
+        for write in ["Update", "Delete"] {
+            let sorted = vec![
+                sort(),
+                Node {
+                    operation: write.to_owned(),
+                    ..Node::default()
+                },
+                ran("Table scan", 412.0, 1.0),
+            ];
+            assert_eq!(
+                rows_returned(&plan(Engine::MariaDb, sorted)),
+                None,
+                "{write}"
+            );
+        }
     }
 
     #[test]
