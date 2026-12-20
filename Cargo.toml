@@ -39,6 +39,16 @@ path = "src/lib.rs"
 name = "tabletist"
 path = "src/main.rs"
 
+# The console program a Windows release ships beside the windowed one, as
+# `tabletist.com`: a console waits for it and takes its exit code, and runs
+# it first when `tabletist` is typed (src/console.rs). Built only with the
+# `console` feature, which release.yml turns on for Windows: elsewhere the
+# one program is a console program already.
+[[bin]]
+name = "tabletist-console"
+path = "src/console.rs"
+required-features = ["console"]
+
 [dependencies]
 # Errors at the binary edge (startup, eframe) where callers only report them.
 anyhow = "1"
@@ -157,6 +167,8 @@ winresource = { version = "0.1.31", default-features = false }
 
 [features]
 shots = ["dep:egui_kittest"]
+# Builds `tabletist-console` (see its [[bin]] above).
+console = []
 
 [profile.release]
 lto = "thin"

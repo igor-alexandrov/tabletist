@@ -56,16 +56,18 @@ Otherwise name the program by its whole path, or put its folder on your
 | Installed from | The program |
 | --- | --- |
 | The DMG, or Homebrew's cask (macOS) | `/Applications/Tabletist.app/Contents/MacOS/tabletist` |
-| The installer (Windows) | `%LOCALAPPDATA%\Programs\Tabletist\tabletist.exe` |
-| The `.zip` (Windows) | `tabletist.exe` in the folder you extracted |
+| The installer (Windows) | `%LOCALAPPDATA%\Programs\Tabletist\tabletist` |
+| The `.zip` (Windows) | `tabletist` in the folder you extracted |
 | The AppImage (Linux) | The AppImage itself: `./tabletist-<version>-x86_64.AppImage connections` |
 
-On Windows, `tabletist.exe` is a windowed program in this version, not a
-console one. Typed at the Command Prompt, PowerShell or Windows Terminal, a
-command shows nothing there, and the console does not wait for it or take
-its exit code. A program that runs it and reads its output through a pipe,
-as a coding agent does with `tabletist mcp`, gets the answer and the exit
-code.
+On Windows the folder holds two programs: `tabletist.exe`, the window,
+and `tabletist.com`, for a console. Typed without its ending, as
+`tabletist`, the Command Prompt, PowerShell and Windows Terminal run
+`tabletist.com`, which writes the answer there, and which the console waits
+for and takes the exit code of. With no command it opens the window. Name
+`tabletist.com` where a program asks for a path with its ending; one that
+runs `tabletist.exe` and reads it through a pipe, as an agent does with
+`tabletist mcp`, gets its answer and its exit code too, and no console.
 
 ## Connections
 
@@ -385,6 +387,5 @@ and Tabletist does not notify you of it as it does of an agent.
 | `busy` | Another call was using the connection for as long as this one could wait: try again |
 | `table_hidden`, `masked_column_used` | The connection's Agents tab, or the administrator's policy, keeps it from agents |
 
-The commands work in a terminal on Linux and macOS. On Windows they answer
-a program that reads them through a pipe, and not a console:
-[Where the program is](#where-the-program-is) says why.
+The commands work on Linux, macOS and Windows: on Windows, from
+`tabletist.com` ([Where the program is](#where-the-program-is)).

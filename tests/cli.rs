@@ -117,6 +117,79 @@ fn a_release_build_on_windows_is_a_gui_program() {
     assert_eq!(subsystem, 2);
 }
 
+/// A program's subsystem, from its PE header: 2 for a windowed program, 3
+/// for a console one.
+#[cfg(all(windows, not(debug_assertions), feature = "console"))]
+fn subsystem(program: &str) -> u16 {
+    let exe = std::fs::read(program).unwrap();
+    let field = |at: usize, len: usize| &exe[at..at + len];
+    let pe = u32::from_le_bytes(field(0x3c, 4).try_into().unwrap()) as usize;
+    assert_eq!(field(pe, 4), b"PE\0\0");
+    u16::from_le_bytes(field(pe + 24 + 68, 2).try_into().unwrap())
+}
+
+/// The console program a Windows release ships beside the windowed one as
+/// `tabletist.com` (`src/console.rs`), built with the `console` feature:
+/// it runs a command where it was typed, and says how it ended.
+#[cfg(feature = "console")]
+mod console {
+    use std::process::Command;
+
+    fn console() -> Command {
+        Command::new(env!("CARGO_BIN_EXE_tabletist-console"))
+    }
+
+    #[test]
+    fn the_console_program_runs_the_commands_and_says_how_each_ended() {
+        let version = console().arg("--version").output().unwrap();
+        assert!(version.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&version.stdout).trim(),
+            format!("tabletist {}", env!("CARGO_PKG_VERSION"))
+        );
+        let help = console().arg("--help").output().unwrap();
+        assert!(String::from_utf8_lossy(&help.stdout).contains("query"));
+        // Without the app: said on stderr, with its exit code.
+        let dir = tempfile::tempdir().unwrap();
+        let output = console()
+            .args(["connections", "--format", "json", "--endpoint"])
+            .arg(dir.path().join("run"))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(3));
+        let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["error"]["code"], "not_running");
+        // A usage error is clap's, as the windowed program's is.
+        let wrong = console().args(["query", "Bookshop"]).output().unwrap();
+        assert_eq!(wrong.status.code(), Some(2));
+    }
+
+    /// With no command it opens the window from the program beside it,
+    /// and says so where there is none.
+    #[test]
+    fn without_a_command_it_starts_the_window_from_the_program_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let alone = dir
+            .path()
+            .join(format!("tabletist-console{}", std::env::consts::EXE_SUFFIX));
+        std::fs::copy(env!("CARGO_BIN_EXE_tabletist-console"), &alone).unwrap();
+        let output = Command::new(&alone).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains("could not start the window from"), "{said}");
+        assert!(output.stdout.is_empty());
+    }
+
+    /// What a Windows release ships as `tabletist.com` is a console
+    /// program, beside the windowed `tabletist.exe`.
+    #[cfg(all(windows, not(debug_assertions)))]
+    #[test]
+    fn on_windows_it_is_a_console_program() {
+        assert_eq!(super::subsystem(env!("CARGO_BIN_EXE_tabletist-console")), 3);
+        assert_eq!(super::subsystem(env!("CARGO_BIN_EXE_tabletist")), 2);
+    }
+}
+
 /// `tabletist mcp`, the relay an agent starts, against the app's backend
 /// serving agents in a folder of the test's own: through a socket on Linux
 /// and macOS, a named pipe on Windows.
@@ -1028,6 +1101,26 @@ mod command_line {
             drop(stdin);
             child.wait().unwrap();
         });
+    }
+
+    /// `tabletist.com` reads the Bookshop as `tabletist` does.
+    #[cfg(feature = "console")]
+    #[test]
+    fn the_console_program_reads_through_the_app() {
+        let served = Served::start();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_tabletist-console"))
+            .args([
+                "query",
+                "Bookshop · dev",
+                "SELECT count(*) FROM books",
+                "--endpoint",
+            ])
+            .arg(served.endpoint())
+            .output()
+            .unwrap();
+        assert_eq!(json_of(&output)["rows"], json!([[12]]));
+        let logged = served.logged(1);
+        assert_eq!(logged[0].transport, "cli");
     }
 
     /// Ctrl+C: the command ends with 130, and the app stops the statement.

@@ -2,7 +2,12 @@
 ; binary (the release workflow does this on every tag):
 ;
 ;   iscc /DVersion=0.1.0 /DArch=x86_64 /DBinary=...\tabletist.exe ^
-;        /DOutputDir=dist packaging\windows\tabletist.iss
+;        /DConsole=...\tabletist-console.exe /DOutputDir=dist ^
+;        packaging\windows\tabletist.iss
+;
+; Console is the console program (`cargo build --features console`),
+; installed as tabletist.com beside tabletist.exe: a console runs it first
+; when `tabletist` is typed, waits for it and takes its exit code.
 ;
 ; Arch is x86_64 or aarch64, as in the Rust target triple. No administrator
 ; rights needed: the program goes to the user's own Programs folder with a
@@ -16,6 +21,9 @@
 #endif
 #ifndef Binary
   #error Binary must be defined on the ISCC command line
+#endif
+#ifndef Console
+  #error Console must be defined on the ISCC command line
 #endif
 #ifndef OutputDir
   #error OutputDir must be defined on the ISCC command line
@@ -69,6 +77,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "{#Binary}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Console}"; DestDir: "{app}"; DestName: "tabletist.com"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion

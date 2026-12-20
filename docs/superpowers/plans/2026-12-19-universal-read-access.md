@@ -101,13 +101,16 @@ Done as planned, with these differences:
 - The measurement is a test run by hand (`measure_the_command_line`), on
   macOS only.
 
-Not done: on Windows a release `tabletist.exe` is a GUI-subsystem
-program (`src/main.rs`), so a command typed at a console shows nothing
-and the console neither waits for it nor takes its exit code; only a
-program reading it through a pipe gets its answer. A console entry point
-for the commands (a `tabletist-cli.exe`, or a `tabletist.com` beside the
-`.exe`, which cmd and PowerShell prefer) would change what the installer,
-the archive and the winget package hold, and is left for a decision.
-Linux and Windows were compiled by nobody here (no cross
+- On Windows a release `tabletist.exe` is a GUI-subsystem program
+  (`src/main.rs`): typed at a console, a command showed nothing, and the
+  console neither waited for it nor took its exit code. The `console`
+  feature builds `tabletist-console` (`src/console.rs`), a console
+  program, which the Windows zip and installer ship as `tabletist.com`
+  beside `tabletist.exe`: `PATHEXT` has `.COM` before `.EXE`, so a console
+  runs it for `tabletist`. With no command it starts `tabletist.exe`.
+  Only Windows builds it: elsewhere the one program is a console program,
+  and the packages would link a second copy for nothing.
+
+Not done: Linux and Windows were compiled by nobody here (no cross
 toolchain for the bundled SQLite and DuckDB); CI's clippy and tests on
 Windows, and its Linux suites, are the first to build them.

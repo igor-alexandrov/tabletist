@@ -301,6 +301,60 @@ pub fn run() -> std::process::ExitCode {
     }
 }
 
+/// Runs `tabletist.com`, the console program beside a Windows release's
+/// windowed one (`src/console.rs`): a command here, in the console it was
+/// typed in, which waits for it and takes its exit code; anything else
+/// opens the window, from `tabletist.exe` beside it, with the same
+/// arguments. `--help` and `--version` are clap's, and print here.
+pub fn run_in_console() -> std::process::ExitCode {
+    let arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let cli = Cli::parse_from(&arguments);
+    match cli.command {
+        Some(sub) => command(sub),
+        None => open_the_window(arguments.get(1..).unwrap_or_default()),
+    }
+}
+
+/// The windowed program beside the console program at `console`:
+/// `tabletist.exe` beside `tabletist.com`.
+pub fn windowed_program(console: &std::path::Path) -> PathBuf {
+    console.with_file_name(format!("tabletist{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// Starts the windowed program with `arguments`, and leaves it running.
+fn open_the_window(arguments: &[std::ffi::OsString]) -> std::process::ExitCode {
+    use std::process::{Command, ExitCode, Stdio};
+    let this = match std::env::current_exe() {
+        Ok(this) => this,
+        Err(error) => {
+            eprintln!("tabletist: could not find where this program is: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let window = windowed_program(&this);
+    // Never itself, which would start itself again and again.
+    if window == this {
+        eprintln!("tabletist: no windowed program beside {}", this.display());
+        return ExitCode::FAILURE;
+    }
+    let started = Command::new(&window)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    match started {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!(
+                "tabletist: could not start the window from {}: {error}",
+                window.display()
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// The text of the startup error dialog, with every cause in the chain.
 pub fn startup_error_message(error: &anyhow::Error) -> String {
     format!("Tabletist could not start: {error:#}")
@@ -740,6 +794,20 @@ fn without_agents_words(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_console_program_opens_the_window_from_the_program_beside_it() {
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let folder = std::path::Path::new("Programs").join("Tabletist");
+        assert_eq!(
+            super::windowed_program(&folder.join("tabletist.com")),
+            folder.join(format!("tabletist{suffix}"))
+        );
+        assert_eq!(
+            super::windowed_program(&folder.join(format!("tabletist-console{suffix}"))),
+            folder.join(format!("tabletist{suffix}"))
+        );
+    }
 
     #[test]
     fn a_rollback_logs_its_message_and_the_step_that_failed() {
