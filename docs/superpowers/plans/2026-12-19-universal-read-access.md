@@ -85,3 +85,22 @@ before the next begins, and is one commit or a few, one topic each.
   design document.
 - The repository's checks, the docs' checks, the database suites where
   the servers are there.
+
+## Outcome (2026-12-20)
+
+Done as planned, with these differences:
+
+- The command line's sentences for a refused statement name the commands
+  (`tabletist query only runs reads`) where the check names the tools;
+  `cli::in_its_words` rewords them, and the codes are the same.
+- `tabletist describe` refuses a hidden table (`table_hidden`) and an
+  unknown one (`unknown_table`), where `describe_schema` lists them under
+  `hidden` and `not_found`.
+- A tool's work is boxed in `Server::call`: inline, the shared operations
+  made a debug build's MCP session overflow a 2 MiB stack.
+- The measurement is a test run by hand (`measure_the_command_line`), on
+  macOS only.
+
+Not done: Linux and Windows were compiled by nobody here (no cross
+toolchain for the bundled SQLite and DuckDB); CI's clippy and tests on
+Windows, and its Linux suites, are the first to build them.

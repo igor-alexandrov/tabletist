@@ -232,8 +232,8 @@ Exit codes, stable:
 | 0 | success | |
 | 1 | internal or transport failure | `transport`, `internal` |
 | 2 | invalid arguments | clap's usage errors, `invalid_arguments`, `invalid_params`, `too_large` |
-| 3 | Tabletist unavailable | `not_running`, `not_proven`, `endpoint_busy`, `app_too_old` |
-| 4 | unknown or inaccessible connection | `unknown_connection`, `unknown_schema` |
+| 3 | Tabletist unavailable | `not_running`, `not_proven`, `endpoint_busy`, `no_answer`, `app_too_old`, `app_too_new` |
+| 4 | unknown or inaccessible connection | `unknown_connection`, `unknown_schema`, `unknown_table` |
 | 5 | refused by permissions or the statement check | the check's codes, `table_hidden`, `masked_column_used`, `system_catalog`, … |
 | 6 | the query failed | `query_failed` |
 | 7 | timeout | `timeout` |
@@ -253,12 +253,48 @@ Exit codes, stable:
 - The call pane says "Via: command line" or "Via: MCP". A CLI session is
   never announced (no notification, no Dock bounce): it lasts one command.
 
-### 8. Performance
+### 8. Describing one table
+
+`tabletist describe` asks for one name. Where `describe_schema` lists a
+name it cannot describe under `not_found` or `hidden`, the command line
+refuses it: `unknown_table` (exit 4) or `table_hidden` (exit 5), and the
+log says so.
+
+### 9. The size of a call's future
+
+An agent's call through the shared operations is one deep future: the
+protocol's (rmcp's, for MCP), `access`'s, and the gateway's connect, which
+holds every engine's. Inline in `Server::call`, it took the MCP session's
+future from 75 kB to 139 kB in a debug build, and one call overflowed a
+2 MiB stack (a test thread's, and the backend runtime's workers'). The
+tool's work and the command line's are boxed where they are made
+(`Server::call`, `Server::cli_call`, `serve_cli`): the session's future is
+9 kB, and every test runs on the default stack.
+
+### 10. Performance
 
 The command runs before the logger, the settings, fonts, themes or a
 window, as `tabletist mcp` does: a current-thread runtime, one greeting,
 one request. The app keeps one session per connection for agents (reused
 by MCP and the CLI), so a command after the first opens nothing.
+
+Measured 2026-12-20 with `tests/cli.rs`'s `measure_the_command_line`
+(`cargo test --release --test cli -- --ignored --nocapture measure`): the
+release binary, run 30 times for each line after one warm-up run, against
+the app's agent server in the test's process (the real backend, gateway
+and log) over the Bookshop in SQLite. Apple M5 Pro, macOS 26.6.2.
+
+| What | Median | p90 | Least |
+|---|---|---|---|
+| `tabletist --version` (the process alone) | 10.6 ms | 13.3 ms | 8.9 ms |
+| `tabletist connections --format json` | 11.5 ms | 12.8 ms | 10.2 ms |
+| `tabletist describe … books --format json` | 11.0 ms | 14.2 ms | 10.3 ms |
+| `tabletist query … 'SELECT count(*) FROM books' --format json` | 11.2 ms | 16.7 ms | 10.3 ms |
+| `tabletist query …` 500 rows of 100 characters, `--format csv` | 12.4 ms | 14.2 ms | 11.2 ms |
+| `tabletist mcp`: initialize and one `run_query` | 11.9 ms | 14.3 ms | 10.5 ms |
+
+A command costs about a millisecond over starting the program, most of
+which is starting an 87 MB binary. Linux and Windows were not measured.
 
 ## Compatibility
 

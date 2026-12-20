@@ -19,6 +19,9 @@ combined with yours, and the stricter one is in force. Nothing in
 written into them: when a rule is removed, you have your own settings
 back. A coding agent runs as you and can edit your files, so this is the
 one limit it cannot undo, as long as it cannot act as an administrator.
+What it says of agents holds for the
+[command line](/tabletist/command-line/) too: its commands have an
+agent's rights, whoever runs them.
 
 ```toml
 version = 1
@@ -76,9 +79,10 @@ so `/home/ada/../../srv/exports` counts as `/srv/exports`; a link is not
 followed. `driver` is `postgres`, `mysql`, `sqlite` or `files`. A key
 the connection has no use for, such as `path` on PostgreSQL, does not
 match. Every rule that
-matches a connection applies. A Files connection can hide no table and
-mask no column: while a rule that matches one has `hidden`,
-`visible_only` or `masked`, agents may not use it at all.
+matches a connection applies. A Files or BigQuery connection can hide
+no table and mask no column: while a rule that matches one has `hidden`,
+`visible_only` or `masked`, agents may not query it, and on BigQuery not
+list or describe it either.
 
 A rule's tables and columns apply beside your own. A table is visible
 to agents only if your Tables setting and every matching rule let it be
