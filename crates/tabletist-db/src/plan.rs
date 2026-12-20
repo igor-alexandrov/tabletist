@@ -1991,7 +1991,8 @@ Execution Time: 1.0 ms
     #[test]
     fn duckdb_s_json_is_a_plan_its_text_as_it_came() {
         let (columns, rows) = duckdb_rows("physical_plan", DUCKDB_ESTIMATE);
-        let ResultPlan::Plan { plan, text } = read_result(Some(Engine::DuckDb), &columns, &rows, false)
+        let ResultPlan::Plan { plan, text } =
+            read_result(Some(Engine::DuckDb), &columns, &rows, false)
         else {
             panic!("no plan");
         };
@@ -2008,7 +2009,8 @@ Execution Time: 1.0 ms
     #[test]
     fn duckdb_s_analyzed_json_weighs_each_operator_by_its_own_time() {
         let (columns, rows) = duckdb_rows("analyzed_plan", DUCKDB_ANALYZE);
-        let ResultPlan::Plan { plan, .. } = read_result(Some(Engine::DuckDb), &columns, &rows, false)
+        let ResultPlan::Plan { plan, .. } =
+            read_result(Some(Engine::DuckDb), &columns, &rows, false)
         else {
             panic!("no plan");
         };

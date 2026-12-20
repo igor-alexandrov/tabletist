@@ -700,7 +700,8 @@ async fn duckdb_s_json_plans_read_as_a_tree_and_its_boxes_do_not() {
     ] {
         let text = format!("{explain} {query}");
         let (columns, rows) = result(&connection, &text).await;
-        let ResultPlan::Plan { plan, .. } = read_result(Some(Engine::DuckDb), &columns, &rows, false)
+        let ResultPlan::Plan { plan, .. } =
+            read_result(Some(Engine::DuckDb), &columns, &rows, false)
         else {
             panic!("{text}: no plan in {columns:?}");
         };
