@@ -13,6 +13,7 @@ mod text;
 
 use crate::{ColumnMeta, Dialect, Value};
 
+pub use duck::{FILES, FILES_READ, ROW_GROUPS_SCANNED, ROW_GROUPS_TO_SCAN, ROWS_SCANNED};
 pub use explain::{Explain, explained, is_explain};
 pub use mysql::{AS_WRITTEN, CONDITION};
 

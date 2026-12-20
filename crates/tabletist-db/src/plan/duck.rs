@@ -28,9 +28,20 @@ const FIRST: &[&str] = &[
     "Table",
 ];
 
+/// A node's rows scanned, as DuckDB counts them: the app writes its name.
+pub const ROWS_SCANNED: &str = "rows_scanned";
+/// The row groups a scan read, and those it had to: the app writes the
+/// two as one line.
+pub const ROW_GROUPS_SCANNED: &str = "row_groups_scanned";
+pub const ROW_GROUPS_TO_SCAN: &str = "total_row_groups_to_scan";
+/// The files a node read, by name, and how many: the app names the line
+/// File or Files by the count.
+pub const FILES: &str = "Filename(s)";
+pub const FILES_READ: &str = "Total Files Read";
+
 /// The keys read into the node's other fields, and those its details
 /// leave out: the files are its File line.
-const READ: &[&str] = &["Estimated Cardinality", "Filename(s)", "Total Files Read"];
+const READ: &[&str] = &["Estimated Cardinality", FILES, FILES_READ];
 
 /// Reads `text`, DuckDB's JSON of `key` (`physical_plan` or
 /// `analyzed_plan`). `None` when it is not a plan.
@@ -145,7 +156,7 @@ fn node(
             .unwrap_or(0.0),
         loops: 1.0,
     });
-    let file_value = info.get("Filename(s)");
+    let file_value = info.get(FILES);
     let files = file_value.map(shown);
     let mut properties: Vec<Property> = FIRST
         .iter()
@@ -156,32 +167,29 @@ fn node(
             .filter(|(name, _)| !FIRST.contains(&name.as_str()) && !READ.contains(&name.as_str()))
             .map(|(name, value)| line(name, value)),
     );
+    // Kept as DuckDB counts them, under its own keys: the plan view
+    // writes their lines in the reader's language.
     let count = |key: &str| object.get(key).and_then(Value::as_u64);
-    if let Some(scanned) = count("rows_scanned").filter(|_| analyzed) {
+    let mut push = |name: &str, value: String| {
         properties.push(Property {
-            name: "Rows Scanned".to_owned(),
-            value: scanned.to_string(),
+            name: name.to_owned(),
+            value,
         });
+    };
+    if let Some(scanned) = count(ROWS_SCANNED).filter(|_| analyzed) {
+        push(ROWS_SCANNED, scanned.to_string());
     }
-    if let (Some(scanned), Some(all)) = (
-        count("row_groups_scanned"),
-        count("total_row_groups_to_scan"),
-    ) && all > 0
+    if let (Some(scanned), Some(all)) = (count(ROW_GROUPS_SCANNED), count(ROW_GROUPS_TO_SCAN))
+        && all > 0
     {
-        properties.push(Property {
-            name: "Row Groups".to_owned(),
-            value: format!("{scanned} of {all}"),
-        });
+        push(ROW_GROUPS_SCANNED, scanned.to_string());
+        push(ROW_GROUPS_TO_SCAN, all.to_string());
     }
     if let Some(files) = &files {
-        let many = info
-            .get("Total Files Read")
-            .and_then(number)
-            .is_some_and(|count| count > 1.0);
-        properties.push(Property {
-            name: if many { "Files" } else { "File" }.to_owned(),
-            value: files.clone(),
-        });
+        push(FILES, files.clone());
+        if let Some(read) = info.get(FILES_READ).and_then(number) {
+            push(FILES_READ, read.to_string());
+        }
     }
     Node {
         operation: spelled(kind),
@@ -373,11 +381,12 @@ mod tests {
             .unwrap();
         assert_eq!(scan.operation, "Table Scan");
         assert_eq!(
-            scan.property("File"),
+            scan.property(FILES),
             Some("/Users/reader/Data/bookshop-exports/order_items.parquet")
         );
-        assert_eq!(scan.property("Row Groups"), Some("12 of 12"));
-        assert_eq!(scan.property("Rows Scanned"), Some("802418"));
+        assert_eq!(scan.property(ROW_GROUPS_SCANNED), Some("12"));
+        assert_eq!(scan.property(ROW_GROUPS_TO_SCAN), Some("12"));
+        assert_eq!(scan.property(ROWS_SCANNED), Some("802418"));
         assert_eq!(scan.actual.unwrap().rows, 802418.0);
         assert_eq!(scan.estimate.unwrap().rows, 240976.0);
         assert_eq!(plan.bytes_read, Some(5973487));

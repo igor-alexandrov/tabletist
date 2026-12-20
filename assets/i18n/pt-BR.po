@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 09:12-0500\n"
+"POT-Creation-Date: 2026-12-20 09:47-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -2569,7 +2569,7 @@ msgid "Environment color"
 msgstr "Cor do ambiente"
 
 #: crates/tabletist-core/src/model.rs src/ui/connect_dialog/files.rs
-#: src/ui/workspace.rs
+#: src/ui/plan_view.rs src/ui/workspace.rs
 msgid "Files"
 msgstr "Arquivos"
 
@@ -3083,7 +3083,7 @@ msgid "Export a Table…"
 msgstr "Exportar uma tabela…"
 
 #: src/menu.rs src/ui/connect_dialog/mod.rs src/ui/export.rs
-#: src/ui/structure.rs src/ui/workspace.rs
+#: src/ui/plan_view.rs src/ui/structure.rs src/ui/workspace.rs
 msgid "File"
 msgstr "Arquivo"
 
@@ -9238,8 +9238,18 @@ msgid "Read"
 msgstr "Lidos"
 
 #: src/ui/plan_view.rs
+msgid "Row Groups"
+msgstr "Grupos de linhas"
+
+#: src/ui/plan_view.rs
 msgid "Rows (est.)"
 msgstr "Linhas (est.)"
+
+#. Translators: a line of a DuckDB plan's operation: how
+#. many rows it scanned.
+#: src/ui/plan_view.rs
+msgid "Rows Scanned"
+msgstr "Linhas varridas"
 
 #: src/ui/plan_view.rs
 msgid "Rows returned"
@@ -9456,6 +9466,13 @@ msgstr "{percent} do custo"
 #, rust-format
 msgid "{percent} of time"
 msgstr "{percent} do tempo"
+
+#. Translators: the row groups (parts of a Parquet
+#. file) a scan read, of those it had to.
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{scanned} of {all}"
+msgstr "{scanned} de {all}"
 
 #: src/ui/plan_view.rs
 #, rust-format

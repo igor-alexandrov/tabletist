@@ -7,7 +7,10 @@
 
 use crate::plan_view::{PlanKey, PlanView};
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
-use tabletist_db::plan::{AS_WRITTEN, CONDITION, Engine, Node, Plan, Summary};
+use tabletist_db::plan::{
+    AS_WRITTEN, CONDITION, Engine, FILES, FILES_READ, Node, Plan, ROW_GROUPS_SCANNED,
+    ROW_GROUPS_TO_SCAN, ROWS_SCANNED, Summary,
+};
 
 use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, numbers, pgettext, pmsgid};
 use crate::keymap::Command;
@@ -1466,7 +1469,8 @@ fn detail_lines(source: Engine, item: &Node, paint: Paint<'_>) -> Vec<(String, S
     let locale = paint.locale;
     let said = |text: Msgid| paint.said(text.say(locale).into_owned());
     match source {
-        Engine::Postgres | Engine::Sqlite | Engine::DuckDb => item
+        Engine::DuckDb => duckdb_lines(item, paint),
+        Engine::Postgres | Engine::Sqlite => item
             .properties
             .iter()
             .map(|line| (line.name.clone(), line.name.clone(), line.value.clone()))
@@ -1521,6 +1525,56 @@ fn detail_lines(source: Engine, item: &Node, paint: Paint<'_>) -> Vec<(String, S
             lines
         }
     }
+}
+
+/// A DuckDB node's lines: its own words as DuckDB wrote them, and the
+/// counts it gives without a name written in the reader's language.
+fn duckdb_lines(item: &Node, paint: Paint<'_>) -> Vec<(String, String, String)> {
+    let locale = paint.locale;
+    let said = |text: std::borrow::Cow<'_, str>| paint.said(text.into_owned());
+    let count = |name: &str| {
+        item.property(name)
+            .and_then(|value| value.parse::<u64>().ok())
+    };
+    item.properties
+        .iter()
+        .filter_map(|line| {
+            let name = line.name.as_str();
+            let (label, value) = if name == ROWS_SCANNED {
+                let value = count(name)
+                    .map_or_else(|| line.value.clone(), |rows| numbers::number(locale, rows));
+                // Translators: a line of a DuckDB plan's operation: how
+                // many rows it scanned.
+                (said(gettext(locale, "Rows Scanned")), value)
+            } else if name == ROW_GROUPS_SCANNED {
+                let all = count(ROW_GROUPS_TO_SCAN)?;
+                let value = fill(
+                    // Translators: the row groups (parts of a Parquet
+                    // file) a scan read, of those it had to.
+                    &gettext(locale, "{scanned} of {all}"),
+                    &[
+                        ("{scanned}", &numbers::number(locale, count(name)?)),
+                        ("{all}", &numbers::number(locale, all)),
+                    ],
+                );
+                (said(gettext(locale, "Row Groups")), value)
+            } else if name == FILES {
+                let read = count(FILES_READ).unwrap_or(1);
+                // The file it read, or its files.
+                let label = if read > 1 {
+                    msgid("Files")
+                } else {
+                    msgid("File")
+                };
+                (said(label.say(locale)), line.value.clone())
+            } else if name == ROW_GROUPS_TO_SCAN || name == FILES_READ {
+                return None;
+            } else {
+                (line.name.clone(), line.value.clone())
+            };
+            Some((line.name.clone(), label, value))
+        })
+        .collect()
 }
 
 /// A node's lines under its own, laid out: each name, then its value as

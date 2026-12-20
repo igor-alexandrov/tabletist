@@ -1685,3 +1685,51 @@ fn raw_shows_duckdb_s_json_as_it_came() {
         );
     }
 }
+
+#[test]
+fn duckdb_s_scan_details_are_written_in_the_reader_s_language() {
+    for (locale, rows, scanned, groups, of, file) in [
+        (
+            crate::i18n::Locale::English,
+            "Rows Scanned",
+            "802,418",
+            "Row Groups",
+            "12 of 12",
+            "File",
+        ),
+        (
+            crate::i18n::Locale::Russian,
+            "Строк просканировано",
+            "802\u{a0}418",
+            "Группы строк",
+            "12 из 12",
+            "Файл",
+        ),
+    ] {
+        let (mut harness, tab) =
+            ran_duckdb(Look::macos(), duckdb_rows("analyzed_plan", DUCKDB_ANALYZE));
+        harness.app.locale = locale;
+        let id = sql(&harness, tab).id;
+        // The scan of order_items.parquet.
+        for key in [PlanKey::At(4), PlanKey::Details] {
+            harness.app.apply(Action::PlanKey { tab, id, key });
+        }
+        harness.finish_animations();
+        assert_eq!(sql(&harness, tab).plan_view.details, Some(4));
+        for text in [rows, scanned, groups, of, file, "order_items.parquet"] {
+            assert!(
+                shows(&mut harness, text),
+                "{text} in {locale:?}: {:?}",
+                labels(&harness.settle())
+            );
+        }
+        // DuckDB's counts are its lines, not lines of their own.
+        for text in [
+            "row_groups_scanned",
+            "total_row_groups_to_scan",
+            "Total Files Read",
+        ] {
+            assert!(!shows(&mut harness, text), "{text} in {locale:?}");
+        }
+    }
+}
