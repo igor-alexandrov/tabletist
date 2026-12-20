@@ -12,10 +12,22 @@ use crate::theme::Look;
 /// An editor in `look` whose Explain analyze of an UPDATE was refused as
 /// a write: the question is up. `read_only` opens the session read-only.
 fn asked(look: Look, read_only: bool) -> Harness {
+    asked_on(look, read_only, None)
+}
+
+/// As [`asked`], on PostgreSQL or, with a `mysql` version, on MySQL.
+fn asked_on(look: Look, read_only: bool, mysql: Option<&str>) -> Harness {
     let mut harness = Harness::new();
     harness.set_look(look);
     let tab = harness.connect_fake_as(read_only);
-    harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+    let workspace = harness.app.workspace_mut(tab).unwrap();
+    match mysql {
+        Some(version) => {
+            workspace.driver = Driver::MySql;
+            workspace.server_version.value = Some(version.into());
+        }
+        None => workspace.driver = Driver::Postgres,
+    }
     harness.press(Key::T, Modifiers::COMMAND);
     harness.frame(vec![egui::Event::Paste(
         "UPDATE users SET name = 'x'".into(),
@@ -329,5 +341,65 @@ fn a_refusal_while_another_dialog_is_open_shows_postgres_words_and_no_card() {
         "Edit connection",
     ] {
         assert!(!harness.has(offer), "{offer}");
+    }
+}
+
+#[test]
+fn mysql_s_question_offers_only_the_estimates() {
+    for look in Look::ALL {
+        let mut harness = asked_on(look, false, Some("MySQL 8.4.3"));
+        let name = look.name;
+        assert!(
+            shows(&mut harness, &said(&look, "Explain it without running it?")),
+            "{name}: {:?}",
+            harness.painted
+        );
+        assert!(!harness.has("Run and roll back"), "{name}");
+        if look.terminal {
+            assert!(shows(
+                &mut harness,
+                "a rollback on mysql does not undo: myisam and other tables without transactions · auto_increment values it takes"
+            ));
+            assert!(shows(&mut harness, "enter explain without running"));
+            assert!(!shows(&mut harness, "e explain without running"), "{name}");
+        } else {
+            assert!(shows(&mut harness, "A rollback on MySQL does not undo:"));
+            assert!(shows(&mut harness, "AUTO_INCREMENT values it takes."));
+        }
+        // Enter shows MySQL's estimates; nothing is written.
+        let got = answered(&mut harness, |harness| {
+            harness.press(Key::Enter, Modifiers::NONE);
+        });
+        assert_eq!(
+            got,
+            (
+                "EXPLAIN FORMAT=TREE UPDATE users SET name = 'x'".to_owned(),
+                ScriptMode::ReadOnly
+            ),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn mysql_s_read_only_question_names_mysql() {
+    for look in Look::ALL {
+        let mut harness = asked_on(look, true, Some("MySQL 8.4.3"));
+        let name = look.name;
+        assert!(
+            shows(&mut harness, &said(&look, "This connection is read-only")),
+            "{name}"
+        );
+        assert!(
+            shows(
+                &mut harness,
+                &said(
+                    &look,
+                    "MySQL refused this statement in a read-only transaction, so it writes. Explain analyze can't run it here."
+                )
+            ),
+            "{name}: {:?}",
+            harness.painted
+        );
     }
 }

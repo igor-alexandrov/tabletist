@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-19 23:25-0500\n"
+"POT-Creation-Date: 2026-12-20 09:22-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -6611,6 +6611,29 @@ msgid "yes"
 msgstr ""
 
 #. Translators: the title of the question before Explain
+#. analyze of a statement that writes, on MySQL, where it is
+#. never run: only its estimates are offered.
+#: src/ui/explain_ask.rs
+msgid "Explain it without running it?"
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid ""
+"MySQL refused it in a read-only transaction, so it writes. Explain analyze "
+"won't run it: on MySQL a rollback does not undo every write."
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid "This connection is read-only"
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid ""
+"MySQL refused this statement in a read-only transaction, so it writes. "
+"Explain analyze can't run it here."
+msgstr ""
+
+#. Translators: the title of the question before Explain
 #. analyze runs a statement that writes.
 #: src/ui/explain_ask.rs
 msgid "Run this statement to measure it?"
@@ -6620,10 +6643,6 @@ msgstr ""
 msgid ""
 "PostgreSQL refused it in a read-only transaction, so it writes. Explain "
 "analyze can run it in a write transaction and roll it back."
-msgstr ""
-
-#: src/ui/explain_ask.rs
-msgid "This connection is read-only"
 msgstr ""
 
 #: src/ui/explain_ask.rs
@@ -6649,6 +6668,18 @@ msgid "The rows it changes stay locked while it runs."
 msgstr ""
 
 #: src/ui/explain_ask.rs
+msgid "A rollback on MySQL does not undo:"
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid "Changes to MyISAM and other tables without transactions."
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid "AUTO_INCREMENT values it takes."
+msgstr ""
+
+#: src/ui/explain_ask.rs
 msgid "Run and roll back"
 msgstr ""
 
@@ -6656,6 +6687,12 @@ msgstr ""
 msgid ""
 "a rollback does not undo: sequences it advances · what its triggers do "
 "outside the database · row locks while it runs"
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid ""
+"a rollback on mysql does not undo: myisam and other tables without "
+"transactions · auto_increment values it takes"
 msgstr ""
 
 #. Translators: a key hint: runs the statement

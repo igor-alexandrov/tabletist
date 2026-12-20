@@ -10,7 +10,7 @@ mod mysql;
 mod sqlite;
 mod text;
 
-use crate::{ColumnMeta, Dialect, Value};
+use crate::{ColumnMeta, Value};
 
 pub use explain::{Explain, explained, is_explain};
 pub use mysql::{AS_WRITTEN, CONDITION};
@@ -32,6 +32,32 @@ pub enum Engine {
     MySql,
     /// Each step's words alone: no costs, rows or times.
     Sqlite,
+}
+
+impl Engine {
+    /// The engine whose plans a session on `driver` gets, its server
+    /// having named itself `version` (`MySQL 8.4.3`), or `None` where the
+    /// plan view reads none of them: MariaDB's are #476's, and a MySQL
+    /// session whose version is not known yet may be either.
+    pub fn of(driver: crate::Driver, version: Option<&str>) -> Option<Self> {
+        use crate::Driver;
+        match (driver, version) {
+            (Driver::Postgres, _) => Some(Self::Postgres),
+            (Driver::Sqlite, _) => Some(Self::Sqlite),
+            (Driver::MySql, Some(version)) if !version.starts_with("MariaDB") => Some(Self::MySql),
+            (Driver::MySql | Driver::BigQuery | Driver::Redis | Driver::Files, _) => None,
+        }
+    }
+
+    /// Whether a write Explain analyze measures can be rolled back whole,
+    /// so that the question before it may offer Run and roll back. Not on
+    /// MySQL: a rollback leaves MyISAM tables and AUTO_INCREMENT changed.
+    pub fn rolls_back(self) -> bool {
+        match self {
+            Self::Postgres => true,
+            Self::MySql | Self::Sqlite => false,
+        }
+    }
 }
 
 /// One plan.
@@ -695,7 +721,8 @@ pub enum ResultPlan {
     Cut,
 }
 
-/// Reads a statement's rows, from a database of `dialect`, as a plan.
+/// Reads a statement's rows, from a session whose plans `engine` writes
+/// ([`Engine::of`] it: none reads no plan), as a plan.
 /// PostgreSQL answers `EXPLAIN` in one column named `QUERY PLAN`: a row
 /// per line of text, or one cell of JSON. MySQL answers in one cell of a
 /// column named `EXPLAIN`: the tree of `EXPLAIN ANALYZE` and `FORMAT=TREE`,
@@ -704,18 +731,16 @@ pub enum ResultPlan {
 /// step. Other engines' plans are not read, even under columns of those
 /// names.
 pub fn read_result(
-    dialect: Dialect,
+    engine: Option<Engine>,
     columns: &[ColumnMeta],
     rows: &[Vec<Value>],
     truncated: bool,
 ) -> ResultPlan {
-    match dialect {
-        Dialect::Postgres => {}
-        Dialect::MySql => return read_mysql(columns, rows),
-        Dialect::Sqlite => return sqlite::read_result(columns, rows, truncated),
-        Dialect::BigQuery | Dialect::DuckDb => {
-            return ResultPlan::None;
-        }
+    match engine {
+        Some(Engine::Postgres) => {}
+        Some(Engine::MySql) => return read_mysql(columns, rows),
+        Some(Engine::Sqlite) => return sqlite::read_result(columns, rows, truncated),
+        None => return ResultPlan::None,
     }
     let [column] = columns else {
         return ResultPlan::None;
@@ -1885,7 +1910,7 @@ Execution Time: 1.0 ms
     fn rows_in_one_query_plan_column_are_a_plan() {
         let (columns, rows) = plan_rows(ANALYZE);
         let ResultPlan::Plan { plan, text } =
-            read_result(Dialect::Postgres, &columns, &rows, false)
+            read_result(Some(Engine::Postgres), &columns, &rows, false)
         else {
             panic!("no plan");
         };
@@ -1893,7 +1918,8 @@ Execution Time: 1.0 ms
         assert_eq!(text, ANALYZE.trim_end());
         // FORMAT JSON: one cell.
         let json = vec![vec![Value::Text(ANALYZE_JSON.into())]];
-        let ResultPlan::Plan { plan, .. } = read_result(Dialect::Postgres, &columns, &json, false)
+        let ResultPlan::Plan { plan, .. } =
+            read_result(Some(Engine::Postgres), &columns, &json, false)
         else {
             panic!("no plan");
         };
@@ -1904,16 +1930,11 @@ Execution Time: 1.0 ms
     fn only_postgresql_rows_are_read_as_a_plan() {
         // `SELECT 'Seq Scan on t' AS "QUERY PLAN"` names its column so too.
         let (columns, rows) = plan_rows(ANALYZE);
-        for dialect in [
-            Dialect::MySql,
-            Dialect::Sqlite,
-            Dialect::BigQuery,
-            Dialect::DuckDb,
-        ] {
+        for engine in [Some(Engine::MySql), Some(Engine::Sqlite), None] {
             assert_eq!(
-                read_result(dialect, &columns, &rows, false),
+                read_result(engine, &columns, &rows, false),
                 ResultPlan::None,
-                "{dialect:?}"
+                "{engine:?}"
             );
         }
     }
@@ -1963,32 +1984,32 @@ Execution Time: 1.0 ms
     fn a_cut_plan_and_other_rows_are_not_read() {
         let (columns, rows) = plan_rows(ANALYZE);
         assert_eq!(
-            read_result(Dialect::Postgres, &columns, &rows, true),
+            read_result(Some(Engine::Postgres), &columns, &rows, true),
             ResultPlan::Cut
         );
         let mut other = columns.clone();
         other[0].name = "plan".to_owned();
         assert_eq!(
-            read_result(Dialect::Postgres, &other, &rows, false),
+            read_result(Some(Engine::Postgres), &other, &rows, false),
             ResultPlan::None
         );
         let two = [columns.clone(), columns.clone()].concat();
         assert_eq!(
-            read_result(Dialect::Postgres, &two, &rows, false),
+            read_result(Some(Engine::Postgres), &two, &rows, false),
             ResultPlan::None
         );
         assert_eq!(
-            read_result(Dialect::Postgres, &columns, &[], false),
+            read_result(Some(Engine::Postgres), &columns, &[], false),
             ResultPlan::None
         );
         let yaml = plan_rows("- Plan: \n    Node Type: \"Sort\"").1;
         assert_eq!(
-            read_result(Dialect::Postgres, &columns, &yaml, false),
+            read_result(Some(Engine::Postgres), &columns, &yaml, false),
             ResultPlan::None
         );
         let null = vec![vec![Value::Null]];
         assert_eq!(
-            read_result(Dialect::Postgres, &columns, &null, false),
+            read_result(Some(Engine::Postgres), &columns, &null, false),
             ResultPlan::None
         );
     }
@@ -2011,7 +2032,7 @@ Execution Time: 1.0 ms
         ] {
             let (columns, rows) = mysql_cell(text);
             let ResultPlan::Plan { plan, text: kept } =
-                read_result(Dialect::MySql, &columns, &rows, false)
+                read_result(Some(Engine::MySql), &columns, &rows, false)
             else {
                 panic!("no plan: {text}");
             };
@@ -2022,7 +2043,7 @@ Execution Time: 1.0 ms
         let (columns, _) = mysql_cell("");
         let bytes = vec![vec![Value::Bytes(mysql::tests::TREE.as_bytes().into())]];
         assert!(matches!(
-            read_result(Dialect::MySql, &columns, &bytes, false),
+            read_result(Some(Engine::MySql), &columns, &bytes, false),
             ResultPlan::Plan { .. }
         ));
     }
@@ -2033,35 +2054,64 @@ Execution Time: 1.0 ms
         // Plain EXPLAIN: a table of id, select_type, table…
         let table = vec![vec![Value::Text("1".into())]];
         assert_eq!(
-            read_result(Dialect::MySql, &columns, &table, false),
+            read_result(Some(Engine::MySql), &columns, &table, false),
             ResultPlan::None
         );
         let mut other = columns.clone();
         other[0].name = "QUERY PLAN".to_owned();
         assert_eq!(
-            read_result(Dialect::MySql, &other, &rows, false),
+            read_result(Some(Engine::MySql), &other, &rows, false),
             ResultPlan::None
         );
         let two_rows = [rows.clone(), rows.clone()].concat();
         assert_eq!(
-            read_result(Dialect::MySql, &columns, &two_rows, false),
+            read_result(Some(Engine::MySql), &columns, &two_rows, false),
             ResultPlan::None
         );
         let version_1 = mysql_cell(r#"{"query_block": {"select_id": 1}}"#).1;
         assert_eq!(
-            read_result(Dialect::MySql, &columns, &version_1, false),
+            read_result(Some(Engine::MySql), &columns, &version_1, false),
             ResultPlan::None
         );
         // PostgreSQL's reader never sees MySQL's tree.
         assert_eq!(
-            read_result(Dialect::Postgres, &columns, &rows, false),
+            read_result(Some(Engine::Postgres), &columns, &rows, false),
             ResultPlan::None
         );
     }
 
+    #[test]
+    fn the_engine_is_told_by_driver_and_server_version() {
+        use crate::Driver;
+        assert_eq!(Engine::of(Driver::Postgres, None), Some(Engine::Postgres));
+        assert_eq!(Engine::of(Driver::Sqlite, None), Some(Engine::Sqlite));
+        assert_eq!(
+            Engine::of(Driver::MySql, Some("MySQL 8.4.3")),
+            Some(Engine::MySql)
+        );
+        // MariaDB's plans are #476's; a version not known yet names neither.
+        assert_eq!(Engine::of(Driver::MySql, Some("MariaDB 11.4.2")), None);
+        assert_eq!(Engine::of(Driver::MySql, None), None);
+        for driver in [Driver::BigQuery, Driver::Redis, Driver::Files] {
+            assert_eq!(Engine::of(driver, Some("x")), None);
+        }
+        assert!(Engine::Postgres.rolls_back());
+        assert!(!Engine::MySql.rolls_back());
+    }
+
+    #[test]
+    fn no_engine_reads_no_plan() {
+        let (columns, rows) = mysql_cell(mysql::tests::TREE);
+        assert_eq!(read_result(None, &columns, &rows, false), ResultPlan::None);
+        assert!(matches!(
+            read_result(Some(Engine::MySql), &columns, &rows, false),
+            ResultPlan::Plan { .. }
+        ));
+    }
+
     fn mysql_plan(text: &str) -> Plan {
         let (columns, rows) = mysql_cell(text);
-        match read_result(Dialect::MySql, &columns, &rows, false) {
+        match read_result(Some(Engine::MySql), &columns, &rows, false) {
             ResultPlan::Plan { plan, .. } => plan,
             _ => panic!("no plan"),
         }
