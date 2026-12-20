@@ -8687,9 +8687,10 @@ impl App {
 
     /// Explains the statement at the editor's caret as `how` asks, or in
     /// the mode picked last. Only on PostgreSQL and SQLite, whose plans
-    /// the plan view reads; SQLite has one mode, Explain, and asking it
-    /// for Explain analyze says so in the status line, and only what Run would send now: a connected session, no
-    /// read-write run in flight, no question open. Explain analyze runs
+    /// the plan view reads. SQLite has one mode, Explain: asking it for
+    /// Explain analyze says so in the status line and sends nothing.
+    /// Only what Run would send now: a connected session, no read-write
+    /// run in flight, no question open. Explain analyze runs
     /// it read-only whatever the tab's switch says. PostgreSQL refuses a
     /// write there (SQLSTATE 25006), and the app asks before running it
     /// again (step 3). Plain Explain never runs it. Neither takes a row
@@ -8723,7 +8724,17 @@ impl App {
             None => tabletist_db::plan::Explain::Estimate,
         };
         if how == tabletist_db::plan::Explain::Analyze && !analyzes {
-            let said = crate::i18n::gettext(self.locale, "SQLite has no Explain analyze");
+            let said = match dialect {
+                tabletist_db::Dialect::Sqlite => {
+                    crate::i18n::gettext(self.locale, "SQLite has no Explain analyze")
+                }
+                // Never here: PostgreSQL analyzes, and the rest have no
+                // Explain button. A new engine decides its own words.
+                tabletist_db::Dialect::Postgres
+                | tabletist_db::Dialect::MySql
+                | tabletist_db::Dialect::BigQuery
+                | tabletist_db::Dialect::DuckDb => return,
+            };
             self.said = Some(said.into_owned());
             return;
         }
@@ -8760,8 +8771,9 @@ impl App {
 
     /// Opens the Explain button's menu over the editor, its keys on the
     /// mode in use. Not while another dialog is open, nor off PostgreSQL
-    /// (SQLite's button has one mode, and no menu), nor while the editor's read-write run is in flight: a pick would
-    /// run nothing then.
+    /// (SQLite's button has one mode, and no menu), nor while the
+    /// editor's read-write run is in flight: a pick would run nothing
+    /// then.
     fn open_explain_menu(&mut self, tab: ConnTabId, id: TabId) {
         if self.dialog.is_some() {
             return;

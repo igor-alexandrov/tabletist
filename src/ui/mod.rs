@@ -6901,8 +6901,9 @@ value_tags   = true
         for look in crate::theme::Look::ALL {
             let (mut harness, _tab) = sql_harness(look);
             // The terminal's toolbar leads with its menus, the others'
-            // with Run, Run all and Explain (the fixture is SQLite). On this connection, which opens read-only, the
-            // switch's Read-write segment cannot be picked: the keyboard
+            // with Run, Run all and Explain (the fixture is SQLite). On
+            // this connection, which opens read-only, the switch's
+            // Read-write segment cannot be picked: the keyboard
             // stops on it to read why. Ask comes after the buttons that
             // run.
             let order: &[&str] = if look.terminal {

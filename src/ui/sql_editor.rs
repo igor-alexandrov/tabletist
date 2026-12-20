@@ -1016,7 +1016,7 @@ fn mac_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Action>
     .into_iter()
     .find(|fit| needs(*fit) <= room);
     let keys = fit.is_some_and(|(_, _, keys, ..)| keys);
-    let explains = fit.is_none_or(|(.., explains)| explains);
+    let explains = fit.is_some_and(|(.., explains)| explains);
     // Where each piece sits, then the pieces from left to right: the Tab
     // key and screen readers meet them in the order they are made.
     let [run, all, format] = buttons(keys);
@@ -1185,7 +1185,7 @@ fn terminal_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Ac
     .into_iter()
     .find(|fit| needs(*fit) <= room);
     let keys = fit.is_some_and(|(_, keys, ..)| keys);
-    let explains = fit.is_none_or(|(.., explains)| explains);
+    let explains = fit.is_some_and(|(.., explains)| explains);
     // The run buttons' places, from the right; they are made after the
     // menus, so the Tab key and screen readers meet the bar from left to
     // right.

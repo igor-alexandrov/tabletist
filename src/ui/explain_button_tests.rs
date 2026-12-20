@@ -86,7 +86,25 @@ fn the_face_names_the_mode_picked_last_and_runs_it() {
 }
 
 #[test]
-fn there_is_no_button_off_postgres_and_sqlite() {
+fn a_toolbar_too_narrow_for_any_shape_leaves_the_button_out() {
+    // Narrower than the last shape the toolbar tries, the one without
+    // the button: the button stays out rather than spill past the bar.
+    for look in Look::ALL {
+        let mut harness = Harness::with_size(egui::vec2(240.0, 600.0));
+        harness.set_look(look);
+        let _tab = harness.connect_fake();
+        harness.press(Key::T, Modifiers::COMMAND);
+        harness.settle();
+        assert!(
+            !harness.has("Explain") && !harness.has("explain"),
+            "{}",
+            look.name
+        );
+    }
+}
+
+#[test]
+fn there_is_no_button_on_mysql() {
     for look in Look::ALL {
         let (mut harness, _tab) = editor_on(Driver::MySql, look, "SELECT 1");
         harness.settle();
