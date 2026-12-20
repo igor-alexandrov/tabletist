@@ -1525,3 +1525,82 @@ fn mysql_s_details_say_what_was_guessed_found_and_written() {
     harness.press(Key::Enter, Modifiers::NONE);
     assert!(shows(&mut harness, "Condition"));
 }
+
+const MARIADB_ANALYZE: &str =
+    include_str!("../../crates/tabletist-db/fixtures/plans/mariadb_analyze.json");
+
+/// MariaDB's answer to a typed ANALYZE FORMAT=JSON: one cell under
+/// `ANALYZE`.
+fn mariadb_cell(text: &str) -> StatementOutcome {
+    StatementOutcome::Rows {
+        columns: vec![ColumnMeta {
+            name: "ANALYZE".to_owned(),
+            type_name: "LONGTEXT".to_owned(),
+            kind: ValueKind::Text,
+        }],
+        rows: vec![vec![Value::Text(text.into())]],
+        truncated: false,
+        origins: Vec::new(),
+    }
+}
+
+#[test]
+fn mariadb_s_analyzed_plan_draws_as_a_tree() {
+    for look in Look::ALL {
+        let (mut harness, _tab) = ran_on_mysql(look, mariadb_cell(MARIADB_ANALYZE));
+        let said = |text: &str| {
+            if look.terminal {
+                text.to_lowercase()
+            } else {
+                text.to_owned()
+            }
+        };
+        for text in [
+            "Sort".to_owned(),
+            "Temporary table".to_owned(),
+            "Nested loop".to_owned(),
+            "Index range scan".to_owned(),
+            "on c using kind_created".to_owned(),
+            "Single-row index lookup".to_owned(),
+            "on p using PRIMARY".to_owned(),
+            said("Execution"),
+            said("Pages"),
+            "2,897".to_owned(),
+            // Steps MariaDB does not time.
+            "–".to_owned(),
+        ] {
+            assert!(
+                shows(&mut harness, &text),
+                "{text} in {}: {:?}",
+                look.name,
+                labels(&harness.settle())
+            );
+        }
+        assert!(!shows(&mut harness, &said("Buffers")), "{}", look.name);
+        assert!(!harness.has("Row 1"), "{}", look.name);
+    }
+}
+
+#[test]
+fn mariadb_s_details_say_what_a_table_read_and_kept() {
+    let (mut harness, tab) = ran_on_mysql(Look::macos(), mariadb_cell(MARIADB_ANALYZE));
+    for _ in 0..3 {
+        harness.press(Key::ArrowDown, Modifiers::NONE);
+    }
+    harness.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(sql(&harness, tab).plan_view.details, Some(3));
+    for text in [
+        "Index condition",
+        "c.kind = 'ebook' and c.created_at >= '2026-09-20 15:43:49'",
+        "Rows read",
+        "963 · kept 100%",
+        "Pages",
+        "1,934",
+    ] {
+        assert!(
+            shows(&mut harness, text),
+            "{text}: {:?}",
+            labels(&harness.settle())
+        );
+    }
+}
