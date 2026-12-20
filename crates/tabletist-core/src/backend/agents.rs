@@ -980,27 +980,35 @@ impl Gateway for AppGateway {
             }
         };
         // The policy may have changed while the call waited: the
-        // connection as it is now, or none.
-        let Some((agentable, host_keys)) = self.find(id) else {
+        // connection as it is now, or none. And the call is among those a
+        // policy can end from here on, while its connection opens too: both
+        // under the policy's lock, then the calls' (as `set_policy` takes
+        // them), so that no change can come between them and end nothing.
+        let revoked = CancellationToken::new();
+        let found = {
+            let policy = lock(&self.inner.policy);
+            let found = policy
+                .connections
+                .iter()
+                .find(|agentable| agentable.id.0 == id)
+                .map(|agentable| (agentable.clone(), policy.host_keys.clone()));
+            if let Some((agentable, _)) = &found {
+                lock(&self.inner.holding)
+                    .insert(agentable.id.clone(), (agentable.clone(), revoked.clone()));
+            }
+            found
+        };
+        let Some((agentable, host_keys)) = found else {
             *open = None;
             return Err(Failure::Unavailable);
         };
-        // The call is among those a policy can end from here on, while its
-        // connection opens too; let go of on any way out that makes no
-        // session, and by the session once there is one.
-        let revoked = CancellationToken::new();
-        lock(&self.inner.holding)
-            .insert(agentable.id.clone(), (agentable.clone(), revoked.clone()));
+        // Let go of on any way out that makes no session, and by the
+        // session once there is one.
         let mut unheld = Unheld {
             inner: &self.inner,
             id: agentable.id.clone(),
             armed: true,
         };
-        // Taken away between the look above and the line before: a policy
-        // that came then found nothing to cancel.
-        if self.find(id).is_none_or(|(now, _)| now != agentable) {
-            revoked.cancel();
-        }
         // Changed since it was opened, or opened before every session was
         // closed: opened again as it is now.
         if open
