@@ -11,7 +11,7 @@ mod text;
 
 use crate::{ColumnMeta, Dialect, Value};
 
-pub use explain::{Explain, explained, is_explain};
+pub use explain::{Explain, analyzes, explained, is_explain};
 
 /// How far off an estimate must be, either way, to be marked.
 pub const FAR_OFF: f64 = 10.0;

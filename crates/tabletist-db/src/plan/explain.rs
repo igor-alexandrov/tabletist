@@ -1,6 +1,7 @@
 //! The statement the Explain button sends: the one at the caret, wrapped
-//! in PostgreSQL's `EXPLAIN`, and where an error PostgreSQL places in what
-//! was sent falls in the statement the editor holds.
+//! in PostgreSQL's `EXPLAIN` or SQLite's `EXPLAIN QUERY PLAN`, and where
+//! an error PostgreSQL places in what was sent falls in the statement the
+//! editor holds.
 
 use crate::Dialect;
 use crate::sql::{Statement, words};
@@ -18,16 +19,17 @@ pub enum Explain {
 
 impl Explain {
     /// The words put before the statement on `dialect`, or `None` where
-    /// the button explains nothing: every engine but PostgreSQL, whose
-    /// plans the plan view reads. Text, never `FORMAT JSON`: Raw shows
-    /// PostgreSQL's own words (the spec's Decision 7).
+    /// the button explains nothing: every engine but PostgreSQL and
+    /// SQLite, whose plans the plan view reads. Text, never `FORMAT JSON`:
+    /// Raw shows PostgreSQL's own words (the spec's Decision 7). SQLite
+    /// has its query plan alone, and no Explain analyze.
     pub fn prefix(self, dialect: Dialect) -> Option<&'static str> {
-        match dialect {
-            Dialect::Postgres => Some(match self {
-                Self::Analyze => "EXPLAIN (ANALYZE, BUFFERS) ",
-                Self::Estimate => "EXPLAIN ",
-            }),
-            Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery | Dialect::DuckDb => None,
+        match (dialect, self) {
+            (Dialect::Postgres, Self::Analyze) => Some("EXPLAIN (ANALYZE, BUFFERS) "),
+            (Dialect::Postgres, Self::Estimate) => Some("EXPLAIN "),
+            (Dialect::Sqlite, Self::Estimate) => Some("EXPLAIN QUERY PLAN "),
+            (Dialect::Sqlite, Self::Analyze)
+            | (Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb, _) => None,
         }
     }
 
@@ -39,6 +41,16 @@ impl Explain {
         position
             .checked_sub(before)
             .filter(|position| *position >= 1)
+    }
+}
+
+/// Whether the Explain button has Explain analyze on `dialect`, and so
+/// two modes and a menu of them: PostgreSQL's. SQLite's button has one
+/// mode, Explain.
+pub fn analyzes(dialect: Dialect) -> bool {
+    match dialect {
+        Dialect::Postgres => true,
+        Dialect::Sqlite | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => false,
     }
 }
 
@@ -93,16 +105,28 @@ mod tests {
     }
 
     #[test]
-    fn only_postgres_is_explained() {
+    fn only_postgres_and_sqlite_are_explained() {
         let statement = at("SELECT 1", 0);
-        for dialect in [
-            Dialect::MySql,
-            Dialect::Sqlite,
-            Dialect::BigQuery,
-            Dialect::DuckDb,
-        ] {
-            assert_eq!(explained(dialect, &statement, Explain::Analyze), None);
+        for dialect in [Dialect::MySql, Dialect::BigQuery, Dialect::DuckDb] {
+            for how in [Explain::Analyze, Explain::Estimate] {
+                assert_eq!(explained(dialect, &statement, how), None);
+            }
         }
+    }
+
+    #[test]
+    fn sqlite_is_asked_for_its_query_plan_and_never_analyzed() {
+        let all = statements(Dialect::Sqlite, "SELECT 1;\nSELECT title FROM books;");
+        let statement = statement_at(&all, 12).cloned().unwrap();
+        let sent = explained(Dialect::Sqlite, &statement, Explain::Estimate).unwrap();
+        assert_eq!(sent.text, "EXPLAIN QUERY PLAN SELECT title FROM books");
+        assert_eq!(sent.range, statement.range);
+        assert_eq!(
+            explained(Dialect::Sqlite, &statement, Explain::Analyze),
+            None
+        );
+        assert!(analyzes(Dialect::Postgres));
+        assert!(!analyzes(Dialect::Sqlite));
     }
 
     #[test]
