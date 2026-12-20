@@ -1,0 +1,28 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.002899945
+  },
+  "query_block": {
+    "select_id": 1,
+    "r_total_time_ms": 0.074625931,
+    "table": {
+      "update": 1,
+      "table_name": "book_covers",
+      "access_type": "range",
+      "possible_keys": ["PRIMARY"],
+      "key": "PRIMARY",
+      "key_length": "4",
+      "used_key_parts": ["id"],
+      "rows": 9,
+      "r_rows": 9,
+      "r_filtered": 100,
+      "r_table_time_ms": 0.068494905,
+      "r_other_time_ms": 0.004425176,
+      "r_engine_stats": {
+        "pages_accessed": 13,
+        "pages_updated": 7
+      },
+      "attached_condition": "book_covers.`id` < 10"
+    }
+  }
+}

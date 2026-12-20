@@ -1,0 +1,76 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.010857235
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.00608257,
+    "r_loops": 1,
+    "r_total_time_ms": 0.106746088,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "p",
+          "access_type": "range",
+          "possible_keys": ["PRIMARY"],
+          "key": "PRIMARY",
+          "key_length": "4",
+          "used_key_parts": ["id"],
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 19,
+          "r_rows": 19,
+          "cost": 0.00608257,
+          "r_table_time_ms": 0.00188647,
+          "r_other_time_ms": 0.007455569,
+          "r_engine_stats": {
+            "pages_accessed": 2
+          },
+          "filtered": 100,
+          "r_filtered": 100,
+          "attached_condition": "p.`id` < 20"
+        }
+      }
+    ],
+    "subqueries": [
+      {
+        "subquery_cache": {
+          "r_loops": 19,
+          "r_hit_ratio": 0,
+          "query_block": {
+            "select_id": 2,
+            "cost": 0.012060555,
+            "r_loops": 19,
+            "r_total_time_ms": 0.09183495,
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "c",
+                  "access_type": "ref",
+                  "possible_keys": ["publisher_id"],
+                  "key": "publisher_id",
+                  "key_length": "4",
+                  "used_key_parts": ["publisher_id"],
+                  "ref": ["tabletist.p.id"],
+                  "loops": 1,
+                  "r_loops": 19,
+                  "rows": 71,
+                  "r_rows": 72.94736842,
+                  "cost": 0.012060555,
+                  "r_table_time_ms": 0.070564001,
+                  "r_other_time_ms": 0.018912862,
+                  "r_engine_stats": {
+                    "pages_accessed": 39
+                  },
+                  "filtered": 100,
+                  "r_filtered": 100,
+                  "using_index": true
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

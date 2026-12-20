@@ -1,0 +1,82 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.008689802
+  },
+  "query_block": {
+    "union_result": {
+      "table_name": "<union1,2>",
+      "access_type": "ALL",
+      "r_loops": 1,
+      "r_rows": 5,
+      "query_specifications": [
+        {
+          "query_block": {
+            "select_id": 1,
+            "cost": 0.00320452,
+            "r_loops": 1,
+            "r_total_time_ms": 0.003090599,
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "publishers",
+                  "access_type": "range",
+                  "possible_keys": ["PRIMARY"],
+                  "key": "PRIMARY",
+                  "key_length": "4",
+                  "used_key_parts": ["id"],
+                  "loops": 1,
+                  "r_loops": 1,
+                  "rows": 4,
+                  "r_rows": 4,
+                  "cost": 0.00320452,
+                  "r_table_time_ms": 0.001063648,
+                  "r_other_time_ms": 0.001756022,
+                  "r_engine_stats": {
+                    "pages_accessed": 2
+                  },
+                  "filtered": 100,
+                  "r_filtered": 100,
+                  "attached_condition": "publishers.`id` < 5"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "query_block": {
+            "select_id": 2,
+            "operation": "UNION",
+            "cost": 0.00320452,
+            "r_loops": 1,
+            "r_total_time_ms": 0.001615541,
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "book_covers",
+                  "access_type": "range",
+                  "possible_keys": ["PRIMARY"],
+                  "key": "PRIMARY",
+                  "key_length": "4",
+                  "used_key_parts": ["id"],
+                  "loops": 1,
+                  "r_loops": 1,
+                  "rows": 4,
+                  "r_rows": 4,
+                  "cost": 0.00320452,
+                  "r_table_time_ms": 8.629595e-4,
+                  "r_other_time_ms": 5.619271e-4,
+                  "r_engine_stats": {
+                    "pages_accessed": 4
+                  },
+                  "filtered": 100,
+                  "r_filtered": 100,
+                  "attached_condition": "book_covers.`id` < 5"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

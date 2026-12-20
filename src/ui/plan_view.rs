@@ -7,7 +7,10 @@
 
 use crate::plan_view::{PlanKey, PlanView};
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
-use tabletist_db::plan::{AS_WRITTEN, CONDITION, Engine, Node, Plan, Summary};
+use tabletist_db::plan::{
+    AS_WRITTEN, Buffers, CONDITION, Engine, FILTERED, HAVING, INDEX_CONDITION, KEPT, Node,
+    POSSIBLE_KEYS, Plan, ROWS_EXAMINED, ROWS_READ, Summary,
+};
 
 use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, numbers, pgettext, pmsgid};
 use crate::keymap::Command;
@@ -225,6 +228,23 @@ fn percent(locale: Locale, share: f64) -> String {
     )
 }
 
+/// A share MariaDB gives in percent, as [`percent`] writes it, but to
+/// two decimals below 1%: a condition that keeps 0.0059% of the rows
+/// keeps some, so "0%" would mislead.
+fn kept_share(locale: Locale, value: f64) -> String {
+    if value <= 0.0 || value >= 1.0 {
+        return percent(locale, value / 100.0);
+    }
+    let text = format!("{value:.2}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    let text = if text == "0" { "0.01" } else { text };
+    let point = numbers::marks(locale).1;
+    fill(
+        &pgettext(locale, "percent", "{n}%"),
+        &[("{n}", &text.replace('.', &point.to_string()))],
+    )
+}
+
 fn rows_text(locale: Locale, rows: f64) -> String {
     numbers::number(locale, rows.round().max(0.0) as u64)
 }
@@ -289,7 +309,22 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
             };
             stats.push(stat(label, rows_text(locale, actual.rows * actual.loops)));
         }
-        if let Some(buffers) = root.buffers {
+        // MariaDB counts each table's pages by itself: the plan's are
+        // all of them.
+        let (buffers, label) = match plan.engine {
+            Engine::MariaDb => (
+                plan.nodes
+                    .iter()
+                    .filter_map(|node| node.buffers)
+                    .reduce(|left, right| Buffers {
+                        shared_hit: left.shared_hit + right.shared_hit,
+                        shared_read: left.shared_read + right.shared_read,
+                    }),
+                msgid("Pages"),
+            ),
+            Engine::Postgres | Engine::MySql | Engine::Sqlite => (root.buffers, msgid("Buffers")),
+        };
+        if let Some(buffers) = buffers {
             let all = buffers.shared_hit + buffers.shared_read;
             let disk = if all > 0 {
                 buffers.shared_read as f64 / all as f64
@@ -302,8 +337,14 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
             );
             stats.push(Stat {
                 after: Some(format!(" · {}", paint.said(from_disk))),
-                ..stat(msgid("Buffers"), numbers::number(locale, all))
+                ..stat(label, numbers::number(locale, all))
             });
+        }
+    } else if plan.engine == Engine::MariaDb {
+        // MariaDB costs each table by itself, and guesses no rows for the
+        // query as a whole.
+        if plan.total > 0.0 {
+            stats.push(stat(msgid("Total cost"), decimal(locale, plan.total)));
         }
     } else if let Some(estimate) = plan.nodes.iter().find_map(|node| node.estimate) {
         // MySQL estimates no sort or temporary table: the totals are the
@@ -398,7 +439,6 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         // least where the first sentence still fits whole. A plan of steps
         // alone has no bar: what it lacks, and what its two reads mean.
         // MySQL's also says why some steps have no cost.
-        let mysql = is_mysql(plan.engine);
         let (first, second) = if shape_only && look.terminal {
             (
                 paint.said(gettext(locale, "No costs, rows or times, nothing ran")),
@@ -423,19 +463,26 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         } else if look.terminal {
             (
                 paint.said(gettext(locale, "Estimates only, nothing ran")),
-                paint.said(if mysql {
-                    gettext(locale, "MySQL costs only joins and scans")
-                } else {
-                    gettext(locale, "EXPLAIN ANALYZE measures")
+                paint.said(match plan.engine {
+                    Engine::MySql => gettext(locale, "MySQL costs only joins and scans"),
+                    Engine::MariaDb => gettext(locale, "ANALYZE FORMAT=JSON measures"),
+                    Engine::Postgres | Engine::Sqlite => {
+                        gettext(locale, "EXPLAIN ANALYZE measures")
+                    }
                 }),
             )
         } else {
             (
                 gettext(locale, "Estimates only: nothing ran.").into_owned(),
-                if mysql {
+                if plan.engine == Engine::MySql {
                     gettext(
                         locale,
                         "MySQL costs only the joins and scans. EXPLAIN ANALYZE runs it and measures time and rows.",
+                    )
+                } else if plan.engine == Engine::MariaDb {
+                    gettext(
+                        locale,
+                        "ANALYZE FORMAT=JSON runs it and measures time and rows.",
                     )
                 } else {
                     gettext(
@@ -578,24 +625,42 @@ pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Engine
     // Two sentences on macOS, two parts of one line in the terminal: each
     // look's words are its own msgids, the full stops inside them. MySQL's
     // first part also says what a dash stands for.
-    let first = match (look.terminal, timed, is_mysql(source)) {
-        (true, true, true) => Some(gettext(
+    let first = match (source, look.terminal, timed) {
+        (Engine::MySql, true, true) => Some(gettext(
             locale,
             "Time is per operation, children excluded, loops counted · – where MySQL gives no estimate",
         )),
-        (true, false, true) => Some(gettext(
+        (Engine::MySql, true, false) => Some(gettext(
             locale,
             "Cost is MySQL's estimate, children excluded · – where MySQL gives none",
         )),
-        (false, true, true) => Some(gettext(
+        (Engine::MySql, false, true) => Some(gettext(
             locale,
             "Time is per operation, children excluded, loops counted; – where MySQL gives no estimate.",
         )),
-        (false, false, true) => Some(gettext(
+        (Engine::MySql, false, false) => Some(gettext(
             locale,
             "Cost is MySQL's estimate in its own units, children excluded; – where MySQL gives none.",
         )),
-        (_, _, false) => None,
+        // MariaDB times its tables and sorts, and costs its tables, each
+        // by itself.
+        (Engine::MariaDb, true, true) => Some(gettext(
+            locale,
+            "Time is per operation, children excluded, loops counted · MariaDB times tables and sorts, – elsewhere",
+        )),
+        (Engine::MariaDb, true, false) => Some(gettext(
+            locale,
+            "Cost is MariaDB's estimate per table, – elsewhere · rows are per loop",
+        )),
+        (Engine::MariaDb, false, true) => Some(gettext(
+            locale,
+            "Time is per operation, children excluded, loops counted. MariaDB times tables and sorts; other steps show –.",
+        )),
+        (Engine::MariaDb, false, false) => Some(gettext(
+            locale,
+            "Cost is MariaDB's estimate in its own units. MariaDB costs each table; other steps show –. Rows are per loop.",
+        )),
+        (Engine::Postgres | Engine::Sqlite, _, _) => None,
     };
     let (postgres, second) = match (look.terminal, timed) {
         (true, true) => (
@@ -755,7 +820,11 @@ fn tree(
     let (rows_name, estimate_name) = if analyzed {
         (msgid("Rows"), msgid("Estimate"))
     } else {
-        (msgid("Rows (est.)"), msgid("Width"))
+        let fourth = match plan.engine {
+            Engine::MariaDb => msgid("Filtered"),
+            Engine::Postgres | Engine::MySql | Engine::Sqlite => msgid("Width"),
+        };
+        (msgid("Rows (est.)"), fourth)
     };
     // A word picked at run time is marked with `msgid` where it is
     // written, so `assets/i18n/update.sh` extracts it.
@@ -1196,13 +1265,13 @@ fn draw_line(
         center,
         paint.text(
             value_role,
-            value
-                .as_deref()
-                .unwrap_or(if is_mysql(plan.engine) && !plan.timed {
+            value.as_deref().unwrap_or(
+                if plan.engine == Engine::MariaDb || (plan.engine == Engine::MySql && !plan.timed) {
                     NONE
                 } else {
                     ""
-                }),
+                },
+            ),
             value_color,
         ),
     );
@@ -1257,7 +1326,7 @@ fn numbers_of(
     // MySQL leaves some steps without an estimate: the cell says so.
     let none = || match source {
         Engine::Postgres | Engine::Sqlite => None,
-        Engine::MySql => Some(NONE.to_owned()),
+        Engine::MySql | Engine::MariaDb => Some(NONE.to_owned()),
     };
     let estimated = |estimate: Option<tabletist_db::plan::Estimate>| {
         estimate
@@ -1272,14 +1341,30 @@ fn numbers_of(
             }
             (rows, estimated(estimate))
         }
-        (None, estimate) if !analyzed => match source {
-            Engine::Postgres | Engine::Sqlite => (
-                estimate.map_or_else(String::new, |estimate| rows_text(locale, estimate.rows)),
-                estimate.map(|estimate| numbers::number(locale, estimate.width)),
-            ),
-            // No width: the estimate's rows are the last column.
-            Engine::MySql => (estimated(estimate).unwrap_or_default(), None),
-        },
+        (None, estimate) if !analyzed => {
+            match source {
+                Engine::Postgres | Engine::Sqlite => (
+                    estimate.map_or_else(String::new, |estimate| rows_text(locale, estimate.rows)),
+                    estimate.map(|estimate| numbers::number(locale, estimate.width)),
+                ),
+                // No width: the estimate's rows are the last column.
+                Engine::MySql => (estimated(estimate).unwrap_or_default(), None),
+                // The rows it reads and the share its condition keeps.
+                Engine::MariaDb => {
+                    let number = |name: &str| item.property(name)?.parse::<f64>().ok();
+                    (
+                        number(ROWS_EXAMINED)
+                            .map_or_else(|| NONE.to_owned(), |rows| rows_text(locale, rows)),
+                        Some(
+                            number(FILTERED)
+                                .map_or_else(|| NONE.to_owned(), |share| kept_share(locale, share)),
+                        ),
+                    )
+                }
+            }
+        }
+        // A step MariaDB counts no rows for.
+        (None, estimate) if source == Engine::MariaDb => (NONE.to_owned(), estimated(estimate)),
         (None, estimate) => (String::new(), estimated(estimate)),
     }
 }
@@ -1291,18 +1376,9 @@ const NONE: &str = "–";
 /// what was found, or PostgreSQL's widths. MySQL has no widths.
 fn fourth_column(plan: &Plan, analyzed: bool) -> bool {
     match plan.engine {
-        Engine::Postgres => true,
+        Engine::Postgres | Engine::MariaDb => true,
         Engine::MySql => analyzed,
         Engine::Sqlite => false,
-    }
-}
-
-/// Whether MySQL wrote the plan. A match, so that an engine added to
-/// `Engine` must be decided for here.
-fn is_mysql(engine: Engine) -> bool {
-    match engine {
-        Engine::Postgres | Engine::Sqlite => false,
-        Engine::MySql => true,
     }
 }
 
@@ -1311,6 +1387,8 @@ fn is_mysql(engine: Engine) -> bool {
 /// any other in the macOS look's semibold sans. All mono in the terminal.
 fn value_role(look: &Look, name: &str) -> TextRole {
     let expression = name == CONDITION
+        || name == INDEX_CONDITION
+        || name == HAVING
         || name == AS_WRITTEN
         || name.ends_with("Cond")
         || name.ends_with("Key")
@@ -1395,7 +1473,78 @@ fn detail_lines(source: Engine, item: &Node, paint: Paint<'_>) -> Vec<(String, S
             }
             lines
         }
+        Engine::MariaDb => mariadb_lines(item, paint),
     }
+}
+
+/// MariaDB's details: its conditions as written; what a table read and
+/// kept, or (before it ran) its keys and what it guessed; its pages.
+fn mariadb_lines(item: &Node, paint: Paint<'_>) -> Vec<(String, String, String)> {
+    let locale = paint.locale;
+    let said = |text: Msgid| paint.said(text.say(locale).into_owned());
+    let number = |name: &str| item.property(name)?.parse::<f64>().ok();
+    let share = |value: f64| kept_share(locale, value);
+    let mut lines = Vec::new();
+    for (key, name) in [
+        (CONDITION, msgid("Condition")),
+        (INDEX_CONDITION, msgid("Index condition")),
+        (HAVING, msgid("Having")),
+    ] {
+        if let Some(value) = item.property(key) {
+            lines.push((key.to_owned(), said(name), value.to_owned()));
+        }
+    }
+    if item.never_executed {
+        let value = gettext(locale, "never executed").into_owned();
+        lines.push((String::new(), said(msgid("Actual")), paint.said(value)));
+    } else if let (Some(read), Some(kept)) = (number(ROWS_READ), number(KEPT)) {
+        let value = fill(
+            &gettext(locale, "{rows} · kept {percent}"),
+            &[
+                ("{rows}", &rows_text(locale, read)),
+                ("{percent}", &share(kept)),
+            ],
+        );
+        lines.push((String::new(), said(msgid("Rows read")), paint.said(value)));
+    } else {
+        if let Some(keys) = item.property(POSSIBLE_KEYS) {
+            lines.push((
+                POSSIBLE_KEYS.to_owned(),
+                said(msgid("Possible keys")),
+                keys.to_owned(),
+            ));
+        }
+        if let (Some(rows), Some(filtered)) = (number(ROWS_EXAMINED), number(FILTERED)) {
+            let value = fill(
+                &gettext(locale, "{rows} · {percent} kept"),
+                &[
+                    ("{rows}", &rows_text(locale, rows)),
+                    ("{percent}", &share(filtered)),
+                ],
+            );
+            lines.push((
+                String::new(),
+                said(msgid("Rows examined")),
+                paint.said(value),
+            ));
+        }
+    }
+    if let Some(buffers) = item.buffers {
+        let all = buffers.shared_hit + buffers.shared_read;
+        let value = if buffers.shared_read > 0 {
+            fill(
+                &gettext(locale, "{pages} · {read} read from disk"),
+                &[
+                    ("{pages}", &numbers::number(locale, all)),
+                    ("{read}", &numbers::number(locale, buffers.shared_read)),
+                ],
+            )
+        } else {
+            numbers::number(locale, all)
+        };
+        lines.push((String::new(), said(msgid("Pages")), paint.said(value)));
+    }
+    lines
 }
 
 /// A node's lines under its own, laid out: each name, then its value as
@@ -1543,6 +1692,10 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
             Engine::Sqlite => gettext(
                 locale,
                 "The plan as SQLite's shell draws it. Select to copy part of it.",
+            ),
+            Engine::MariaDb => gettext(
+                locale,
+                "The plan as MariaDB wrote it. Select to copy part of it.",
             ),
         };
         let note = Note {
@@ -1801,6 +1954,17 @@ pub fn switch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_small_kept_share_is_not_written_as_none() {
+        let locale = Locale::default();
+        assert_eq!(kept_share(locale, 100.0), "100%");
+        assert_eq!(kept_share(locale, 75.85), "76%");
+        assert_eq!(kept_share(locale, 0.7585), "0.76%");
+        assert_eq!(kept_share(locale, 0.5), "0.5%");
+        assert_eq!(kept_share(locale, 0.0059), "0.01%");
+        assert_eq!(kept_share(locale, 0.0), "0%");
+    }
 
     #[test]
     fn a_height_inside_open_details_is_on_their_line() {

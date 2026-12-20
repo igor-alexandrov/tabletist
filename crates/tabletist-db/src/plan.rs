@@ -6,6 +6,7 @@
 
 mod explain;
 mod json;
+mod mariadb;
 mod mysql;
 mod sqlite;
 mod text;
@@ -13,6 +14,9 @@ mod text;
 use crate::{ColumnMeta, Value};
 
 pub use explain::{Explain, explained, is_explain};
+pub use mariadb::{
+    FILTERED, HAVING, INDEX_CONDITION, KEPT, POSSIBLE_KEYS, ROWS_EXAMINED, ROWS_READ,
+};
 pub use mysql::{AS_WRITTEN, CONDITION};
 
 /// How far off an estimate must be, either way, to be marked.
@@ -32,6 +36,10 @@ pub enum Engine {
     MySql,
     /// Each step's words alone: no costs, rows or times.
     Sqlite,
+    /// Times and costs only for tables and sorts, each its own; pages
+    /// for buffers; no widths; each table's filtered share as
+    /// [`FILTERED`].
+    MariaDb,
 }
 
 impl Engine {
@@ -519,7 +527,7 @@ impl Plan {
     /// SQLite's.
     pub fn shape_only(&self) -> bool {
         match self.engine {
-            Engine::Postgres | Engine::MySql => false,
+            Engine::Postgres | Engine::MySql | Engine::MariaDb => false,
             Engine::Sqlite => true,
         }
     }
@@ -775,7 +783,9 @@ fn read_mysql(columns: &[ColumnMeta], rows: &[Vec<Value>]) -> ResultPlan {
     let ([column], [row]) = (columns, rows) else {
         return ResultPlan::None;
     };
-    if column.name != "EXPLAIN" {
+    // MariaDB's ANALYZE FORMAT=JSON: a column no MySQL statement names.
+    let mariadb = column.name == "ANALYZE";
+    if column.name != "EXPLAIN" && !mariadb {
         return ResultPlan::None;
     }
     let text = match row.first() {
@@ -787,7 +797,9 @@ fn read_mysql(columns: &[ColumnMeta], rows: &[Vec<Value>]) -> ResultPlan {
         _ => return ResultPlan::None,
     };
     let start = text.trim_start();
-    let plan = if start.starts_with("->") {
+    let plan = if mariadb {
+        mariadb::read(&text)
+    } else if start.starts_with("->") {
         mysql::read_text(&text)
     } else if start.starts_with('{') {
         mysql::read_json(&text)
