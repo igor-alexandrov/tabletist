@@ -4281,9 +4281,12 @@ SELECT p.name AS publisher, count(*) AS covers
     else {
         panic!("{outcome:?}");
     };
-    let tabletist_db::plan::ResultPlan::Plan { plan, text } =
-        tabletist_db::plan::read_result(Dialect::Sqlite, columns, rows, *truncated)
-    else {
+    let tabletist_db::plan::ResultPlan::Plan { plan, text } = tabletist_db::plan::read_result(
+        Some(tabletist_db::plan::Engine::Sqlite),
+        columns,
+        rows,
+        *truncated,
+    ) else {
         panic!("no plan in {columns:?} {rows:?}");
     };
     assert!(plan.shape_only());
@@ -4321,7 +4324,12 @@ SELECT p.name AS publisher, count(*) AS covers
         panic!("{outcome:?}");
     };
     assert_eq!(
-        tabletist_db::plan::read_result(Dialect::Sqlite, columns, rows, *truncated),
+        tabletist_db::plan::read_result(
+            Some(tabletist_db::plan::Engine::Sqlite),
+            columns,
+            rows,
+            *truncated
+        ),
         tabletist_db::plan::ResultPlan::None
     );
 }

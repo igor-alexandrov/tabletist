@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 09:47-0500\n"
+"POT-Creation-Date: 2026-12-20 11:59-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -6813,6 +6813,42 @@ msgid "A rollback does not undo everything:"
 msgstr "Откат отменяет не всё:"
 
 #: src/ui/explain_ask.rs
+msgid "A rollback on MySQL does not undo:"
+msgstr "Откат в MySQL не отменяет:"
+
+#: src/ui/explain_ask.rs
+msgid "AUTO_INCREMENT values it takes."
+msgstr "Значения AUTO_INCREMENT, которые он займёт."
+
+#: src/ui/explain_ask.rs
+msgid "Changes to MyISAM and other tables without transactions."
+msgstr "Изменения в MyISAM и других таблицах без транзакций."
+
+#. Translators: the title of the question before Explain
+#. analyze of a statement that writes, on MySQL, where it is
+#. never run: only its estimates are offered.
+#: src/ui/explain_ask.rs
+msgid "Explain it without running it?"
+msgstr "Объяснить, не выполняя?"
+
+#: src/ui/explain_ask.rs
+msgid ""
+"MySQL refused it in a read-only transaction, so it writes. Explain analyze "
+"won't run it: on MySQL a rollback does not undo every write."
+msgstr ""
+"MySQL отклонил его в транзакции только для чтения, значит, запрос пишет. "
+"Explain analyze не станет его выполнять: в MySQL откат отменяет не всякую "
+"запись."
+
+#: src/ui/explain_ask.rs
+msgid ""
+"MySQL refused this statement in a read-only transaction, so it writes. "
+"Explain analyze can't run it here."
+msgstr ""
+"MySQL отклонил этот запрос в транзакции только для чтения, значит, запрос "
+"пишет. Explain analyze не может выполнить его здесь."
+
+#: src/ui/explain_ask.rs
 msgid ""
 "PostgreSQL refused it in a read-only transaction, so it writes. Explain "
 "analyze can run it in a write transaction and roll it back."
@@ -6862,6 +6898,14 @@ msgid ""
 msgstr ""
 "откат не отменяет: сдвинутые им последовательности · действия его триггеров "
 "вне базы данных · блокировки строк, пока он выполняется"
+
+#: src/ui/explain_ask.rs
+msgid ""
+"a rollback on mysql does not undo: myisam and other tables without "
+"transactions · auto_increment values it takes"
+msgstr ""
+"откат в mysql не отменяет: myisam и другие таблицы без транзакций · занятые "
+"им значения auto_increment"
 
 #. Translators: a key hint: plain Explain, the
 #. estimates, in place of Explain analyze.

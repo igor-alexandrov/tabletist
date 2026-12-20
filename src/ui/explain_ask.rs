@@ -1,5 +1,7 @@
 //! The question before Explain analyze runs again, in a write transaction
-//! that is rolled back, a statement PostgreSQL refused as a write.
+//! that is rolled back, a statement PostgreSQL refused as a write. MySQL's
+//! question offers no Run and roll back: a rollback there does not undo
+//! every write (`MacExplainWriteMySql`).
 //!
 //! macOS and Windows: a dialog with the question, why it is asked, the
 //! statement, what a rollback does not undo, and Cancel, Explain without
@@ -19,12 +21,28 @@ use crate::ui::Paint;
 use crate::ui::keys::{prompt_letter, take_enter};
 use crate::ui::widgets::{self, ButtonSpec};
 use crate::ui::write_prompts::{Skin, button_row, fitted, keyboard_on};
+use tabletist_db::plan::Engine;
 
-/// The words that change with what the session allows: the title, and
-/// why it is asked.
-fn words(writes: Result<(), NoWrites>) -> (Msgid, Msgid) {
-    match writes {
-        Ok(()) => (
+/// The words that change with the engine and what the session allows:
+/// the title, and why it is asked.
+fn words(engine: Engine, writes: Result<(), NoWrites>) -> (Msgid, Msgid) {
+    match (engine, writes) {
+        (Engine::MySql, Ok(())) => (
+            // Translators: the title of the question before Explain
+            // analyze of a statement that writes, on MySQL, where it is
+            // never run: only its estimates are offered.
+            msgid("Explain it without running it?"),
+            msgid(
+                "MySQL refused it in a read-only transaction, so it writes. Explain analyze won't run it: on MySQL a rollback does not undo every write.",
+            ),
+        ),
+        (Engine::MySql, Err(NoWrites::ReadOnlyConnection | NoWrites::Files)) => (
+            msgid("This connection is read-only"),
+            msgid(
+                "MySQL refused this statement in a read-only transaction, so it writes. Explain analyze can't run it here.",
+            ),
+        ),
+        (_, Ok(())) => (
             // Translators: the title of the question before Explain
             // analyze runs a statement that writes.
             msgid("Run this statement to measure it?"),
@@ -32,13 +50,13 @@ fn words(writes: Result<(), NoWrites>) -> (Msgid, Msgid) {
                 "PostgreSQL refused it in a read-only transaction, so it writes. Explain analyze can run it in a write transaction and roll it back.",
             ),
         ),
-        Err(NoWrites::ReadOnlyConnection | NoWrites::Files) => (
+        (_, Err(NoWrites::ReadOnlyConnection | NoWrites::Files)) => (
             msgid("This connection is read-only"),
             msgid(
                 "PostgreSQL refused this statement in a read-only transaction, so it writes. Explain analyze can't run it here.",
             ),
         ),
-        Err(NoWrites::Unconfirmed) => (
+        (_, Err(NoWrites::Unconfirmed)) => (
             msgid("This connection is read-only"),
             super::sql_editor::UNCONFIRMED,
         ),
@@ -49,6 +67,12 @@ fn words(writes: Result<(), NoWrites>) -> (Msgid, Msgid) {
 /// and at least four lines' worth. More scrolls.
 fn statement_room(ctx: &egui::Context) -> f32 {
     (ctx.content_rect().height() / 3.0).max(80.0)
+}
+
+/// Whether the question is MySQL's own: the session could write, and
+/// MySQL's rollback would not undo it all, so nothing is run.
+fn never_runs(ask: &ExplainAsk) -> bool {
+    ask.writes.is_ok() && !ask.engine.rolls_back()
 }
 
 /// The answer Enter gives: Run and roll back where it is offered.
@@ -84,7 +108,7 @@ pub fn show(ctx: &egui::Context, paint: Paint, ask: &ExplainAsk, editor_open: bo
             ctx.memory(|memory| memory.has_focus(editor))
         });
     ctx.data_mut(|data| data.insert_temp(kept, refocus));
-    let runs = ask.writes.is_ok();
+    let runs = ask.runs();
     let mut answer = None;
     if !editor_open {
         // Its editor closed meanwhile: nothing to send.
@@ -127,8 +151,8 @@ fn sheet(
         palette,
         locale,
     } = skin;
-    let runs = ask.writes.is_ok();
-    let (title, why) = words(ask.writes);
+    let runs = ask.runs();
+    let (title, why) = words(ask.engine, ask.writes);
     let (title, why) = (skin.say(title), skin.say(why));
     let modal = widgets::modal(Id::unique("explain-ask"), look, palette).show(ctx, |ui| {
         ui.set_width(fitted(ui.ctx(), 500.0));
@@ -159,19 +183,35 @@ fn sheet(
                             .label(ui);
                     });
             });
-        if runs {
+        let undone = if runs {
+            Some((
+                msgid("A rollback does not undo everything:"),
+                &[
+                    msgid("Sequences it advances stay advanced."),
+                    msgid("What its triggers do outside the database stays done."),
+                    msgid("The rows it changes stay locked while it runs."),
+                ][..],
+            ))
+        } else if never_runs(ask) {
+            Some((
+                msgid("A rollback on MySQL does not undo:"),
+                &[
+                    msgid("Changes to MyISAM and other tables without transactions."),
+                    msgid("AUTO_INCREMENT values it takes."),
+                ][..],
+            ))
+        } else {
+            None
+        };
+        if let Some((lead, lines)) = undone {
             ui.add_space(12.0);
             let small = widgets::secondary(look);
-            let lead = skin.say(msgid("A rollback does not undo everything:"));
+            let lead = skin.say(lead);
             Text::one(look, small, &lead, palette.secondary)
                 .layout(ui.ctx())
                 .label(ui);
             ui.add_space(4.0);
-            for line in [
-                msgid("Sequences it advances stay advanced."),
-                msgid("What its triggers do outside the database stays done."),
-                msgid("The rows it changes stay locked while it runs."),
-            ] {
+            for &line in lines {
                 ui.horizontal_top(|ui| {
                     ui.add_space(6.0);
                     Text::one(look, small, "•", palette.secondary)
@@ -231,7 +271,7 @@ fn sheet(
 /// statement set off by a rule at its left, what a rollback does not undo,
 /// and its keys at the foot: `enter` runs and rolls back (explains without
 /// running, where that is not offered), `e` explains without running,
-/// `esc` cancels. Each hint is its button too. Returns whether the box is
+/// `esc` cancels. MySQL's question has `enter` and `esc` alone. Each hint is its button too. Returns whether the box is
 /// the dialog on top.
 fn terminal(
     ctx: &egui::Context,
@@ -245,7 +285,7 @@ fn terminal(
         palette,
         locale,
     } = skin;
-    let runs = ask.writes.is_ok();
+    let runs = ask.runs();
     let (keymap, layout) = (crate::ui::keys::published(ctx), Layout::of(look));
     // The letter, as typed text. Not while a field has the keyboard: the
     // editor keeps it for the frame the question opens in, and what was
@@ -268,7 +308,7 @@ fn terminal(
     if typed {
         *answer = Some(ExplainAnswer::WithoutRunning);
     }
-    let (title, why) = words(ask.writes);
+    let (title, why) = words(ask.engine, ask.writes);
     let (title, why) = (skin.say(title), skin.say(why));
     let frame = egui::Frame::new()
         .fill(palette.panel)
@@ -314,11 +354,20 @@ fn terminal(
                     let place = shown.inner_rect;
                     widgets::vline(ui, place.left() + 1.0, place.y_range(), palette.outline);
                     widgets::announce(ui, place, &ask.statement.text);
-                    if runs {
-                        ui.add_space(8.0);
-                        let undone = skin.say(msgid(
+                    let undone = if runs {
+                        Some(msgid(
                             "a rollback does not undo: sequences it advances · what its triggers do outside the database · row locks while it runs",
-                        ));
+                        ))
+                    } else if never_runs(ask) {
+                        Some(msgid(
+                            "a rollback on mysql does not undo: myisam and other tables without transactions · auto_increment values it takes",
+                        ))
+                    } else {
+                        None
+                    };
+                    if let Some(undone) = undone {
+                        ui.add_space(8.0);
+                        let undone = skin.say(undone);
                         Text::one(look, role, &undone, palette.dim)
                             .wrap(width)
                             .layout(ui.ctx())
@@ -348,13 +397,19 @@ fn terminal(
             let mut hints = Vec::new();
             if runs {
                 hints.push((&enter_key, &run, Some(&*names.0), ExplainAnswer::RunAndRollBack));
+            } else if never_runs(ask) {
+                // MySQL's question, as `OmarchyExplainWriteMySql` draws it:
+                // Enter is the one way to explain, and its hint the button.
+                hints.push((&enter_key, &estimate, Some(&*names.1), ExplainAnswer::WithoutRunning));
             } else {
                 // Enter explains without running where nothing else runs.
                 // The `e` hint's button does that: two buttons of one name
                 // would be one widget twice.
                 hints.push((&enter_key, &estimate, None, ExplainAnswer::WithoutRunning));
             }
-            hints.push((&estimate_key, &estimate, Some(&*names.1), ExplainAnswer::WithoutRunning));
+            if !never_runs(ask) {
+                hints.push((&estimate_key, &estimate, Some(&*names.1), ExplainAnswer::WithoutRunning));
+            }
             hints.push((&cancel_key, &cancel, Some(&*names.2), ExplainAnswer::Cancel));
             // Enter answers as the hint whose button has the keyboard, and
             // as the default from anywhere else, as the sheet's does.

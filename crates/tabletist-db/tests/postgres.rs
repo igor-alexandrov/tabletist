@@ -1246,7 +1246,12 @@ async fn explained(connection: &Connection, text: &str) -> Plan {
     else {
         panic!("{text}: {:?}", last.outcome);
     };
-    match read_result(tabletist_db::Dialect::Postgres, columns, rows, *truncated) {
+    match read_result(
+        Some(tabletist_db::plan::Engine::Postgres),
+        columns,
+        rows,
+        *truncated,
+    ) {
         ResultPlan::Plan { plan, .. } => plan,
         _ => panic!("{text}: no plan in {rows:?}"),
     }
@@ -2462,9 +2467,12 @@ async fn explain_analyze_of_a_write_is_refused_read_only_and_measured_rolled_bac
     else {
         panic!("{measured:?}");
     };
-    let ResultPlan::Plan { plan, .. } =
-        read_result(tabletist_db::Dialect::Postgres, columns, rows, *truncated)
-    else {
+    let ResultPlan::Plan { plan, .. } = read_result(
+        Some(tabletist_db::plan::Engine::Postgres),
+        columns,
+        rows,
+        *truncated,
+    ) else {
         panic!("no plan in {rows:?}");
     };
     assert!(plan.analyzed());
@@ -4901,7 +4909,7 @@ async fn the_explain_answers_send_what_they_say() {
     let statement = script("DELETE FROM explain_answers").remove(0);
     let send = |how, mode| {
         let sent = vec![
-            tabletist_db::plan::explained(tabletist_db::Dialect::Postgres, &statement, how)
+            tabletist_db::plan::explained(tabletist_db::plan::Engine::Postgres, &statement, how)
                 .unwrap(),
         ];
         let connection = &connection;

@@ -1284,8 +1284,7 @@ fn statement_message(run: &SqlRun, index: usize, driver: Driver, words: Words) -
             // editor's statement under the words put before it.
             let placed = match &run.explain {
                 Some(explained) => position
-                    .zip(driver.dialect())
-                    .and_then(|(at, dialect)| explained.how.in_statement(dialect, at))
+                    .and_then(|at| explained.how.in_statement(explained.engine, at))
                     .map(|at| (&explained.statement, at)),
                 None => position.map(|at| (statement, at)),
             };
