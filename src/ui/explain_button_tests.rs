@@ -12,10 +12,15 @@ use crate::theme::Look;
 /// A SQL editor on PostgreSQL in `look` with `text` typed, the script
 /// holding the keyboard.
 pub(crate) fn editor(look: Look, text: &str) -> (Harness, ConnTabId) {
+    editor_on(Driver::Postgres, look, text)
+}
+
+/// [`editor`] on `driver`.
+fn editor_on(driver: Driver, look: Look, text: &str) -> (Harness, ConnTabId) {
     let mut harness = Harness::new();
     harness.set_look(look);
     let tab = harness.connect_fake();
-    harness.app.workspace_mut(tab).unwrap().driver = Driver::Postgres;
+    harness.app.workspace_mut(tab).unwrap().driver = driver;
     harness.press(Key::T, Modifiers::COMMAND);
     harness.frame(vec![egui::Event::Paste(text.into())]);
     harness.settle();
@@ -81,15 +86,92 @@ fn the_face_names_the_mode_picked_last_and_runs_it() {
 }
 
 #[test]
-fn there_is_no_button_off_postgres() {
+fn there_is_no_button_off_postgres_and_sqlite() {
     for look in Look::ALL {
-        let mut harness = Harness::new();
-        harness.set_look(look);
-        let _tab = harness.connect_fake();
-        harness.press(Key::T, Modifiers::COMMAND);
+        let (mut harness, _tab) = editor_on(Driver::MySql, look, "SELECT 1");
         harness.settle();
-        assert!(!harness.has("Explain analyze") && !harness.has("explain analyze"));
+        for face in ["Explain analyze", "Explain"] {
+            assert!(!harness.has(face) && !harness.has(&face.to_lowercase()));
+        }
+        // Its keys send nothing either.
+        let explain = if look.terminal {
+            Modifiers::CTRL
+        } else {
+            Modifiers::COMMAND
+        };
+        harness.press(Key::E, explain);
+        assert_eq!(runs(&harness), 0, "{}", look.name);
     }
+}
+
+#[test]
+fn sqlite_s_button_has_one_mode_and_asks_for_the_query_plan() {
+    for look in Look::ALL {
+        let (mut harness, _tab) = editor_on(Driver::Sqlite, look, "SELECT 1");
+        // Whatever PostgreSQL's menu picked last, the face is Explain.
+        harness.app.explain = Explain::Analyze;
+        let face = if look.terminal { "explain" } else { "Explain" };
+        assert!(shows(&mut harness, face), "{}", look.name);
+        assert!(
+            !harness.has(&look.label("Explain analyze")),
+            "{}",
+            look.name
+        );
+        assert!(
+            !harness.has(&look.label("Explain mode")),
+            "no ▾ in {}",
+            look.name
+        );
+        harness.click(face);
+        harness.settle();
+        assert_eq!(
+            sent_text(&harness),
+            "EXPLAIN QUERY PLAN SELECT 1",
+            "{}",
+            look.name
+        );
+        // A plan of SQLite's steps comes back, and Results says the run
+        // was the button's Explain.
+        harness.answer_sql(
+            Ok(crate::testing::script_outcome(vec![
+                crate::ui::plan_view_tests::sqlite_steps(),
+            ])),
+            None,
+        );
+        let said = look.label("Explain · statement at line 1 · 14 ms");
+        assert!(
+            shows(&mut harness, &said),
+            "{}: {:?}",
+            look.name,
+            harness.painted
+        );
+        assert!(shows(&mut harness, &look.label("Steps")), "{}", look.name);
+    }
+}
+
+#[test]
+fn sqlite_s_keys_explain_and_say_there_is_no_explain_analyze() {
+    // macOS: ⌘E explains, ⌥⌘E sends nothing and says why.
+    let (mut harness, _tab) = editor_on(Driver::Sqlite, Look::macos(), "SELECT 1");
+    harness.app.explain = Explain::Analyze;
+    harness.press(Key::E, Modifiers::COMMAND);
+    assert_eq!(sent_text(&harness), "EXPLAIN QUERY PLAN SELECT 1");
+    harness.answer_sql(Ok(crate::testing::script_outcome(vec![])), None);
+    harness.press(Key::E, Modifiers::COMMAND | Modifiers::ALT);
+    assert_eq!(runs(&harness), 1);
+    assert_eq!(
+        crate::ui::toast::said(&harness.ctx).as_deref(),
+        Some("SQLite has no Explain analyze")
+    );
+    // Omarchy: ctrl+e explains, and ctrl+shift+e opens no menu.
+    let (mut harness, _tab) = editor_on(Driver::Sqlite, Look::omarchy(), "SELECT 1");
+    harness.press(Key::E, Modifiers::CTRL);
+    assert_eq!(sent_text(&harness), "EXPLAIN QUERY PLAN SELECT 1");
+    harness.answer_sql(Ok(crate::testing::script_outcome(vec![])), None);
+    harness.press(Key::E, Modifiers::CTRL | Modifiers::SHIFT);
+    harness.settle();
+    assert!(harness.app.dialog.is_none());
+    assert_eq!(runs(&harness), 1);
 }
 
 #[test]

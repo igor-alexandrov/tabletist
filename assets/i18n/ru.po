@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-19 10:22-0500\n"
+"POT-Creation-Date: 2026-12-19 23:27-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -2818,6 +2818,10 @@ msgid "It can use the connections you allow agents. Review shows what it does."
 msgstr ""
 "Ему доступны подключения, которые вы разрешили агентам. «Просмотреть» "
 "покажет, что он делает."
+
+#: src/app.rs
+msgid "SQLite has no Explain analyze"
+msgstr "В SQLite нет Explain analyze"
 
 #: src/app.rs
 #, rust-format
@@ -6800,10 +6804,6 @@ msgstr "Только оценки. Ничего не выполняется."
 #: src/ui/explain_button.rs
 msgid "Explain mode"
 msgstr "Режим Explain"
-
-#: src/ui/explain_button.rs
-msgid "Explain the statement at the cursor"
-msgstr "Выполнить Explain для запроса под курсором"
 
 #: src/ui/explain_button.rs
 msgid "Runs it, measures time and rows, rolls it back."
@@ -12496,6 +12496,10 @@ msgid "Explain analyze · {took} · rolled back"
 msgstr "Explain analyze · {took} · откачено"
 
 #: src/ui/sql_editor.rs
+msgid "Explain the statement at the cursor"
+msgstr "Выполнить Explain для запроса под курсором"
+
+#: src/ui/sql_editor.rs
 #, rust-format
 msgid "Explain · {took}"
 msgstr "Explain · {took}"
@@ -12545,6 +12549,11 @@ msgstr "Выполнить"
 #: src/ui/sql_editor.rs
 msgid "Runs are rolled back. Nothing is changed."
 msgstr "Запуски откатываются. Ничего не меняется."
+
+#. Translators: the hover text of SQLite's Explain button.
+#: src/ui/sql_editor.rs
+msgid "SQLite's query plan: nothing runs"
+msgstr "План запроса SQLite: ничего не выполняется"
 
 #: src/ui/sql_editor.rs
 msgid "This connection opens read-only."

@@ -8686,8 +8686,9 @@ impl App {
     }
 
     /// Explains the statement at the editor's caret as `how` asks, or in
-    /// the mode picked last. Only on PostgreSQL, whose plans the plan view
-    /// reads, and only what Run would send now: a connected session, no
+    /// the mode picked last. Only on PostgreSQL and SQLite, whose plans
+    /// the plan view reads; SQLite has one mode, Explain, and asking it
+    /// for Explain analyze says so in the status line, and only what Run would send now: a connected session, no
     /// read-write run in flight, no question open. Explain analyze runs
     /// it read-only whatever the tab's switch says. PostgreSQL refuses a
     /// write there (SQLSTATE 25006), and the app asks before running it
@@ -8699,7 +8700,6 @@ impl App {
         id: TabId,
         how: Option<tabletist_db::plan::Explain>,
     ) {
-        let how = how.unwrap_or(self.explain);
         let Some(workspace) = self.workspace(tab) else {
             return;
         };
@@ -8713,6 +8713,18 @@ impl App {
             return;
         };
         if sql.is_writing() {
+            return;
+        }
+        // One mode where there is no Explain analyze: Explain.
+        let analyzes = tabletist_db::plan::analyzes(dialect);
+        let how = match how {
+            Some(how) => how,
+            None if analyzes => self.explain,
+            None => tabletist_db::plan::Explain::Estimate,
+        };
+        if how == tabletist_db::plan::Explain::Analyze && !analyzes {
+            let said = crate::i18n::gettext(self.locale, "SQLite has no Explain analyze");
+            self.said = Some(said.into_owned());
             return;
         }
         // The statement at the caret, as Run picks it: a selection and the
@@ -8747,8 +8759,8 @@ impl App {
     }
 
     /// Opens the Explain button's menu over the editor, its keys on the
-    /// mode in use. Not while another dialog is open, nor off PostgreSQL,
-    /// nor while the editor's read-write run is in flight: a pick would
+    /// mode in use. Not while another dialog is open, nor off PostgreSQL
+    /// (SQLite's button has one mode, and no menu), nor while the editor's read-write run is in flight: a pick would
     /// run nothing then.
     fn open_explain_menu(&mut self, tab: ConnTabId, id: TabId) {
         if self.dialog.is_some() {
@@ -8761,6 +8773,12 @@ impl App {
         let Some(workspace) = self
             .workspace_mut(tab)
             .filter(|workspace| workspace.explains())
+            .filter(|workspace| {
+                workspace
+                    .driver
+                    .dialect()
+                    .is_some_and(tabletist_db::plan::analyzes)
+            })
         else {
             return;
         };
@@ -16655,10 +16673,10 @@ masked = ["orders.email"]
     }
 
     #[test]
-    fn explain_sends_nothing_off_postgres_or_for_an_explain() {
+    fn explain_sends_nothing_off_postgres_and_sqlite_or_for_an_explain() {
         let mut harness = Harness::new();
-        // The fixture connection is SQLite.
         let (tab, id) = new_sql(&mut harness);
+        harness.app.workspace_mut(tab).unwrap().driver = tabletist_db::Driver::MySql;
         type_sql(&mut harness, tab, id, "SELECT 1", 0);
         let sent = harness.app.backend.sent.len();
         explain(&mut harness, tab, id, None);

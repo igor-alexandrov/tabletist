@@ -7977,13 +7977,12 @@ impl Workspace {
     }
 
     /// Whether the SQL editors of this workspace have the Explain button:
-    /// PostgreSQL's plans are the ones the plan view reads. MySQL and
-    /// SQLite plans are later issues.
+    /// PostgreSQL's plans and SQLite's are the ones the plan view reads.
+    /// MySQL's is a later issue.
     pub fn explains(&self) -> bool {
         match self.driver {
-            tabletist_db::Driver::Postgres => true,
+            tabletist_db::Driver::Postgres | tabletist_db::Driver::Sqlite => true,
             tabletist_db::Driver::MySql
-            | tabletist_db::Driver::Sqlite
             | tabletist_db::Driver::BigQuery
             | tabletist_db::Driver::Redis
             | tabletist_db::Driver::Files => false,
@@ -8767,7 +8766,7 @@ mod tests {
     }
 
     #[test]
-    fn only_postgres_explains() {
+    fn postgres_and_sqlite_explain() {
         let mut workspace = crate::fixtures::workspace();
         for driver in [
             tabletist_db::Driver::Postgres,
@@ -8780,7 +8779,10 @@ mod tests {
             workspace.driver = driver;
             assert_eq!(
                 workspace.explains(),
-                driver == tabletist_db::Driver::Postgres
+                matches!(
+                    driver,
+                    tabletist_db::Driver::Postgres | tabletist_db::Driver::Sqlite
+                )
             );
         }
     }

@@ -1174,7 +1174,7 @@ fn only_the_lines_in_view_are_built() {
 
 /// SQLite's answer to `EXPLAIN QUERY PLAN` for the Bookshop's covers by
 /// publisher: a row per step, its id, its parent's and its words.
-fn sqlite_steps() -> StatementOutcome {
+pub(crate) fn sqlite_steps() -> StatementOutcome {
     let steps: [(i64, i64, &str); 9] = [
         (
             7,
