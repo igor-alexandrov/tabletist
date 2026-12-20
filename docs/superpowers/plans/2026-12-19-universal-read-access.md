@@ -101,6 +101,13 @@ Done as planned, with these differences:
 - The measurement is a test run by hand (`measure_the_command_line`), on
   macOS only.
 
-Not done: Linux and Windows were compiled by nobody here (no cross
+Not done: on Windows a release `tabletist.exe` is a GUI-subsystem
+program (`src/main.rs`), so a command typed at a console shows nothing
+and the console neither waits for it nor takes its exit code; only a
+program reading it through a pipe gets its answer. A console entry point
+for the commands (a `tabletist-cli.exe`, or a `tabletist.com` beside the
+`.exe`, which cmd and PowerShell prefer) would change what the installer,
+the archive and the winget package hold, and is left for a decision.
+Linux and Windows were compiled by nobody here (no cross
 toolchain for the bundled SQLite and DuckDB); CI's clippy and tests on
 Windows, and its Linux suites, are the first to build them.

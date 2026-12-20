@@ -60,8 +60,12 @@ Otherwise name the program by its whole path, or put its folder on your
 | The `.zip` (Windows) | `tabletist.exe` in the folder you extracted |
 | The AppImage (Linux) | The AppImage itself: `./tabletist-<version>-x86_64.AppImage connections` |
 
-On Windows, run the commands from PowerShell, the Command Prompt or
-Windows Terminal: they write to the console they are run from.
+On Windows, `tabletist.exe` is a windowed program in this version, not a
+console one. Typed at the Command Prompt, PowerShell or Windows Terminal, a
+command shows nothing there, and the console does not wait for it or take
+its exit code. A program that runs it and reads its output through a pipe,
+as a coding agent does with `tabletist mcp`, gets the answer and the exit
+code.
 
 ## Connections
 
@@ -381,4 +385,6 @@ and Tabletist does not notify you of it as it does of an agent.
 | `busy` | Another call was using the connection for as long as this one could wait: try again |
 | `table_hidden`, `masked_column_used` | The connection's Agents tab, or the administrator's policy, keeps it from agents |
 
-The commands work on Linux, macOS and Windows.
+The commands work in a terminal on Linux and macOS. On Windows they answer
+a program that reads them through a pipe, and not a console:
+[Where the program is](#where-the-program-is) says why.
