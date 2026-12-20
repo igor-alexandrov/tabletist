@@ -27,8 +27,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use duckdb::arrow::array::{Array, AsArray, RecordBatch};
-use duckdb::arrow::datatypes::{DataType, Field, Float64Type, Int64Type, UInt64Type};
+use duckdb::arrow::array::{Array, ArrayAccessor, ArrayData, AsArray, RecordBatch, make_array};
+use duckdb::arrow::datatypes::{DataType, Field};
 use duckdb::arrow::util::display::{ArrayFormatter, FormatOptions};
 
 use crate::adapter::Adapter;
@@ -1177,34 +1177,94 @@ fn zoneless(data_type: &DataType) -> Option<DataType> {
 /// and `-infinity` for the largest value and its negation, which Arrow
 /// would take for a day past what it can write.
 fn infinities(array: &dyn Array) -> Option<Vec<Option<&'static str>>> {
-    let (wide, max) = match array.data_type() {
-        DataType::Timestamp(..) => (
-            duckdb::arrow::compute::cast(array, &DataType::Int64).ok()?,
-            i64::MAX,
-        ),
-        DataType::Date32 => {
-            let days = duckdb::arrow::compute::cast(array, &DataType::Int32).ok()?;
-            (
-                duckdb::arrow::compute::cast(&days, &DataType::Int64).ok()?,
-                i64::from(i32::MAX),
-            )
-        }
-        _ => return None,
+    use duckdb::arrow::datatypes::{
+        Date32Type, TimeUnit, TimestampMicrosecondType, TimestampMillisecondType,
+        TimestampNanosecondType, TimestampSecondType,
     };
-    let values = wide.as_primitive::<Int64Type>();
-    Some(
+
+    fn words<A: ArrayAccessor>(values: A, max: i64) -> Vec<Option<&'static str>>
+    where
+        A::Item: Into<i64>,
+    {
         (0..values.len())
-            .map(|at| match values.is_valid(at).then(|| values.value(at)) {
-                Some(value) if value == max => Some("infinity"),
-                Some(value) if value == -max => Some("-infinity"),
-                _ => None,
-            })
-            .collect(),
-    )
+            .map(
+                |at| match values.is_valid(at).then(|| values.value(at).into()) {
+                    Some(value) if value == max => Some("infinity"),
+                    Some(value) if value == -max => Some("-infinity"),
+                    _ => None,
+                },
+            )
+            .collect()
+    }
+
+    Some(match array.data_type() {
+        DataType::Date32 => words(array.as_primitive::<Date32Type>(), i64::from(i32::MAX)),
+        DataType::Timestamp(unit, _) => match unit {
+            TimeUnit::Second => words(array.as_primitive::<TimestampSecondType>(), i64::MAX),
+            TimeUnit::Millisecond => {
+                words(array.as_primitive::<TimestampMillisecondType>(), i64::MAX)
+            }
+            TimeUnit::Microsecond => {
+                words(array.as_primitive::<TimestampMicrosecondType>(), i64::MAX)
+            }
+            TimeUnit::Nanosecond => {
+                words(array.as_primitive::<TimestampNanosecondType>(), i64::MAX)
+            }
+        },
+        _ => return None,
+    })
+}
+
+/// Apply the type from `zoneless` to the children as well as the parent.
+/// All timestamps are already UTC. Keep the buffers, offsets and nulls.
+fn without_zones(data: &ArrayData, plain: &DataType) -> Result<ArrayData> {
+    if data.data_type() == plain {
+        return Ok(data.clone());
+    }
+    let children = data.child_data();
+    let children = match plain {
+        DataType::List(field)
+        | DataType::LargeList(field)
+        | DataType::FixedSizeList(field, _)
+        | DataType::Map(field, _) => vec![without_zones(&children[0], field.data_type())?],
+        DataType::Struct(fields) => children
+            .iter()
+            .zip(fields)
+            .map(|(child, field)| without_zones(child, field.data_type()))
+            .collect::<Result<_>>()?,
+        _ => Vec::new(),
+    };
+    ArrayData::builder(plain.clone())
+        .len(data.len())
+        .offset(data.offset())
+        .nulls(data.nulls().cloned())
+        .buffers(data.buffers().to_vec())
+        .child_data(children)
+        .build()
+        .map_err(|error| Error::query(error.to_string()))
+}
+
+/// Convert each cell directly. Arrow's general cast pulls in conversions
+/// between unrelated types and can allocate a second array for the batch.
+fn typed_values<A: ArrayAccessor, T>(values: A, cell: impl Fn(T) -> Value) -> Vec<Value>
+where
+    A::Item: Into<T>,
+{
+    (0..values.len())
+        .map(|at| match values.is_null(at) {
+            true => Value::Null,
+            false => cell(values.value(at).into()),
+        })
+        .collect()
 }
 
 /// The values of one column of a batch, in its rows' order.
 fn column_values(array: &dyn Array) -> Result<Vec<Value>> {
+    use duckdb::arrow::datatypes::{
+        Float16Type, Float32Type, Float64Type, Int8Type, Int16Type, Int32Type, Int64Type,
+        UInt8Type, UInt16Type, UInt32Type, UInt64Type,
+    };
+
     let rows = array.len();
     let null = |at: usize| array.is_null(at);
     let infinite = infinities(array);
@@ -1228,77 +1288,43 @@ fn column_values(array: &dyn Array) -> Result<Vec<Value>> {
             })
             .collect()
     };
-    let cast = |to: &DataType| {
-        duckdb::arrow::compute::cast(array, to).map_err(|error| Error::query(error.to_string()))
-    };
     Ok(match array.data_type() {
         DataType::Null => vec![Value::Null; rows],
-        DataType::Boolean => {
-            let values = array.as_boolean();
-            (0..rows)
-                .map(|at| match null(at) {
-                    true => Value::Null,
-                    false => Value::Bool(values.value(at)),
-                })
-                .collect()
-        }
-        DataType::Int8
-        | DataType::Int16
-        | DataType::Int32
-        | DataType::Int64
-        | DataType::UInt8
-        | DataType::UInt16
-        | DataType::UInt32 => {
-            let wide = cast(&DataType::Int64)?;
-            let values = wide.as_primitive::<Int64Type>();
-            (0..rows)
-                .map(|at| match null(at) {
-                    true => Value::Null,
-                    false => Value::Int(values.value(at)),
-                })
-                .collect()
-        }
+        DataType::Boolean => typed_values(array.as_boolean(), Value::Bool),
+        DataType::Int8 => typed_values(array.as_primitive::<Int8Type>(), Value::Int),
+        DataType::Int16 => typed_values(array.as_primitive::<Int16Type>(), Value::Int),
+        DataType::Int32 => typed_values(array.as_primitive::<Int32Type>(), Value::Int),
+        DataType::Int64 => typed_values(array.as_primitive::<Int64Type>(), Value::Int),
+        DataType::UInt8 => typed_values(array.as_primitive::<UInt8Type>(), Value::Int),
+        DataType::UInt16 => typed_values(array.as_primitive::<UInt16Type>(), Value::Int),
+        DataType::UInt32 => typed_values(array.as_primitive::<UInt32Type>(), Value::Int),
         // Past i64 it stays text, so nothing is rounded.
         DataType::UInt64 => {
-            let values = array.as_primitive::<UInt64Type>();
-            (0..rows)
-                .map(|at| match null(at) {
-                    true => Value::Null,
-                    false => match i64::try_from(values.value(at)) {
-                        Ok(number) => Value::Int(number),
-                        Err(_) => Value::Text(values.value(at).to_string().into()),
-                    },
-                })
-                .collect()
+            typed_values(
+                array.as_primitive::<UInt64Type>(),
+                |value: u64| match i64::try_from(value) {
+                    Ok(number) => Value::Int(number),
+                    Err(_) => Value::Text(value.to_string().into()),
+                },
+            )
         }
-        DataType::Float16 | DataType::Float32 | DataType::Float64 => {
-            let wide = cast(&DataType::Float64)?;
-            let values = wide.as_primitive::<Float64Type>();
-            (0..rows)
-                .map(|at| match null(at) {
-                    true => Value::Null,
-                    false => Value::Float(values.value(at)),
-                })
-                .collect()
-        }
-        DataType::Binary | DataType::LargeBinary | DataType::BinaryView => {
-            let wide = cast(&DataType::LargeBinary)?;
-            let values = wide.as_binary::<i64>();
-            (0..rows)
-                .map(|at| match null(at) {
-                    true => Value::Null,
-                    false => Value::Bytes(values.value(at).into()),
-                })
-                .collect()
-        }
-        // A moment with an offset is kept in UTC, and DuckDB is built
-        // without the zones' names: written as PostgreSQL writes UTC.
-        DataType::Timestamp(unit, Some(_)) => {
-            text_of(cast(&DataType::Timestamp(*unit, None))?.as_ref(), "+00")?
-        }
-        // Moments inside a list, a struct or a map, without their zone.
+        DataType::Float16 => typed_values(array.as_primitive::<Float16Type>(), Value::Float),
+        DataType::Float32 => typed_values(array.as_primitive::<Float32Type>(), Value::Float),
+        DataType::Float64 => typed_values(array.as_primitive::<Float64Type>(), Value::Float),
+        DataType::Binary => typed_values(array.as_binary::<i32>(), Value::Bytes),
+        DataType::LargeBinary => typed_values(array.as_binary::<i64>(), Value::Bytes),
+        DataType::BinaryView => typed_values(array.as_binary_view(), Value::Bytes),
         other => match zoneless(other) {
-            Some(plain) => text_of(cast(&plain)?.as_ref(), "")?,
+            Some(plain) => {
+                let plain = make_array(without_zones(&array.to_data(), &plain)?);
+                // Only a top-level timestamp shows its UTC offset.
+                let suffix = if matches!(other, DataType::Timestamp(..)) {
+                    "+00"
+                } else {
+                    ""
+                };
+                text_of(plain.as_ref(), suffix)?
+            }
             None => text_of(array, "")?,
         },
     })
@@ -2451,6 +2477,81 @@ impl Adapter for Conn {
 mod tests {
     use super::*;
     use crate::NewValue;
+
+    #[test]
+    fn typed_columns_keep_nulls_and_unsigned_limits() {
+        use duckdb::arrow::array::{Float32Array, Int8Array, UInt32Array, UInt64Array};
+
+        let signed = Int8Array::from(vec![Some(1), None, Some(i8::MIN)]);
+        assert_eq!(
+            column_values(&signed.slice(1, 2)).unwrap(),
+            [Value::Null, Value::Int(-128)]
+        );
+        let unsigned = UInt32Array::from(vec![u32::MAX]);
+        assert_eq!(
+            column_values(&unsigned).unwrap(),
+            [Value::Int(4_294_967_295)]
+        );
+        let wide = UInt64Array::from(vec![Some(i64::MAX as u64), Some(u64::MAX), None]);
+        assert_eq!(
+            column_values(&wide).unwrap(),
+            [
+                Value::Int(i64::MAX),
+                Value::Text("18446744073709551615".into()),
+                Value::Null,
+            ]
+        );
+        let floats = Float32Array::from(vec![Some(-1.25), None]);
+        assert_eq!(
+            column_values(&floats).unwrap(),
+            [Value::Float(-1.25), Value::Null]
+        );
+    }
+
+    #[test]
+    fn binary_layouts_keep_empty_bytes_distinct_from_null() {
+        use duckdb::arrow::array::{BinaryArray, BinaryViewArray, LargeBinaryArray};
+
+        let bytes = &b"\x00\xffmore than twelve bytes"[..];
+        let values = [Some(bytes), None, Some(&b""[..])];
+        let binary = BinaryArray::from_iter(values);
+        let large = LargeBinaryArray::from_iter(values);
+        let view = BinaryViewArray::from_iter(values);
+        for array in [&binary as &dyn Array, &large, &view] {
+            assert_eq!(
+                column_values(array).unwrap(),
+                [
+                    Value::Bytes(bytes.into()),
+                    Value::Null,
+                    Value::Bytes(Box::default()),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn zoned_timestamps_keep_nulls_and_infinities_at_every_precision() {
+        use duckdb::arrow::array::{
+            TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray,
+            TimestampSecondArray,
+        };
+        let values = [Some(1), None, Some(-i64::MAX), Some(0), Some(i64::MAX)];
+        let seconds = TimestampSecondArray::from_iter(values).with_timezone("UTC");
+        let millis = TimestampMillisecondArray::from_iter(values).with_timezone("UTC");
+        let micros = TimestampMicrosecondArray::from_iter(values).with_timezone("UTC");
+        let nanos = TimestampNanosecondArray::from_iter(values).with_timezone("UTC");
+        for array in [&seconds as &dyn Array, &millis, &micros, &nanos] {
+            assert_eq!(
+                column_values(array.slice(1, 4).as_ref()).unwrap(),
+                [
+                    Value::Null,
+                    Value::Text("-infinity".into()),
+                    Value::Text("1970-01-01 00:00:00+00".into()),
+                    Value::Text("infinity".into()),
+                ]
+            );
+        }
+    }
 
     /// What an `INSERT` copied or exported from a Files connection writes
     /// for a boolean, the numbers no digits write and a column's default,
