@@ -1,7 +1,9 @@
 //! A plan in Results: PostgreSQL's `EXPLAIN` as a tree of its operations,
 //! each with its own time (or cost), the node that takes most of it and
 //! the estimates far off marked, branches folding; or its text as
-//! PostgreSQL wrote it.
+//! PostgreSQL wrote it. SQLite's `EXPLAIN QUERY PLAN` as the same tree of
+//! its steps alone, with no numbers; or its text as SQLite's shell draws
+//! it.
 
 use crate::plan_view::{PlanKey, PlanView};
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
@@ -103,6 +105,17 @@ struct Columns {
 }
 
 impl Columns {
+    /// A plan of steps alone: the names to `right`, and no numbers.
+    fn names_only(right: f32) -> Self {
+        Self {
+            names: right,
+            value: right,
+            bar: None,
+            rows: right,
+            estimate: right,
+        }
+    }
+
     /// The columns of a line from `left` to `right`.
     fn of(look: &Look, left: f32, right: f32) -> Self {
         let (value_width, bar_width, rows_width, estimate_width) = widths(look);
@@ -247,7 +260,15 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         after: None,
     };
     let mut stats: Vec<Stat> = Vec::new();
-    if analyzed {
+    let shape_only = plan.shape_only();
+    if shape_only {
+        stats.push(stat(
+            // Translators: a figure over a query plan's tree: how many
+            // steps the plan has.
+            msgid("Steps"),
+            numbers::number(locale, plan.nodes.len() as u64),
+        ));
+    } else if analyzed {
         if let Some(execution) = plan
             .execution_ms
             .or_else(|| root.actual.and_then(|actual| actual.total_ms))
@@ -370,8 +391,30 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
     };
     if !analyzed {
         // That nothing ran, and how to run it: cut to leave the bar its
-        // least where the first sentence still fits whole.
-        let (first, second) = if look.terminal {
+        // least where the first sentence still fits whole. A plan of steps
+        // alone has no bar: what it lacks, and what its two reads mean.
+        let (first, second) = if shape_only && look.terminal {
+            (
+                paint.said(gettext(locale, "No costs, rows or times, nothing ran")),
+                paint.said(gettext(
+                    locale,
+                    "scan reads a whole table, search reads part of it through an index",
+                )),
+            )
+        } else if shape_only {
+            (
+                gettext(
+                    locale,
+                    "SQLite's plan has no costs, rows or times: nothing ran.",
+                )
+                .into_owned(),
+                gettext(
+                    locale,
+                    "SCAN reads a whole table; SEARCH reads part of it through an index.",
+                )
+                .into_owned(),
+            )
+        } else if look.terminal {
             (
                 paint.said(gettext(locale, "Estimates only, nothing ran")),
                 paint.said(gettext(locale, "EXPLAIN ANALYZE measures")),
@@ -387,7 +430,7 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
             )
         };
         let room = strip.room();
-        let room = if width(&first) <= room - strip.gap - bar_least {
+        let room = if !shape_only && width(&first) <= room - strip.gap - bar_least {
             room - strip.gap - bar_least
         } else {
             room
@@ -420,7 +463,7 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
     // The bar and its label go together where the bar would be shorter
     // than its least.
     let room = strip.room();
-    if room < bar_least {
+    if shape_only || room < bar_least {
         return;
     }
     let x = strip.take(ui, room);
@@ -562,6 +605,24 @@ pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool) -> Note {
     }
 }
 
+/// The footer words of a tree of steps alone: what it shows.
+pub(super) fn steps_note(look: &Look, locale: Locale) -> Note {
+    let first = if look.terminal {
+        gettext(locale, "The steps SQLite chose, in its own words").to_lowercase()
+    } else {
+        gettext(
+            locale,
+            "The steps SQLite chose, in its own words, each under the step it belongs to.",
+        )
+        .into_owned()
+    };
+    Note {
+        first,
+        second: None,
+        joint: "",
+    }
+}
+
 /// A node's colour on the bars: the hottest red, a far-off estimate
 /// yellow, the rest a light grey (in the terminal, its faint colour).
 fn bar_color(plan: &Plan, node: usize, paint: Paint<'_>) -> Color32 {
@@ -636,7 +697,12 @@ fn tree(
         ui.painter()
             .rect_filled(header, CornerRadius::ZERO, palette.panel);
     }
-    let columns = Columns::of(look, header.left(), header.right() - side);
+    let shape_only = plan.shape_only();
+    let columns = if shape_only {
+        Columns::names_only(header.right() - side)
+    } else {
+        Columns::of(look, header.left(), header.right() - side)
+    };
     let center = header.center().y;
     let value_name = match (look.terminal, plan.timed) {
         (true, true) => msgid("Self time"),
@@ -665,13 +731,19 @@ fn tree(
         header.left() + side,
         center,
     );
-    widgets::paint_text_right(ui, columns.value, center, head(value_name));
-    widgets::paint_text_right(ui, columns.rows, center, head(rows_name));
-    widgets::paint_text_right(ui, columns.estimate, center, head(estimate_name));
+    if !shape_only {
+        widgets::paint_text_right(ui, columns.value, center, head(value_name));
+        widgets::paint_text_right(ui, columns.rows, center, head(rows_name));
+        widgets::paint_text_right(ui, columns.estimate, center, head(estimate_name));
+    }
     widgets::hline(ui, header.x_range(), header.bottom() - 0.5, palette.outline);
     // The footer: what the numbers are, and the keys.
     let footer = Rect::from_min_max(pos2(rect.left(), rect.bottom() - footer_height), rect.max);
-    let note = tree_note(look, locale, plan.timed);
+    let note = if shape_only {
+        steps_note(look, locale)
+    } else {
+        tree_note(look, locale, plan.timed)
+    };
     let keys = |command| {
         crate::ui::keys::written(ui.ctx(), look, command)
             .as_str()
@@ -680,7 +752,7 @@ fn tree(
     // Both keys of a pair: ↑ ↓, ← →; the terminal's keymap writes its
     // pairs as one (j/k).
     let pair = |command| crate::ui::keys::written_all(ui.ctx(), look, command).replace(", ", " ");
-    let hints: Vec<(String, Msgid)> = if look.terminal {
+    let mut hints: Vec<(String, Msgid)> = if look.terminal {
         let ends = format!("{}/{}", keys(Command::PlanTop), keys(Command::PlanBottom));
         vec![
             (pair(Command::MoveInPlan), msgid("move")),
@@ -699,6 +771,10 @@ fn tree(
             (keys(Command::ShowPlanRaw), msgid("raw")),
         ]
     };
+    // A step has no details to open.
+    if shape_only {
+        hints.retain(|(_, word)| *word != msgid("details"));
+    }
     // Where the footer is short of room, the hints least wanted go first.
     let drops = if look.terminal {
         [msgid("first, last"), msgid("fold")]
@@ -963,7 +1039,9 @@ fn draw_line(
     let sub = if folded && branch {
         let count = plan.descendants(node);
         // Each pair written in its own ngettext call, so both are extracted.
-        let inside = if plan.timed {
+        let inside = if plan.shape_only() {
+            ngettext(locale, "{count} step inside", "{count} steps inside", count)
+        } else if plan.timed {
             ngettext(
                 locale,
                 "{count} fast operation inside",
@@ -1055,7 +1133,10 @@ fn draw_line(
         widgets::announce(ui, at.intersect(names), &mark);
         x += width + mark_gap;
     }
-    // The numbers.
+    // The numbers: none for a step alone.
+    if plan.shape_only() {
+        return twisty;
+    }
     let hot = plan.hottest == Some(node);
     let value = if plan.timed {
         item.self_ms.map(|value| ms(locale, value))
@@ -1297,12 +1378,19 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
         })
         .inner;
     if let Some(footer) = footer {
-        let note = Note {
-            first: gettext(
+        let first = if shown.plan.shape_only() {
+            gettext(
+                locale,
+                "The plan as SQLite's shell draws it. Select to copy part of it.",
+            )
+        } else {
+            gettext(
                 locale,
                 "The plan as PostgreSQL wrote it. Select to copy part of it.",
             )
-            .into_owned(),
+        };
+        let note = Note {
+            first: first.into_owned(),
             second: None,
             joint: "",
         };
