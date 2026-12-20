@@ -11,6 +11,19 @@ export const sidebar = [
 		items: ['browsing-data', 'editing-data', 'editing-files', 'sql-editor', 'agents', 'your-look'],
 	},
 	{
+		label: 'Guides',
+		items: [
+			'duckdb-gui',
+			'parquet-editor',
+			'csv-sql',
+			'join-csv-postgres',
+			'linux-database-client',
+			'database-mcp-server',
+			'tableplus-alternative',
+			'dbeaver-alternative',
+		],
+	},
+	{
 		label: 'Reference',
 		items: [
 			'connections',

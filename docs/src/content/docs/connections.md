@@ -124,6 +124,8 @@ MariaDB is not MySQL:
 A Files connection opens data files as tables: CSV, TSV, Parquet, JSON
 (an array), NDJSON (`.ndjson`, `.jsonl`), Excel (`.xlsx`, its first sheet)
 and DuckDB files (`.duckdb`). DuckDB reads them, inside Tabletist.
+Try [querying a CSV](/tabletist/csv-sql/), [joining one to PostgreSQL](/tabletist/join-csv-postgres/)
+or [opening a DuckDB database alongside Parquet](/tabletist/duckdb-gui/).
 
 - **Source** is a **Folder** or **Files**. Every supported file directly
   in a folder becomes a table; subfolders, hidden files and other files

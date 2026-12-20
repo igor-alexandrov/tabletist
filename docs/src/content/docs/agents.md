@@ -11,7 +11,9 @@ system keyring, or come from the connection's
 [password command](/tabletist/connections/#a-password-from-a-command),
 and never reach the agent.
 
-Agents work on Linux, macOS and Windows.
+Agents work on Linux, macOS and Windows. To try the
+[database MCP server with sample data](/tabletist/database-mcp-server/),
+you only need a three-row CSV and a coding agent.
 
 ## What an agent can do
 
@@ -71,8 +73,9 @@ an agent reaches it through `tabletist mcp`, a small program it starts,
 which talks to the running app. Turning the switch off ends every agent's
 session until you turn it on again.
 
-Turning the server on lets no agent see any connection yet. That is the
-next step.
+Once the server is on, agents can see connections set to **Read**.
+[Check access](#allow-a-connection) first, especially for Files
+connections, which usually start with **Read**.
 
 ## Connect an agent
 
