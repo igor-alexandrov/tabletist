@@ -1138,11 +1138,24 @@ mod command_line {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        // Its stdout is held, never read. Once the call is logged the
-        // answer is on its way, and the pipe fills.
+        // Its first bytes are read, so the answer is being written; then its
+        // stdout is held and never read again, and the pipe fills.
+        let mut stdout = child.stdout.take().unwrap();
+        let (began, writing) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let reader = std::thread::spawn(move || {
+            let mut first = [0u8; 2];
+            let read = stdout.read_exact(&mut first).map(|()| first);
+            let _ = began.send(read);
+            let _ = held.recv();
+            drop(stdout);
+        });
+        let first = writing
+            .recv_timeout(WAIT)
+            .expect("no answer began")
+            .unwrap();
+        assert_eq!(&first, b"i,");
         served.wait_for_a_call();
-        served.logged(1);
-        std::thread::sleep(Duration::from_millis(500));
         let interrupted = std::process::Command::new("kill")
             .args(["-INT", &child.id().to_string()])
             .status()
@@ -1162,7 +1175,10 @@ mod command_line {
         assert_eq!(status.code(), Some(130));
         let mut said = String::new();
         std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
-        assert!(said.contains("cancelled"), "{said}");
+        // Interrupted while the answer was written, not before it came.
+        assert!(said.contains("while the answer was written"), "{said}");
+        release.send(()).unwrap();
+        reader.join().unwrap();
     }
 
     /// Ctrl+C: the command ends with 130, and the app stops the statement.

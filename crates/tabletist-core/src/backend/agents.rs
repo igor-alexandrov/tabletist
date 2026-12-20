@@ -1919,8 +1919,10 @@ mod tests {
         let session = gateway.open("shop", &stop).await.unwrap();
         let slow = slow();
         let started = Instant::now();
+        // `join!` polls the read first, which sends the statement: the
+        // policy changes once it is under way, with no time to wait, and
+        // the gateway sends its cancel again until the statement has ended.
         let (ended, ()) = tokio::join!(read(&session, Dialect::Sqlite, &slow), async {
-            tokio::time::sleep(Duration::from_millis(300)).await;
             let mut off = connection.clone();
             off.agents.access = AgentAccess::Off;
             gateway.set_policy(agentable(&[off]), HostKeys::default());
