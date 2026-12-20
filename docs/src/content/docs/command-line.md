@@ -145,7 +145,9 @@ The statement comes from the argument, from `--file`, or from
 standard input with `--stdin`: one of the three. It is one `SELECT`,
 `WITH … SELECT`, `VALUES` or `EXPLAIN` of one, as for an agent: a
 statement that would write, several statements, and what reads a hidden
-table or uses a masked column are refused before anything runs.
+table are refused before anything runs. A masked column may be selected
+as it is, and its every value answers `•••`; a statement that filters,
+joins, sorts or computes on one is refused.
 
 ### Parameters
 
@@ -232,7 +234,8 @@ names.
 ### JSON Lines
 
 For a query: a first line with `columns`, then one array per row, then a
-last line with `row_count`, `truncated`, `truncated_by` and `took_ms`. A
+last line with `row_count`, `truncated` and `took_ms`, and `truncated_by`
+where rows were left out. A
 row is an array and the first and last lines are objects, so
 `jq -c 'select(type == "array")'` reads the rows alone. The other commands
 write one object per connection, schema, table or column.

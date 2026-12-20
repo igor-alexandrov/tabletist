@@ -389,13 +389,14 @@ impl<G: Gateway> Server<G> {
                     // deep, too deep to lay out on a thread's stack.
                     let mut call = Box::pin(self.cli_call(&live, &request, &gone));
                     let mut more = [0u8; 1];
-                    Some(tokio::select! {
+                    let response = tokio::select! {
                         response = &mut call => response,
                         _ = reader.read(&mut more) => {
                             gone.cancel();
                             call.await
                         }
-                    })
+                    };
+                    Some(stopped_or(&live, response))
                 }
                 // Its words go nowhere: anything may send them.
                 Err(_) => Some(wire::Response::Refused {
@@ -710,6 +711,25 @@ impl<G: Gateway> Server<G> {
         // Nobody may be listening.
         let _ = self.inner.calls.send(call);
         drop(begun);
+    }
+}
+
+/// What a command line is answered once its call has ended: that the
+/// person stopped it, where they did while it was being written to the
+/// log, whatever it had come to. A session that was stopped is given
+/// nothing more.
+fn stopped_or(live: &Live, response: wire::Response) -> wire::Response {
+    let stopped = live.stop.why() == Some(Why::Stopped);
+    match response {
+        wire::Response::Refused { .. } => response,
+        _ if stopped => {
+            let refused = Refused::stopped();
+            wire::Response::Refused {
+                code: refused.code.to_owned(),
+                message: refused.message,
+            }
+        }
+        _ => response,
     }
 }
 

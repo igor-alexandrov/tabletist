@@ -61,6 +61,9 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
+; Inno's own list and the console program (tabletist.com): a console that
+; waits on a command holds its file.
+CloseApplicationsFilter=*.exe,*.dll,*.chm,*.com
 RestartApplications=no
 UninstallDisplayIcon={app}\{#AppExeName}
 ; The file version has to be numbers: a pre-release's -rc1 comes off.

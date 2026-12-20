@@ -224,28 +224,45 @@ pub fn main(invocation: Invocation) -> ExitCode {
             return ExitCode::from(report(format, &failed));
         }
     };
-    let outcome = runtime.block_on(async {
-        tokio::select! {
+    let code = runtime.block_on(async {
+        let outcome = tokio::select! {
             outcome = ask(&dir, &invocation.request) => outcome,
             // Whatever the request had got to is let go: the app reads the
             // end of the connection as the end of the call, and has the
             // database stop the statement.
             _ = tokio::signal::ctrl_c() => Outcome::Interrupted,
+        };
+        match outcome {
+            Outcome::Answered(response) => match *response {
+                Response::Refused { code, message } => report(format, &Failed { code, message }),
+                // Written on a thread of its own, while Ctrl+C is still
+                // heard: a reader that stops reading holds the write, and
+                // the command must still end when it is asked to.
+                response => {
+                    let writing = tokio::task::spawn_blocking(move || written(&response, format));
+                    tokio::select! {
+                        code = writing => code.unwrap_or(exit::INTERNAL),
+                        _ = tokio::signal::ctrl_c() => {
+                            let failed = Failed::new(
+                                "cancelled",
+                                "Interrupted while the answer was written.",
+                            );
+                            report(format, &failed);
+                            exit::INTERRUPTED
+                        }
+                    }
+                }
+            },
+            Outcome::Failed(failed) => report(format, &failed),
+            Outcome::Interrupted => {
+                let failed = Failed::new("cancelled", "Cancelled. Tabletist stopped the call.");
+                report(format, &failed);
+                exit::INTERRUPTED
+            }
         }
     });
+    // A write that Ctrl+C left blocked is not waited for.
     runtime.shutdown_background();
-    let code = match outcome {
-        Outcome::Answered(response) => match *response {
-            Response::Refused { code, message } => report(format, &Failed { code, message }),
-            response => written(&response, format),
-        },
-        Outcome::Failed(failed) => report(format, &failed),
-        Outcome::Interrupted => {
-            let failed = Failed::new("cancelled", "Cancelled. Tabletist stopped the call.");
-            report(format, &failed);
-            exit::INTERRUPTED
-        }
-    };
     ExitCode::from(code)
 }
 
@@ -998,19 +1015,33 @@ mod tests {
             }
         }
 
-        /// Waits until a session has a call running.
-        fn calling(app: &mut App) {
+        /// Waits until a call that came at `since` or after has begun: a
+        /// call's events from before do not count.
+        fn calling(app: &mut App, since: std::time::SystemTime) {
             let deadline = Instant::now() + WAIT;
             loop {
                 if let Some(Event::Agents(AgentsEvent::Sessions(open))) =
                     app.backend.wait(Duration::from_millis(50))
-                    && open.iter().any(|session| session.last_call_at.is_some())
+                    && open
+                        .iter()
+                        .any(|session| session.last_call_at.is_some_and(|at| at >= since))
                 {
                     return;
                 }
                 assert!(Instant::now() < deadline, "no call began");
             }
         }
+
+        /// How a call that began, and whose connection was taken away or
+        /// changed, ends without its statement running to its end: as
+        /// cancelled where it was running, or, where the change came
+        /// first, refused.
+        const ENDED: [&str; 4] = [
+            "cancelled",
+            "connection_unavailable",
+            "unknown_connection",
+            "table_hidden",
+        ];
 
         #[test]
         fn command_lines_and_agents_read_at_once() {
@@ -1067,8 +1098,9 @@ mod tests {
         fn a_server_that_stops_ends_a_commands_call() {
             let mut app = App::start(shop);
             let endpoint = app.endpoint();
+            let since = std::time::SystemTime::now();
             let running = std::thread::spawn(move || asked(&endpoint, &slow_query()));
-            calling(&mut app);
+            calling(&mut app, since);
             app.backend.send(Command::Agents(AgentsCommand::Stop));
             let response = running.join().unwrap();
             assert_eq!(refused(&response).0, "server_stopped");
@@ -1091,17 +1123,16 @@ mod tests {
             let Response::Rows { .. } = app.query("SELECT 1", Vec::new(), Asked::default()) else {
                 panic!()
             };
+            let since = std::time::SystemTime::now();
             let running = std::thread::spawn(move || asked(&endpoint, &slow_query()));
-            calling(&mut app);
-            // While the statement runs: a revoke while the session opens is
-            // answered as a connection that cannot be opened.
-            std::thread::sleep(Duration::from_millis(300));
+            calling(&mut app, since);
             let started = Instant::now();
             let mut off = shop(&app.file());
             off[0].agents.access = AgentAccess::Off;
             app.policy(crate::backend::agentable(&off));
+            // The statement takes minutes: ended, whatever it had got to.
             let response = running.join().unwrap();
-            assert_eq!(refused(&response).0, "cancelled");
+            assert!(ENDED.contains(&refused(&response).0), "{response:?}");
             assert!(started.elapsed() < Duration::from_secs(8));
             let next = app.ask(Request::Schemas {
                 connection: "Bookshop · dev".into(),
@@ -1113,13 +1144,14 @@ mod tests {
         fn a_call_that_waited_while_the_rules_changed_runs_nothing() {
             let mut app = App::start(shop);
             let endpoint = app.endpoint();
+            let since = std::time::SystemTime::now();
             let holding = std::thread::spawn({
                 let endpoint = endpoint.clone();
                 move || asked(&endpoint, &slow_query())
             });
-            calling(&mut app);
-            std::thread::sleep(Duration::from_millis(300));
+            calling(&mut app, since);
             // Read under the rules as they are, then waits its turn.
+            let since = std::time::SystemTime::now();
             let waiting = std::thread::spawn(move || {
                 asked(
                     &endpoint,
@@ -1131,7 +1163,7 @@ mod tests {
                     },
                 )
             });
-            std::thread::sleep(Duration::from_millis(300));
+            calling(&mut app, since);
             // Books hidden meanwhile: the call holding the connection ends,
             // and the one that waited is not run under the old rules.
             let mut hidden = shop(&app.file());
@@ -1140,11 +1172,17 @@ mod tests {
                 "books".parse().unwrap(),
             ]);
             app.policy(crate::backend::agentable(&hidden));
-            assert_eq!(refused(&holding.join().unwrap()).0, "cancelled");
+            let held = holding.join().unwrap();
+            assert!(ENDED.contains(&refused(&held).0), "{held:?}");
+            // Refused as changed where it had read the old rules, or as
+            // hidden where it read the new: never run under the old. The
+            // first is `access`'s own test's, step by step.
             let waited = waiting.join().unwrap();
             let (code, message) = refused(&waited);
-            assert_eq!(code, "connection_unavailable");
-            assert!(message.contains("changed"), "{message}");
+            match code {
+                "connection_unavailable" => assert!(message.contains("changed"), "{message}"),
+                other => assert_eq!(other, "table_hidden"),
+            }
             // Called again, it is the rules as they are now.
             let again = app.query("SELECT count(*) FROM books", Vec::new(), Asked::default());
             assert_eq!(refused(&again).0, "table_hidden");

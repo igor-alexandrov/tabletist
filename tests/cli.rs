@@ -1123,6 +1123,48 @@ mod command_line {
         assert_eq!(logged[0].transport, "cli");
     }
 
+    /// Ctrl+C while the answer is written to a reader that stopped
+    /// reading: the command still ends, with 130.
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_nobody_reads_does_not_keep_ctrl_c_from_ending_the_command() {
+        let mut served = Served::start();
+        // Far more than a pipe holds before its reader reads.
+        let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n \
+                   WHERE i < 400) SELECT i, printf('%.400c', 'x') FROM n";
+        let mut child = served
+            .command(&["query", "Bookshop · dev", sql, "--format", "csv"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Its stdout is held, never read. Once the call is logged the
+        // answer is on its way, and the pipe fills.
+        served.wait_for_a_call();
+        served.logged(1);
+        std::thread::sleep(Duration::from_millis(500));
+        let interrupted = std::process::Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(interrupted.success());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > deadline {
+                child.kill().unwrap();
+                panic!("Ctrl+C did not end a command whose answer nobody reads");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(status.code(), Some(130));
+        let mut said = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
+        assert!(said.contains("cancelled"), "{said}");
+    }
+
     /// Ctrl+C: the command ends with 130, and the app stops the statement.
     #[cfg(unix)]
     #[test]

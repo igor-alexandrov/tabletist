@@ -68,6 +68,7 @@ jobs:
         run: |
           foreach ($program in 'tabletist.exe', 'tabletist-console.exe') {
             $imports = & dumpbin /dependents "target\${{ matrix.target }}\release\$program" | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin could not read $program" }
             $runtime = $imports | Select-String -Pattern 'MSVCP[0-9_]*\.dll|VCRUNTIME[0-9_]*\.dll'
             if ($runtime) { throw "$program imports an MSVC runtime:`n$runtime" }
           }
