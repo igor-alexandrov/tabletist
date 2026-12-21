@@ -1,19 +1,19 @@
-//! The command line's operations: each [`wire::Request`] run through
-//! [`crate::access`], as the tools run theirs, and answered as a
-//! [`wire::Response`].
+//! The command line's operations: each [`crate::wire::Request`] run
+//! through [`crate::operations`], as the tools run theirs, and answered as
+//! a [`crate::wire::Response`].
 
-use crate::access::{self, Described, Listing, kept, kept_values};
 use crate::gateway::Gateway;
+use crate::operations::{self, Described, Listing, kept, kept_values};
 use crate::refusal::{Refused, code};
+use crate::service::Note;
 use crate::stop::Stop;
-use crate::tools::Note;
 use crate::wire::{Request, Response};
 
 /// The most characters of a name a refusal repeats.
 const MAX_ECHO_CHARS: usize = 80;
 
 /// Runs `request`, and says what the log keeps of it.
-pub(crate) async fn run<G: Gateway>(
+pub async fn run<G: Gateway>(
     gateway: &G,
     stop: &Stop,
     request: &Request,
@@ -45,7 +45,7 @@ async fn answer<G: Gateway>(
     // The connection a request names, found as a tool finds it, and
     // refused in the command line's words.
     let mut find = |connection: &str| {
-        let listed = access::find(gateway, connection).map_err(|_| {
+        let listed = operations::find(gateway, connection).map_err(|_| {
             let name: String = connection.chars().take(MAX_ECHO_CHARS).collect();
             Refused::new(
                 code::UNKNOWN_CONNECTION,
@@ -57,23 +57,23 @@ async fn answer<G: Gateway>(
     };
     match request {
         Request::Connections => {
-            let connections = access::connections(gateway);
+            let connections = operations::connections(gateway);
             note.rows = Some(connections.len() as u64);
             Ok(Response::Connections { connections })
         }
         Request::Capabilities { connection } => Ok(Response::Capabilities {
-            connection: access::ConnectionInfo::of(&find(connection)?),
+            connection: operations::ConnectionInfo::of(&find(connection)?),
         }),
         Request::Schemas { connection } => {
             let listed = find(connection)?;
-            let schemas = access::schemas(gateway, stop, &listed).await?;
+            let schemas = operations::schemas(gateway, stop, &listed).await?;
             note.rows = Some(schemas.names.len() as u64);
             Ok(Response::Schemas { schemas })
         }
         Request::Tables { connection, schema } => {
             let listed = find(connection)?;
             let Listing { objects, .. } =
-                access::listing(gateway, stop, &listed, schema.as_deref()).await?;
+                operations::listing(gateway, stop, &listed, schema.as_deref()).await?;
             let Some((schema, tables)) = objects else {
                 return Err(Refused::new(
                     code::INVALID_ARGUMENTS,
@@ -87,10 +87,11 @@ async fn answer<G: Gateway>(
             let listed = find(connection)?;
             note.request = Some(kept(table));
             let asked = [table.clone()];
-            let described = access::describe(gateway, stop, &listed, &asked, "describe", |_| true)
-                .await?
-                .pop()
-                .map(|(_, described)| described);
+            let described =
+                operations::describe(gateway, stop, &listed, &asked, "describe", |_| true)
+                    .await?
+                    .pop()
+                    .map(|(_, described)| described);
             let echo: String = table.chars().take(MAX_ECHO_CHARS).collect();
             match described {
                 Some(Described::Table(table)) => {
@@ -121,10 +122,23 @@ async fn answer<G: Gateway>(
             let listed = find(connection)?;
             note.sql = Some(kept(sql));
             note.params = (!params.is_empty()).then(|| kept_values(params));
-            let params = access::params(params)?;
-            let rows = access::read(gateway, stop, &listed, sql, params, *asked, note).await?;
+            let params = operations::params(params)?;
+            let rows = operations::read(gateway, stop, &listed, sql, params, *asked, note).await?;
             Ok(Response::Rows { rows })
         }
+        Request::Search { connection, asked } => {
+            let listed = find(connection)?;
+            note.request = Some(kept(&asked.pattern));
+            let found = crate::search::search(gateway, stop, &listed, asked).await?;
+            note.rows = Some(found.matches.len() as u64);
+            Ok(Response::Found { found })
+        }
+        // The service answers it before any session: here only for a
+        // caller that runs requests itself.
+        Request::Status => Ok(Response::Status {
+            version: String::new(),
+            connections: gateway.connections().len(),
+        }),
     }
 }
 

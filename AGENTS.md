@@ -46,12 +46,30 @@ MySQL, SQLite) on egui/eframe and fastframe. The design lives in
 - Database, network, and disk work runs on the backend runtime
   (`crates/tabletist-core/src/backend.rs`), never on the UI thread.
 - `crates/tabletist-db` has no UI dependencies.
-- `crates/tabletist-mcp`, the MCP server agents use, has none either. It
-  reaches a database only through its `Gateway`, which lists the connections
-  an agent may name and opens one by its id, and never names `ConnectSpec`,
-  `Secrets` or `HostKeys`: its `tests/secrets.rs` reads its sources. Only
-  its `protocol` module names the SDK's types.
-- What an agent sent (a statement, a value, a name) goes into the log of
+- `crates/tabletist-access` is programmatic access, shared by the command
+  line and MCP: the requests and answers, the checks, the limits, the
+  sessions, the log of calls, search, and the CLI's wire protocol. It has
+  no UI dependencies and does not depend on `tabletist-mcp` or `rmcp`
+  (`crates/tabletist-core/tests/legacy_mcp.rs` checks). It reaches a
+  database only through its `Gateway`, which lists the connections a
+  caller may name and opens one by its id, and never names `ConnectSpec`,
+  `Secrets` or `HostKeys`: its `tests/secrets.rs` reads its sources. The
+  app's backend implements the gateway; credentials are resolved there
+  alone.
+- `crates/tabletist-mcp` is the deprecated MCP server, an adapter over
+  `tabletist-access`: only its `protocol` module names the SDK's types,
+  and its `tests/secrets.rs` keeps it from credentials too. The command
+  line does not depend on it. Taking it out means deleting the crate, the
+  `mcp` command in `src/entrypoint.rs` and the handshake's MCP answer; the
+  spec in `docs/superpowers/specs/2026-12-20-cli-first-access-design.md`
+  lists the rest. Persisted names stay as they are: `[mcp]` in
+  `settings.toml`, `mcp.sock`, `mcp.key`, `mcp.lock` and `mcp.pipe` in
+  the agents folder, and the pipe prefix `tabletist-mcp-`.
+- The `tabletist` command line's commands are clap definitions in
+  `src/entrypoint.rs`; `help --json` and `skills/tabletist/SKILL.md` are
+  checked against them (`tests/skill.rs`), so a changed option fails
+  there. `tabletist doctor` never connects to a database or the network.
+- What a caller sent (a statement, a value, a name) goes into the log of
   calls and nowhere else: not into the app's log, and not into a protocol
   error. And nothing a database holds goes into either log: its error's
   words can quote a row, so the log of calls keeps the error's code. The

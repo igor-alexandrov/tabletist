@@ -19,6 +19,7 @@ export const sidebar = [
 			'join-csv-postgres',
 			'linux-database-client',
 			'database-mcp-server',
+			'mcp-migration',
 			'tableplus-alternative',
 			'dbeaver-alternative',
 		],

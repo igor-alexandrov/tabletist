@@ -4,6 +4,19 @@
 /// server with a huge catalog cannot make the sidebar hold it all.
 pub const MAX_LISTED: u32 = 10_000;
 
+/// The most columns [`crate::Connection::list_columns`] lists of one
+/// schema: a search over names, not a copy of the catalog.
+pub const MAX_COLUMNS_LISTED: u32 = 100_000;
+
+/// A column of a schema, as a search over names lists it: its table's or
+/// view's name, its own, and its type as the database writes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnEntry {
+    pub table: String,
+    pub name: String,
+    pub type_name: String,
+}
+
 /// A table, view or materialized view, by schema and name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ObjectRef {

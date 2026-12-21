@@ -1,0 +1,42 @@
+//! The restricted access to Tabletist's connections that every
+//! programmatic way in shares: the command line, and the deprecated MCP
+//! server, which is an adapter over it (`tabletist-mcp`).
+//!
+//! A call is refused with a code that does not change and a sentence the
+//! caller can act on. Every call is written to the [`Log`]. A statement
+//! passes [`tabletist_db::agent::check_read`] before it reaches a
+//! database, runs read-only, and its answer is kept under a size.
+//!
+//! The crate reaches a database only through a [`Gateway`], which lists the
+//! connections a program may name and opens one by its id. None of its
+//! types holds where a database is or what opens it, so no answer can say
+//! it: `tests/secrets.rs` reads the sources. It names no protocol's SDK
+//! and draws nothing: `tests/interface.rs` reads its manifest.
+//!
+//! Nothing here listens: whoever holds a transport hands it to the
+//! [`Service`].
+
+mod answer;
+mod gateway;
+mod log;
+pub mod operations;
+mod refusal;
+pub mod requests;
+pub mod search;
+mod service;
+mod stop;
+pub mod wire;
+
+pub use answer::{Cell, Column, Cut, Kind, MAX_ANSWER_BYTES, MAX_CELL_CHARS, Rows};
+pub use gateway::{Failure, Gateway, Listed, Schemas, Session};
+pub use log::{Entry, Log, LogError, LogFilter, Logged, Opened, Page};
+pub use operations::{
+    Asked, Capabilities, ColumnDescription, ConnectionInfo, Described, ForeignKey, Guard, Index,
+    Listing, Object, ReferencedBy, SchemaList, TableDescription, Text,
+};
+pub use refusal::{Refused, code};
+pub use service::{
+    CALL_CHARS, CLI_AGENT, Call, Done, Live, MAX_CALLS_AT_ONCE, MAX_MESSAGE_BYTES, Note, Origin,
+    Service, SessionGuard, SessionInfo, Transport,
+};
+pub use stop::{Stop, Why};

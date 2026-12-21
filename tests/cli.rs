@@ -349,6 +349,12 @@ mod mcp {
             stderr.contains(tabletist::endpoint::NOT_RUNNING),
             "{stderr}"
         );
+        // Deprecated, said once, on stderr: stdout held the one answer.
+        assert_eq!(
+            stderr.matches("Tabletist MCP is deprecated").count(),
+            1,
+            "{stderr}"
+        );
     }
 
     /// What the app hears of an agent through the backend: each event of
@@ -553,7 +559,7 @@ mod mcp {
         // The log has the calls, under the project's name.
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let entries = runtime.block_on(async {
-            tabletist_mcp::Log::open(&log)
+            tabletist_access::Log::open(&log)
                 .unwrap()
                 .log
                 .latest(10)
@@ -595,6 +601,8 @@ fn the_commands_are_listed_and_query_says_its_inputs() {
         "tables",
         "describe",
         "query",
+        "search",
+        "doctor",
         "completions",
         "mcp",
     ] {
@@ -679,6 +687,185 @@ fn without_the_app_a_command_says_so_and_ends_with_its_code() {
             && said.ends_with("(not_running)\n"),
         "{said}"
     );
+}
+
+/// Help as JSON needs no app, and says what clap parses.
+#[test]
+fn help_as_json_needs_no_app() {
+    let output = tabletist()
+        .args(["help", "--json"])
+        .env("HOME", "/nonexistent")
+        .output()
+        .expect("run tabletist");
+    assert!(output.status.success());
+    let help: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(help["schema_version"], 1);
+    let names: Vec<&str> = help["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|command| command["name"].as_str().unwrap())
+        .collect();
+    for name in ["search", "doctor", "query", "mcp"] {
+        assert!(names.contains(&name), "{names:?}");
+    }
+    for command in ["query", "describe", "search"] {
+        let output = tabletist()
+            .args(["help", command, "--json"])
+            .output()
+            .expect("run tabletist");
+        assert!(output.status.success(), "{command}");
+        let help: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(help["name"], command);
+        assert_eq!(help["schema_version"], 1);
+    }
+    // Plain help as before, and a command that is not one.
+    let plain = tabletist().args(["help", "query"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&plain.stdout).contains("Usage: tabletist query"));
+    let wrong = tabletist().args(["help", "nothing"]).output().unwrap();
+    assert_eq!(wrong.status.code(), Some(2));
+    let mcp = tabletist().args(["mcp", "--help"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&mcp.stdout).contains("Tabletist MCP is deprecated"));
+}
+
+/// A connection named with a leading `-` is read as one past `--`: the
+/// command goes on to look for the app (3), and is no usage error (2).
+#[test]
+fn a_connection_named_like_an_option_is_taken_past_the_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let statement = dir.path().join("statement.sql");
+    std::fs::write(&statement, "SELECT 1").unwrap();
+    for args in [
+        &["tables", "--", "-Production"][..],
+        &["describe", "--", "-Production", "orders"],
+        &["query", "--stdin", "--", "-Production"],
+        &["tables", "--", "-Production · dev"],
+        &["describe", "--", "-Production · dev", "orders"],
+        &["query", "--stdin", "--", "-Production · dev"],
+    ] {
+        let output = tabletist()
+            .args(&args[..1])
+            .arg("--endpoint")
+            .arg(dir.path().join("run"))
+            .args(&args[1..])
+            .stdin(std::fs::File::open(&statement).unwrap())
+            .output()
+            .expect("run tabletist");
+        assert_eq!(
+            output.status.code(),
+            Some(3),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+/// An output that refuses what is written (a full disk) is said on
+/// stderr, and the command fails (1): help and doctor alike.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_output_that_cannot_be_written_is_said_and_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    for (args, says) in [
+        (&["help"][..], "could not write the help"),
+        (&["help", "--json"], "could not write the help"),
+        (
+            &["doctor", "--format", "json"],
+            "could not write the report",
+        ),
+        (&["doctor"], "could not write the report"),
+    ] {
+        let output = tabletist()
+            .args(args)
+            .args(if args[0] == "doctor" {
+                vec![
+                    std::ffi::OsString::from("--endpoint"),
+                    dir.path().join("run").into(),
+                ]
+            } else {
+                Vec::new()
+            })
+            .env("HOME", dir.path())
+            .env("XDG_CONFIG_HOME", dir.path().join("config"))
+            .stdout(
+                std::fs::File::options()
+                    .write(true)
+                    .open("/dev/full")
+                    .unwrap(),
+            )
+            .output()
+            .expect("run tabletist");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains(says), "{args:?}: {stderr}");
+    }
+}
+
+/// A reader that goes away is no failure: help ends as it would have, and
+/// doctor with the status of what it found (here, the app closed: 3).
+#[test]
+fn a_reader_that_went_away_is_no_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    for (args, code) in [
+        (&["help", "--json"][..], 0),
+        (&["help"], 0),
+        (&["doctor", "--format", "json"], 3),
+    ] {
+        let mut command = tabletist();
+        command.args(args);
+        if args[0] == "doctor" {
+            command.arg("--endpoint").arg(dir.path().join("run"));
+        }
+        let mut child = command
+            .env("HOME", dir.path())
+            .env("XDG_CONFIG_HOME", dir.path().join("config"))
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("run tabletist");
+        // Closed before the program writes, as a pager that quit is.
+        drop(child.stdout.take());
+        let output = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {stderr}");
+        assert!(!stderr.contains("could not write"), "{args:?}: {stderr}");
+    }
+}
+
+/// Doctor with the app closed: what to do, and exit 3, opening nothing.
+#[test]
+fn the_doctor_runs_with_the_app_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = tabletist()
+        .args(["doctor", "--format", "json", "--endpoint"])
+        .arg(dir.path().join("run"))
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .env("XDG_DATA_HOME", dir.path().join("data"))
+        .env("XDG_STATE_HOME", dir.path().join("state"))
+        .output()
+        .expect("run tabletist");
+    assert_eq!(output.status.code(), Some(3));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["app"]["reached"], false);
+    // The machine's own policy is read where it is (/etc/tabletist on
+    // Linux), and may turn access off first: doctor's own tests, with a
+    // policy file of their own, tell the two apart.
+    assert!(
+        ["access_off", "policy_off"].contains(&report["status"].as_str().unwrap()),
+        "{report}"
+    );
+    assert!(!report["actions"].as_array().unwrap().is_empty());
+    // A report is one object or lines for a person: no CSV or JSON Lines
+    // that would be read as rows.
+    for format in ["csv", "jsonl"] {
+        let output = tabletist()
+            .args(["doctor", "--format", format])
+            .output()
+            .expect("run tabletist");
+        assert_eq!(output.status.code(), Some(2), "{format}");
+        assert!(output.stdout.is_empty(), "{format}");
+    }
 }
 
 #[test]
@@ -793,13 +980,13 @@ mod command_line {
         }
 
         /// The calls in the log, the newest first, once there are `count`.
-        fn logged(&self, count: usize) -> Vec<tabletist_mcp::Entry> {
+        fn logged(&self, count: usize) -> Vec<tabletist_access::Entry> {
             let path = self.dir.path().join("agents.sqlite3");
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let deadline = Instant::now() + WAIT;
             loop {
                 let calls = runtime.block_on(async {
-                    tabletist_mcp::Log::open_to_read(&path)
+                    tabletist_access::Log::open_to_read(&path)
                         .unwrap()
                         .unwrap()
                         .latest(100)
@@ -828,7 +1015,7 @@ mod command_line {
                 for event in self.backend.poll() {
                     if let Event::Agents(AgentsEvent::Sessions(open)) = event
                         && open.iter().any(|session| {
-                            session.transport == tabletist_mcp::Transport::Cli
+                            session.transport == tabletist_access::Transport::Cli
                                 && session.last_call_at.is_some()
                         })
                     {
@@ -978,6 +1165,74 @@ mod command_line {
             .find(|entry| entry.params.as_deref() == Some(r#"["Lanterns"]"#))
             .unwrap();
         assert_eq!(bound.result, "ok");
+    }
+
+    /// Search finds names and nothing else, and is logged as a call.
+    #[test]
+    fn a_script_searches_the_bookshops_names() {
+        let served = Served::start();
+        let found = json_of(&served.run(&["search", "Bookshop · dev", "CUSTOMER"]));
+        let matches = found["matches"].as_array().unwrap();
+        assert!(
+            matches
+                .iter()
+                .any(|found| found["table"] == "customers" && found["kind"] == "table"),
+            "{found}"
+        );
+        assert!(
+            matches
+                .iter()
+                .any(|found| found["table"] == "orders" && found["column"] == "customer_id"),
+            "{found}"
+        );
+        assert_eq!(found["truncated"], false);
+        assert_eq!(found["columns"], "searched");
+        let views =
+            json_of(&served.run(&["search", "Bookshop · dev", "customer", "--type", "view"]));
+        assert_eq!(views["matches"].as_array().unwrap().len(), 1);
+        let logged = served.logged(2);
+        assert!(
+            logged
+                .iter()
+                .all(|call| call.tool == "search_schema" && call.transport == "cli")
+        );
+        // A limit out of bounds is the command's to refuse.
+        let wrong = served.run(&["search", "Bookshop · dev", "id", "--limit", "501"]);
+        assert_eq!(wrong.status.code(), Some(2));
+    }
+
+    /// Doctor asks the app, which says how many connections are open,
+    /// and reads no database: nothing is logged.
+    #[test]
+    fn the_doctor_finds_the_app_ready() {
+        let served = Served::start();
+        let home = tempfile::tempdir().unwrap();
+        let output = served
+            .command(&["doctor", "--format", "json"])
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path().join("config"))
+            .env("XDG_DATA_HOME", home.path().join("data"))
+            .env("XDG_STATE_HOME", home.path().join("state"))
+            .output()
+            .unwrap();
+        let report = json_of(&output);
+        assert_eq!(report["status"], "ready", "{report}");
+        assert_eq!(report["app"]["connections"], 1);
+        assert_eq!(report["app"]["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(report["revision"], 2);
+        assert!(report["actions"].as_array().unwrap().is_empty());
+        std::thread::sleep(Duration::from_millis(200));
+        let path = served.dir.path().join("agents.sqlite3");
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let calls = runtime.block_on(async {
+            tabletist_access::Log::open_to_read(&path)
+                .unwrap()
+                .unwrap()
+                .latest(10)
+                .await
+                .unwrap()
+        });
+        assert!(calls.is_empty(), "{calls:?}");
     }
 
     #[test]

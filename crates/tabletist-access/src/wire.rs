@@ -7,13 +7,20 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-use crate::access::{Asked, ConnectionInfo, Object, SchemaList, TableDescription};
 use crate::answer::Rows;
+use crate::operations::{Asked, ConnectionInfo, Object, SchemaList, TableDescription};
+use crate::search;
 
 /// The version of this protocol, which the app says as it takes a command
 /// line's connection. A change that an older command line could not read
 /// is a new version.
 pub const PROTOCOL: u32 = 1;
+
+/// What this side of [`PROTOCOL`] can ask or answer, which the app says
+/// with it: 1 had the first six requests, 2 added [`Request::Status`] and
+/// [`Request::Search`]. A command line asks an app of an older revision
+/// nothing it would not read. One that says no revision is 1.
+pub const REVISION: u32 = 2;
 
 /// What the command line asks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -49,6 +56,14 @@ pub enum Request {
         #[serde(default)]
         asked: Asked,
     },
+    /// Tables, views and columns by a piece of their names (revision 2).
+    Search {
+        connection: String,
+        asked: search::Asked,
+    },
+    /// Whether the app answers, and how many connections the caller may
+    /// use: no database is opened, and nothing is logged (revision 2).
+    Status,
 }
 
 impl Request {
@@ -61,18 +76,21 @@ impl Request {
             Self::Tables { .. } => "list_tables",
             Self::Describe { .. } => "describe_table",
             Self::Query { .. } => "run_query",
+            Self::Search { .. } => "search_schema",
+            Self::Status => "status",
         }
     }
 
     /// The connection it names.
     pub fn connection(&self) -> Option<&str> {
         match self {
-            Self::Connections => None,
+            Self::Connections | Self::Status => None,
             Self::Capabilities { connection }
             | Self::Schemas { connection }
             | Self::Tables { connection, .. }
             | Self::Describe { connection, .. }
-            | Self::Query { connection, .. } => Some(connection),
+            | Self::Query { connection, .. }
+            | Self::Search { connection, .. } => Some(connection),
         }
     }
 }
@@ -99,6 +117,15 @@ pub enum Response {
     },
     Rows {
         rows: Rows,
+    },
+    Found {
+        found: search::Found,
+    },
+    Status {
+        /// The app's version.
+        version: String,
+        /// How many connections the caller may use.
+        connections: usize,
     },
     /// Why there is no answer: a code that does not change, and a sentence
     /// the caller can act on.

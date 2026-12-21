@@ -33,11 +33,11 @@ use crate::adapter::Adapter;
 use crate::agent::{Catalog, ColumnName, Limits, Read, Sources};
 use crate::script::retry_cancelled;
 use crate::{
-    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta,
+    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnEntry, ColumnInfo, ColumnMeta,
     ColumnOrigin, ConnectSpec, Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage,
-    MAX_LISTED, Named, ObjectInfo, ObjectKind, ObjectRef, Origin, ReferencingKey, Result,
-    ResultTable, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets, StopFlag, Structure,
-    TableOrigin, TlsMode, Value, ValueKind, WriteOutcome, column_class,
+    MAX_COLUMNS_LISTED, MAX_LISTED, Named, ObjectInfo, ObjectKind, ObjectRef, Origin,
+    ReferencingKey, Result, ResultTable, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets,
+    StopFlag, Structure, TableOrigin, TlsMode, Value, ValueKind, WriteOutcome, column_class,
 };
 
 /// A column as `describe` reads it from `information_schema.columns`: its
@@ -1573,6 +1573,26 @@ impl Adapter for Conn {
     /// is then one round trip too (see `open`). See [`Conn::listed_with`].
     async fn list_objects(&self, schema: &str) -> Result<Vec<ObjectInfo>> {
         self.listed_with(schema, LISTED_KEYS).await
+    }
+
+    /// From `information_schema.COLUMNS`, by table and then in each
+    /// table's order.
+    async fn list_columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
+        let sql = format!(
+            "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION \
+             LIMIT {MAX_COLUMNS_LISTED}"
+        );
+        let rows: Vec<(String, String, String)> = self.catalog(&sql, (schema,)).await?;
+        Ok(Some(
+            rows.into_iter()
+                .map(|(table, name, type_name)| ColumnEntry {
+                    table,
+                    name,
+                    type_name,
+                })
+                .collect(),
+        ))
     }
 
     /// The schemas and `schema`'s tables in one message: the schemas'

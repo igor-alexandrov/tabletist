@@ -3,8 +3,8 @@
 use serde_json::{Map, Value as Json};
 
 use super::{Done, Invalid, Note, Tool, schema};
-use crate::access;
-use crate::gateway::Gateway;
+use tabletist_access::Gateway;
+use tabletist_access::operations as access;
 
 pub const NAME: &str = "list_connections";
 

@@ -75,8 +75,8 @@ fn run(harness: &mut Harness, tab: ConnTabId, text: &str) -> crate::model::TabId
 
 /// An agent's call of `run_query` on `tab`'s connection, the log's call
 /// `logged`.
-fn call(harness: &Harness, tab: ConnTabId, logged: i64) -> tabletist_mcp::Call {
-    tabletist_mcp::Call {
+fn call(harness: &Harness, tab: ConnTabId, logged: i64) -> tabletist_access::Call {
+    tabletist_access::Call {
         at: std::time::SystemTime::now(),
         session: "session of Claude Code".into(),
         agent: "Claude Code".into(),
@@ -486,18 +486,18 @@ fn an_agents_entry_holds_no_statement_and_links_to_its_call() {
                 _ => None,
             })
             .expect("the log is read");
-        let logged = tabletist_mcp::Logged {
+        let logged = tabletist_access::Logged {
             id: 41,
-            entry: tabletist_mcp::Entry {
+            entry: tabletist_access::Entry {
                 at_ms: written.at_ms,
                 agent: "Claude Code".into(),
                 tool: "run_query".into(),
                 result: "ok".into(),
                 connection_id: Some(conn(&harness, tab)),
-                ..tabletist_mcp::Entry::default()
+                ..tabletist_access::Entry::default()
             },
         };
-        let page = tabletist_mcp::Page {
+        let page = tabletist_access::Page {
             calls: vec![logged],
             total: 1,
             more: false,

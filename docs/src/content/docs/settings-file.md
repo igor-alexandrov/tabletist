@@ -119,8 +119,8 @@ api_key = "keyring"
 | `appearance.grid.column_types` | `true` or `false` | `true` |
 | `appearance.grid.table_list` | `"tree"` or `"flat"`: how a connection lists its tables until you switch its own | `"tree"` |
 | `appearance.env.bar` | `"tint"` or `"label"`. Production is tinted either way | `"tint"` |
-| `mcp.enabled` | `true` lets agents reach the connections you open to them, through `tabletist mcp` | `false` |
-| `mcp.log_days` | 1 to 3650 days. How long the log of agents' calls keeps a call | `30` |
+| `mcp.enabled` | `true` lets the command line and agents reach the connections you open to them: **Allow programmatic access**. The `mcp` name is from before the command line, and stays | `false` |
+| `mcp.log_days` | 1 to 3650 days. How long the log of calls keeps a call | `30` |
 | `mcp.notify` | `true` tells you when an agent connects: a notification on Linux, the Dock icon bouncing on macOS, the taskbar button flashing on Windows | `true` |
 | `updates.check` | `"daily"`, `"weekly"` or `"never"`. `"never"` checks only when you ask | `"daily"` |
 | `updates.skip` | A version, `"0.4.0"` (a `v` before it is read too): the one **Skip this version** stops offering. An empty string skips none | Not set |

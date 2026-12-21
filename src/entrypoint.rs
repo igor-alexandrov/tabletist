@@ -1,5 +1,7 @@
 //! Command line, logging, and the native window.
 
+mod help;
+
 use std::path::PathBuf;
 
 use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand, ValueEnum};
@@ -10,12 +12,8 @@ use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand, ValueEnum};
     name = "tabletist",
     version,
     about = "A native database client",
-    after_help = "Without a command, Tabletist opens its window. The commands read the \
-                  connections you open to agents, through the running Tabletist, with an \
-                  agent's rights: turn agents on in Settings first. Exit codes: 0 success, 1 \
-                  internal, 2 invalid arguments, 3 Tabletist unavailable, 4 unknown \
-                  connection, 5 refused, 6 query failed, 7 timeout, 8 cancelled, 9 connection \
-                  unavailable, 130 interrupted."
+    disable_help_subcommand = true,
+    after_help = help::after_help()
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -42,7 +40,12 @@ pub struct Cli {
 /// What `tabletist` can be asked to do besides opening its window.
 #[derive(Debug, Subcommand)]
 pub enum Sub {
-    /// Connect an agent to the running Tabletist, over stdin and stdout.
+    /// Connect an MCP agent to the running Tabletist, over stdin and
+    /// stdout: deprecated, as the help says.
+    #[command(
+        about = "[deprecated] Connect an MCP agent to the running Tabletist, over stdin and stdout.",
+        long_about = help::MCP_DEPRECATED
+    )]
     Mcp {
         /// The folder of the app's socket and key, for tests.
         #[arg(long, hide = true)]
@@ -86,13 +89,34 @@ pub enum Sub {
         #[command(flatten)]
         common: Common,
     },
+    /// Find tables, views and columns whose names hold a piece of text.
+    #[command(after_help = help::SEARCH_EXAMPLES)]
+    Search {
+        /// The connection's name, as `tabletist connections` lists it.
+        connection: String,
+        /// A piece of a name, matched without case: no wildcards.
+        pattern: String,
+        /// Search this schema only: every schema but the system's without it.
+        #[arg(long)]
+        schema: Option<String>,
+        /// Find only tables, views or columns.
+        #[arg(long = "type", value_enum, value_name = "TYPE")]
+        kind: Option<KindArg>,
+        /// Return at most this many matches.
+        #[arg(
+            long,
+            value_name = "MATCHES",
+            default_value_t = tabletist_access::search::DEFAULT_LIMIT,
+            value_parser = clap::value_parser!(u32).range(1..=i64::from(tabletist_access::search::MAX_LIMIT))
+        )]
+        limit: u32,
+        #[command(flatten)]
+        common: Common,
+    },
     /// Run one statement that reads, with its values bound as parameters.
     #[command(
         group(ArgGroup::new("input").required(true).args(["sql", "file", "stdin"])),
-        after_help = "Examples:\n  tabletist query Bookshop 'SELECT count(*) FROM orders'\n  \
-                      tabletist query Bookshop 'SELECT * FROM orders WHERE id = $1' --params '[42]'\n  \
-                      tabletist query Bookshop --file report.sql --format csv\n  \
-                      echo 'SELECT 1' | tabletist query Bookshop --stdin"
+        after_help = help::QUERY_EXAMPLES
     )]
     Query {
         /// The connection's name, as `tabletist connections` lists it.
@@ -117,11 +141,47 @@ pub enum Sub {
         #[command(flatten)]
         common: Common,
     },
+    /// Check that the command line can read through the running Tabletist, and say what to do where it cannot.
+    #[command(after_help = help::DOCTOR_AFTER)]
+    Doctor {
+        /// How to write the report. Default: table on a terminal, json otherwise.
+        #[arg(long, value_enum)]
+        format: Option<ReportFormat>,
+        /// The folder of the app's socket and key, for tests.
+        #[arg(long, hide = true)]
+        endpoint: Option<PathBuf>,
+    },
     /// Print a shell's completion script for these commands.
     Completions {
         /// bash, zsh, fish, powershell or elvish.
         shell: clap_complete::Shell,
     },
+    /// Print this help, or a command's; as JSON for a program with --json.
+    Help {
+        /// The command to explain.
+        command: Option<String>,
+        /// Write the help as JSON, from the same definitions.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// `search --type`.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum KindArg {
+    Table,
+    View,
+    Column,
+}
+
+impl From<KindArg> for tabletist_access::search::Kind {
+    fn from(kind: KindArg) -> Self {
+        match kind {
+            KindArg::Table => Self::Table,
+            KindArg::View => Self::View,
+            KindArg::Column => Self::Column,
+        }
+    }
 }
 
 /// What every command that reads takes.
@@ -142,6 +202,22 @@ pub enum FormatArg {
     Json,
     Jsonl,
     Csv,
+}
+
+/// `doctor`'s `--format`: a report is one object, or lines for a person.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ReportFormat {
+    Table,
+    Json,
+}
+
+impl From<ReportFormat> for crate::cli::Format {
+    fn from(format: ReportFormat) -> Self {
+        match format {
+            ReportFormat::Table => Self::Table,
+            ReportFormat::Json => Self::Json,
+        }
+    }
 }
 
 impl From<FormatArg> for crate::cli::Format {
@@ -177,14 +253,48 @@ fn parse_seconds(text: &str) -> Result<u64, String> {
 /// and the window: none of them is needed, and stdout is the answer's.
 fn command(sub: Sub) -> std::process::ExitCode {
     use crate::cli::{Invocation, Source};
-    use tabletist_mcp::wire::Request;
+    use tabletist_access::wire::Request;
     let invocation = |request: Request, common: Common| Invocation {
         request,
         format: common.format.map(Into::into),
         endpoint: common.endpoint,
     };
     let invocation = match sub {
-        Sub::Mcp { endpoint } => return crate::relay::main(endpoint),
+        Sub::Mcp { endpoint } => {
+            help::mcp_notice();
+            return crate::relay::main(endpoint);
+        }
+        Sub::Help { command, json } => return help::main(command.as_deref(), json),
+        Sub::Doctor { format, endpoint } => {
+            let format = format.map(Into::into).unwrap_or_else(|| {
+                use std::io::IsTerminal;
+                crate::cli::Format::default_for(std::io::stdout().is_terminal())
+            });
+            let mut places = crate::cli::doctor::Places::discover();
+            if let Some(endpoint) = endpoint {
+                places.endpoint = endpoint;
+            }
+            return crate::cli::doctor::main(format, places);
+        }
+        Sub::Search {
+            connection,
+            pattern,
+            schema,
+            kind,
+            limit,
+            common,
+        } => invocation(
+            Request::Search {
+                connection,
+                asked: tabletist_access::search::Asked {
+                    pattern,
+                    schema,
+                    kind: kind.map(Into::into),
+                    limit: Some(limit),
+                },
+            },
+            common,
+        ),
         Sub::Completions { shell } => {
             let mut stdout = std::io::stdout();
             clap_complete::generate(shell, &mut Cli::command(), "tabletist", &mut stdout);
@@ -237,7 +347,7 @@ fn command(sub: Sub) -> std::process::ExitCode {
                 Ok(read) => read,
                 Err(failed) => return crate::cli::failed(format, &failed),
             };
-            let asked = tabletist_mcp::Asked {
+            let asked = tabletist_access::Asked {
                 rows: limit,
                 timeout_ms: timeout,
             };
@@ -858,7 +968,7 @@ mod tests {
         // Every other crate's line is as it was, the app's own among them.
         for target in [
             "tabletist",
-            "tabletist_mcp::server",
+            "tabletist_access::server",
             "zbus",
             "rmcpx",
             "tracingfoo",

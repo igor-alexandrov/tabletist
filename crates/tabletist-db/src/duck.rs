@@ -38,8 +38,8 @@ use crate::files::{
     Types,
 };
 use crate::{
-    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta, Ddl,
-    Dialect, Error, Lookup, LookupPage, MAX_LISTED, ObjectInfo, ObjectKind, ObjectRef, Result,
+    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnEntry, ColumnInfo, ColumnMeta,
+    Ddl, Dialect, Error, Lookup, LookupPage, MAX_LISTED, ObjectInfo, ObjectKind, ObjectRef, Result,
     RowPage, RowQuery, ScriptMode, ScriptOutcome, StatementOutcome, StatementResult, StopFlag,
     Structure, Value, ValueKind, WriteOutcome,
 };
@@ -2063,6 +2063,12 @@ impl Adapter for Conn {
             })
         })
         .await
+    }
+
+    /// None: a file's table is read through a view of its own, and the
+    /// columns of `main`'s are known only by describing each.
+    async fn list_columns(&self, _schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
+        Ok(None)
     }
 
     async fn describe(&self, object: &ObjectRef) -> Result<Structure> {

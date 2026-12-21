@@ -34,23 +34,23 @@ An administrator's policy, `managed.toml`, is in a third place of its own:
 | `keys.default.toml` | State | Every key in force, commented, as `:keys default` writes it for you to copy lines from. Written again each time, and never read |
 | `tabletist.log`, `tabletist.previous.log`, `panic.log` | State | Logs. `tabletist.log` is the latest start's, and `tabletist.previous.log` the start's before it, which goes on writing there while that copy is still open. `panic.log` has one line for each crash |
 | `duckdb-extensions/` | State | The readers DuckDB installs for Files connections the first time one needs them: Excel's |
-| `agents.sqlite3` | State | Every call agents made: the tool, the statement and its values, and how it ended. Never a row |
+| `agents.sqlite3` | State | Every call made from the command line or by agents: the tool, the statement and its values, and how it ended. Never a row |
 | `history.sqlite3` | State | The query history, by saved connection: each statement run from the SQL editor, a grid's save (its whole transaction, with the values you typed written in), a filter or sort you set, and the `SELECT` an export ran, with when, how long, its rows and how it ended, and a filter's table, filter and sort. An agent's run is kept as its call's place in `agents.sqlite3`, its tool, rows, time and result, never what it sent, its name included: the History tab reads that from `agents.sqlite3`. Never a result's rows. Kept to `editor.history.keep` per connection, and written on its own: a statement never waits for it |
-| `agents_shown.json` | State | What agents may do as Tabletist last showed it: whether the server is on, and each connection's access, hidden tables and masked columns |
+| `agents_shown.json` | State | What agents may do as Tabletist last showed it: whether programmatic access is on, and each connection's access, hidden tables and masked columns |
 | `updates.json` | State | What the checks for updates found: when the last one that worked ran, the newest version seen, that release's page and notes while it is newer than this version, and when the Omarchy status line last told of it |
 | `release-notes-<version>.md` | State | A release's notes, written for `$PAGER` when `n` shows them in the Omarchy look |
 | `relaunch.json` | State | Each window's SQL editors (their number, text, mode and place among the tabs) and the tab in front, written as Restart now hands an update to its installer, and again as Tabletist quits for it, for the new version to reopen. That version deletes it once read, and so does Tabletist where the installer does not start or gives up |
-| `mcp.sock`, `mcp.key`, `mcp.lock` | Runtime, else State | Where `tabletist mcp` and the [command line](/tabletist/command-line/) reach the app, the key each proves it holds before either says more, and the lock the app holds while it listens. The socket and the key are there while agents are on |
-| `mcp.pipe` | State | On Windows, in the socket's place: the name of the pipe `tabletist mcp` reaches the app by, new each time agents are turned on |
+| `mcp.sock`, `mcp.key`, `mcp.lock` | Runtime, else State | Where the [command line](/tabletist/command-line/) and `tabletist mcp` reach the app, the key each proves it holds before either says more, and the lock the app holds while it listens. The socket and the key are there while programmatic access is on. The names are from before the command line, and stay |
+| `mcp.pipe` | State | On Windows, in the socket's place: the name of the pipe the command line and `tabletist mcp` reach the app by, new each time programmatic access is turned on |
 
 The runtime folder is `/run/user/<your user id>/tabletist` on Linux, where
 the system makes `/run/user` for you, and `~/.local/state/tabletist` where
-it does not, whatever `XDG_STATE_HOME` says: an agent may start
-`tabletist mcp` without your variables. macOS has none, and uses the state
+it does not, whatever `XDG_STATE_HOME` says: an agent may run
+`tabletist` without your variables. macOS has none, and uses the state
 folder, or `.tabletist` in your home folder when the state folder's path is
 too long for a socket. Windows has none either, and uses the state folder:
-the app listens on a named pipe, whose name is new each time agents are
-turned on, and writes the name there for `tabletist mcp` to find.
+the app listens on a named pipe, whose name is new each time programmatic
+access is turned on, and writes the name there for `tabletist` to find.
 
 Passwords are kept in the system keyring, never in these files.
 [Read about passwords](/tabletist/connections/#passwords).

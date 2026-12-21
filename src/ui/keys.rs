@@ -4028,12 +4028,13 @@ fn letters(
             }
             // The Agents tab's own letters, by the state it shows.
             (Some(Command::CopyAgentCommand), _) if agents_shows(app, tab, false) => {
-                crate::ui::agents::copy_command(ctx, app.locale);
+                let connection = app.agents_name(tab).unwrap_or_default();
+                crate::ui::agents::copy_command(ctx, &connection, app.locale);
             }
             (Some(Command::TurnAgentsOn), _) if agents_shows(app, tab, true) => {
                 actions.push(Action::TurnAgentsOn);
             }
-            // Settings… with the server off, Other agents… with nobody
+            // Settings… with access off, Agent instructions… with nobody
             // here: both are Settings › Agents.
             (Some(Command::ShowAgentSettings), _)
                 if agents_view(workspace) == Some(crate::model::AgentsView::Activity)

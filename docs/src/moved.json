@@ -40,7 +40,7 @@
 		"keywords-in-format--cmdctrlshiftf-omarchy-format---in-normal-mode": "settings-window/#keywords-in-format--cmdctrlshiftf-omarchy-format---in-normal-mode",
 		"commas": "settings-window/#commas",
 		"keep-query-history-omarchy-keep": "settings-window/#keep-query-history-omarchy-keep",
-		"let-agents-use-tabletist": "settings-window/#let-agents-use-tabletist",
+		"let-agents-use-tabletist": "settings-window/#allow-programmatic-access",
 		"keep-the-activity-log": "settings-window/#keep-the-activity-log",
 		"notify-when-an-agent-connects": "settings-window/#notify-when-an-agent-connects",
 		"check-for-updates": "settings-window/#check-for-updates",
@@ -188,5 +188,8 @@
 		"the-keychain": "your-look/#the-keychain",
 		"ssh-agents": "your-look/#ssh-agents-on-macos",
 		"files": "your-look/#files-on-macos"
+	},
+	"settings-window": {
+		"let-agents-use-tabletist": "settings-window/#allow-programmatic-access"
 	}
 }

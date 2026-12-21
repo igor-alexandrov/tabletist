@@ -2,8 +2,8 @@
 
 use crate::agent::{Catalog, ColumnName, Limits, Read, Sources};
 use crate::{
-    CancelHandle, ChangeSet, Ddl, Lookup, LookupPage, ObjectInfo, ObjectRef, Result, RowPage,
-    RowQuery, ScriptMode, ScriptOutcome, StopFlag, Structure, WriteOutcome,
+    CancelHandle, ChangeSet, ColumnEntry, Ddl, Lookup, LookupPage, ObjectInfo, ObjectRef, Result,
+    RowPage, RowQuery, ScriptMode, ScriptOutcome, StopFlag, Structure, WriteOutcome,
 };
 
 /// An open session with one kind of database. [`crate::Connection`] holds
@@ -29,6 +29,9 @@ pub(crate) trait Adapter {
     async fn list_schemas(&self) -> Result<Vec<String>>;
 
     async fn list_objects(&self, schema: &str) -> Result<Vec<ObjectInfo>>;
+
+    /// See [`crate::Connection::list_columns`].
+    async fn list_columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>>;
 
     /// See [`crate::Connection::list_tree`]. The schemas are listed first
     /// and `schema`'s objects after them, apart: the objects are listed

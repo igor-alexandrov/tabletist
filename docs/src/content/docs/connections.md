@@ -560,12 +560,14 @@ Tabletist's log.
 
 ## Agents
 
-What AI agents may do on a connection, through `tabletist mcp`. Every
+What scripts and AI agents may do on a connection, through the
+[command line](/tabletist/command-line/) (or `tabletist mcp`, the
+deprecated MCP server). Every
 connection starts with agents **Off**: they do not see it at all. A new
 [Files](#files) connection starts with **Read**, and with **Off** on
 production.
-**Read** lets them read it, in read-only transactions, while the agent
-server is on.
+**Read** lets them read it, in read-only transactions, while
+programmatic access is on.
 
 - In the picker, the **Agents** column says each connection's access, and
   its "…" menu changes it. Its **Tables, columns and limits…** opens the

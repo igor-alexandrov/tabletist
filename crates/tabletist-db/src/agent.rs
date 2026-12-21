@@ -37,6 +37,7 @@ pub(crate) mod views;
 pub(crate) use hidden::column_references;
 pub use hidden::{
     By, Catalog, ColumnName, ColumnRead, Hidden, Relation, Source, Sources, TableName, Tables,
+    system_schema,
 };
 pub(crate) use hidden::{calls_a_refused_function, named_relations, planned};
 pub use run::{Answer, Limits, MASKED};

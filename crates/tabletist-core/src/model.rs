@@ -1354,8 +1354,9 @@ pub enum Action {
     /// The sheet has scrolled to the row it was asked for and given its
     /// control the keyboard.
     SettingShown,
-    /// Show how this agent is connected, in Settings › Agents.
-    ChooseAgentSetup(crate::endpoint::Agent),
+    /// Settings › Agents' Test command line: runs the command line's
+    /// doctor in the background, and shows what it found.
+    TestCli,
     /// Ask GitHub for a newer release now: Check now, Try again, the
     /// menu's Check for Updates…, `c`, `:update`. A version the settings
     /// skip is offered by a check asked for.
@@ -4604,8 +4605,10 @@ pub struct SettingsDialog {
     /// `:update` asks whether to install this version and restart: the
     /// Updates pane's footer asks it, as it asks the history's.
     pub update_question: Option<String>,
-    /// The agent Settings › Agents says how to connect.
-    pub agent: crate::endpoint::Agent,
+    /// What Settings › Agents' Test command line found, or that it runs.
+    pub cli_test: CliTest,
+    /// The id of the last test asked: only its answer is shown.
+    pub cli_test_asked: u64,
     /// The option quick open opened the window at: the sheet draws its row
     /// on the selection's ground while its pane shows.
     pub asked: Option<crate::settings::OptionId>,
@@ -4983,7 +4986,9 @@ impl SettingsPane {
             Self::Agents => &[
                 SettingsRow::Option(OptionId::AgentsOn),
                 SettingsRow::AgentsStatus,
+                SettingsRow::AgentsTest,
                 SettingsRow::AgentsAccess,
+                SettingsRow::AgentsLegacy,
                 SettingsRow::Option(OptionId::LogDays),
                 SettingsRow::Option(OptionId::AgentsNotify),
             ],
@@ -4991,6 +4996,16 @@ impl SettingsPane {
             Self::Updates => &[SettingsRow::Option(OptionId::UpdatesCheck)],
         }
     }
+}
+
+/// Settings › Agents' Test command line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum CliTest {
+    /// Not asked while the window is open.
+    #[default]
+    Untested,
+    Testing,
+    Tested(crate::backend::CliTested),
 }
 
 /// A row of the terminal look's Settings screen that the cursor can be on.
@@ -5002,6 +5017,10 @@ pub enum SettingsRow {
     AgentsStatus,
     /// What agents may do, which is set in Connections: Enter opens them.
     AgentsAccess,
+    /// Test command line: Enter tests.
+    AgentsTest,
+    /// MCP, deprecated: Enter opens the migration guide.
+    AgentsLegacy,
     /// The provider's API key: kept, tested.
     AiKey,
     /// The model asked.
@@ -5013,7 +5032,12 @@ impl SettingsRow {
     pub fn option(self) -> Option<crate::settings::OptionId> {
         match self {
             Self::Option(option) => Some(option),
-            Self::AgentsStatus | Self::AgentsAccess | Self::AiKey | Self::AiModel => None,
+            Self::AgentsStatus
+            | Self::AgentsAccess
+            | Self::AgentsTest
+            | Self::AgentsLegacy
+            | Self::AiKey
+            | Self::AiModel => None,
         }
     }
 }
@@ -6486,7 +6510,7 @@ pub struct AgentsLog {
     /// The terminal look's pane of the selected call, open beside the
     /// list. macOS shows it whenever a call is selected.
     pub details_open: bool,
-    pub calls: Vec<tabletist_mcp::Logged>,
+    pub calls: Vec<tabletist_access::Logged>,
     /// How many calls the log holds of what is shown.
     pub total: u64,
     /// Whether there are older ones to read.
@@ -6515,8 +6539,8 @@ impl AgentsLog {
 
     /// The filter a page of it is read with, the calls on `conn` alone
     /// where it shows this connection's.
-    pub fn filter(&self, conn: &str) -> tabletist_mcp::LogFilter {
-        tabletist_mcp::LogFilter {
+    pub fn filter(&self, conn: &str) -> tabletist_access::LogFilter {
+        tabletist_access::LogFilter {
             connection: (!self.all).then(|| conn.to_owned()),
             agent: self.agent.clone(),
             result: self.result.clone(),
@@ -6530,10 +6554,10 @@ impl AgentsLog {
 /// calls that ended since the app started, the newest first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentsState {
-    pub sessions: Vec<tabletist_mcp::SessionInfo>,
+    pub sessions: Vec<tabletist_access::SessionInfo>,
     /// The last [`FEED_KEPT`] calls, on every connection. The log has
     /// them all.
-    pub feed: std::collections::VecDeque<tabletist_mcp::Call>,
+    pub feed: std::collections::VecDeque<tabletist_access::Call>,
     /// The open sessions the person was told of: one notification for
     /// each session, not for each call.
     pub told: std::collections::BTreeSet<String>,
@@ -6558,7 +6582,7 @@ pub enum AgentsHere {
 
 impl AgentsState {
     /// Takes a call that ended into the feed.
-    pub fn called(&mut self, call: tabletist_mcp::Call) {
+    pub fn called(&mut self, call: tabletist_access::Call) {
         self.feed.push_front(call);
         self.feed.truncate(FEED_KEPT);
     }
@@ -6567,7 +6591,7 @@ impl AgentsState {
     pub fn calls_on<'a>(
         &'a self,
         conn: &'a ConnectionId,
-    ) -> impl Iterator<Item = &'a tabletist_mcp::Call> + 'a {
+    ) -> impl Iterator<Item = &'a tabletist_access::Call> + 'a {
         self.feed
             .iter()
             .filter(move |call| call.connection.as_deref() == Some(conn.0.as_str()))
@@ -6576,7 +6600,7 @@ impl AgentsState {
     /// The sessions that are not here: those that work only elsewhere, and
     /// those that have named no connection yet. The one that called last
     /// first, and those that have not called after them.
-    pub fn elsewhere(&self, conn: &ConnectionId) -> Vec<&tabletist_mcp::SessionInfo> {
+    pub fn elsewhere(&self, conn: &ConnectionId) -> Vec<&tabletist_access::SessionInfo> {
         let mut elsewhere: Vec<_> = self
             .sessions
             .iter()
@@ -6588,7 +6612,7 @@ impl AgentsState {
 
     /// The sessions that are here, then those that are elsewhere: the
     /// terminal look's list, which its selection moves in.
-    pub fn listed(&self, conn: &ConnectionId) -> Vec<&tabletist_mcp::SessionInfo> {
+    pub fn listed(&self, conn: &ConnectionId) -> Vec<&tabletist_access::SessionInfo> {
         let mut listed = self.here(conn);
         listed.extend(self.elsewhere(conn));
         listed
@@ -6596,7 +6620,7 @@ impl AgentsState {
 
     /// The sessions that are here: those whose calls have named `conn`,
     /// the one that called last first.
-    pub fn here(&self, conn: &ConnectionId) -> Vec<&tabletist_mcp::SessionInfo> {
+    pub fn here(&self, conn: &ConnectionId) -> Vec<&tabletist_access::SessionInfo> {
         let mut here: Vec<_> = self
             .sessions
             .iter()
@@ -6637,7 +6661,7 @@ impl AgentsState {
 
 /// What a session's agent is called on screen: what its client says it
 /// is, or "Agent" until it has said.
-pub fn agent_name(session: &tabletist_mcp::SessionInfo) -> String {
+pub fn agent_name(session: &tabletist_access::SessionInfo) -> String {
     session.agent.clone().unwrap_or_else(|| "Agent".to_owned())
 }
 
@@ -9229,11 +9253,11 @@ mod tests {
     fn a_connections_agents_state_is_the_server_then_its_access_then_who_called_last() {
         use crate::connections::AgentAccess::{Off, Read};
         let conn = ConnectionId("shop".into());
-        let session = |agent: &str, connections: &[&str], at: u64| tabletist_mcp::SessionInfo {
+        let session = |agent: &str, connections: &[&str], at: u64| tabletist_access::SessionInfo {
             id: agent.into(),
             agent: Some(agent.into()),
             project: None,
-            transport: tabletist_mcp::Transport::Stdio,
+            transport: tabletist_access::Transport::Mcp,
             connected_at: std::time::SystemTime::UNIX_EPOCH,
             calls: 1,
             connections: connections.iter().map(|id| (*id).to_owned()).collect(),
@@ -9270,7 +9294,7 @@ mod tests {
 
     #[test]
     fn the_feed_keeps_the_last_calls_and_a_window_sees_those_on_its_connection() {
-        let call = |n: usize, conn: &str| tabletist_mcp::Call {
+        let call = |n: usize, conn: &str| tabletist_access::Call {
             at: std::time::SystemTime::UNIX_EPOCH,
             session: "s".into(),
             agent: "Claude Code".into(),
@@ -9308,11 +9332,11 @@ mod tests {
 
     #[test]
     fn a_session_that_does_not_work_here_is_elsewhere_and_one_that_named_none_too() {
-        let session = |agent: &str, connections: &[&str], at: u64| tabletist_mcp::SessionInfo {
+        let session = |agent: &str, connections: &[&str], at: u64| tabletist_access::SessionInfo {
             id: agent.into(),
             agent: Some(agent.into()),
             project: None,
-            transport: tabletist_mcp::Transport::Stdio,
+            transport: tabletist_access::Transport::Mcp,
             connected_at: std::time::SystemTime::UNIX_EPOCH,
             calls: 1,
             connections: connections.iter().map(|id| (*id).to_owned()).collect(),

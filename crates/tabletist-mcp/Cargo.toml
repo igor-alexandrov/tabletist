@@ -1,7 +1,7 @@
 [package]
 name = "tabletist-mcp"
 version = "0.1.0"
-description = "The MCP server through which agents use Tabletist's connections"
+description = "The deprecated MCP server: an adapter over Tabletist's local access service"
 edition.workspace = true
 rust-version.workspace = true
 publish = false
@@ -19,9 +19,10 @@ workspace = true
 # and writes. It adds rmcp, schemars with its derive, pastey, dyn-clone and
 # ref-cast; the rest of what it needs is in the tree.
 rmcp = { version = "3.9", default-features = false, features = ["server"] }
-# The check on a statement, the run of a read, and the catalog's types.
-# Never `ConnectSpec` or `Secrets`: this crate reaches a database only
-# through `Gateway`, which opens a connection by its id.
+# The local access service and the operations the tools run: everything
+# but the protocol. Never `ConnectSpec` or `Secrets`.
+tabletist-access = { path = "../tabletist-access" }
+# The types of the database layer the tools' tests build.
 tabletist-db = { path = "../tabletist-db" }
 # The runtime the server's tasks run on, its timers, and the bounds a
 # transport is served through.
@@ -31,17 +32,6 @@ tokio = { version = "1", features = ["rt", "sync", "time", "macros", "io-util"] 
 tokio-util = "0.7"
 # Tool arguments and answers are JSON.
 serde_json = "1"
-# The command line's requests and answers (`wire`), the typed results it
-# shares with the tools, read and written as JSON. In the tree already.
-serde = { version = "1", features = ["derive"] }
-# The log of calls, a SQLite file. The crate and its bundled SQLite that
-# tabletist-db builds: nothing new.
-rusqlite = { version = "0.41", features = ["bundled"] }
-# A session's id in the log, which must not repeat from one start of the
-# app to the next.
-uuid = { version = "1", features = ["v4"] }
-# One line for each call in the app's log: the tool, the result, the time.
-log = "0.4"
 
 [dev-dependencies]
 # The SDK's client, for the tests that call the server as an agent does.
@@ -52,6 +42,11 @@ rmcp = { version = "3.9", default-features = false, features = ["client"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }
 # A directory of its own for each test's files.
 tempfile = "3"
+# The Bookshop gateway the tests share changes a file's rows with it; the
+# crate and features tabletist-db builds.
+rusqlite = { version = "0.41", features = ["bundled"] }
+# The test of what reaches the app's log catches it.
+log = "0.4"
 # The app is built with this crate's `log` feature on (calloop turns it on,
 # on Linux), and with it what the SDK traces goes to the app's log. On here
 # too, so that the test which reads the app's log reads what the app would

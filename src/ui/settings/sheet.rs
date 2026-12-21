@@ -305,8 +305,8 @@ pub(super) fn show(
                 SettingsPane::Agents => super::agents::content(
                     &mut pane,
                     &asked.shown,
-                    asked.server,
-                    dialog.agent,
+                    &asked.server,
+                    &dialog.cli_test,
                     limit,
                     skin,
                     actions,

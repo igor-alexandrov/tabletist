@@ -1,4 +1,4 @@
-//! `tabletist connections`, `schemas`, `tables`, `describe`,
+//! `tabletist connections`, `schemas`, `tables`, `describe`, `search`,
 //! `capabilities` and `query`: the connections agents may use, from a
 //! terminal or a script.
 //!
@@ -13,16 +13,38 @@
 //! answer and nothing else; why a command failed goes to stderr, and its
 //! exit code says what kind of failure it was ([`exit`]).
 
+pub mod doctor;
 pub mod output;
+
+/// The Agent Skill that teaches the command line, whose marked part is
+/// what Settings' Copy agent instructions copies.
+const SKILL: &str = include_str!("../../../skills/tabletist/SKILL.md");
+
+/// The skill's agent instructions, with `word` (see
+/// `endpoint::CommandLine`) for each `tabletist` that names the program:
+/// one source for the skill and the button.
+pub fn agent_instructions(word: &str) -> String {
+    let marked = SKILL
+        .split_once("<!-- agent-instructions:start -->")
+        .and_then(|(_, rest)| rest.split_once("<!-- agent-instructions:end -->"))
+        .map_or("", |(marked, _)| marked)
+        .trim();
+    if word == "tabletist" {
+        return marked.to_owned();
+    }
+    marked
+        .replace("`tabletist`", &format!("`{word}`"))
+        .replace("`tabletist ", &format!("`{word} "))
+}
 
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use tabletist_mcp::wire::{self, Request, Response};
+use tabletist_access::wire::{self, Request, Response};
 
-use crate::relay::Unreached;
+use crate::endpoint::reach::Unreached;
 
 /// How an answer is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +78,7 @@ pub mod exit {
     /// What was asked is not a command (clap's own code for it), or a
     /// value it takes is wrong.
     pub const USAGE: u8 = 2;
-    /// Tabletist is not running, agents are off in it, or it could not be
+    /// Tabletist is not running, programmatic access is off in it, or it could not be
     /// reached.
     pub const UNAVAILABLE: u8 = 3;
     /// No connection, schema or table of that name that the caller may
@@ -74,13 +96,29 @@ pub mod exit {
     pub const CONNECTION: u8 = 9;
     /// Ctrl+C.
     pub const INTERRUPTED: u8 = 130;
+
+    /// Each code and what it means, for `tabletist help --json` and the
+    /// help's own words.
+    pub const ALL: [(u8, &str); 11] = [
+        (OK, "success"),
+        (INTERNAL, "internal"),
+        (USAGE, "invalid arguments"),
+        (UNAVAILABLE, "Tabletist unavailable"),
+        (UNKNOWN, "unknown connection"),
+        (REFUSED, "refused"),
+        (QUERY_FAILED, "query failed"),
+        (TIMEOUT, "timeout"),
+        (CANCELLED, "cancelled"),
+        (CONNECTION, "connection unavailable"),
+        (INTERRUPTED, "interrupted"),
+    ];
 }
 
 /// The exit code of a refusal's or a failure's code.
 pub fn exit_code(code: &str) -> u8 {
     match code {
         "transport" | "internal" => exit::INTERNAL,
-        "invalid_arguments" | "invalid_params" | "too_large" => exit::USAGE,
+        "invalid_arguments" | "invalid_params" | "too_large" | "not_supported" => exit::USAGE,
         "not_running" | "not_proven" | "endpoint_busy" | "no_answer" | "app_too_old"
         | "app_too_new" => exit::UNAVAILABLE,
         "unknown_connection" | "unknown_schema" | "unknown_table" => exit::UNKNOWN,
@@ -201,7 +239,11 @@ const MAX_RESPONSE: u64 = 64 * 1024 * 1024;
 #[derive(Debug)]
 enum Outcome {
     Answered(Box<Response>),
+    /// The app was not reached, or did not prove it holds the key.
     Failed(Failed),
+    /// The app proved its key, then the call came to nothing: a version
+    /// that does not fit, a refusal, or a connection lost.
+    Broke(Failed),
     /// Ctrl+C: the connection to the app was let go, which stops the call.
     Interrupted,
 }
@@ -253,7 +295,7 @@ pub fn main(invocation: Invocation) -> ExitCode {
                     }
                 }
             },
-            Outcome::Failed(failed) => report(format, &failed),
+            Outcome::Failed(failed) | Outcome::Broke(failed) => report(format, &failed),
             Outcome::Interrupted => {
                 let failed = Failed::new("cancelled", "Cancelled. Tabletist stopped the call.");
                 report(format, &failed);
@@ -330,8 +372,8 @@ fn unreached(unreached: Unreached) -> Failed {
     match unreached {
         Unreached::NotRunning => Failed::new(
             "not_running",
-            "Tabletist is not running, or agents are off in it. Open Tabletist and turn on \
-             agents in Settings, then try again.",
+            "Tabletist is not running, or programmatic access is off in it. Open Tabletist \
+             and turn on Allow programmatic access in Settings › Agents, then try again.",
         ),
         Unreached::Busy => Failed::new("endpoint_busy", crate::endpoint::BUSY),
         Unreached::NotProven => Failed::new(
@@ -345,19 +387,48 @@ fn unreached(unreached: Unreached) -> Failed {
     }
 }
 
+/// The revision of the protocol (`wire::REVISION`) that first had
+/// `request`: an app of an older one is not asked it.
+fn needs(request: &Request) -> u32 {
+    match request {
+        Request::Connections
+        | Request::Capabilities { .. }
+        | Request::Schemas { .. }
+        | Request::Tables { .. }
+        | Request::Describe { .. }
+        | Request::Query { .. } => 1,
+        Request::Search { .. } | Request::Status => 2,
+    }
+}
+
 /// Reaches the app, asks `request`, and reads the answer.
 #[cfg(any(unix, windows))]
 async fn ask(dir: &Path, request: &Request) -> Outcome {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
-    let (stream, answer) =
-        match crate::relay::greet(dir, Some(crate::endpoint::Client::Cli), REACH_TIME).await {
-            Ok(greeted) => greeted,
-            Err(why) => return Outcome::Failed(unreached(why)),
-        };
+    let (stream, answer) = match crate::endpoint::reach::greet_telling(
+        dir,
+        Some(crate::endpoint::Client::Cli),
+        REACH_TIME,
+    )
+    .await
+    {
+        Ok(greeted) => greeted,
+        Err(not) if not.proven => return Outcome::Broke(unreached(not.why)),
+        Err(not) => return Outcome::Failed(unreached(not.why)),
+    };
     match answer {
-        crate::endpoint::Answer::Cli { protocol } if protocol == wire::PROTOCOL => {}
+        crate::endpoint::Answer::Cli { protocol, revision }
+            if protocol == wire::PROTOCOL && revision < needs(request) =>
+        {
+            return Outcome::Broke(Failed::new(
+                "app_too_old",
+                "The Tabletist that is running is older than this command, and cannot answer \
+                 it. Update Tabletist, or quit it and open it again after an update.",
+            ));
+        }
+        crate::endpoint::Answer::Cli { protocol, .. } if protocol == wire::PROTOCOL => {}
         crate::endpoint::Answer::Cli { .. } => {
-            return Outcome::Failed(Failed::new(
+            return Outcome::Broke(Failed::new(
                 "app_too_new",
                 "The Tabletist that is running speaks a later version of the command line's \
                  protocol. Run the tabletist that came with it.",
@@ -367,7 +438,7 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
         crate::endpoint::Answer::Ok
         | crate::endpoint::Answer::Prove { .. }
         | crate::endpoint::Answer::Refused(_) => {
-            return Outcome::Failed(Failed::new(
+            return Outcome::Broke(Failed::new(
                 "app_too_old",
                 "The Tabletist that is running is older than this command. Quit Tabletist and \
                  open it again, then try again.",
@@ -376,7 +447,7 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
     }
     let (reader, mut writer) = tokio::io::split(stream);
     let lost = |what: &str| {
-        Outcome::Failed(Failed::new(
+        Outcome::Broke(Failed::new(
             "transport",
             format!("The connection to Tabletist {what}."),
         ))
@@ -402,7 +473,7 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
     drop(writer);
     match serde_json::from_slice::<Response>(&answer) {
         Ok(response) => Outcome::Answered(Box::new(response)),
-        Err(_) => Outcome::Failed(Failed::new(
+        Err(_) => Outcome::Broke(Failed::new(
             "transport",
             "Tabletist's answer could not be read. Run the tabletist that came with the app.",
         )),
@@ -422,6 +493,49 @@ async fn ask(_dir: &Path, _request: &Request) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_agent_instructions_name_the_program_as_a_shell_finds_it() {
+        let plain = agent_instructions("tabletist");
+        assert!(plain.starts_with("To read a database"), "{plain}");
+        assert!(plain.contains("`tabletist doctor --format json`"));
+        assert!(!plain.contains("<!--"));
+        let path = "'/Users/ada/My Apps/tabletist'";
+        let named = agent_instructions(path);
+        assert!(named.contains(&format!("`{path} doctor --format json`")));
+        assert!(named.contains(&format!("use the `{path}` command")));
+        assert!(!named.contains("`tabletist"), "{named}");
+        // Tabletist, the app, keeps its name.
+        assert!(named.contains("in Tabletist"));
+    }
+
+    /// An app of the first revision is asked what it knows, and never a
+    /// search or a status, which it would refuse as a request it cannot
+    /// read.
+    #[test]
+    fn a_request_says_the_revision_it_needs() {
+        let asked = tabletist_access::search::Asked {
+            pattern: "order".into(),
+            ..Default::default()
+        };
+        assert_eq!(needs(&Request::Connections), 1);
+        assert_eq!(
+            needs(&Request::Describe {
+                connection: "Bookshop".into(),
+                table: "orders".into(),
+            }),
+            1
+        );
+        assert_eq!(
+            needs(&Request::Search {
+                connection: "Bookshop".into(),
+                asked,
+            }),
+            2
+        );
+        assert_eq!(needs(&Request::Status), 2);
+        const { assert!(wire::REVISION >= 2) };
+    }
 
     #[test]
     fn each_kind_of_failure_has_its_exit_code() {
@@ -449,6 +563,7 @@ mod tests {
             ("server_stopped", 8),
             ("connection_unavailable", 9),
             ("busy", 9),
+            ("not_supported", 2),
         ];
         for (code, exit) in cases {
             assert_eq!(exit_code(code), exit, "{code}");
@@ -533,8 +648,8 @@ mod tests {
         use std::time::{Duration, Instant};
 
         use serde_json::{Value as Json, json};
-        use tabletist_mcp::wire::{Request, Response};
-        use tabletist_mcp::{Asked, Cell};
+        use tabletist_access::wire::{Request, Response};
+        use tabletist_access::{Asked, Cell};
 
         use super::super::{Outcome, ask};
         use crate::backend::{AgentsCommand, AgentsEvent, Backend, Command, Event, Waker};
@@ -652,12 +767,12 @@ mod tests {
             }
 
             /// The calls in the log, the newest first, once `count` are.
-            fn logged(&self, count: usize) -> Vec<tabletist_mcp::Entry> {
+            fn logged(&self, count: usize) -> Vec<tabletist_access::Entry> {
                 let path = self.dir.path().join("agents.sqlite3");
                 let deadline = Instant::now() + WAIT;
                 loop {
                     let calls = self.runtime.block_on(async {
-                        let log = tabletist_mcp::Log::open_to_read(&path).unwrap().unwrap();
+                        let log = tabletist_access::Log::open_to_read(&path).unwrap().unwrap();
                         log.latest(100).await.unwrap()
                     });
                     if calls.len() >= count {
@@ -704,9 +819,10 @@ mod tests {
                 .build()
                 .unwrap();
             runtime.block_on(async {
-                let (stream, answer) = crate::relay::greet(endpoint, None, Duration::from_secs(2))
-                    .await
-                    .unwrap();
+                let (stream, answer) =
+                    crate::endpoint::reach::greet(endpoint, None, Duration::from_secs(2))
+                        .await
+                        .unwrap();
                 assert_eq!(answer, crate::endpoint::Answer::Ok);
                 let (read, mut write) = tokio::io::split(stream);
                 let mut lines = tokio::io::BufReader::new(read).lines();
@@ -852,7 +968,7 @@ mod tests {
             };
             assert_eq!(rows.rows.len(), 3);
             assert_eq!(rows.rows[0][0], Cell::Int(3));
-            assert_eq!(rows.cut, Some(tabletist_mcp::Cut::RowLimit));
+            assert_eq!(rows.cut, Some(tabletist_access::Cut::RowLimit));
             // Asking for more than the connection allows is the connection's.
             let Response::Rows { rows } = app.query(
                 "SELECT id FROM books",
@@ -911,7 +1027,7 @@ mod tests {
             assert!(
                 logged
                     .iter()
-                    .all(|entry| entry.agent == tabletist_mcp::CLI_AGENT)
+                    .all(|entry| entry.agent == tabletist_access::CLI_AGENT)
             );
             let read = logged
                 .iter()
@@ -984,7 +1100,7 @@ mod tests {
             let listed = app.mcp("list_connections", json!({}));
             let ours: Vec<Json> = connections
                 .iter()
-                .map(tabletist_mcp::ConnectionInfo::json)
+                .map(tabletist_access::ConnectionInfo::json)
                 .collect();
             assert_eq!(Json::Array(ours), listed["connections"]);
             let logged = app.logged(6);

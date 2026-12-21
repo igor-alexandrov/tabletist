@@ -21,8 +21,8 @@ use tabletist_db::{Error, ObjectInfo, ObjectKind, ObjectRef, Structure};
 use crate::answer::{self, MAX_ANSWER_BYTES, MAX_CELL_CHARS, Rows};
 use crate::gateway::{Failure, Gateway, Listed, Schemas, Session};
 use crate::refusal::{Refused, code};
+use crate::service::Note;
 use crate::stop::{Stop, Why};
-use crate::tools::Note;
 
 /// How long past its connection's time a call is left before this crate
 /// ends it: the database's own timeout comes first, and says more.
@@ -419,7 +419,7 @@ impl Asked {
 
 /// The connection a caller named. The name is the whole of it: a name
 /// that is not listed is unknown, whatever else it is.
-pub(crate) fn find<G: Gateway>(gateway: &G, name: &str) -> Result<Listed, Refused> {
+pub fn find<G: Gateway>(gateway: &G, name: &str) -> Result<Listed, Refused> {
     gateway
         .connections()
         .into_iter()
@@ -428,7 +428,7 @@ pub(crate) fn find<G: Gateway>(gateway: &G, name: &str) -> Result<Listed, Refuse
 }
 
 /// Every connection the caller may use, as it may know each.
-pub(crate) fn connections<G: Gateway>(gateway: &G) -> Vec<ConnectionInfo> {
+pub fn connections<G: Gateway>(gateway: &G) -> Vec<ConnectionInfo> {
     gateway
         .connections()
         .iter()
@@ -504,7 +504,7 @@ async fn open<G: Gateway>(
 
 /// What a caller sent, as the log keeps it: as it came, up to the size a
 /// statement may have.
-pub(crate) fn kept(text: &str) -> String {
+pub fn kept(text: &str) -> String {
     let mut end = text.len().min(agent::MAX_SQL_BYTES);
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -515,7 +515,12 @@ pub(crate) fn kept(text: &str) -> String {
 /// Opens `listed`'s session, reads what it hides and masks and checks the
 /// settings against the database, then does `work`, all within the
 /// connection's time.
-async fn discover<G, T, F>(gateway: &G, stop: &Stop, listed: &Listed, work: F) -> Result<T, Refused>
+pub(crate) async fn discover<G, T, F>(
+    gateway: &G,
+    stop: &Stop,
+    listed: &Listed,
+    work: F,
+) -> Result<T, Refused>
 where
     G: Gateway,
     F: AsyncFnOnce(&G::Session, &Hidden) -> Result<T, Failure>,
@@ -534,7 +539,7 @@ where
 
 /// The tables and views of `schema`, or of the connection's own schema,
 /// what is hidden left out, and the names of every schema.
-pub(crate) async fn listing<G: Gateway>(
+pub async fn listing<G: Gateway>(
     gateway: &G,
     stop: &Stop,
     listed: &Listed,
@@ -577,7 +582,7 @@ pub(crate) async fn listing<G: Gateway>(
 }
 
 /// The schemas of the connection.
-pub(crate) async fn schemas<G: Gateway>(
+pub async fn schemas<G: Gateway>(
     gateway: &G,
     stop: &Stop,
     listed: &Listed,
@@ -596,7 +601,7 @@ pub(crate) async fn schemas<G: Gateway>(
 /// `fits` is asked of each description: once it says no, that name and
 /// every one after it are left out, and nothing more is asked of the
 /// database for them.
-pub(crate) async fn describe<G: Gateway>(
+pub async fn describe<G: Gateway>(
     gateway: &G,
     stop: &Stop,
     listed: &Listed,
@@ -824,7 +829,7 @@ pub(crate) fn table(
 /// Runs one statement that reads on `listed`, with `params`, within the
 /// least of its limits and `asked`, and keeps its answer under
 /// [`MAX_ANSWER_BYTES`]. `note` is told how it ran.
-pub(crate) async fn read<G: Gateway>(
+pub async fn read<G: Gateway>(
     gateway: &G,
     stop: &Stop,
     listed: &Listed,
@@ -874,7 +879,7 @@ pub(crate) async fn read<G: Gateway>(
 /// A caller's values as the log keeps them: the list as it came, as JSON.
 /// Where that is more than the log keeps of a call, its start and its
 /// length, which is JSON too: whoever reads the log reads every entry.
-pub(crate) fn kept_values(given: &[Json]) -> String {
+pub fn kept_values(given: &[Json]) -> String {
     let whole = Json::Array(given.to_vec()).to_string();
     if whole.len() <= agent::MAX_SQL_BYTES {
         return whole;
@@ -896,7 +901,7 @@ pub(crate) fn kept_values(given: &[Json]) -> String {
 
 /// A caller's values as the check takes them. A value is a string, a
 /// number, true, false or null.
-pub(crate) fn params(given: &[Json]) -> Result<Vec<Param>, Refused> {
+pub fn params(given: &[Json]) -> Result<Vec<Param>, Refused> {
     given
         .iter()
         .enumerate()
@@ -1146,6 +1151,13 @@ mod tests {
                 .to_vec())
         }
 
+        async fn columns(
+            &self,
+            _schema: &str,
+        ) -> Result<Option<Vec<tabletist_db::ColumnEntry>>, Failure> {
+            Ok(None)
+        }
+
         async fn describe(&self, _object: &ObjectRef) -> Result<Structure, Failure> {
             self.described
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1288,5 +1300,66 @@ mod tests {
     fn a_timeout_is_written_in_seconds() {
         assert_eq!(seconds(10_000), json!(10));
         assert_eq!(seconds(1_500), json!(1.5));
+    }
+    #[test]
+    fn a_table_the_catalog_does_not_list_keeps_its_comment_back_for_its_masked_column() {
+        use tabletist_db::agent::{Catalog, ColumnName, Tables};
+        use tabletist_db::{ColumnInfo, Dialect};
+        // A table made after the catalog was read: only the masked
+        // column's entry names it.
+        let masked: Vec<ColumnName> = vec!["orders.email".parse().unwrap()];
+        let hidden = Hidden::masking(
+            Dialect::Postgres,
+            &Catalog::default(),
+            &Tables::All,
+            &masked,
+        );
+        let column = |name: &str| ColumnInfo {
+            name: name.into(),
+            type_name: "text".into(),
+            comment: Some(format!("For example the {name} of ada@example.com")),
+            ..ColumnInfo::default()
+        };
+        let structure = Structure {
+            columns: vec![column("id"), column("email")],
+            comment: Some("Orders, by the email of ada@example.com".into()),
+            ..Structure::default()
+        };
+        let orders = ObjectRef::new("public", "orders");
+        let entry = table(&orders, ObjectKind::Table, false, &structure, &hidden).json();
+        assert_eq!(entry["columns"][1]["masked"], json!(true));
+        assert!(entry["columns"][1].get("comment").is_none());
+        assert!(entry.get("comment").is_none(), "{entry}");
+    }
+
+    #[test]
+    fn a_masked_columns_type_is_told_without_the_values_mysql_writes_into_it() {
+        assert_eq!(type_of("enum('new','paid','shipped')", true), "enum");
+        assert_eq!(type_of("SET('a','b')", true), "SET");
+        assert_eq!(type_of("enum('new','paid')", false), "enum('new','paid')");
+        assert_eq!(type_of("varchar(255)", true), "varchar(255)");
+        assert_eq!(type_of("text", true), "text");
+        // A name of other letters than ASCII is no MySQL list either.
+        assert_eq!(type_of("ééé", true), "ééé");
+        assert_eq!(type_of("éé", false), "éé");
+    }
+
+    #[test]
+    fn a_name_is_looked_for_at_home_first_and_then_by_its_schema() {
+        let schemas = ["public".to_owned(), "sales".to_owned()];
+        assert_eq!(
+            places("book_covers", Some("public"), &schemas),
+            [("public", "book_covers")]
+        );
+        assert_eq!(
+            places("sales.customers", Some("public"), &schemas),
+            [("public", "sales.customers"), ("sales", "customers")]
+        );
+        // A dot in a name of the connection's own schema.
+        assert_eq!(
+            places("v1.events", Some("public"), &schemas),
+            [("public", "v1.events")]
+        );
+        assert_eq!(places("book_covers", None, &schemas), []);
     }
 }

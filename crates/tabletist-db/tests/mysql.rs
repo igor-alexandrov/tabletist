@@ -5649,3 +5649,27 @@ async fn mariadb_s_analyze_reads_as_a_tree_and_a_write_is_refused() {
         "{outcome:?}"
     );
 }
+
+#[tokio::test]
+async fn a_schemas_columns_are_listed_in_one_query_with_their_types() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let columns = connection.list_columns("tabletist").await.unwrap().unwrap();
+    let find = |table: &str, name: &str| {
+        columns
+            .iter()
+            .find(|column| column.table == table && column.name == name)
+            .map(|column| column.type_name.as_str())
+    };
+    // MySQL 8 says `int`, MariaDB `int(11)`.
+    assert!(find("users", "id").unwrap().starts_with("int"));
+    assert_eq!(find("users", "balance"), Some("decimal(14,2)"));
+    assert!(find("active_users", "email").is_some());
+    let users: Vec<&str> = columns
+        .iter()
+        .filter(|column| column.table == "users")
+        .map(|column| column.name.as_str())
+        .collect();
+    assert_eq!(&users[..3], ["id", "email", "name"]);
+}

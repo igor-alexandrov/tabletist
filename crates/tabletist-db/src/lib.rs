@@ -55,8 +55,8 @@ pub type DatabaseProbe =
 
 use adapter::Adapter;
 pub use catalog::{
-    Acts, ColumnInfo, ForeignKeyInfo, IndexInfo, MAX_LISTED, ObjectInfo, ObjectKind, ObjectRef,
-    ReferencingKey, Structure,
+    Acts, ColumnEntry, ColumnInfo, ForeignKeyInfo, IndexInfo, MAX_COLUMNS_LISTED, MAX_LISTED,
+    ObjectInfo, ObjectKind, ObjectRef, ReferencingKey, Structure,
 };
 pub use class::{ColumnClass, Temporal, column_class, temporal};
 pub use ddl::Ddl;
@@ -518,6 +518,22 @@ impl Connection {
             Inner::BigQuery(conn) => conn.list_objects(schema).await,
             Inner::Redis(conn) => conn.list_objects(schema).await,
             Inner::Files(conn) => conn.list_objects(schema).await,
+        }
+    }
+
+    /// Every column of `schema`'s tables and views, with its table and its
+    /// type, in one round trip, at most [`MAX_COLUMNS_LISTED`] of them: what
+    /// a search over names reads. None where the engine has no such listing
+    /// ([`capabilities::Support::column_search`]): a search there names
+    /// tables and views only.
+    pub async fn list_columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
+        match &self.inner {
+            Inner::Sqlite(conn) => conn.list_columns(schema).await,
+            Inner::Postgres(conn) => conn.list_columns(schema).await,
+            Inner::MySql(conn) => conn.list_columns(schema).await,
+            Inner::BigQuery(conn) => conn.list_columns(schema).await,
+            Inner::Redis(conn) => conn.list_columns(schema).await,
+            Inner::Files(conn) => conn.list_columns(schema).await,
         }
     }
 

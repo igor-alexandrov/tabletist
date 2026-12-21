@@ -9,6 +9,7 @@ mod agents;
 mod assistant;
 mod assistant_terminal;
 mod changed_sheet;
+mod cli_test;
 mod file_pane;
 mod keyboard;
 mod keyboard_sheet;
@@ -51,7 +52,7 @@ pub(crate) fn label(option: OptionId) -> Msgid {
         OptionId::ProductionReadOnly => msgid("New production connections open read-only"),
         OptionId::ConfirmCloseEdits => msgid("Ask before closing with unsaved edits"),
         OptionId::IdleDisconnect => msgid("Disconnect when idle"),
-        OptionId::AgentsOn => msgid("Let agents use Tabletist"),
+        OptionId::AgentsOn => msgid("Allow programmatic access"),
         OptionId::LogDays => msgid("Keep the activity log"),
         OptionId::AgentsNotify => msgid("Notify when an agent connects"),
         OptionId::Look => msgid("Interface"),
@@ -522,6 +523,10 @@ fn server(app: &App) -> agents::Server {
         on: app.agents_on(),
         connected: app.agents.sessions.len(),
         window: app.agents_window().is_some(),
+        example: crate::backend::agentable(&app.connections.connections)
+            .into_iter()
+            .next()
+            .map(|open| open.name),
     }
 }
 
@@ -954,6 +959,9 @@ pub(super) fn opened(app: &App, row: SettingsRow) -> Option<Vec<Action>> {
         SettingsRow::AgentsStatus => show(AgentsView::Activity),
         SettingsRow::Option(OptionId::LogDays) => show(AgentsView::Log),
         SettingsRow::AgentsAccess => Some(vec![Action::CloseDialog, Action::ShowConnections]),
+        SettingsRow::AgentsTest => Some(vec![Action::TestCli]),
+        // The guide is on the website: the screen's keys open it.
+        SettingsRow::AgentsLegacy => Some(Vec::new()),
         SettingsRow::Option(OptionId::HistoryKeep) => app
             .agents_window()
             .map(|_| vec![Action::ShowHistoryFromSettings]),
@@ -1148,6 +1156,8 @@ fn keys(
     let keymap = app.keymap.clone();
     // Copied once the input is let go: the clipboard is the context's.
     let mut copy = false;
+    // Enter on MCP's row: the migration guide, on the website.
+    let mut guide = false;
     let mut update_command = None;
     // The line a key is typed on, opened by a key of this pass: the keys
     // after it are the line's, as they are once it shows.
@@ -1208,6 +1218,7 @@ fn keys(
                         key_line = opens
                             .iter()
                             .any(|action| matches!(action, Action::AiKeyLine(true)));
+                        guide |= pane.rows().get(cursor) == Some(&SettingsRow::AgentsLegacy);
                         actions.extend(opens);
                     }
                 }
@@ -1356,7 +1367,10 @@ fn keys(
         });
     });
     if copy {
-        crate::ui::agents::copy_command(ctx, app.locale);
+        cli_test::copy_instructions(ctx, app.locale);
+    }
+    if guide {
+        ctx.open_url(egui::OpenUrl::new_tab(cli_test::MIGRATION));
     }
     if let Some(command) = update_command {
         updates::copy_command(ctx, command, app.locale);

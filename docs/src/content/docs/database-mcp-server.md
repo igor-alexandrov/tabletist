@@ -1,9 +1,16 @@
 ---
 title: A read-only database MCP server for coding agents
-description: Connect Claude Code or Cursor to Tabletist, test a read-only database query on sample data, inspect the MCP call log and revoke access.
+description: Tabletist's MCP server is deprecated in favour of the tabletist command line. How an MCP agent reads a database through Tabletist, tried on sample data, and how to move it.
 sidebar:
   label: Database MCP server
 ---
+
+:::caution[Deprecated]
+Tabletist's MCP server is deprecated. Agents set up with it keep working,
+with the same access and the same log. For a new agent, use the
+[command line](/tabletist/command-line/): the
+[migration guide](/tabletist/mcp-migration/) says how to move one.
+:::
 
 Tabletist gives coding agents three Model Context Protocol (MCP) tools
 to list permitted connections, inspect schemas and run read-only SQL.
@@ -21,10 +28,10 @@ The server is off by default and runs locally while the app is open.
 2. Review **Agents** on your saved connections **before** enabling the
    server. Set **Returns** to **Read** and everything else to **Off** for
    this exercise. New non-production Files connections default to **Read**.
-3. In **Settings › Agents**, turn on **Let agents use Tabletist**.
-   Under **Connect an agent**, copy the [setup for your client](/tabletist/agents/#connect-an-agent).
-   For Claude Code, when `tabletist` is on your path, run this in the
-   project directory.
+3. In **Settings › Agents**, turn on **Allow programmatic access**. Set
+   up your client as [MCP, the legacy integration](/tabletist/agents/#mcp-the-legacy-integration)
+   says. For Claude Code, when `tabletist` is on your path, run this in
+   the project directory.
 
 ```sh
 claude mcp add tabletist -- tabletist mcp
@@ -41,6 +48,17 @@ choose **All connections** and look for `list_connections`,
 Set **Returns** to **Off** and ask it to list connections again.
 The sample should disappear.
 
+Set **Returns** back to **Read**. The same exercise works with no MCP
+server: ask an agent that runs
+shell commands to use `tabletist connections`, `tabletist describe` and
+`tabletist query`, or run them yourself, with the connection's name as
+`tabletist connections` lists it:
+
+```sh
+tabletist describe Returns returns
+echo 'SELECT reason, count(*) FROM returns GROUP BY reason' | tabletist query Returns --stdin
+```
+
 ## Before sharing a real database
 
 Use a database role with only the privileges the task needs. Set a row
@@ -52,4 +70,4 @@ Read-only access still shares data with the agent. Review what its
 provider can receive. You can [hide tables](/tabletist/agents/#hide-tables)
 and [mask columns](/tabletist/agents/#mask-columns) on supported databases.
 Files connections support neither restriction, so choose individual
-files carefully. Turning off the server ends all agent sessions.
+files carefully. Turning off programmatic access ends all agent sessions.

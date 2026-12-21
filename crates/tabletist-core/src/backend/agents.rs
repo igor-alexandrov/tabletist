@@ -12,13 +12,13 @@ use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use tabletist_access::{Failure, Gateway, Listed, Log, Schemas, Session};
 use tabletist_db::agent::{Answer, Hidden, Limits, Read, Sources};
 use tabletist_db::files::Attach;
 use tabletist_db::{
-    Access, CancelHandle, ConnectSpec, Connection, Driver, Error, HostKeys, ObjectInfo, ObjectRef,
-    Secrets, StopFlag, Structure,
+    Access, CancelHandle, ColumnEntry, ConnectSpec, Connection, Driver, Error, HostKeys,
+    ObjectInfo, ObjectRef, Secrets, StopFlag, Structure,
 };
-use tabletist_mcp::{Failure, Gateway, Listed, Log, Schemas, Session};
 use tokio::sync::OwnedMutexGuard;
 use tokio_util::sync::CancellationToken;
 
@@ -33,6 +33,9 @@ use crate::secrets::{Keyring, password_account, ssh_account};
 mod listen;
 #[cfg(target_os = "linux")]
 pub(super) mod notify;
+pub mod test_cli;
+
+pub use test_cli::CliTested;
 
 /// A connection agents may use, as the server is given it: what opens it,
 /// and what an agent calls it. Its password is not here: the gateway reads
@@ -267,7 +270,7 @@ pub enum AgentsCommand {
     /// Answered with [`AgentsEvent::LogRead`], `asked` with it.
     ReadLog {
         log: PathBuf,
-        filter: tabletist_mcp::LogFilter,
+        filter: tabletist_access::LogFilter,
         before: Option<i64>,
         asked: u64,
     },
@@ -277,6 +280,14 @@ pub enum AgentsCommand {
     /// Stops it: every session ends, and the connections are closed.
     /// Answered with [`AgentsEvent::Stopped`].
     Stop,
+    /// Runs the command line's doctor as an agent would, asking the app
+    /// at `endpoint` where it is given; `on` is whether the app's switch
+    /// is. Answered with [`AgentsEvent::CliTested`], which carries `asked`.
+    TestCli {
+        endpoint: Option<PathBuf>,
+        on: bool,
+        asked: u64,
+    },
 }
 
 /// What the backend tells of the server.
@@ -293,17 +304,22 @@ pub enum AgentsEvent {
     /// The sessions that are open, the oldest first: said whenever one
     /// opens or ends, names its agent, or makes a call. None is said after
     /// [`AgentsEvent::Stopped`].
-    Sessions(Vec<tabletist_mcp::SessionInfo>),
+    Sessions(Vec<tabletist_access::SessionInfo>),
     /// A call ended, and is in the log.
-    Called(tabletist_mcp::Call),
+    Called(tabletist_access::Call),
     /// A page of the log, for the [`AgentsCommand::ReadLog`] that `asked`;
     /// or why it could not be read.
     LogRead {
         asked: u64,
-        page: Result<tabletist_mcp::Page, String>,
+        page: Result<tabletist_access::Page, String>,
     },
     /// The person clicked Review on a notification.
     Reviewed,
+    /// What the [`AgentsCommand::TestCli`] that `asked` found.
+    CliTested {
+        tested: CliTested,
+        asked: u64,
+    },
 }
 
 /// How many calls a page of the log holds.
@@ -326,7 +342,7 @@ const CONNECT_TIME: Duration = Duration::from_secs(20);
 
 /// The server in the backend, while it runs.
 pub(super) struct Running {
-    server: tabletist_mcp::Server<AppGateway>,
+    server: tabletist_access::Service<AppGateway>,
     chores: tokio::task::JoinHandle<()>,
     /// Tells the app of the sessions as they change.
     watching: tokio::task::JoinHandle<()>,
@@ -390,6 +406,27 @@ impl Agents {
                 #[cfg(not(target_os = "linux"))]
                 let _ = (summary, body);
             }
+            AgentsCommand::TestCli {
+                endpoint,
+                on,
+                asked,
+            } => {
+                let outbox = outbox.clone();
+                tokio::spawn(async move {
+                    // Looks at the disk, the first time.
+                    let program =
+                        tokio::task::spawn_blocking(|| crate::endpoint::command_line().run.clone())
+                            .await;
+                    let tested = match program {
+                        Ok(program) => test_cli::test(program, endpoint, on).await,
+                        Err(_) => CliTested::NotFound,
+                    };
+                    outbox.emit(super::Event::Agents(AgentsEvent::CliTested {
+                        tested,
+                        asked,
+                    }));
+                });
+            }
             AgentsCommand::StopSession(id) => {
                 if let Some(running) = lock(&self.running).as_ref()
                     && running.server.stop_session(&id)
@@ -426,7 +463,9 @@ impl Agents {
                     if lock(&running).is_none()
                         && endpoint.as_deref().is_some_and(served_by_another)
                     {
-                        log::error!("the agent server did not start: another one serves agents");
+                        log::error!(
+                            "the access service did not start: another Tabletist serves programmatic access"
+                        );
                         let said = crate::endpoint::ANOTHER_SERVES.to_owned();
                         outbox.emit(super::Event::Agents(AgentsEvent::Failed(said)));
                         return;
@@ -443,7 +482,7 @@ impl Agents {
                     let opened = match failed {
                         Ok(opened) => opened,
                         Err(error) => {
-                            log::error!("the agent server did not start: {error}");
+                            log::error!("the access service did not start: {error}");
                             // A stop or a later start came meanwhile: theirs
                             // is the last word.
                             if !overtaken() {
@@ -455,7 +494,7 @@ impl Agents {
                             return;
                         }
                     };
-                    let server = tabletist_mcp::Server::new(
+                    let server = tabletist_access::Service::new(
                         gateway.clone(),
                         opened.log.clone(),
                         env!("CARGO_PKG_VERSION"),
@@ -476,7 +515,7 @@ impl Agents {
                     let listening = match listening(endpoint.as_deref(), &server) {
                         Ok(listening) => listening,
                         Err(error) => {
-                            log::error!("the agent server did not start: {error}");
+                            log::error!("the access service did not start: {error}");
                             server.stop();
                             outbox.emit(super::Event::Agents(AgentsEvent::Failed(error)));
                             return;
@@ -495,7 +534,7 @@ impl Agents {
                         #[cfg(any(unix, windows))]
                         listening,
                     });
-                    log::info!("the agent server started");
+                    log::info!("the access service started");
                     // Said under the lock a stop takes, so that no Stopped
                     // is said before it.
                     outbox.emit(super::Event::Agents(AgentsEvent::Started {
@@ -510,7 +549,7 @@ impl Agents {
                     running.stop();
                 }
                 self.gateway.close_all();
-                log::info!("the agent server stopped");
+                log::info!("the access service stopped");
                 outbox.emit(super::Event::Agents(AgentsEvent::Stopped));
             }
         }
@@ -534,7 +573,7 @@ impl Running {
 #[cfg(any(unix, windows))]
 fn listening(
     endpoint: Option<&std::path::Path>,
-    server: &tabletist_mcp::Server<AppGateway>,
+    server: &tabletist_access::Service<AppGateway>,
 ) -> Result<Option<listen::Listening>, String> {
     endpoint
         .map(|dir| listen::listen(dir, server.clone()))
@@ -557,7 +596,7 @@ fn served_by_another(_dir: &std::path::Path) -> bool {
 #[cfg(not(any(unix, windows)))]
 fn listening(
     endpoint: Option<&std::path::Path>,
-    _server: &tabletist_mcp::Server<AppGateway>,
+    _server: &tabletist_access::Service<AppGateway>,
 ) -> Result<(), String> {
     match endpoint {
         Some(_) => Err("agents cannot reach Tabletist on this system".into()),
@@ -568,7 +607,7 @@ fn listening(
 /// Tells the app of the server's sessions as it starts, and each time they
 /// change, until the server stops.
 async fn sessions(
-    server: tabletist_mcp::Server<AppGateway>,
+    server: tabletist_access::Service<AppGateway>,
     mut changes: tokio::sync::watch::Receiver<()>,
     outbox: Outbox,
 ) {
@@ -586,9 +625,9 @@ async fn sessions(
 /// aside. No log yet is an empty one.
 async fn read_log(
     log: PathBuf,
-    filter: tabletist_mcp::LogFilter,
+    filter: tabletist_access::LogFilter,
     before: Option<i64>,
-) -> Result<tabletist_mcp::Page, String> {
+) -> Result<tabletist_access::Page, String> {
     let opened = tokio::task::spawn_blocking(move || Log::open_to_read(&log))
         .await
         .map_err(|_| "opening it failed".to_owned())?
@@ -598,7 +637,7 @@ async fn read_log(
             .page(filter, before, LOG_PAGE)
             .await
             .map_err(|error| error.to_string()),
-        None => Ok(tabletist_mcp::Page::default()),
+        None => Ok(tabletist_access::Page::default()),
     }
 }
 
@@ -635,7 +674,7 @@ const EXPORT_PAGE: u32 = 1000;
 /// log is never held whole. No log yet is a log of no calls.
 pub(super) async fn export_log(
     file: PathBuf,
-    filter: tabletist_mcp::LogFilter,
+    filter: tabletist_access::LogFilter,
     to: PathBuf,
 ) -> Result<(), String> {
     let opened = tokio::task::spawn_blocking(move || Log::open_to_read(&file))
@@ -680,7 +719,7 @@ enum Field<'a> {
 /// The fields an export holds of each call, by name, in order: every one
 /// the log keeps, its moment also as RFC 3339 in UTC where it can be one.
 fn fields<'a>(
-    entry: &'a tabletist_mcp::Entry,
+    entry: &'a tabletist_access::Entry,
     at: Option<&'a str>,
 ) -> [(&'static str, Field<'a>); 22] {
     use Field::{Number, Text};
@@ -712,7 +751,7 @@ fn fields<'a>(
 
 /// The line of the fields' names a CSV export starts with.
 fn csv_head() -> String {
-    let names: Vec<&str> = fields(&tabletist_mcp::Entry::default(), None)
+    let names: Vec<&str> = fields(&tabletist_access::Entry::default(), None)
         .iter()
         .map(|(name, _)| *name)
         .collect();
@@ -725,7 +764,7 @@ fn csv_head() -> String {
 /// [`csv_head`] goes first), or JSON Lines, an object a line, its keys in
 /// the fields' order, `null` for nothing. A value is written as the log
 /// keeps it: `params` and `masked` are the log's JSON, as text.
-pub(crate) fn exported(calls: &[tabletist_mcp::Logged], format: LogFormat) -> String {
+pub(crate) fn exported(calls: &[tabletist_access::Logged], format: LogFormat) -> String {
     let moment = |at_ms: i64| {
         jiff::Timestamp::from_millisecond(at_ms)
             .ok()
@@ -779,7 +818,10 @@ pub(crate) fn exported(calls: &[tabletist_mcp::Logged], format: LogFormat) -> St
 
 /// Tells the app of each call as it ends, until the server stops. One
 /// that falls behind misses the oldest: the log has them all.
-async fn called(mut calls: tokio::sync::broadcast::Receiver<tabletist_mcp::Call>, outbox: Outbox) {
+async fn called(
+    mut calls: tokio::sync::broadcast::Receiver<tabletist_access::Call>,
+    outbox: Outbox,
+) {
     use tokio::sync::broadcast::error::RecvError;
     loop {
         match calls.recv().await {
@@ -1305,6 +1347,11 @@ impl Session for AppSession {
     async fn objects(&self, schema: &str) -> Result<Vec<ObjectInfo>, Failure> {
         let connection = self.connection()?;
         self.ended(None, connection.list_objects(schema)).await
+    }
+
+    async fn columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>, Failure> {
+        let connection = self.connection()?;
+        self.ended(None, connection.list_columns(schema)).await
     }
 
     async fn describe(&self, object: &ObjectRef) -> Result<Structure, Failure> {
@@ -2128,19 +2175,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let spec = ConnectSpec::sqlite(bookshop(dir.path(), "bookshop.db"));
         let gateway = gateway(saved("shop", "Bookshop", Environment::Dev, spec));
-        let log = tabletist_mcp::Log::open(&dir.path().join("agents.sqlite3"))
+        let log = tabletist_access::Log::open(&dir.path().join("agents.sqlite3"))
             .unwrap()
             .log;
-        let server = tabletist_mcp::Server::new(gateway, log.clone(), "test");
+        let server = tabletist_access::Service::new(gateway, log.clone(), "test");
         let (ours, theirs) = tokio::io::duplex(1024 * 1024);
         let served = tokio::spawn({
             let server = server.clone();
             async move {
-                let origin = tabletist_mcp::Origin {
-                    transport: tabletist_mcp::Transport::Stdio,
+                let origin = tabletist_access::Origin {
+                    transport: tabletist_access::Transport::Mcp,
                     project: None,
                 };
-                server.serve(theirs, origin).await;
+                tabletist_mcp::serve(&server, theirs, origin).await;
             }
         });
         let (read, mut write) = tokio::io::split(ours);
@@ -2218,14 +2265,14 @@ mod tests {
                 )
                 .unwrap(),
             ] {
-                let entry = tabletist_mcp::Entry {
+                let entry = tabletist_access::Entry {
                     at_ms,
                     session: "s".into(),
                     agent: "a".into(),
                     transport: "stdio".into(),
                     tool: "list_connections".into(),
                     result: "ok".into(),
-                    ..tabletist_mcp::Entry::default()
+                    ..tabletist_access::Entry::default()
                 };
                 log.record(entry).await.unwrap();
             }
@@ -2313,10 +2360,10 @@ mod tests {
     }
 
     /// A call of the log, as an export reads it.
-    fn logged(id: i64, agent: &str, result: &str, sql: Option<&str>) -> tabletist_mcp::Logged {
-        tabletist_mcp::Logged {
+    fn logged(id: i64, agent: &str, result: &str, sql: Option<&str>) -> tabletist_access::Logged {
+        tabletist_access::Logged {
             id,
-            entry: tabletist_mcp::Entry {
+            entry: tabletist_access::Entry {
                 at_ms: 1_791_880_982_000 + id,
                 session: "s1".into(),
                 agent: agent.into(),
@@ -2328,7 +2375,7 @@ mod tests {
                 result: result.into(),
                 rows: Some(3),
                 took_ms: Some(4),
-                ..tabletist_mcp::Entry::default()
+                ..tabletist_access::Entry::default()
             },
         }
     }
@@ -2397,10 +2444,10 @@ mod tests {
                 let call = logged(n as i64, agent, result, Some("SELECT 1"));
                 log.record(call.entry).await.unwrap();
             }
-            let filter = tabletist_mcp::LogFilter {
+            let filter = tabletist_access::LogFilter {
                 connection: Some("shop".into()),
                 result: Some("refused".into()),
-                ..tabletist_mcp::LogFilter::default()
+                ..tabletist_access::LogFilter::default()
             };
             // Both formats, of the same calls.
             for name in ["out.csv", "out.jsonl"] {
@@ -2430,9 +2477,9 @@ mod tests {
                 let call = logged(10 + n, "Claude Code", "error", Some("SELECT 2"));
                 log.record(call.entry).await.unwrap();
             }
-            let errors = tabletist_mcp::LogFilter {
+            let errors = tabletist_access::LogFilter {
                 result: Some("error".into()),
-                ..tabletist_mcp::LogFilter::default()
+                ..tabletist_access::LogFilter::default()
             };
             let to = dir.path().join("many.csv");
             export_log(path.clone(), errors, to.clone()).await.unwrap();
@@ -2461,7 +2508,7 @@ mod tests {
         let read = |backend: &mut Backend, connection: Option<&str>| {
             backend.send(Command::Agents(AgentsCommand::ReadLog {
                 log: path.clone(),
-                filter: tabletist_mcp::LogFilter::on(connection.map(str::to_owned)),
+                filter: tabletist_access::LogFilter::on(connection.map(str::to_owned)),
                 before: None,
                 asked: 7,
             }));
@@ -2471,13 +2518,13 @@ mod tests {
             }
         };
         // No log yet: an empty page, and no file made.
-        assert_eq!(read(&mut backend, None), tabletist_mcp::Page::default());
+        assert_eq!(read(&mut backend, None), tabletist_access::Page::default());
         assert!(!path.exists());
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
             let log = Log::open(&path).unwrap().log;
             for on in ["shop", "ledger"] {
-                let entry = tabletist_mcp::Entry {
+                let entry = tabletist_access::Entry {
                     at_ms: 1,
                     session: "s".into(),
                     agent: "Claude Code".into(),
@@ -2485,7 +2532,7 @@ mod tests {
                     connection_id: Some(on.into()),
                     tool: "run_query".into(),
                     result: "ok".into(),
-                    ..tabletist_mcp::Entry::default()
+                    ..tabletist_access::Entry::default()
                 };
                 log.record(entry).await.unwrap();
             }

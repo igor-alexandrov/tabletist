@@ -1,28 +1,27 @@
-//! Settings › Agents as the sheet draws it: the server's switch beside the
-//! pane's title, whether it runs and who is connected, how to connect an
-//! agent, where access is set, what keeps agents within bounds, and the
-//! log's options.
+//! Settings › Agents as the sheet draws it: programmatic access's switch
+//! beside the pane's title, whether it runs and who is connected, the
+//! command line with Copy agent instructions and Test command line, where
+//! access is set, what keeps programs within bounds, MCP as a legacy
+//! integration, and the log's options.
 
 use egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use crate::endpoint::Agent;
 use crate::i18n::{Msgid, gettext, msgid, ngettext};
 use crate::keymap::Command;
-use crate::model::{Action, AgentsView};
+use crate::model::{Action, AgentsView, CliTest};
 use crate::settings::{OptionId, Settings};
 use crate::style::Icon;
 use crate::typography::{Laid, Text, TextRole};
-use crate::ui::widgets::{self, ButtonSpec, Segment};
+use crate::ui::widgets::{self, ButtonSpec};
 
+use super::cli_test::{self, Tone};
 use super::sheet::{After, Skin, asked, label_column, row};
 
 /// What a short window leaves of the pane under its title at the least.
 const ROWS_MIN: f32 = 56.0;
 /// The space inside a box, at its sides and over and under what it holds.
 const PAD: egui::Vec2 = vec2(14.0, 12.0);
-/// A segment's height, and the gap between a group's heading and what
-/// follows.
-const SEGMENT: f32 = 22.0;
+/// The gap between a group's heading and what follows.
 const UNDER_HEADING: f32 = 8.0;
 /// Between the groups.
 const GROUP_GAP: f32 = 16.0;
@@ -30,17 +29,17 @@ const GROUP_GAP: f32 = 16.0;
 const SWITCH: f32 = 30.0;
 const SWITCH_GAP: f32 = 16.0;
 
-/// What the toast says once an agent's setup is on the clipboard.
-const COPIED_ENTRY: Msgid = msgid("Copied the entry for mcp.json");
-
 /// What the pane says of the server beside the settings: whether it runs,
-/// how many agents are connected to it, and whether a connection window
-/// is open, whose Agents tab and log the pane's buttons show.
-#[derive(Clone, Copy)]
+/// how many agents are connected to it, whether a connection window is
+/// open, whose Agents tab and log the pane's buttons show, and the first
+/// connection open to programmatic access, as the command line names it,
+/// which the commands shown use.
+#[derive(Clone)]
 pub(super) struct Server {
     pub(super) on: bool,
     pub(super) connected: usize,
     pub(super) window: bool,
+    pub(super) example: Option<String>,
 }
 
 /// The pane, from the top of `ui` down, with `settings` as the window
@@ -49,8 +48,8 @@ pub(super) struct Server {
 pub(super) fn content(
     ui: &mut Ui,
     settings: &Settings,
-    server: Server,
-    agent: Agent,
+    server: &Server,
+    test: &CliTest,
     limit: f32,
     skin: &Skin,
     actions: &mut Vec<Action>,
@@ -64,12 +63,14 @@ pub(super) fn content(
         .auto_shrink([false, true])
         .show(ui, |ui| {
             status(ui, server, skin, actions);
-            heading(ui, msgid("Connect an agent"), skin);
-            connect(ui, agent, skin, actions);
+            heading(ui, msgid("Command line"), skin);
+            command_line(ui, server.example.as_deref(), test, skin, actions);
             heading(ui, msgid("Access"), skin);
             access(ui, skin, actions);
             ui.add_space(GROUP_GAP - 4.0);
             safety(ui, skin);
+            heading(ui, msgid("Legacy integrations"), skin);
+            legacy(ui, skin);
             heading(ui, msgid("Log"), skin);
             let column = label_column(ui, &OptionId::AGENTS, skin);
             let show_log = gettext(skin.locale, "Show log");
@@ -86,9 +87,9 @@ pub(super) fn content(
         });
 }
 
-/// The pane's title and what it is for, with the server's switch at the
-/// right: off is what Stop all agents was (question 11), until it is
-/// turned on again.
+/// The pane's title and what it is for, with programmatic access's switch
+/// at the right: off is what Stop all agents was (question 11), until it
+/// is turned on again.
 fn title(ui: &mut Ui, on: bool, skin: &Skin, actions: &mut Vec<Action>) {
     let Skin { look, palette, .. } = *skin;
     let width = ui.available_width();
@@ -102,15 +103,15 @@ fn title(ui: &mut Ui, on: bool, skin: &Skin, actions: &mut Vec<Action>) {
     .layout(ui.ctx());
     let said = if cfg!(target_os = "macos") {
         msgid(
-            "Let coding agents query your databases through Tabletist (MCP). They use your saved connections; passwords stay in the Keychain.",
+            "Allow programmatic access: scripts and coding agents read the connections you open to them with the tabletist command line. They use your saved connections; passwords stay in the Keychain.",
         )
     } else if cfg!(windows) {
         msgid(
-            "Let coding agents query your databases through Tabletist (MCP). They use your saved connections; passwords stay in Credential Manager.",
+            "Allow programmatic access: scripts and coding agents read the connections you open to them with the tabletist command line. They use your saved connections; passwords stay in Credential Manager.",
         )
     } else {
         msgid(
-            "Let coding agents query your databases through Tabletist (MCP). They use your saved connections; passwords stay in the keyring.",
+            "Allow programmatic access: scripts and coding agents read the connections you open to them with the tabletist command line. They use your saved connections; passwords stay in the keyring.",
         )
     };
     let said = skin.say(said);
@@ -179,7 +180,7 @@ fn boxed(ui: &mut Ui, height: f32, filled: bool, skin: &Skin) -> Rect {
 /// Whether the server runs, how agents reach it and who is connected, with
 /// Show Agents tab: the window's in front, or with Connections in front the
 /// last window's, disabled with no window open.
-fn status(ui: &mut Ui, server: Server, skin: &Skin, actions: &mut Vec<Action>) {
+fn status(ui: &mut Ui, server: &Server, skin: &Skin, actions: &mut Vec<Action>) {
     let Skin {
         look,
         palette,
@@ -196,9 +197,9 @@ fn status(ui: &mut Ui, server: Server, skin: &Skin, actions: &mut Vec<Action>) {
     ui.painter().circle_filled(pos2(x + 4.0, y), 4.0, dot);
     x += 8.0 + 10.0;
     let (state, how) = if on {
-        (msgid("Running"), msgid("stdio · this computer only"))
+        (msgid("Running"), msgid("this computer only"))
     } else {
-        (msgid("Off"), msgid("Agents can't connect"))
+        (msgid("Off"), msgid("Nothing can connect"))
     };
     x += widgets::paint_label(
         ui,
@@ -258,111 +259,40 @@ fn status(ui: &mut Ui, server: Server, skin: &Skin, actions: &mut Vec<Action>) {
     }
 }
 
-/// What the switch's segment for `agent` says.
-fn agent_name(agent: Agent) -> Msgid {
-    match agent {
-        // Product names stay as they are.
-        Agent::ClaudeCode => Msgid::as_is("Claude Code"),
-        Agent::Cursor => Msgid::as_is("Cursor"),
-        Agent::Other => msgid("Other"),
-    }
-}
-
-/// How `agent` takes what is under the switch.
-fn agent_hint(agent: Agent) -> Msgid {
-    match agent {
-        Agent::ClaudeCode => msgid("Run this once in your project:"),
-        Agent::Cursor => msgid(
-            "Add its tabletist entry under mcpServers in ~/.cursor/mcp.json, or in .cursor/mcp.json in a project:",
-        ),
-        Agent::Other => msgid("An agent that starts MCP servers over stdio runs this command:"),
-    }
-}
-
-/// Puts what connects `agent` on the clipboard, and says so. Nothing while
-/// it is still being worked out, as the app starts.
-fn copy_setup(ctx: &egui::Context, agent: Agent, locale: crate::i18n::Locale) {
-    if let Some(setup) = crate::endpoint::agent_setup_ready(agent) {
-        ctx.copy_text(setup.to_owned());
-        let said = match agent {
-            Agent::Cursor => COPIED_ENTRY,
-            Agent::ClaudeCode | Agent::Other => crate::ui::agents::COPIED_COMMAND,
-        };
-        crate::ui::toast::say(ctx, &said.say(locale));
-    }
-}
-
-/// The switch between the agents, what the chosen one takes, and that with
-/// Copy beside it.
-fn connect(ui: &mut Ui, agent: Agent, skin: &Skin, actions: &mut Vec<Action>) {
+/// The command line: what to run, shown in the code's face a line at a
+/// time, Copy agent instructions and Test command line under it with what
+/// the test found beside them, and that access is set for each
+/// connection.
+fn command_line(
+    ui: &mut Ui,
+    example: Option<&str>,
+    test: &CliTest,
+    skin: &Skin,
+    actions: &mut Vec<Action>,
+) {
     let Skin {
         look,
         palette,
         locale,
         ..
     } = *skin;
-    // The switch, and what the agent takes beside it, wrapped in what the
-    // switch leaves.
-    let words = Agent::ALL.map(|agent| agent_name(agent).say(locale).into_owned());
-    let role = TextRole::FieldLabel;
-    let widest = words
-        .iter()
-        .map(|word| role.width(ui.ctx(), look.faces, word))
-        .fold(0.0, f32::max);
-    let size = vec2((widest + 20.0).ceil(), SEGMENT);
-    let heading = gettext(locale, "Connect an agent");
-    let names = words.each_ref().map(|word| format!("{heading}: {word}"));
-    let parts: Vec<Segment<'_>> = words
-        .iter()
-        .zip(&names)
-        .map(|(text, name)| Segment::Named { text, name })
-        .collect();
-    let selected = Agent::ALL
-        .iter()
-        .position(|shown| *shown == agent)
-        .unwrap_or(0);
-    let switch = 3.0 * size.x + 4.0;
-    let said = skin.say(agent_hint(agent));
-    let hint = Text::one(look, TextRole::Secondary, &said, palette.dim)
-        .wrap((ui.available_width() - switch - 10.0).max(0.0))
-        .layout(ui.ctx());
-    let height = (SEGMENT + 4.0).max(hint.height());
-    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let place = Rect::from_min_size(line.min, vec2(switch, height));
-    let centred = egui::Layout::left_to_right(egui::Align::Center);
-    let builder = egui::UiBuilder::new().id_salt("agent").max_rect(place);
-    let mut row = ui.new_child(builder.layout(centred));
-    // A radio group named by the heading over it, described by what the
-    // chosen agent takes, which is written beside it.
-    let group = widgets::Group {
-        name: &heading,
-        description: Some(&said),
-    };
-    if let Some(picked) =
-        widgets::segmented(&mut row, &parts, selected, size, Some(group), look, palette)
-    {
-        actions.push(Action::ChooseAgentSetup(Agent::ALL[picked]));
-    }
-    let at = row.min_rect().right() + 10.0;
-    paint(ui, &hint, pos2(at, line.center().y - hint.height() / 2.0));
+    widgets::label(
+        ui,
+        TextRole::Secondary,
+        &skin.say(msgid(
+            "Run these in a terminal, or let a coding agent run them:",
+        )),
+        palette.dim,
+        look,
+    );
     ui.add_space(8.0);
-
-    // What the agent takes, in the code's face, a line of it at a time:
-    // a long path is cut by the box, and copied whole.
-    let setup = crate::endpoint::agent_setup_ready(agent).unwrap_or_else(|| {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(100));
-        "…"
-    });
+    // A long path is cut by the box in its middle.
+    let shown = cli_test::commands(cli_test::word(ui.ctx()), example);
     let mono = TextRole::MonoSecondary;
     let line = (mono.row_height(ui.ctx(), look.faces) * 1.25).round();
-    let lines = setup.lines().count().max(1);
-    let label = gettext(locale, "Copy");
-    let copy = ButtonSpec::new(&label).icon(Icon::Copy);
-    let copy_width = copy.width(ui, look);
-    let height = (lines as f32 * line + 20.0).max(look.control_height);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let code = rect.with_max_x((rect.right() - copy_width - 8.0).max(rect.left()));
+    let lines = shown.lines().count().max(1);
+    let height = lines as f32 * line + 20.0;
+    let (code, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let corner = CornerRadius::same(look.radius);
     ui.painter().rect_filled(code, corner, palette.panel);
     ui.painter().rect_stroke(
@@ -371,30 +301,87 @@ fn connect(ui: &mut Ui, agent: Agent, skin: &Skin, actions: &mut Vec<Action>) {
         Stroke::new(1.0, palette.surface),
         StrokeKind::Inside,
     );
-    // A line gives way in its middle to a box too narrow for it.
     let fits = (code.width() - 24.0).max(0.0);
     let ctx = ui.ctx().clone();
-    for (index, text) in setup.lines().enumerate() {
+    for (index, text) in shown.lines().enumerate() {
         let y = code.top() + 10.0 + (index as f32 + 0.5) * line;
-        let shown =
+        let cut =
             crate::ui::grid::ellipsize(text, fits, true, |text| mono.width(&ctx, look.faces, text));
-        Text::one(look, mono, &shown, palette.text)
+        Text::one(look, mono, &cut, palette.text)
             .layout(ui.ctx())
             .paint_left(ui.painter(), code.left() + 12.0, y);
     }
-    widgets::announce(ui, code, setup);
-    let at = Rect::from_min_size(
-        pos2(rect.right() - copy_width, rect.top()),
-        vec2(copy_width, look.control_height),
-    );
-    if copy.show_at(ui, at, look, palette).clicked() {
-        copy_setup(ui.ctx(), agent, locale);
+    widgets::announce(ui, code, &shown);
+    ui.add_space(8.0);
+
+    // The buttons, and what the test found beside them.
+    let copy_label = gettext(locale, "Copy agent instructions");
+    let copy = ButtonSpec::new(&copy_label).icon(Icon::Copy);
+    let test_label = gettext(locale, "Test command line");
+    let mut tester = ButtonSpec::new(&test_label);
+    let waiting = gettext(locale, "Testing…");
+    if *test == CliTest::Testing {
+        tester = tester.disabled(&waiting);
     }
-    ui.add_space(6.0);
+    let (said, hint, tone) = cli_test::said(test, false, locale);
+    let copy_width = copy.width(ui, look);
+    let test_width = tester.width(ui, look);
+    let (row, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), look.control_height),
+        Sense::hover(),
+    );
+    let at = Rect::from_min_size(row.min, vec2(copy_width, look.control_height));
+    if copy.show_at(ui, at, look, palette).clicked() {
+        cli_test::copy_instructions(ui.ctx(), locale);
+    }
+    let at = Rect::from_min_size(
+        pos2(at.right() + 8.0, row.top()),
+        vec2(test_width, look.control_height),
+    );
+    if tester.show_at(ui, at, look, palette).clicked() {
+        actions.push(Action::TestCli);
+    }
+    if !said.is_empty() {
+        let color = match tone {
+            Tone::Quiet => palette.dim,
+            Tone::Good => palette.success,
+            Tone::Warning => palette.warning,
+            Tone::Bad => palette.danger,
+        };
+        let x = at.right() + 14.0;
+        let y = row.center().y;
+        let words = (row.right() - x - 14.0).max(0.0);
+        let text = Text::one(look, TextRole::UiBodyStrong, &said, color).layout(ui.ctx());
+        if text.width() <= words {
+            ui.painter().circle_filled(pos2(x + 4.0, y), 4.0, color);
+            text.paint_left(ui.painter(), x + 14.0, y);
+            // Said as it comes, without taking the reader from where it is.
+            widgets::announce_polite(
+                ui,
+                Rect::from_min_size(pos2(x, row.top()), vec2(words, row.height())),
+                &said,
+            );
+        } else {
+            // Too narrow beside the buttons: under them.
+            ui.add_space(6.0);
+            widgets::label(ui, TextRole::UiBodyStrong, &said, color, look);
+        }
+    }
+    if let Some(hint) = hint {
+        ui.add_space(4.0);
+        let text = Text::one(look, TextRole::Secondary, &hint, palette.dim)
+            .wrap(ui.available_width())
+            .layout(ui.ctx());
+        let (rect, _) = ui.allocate_exact_size(text.size(), Sense::hover());
+        paint(ui, &text, rect.min);
+    }
+    ui.add_space(8.0);
     widgets::label(
         ui,
         TextRole::Secondary,
-        &skin.say(msgid("Each agent gets its own name in the Agents tab.")),
+        &skin.say(msgid(
+            "Access is configured separately for each connection.",
+        )),
         palette.dim,
         look,
     );
@@ -463,7 +450,7 @@ fn safety(ui: &mut Ui, skin: &Skin) {
     let said = Text::one(
         look,
         TextRole::Secondary,
-        &skin.say(msgid("Reads run in a read-only transaction with each connection's limits. No DDL, no multiple statements, no COPY. Agents see what the connection's database user can see, and never more.")),
+        &skin.say(msgid("Reads run in a read-only transaction with each connection's limits. No DDL, no multiple statements, no COPY. A program sees what the connection's database user can see, and never more.")),
         palette.secondary,
     )
     .wrap(width)
@@ -477,4 +464,51 @@ fn safety(ui: &mut Ui, skin: &Skin) {
         &said,
         pos2(left, rect.top() + PAD.y + strong.height() + 6.0),
     );
+}
+
+/// MCP, deprecated: what keeps working, and the migration guide.
+fn legacy(ui: &mut Ui, skin: &Skin) {
+    let Skin {
+        look,
+        palette,
+        locale,
+        ..
+    } = *skin;
+    let label = gettext(locale, "Migration guide");
+    let button = ButtonSpec::new(&label);
+    let width = button.width(ui, look);
+    let words = (ui.available_width() - 2.0 * PAD.x - width - 12.0).max(0.0);
+    let strong = Text::one(
+        look,
+        TextRole::UiBodyStrong,
+        &skin.say(msgid("MCP is deprecated")),
+        palette.text,
+    )
+    .wrap(words)
+    .layout(ui.ctx());
+    let said = Text::one(
+        look,
+        TextRole::Secondary,
+        &skin.say(msgid("Agents set up with tabletist mcp keep working, with the same access. Use the command line for new integrations.")),
+        palette.dim,
+    )
+    .wrap(words)
+    .layout(ui.ctx());
+    let height = (strong.height() + 2.0 + said.height()).max(look.control_height) + 2.0 * PAD.y;
+    let rect = boxed(ui, height, false, skin);
+    let top = rect.center().y - (strong.height() + 2.0 + said.height()) / 2.0;
+    paint(ui, &strong, pos2(rect.left() + PAD.x, top));
+    paint(
+        ui,
+        &said,
+        pos2(rect.left() + PAD.x, top + strong.height() + 2.0),
+    );
+    let place = Rect::from_center_size(
+        pos2(rect.right() - PAD.x - width / 2.0, rect.center().y),
+        vec2(width, look.control_height),
+    );
+    if button.show_at(ui, place, look, palette).clicked() {
+        ui.ctx()
+            .open_url(egui::OpenUrl::new_tab(cli_test::MIGRATION));
+    }
 }

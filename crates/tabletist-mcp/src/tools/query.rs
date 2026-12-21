@@ -3,11 +3,11 @@
 use serde_json::{Map, Value as Json, json};
 
 use super::{Arguments, Done, Invalid, Note, Tool, schema};
-use crate::access::{self, Asked, kept, kept_values};
-use crate::answer;
-use crate::gateway::Gateway;
-use crate::refusal::Refused;
-use crate::stop::Stop;
+use tabletist_access::Asked;
+use tabletist_access::Gateway;
+use tabletist_access::Refused;
+use tabletist_access::Stop;
+use tabletist_access::operations::{self as access, kept, kept_values};
 
 pub const NAME: &str = "run_query";
 
@@ -80,7 +80,7 @@ async fn run<G: Gateway>(
     note.connection = Some((listed.id.clone(), listed.name.clone()));
     let params = access::params(given)?;
     let rows = access::read(gateway, stop, &listed, sql, params, Asked::default(), note).await?;
-    Ok(answer::json(&rows))
+    Ok(rows.json())
 }
 
 #[cfg(test)]
@@ -88,7 +88,7 @@ mod tests {
     use tabletist_db::agent::{self, Param};
 
     use super::*;
-    use crate::access::params;
+    use tabletist_access::operations::params;
 
     #[test]
     fn a_value_is_a_string_a_number_a_boolean_or_null() {

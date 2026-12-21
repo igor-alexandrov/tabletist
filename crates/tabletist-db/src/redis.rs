@@ -24,9 +24,9 @@ use tokio::net::TcpStream;
 use crate::adapter::Adapter;
 use crate::agent::{Catalog, ColumnName, Limits, Read, Sources};
 use crate::{
-    CancelHandle, ChangeSet, ConnectSpec, Ddl, Error, Lookup, LookupPage, ObjectInfo, ObjectRef,
-    RedisTls, Result, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets, StopFlag, Structure,
-    WriteOutcome,
+    CancelHandle, ChangeSet, ColumnEntry, ConnectSpec, Ddl, Error, Lookup, LookupPage, ObjectInfo,
+    ObjectRef, RedisTls, Result, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets, StopFlag,
+    Structure, WriteOutcome,
 };
 
 /// Every command Tabletist sends to a Redis server, and nothing else: the
@@ -1088,6 +1088,11 @@ impl Adapter for Conn {
 
     async fn list_objects(&self, _schema: &str) -> Result<Vec<ObjectInfo>> {
         Err(Error::Unsupported(NO_SQL))
+    }
+
+    /// None: Redis has no columns to list, and nothing is sent.
+    async fn list_columns(&self, _schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
+        Ok(None)
     }
 
     async fn describe(&self, _object: &ObjectRef) -> Result<Structure> {

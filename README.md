@@ -47,13 +47,17 @@ temporary SQLite database and leaves your saved connections alone.
   keys and write SQL with completion and optional Vim bindings. On
   [Omarchy](https://igor.works/tabletist/your-look/#the-omarchy-look),
   Tabletist follows your desktop theme as you switch it.
-- **Give coding agents read-only access.** Choose which connections to share
-  over [MCP](https://igor.works/tabletist/agents/), set limits and inspect
-  the log of calls.
-- **Query from the terminal.** `tabletist query Bookshop 'SELECT …' --format json`
-  reads the same connections through the running app, with the same
-  read-only limits, for shell scripts and agents that run commands. See the
-  [command line](https://igor.works/tabletist/command-line/).
+- **Give scripts and coding agents read-only access.** Choose which
+  connections to share, set limits and inspect the
+  [log of calls](https://igor.works/tabletist/agents/). Agents and scripts
+  read them with the command line: `tabletist search Bookshop customer`,
+  `tabletist describe Bookshop orders`,
+  `tabletist query Bookshop --stdin --format json`,
+  through the running app and with its read-only limits. See the
+  [command line](https://igor.works/tabletist/command-line/), and the
+  [skill](skills/tabletist/SKILL.md) for Claude Code and Codex. The MCP
+  server, `tabletist mcp`, is deprecated and keeps working: see the
+  [migration guide](https://igor.works/tabletist/mcp-migration/).
 
 If Tabletist makes your work easier, **star it on GitHub** to help other
 developers find it.

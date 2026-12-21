@@ -60,6 +60,10 @@ pub struct Support {
     /// leaving that out. One whose catalog is not read for the rules
     /// refuses those too.
     pub discovery_guarded: bool,
+    /// Whether a search finds columns by their names: the engine lists a
+    /// schema's columns in one round trip. One that cannot finds tables
+    /// and views only, and says so.
+    pub column_search: bool,
     pub execution: Execution,
 }
 
@@ -77,6 +81,7 @@ impl Dialect {
                 explain: true,
                 guards: true,
                 discovery_guarded: true,
+                column_search: true,
                 execution: Execution::ReadOnlyTransaction,
             },
             Self::MySql => Support {
@@ -89,6 +94,7 @@ impl Dialect {
                 explain: true,
                 guards: true,
                 discovery_guarded: true,
+                column_search: true,
                 execution: Execution::ReadOnlyTransaction,
             },
             Self::Sqlite => Support {
@@ -101,6 +107,7 @@ impl Dialect {
                 explain: true,
                 guards: true,
                 discovery_guarded: true,
+                column_search: true,
                 execution: Execution::ReadOnlyTransaction,
             },
             // A Files connection: its files are DuckDB's tables, read
@@ -116,6 +123,7 @@ impl Dialect {
                 explain: true,
                 guards: false,
                 discovery_guarded: true,
+                column_search: false,
                 execution: Execution::ReadOnlyTransaction,
             },
             // No EXPLAIN in GoogleSQL, and nothing of its catalog is read
@@ -130,6 +138,7 @@ impl Dialect {
                 explain: false,
                 guards: false,
                 discovery_guarded: false,
+                column_search: false,
                 execution: Execution::QueryJob,
             },
         }

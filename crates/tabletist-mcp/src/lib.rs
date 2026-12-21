@@ -1,41 +1,21 @@
-//! The MCP server through which agents use Tabletist's connections.
+//! The deprecated MCP server: an adapter that serves the Model Context
+//! Protocol over Tabletist's local access service (`tabletist-access`).
 //!
-//! An agent's tools only read. A refusal is a tool's result, with a code
-//! that does not change and a sentence the agent can act on. Every call a
-//! tool answers or refuses is written to the [`Log`]. A call that is no
-//! tool's (an unknown name, an argument a tool does not take) is the
-//! protocol's error, and no entry.
+//! New integrations use the command line, which reaches the same service.
+//! This crate stays while existing MCP clients migrate, and does no more
+//! than keep them working: no operation is built here first. The tools,
+//! what they take and what they answer, are as they were before the
+//! command line; each runs the shared operations and is logged as every
+//! call is. A call that is no tool's (an unknown name, an argument a tool
+//! does not take) is the protocol's error, and no entry.
 //!
-//! A statement passes [`tabletist_db::agent::check_read`] before it reaches
-//! a database, runs in a read-only transaction that is rolled back, and its
-//! answer is kept under a size.
-//!
-//! The crate reaches a database only through a [`Gateway`], which lists the
-//! connections an agent may name and opens one by its id. None of its types
-//! holds where a database is or what opens it, so no tool can send that.
-//!
-//! Nothing here listens, and nothing in the app starts it yet: a
-//! [`Server`] serves whatever transport it is handed.
+//! Only `protocol` names the SDK's types. Removing the crate is deleting
+//! it and the one place the app calls [`serve`]
+//! (`docs/superpowers/specs/2026-12-20-cli-first-access-design.md`).
 
-mod access;
-mod answer;
-mod cli;
-mod gateway;
-mod log;
+mod adapter;
 mod protocol;
-mod refusal;
-mod server;
-mod stop;
 mod tools;
-pub mod wire;
 
-pub use access::{
-    Asked, Capabilities, ColumnDescription, ConnectionInfo, Described, ForeignKey, Guard, Index,
-    Listing, Object, ReferencedBy, SchemaList, TableDescription, Text,
-};
-pub use answer::{Cell, Column, Cut, Kind, MAX_ANSWER_BYTES, MAX_CELL_CHARS, Rows};
-pub use gateway::{Failure, Gateway, Listed, Schemas, Session};
-pub use log::{Entry, Log, LogError, LogFilter, Logged, Opened, Page};
-pub use refusal::{Refused, code};
-pub use server::{CALL_CHARS, CLI_AGENT, Call, Origin, Server, SessionInfo, Transport};
+pub use adapter::serve;
 pub use tools::{Tool, all as tools};

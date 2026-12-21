@@ -28,8 +28,8 @@ mod redis;
 mod updates;
 
 pub use agents::{
-    Agentable, AgentsCommand, AgentsEvent, AppGateway, LOG_PAGE, LeftOut, agent_names, agentable,
-    reach_attachments, reaching,
+    Agentable, AgentsCommand, AgentsEvent, AppGateway, CliTested, LOG_PAGE, LeftOut, agent_names,
+    agentable, reach_attachments, reaching,
 };
 pub use ask::{AskAnswered, AskFailure, AskJob, Previewed};
 pub use assistant::{AssistantCommand, AssistantEvent, KeyFrom, TestFailed, Tested};
@@ -784,7 +784,7 @@ pub struct Backend {
     /// What a test asked to export of the agents' log: its filter, and
     /// the name the dialog suggests.
     #[cfg(any(test, feature = "testing"))]
-    pub exports: Vec<(tabletist_mcp::LogFilter, String)>,
+    pub exports: Vec<(tabletist_access::LogFilter, String)>,
     /// Where a test asked the save panel to start an export: its job and
     /// the path suggested.
     #[cfg(any(test, feature = "testing"))]
@@ -844,13 +844,14 @@ impl Backend {
             })
             .expect("spawn the backend thread");
         let runtime = handle_rx.recv().ok();
-        // What the Agents tab copies looks at the disk, in every folder of
-        // the `PATH`: worked out here, once, for when the tab is shown.
+        // How the command line is named looks at the disk, in every folder
+        // of the `PATH`: worked out here, once, for when Settings or the
+        // Agents tab shows it.
         if crate::endpoint::AVAILABLE
             && let Some(runtime) = &runtime
         {
             runtime.spawn_blocking(|| {
-                crate::endpoint::agent_command();
+                crate::endpoint::command_line();
             });
         }
         Self {
@@ -1145,7 +1146,7 @@ impl Backend {
     /// `.jsonl`, else as CSV. Read and written off the UI thread, the file
     /// private to the user, as the log is. A dialog closed without a
     /// choice exports nothing; one that fails is told as a failed save is.
-    pub fn export_log(&mut self, file: PathBuf, filter: tabletist_mcp::LogFilter, name: String) {
+    pub fn export_log(&mut self, file: PathBuf, filter: tabletist_access::LogFilter, name: String) {
         #[cfg(any(test, feature = "testing"))]
         self.exports.push((filter.clone(), name.clone()));
         let Some(runtime) = &self.runtime else {

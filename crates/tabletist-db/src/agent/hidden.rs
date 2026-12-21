@@ -1170,6 +1170,19 @@ impl Why {
     }
 }
 
+/// Whether `schema` is one of `dialect`'s system schemas, all of whose
+/// relations are system catalogs: a search over names does not look in it.
+pub fn system_schema(dialect: Dialect, schema: &str) -> bool {
+    match dialect {
+        // By its schema alone: SQLite's and DuckDB's own are told by
+        // their names, which no schema of theirs holds alone.
+        Dialect::Postgres | Dialect::MySql | Dialect::BigQuery | Dialect::DuckDb => {
+            system_catalog(dialect, Some(schema), "")
+        }
+        Dialect::Sqlite => false,
+    }
+}
+
 /// Whether the relation `name` of `schema` is one of the system catalogs,
 /// which describe every table: its schema's, or by its name where the
 /// database finds such a name in its catalog first.

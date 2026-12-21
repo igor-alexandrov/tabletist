@@ -1626,6 +1626,24 @@ async fn a_key_that_is_not_utf8_is_described_but_orders_no_page() {
 }
 
 #[tokio::test]
+async fn a_name_that_is_not_utf8_has_its_columns_listed_with_the_rest() {
+    let (connection, _dir) = latin1_names().await;
+    let columns = connection.list_columns("main").await.unwrap().unwrap();
+    let of = |table: &str| -> Vec<String> {
+        columns
+            .iter()
+            .filter(|column| column.table == table)
+            .map(|column| column.name.clone())
+            .collect()
+    };
+    // Found by the bytes SQLite gave, and named as listed.
+    assert_eq!(of(&format!("{LOSSY}s")), ["id"]);
+    assert_eq!(of("t"), ["id", LOSSY, "price"]);
+    assert_eq!(of("keyed"), [LOSSY, "note"]);
+    assert_eq!(of("v"), ["id", "cafe"]);
+}
+
+#[tokio::test]
 async fn a_name_that_is_not_utf8_is_listed_and_using_it_is_a_query_error() {
     let (connection, _dir) = latin1_names().await;
     let listed: Vec<String> = connection
@@ -4332,4 +4350,28 @@ SELECT p.name AS publisher, count(*) AS covers
         ),
         tabletist_db::plan::ResultPlan::None
     );
+}
+
+#[tokio::test]
+async fn a_schemas_columns_are_listed_in_one_query_with_their_types() {
+    let (connection, _dir) = fixture().await;
+    let columns = connection.list_columns("main").await.unwrap().unwrap();
+    let users: Vec<(&str, &str)> = columns
+        .iter()
+        .filter(|column| column.table == "users")
+        .map(|column| (column.name.as_str(), column.type_name.as_str()))
+        .collect();
+    assert_eq!(users[0], ("id", "INTEGER"));
+    assert_eq!(users[1], ("email", "TEXT"));
+    // A view's columns are listed too, and the tables are in order.
+    assert!(
+        columns
+            .iter()
+            .any(|column| column.table == "active_users" && column.name == "email")
+    );
+    let tables: Vec<&str> = columns.iter().map(|column| column.table.as_str()).collect();
+    let mut sorted = tables.clone();
+    sorted.sort_unstable();
+    assert_eq!(tables, sorted);
+    assert!(!tables.iter().any(|table| table.starts_with("sqlite_")));
 }

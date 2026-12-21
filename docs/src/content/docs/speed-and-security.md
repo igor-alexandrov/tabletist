@@ -125,7 +125,7 @@ mask are kept from them, and so are views that would read what they may
 not. Every call goes into a log you can read, which keeps what was asked
 and never a row. On Linux and macOS, an administrator can set limits in a
 policy file that an agent running as you cannot change.
-[Connect an agent](/tabletist/agents/) and read about
+[Connect an agent](/tabletist/agents/#connect-an-agent) and read about
 [the administrator's policy](/tabletist/administrator-policy/).
 
 ### Releases and updates

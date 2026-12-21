@@ -31,6 +31,9 @@ pub mod code {
     /// A table the caller may not read (the command line's: the check's
     /// own word for it).
     pub const TABLE_HIDDEN: &str = "table_hidden";
+    /// Something the connection's engine cannot do, such as a search for
+    /// columns where it lists none together (the command line's).
+    pub const NOT_SUPPORTED: &str = "not_supported";
 }
 
 /// A call that was not answered.
@@ -53,7 +56,7 @@ const MAX_ECHO_CHARS: usize = 80;
 pub const MAX_SENTENCE_CHARS: usize = 2_000;
 
 impl Refused {
-    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         let message: String = message.into();
         let message = match message.char_indices().nth(MAX_SENTENCE_CHARS) {
             Some((end, _)) => format!("{}…", &message[..end]),

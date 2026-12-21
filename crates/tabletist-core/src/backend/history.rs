@@ -163,7 +163,7 @@ fn work(mut queue: tokio_mpsc::UnboundedReceiver<HistoryCommand>, outbox: &super
 /// Which of `calls` the Agents Log at `log` still holds. No log yet holds
 /// none.
 async fn held(log: PathBuf, calls: Vec<(i64, i64)>) -> Result<Vec<(i64, String)>, String> {
-    let opened = tokio::task::spawn_blocking(move || tabletist_mcp::Log::open_to_read(&log))
+    let opened = tokio::task::spawn_blocking(move || tabletist_access::Log::open_to_read(&log))
         .await
         .map_err(|_| "opening it failed".to_owned())?
         .map_err(|error| error.to_string())?;

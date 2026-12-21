@@ -15,11 +15,11 @@ use tokio_postgres::{SimpleQueryMessage, Socket};
 use crate::adapter::Adapter;
 use crate::agent::{Catalog, ColumnName, Limits, Read, Sources};
 use crate::{
-    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta, ConnectSpec,
-    Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED, Named,
-    ObjectInfo, ObjectKind, ObjectRef, ReferencingKey, Result, ResultTable, RowPage, RowQuery,
-    ScriptMode, ScriptOutcome, Secrets, Sql, StopFlag, Structure, TableOrigin, Value, ValueKind,
-    WriteOutcome, value_from_pg_text,
+    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnEntry, ColumnInfo, ColumnMeta,
+    ConnectSpec, Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage,
+    MAX_COLUMNS_LISTED, MAX_LISTED, Named, ObjectInfo, ObjectKind, ObjectRef, ReferencingKey,
+    Result, ResultTable, RowPage, RowQuery, ScriptMode, ScriptOutcome, Secrets, Sql, StopFlag,
+    Structure, TableOrigin, Value, ValueKind, WriteOutcome, value_from_pg_text,
 };
 use tokio_postgres::error::SqlState;
 use tokio_postgres_rustls::MakeRustlsConnect;
@@ -108,6 +108,20 @@ const SHAPE_SQL: &str = "SELECT a.attname::text, k.ord IS NOT NULL, a.atttypid =
 /// The schemas [`Adapter::list_schemas`] lists, by name.
 fn schemas_sql() -> String {
     format!("SELECT nspname::text FROM pg_namespace ORDER BY nspname LIMIT {MAX_LISTED}")
+}
+
+/// The columns of the tables and views of the schema `$1`, as
+/// `Adapter::list_columns` lists them: the relations `listed_relations`
+/// names, but bounded by their columns.
+fn listed_columns_sql() -> String {
+    format!(
+        "SELECT c.relname::text, a.attname::text, format_type(a.atttypid, a.atttypmod) \
+         FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'f', 'v', 'm') \
+           AND a.attnum > 0 AND NOT a.attisdropped \
+         ORDER BY c.relname, a.attnum LIMIT {MAX_COLUMNS_LISTED}"
+    )
 }
 
 /// The names in the rows [`schemas_sql`] answers.
@@ -1547,6 +1561,25 @@ impl Adapter for Conn {
     /// is then one round trip too (see `open`). See [`Conn::listed_with`].
     async fn list_objects(&self, schema: &str) -> Result<Vec<ObjectInfo>> {
         self.listed_with(schema, &listed_shapes_sql()).await
+    }
+
+    /// From `pg_attribute`, of the relations `list_objects` lists, in
+    /// their order and each in its columns'.
+    async fn list_columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
+        let rows = self
+            .catalog(&listed_columns_sql(), &[(&schema, Type::TEXT)])
+            .await?;
+        let columns = rows
+            .iter()
+            .map(|row| {
+                Ok(ColumnEntry {
+                    table: column(row, 0)?,
+                    name: column(row, 1)?,
+                    type_name: column(row, 2)?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Some(columns))
     }
 
     /// The schemas and `schema`'s tables in one round trip: the schemas'

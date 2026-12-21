@@ -1,14 +1,22 @@
-//! Settings › Agents, in both looks: the pane switch, the server's switch
-//! and the log's options, how each agent connects, and the ways from it to
-//! the Agents tab and Connections, and back from the tab.
+//! Settings › Agents, in every look: the pane switch, programmatic
+//! access's switch and the log's options, the command line with Copy
+//! agent instructions and Test command line, MCP as a legacy integration,
+//! and the ways from it to the Agents tab and Connections, and back from
+//! the tab.
 
 use crate::connections::AgentAccess;
 use crate::model::{Action, AgentsView, ConnTabId, Dialog, SettingsPane, Tab};
 use crate::testing::Harness;
 use crate::theme::Look;
 
-fn looks() -> [Look; 2] {
-    [Look::macos(), Look::omarchy()]
+/// macOS's, Windows', Linux's classic look and Omarchy's.
+fn looks() -> [Look; 4] {
+    [
+        Look::macos(),
+        Look::standard(),
+        Look::macos().with_keys(crate::keymap::Layout::Windows),
+        Look::omarchy(),
+    ]
 }
 
 /// A window connected to the fake connection, in `look`, with agents
@@ -66,7 +74,7 @@ fn settings_lists_an_agents_pane_after_appearance() {
         harness.app.apply(Action::ShowSettings);
         harness.settle();
         assert_eq!(pane(&harness), Some(SettingsPane::General), "{}", look.name);
-        assert!(!harness.has("Let agents use Tabletist"), "{}", look.name);
+        assert!(!harness.has("Allow programmatic access"), "{}", look.name);
         // Past Appearance, Editor, Keyboard and AI assistant, the panes
         // between them.
         if look.terminal {
@@ -78,7 +86,7 @@ fn settings_lists_an_agents_pane_after_appearance() {
         }
         harness.settle();
         assert_eq!(pane(&harness), Some(SettingsPane::Agents), "{}", look.name);
-        assert!(harness.has("Let agents use Tabletist"), "{}", look.name);
+        assert!(harness.has("Allow programmatic access"), "{}", look.name);
         assert!(!harness.has("Rows per page"), "{}", look.name);
         // And back.
         if look.terminal {
@@ -104,14 +112,14 @@ fn the_agents_pane_turns_the_server_on_and_sets_the_log_and_the_notification() {
         if look.terminal {
             harness.press(egui::Key::Space, egui::Modifiers::NONE);
         } else {
-            harness.click("Let agents use Tabletist");
+            harness.click("Allow programmatic access");
         }
         harness.settle();
         assert!(harness.app.settings.mcp_enabled, "{}", look.name);
         assert!(harness.app.agents_on(), "{}", look.name);
         // The log's days, from 30 to 90.
         if look.terminal {
-            for _ in 0..3 {
+            for _ in 0..5 {
                 super::tests::type_key(&mut harness, egui::Key::J, "j");
             }
             super::tests::type_key(&mut harness, egui::Key::L, "l");
@@ -132,12 +140,12 @@ fn the_agents_pane_turns_the_server_on_and_sets_the_log_and_the_notification() {
         assert!(!harness.app.settings.mcp_notify, "{}", look.name);
         // Off again: what Stop all agents was.
         if look.terminal {
-            for _ in 0..4 {
+            for _ in 0..6 {
                 super::tests::type_key(&mut harness, egui::Key::K, "k");
             }
             harness.press(egui::Key::Space, egui::Modifiers::NONE);
         } else {
-            harness.click("Let agents use Tabletist");
+            harness.click("Allow programmatic access");
         }
         harness.settle();
         assert!(!harness.app.settings.mcp_enabled, "{}", look.name);
@@ -154,7 +162,7 @@ fn the_servers_switch_shows_what_is_in_force_and_keeps_a_change_held_from_outsid
     on_the_pane(&mut harness, 0);
     // The switch says off, as the server is.
     assert!(harness.has("Off"));
-    harness.click("Let agents use Tabletist");
+    harness.click("Allow programmatic access");
     harness.settle();
     // On is the person's own: what was held is kept, not written again.
     assert!(harness.app.agents_on());
@@ -189,7 +197,7 @@ fn reset_option_on_the_servers_switch_leaves_it_on() {
     harness
         .app
         .apply(Action::SetOption(crate::settings::OptionValue::LogDays(90)));
-    for _ in 0..3 {
+    for _ in 0..5 {
         super::tests::type_key(&mut harness, egui::Key::J, "j");
     }
     harness.press(egui::Key::R, egui::Modifiers::SHIFT);
@@ -225,39 +233,53 @@ fn reset_on_the_agents_pane_puts_back_its_own_options() {
 }
 
 #[test]
-fn the_agents_pane_says_how_each_agent_connects_and_copies_it() {
+fn the_agents_pane_shows_the_command_line_and_copies_the_agent_instructions() {
     // Worked out, as the backend's start does off the UI thread.
-    let command = crate::endpoint::agent_command();
-    let (mut harness, _) = connected(Look::macos());
-    on_the_pane(&mut harness, 0);
-    assert!(harness.has(command));
-    harness.click("Copy");
-    harness.settle();
-    assert_eq!(harness.copied.as_deref(), Some(command));
-    // Cursor's entry for its mcp.json.
-    harness.click("Connect an agent: Cursor");
-    harness.settle();
-    let entry = crate::endpoint::agent_setup_ready(crate::endpoint::Agent::Cursor).unwrap();
-    assert!(harness.has(entry));
-    harness.click("Copy");
-    harness.settle();
-    assert_eq!(harness.copied.as_deref(), Some(entry));
-    assert_eq!(
-        crate::ui::toast::said(&harness.ctx).as_deref(),
-        Some("Copied the entry for mcp.json")
-    );
-    // Any other agent: the command it starts.
-    harness.click("Connect an agent: Other");
-    harness.settle();
-    let relay = crate::endpoint::agent_setup_ready(crate::endpoint::Agent::Other).unwrap();
-    assert!(harness.has(relay));
-
-    // The terminal look: `y` copies Claude Code's command.
+    let line = crate::endpoint::command_line();
+    let instructions = crate::cli::agent_instructions(&line.word);
+    for look in looks() {
+        let (mut harness, _) = connected(look);
+        on_the_pane(&mut harness, 0);
+        let name = look.name;
+        // The commands, on the connection open to programmatic access: a
+        // long path gives way in its middle, and the line's end is there.
+        let describe = format!(
+            " describe {} <table>",
+            crate::endpoint::shell_argument("Fixture · dev").unwrap()
+        );
+        assert!(
+            harness
+                .painted
+                .iter()
+                .any(|(text, _)| text.ends_with(&describe)),
+            "{name}"
+        );
+        // No MCP setup of any agent: it is a legacy integration now.
+        assert!(!harness.has("claude mcp add"), "{name}");
+        assert!(
+            harness.has(&look.label("MCP is deprecated")) || look.terminal,
+            "{name}"
+        );
+        if look.terminal {
+            super::tests::type_key(&mut harness, egui::Key::Y, "y");
+        } else {
+            harness.click("Copy agent instructions");
+        }
+        harness.settle();
+        assert_eq!(
+            harness.copied.as_deref(),
+            Some(instructions.as_str()),
+            "{name}"
+        );
+        assert_eq!(
+            crate::ui::toast::said(&harness.ctx).as_deref(),
+            Some("Copied the agent instructions"),
+            "{name}"
+        );
+    }
+    // On General `y` is nothing.
     let (mut harness, _) = connected(Look::omarchy());
     on_the_pane(&mut harness, 0);
-    super::tests::type_key(&mut harness, egui::Key::Y, "y");
-    assert_eq!(harness.copied.as_deref(), Some(command));
-    // On General it is nothing.
     harness
         .app
         .apply(Action::ShowSettingsPane(SettingsPane::General));
@@ -265,6 +287,202 @@ fn the_agents_pane_says_how_each_agent_connects_and_copies_it() {
     harness.copied = None;
     super::tests::type_key(&mut harness, egui::Key::Y, "y");
     assert_eq!(harness.copied, None);
+}
+
+/// The commands the app asked the backend to test the command line with.
+fn tests_asked(harness: &Harness) -> usize {
+    harness
+        .app
+        .backend
+        .sent
+        .iter()
+        .filter(|sent| {
+            matches!(
+                sent,
+                crate::backend::Command::Agents(crate::backend::AgentsCommand::TestCli { .. })
+            )
+        })
+        .count()
+}
+
+#[test]
+fn test_command_line_asks_the_backend_and_says_what_it_found() {
+    use crate::backend::{AgentsEvent, CliTested, Event};
+    for look in looks() {
+        let (mut harness, _) = connected(look);
+        harness.app.apply(Action::TurnAgentsOn);
+        // The test row, in the terminal look.
+        on_the_pane(&mut harness, 2);
+        harness.app.backend.sent.clear();
+        if look.terminal {
+            harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+        } else {
+            harness.click("Test command line");
+        }
+        harness.settle();
+        let name = look.name;
+        assert_eq!(tests_asked(&harness), 1, "{name}");
+        let testing = if look.terminal {
+            "testing…"
+        } else {
+            "Testing…"
+        };
+        assert!(harness.has(testing), "{name}");
+        // Pressed again while it runs: still the one test.
+        harness.app.apply(Action::TestCli);
+        assert_eq!(tests_asked(&harness), 1, "{name}");
+        let found = |harness: &Harness, tested| {
+            Action::Backend(Event::Agents(AgentsEvent::CliTested {
+                tested,
+                asked: awaited(harness),
+            }))
+        };
+        let answer = found(&harness, CliTested::Ready { connections: 1 });
+        harness.app.apply(answer);
+        harness.settle();
+        let ready = if look.terminal {
+            "ready · 1 connection"
+        } else {
+            "Ready: 1 connection open to programmatic access"
+        };
+        assert!(harness.has(ready), "{name}");
+        // A failure says what to do.
+        harness.app.apply(Action::TestCli);
+        let answer = found(&harness, CliTested::NotFound);
+        harness.app.apply(answer);
+        harness.settle();
+        if look.terminal {
+            assert!(
+                harness.has("program not found · name it by its path"),
+                "{name}"
+            );
+        } else {
+            assert!(harness.has("The tabletist program was not found"), "{name}");
+            assert!(
+                harness.has("Name it by its path, as Copy agent instructions does."),
+                "{name}"
+            );
+        }
+        // Turning access off makes what was found stale.
+        harness
+            .app
+            .apply(Action::SetOption(crate::settings::OptionValue::AgentsOn(
+                false,
+            )));
+        harness.settle();
+        assert!(
+            !harness.has("The tabletist program was not found"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_backend_answer_reaches_only_a_settings_window_that_waits() {
+    use crate::backend::{AgentsEvent, CliTested, Event};
+    let mut harness = Harness::new();
+    on_the_pane(&mut harness, 0);
+    let answer = |harness: &mut Harness, tested, asked| {
+        harness
+            .app
+            .apply(Action::Backend(Event::Agents(AgentsEvent::CliTested {
+                tested,
+                asked,
+            })));
+    };
+    let cli_test = |harness: &Harness| match &harness.app.dialog {
+        Some(crate::model::Dialog::Settings(dialog)) => dialog.cli_test.clone(),
+        _ => panic!("Settings is open"),
+    };
+    let switch = |harness: &mut Harness, on| {
+        harness
+            .app
+            .apply(Action::SetOption(crate::settings::OptionValue::AgentsOn(
+                on,
+            )));
+    };
+    // Nothing asked: an answer is nothing.
+    answer(&mut harness, CliTested::NoConnections, 0);
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Untested);
+    // Access turned while a test runs: the test is not waited for, and its
+    // answer, when it comes, is dropped.
+    switch(&mut harness, true);
+    harness.app.apply(Action::TestCli);
+    let first = awaited(&harness);
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Testing);
+    switch(&mut harness, false);
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Untested);
+    // Off and on again, and another test: the first's answer is not its.
+    switch(&mut harness, true);
+    harness.app.apply(Action::TestCli);
+    let second = awaited(&harness);
+    assert_ne!(first, second);
+    answer(&mut harness, CliTested::AccessOff, first);
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Testing);
+    // Its own answer lands.
+    answer(&mut harness, CliTested::Ready { connections: 1 }, second);
+    assert_eq!(
+        cli_test(&harness),
+        crate::model::CliTest::Tested(CliTested::Ready { connections: 1 })
+    );
+    // An edit of the settings file that leaves access as it is keeps it,
+    // and so does the switch set to what it already is.
+    let mut settings = harness.app.settings.clone();
+    settings.mcp_log_days = settings.mcp_log_days.saturating_add(1);
+    harness.app.apply_settings(settings);
+    switch(&mut harness, true);
+    assert_eq!(
+        cli_test(&harness),
+        crate::model::CliTest::Tested(CliTested::Ready { connections: 1 })
+    );
+    // One that turns access off forgets what was found, and a test still
+    // running. (One that turns it on is held until the person answers.)
+    let off_in_the_file = |harness: &mut Harness| {
+        let mut settings = harness.app.settings.clone();
+        settings.mcp_enabled = false;
+        harness.app.apply_settings(settings);
+    };
+    off_in_the_file(&mut harness);
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Untested);
+    switch(&mut harness, true);
+    harness.app.apply(Action::TestCli);
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Testing);
+    off_in_the_file(&mut harness);
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Untested);
+    // Not stuck: the next test is asked.
+    harness.app.apply(Action::TestCli);
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Testing);
+}
+
+/// The id of the test the Settings window waits for.
+fn awaited(harness: &Harness) -> u64 {
+    match &harness.app.dialog {
+        Some(crate::model::Dialog::Settings(dialog)) => dialog.cli_test_asked,
+        _ => panic!("Settings is open"),
+    }
+}
+
+#[test]
+fn the_migration_guide_opens_on_the_website() {
+    for look in looks() {
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        // MCP's row, in the terminal look.
+        on_the_pane(&mut harness, 4);
+        if look.terminal {
+            assert!(harness.has("tabletist mcp keeps working"));
+            harness.press(egui::Key::Enter, egui::Modifiers::NONE);
+        } else {
+            harness.click("Migration guide");
+        }
+        harness.settle();
+        assert_eq!(
+            harness.opened.as_deref(),
+            Some("https://igor.works/tabletist/mcp-migration/"),
+            "{}",
+            look.name
+        );
+    }
 }
 
 #[test]
@@ -287,7 +505,7 @@ fn settings_shows_the_agents_tab_and_its_log_of_the_window_in_front() {
             look.name
         );
         // The log's row.
-        on_the_pane(&mut harness, 3);
+        on_the_pane(&mut harness, 5);
         if look.terminal {
             harness.press(egui::Key::Enter, egui::Modifiers::NONE);
         } else {
@@ -330,7 +548,7 @@ fn settings_opens_connections_where_access_is_set() {
     for look in looks() {
         let (mut harness, tab) = connected(look);
         // The access row, in the terminal look.
-        on_the_pane(&mut harness, 2);
+        on_the_pane(&mut harness, 3);
         if look.terminal {
             harness.press(egui::Key::Enter, egui::Modifiers::NONE);
         } else {
@@ -359,13 +577,13 @@ fn the_agents_tab_opens_its_settings_where_the_server_is_off_and_where_nobody_is
         harness.settle();
         assert_eq!(pane(&harness), Some(SettingsPane::Agents), "{}", look.name);
         harness.app.apply(Action::CloseDialog);
-        // Nobody here: Other agents…
+        // Nobody here: Agent instructions…
         harness.app.apply(Action::TurnAgentsOn);
         harness.settle();
         if look.terminal {
             super::tests::type_key(&mut harness, egui::Key::S, "s");
         } else {
-            harness.click("Other agents…");
+            harness.click("Agent instructions…");
         }
         harness.settle();
         assert_eq!(pane(&harness), Some(SettingsPane::Agents), "{}", look.name);
@@ -387,11 +605,11 @@ fn an_enter_held_on_the_status_row_shows_the_agents_tab_and_goes_no_further() {
         .app
         .agents
         .sessions
-        .push(tabletist_mcp::SessionInfo {
+        .push(tabletist_access::SessionInfo {
             id: "elsewhere".into(),
             agent: Some("Cursor".into()),
             project: None,
-            transport: tabletist_mcp::Transport::Stdio,
+            transport: tabletist_access::Transport::Mcp,
             connected_at: std::time::SystemTime::UNIX_EPOCH,
             calls: 1,
             connections: vec!["ledger".into()],
@@ -431,7 +649,7 @@ fn the_log_row_says_enter_shows_the_log_only_where_there_is_a_window() {
         harness
     };
     let mut harness = wide();
-    on_the_pane(&mut harness, 3);
+    on_the_pane(&mut harness, 5);
     assert!(!shows(&harness));
     assert!(
         harness
@@ -441,7 +659,7 @@ fn the_log_row_says_enter_shows_the_log_only_where_there_is_a_window() {
     );
     let mut harness = wide();
     harness.connect_fake();
-    on_the_pane(&mut harness, 3);
+    on_the_pane(&mut harness, 5);
     assert!(shows(&harness));
 }
 
