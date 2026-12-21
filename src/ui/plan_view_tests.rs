@@ -1591,6 +1591,59 @@ fn mariadb_s_analyzed_plan_draws_as_a_tree() {
     }
 }
 
+const MARIADB_EXPLAIN: &str =
+    include_str!("../../crates/tabletist-db/fixtures/plans/mariadb_explain.json");
+
+#[test]
+fn mariadb_s_estimates_draw_with_filtered_and_no_width() {
+    for look in Look::ALL {
+        // Its EXPLAIN FORMAT=JSON, as Explain sends it: one cell under
+        // EXPLAIN.
+        let StatementOutcome::Rows {
+            mut columns,
+            rows,
+            truncated,
+            origins,
+        } = mariadb_cell(MARIADB_EXPLAIN)
+        else {
+            unreachable!()
+        };
+        columns[0].name = "EXPLAIN".to_owned();
+        let cell = StatementOutcome::Rows {
+            columns,
+            rows,
+            truncated,
+            origins,
+        };
+        let (mut harness, _tab) =
+            ran_on(look, "MariaDB 11.4.2", "EXPLAIN FORMAT=JSON SELECT 1", cell);
+        let said = |text: &str| {
+            if look.terminal {
+                text.to_lowercase()
+            } else {
+                text.to_owned()
+            }
+        };
+        for text in [
+            said("Total cost"),
+            said("Filtered"),
+            "Nested loop".to_owned(),
+            "on p using PRIMARY".to_owned(),
+        ] {
+            assert!(
+                shows(&mut harness, &text),
+                "{text} in {}: {:?}",
+                look.name,
+                labels(&harness.settle())
+            );
+        }
+        for text in [said("Width"), said("Estimated rows"), said("Execution")] {
+            assert!(!shows(&mut harness, &text), "{text} in {}", look.name);
+        }
+        assert!(!harness.has("Row 1"), "{}", look.name);
+    }
+}
+
 #[test]
 fn mariadb_s_details_say_what_a_table_read_and_kept() {
     let (mut harness, tab) = ran_on_mariadb(Look::macos(), mariadb_cell(MARIADB_ANALYZE));

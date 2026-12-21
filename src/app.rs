@@ -16746,12 +16746,39 @@ masked = ["orders.email"]
     }
 
     #[test]
-    fn mariadb_has_no_explain_yet() {
+    fn mariadb_explains_with_its_json_and_its_analyze() {
         let mut harness = Harness::new();
         let (tab, id) = mysql_sql(&mut harness, "MariaDB 11.4.2", "SELECT 2", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        assert_eq!(
+            sent_run(&harness),
+            (
+                vec!["ANALYZE FORMAT=JSON SELECT 2".to_owned()],
+                tabletist_db::ScriptMode::ReadOnly,
+                u32::MAX
+            )
+        );
+        harness.answer_sql(Ok(script_outcome(vec![rows_outcome(1)])), None);
+        explain(&mut harness, tab, id, Some(Explain::Estimate));
+        assert_eq!(sent_run(&harness).0, ["EXPLAIN FORMAT=JSON SELECT 2"]);
+    }
+
+    #[test]
+    fn mariadb_s_typed_analyze_is_an_explain_already() {
+        let mut harness = Harness::new();
+        let (tab, id) = mysql_sql(
+            &mut harness,
+            "MariaDB 11.4.2",
+            "ANALYZE FORMAT=JSON SELECT 2",
+            0,
+        );
         let before = harness.app.backend.sent.len();
         explain(&mut harness, tab, id, Some(Explain::Analyze));
         assert_eq!(harness.app.backend.sent.len(), before, "nothing sent");
+        assert_eq!(
+            harness.app.said.as_deref(),
+            Some("This statement is already an EXPLAIN: run it with Run")
+        );
     }
 
     fn explain(harness: &mut Harness, tab: ConnTabId, id: TabId, how: Option<Explain>) {
@@ -16859,6 +16886,31 @@ masked = ["orders.email"]
         assert_eq!(ask.writes, Ok(()));
         assert!(!ask.runs(), "a rollback on MySQL does not undo every write");
         // An answer that is not offered sends nothing.
+        let before = harness.app.backend.sent.len();
+        answer_explain(&mut harness, crate::model::ExplainAnswer::RunAndRollBack);
+        assert_eq!(harness.app.backend.sent.len(), before);
+    }
+
+    #[test]
+    fn mariadb_s_refused_write_asks_without_run_and_roll_back() {
+        let mut harness = Harness::new();
+        let tab = harness.connect_fake_as(false);
+        let workspace = harness.app.workspace_mut(tab).unwrap();
+        workspace.driver = Driver::MySql;
+        workspace.server_version.value = Some("MariaDB 11.4.2".into());
+        harness.app.apply(Action::NewSqlTab(tab));
+        let id = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        type_sql(&mut harness, tab, id, "UPDATE users SET name = 'x'", 0);
+        explain(&mut harness, tab, id, Some(Explain::Analyze));
+        harness.answer_sql(Ok(script_outcome(vec![refused_write()])), None);
+        let Some(Dialog::ExplainWrite(ask)) = &harness.app.dialog else {
+            panic!("no question: {:?}", harness.app.dialog);
+        };
+        assert_eq!(ask.engine, tabletist_db::plan::Engine::MariaDb);
+        assert!(
+            !ask.runs(),
+            "a rollback on MariaDB does not undo every write"
+        );
         let before = harness.app.backend.sent.len();
         answer_explain(&mut harness, crate::model::ExplainAnswer::RunAndRollBack);
         assert_eq!(harness.app.backend.sent.len(), before);

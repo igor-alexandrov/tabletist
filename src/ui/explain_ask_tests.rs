@@ -15,7 +15,8 @@ fn asked(look: Look, read_only: bool) -> Harness {
     asked_on(look, read_only, None)
 }
 
-/// As [`asked`], on PostgreSQL or, with a `mysql` version, on MySQL.
+/// As [`asked`], on PostgreSQL or, with a `mysql` version, on MySQL or
+/// MariaDB, as the version says.
 fn asked_on(look: Look, read_only: bool, mysql: Option<&str>) -> Harness {
     let mut harness = Harness::new();
     harness.set_look(look);
@@ -396,6 +397,73 @@ fn mysql_s_read_only_question_names_mysql() {
                 &said(
                     &look,
                     "MySQL refused this statement in a read-only transaction, so it writes. Explain analyze can't run it here."
+                )
+            ),
+            "{name}: {:?}",
+            harness.painted
+        );
+    }
+}
+
+#[test]
+fn mariadb_s_question_offers_only_the_estimates() {
+    for look in Look::ALL {
+        let mut harness = asked_on(look, false, Some("MariaDB 11.4.2"));
+        let name = look.name;
+        assert!(
+            shows(&mut harness, &said(&look, "Explain it without running it?")),
+            "{name}: {:?}",
+            harness.painted
+        );
+        assert!(
+            shows(
+                &mut harness,
+                &said(
+                    &look,
+                    "MariaDB refused it in a read-only transaction, so it writes. Explain analyze won't run it: on MariaDB a rollback does not undo every write."
+                )
+            ),
+            "{name}"
+        );
+        assert!(!harness.has("Run and roll back"), "{name}");
+        if look.terminal {
+            assert!(shows(
+                &mut harness,
+                "a rollback on mariadb does not undo: myisam, aria and other tables without transactions · auto_increment values it takes"
+            ));
+        } else {
+            assert!(shows(&mut harness, "A rollback on MariaDB does not undo:"));
+            assert!(shows(
+                &mut harness,
+                "Changes to MyISAM, Aria and other tables without transactions."
+            ));
+        }
+        // Enter shows MariaDB's estimates; nothing is written.
+        let got = answered(&mut harness, |harness| {
+            harness.press(Key::Enter, Modifiers::NONE);
+        });
+        assert_eq!(
+            got,
+            (
+                "EXPLAIN FORMAT=JSON UPDATE users SET name = 'x'".to_owned(),
+                ScriptMode::ReadOnly
+            ),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn mariadb_s_read_only_question_names_mariadb() {
+    for look in Look::ALL {
+        let mut harness = asked_on(look, true, Some("MariaDB 11.4.2"));
+        let name = look.name;
+        assert!(
+            shows(
+                &mut harness,
+                &said(
+                    &look,
+                    "MariaDB refused this statement in a read-only transaction, so it writes. Explain analyze can't run it here."
                 )
             ),
             "{name}: {:?}",
