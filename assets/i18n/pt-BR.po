@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 20:17-0500\n"
+"POT-Creation-Date: 2026-12-20 20:39-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -6024,7 +6024,7 @@ msgstr "DDL"
 msgid "Detail"
 msgstr "Detalhe"
 
-#: src/ui/data_view.rs
+#: src/ui/data_view.rs src/ui/plan_view.rs
 msgid "Filtered"
 msgstr "Filtrado"
 
@@ -9119,6 +9119,14 @@ msgid "secrets: keyring"
 msgstr "segredos: chaveiro"
 
 #: src/ui/plan_view.rs
+msgid "ANALYZE FORMAT=JSON measures"
+msgstr "ANALYZE FORMAT=JSON mede"
+
+#: src/ui/plan_view.rs
+msgid "ANALYZE FORMAT=JSON runs it and measures time and rows."
+msgstr "ANALYZE FORMAT=JSON executa a instrução e mede o tempo e as linhas."
+
+#: src/ui/plan_view.rs
 msgid "Actual"
 msgstr "Real"
 
@@ -9149,6 +9157,19 @@ msgstr "Custo"
 #: src/ui/plan_view.rs
 msgid "Cost (self)"
 msgstr "Custo (próprio)"
+
+#: src/ui/plan_view.rs
+msgid ""
+"Cost is MariaDB's estimate in its own units. MariaDB costs each table; other "
+"steps show –. Rows are per loop."
+msgstr ""
+"O custo é a estimativa do MariaDB em suas próprias unidades. O MariaDB "
+"estima cada tabela; os outros passos mostram –. As linhas são por laço."
+
+#: src/ui/plan_view.rs
+msgid "Cost is MariaDB's estimate per table, – elsewhere · rows are per loop"
+msgstr ""
+"O custo é a estimativa do MariaDB por tabela, – nos demais · linhas por laço"
 
 #: src/ui/plan_view.rs
 msgid ""
@@ -9258,6 +9279,14 @@ msgid "Fast branches start folded."
 msgstr "Ramos rápidos começam recolhidos."
 
 #: src/ui/plan_view.rs
+msgid "Having"
+msgstr "HAVING"
+
+#: src/ui/plan_view.rs
+msgid "Index condition"
+msgstr "Condição de índice"
+
+#: src/ui/plan_view.rs
 msgid "MySQL costs only joins and scans"
 msgstr "O MySQL estima o custo só de junções e leituras"
 
@@ -9277,6 +9306,10 @@ msgstr "Sem custos, linhas ou tempos, nada foi executado"
 msgid "Operation"
 msgstr "Operação"
 
+#: src/ui/plan_view.rs
+msgid "Pages"
+msgstr "Páginas"
+
 #. Translators: what a screen reader calls the view of a query plan
 #. shown in Results.
 #: src/ui/plan_view.rs
@@ -9290,6 +9323,10 @@ msgstr "Visualização do plano"
 #: src/ui/plan_view.rs
 msgid "Planning"
 msgstr "Planejamento"
+
+#: src/ui/plan_view.rs
+msgid "Possible keys"
+msgstr "Chaves possíveis"
 
 #: src/ui/plan_view.rs
 msgid "Raw"
@@ -9313,6 +9350,14 @@ msgstr "Linhas (est.)"
 #: src/ui/plan_view.rs
 msgid "Rows Scanned"
 msgstr "Linhas varridas"
+
+#: src/ui/plan_view.rs
+msgid "Rows examined"
+msgstr "Linhas examinadas"
+
+#: src/ui/plan_view.rs
+msgid "Rows read"
+msgstr "Linhas lidas"
 
 #: src/ui/plan_view.rs
 msgid "Rows returned"
@@ -9345,6 +9390,10 @@ msgstr "Passos"
 msgid "The plan as DuckDB wrote it, in JSON. Select to copy part of it."
 msgstr ""
 "O plano como o DuckDB o escreveu, em JSON. Selecione para copiar parte dele."
+
+#: src/ui/plan_view.rs
+msgid "The plan as MariaDB wrote it. Select to copy part of it."
+msgstr "O plano como o MariaDB o escreveu. Selecione para copiar parte dele."
 
 #: src/ui/plan_view.rs
 msgid "The plan as MySQL wrote it. Select to copy part of it."
@@ -9398,6 +9447,14 @@ msgstr "O tempo é por operação, sem as operações filhas, contando os loops"
 
 #: src/ui/plan_view.rs
 msgid ""
+"Time is per operation, children excluded, loops counted · MariaDB times "
+"tables and sorts, – elsewhere"
+msgstr ""
+"Tempo por operação, sem as filhas, contando os laços · o MariaDB mede "
+"tabelas e ordenações, – nos demais"
+
+#: src/ui/plan_view.rs
+msgid ""
 "Time is per operation, children excluded, loops counted · – where MySQL "
 "gives no estimate"
 msgstr ""
@@ -9407,6 +9464,14 @@ msgstr ""
 #: src/ui/plan_view.rs
 msgid "Time is per operation, children excluded, loops counted."
 msgstr "O tempo é por operação, sem as operações filhas, contando os loops."
+
+#: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted. MariaDB times "
+"tables and sorts; other steps show –."
+msgstr ""
+"Tempo por operação, sem as filhas, contando os laços. O MariaDB mede tabelas "
+"e ordenações; os outros passos mostram –."
 
 #: src/ui/plan_view.rs
 msgid ""
@@ -9517,6 +9582,11 @@ msgstr "{n}%"
 
 #: src/ui/plan_view.rs
 #, rust-format
+msgid "{pages} · {read} read from disk"
+msgstr "{pages} · {read} lidas do disco"
+
+#: src/ui/plan_view.rs
+#, rust-format
 msgid "{percent} from disk"
 msgstr "{percent} do disco"
 
@@ -9529,6 +9599,16 @@ msgstr "{percent} do custo"
 #, rust-format
 msgid "{percent} of time"
 msgstr "{percent} do tempo"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{rows} · kept {percent}"
+msgstr "{rows} · mantidas {percent}"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{rows} · {percent} kept"
+msgstr "{rows} · {percent} mantidas"
 
 #. Translators: the row groups (parts of a Parquet
 #. file) a scan read, of those it had to.

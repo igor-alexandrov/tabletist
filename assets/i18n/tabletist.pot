@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 20:17-0500\n"
+"POT-Creation-Date: 2026-12-20 20:39-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5943,7 +5943,7 @@ msgstr ""
 msgid "No rows"
 msgstr ""
 
-#: src/ui/data_view.rs
+#: src/ui/data_view.rs src/ui/plan_view.rs
 msgid "Filtered"
 msgstr ""
 
@@ -8917,12 +8917,16 @@ msgid "Data read"
 msgstr ""
 
 #: src/ui/plan_view.rs
-#, rust-format
-msgid "{percent} from disk"
+msgid "Pages"
 msgstr ""
 
 #: src/ui/plan_view.rs
 msgid "Buffers"
+msgstr ""
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{percent} from disk"
 msgstr ""
 
 #: src/ui/plan_view.rs
@@ -8975,6 +8979,10 @@ msgid "MySQL costs only joins and scans"
 msgstr ""
 
 #: src/ui/plan_view.rs
+msgid "ANALYZE FORMAT=JSON measures"
+msgstr ""
+
+#: src/ui/plan_view.rs
 msgid "EXPLAIN ANALYZE measures"
 msgstr ""
 
@@ -8986,6 +8994,10 @@ msgstr ""
 msgid ""
 "MySQL costs only the joins and scans. EXPLAIN ANALYZE runs it and measures "
 "time and rows."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "ANALYZE FORMAT=JSON runs it and measures time and rows."
 msgstr ""
 
 #: src/ui/plan_view.rs
@@ -9063,6 +9075,28 @@ msgid ""
 msgstr ""
 
 #: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted · MariaDB times "
+"tables and sorts, – elsewhere"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Cost is MariaDB's estimate per table, – elsewhere · rows are per loop"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted. MariaDB times "
+"tables and sorts; other steps show –."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid ""
+"Cost is MariaDB's estimate in its own units. MariaDB costs each table; other "
+"steps show –. Rows are per loop."
+msgstr ""
+
+#: src/ui/plan_view.rs
 msgid "Time is per operation, children excluded, loops counted"
 msgstr ""
 
@@ -9116,11 +9150,11 @@ msgid "Estimate"
 msgstr ""
 
 #: src/ui/plan_view.rs
-msgid "Rows (est.)"
+msgid "Width"
 msgstr ""
 
 #: src/ui/plan_view.rs
-msgid "Width"
+msgid "Rows (est.)"
 msgstr ""
 
 #: src/ui/plan_view.rs
@@ -9235,6 +9269,41 @@ msgid "Row Groups"
 msgstr ""
 
 #: src/ui/plan_view.rs
+msgid "Index condition"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Having"
+msgstr ""
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{rows} · kept {percent}"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Rows read"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Possible keys"
+msgstr ""
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{rows} · {percent} kept"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Rows examined"
+msgstr ""
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{pages} · {read} read from disk"
+msgstr ""
+
+#: src/ui/plan_view.rs
 msgid "The plan as PostgreSQL wrote it. Select to copy part of it."
 msgstr ""
 
@@ -9248,6 +9317,10 @@ msgstr ""
 
 #: src/ui/plan_view.rs
 msgid "The plan as DuckDB wrote it, in JSON. Select to copy part of it."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "The plan as MariaDB wrote it. Select to copy part of it."
 msgstr ""
 
 #: src/ui/plan_view.rs
