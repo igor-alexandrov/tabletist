@@ -121,13 +121,15 @@ The operation that takes the most is marked in red with its share ("92% of time"
 
 Text plans and `FORMAT JSON` plans both show as a tree. A text plan longer than the row limit shows as rows, with a note; where **Show all** is offered (a run that only read), it reads the plan as a tree.
 
-On MySQL, plain `EXPLAIN` (MySQL's table) and the first version of `FORMAT=JSON` stay rows; its second version (`SET explain_json_format_version = 2`, the default from MySQL 9.5) shows as a tree. MySQL reports no planning time, buffers or widths, and no estimate for a sort or a temporary table: those cells show –. An operation's details show its condition, what MySQL estimated and found, and its line as MySQL wrote it. MariaDB's plans are not read yet.
+On MySQL, plain `EXPLAIN` (MySQL's table) and the first version of `FORMAT=JSON` stay rows; its second version (`SET explain_json_format_version = 2`, the default from MySQL 9.5) shows as a tree. MySQL reports no planning time, buffers or widths, and no estimate for a sort or a temporary table: those cells show –. An operation's details show its condition, what MySQL estimated and found, and its line as MySQL wrote it.
+
+On MariaDB, a typed `ANALYZE FORMAT=JSON` shows as a tree. Remember that `ANALYZE` runs the statement. Each table is one line, named as MySQL names it ("Table scan", "Single-row index lookup"), and tables joined together hang under one Nested loop line, in the order they are joined. MariaDB times only its tables and sorts and costs only its tables, each by itself: other lines show –. The summary shows the pages the tables read instead of buffers. An operation's details show its conditions, the rows it read and the share its condition kept, and its pages. `EXPLAIN FORMAT=JSON` and plain `EXPLAIN` stay rows for now.
 
 On a SQLite connection the **Explain** button has one mode, and no ▾: it asks SQLite for its query plan (`EXPLAIN QUERY PLAN`), which runs nothing. :look[Cmd/Ctrl+E (`ctrl+e` in the Omarchy look) explains; SQLite has no Explain analyze, so Cmd+Option+E (Ctrl+Alt+E) only says so, and in the Omarchy look `ctrl+shift+e` opens no menu.]{all}:look[:key[Cmd+E] explains. SQLite has no Explain analyze, so :key[Cmd+Alt+E] only says so.]{mac}:look[:key[Ctrl+E] explains. SQLite has no Explain analyze, so :key[Ctrl+Alt+E] only says so.]{win linux}:look[`ctrl+e` explains. There is no menu, so `ctrl+shift+e` does nothing.]{omarchy} SQLite sets a `PRAGMA` as it prepares it, before anything runs, so Explain sends none and says to run it with **Run**.
 
 Run an `EXPLAIN QUERY PLAN` on SQLite, from the button or typed, and Results shows its steps as a tree, each under the step it belongs to, in SQLite's own words: `SCAN` reads a whole table and `SEARCH` reads part of it through an index. SQLite's plan has no costs, rows or times, so nothing is marked, nothing starts folded, and a step has no details to open. **Raw** shows the plan as SQLite's shell draws it, and **Copy plan** copies that text. SQLite's plain `EXPLAIN`, its program, shows as rows.
 
-Only PostgreSQL, MySQL and SQLite results are read as plans.
+Only PostgreSQL, MySQL, MariaDB and SQLite results are read as plans.
 
 ## Format
 

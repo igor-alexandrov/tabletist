@@ -8749,11 +8749,11 @@ impl App {
                 tabletist_db::plan::Engine::Sqlite => {
                     crate::i18n::gettext(self.locale, "SQLite has no Explain analyze")
                 }
-                // Never here: both analyze. A new engine decides its own
-                // words.
-                tabletist_db::plan::Engine::Postgres | tabletist_db::plan::Engine::MySql => {
-                    return;
-                }
+                // Never here: PostgreSQL and MySQL analyze, and MariaDB has
+                // no button yet. A new engine decides its own words.
+                tabletist_db::plan::Engine::Postgres
+                | tabletist_db::plan::Engine::MySql
+                | tabletist_db::plan::Engine::MariaDb => return,
             };
             self.said = Some(said.into_owned());
             return;

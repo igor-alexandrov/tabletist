@@ -1,0 +1,63 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.014650243
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.202076116,
+    "r_loops": 1,
+    "r_total_time_ms": 0.077656324,
+    "nested_loop": [
+      {
+        "duplicates_removal": [
+          {
+            "table": {
+              "table_name": "book_covers",
+              "access_type": "range",
+              "possible_keys": ["PRIMARY", "publisher_id", "kind_created"],
+              "key": "PRIMARY",
+              "key_length": "4",
+              "used_key_parts": ["id"],
+              "loops": 1,
+              "r_loops": 1,
+              "rows": 499,
+              "r_rows": 499,
+              "cost": 0.09988977,
+              "r_table_time_ms": 0.026381141,
+              "r_other_time_ms": 0.019134957,
+              "r_engine_stats": {
+                "pages_accessed": 16
+              },
+              "filtered": 14.46999645,
+              "r_filtered": 14.22845691,
+              "attached_condition": "book_covers.kind = 'ebook' and book_covers.`id` < 500"
+            }
+          },
+          {
+            "table": {
+              "table_name": "publishers",
+              "access_type": "eq_ref",
+              "possible_keys": ["PRIMARY"],
+              "key": "PRIMARY",
+              "key_length": "4",
+              "used_key_parts": ["id"],
+              "ref": ["tabletist.book_covers.publisher_id"],
+              "loops": 72.20528146,
+              "r_loops": 71,
+              "rows": 1,
+              "r_rows": 1,
+              "cost": 0.065402492,
+              "r_table_time_ms": 0.022366707,
+              "r_other_time_ms": 0.009382176,
+              "r_engine_stats": {
+                "pages_accessed": 71
+              },
+              "filtered": 1.384940267,
+              "r_filtered": 100
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

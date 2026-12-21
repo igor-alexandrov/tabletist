@@ -1,0 +1,74 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.013696974
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.028633478,
+    "r_loops": 1,
+    "r_total_time_ms": 1.685018805,
+    "nested_loop": [
+      {
+        "read_sorted_file": {
+          "r_rows": 5,
+          "filesort": {
+            "sort_key": "d.n desc",
+            "r_loops": 1,
+            "r_total_time_ms": 0.014268936,
+            "r_limit": 5,
+            "r_used_priority_queue": true,
+            "r_output_rows": 6,
+            "r_sort_mode": "sort_key,rowid",
+            "table": {
+              "table_name": "<derived2>",
+              "access_type": "ALL",
+              "loops": 1,
+              "r_loops": 1,
+              "rows": 417,
+              "r_rows": 412,
+              "cost": 0.028633478,
+              "r_table_time_ms": 0.007169254,
+              "r_other_time_ms": 0.015037906,
+              "filtered": 100,
+              "r_filtered": 100,
+              "attached_condition": "d.n > 70",
+              "materialized": {
+                "query_block": {
+                  "select_id": 2,
+                  "cost": 24.13797029,
+                  "r_loops": 1,
+                  "r_total_time_ms": 1.668411851,
+                  "having_condition": "n > 70",
+                  "nested_loop": [
+                    {
+                      "table": {
+                        "table_name": "book_covers",
+                        "access_type": "index",
+                        "key": "publisher_id",
+                        "key_length": "4",
+                        "used_key_parts": ["publisher_id"],
+                        "loops": 1,
+                        "r_loops": 1,
+                        "rows": 29613,
+                        "r_rows": 30000,
+                        "cost": 4.366670025,
+                        "r_table_time_ms": 1.203850963,
+                        "r_other_time_ms": 0.455649325,
+                        "r_engine_stats": {
+                          "pages_accessed": 33
+                        },
+                        "filtered": 100,
+                        "r_filtered": 100,
+                        "using_index": true
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

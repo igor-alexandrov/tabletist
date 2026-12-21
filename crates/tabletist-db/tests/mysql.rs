@@ -5487,8 +5487,10 @@ async fn mysql_plan(connection: &Connection, text: &str) -> Option<tabletist_db:
     else {
         panic!("{text}: {:?}", last.outcome);
     };
+    // The engine as the app tells it: by the server's version.
+    let version = connection.server_version().await.unwrap();
     match tabletist_db::plan::read_result(
-        Some(tabletist_db::plan::Engine::MySql),
+        tabletist_db::plan::Engine::of(tabletist_db::Driver::MySql, Some(&version)),
         columns,
         rows,
         *truncated,
@@ -5570,4 +5572,62 @@ async fn mysql_s_plans_read_as_trees() {
         assert_eq!(steps(&json), steps(&tree));
         assert!(!json.analyzed(), "{json:?}");
     }
+}
+
+#[tokio::test]
+async fn mariadb_s_analyze_reads_as_a_tree_and_a_write_is_refused() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    if !on_mariadb(&connection).await {
+        return;
+    }
+    let query = "SELECT u.name, count(*) AS n FROM users u JOIN orders o ON o.user_id = u.id \
+                 WHERE o.total > 0 GROUP BY u.name ORDER BY n DESC";
+    // A typed ANALYZE FORMAT=JSON ran it: the tables say what they did.
+    let analyzed = mysql_plan(&connection, &format!("ANALYZE FORMAT=JSON {query}"))
+        .await
+        .expect("ANALYZE FORMAT=JSON reads as a plan");
+    assert_eq!(analyzed.engine, tabletist_db::plan::Engine::MariaDb);
+    assert!(analyzed.analyzed() && analyzed.timed, "{analyzed:?}");
+    assert!(analyzed.execution_ms.is_some(), "{analyzed:?}");
+    let tables: Vec<&tabletist_db::plan::Node> = analyzed
+        .nodes
+        .iter()
+        .filter(|node| node.estimate.is_some())
+        .collect();
+    assert_eq!(tables.len(), 2, "{analyzed:?}");
+    for table in tables {
+        assert!(
+            table.actual.is_some() && table.self_ms.is_some(),
+            "{table:?}"
+        );
+        assert!(table.target.starts_with("on "), "{table:?}");
+    }
+    // EXPLAIN FORMAT=JSON's column is MySQL's name: not read before the
+    // app knows the server is MariaDB.
+    assert!(
+        mysql_plan(&connection, &format!("EXPLAIN FORMAT=JSON {query}"))
+            .await
+            .is_none()
+    );
+    // ANALYZE runs the statement: a write in a read-only run is refused
+    // as PostgreSQL's is, by its SQLSTATE.
+    let outcome = run(
+        &connection,
+        "ANALYZE FORMAT=JSON UPDATE orders SET total = total WHERE id < 0",
+        10,
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(
+            &outcome.results.last().unwrap().outcome,
+            StatementOutcome::Error {
+                error: Error::Query { code: Some(code), .. },
+                ..
+            } if code == "25006"
+        ),
+        "{outcome:?}"
+    );
 }
