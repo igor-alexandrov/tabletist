@@ -738,7 +738,7 @@ pub enum ResultPlan {
 /// column named `EXPLAIN`: the tree of `EXPLAIN ANALYZE` and `FORMAT=TREE`,
 /// or `FORMAT=JSON`'s version 2; its table (plain `EXPLAIN`) is no plan
 /// here. MariaDB answers `ANALYZE FORMAT=JSON` in one cell of a column
-/// named `ANALYZE`. SQLite answers `EXPLAIN QUERY PLAN` in four columns,
+/// named `ANALYZE`, and `EXPLAIN FORMAT=JSON` in one named `EXPLAIN`. SQLite answers `EXPLAIN QUERY PLAN` in four columns,
 /// a row per step. Other engines' plans are not read, even under columns of those
 /// names.
 pub fn read_result(
@@ -783,18 +783,21 @@ pub fn read_result(
     }
 }
 
-/// MySQL's one cell under `EXPLAIN`, or MariaDB's under `ANALYZE`
-/// (its `ANALYZE FORMAT=JSON`), read as a plan.
+/// MySQL's one cell under `EXPLAIN`, or MariaDB's under `ANALYZE` (its
+/// `ANALYZE FORMAT=JSON`) or `EXPLAIN` (its `EXPLAIN FORMAT=JSON`), read
+/// as a plan.
 fn read_mysql(engine: Engine, columns: &[ColumnMeta], rows: &[Vec<Value>]) -> ResultPlan {
     let ([column], [row]) = (columns, rows) else {
         return ResultPlan::None;
     };
-    let mariadb = match engine {
-        Engine::MySql => false,
-        Engine::MariaDb => true,
+    // MariaDB's ANALYZE FORMAT=JSON comes under ANALYZE, its EXPLAIN
+    // FORMAT=JSON under EXPLAIN; MySQL's every plan under EXPLAIN.
+    let (mariadb, named) = match engine {
+        Engine::MySql => (false, column.name == "EXPLAIN"),
+        Engine::MariaDb => (true, matches!(column.name.as_str(), "ANALYZE" | "EXPLAIN")),
         Engine::Postgres | Engine::Sqlite => return ResultPlan::None,
     };
-    if column.name != if mariadb { "ANALYZE" } else { "EXPLAIN" } {
+    if !named {
         return ResultPlan::None;
     }
     let text = match row.first() {
@@ -2147,12 +2150,15 @@ Execution Time: 1.0 ms
             read_result(Some(Engine::MySql), &columns, &rows, false),
             ResultPlan::None
         );
-        // MariaDB's EXPLAIN FORMAT=JSON is #476's step 2.
+        // Its EXPLAIN FORMAT=JSON comes under EXPLAIN: its estimates.
         let (columns, rows) = mysql_cell(mariadb::tests::EXPLAIN);
-        assert_eq!(
-            read_result(Some(Engine::MariaDb), &columns, &rows, false),
-            ResultPlan::None
-        );
+        let ResultPlan::Plan { plan, .. } =
+            read_result(Some(Engine::MariaDb), &columns, &rows, false)
+        else {
+            panic!("no estimates");
+        };
+        assert_eq!(plan.engine, Engine::MariaDb);
+        assert!(!plan.analyzed(), "{plan:?}");
     }
 
     #[test]

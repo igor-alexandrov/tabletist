@@ -8747,7 +8747,7 @@ impl App {
         else {
             return;
         };
-        if tabletist_db::plan::is_explain(dialect, &statement.text) {
+        if tabletist_db::plan::is_explain(engine, dialect, &statement.text) {
             let said = crate::i18n::gettext(
                 self.locale,
                 "This statement is already an EXPLAIN: run it with Run",
