@@ -212,8 +212,8 @@ impl Live {
         }
     }
 
-    /// Waits until no call of the session is in flight, as long as
-    /// [`LAST_ANSWERS`].
+    /// Waits until no call of the session is in flight, for five seconds
+    /// at most.
     pub async fn settled(&self) {
         let _ = tokio::time::timeout(LAST_ANSWERS, self.in_flight.write()).await;
     }

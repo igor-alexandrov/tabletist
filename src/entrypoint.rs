@@ -40,8 +40,12 @@ pub struct Cli {
 /// What `tabletist` can be asked to do besides opening its window.
 #[derive(Debug, Subcommand)]
 pub enum Sub {
-    /// [deprecated] Connect an MCP agent to the running Tabletist, over stdin and stdout.
-    #[command(long_about = help::MCP_DEPRECATED)]
+    /// Connect an MCP agent to the running Tabletist, over stdin and
+    /// stdout: deprecated, as the help says.
+    #[command(
+        about = "[deprecated] Connect an MCP agent to the running Tabletist, over stdin and stdout.",
+        long_about = help::MCP_DEPRECATED
+    )]
     Mcp {
         /// The folder of the app's socket and key, for tests.
         #[arg(long, hide = true)]

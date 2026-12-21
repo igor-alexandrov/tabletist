@@ -1,6 +1,6 @@
-//! The command line's operations: each [`wire::Request`] run through
-//! [`crate::access`], as the tools run theirs, and answered as a
-//! [`wire::Response`].
+//! The command line's operations: each [`crate::wire::Request`] run
+//! through [`crate::operations`], as the tools run theirs, and answered as
+//! a [`crate::wire::Response`].
 
 use crate::gateway::Gateway;
 use crate::operations::{self, Described, Listing, kept, kept_values};
