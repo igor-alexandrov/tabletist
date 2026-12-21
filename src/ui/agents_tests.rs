@@ -1364,6 +1364,42 @@ fn an_assistant_row_shows_its_words_and_its_pane_what_was_sent() {
 }
 
 #[test]
+fn a_call_says_whether_it_came_by_mcp_or_the_command_line() {
+    for look in looks() {
+        let (mut harness, tab) = on_the_log(look);
+        harness.size = egui::vec2(1600.0, 800.0);
+        let conn = harness.app.workspace(tab).unwrap().conn_id.0.clone();
+        let call = |transport: &str, tool: &str, rows: i64| tabletist_mcp::Entry {
+            at_ms: 1_791_880_990_000,
+            session: format!("{transport}-1"),
+            agent: tabletist_mcp::CLI_AGENT.into(),
+            transport: transport.into(),
+            connection_id: Some(conn.clone()),
+            connection: Some("Fixture · dev".into()),
+            tool: tool.into(),
+            result: "ok".into(),
+            rows: Some(rows),
+            took_ms: Some(7),
+            ..tabletist_mcp::Entry::default()
+        };
+        let name = look.name;
+        for (entry, via, said) in [
+            (call("cli", "list_schemas", 3), "command line", "3 schemas"),
+            (call("cli", "describe_table", 1), "command line", "1 table"),
+            (call("stdio", "describe_schema", 2), "MCP", "2 tables"),
+        ] {
+            select_logged(&mut harness, tab, entry);
+            assert!(
+                harness.painted_rect(&look.label("Via")).is_some(),
+                "{via} {name}"
+            );
+            assert!(harness.painted_rect(via).is_some(), "{via} {name}");
+            assert!(harness.painted_rect(said).is_some(), "{said} {name}");
+        }
+    }
+}
+
+#[test]
 fn an_assistant_row_that_failed_says_its_code_and_opens_nothing() {
     for look in looks() {
         let (mut harness, tab) = on_the_log(look);

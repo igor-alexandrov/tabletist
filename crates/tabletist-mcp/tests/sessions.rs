@@ -286,3 +286,52 @@ async fn each_call_is_told_as_it_ends_without_its_values() {
     assert!(refused.message.unwrap().contains("Payroll"));
     agent.close().await;
 }
+
+/// A command line that sends its request and never reads the answer: the
+/// call is logged, and its session is let go once the answer has had its
+/// time, its stream closed.
+#[tokio::test(start_paused = true)]
+async fn a_command_line_that_reads_nothing_does_not_hold_its_session() {
+    use tabletist_mcp::wire::Request;
+    use tabletist_mcp::{Origin, Transport};
+    use tokio::io::AsyncWriteExt;
+    let shop = Shop::new();
+    let (server, log) = server(&shop);
+    // Far less room than the answer takes, and nobody reads it.
+    let (mut ours, theirs) = tokio::io::duplex(64);
+    let served = tokio::spawn({
+        let server = server.clone();
+        async move {
+            server
+                .serve_cli(
+                    theirs,
+                    Origin {
+                        transport: Transport::Cli,
+                        project: None,
+                    },
+                )
+                .await;
+        }
+    });
+    let request = Request::Query {
+        connection: "Bookshop · dev".into(),
+        sql: "SELECT * FROM books".into(),
+        params: Vec::new(),
+        asked: tabletist_mcp::Asked::default(),
+    };
+    let mut line = serde_json::to_vec(&request).unwrap();
+    line.push(b'\n');
+    ours.write_all(&line).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(30), served)
+        .await
+        .expect("the session was let go")
+        .unwrap();
+    assert!(server.open_sessions().is_empty());
+    let logged = support::entries(&log).await;
+    assert_eq!(logged.len(), 1);
+    assert_eq!(
+        (logged[0].transport.as_str(), logged[0].result.as_str()),
+        ("cli", "ok")
+    );
+    drop(ours);
+}

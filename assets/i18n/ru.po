@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 11:59-0500\n"
+"POT-Creation-Date: 2026-12-20 20:17-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3380,6 +3380,10 @@ msgstr "Перечислено"
 msgid "Log"
 msgstr "Журнал"
 
+#: src/ui/agents.rs
+msgid "MCP"
+msgstr "MCP"
+
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 msgid "Masked"
 msgstr "Маскированные"
@@ -3579,6 +3583,10 @@ msgid "Turn on"
 msgstr "Включить"
 
 #: src/ui/agents.rs
+msgid "Via"
+msgstr "Через"
+
+#: src/ui/agents.rs
 msgid "Why"
 msgstr "Почему"
 
@@ -3606,6 +3614,10 @@ msgstr "отменён"
 #: src/ui/agents.rs
 msgid "closes, and keeps them"
 msgstr "закрывает и сохраняет их"
+
+#: src/ui/agents.rs
+msgid "command line"
+msgstr "командная строка"
 
 #: src/ui/agents.rs
 #, rust-format
@@ -3778,6 +3790,14 @@ msgid_plural "{n} connections"
 msgstr[0] "{n} подключение"
 msgstr[1] "{n} подключения"
 msgstr[2] "{n} подключений"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "{n} schema"
+msgid_plural "{n} schemas"
+msgstr[0] "{n} схема"
+msgstr[1] "{n} схемы"
+msgstr[2] "{n} схем"
 
 #: src/ui/agents.rs src/ui/ask.rs
 #, rust-format

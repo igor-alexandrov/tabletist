@@ -9,6 +9,7 @@ pub mod assistant;
 pub mod backend;
 pub mod cell_filter;
 pub mod changed;
+pub mod cli;
 pub mod clock;
 pub mod color_scheme;
 pub mod completion;

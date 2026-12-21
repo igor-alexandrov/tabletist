@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 11:59-0500\n"
+"POT-Creation-Date: 2026-12-20 20:17-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3573,6 +3573,13 @@ msgstr ""
 
 #: src/ui/agents.rs
 #, rust-format
+msgid "{n} schema"
+msgid_plural "{n} schemas"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/agents.rs
+#, rust-format
 msgid "{n} connection"
 msgid_plural "{n} connections"
 msgstr[0] ""
@@ -3612,6 +3619,18 @@ msgstr ""
 #: src/ui/agents.rs src/ui/connect_dialog/sheet.rs
 #: src/ui/connect_dialog/terminal.rs src/ui/workspace.rs
 msgid "Project"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "MCP"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "command line"
+msgstr ""
+
+#: src/ui/agents.rs
+msgid "Via"
 msgstr ""
 
 #: src/ui/agents.rs

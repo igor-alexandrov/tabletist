@@ -6,10 +6,10 @@ name: Packaging
 # latest release and checks them. No signing here.
 on:
   pull_request:
-    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, .github/workflows/packaging.yml, .github/workflows/release.yml]
+    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/console.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, .github/workflows/packaging.yml, .github/workflows/release.yml]
   push:
     branches: [main]
-    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, .github/workflows/packaging.yml, .github/workflows/release.yml]
+    paths: [packaging/**, .cargo/**, Cargo.toml, Cargo.lock, build.rs, src/main.rs, src/console.rs, src/macos.rs, crates/tabletist-appkit/**, crates/tabletist-core/Cargo.toml, crates/tabletist-core/build.rs, .github/workflows/packaging.yml, .github/workflows/release.yml]
   workflow_dispatch:
 
 permissions:
@@ -62,13 +62,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: rustup target add ${{ matrix.target }}
       - uses: ilammy/msvc-dev-cmd@v1
-      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }} --features console
       - name: No Visual C++ runtime needed
         shell: pwsh
         run: |
-          $imports = & dumpbin /dependents "target\${{ matrix.target }}\release\tabletist.exe" | Out-String
-          $runtime = $imports | Select-String -Pattern 'MSVCP[0-9_]*\.dll|VCRUNTIME[0-9_]*\.dll'
-          if ($runtime) { throw "tabletist.exe imports an MSVC runtime:`n$runtime" }
+          foreach ($program in 'tabletist.exe', 'tabletist-console.exe') {
+            $imports = & dumpbin /dependents "target\${{ matrix.target }}\release\$program" | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin could not read $program" }
+            $runtime = $imports | Select-String -Pattern 'MSVCP[0-9_]*\.dll|VCRUNTIME[0-9_]*\.dll'
+            if ($runtime) { throw "$program imports an MSVC runtime:`n$runtime" }
+          }
       # build.rs embeds both. Explorer, the installer's shortcuts and the Apps
       # list show the icon from the exe; Properties > Details shows the rest.
       - name: Icon and version details are embedded
@@ -118,6 +121,7 @@ jobs:
           if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
           & $iscc "/DVersion=0.0.0" "/DArch=$arch" `
             "/DBinary=$PWD\target\${{ matrix.target }}\release\tabletist.exe" `
+            "/DConsole=$PWD\target\${{ matrix.target }}\release\tabletist-console.exe" `
             "/DOutputDir=$PWD\dist" packaging\windows\tabletist.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The winget manifests for this installer, so the install below checks
@@ -183,6 +187,19 @@ jobs:
           # A GUI program: check the exit code, there is no console output.
           $run = Start-Process "$app\tabletist.exe" -ArgumentList '--version' -Wait -PassThru
           if ($run.ExitCode -ne 0) { throw "tabletist --version exited $($run.ExitCode)" }
+          # The console program beside it, which a console runs first for
+          # `tabletist`: it writes here, and its exit code is the command's.
+          $said = & "$app\tabletist.com" --version
+          if ($LASTEXITCODE -ne 0) { throw "tabletist.com --version exited $LASTEXITCODE" }
+          if ($said -notmatch '^tabletist [0-9]') { throw "tabletist.com --version said $said" }
+          # `tabletist` without its extension is the console program.
+          $found = (Get-Command "$app\tabletist").Source
+          if ($found -notlike '*\tabletist.com') { throw "tabletist runs $found" }
+          & "$app\tabletist.com" connections --format json --endpoint "$env:TEMP\no-tabletist-here" 2>$null
+          if ($LASTEXITCODE -ne 3) { throw "tabletist.com connections without the app exited $LASTEXITCODE" }
+          # The step ends with the last native command's exit code: that 3
+          # was the one asked for.
+          $global:LASTEXITCODE = 0
           $marker = "$app\tabletist-installer.txt"
           if (-not (Test-Path $marker)) { throw "no installer marker" }
           $text = (Get-Content $marker -Raw).Trim()

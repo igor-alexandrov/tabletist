@@ -40,7 +40,7 @@ An administrator's policy, `managed.toml`, is in a third place of its own:
 | `updates.json` | State | What the checks for updates found: when the last one that worked ran, the newest version seen, that release's page and notes while it is newer than this version, and when the Omarchy status line last told of it |
 | `release-notes-<version>.md` | State | A release's notes, written for `$PAGER` when `n` shows them in the Omarchy look |
 | `relaunch.json` | State | Each window's SQL editors (their number, text, mode and place among the tabs) and the tab in front, written as Restart now hands an update to its installer, and again as Tabletist quits for it, for the new version to reopen. That version deletes it once read, and so does Tabletist where the installer does not start or gives up |
-| `mcp.sock`, `mcp.key`, `mcp.lock` | Runtime, else State | Where `tabletist mcp` reaches the app, the key each proves it holds before either says more, and the lock the app holds while it listens. The socket and the key are there while agents are on |
+| `mcp.sock`, `mcp.key`, `mcp.lock` | Runtime, else State | Where `tabletist mcp` and the [command line](/tabletist/command-line/) reach the app, the key each proves it holds before either says more, and the lock the app holds while it listens. The socket and the key are there while agents are on |
 | `mcp.pipe` | State | On Windows, in the socket's place: the name of the pipe `tabletist mcp` reaches the app by, new each time agents are turned on |
 
 The runtime folder is `/run/user/<your user id>/tabletist` on Linux, where
@@ -64,6 +64,8 @@ Passwords are kept in the system keyring, never in these files.
 | `--version` | Prints the version |
 | `--help` | Lists the options |
 | `mcp` | Connects an agent to the running Tabletist, over its stdin and stdout. An agent starts it. When Tabletist is not running, or agents are off in it, it says so to the agent and ends |
+| `connections`, `capabilities`, `schemas`, `tables`, `describe`, `query` | Read the connections you open to agents, through the running Tabletist, with an agent's rights: see [Command line](/tabletist/command-line/) |
+| `completions` | Writes a completion script for bash, zsh, fish or PowerShell |
 
 `--help` also lists `--demo-shot`, which saves a picture of the demo's
 window to a file, and `--demo-size`, which sets that window's size. The

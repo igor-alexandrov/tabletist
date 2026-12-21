@@ -8,7 +8,7 @@ export const sidebar = [
 	},
 	{
 		label: 'Use',
-		items: ['browsing-data', 'editing-data', 'editing-files', 'sql-editor', 'agents', 'your-look'],
+		items: ['browsing-data', 'editing-data', 'editing-files', 'sql-editor', 'agents', 'command-line', 'your-look'],
 	},
 	{
 		label: 'Guides',

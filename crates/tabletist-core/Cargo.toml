@@ -69,8 +69,13 @@ tokio-util = "0.7"
 # through, `io-util` and `io-std` for `tabletist mcp`, which copies its
 # stdin and stdout to it (src/relay.rs), `process` for the command that
 # prints a connection's password (src/password_command.rs). tabletist-db
-# turns `net` and `process` on already: nothing new is built.
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "io-util", "io-std", "process"] }
+# turns `net` and `process` on already: nothing new is built. `signal` for
+# the command line's Ctrl+C, which ends its query (src/cli.rs): it adds
+# signal-hook-registry, in the tree already.
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "io-util", "io-std", "process", "signal"] }
+# How wide a text is in a terminal's cells, for the command line's tables
+# (src/cli/output.rs): a wide letter takes two. In the tree already.
+unicode-width = "0.2"
 # Native file dialogs (portal on Linux), built on the UI thread and awaited
 # on the backend runtime.
 rfd = "0.17"
