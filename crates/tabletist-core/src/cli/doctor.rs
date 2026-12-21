@@ -323,13 +323,12 @@ pub fn main(format: Format, places: Places) -> ExitCode {
         Format::Json | Format::Jsonl => serde_json::to_string(&report).unwrap_or_default(),
         Format::Table | Format::Csv => text(&report),
     };
-    let mut stdout = std::io::stdout().lock();
-    match writeln!(stdout, "{written}").and_then(|()| stdout.flush()) {
-        Ok(()) => ExitCode::from(report.status.exit_code()),
-        // A reader that went away is no failure.
-        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
-            ExitCode::from(report.status.exit_code())
-        }
+    match put(
+        &mut std::io::stdout().lock(),
+        &written,
+        report.status.exit_code(),
+    ) {
+        Ok(code) => ExitCode::from(code),
         Err(error) => super::failed(
             format,
             &Failed::new("internal", format!("could not write the report: {error}")),
@@ -337,9 +336,46 @@ pub fn main(format: Format, places: Places) -> ExitCode {
     }
 }
 
+/// Writes the report, `written`, and flushes it: the report's exit code,
+/// `code`, where it was written or its reader went away (no failure), or
+/// the error of any other write or flush.
+fn put(out: &mut dyn Write, written: &str, code: u8) -> std::io::Result<u8> {
+    match writeln!(out, "{written}").and_then(|()| out.flush()) {
+        Ok(()) => Ok(code),
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(code),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Takes every write, and fails its flush with `kind`.
+    struct FailsFlush(std::io::ErrorKind);
+
+    impl Write for FailsFlush {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(self.0.into())
+        }
+    }
+
+    #[test]
+    fn a_flush_that_fails_is_a_failure_unless_the_reader_went_away() {
+        // The report's own status stands where its reader went away.
+        let put_with = |kind| put(&mut FailsFlush(kind), "{}", 3);
+        assert_eq!(put_with(std::io::ErrorKind::BrokenPipe).unwrap(), 3);
+        let failed = put_with(std::io::ErrorKind::StorageFull).unwrap_err();
+        assert_eq!(failed.kind(), std::io::ErrorKind::StorageFull);
+        // Written and flushed: the report's status.
+        let mut out = Vec::new();
+        assert_eq!(put(&mut out, "{}", 0).unwrap(), 0);
+        assert_eq!(out, b"{}\n");
+    }
 
     fn places(dir: &Path) -> Places {
         Places {
