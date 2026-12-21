@@ -1626,7 +1626,14 @@ fn duckdb_s_estimate_has_its_rows_alone() {
                 text.to_owned()
             }
         };
+        // The note names the button, as the boards do.
+        let note = if look.terminal {
+            "estimates only, nothing ran · duckdb gives no costs: nothing weighed or marked · explain analyze measures"
+        } else {
+            "Explain analyze runs it, measures each operation and rolls it back."
+        };
         for text in [
+            note.to_owned(),
             said("Estimated rows"),
             said("Rows (est.)"),
             "Read Parquet".to_owned(),

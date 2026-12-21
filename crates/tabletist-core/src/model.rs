@@ -9013,11 +9013,13 @@ mod tests {
             workspace.plan_engine(),
             Some(tabletist_db::plan::Engine::MariaDb)
         );
+        // A Files connection explains with DuckDB's JSON (#477).
+        workspace.driver = tabletist_db::Driver::Files;
+        assert!(workspace.explains());
         for driver in [
             tabletist_db::Driver::Sqlite,
             tabletist_db::Driver::BigQuery,
             tabletist_db::Driver::Redis,
-            tabletist_db::Driver::Files,
         ] {
             workspace.driver = driver;
             assert!(!workspace.explains(), "{driver:?}");

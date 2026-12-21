@@ -728,3 +728,53 @@ async fn duckdb_s_json_plans_read_as_a_tree_and_its_boxes_do_not() {
         ResultPlan::None
     );
 }
+
+/// What the Explain button sends of each statement, as the app builds it.
+fn explained(text: &str, how: tabletist_db::plan::Explain) -> String {
+    use tabletist_db::plan::{Engine, explained};
+    let statement = sql::statements(Dialect::DuckDb, text).remove(0);
+    explained(Engine::DuckDb, &statement, how).unwrap().text
+}
+
+#[tokio::test]
+async fn the_explain_button_s_statements_run_on_files_and_a_write_is_refused() {
+    use tabletist_db::plan::{Engine, Explain, ResultPlan, read_result};
+    let (connection, _dir) = exports().await;
+    let query = "SELECT count(*) FROM orders o JOIN returns r ON r.order_id = o.id";
+    for how in [Explain::Estimate, Explain::Analyze] {
+        let text = explained(query, how);
+        let (columns, rows) = result(&connection, &text).await;
+        assert!(
+            matches!(
+                read_result(Some(Engine::DuckDb), &columns, &rows, false),
+                ResultPlan::Plan { .. }
+            ),
+            "{text}"
+        );
+    }
+    // An UPDATE's SET passes the guard: DuckDB answers, and a file's view
+    // is no table it updates.
+    for how in [Explain::Estimate, Explain::Analyze] {
+        let text = explained("UPDATE orders SET status = 'x'", how);
+        let outcome = script(&connection, &text).await.unwrap().remove(0);
+        assert!(
+            matches!(
+                &outcome,
+                StatementOutcome::Error { error: Error::Query { message, .. }, .. }
+                    if message.contains("base table")
+            ),
+            "{text}: {outcome:?}"
+        );
+    }
+    // A write in the read-only transaction: refused in DuckDB's words.
+    let text = explained("CREATE TABLE t AS SELECT 1", Explain::Analyze);
+    let outcome = script(&connection, &text).await.unwrap().remove(0);
+    assert!(
+        matches!(
+            &outcome,
+            StatementOutcome::Error { error: Error::Query { message, .. }, .. }
+                if message.contains("transaction is launched in read-only mode")
+        ),
+        "{text}: {outcome:?}"
+    );
+}
