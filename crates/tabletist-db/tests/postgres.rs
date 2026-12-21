@@ -4939,3 +4939,27 @@ async fn the_explain_answers_send_what_they_say() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn a_schemas_columns_are_listed_in_one_query_with_their_types() {
+    let Some(connection) = connect().await else {
+        return;
+    };
+    let columns = connection.list_columns("public").await.unwrap().unwrap();
+    let find = |table: &str, name: &str| {
+        columns
+            .iter()
+            .find(|column| column.table == table && column.name == name)
+            .map(|column| column.type_name.as_str())
+    };
+    assert_eq!(find("users", "id"), Some("integer"));
+    assert_eq!(find("users", "balance"), Some("numeric(14,2)"));
+    assert_eq!(find("active_users", "email"), Some("text"));
+    assert_eq!(find("user_counts", "n"), Some("bigint"));
+    let users: Vec<&str> = columns
+        .iter()
+        .filter(|column| column.table == "users")
+        .map(|column| column.name.as_str())
+        .collect();
+    assert_eq!(&users[..3], ["id", "email", "name"]);
+}

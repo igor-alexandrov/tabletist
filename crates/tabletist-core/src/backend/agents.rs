@@ -16,8 +16,8 @@ use tabletist_access::{Failure, Gateway, Listed, Log, Schemas, Session};
 use tabletist_db::agent::{Answer, Hidden, Limits, Read, Sources};
 use tabletist_db::files::Attach;
 use tabletist_db::{
-    Access, CancelHandle, ConnectSpec, Connection, Driver, Error, HostKeys, ObjectInfo, ObjectRef,
-    Secrets, StopFlag, Structure,
+    Access, CancelHandle, ColumnEntry, ConnectSpec, Connection, Driver, Error, HostKeys,
+    ObjectInfo, ObjectRef, Secrets, StopFlag, Structure,
 };
 use tokio::sync::OwnedMutexGuard;
 use tokio_util::sync::CancellationToken;
@@ -1310,6 +1310,11 @@ impl Session for AppSession {
     async fn objects(&self, schema: &str) -> Result<Vec<ObjectInfo>, Failure> {
         let connection = self.connection()?;
         self.ended(None, connection.list_objects(schema)).await
+    }
+
+    async fn columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>, Failure> {
+        let connection = self.connection()?;
+        self.ended(None, connection.list_columns(schema)).await
     }
 
     async fn describe(&self, object: &ObjectRef) -> Result<Structure, Failure> {

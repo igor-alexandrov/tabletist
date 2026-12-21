@@ -6,7 +6,7 @@
 use std::future::Future;
 
 use tabletist_db::agent::{Answer, Hidden, Limits, Read, Sources};
-use tabletist_db::{Dialect, ObjectInfo, ObjectRef, Structure};
+use tabletist_db::{ColumnEntry, Dialect, ObjectInfo, ObjectRef, Structure};
 use tokio_util::sync::CancellationToken;
 
 /// A connection as an agent may know it.
@@ -98,6 +98,15 @@ pub trait Session: Send + Sync {
         &self,
         schema: &str,
     ) -> impl Future<Output = Result<Vec<ObjectInfo>, Failure>> + Send;
+
+    /// Every column of a schema's tables and views, with its table and its
+    /// type, in one round trip: what a search over names reads. None where
+    /// the engine has no such listing, and a search names tables and views
+    /// only.
+    fn columns(
+        &self,
+        schema: &str,
+    ) -> impl Future<Output = Result<Option<Vec<ColumnEntry>>, Failure>> + Send;
 
     fn describe(
         &self,

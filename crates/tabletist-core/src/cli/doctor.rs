@@ -1,0 +1,432 @@
+//! `tabletist doctor`: whether the command line can read through the
+//! running app, and what to do where it cannot. It reads the settings and
+//! the administrator's policy and asks the app how many connections the
+//! caller may use. It opens no database, reads no password, connects to
+//! nothing but the app's own endpoint, writes no file, and prints no key:
+//! it can run with the app closed, and runs the same for Settings' Test
+//! command line.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use serde::{Deserialize, Serialize};
+use tabletist_access::wire::{self, Request, Response};
+
+use super::{Failed, Format, Outcome, exit};
+
+/// The version of the report's shape: a field taken away or changed in
+/// meaning is a new one.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// What the report comes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// The app answers, and the caller may use at least one connection.
+    Ready,
+    /// The app answers, and no connection is open to programmatic access.
+    NoConnections,
+    /// The settings turn programmatic access off.
+    AccessOff,
+    /// The administrator's policy turns it off.
+    PolicyOff,
+    /// Nothing answers: the app is not running.
+    NotRunning,
+    /// The app answers in a protocol this command line does not speak.
+    Incompatible,
+    /// Something answered, and not as the app does.
+    Unreachable,
+}
+
+impl Status {
+    /// The command's exit code: 0 when ready, 4 with nothing to use, 3
+    /// with nothing to ask.
+    pub fn exit_code(self) -> u8 {
+        match self {
+            Self::Ready => exit::OK,
+            Self::NoConnections => exit::UNKNOWN,
+            Self::AccessOff
+            | Self::PolicyOff
+            | Self::NotRunning
+            | Self::Incompatible
+            | Self::Unreachable => exit::UNAVAILABLE,
+        }
+    }
+}
+
+/// What the app said, where it answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct App {
+    /// Whether it answered at its endpoint and proved it holds its key.
+    pub reached: bool,
+    /// Its version, where it said it.
+    pub version: Option<String>,
+    /// How many connections the caller may use, where it said.
+    pub connections: Option<usize>,
+    /// Why it could not be asked: the command line's error code.
+    pub problem: Option<String>,
+}
+
+/// Everything the doctor found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    pub schema_version: u32,
+    pub status: Status,
+    /// This command line's version.
+    pub version: String,
+    /// The system and the processor, as Rust names them.
+    pub platform: String,
+    /// Where this program is, where the system says.
+    pub executable: Option<String>,
+    /// The protocol and revision this command line speaks.
+    pub protocol: u32,
+    pub revision: u32,
+    /// Whether the settings allow programmatic access: None where they
+    /// could not be read.
+    pub access_enabled: Option<bool>,
+    /// Whether the administrator's policy allows it.
+    pub policy_allows: bool,
+    pub app: App,
+    /// What the person can do, in order.
+    pub actions: Vec<String>,
+}
+
+/// What the doctor reads, apart from what it asks the app: for tests.
+#[derive(Debug, Clone)]
+pub struct Places {
+    pub settings: PathBuf,
+    pub managed: Option<PathBuf>,
+    pub endpoint: PathBuf,
+}
+
+impl Places {
+    /// The app's own.
+    pub fn discover() -> Self {
+        let dirs = crate::paths::AppDirs::discover();
+        Self {
+            settings: dirs.settings_file(),
+            managed: dirs.managed.clone(),
+            endpoint: dirs.agents_dir(),
+        }
+    }
+}
+
+/// Whether `settings.toml` turns programmatic access on: its `[mcp]
+/// enabled`, the name it had when MCP was the only way in. Off where the
+/// file or the key is not there, as the app has it. None where the file
+/// could not be read: nothing of it is changed or put aside here, as the
+/// app does with a file it cannot read.
+pub fn access_enabled(settings: &Path) -> Option<bool> {
+    let text = match std::fs::read_to_string(settings) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(false),
+        Err(_) => return None,
+    };
+    let table: toml::Table = toml::from_str(&text).ok()?;
+    match table.get("mcp").and_then(|mcp| mcp.get("enabled")) {
+        Some(toml::Value::Boolean(on)) => Some(*on),
+        Some(_) => None,
+        None => Some(false),
+    }
+}
+
+/// Finds what it can, and asks the app at `places.endpoint`.
+pub async fn examine(places: &Places) -> Report {
+    let access_enabled = access_enabled(&places.settings);
+    let policy_allows = crate::managed::Managed::load(places.managed.as_deref()).server_allowed();
+    let asked = super::ask(&places.endpoint, &Request::Status).await;
+    let app = match asked {
+        Outcome::Answered(response) => match *response {
+            Response::Status {
+                version,
+                connections,
+            } => App {
+                reached: true,
+                version: Some(version),
+                connections: Some(connections),
+                problem: None,
+            },
+            Response::Refused { code, .. } => App {
+                reached: true,
+                version: None,
+                connections: None,
+                problem: Some(code),
+            },
+            _ => App {
+                reached: true,
+                version: None,
+                connections: None,
+                problem: Some("transport".to_owned()),
+            },
+        },
+        Outcome::Failed(Failed { code, .. }) => App {
+            reached: false,
+            version: None,
+            connections: None,
+            problem: Some(code),
+        },
+        Outcome::Interrupted => App {
+            reached: false,
+            version: None,
+            connections: None,
+            problem: Some("cancelled".to_owned()),
+        },
+    };
+    let status = status(access_enabled, policy_allows, &app);
+    let mut report = Report {
+        schema_version: SCHEMA_VERSION,
+        status,
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+        executable: std::env::current_exe()
+            .ok()
+            .map(|path| path.display().to_string()),
+        protocol: wire::PROTOCOL,
+        revision: wire::REVISION,
+        access_enabled,
+        policy_allows,
+        app,
+        actions: Vec::new(),
+    };
+    report.actions = actions(&report);
+    report
+}
+
+/// What the findings come to.
+fn status(access: Option<bool>, policy_allows: bool, app: &App) -> Status {
+    if let Some(connections) = app.connections {
+        return match connections {
+            0 => Status::NoConnections,
+            _ => Status::Ready,
+        };
+    }
+    match app.problem.as_deref() {
+        Some("app_too_old" | "app_too_new") => Status::Incompatible,
+        Some("not_running") if !policy_allows => Status::PolicyOff,
+        Some("not_running") if access == Some(false) => Status::AccessOff,
+        Some("not_running") => Status::NotRunning,
+        _ => Status::Unreachable,
+    }
+}
+
+/// What the person can do about `report`.
+fn actions(report: &Report) -> Vec<String> {
+    let mut actions = Vec::new();
+    match report.status {
+        Status::Ready => {}
+        Status::NoConnections => actions.push(
+            "Open a connection to programmatic access: in Tabletist, edit it, and set its \
+             Agents access to Read."
+                .to_owned(),
+        ),
+        Status::AccessOff => actions
+            .push("Turn on Allow programmatic access in Tabletist's Settings › Agents.".to_owned()),
+        Status::PolicyOff => actions.push(
+            "Your administrator's policy turns programmatic access off: ask your administrator."
+                .to_owned(),
+        ),
+        Status::NotRunning => actions.push("Open Tabletist, and keep it open.".to_owned()),
+        Status::Incompatible => actions.push(
+            "Run the tabletist program that came with the app that is running, or update \
+             Tabletist and open it again."
+                .to_owned(),
+        ),
+        Status::Unreachable => actions.push(
+            "Quit Tabletist and open it again. If it goes on, see \
+             https://igor.works/tabletist/command-line/#troubleshooting."
+                .to_owned(),
+        ),
+    }
+    if report.access_enabled.is_none() {
+        actions.push(
+            "Tabletist's settings.toml could not be read: open Tabletist to see why.".to_owned(),
+        );
+    }
+    if let Some(app) = &report.app.version
+        && app != &report.version
+    {
+        actions.push(format!(
+            "This command line is {} and the app is {app}: use the one that came with the app.",
+            report.version
+        ));
+    }
+    actions
+}
+
+/// A report as text, for a person.
+pub fn text(report: &Report) -> String {
+    let yes = |said: bool| if said { "yes" } else { "no" };
+    let mut lines = vec![
+        format!("status          {}", status_word(report.status)),
+        format!("version         {}", report.version),
+        format!("platform        {}", report.platform),
+        format!(
+            "executable      {}",
+            report.executable.as_deref().unwrap_or("unknown")
+        ),
+        format!("protocol        {}.{}", report.protocol, report.revision),
+        format!(
+            "access          {}",
+            match report.access_enabled {
+                Some(on) => yes(on),
+                None => "unknown (settings.toml could not be read)",
+            }
+        ),
+        format!("policy allows   {}", yes(report.policy_allows)),
+        format!("app reached     {}", yes(report.app.reached)),
+    ];
+    if let Some(version) = &report.app.version {
+        lines.push(format!("app version     {version}"));
+    }
+    if let Some(connections) = report.app.connections {
+        lines.push(format!("connections     {connections}"));
+    }
+    if let Some(problem) = &report.app.problem {
+        lines.push(format!("problem         {problem}"));
+    }
+    for action in &report.actions {
+        lines.push(format!("action          {action}"));
+    }
+    lines.join("\n")
+}
+
+/// The status as a word.
+fn status_word(status: Status) -> &'static str {
+    match status {
+        Status::Ready => "ready",
+        Status::NoConnections => "no connections open to programmatic access",
+        Status::AccessOff => "programmatic access is off",
+        Status::PolicyOff => "programmatic access is off by the administrator's policy",
+        Status::NotRunning => "Tabletist is not running",
+        Status::Incompatible => "the app speaks another version of the protocol",
+        Status::Unreachable => "Tabletist could not be reached",
+    }
+}
+
+/// Runs `tabletist doctor`, writing `format` (JSON or text), and ends with
+/// the status's code.
+pub fn main(format: Format, places: Places) -> ExitCode {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            let failed = Failed::new("internal", format!("could not start: {error}"));
+            return super::failed(format, &failed);
+        }
+    };
+    let report = runtime.block_on(examine(&places));
+    runtime.shutdown_background();
+    let written = match format {
+        Format::Json | Format::Jsonl => serde_json::to_string(&report).unwrap_or_default(),
+        Format::Table | Format::Csv => text(&report),
+    };
+    let mut stdout = std::io::stdout().lock();
+    // A reader that went away is no failure.
+    let _ = writeln!(stdout, "{written}");
+    let _ = stdout.flush();
+    ExitCode::from(report.status.exit_code())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn places(dir: &Path) -> Places {
+        Places {
+            settings: dir.join("settings.toml"),
+            managed: Some(dir.join("managed.toml")),
+            endpoint: dir.join("agents"),
+        }
+    }
+
+    #[test]
+    fn the_setting_is_read_and_nothing_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings.toml");
+        assert_eq!(access_enabled(&settings), Some(false));
+        std::fs::write(&settings, "[mcp]\nenabled = true\nlog_days = 30\n").unwrap();
+        assert_eq!(access_enabled(&settings), Some(true));
+        std::fs::write(&settings, "[mcp]\nlog_days = 30\n").unwrap();
+        assert_eq!(access_enabled(&settings), Some(false));
+        // A file the app would put aside is left where it is.
+        std::fs::write(&settings, "[mcp\nenabled = true").unwrap();
+        assert_eq!(access_enabled(&settings), None);
+        assert_eq!(
+            std::fs::read_to_string(&settings).unwrap(),
+            "[mcp\nenabled = true"
+        );
+        let entries = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(entries, 1, "nothing was put aside or made");
+    }
+
+    #[tokio::test]
+    async fn with_the_app_closed_it_says_what_to_do_and_exits_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let report = examine(&places).await;
+        assert_eq!(report.status, Status::AccessOff);
+        assert_eq!(report.status.exit_code(), 3);
+        assert!(!report.app.reached);
+        assert_eq!(report.app.problem.as_deref(), Some("not_running"));
+        assert!(report.actions[0].contains("Allow programmatic access"));
+
+        std::fs::write(&places.settings, "[mcp]\nenabled = true\n").unwrap();
+        let report = examine(&places).await;
+        assert_eq!(report.status, Status::NotRunning);
+        assert_eq!(report.actions, ["Open Tabletist, and keep it open."]);
+
+        std::fs::write(
+            places.managed.as_ref().unwrap(),
+            "version = 1\n[agents]\nallowed = false\n",
+        )
+        .unwrap();
+        let report = examine(&places).await;
+        assert_eq!(report.status, Status::PolicyOff);
+    }
+
+    #[test]
+    fn each_status_has_its_exit_code() {
+        let codes = [
+            (Status::Ready, 0),
+            (Status::NoConnections, 4),
+            (Status::AccessOff, 3),
+            (Status::PolicyOff, 3),
+            (Status::NotRunning, 3),
+            (Status::Incompatible, 3),
+            (Status::Unreachable, 3),
+        ];
+        for (status, code) in codes {
+            assert_eq!(status.exit_code(), code, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn the_report_names_no_key_and_no_path_of_the_endpoint() {
+        let report = Report {
+            schema_version: SCHEMA_VERSION,
+            status: Status::Ready,
+            version: "0.12.0".into(),
+            platform: "linux-x86_64".into(),
+            executable: Some("/usr/bin/tabletist".into()),
+            protocol: 1,
+            revision: 2,
+            access_enabled: Some(true),
+            policy_allows: true,
+            app: App {
+                reached: true,
+                version: Some("0.12.0".into()),
+                connections: Some(2),
+                problem: None,
+            },
+            actions: Vec::new(),
+        };
+        let json = serde_json::to_string(&report).unwrap();
+        for word in ["key", "mcp.sock", "pipe", "password"] {
+            assert!(!json.contains(word), "{word} in {json}");
+        }
+        assert!(text(&report).starts_with("status          ready"));
+    }
+}

@@ -13,8 +13,8 @@ use std::time::Duration;
 use tabletist_access::{Entry, Failure, Gateway, Listed, Log, Schemas, Session};
 use tabletist_db::agent::{Answer, ColumnName, Hidden, Limits, Read, Source, Sources, Tables};
 use tabletist_db::{
-    Access, ConnectSpec, Connection, Dialect, Error, HostKeys, ObjectInfo, ObjectRef, Secrets,
-    StopFlag, Structure,
+    Access, ColumnEntry, ConnectSpec, Connection, Dialect, Error, HostKeys, ObjectInfo, ObjectRef,
+    Secrets, StopFlag, Structure,
 };
 use tokio::sync::OwnedMutexGuard;
 use tokio_util::sync::CancellationToken;
@@ -44,6 +44,7 @@ struct Inner {
     /// The reads that were begun at the database, and those that were
     /// awaited to their end.
     reads_begun: AtomicUsize,
+    columns_listed: AtomicUsize,
     reads_ended: AtomicUsize,
 }
 
@@ -69,6 +70,7 @@ impl Shop {
                 comments: Mutex::default(),
                 database_times_out: AtomicBool::new(true),
                 reads_begun: AtomicUsize::new(0),
+                columns_listed: AtomicUsize::new(0),
                 reads_ended: AtomicUsize::new(0),
             }),
         };
@@ -176,6 +178,11 @@ impl Shop {
         self.inner.database_times_out.store(false, Ordering::SeqCst);
     }
 
+    /// How many times a session listed a schema's columns.
+    pub fn columns_listed(&self) -> usize {
+        self.inner.columns_listed.load(Ordering::SeqCst)
+    }
+
     pub fn reads_begun(&self) -> usize {
         self.inner.reads_begun.load(Ordering::SeqCst)
     }
@@ -241,6 +248,14 @@ impl Session for ShopSession {
 
     async fn objects(&self, schema: &str) -> Result<Vec<ObjectInfo>, Failure> {
         Ok(self.connection.list_objects(schema).await?)
+    }
+
+    async fn columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>, Failure> {
+        self.shop
+            .inner
+            .columns_listed
+            .fetch_add(1, Ordering::SeqCst);
+        Ok(self.connection.list_columns(schema).await?)
     }
 
     async fn describe(&self, object: &ObjectRef) -> Result<Structure, Failure> {

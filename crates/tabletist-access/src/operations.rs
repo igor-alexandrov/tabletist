@@ -515,7 +515,12 @@ pub fn kept(text: &str) -> String {
 /// Opens `listed`'s session, reads what it hides and masks and checks the
 /// settings against the database, then does `work`, all within the
 /// connection's time.
-async fn discover<G, T, F>(gateway: &G, stop: &Stop, listed: &Listed, work: F) -> Result<T, Refused>
+pub(crate) async fn discover<G, T, F>(
+    gateway: &G,
+    stop: &Stop,
+    listed: &Listed,
+    work: F,
+) -> Result<T, Refused>
 where
     G: Gateway,
     F: AsyncFnOnce(&G::Session, &Hidden) -> Result<T, Failure>,
@@ -1144,6 +1149,13 @@ mod tests {
                     estimated_rows: None,
                 })
                 .to_vec())
+        }
+
+        async fn columns(
+            &self,
+            _schema: &str,
+        ) -> Result<Option<Vec<tabletist_db::ColumnEntry>>, Failure> {
+            Ok(None)
         }
 
         async fn describe(&self, _object: &ObjectRef) -> Result<Structure, Failure> {

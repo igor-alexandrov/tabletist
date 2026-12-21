@@ -1,4 +1,4 @@
-//! `tabletist connections`, `schemas`, `tables`, `describe`,
+//! `tabletist connections`, `schemas`, `tables`, `describe`, `search`,
 //! `capabilities` and `query`: the connections agents may use, from a
 //! terminal or a script.
 //!
@@ -13,6 +13,7 @@
 //! answer and nothing else; why a command failed goes to stderr, and its
 //! exit code says what kind of failure it was ([`exit`]).
 
+pub mod doctor;
 pub mod output;
 
 use std::io::{IsTerminal, Write};
@@ -56,7 +57,7 @@ pub mod exit {
     /// What was asked is not a command (clap's own code for it), or a
     /// value it takes is wrong.
     pub const USAGE: u8 = 2;
-    /// Tabletist is not running, agents are off in it, or it could not be
+    /// Tabletist is not running, programmatic access is off in it, or it could not be
     /// reached.
     pub const UNAVAILABLE: u8 = 3;
     /// No connection, schema or table of that name that the caller may
@@ -74,13 +75,29 @@ pub mod exit {
     pub const CONNECTION: u8 = 9;
     /// Ctrl+C.
     pub const INTERRUPTED: u8 = 130;
+
+    /// Each code and what it means, for `tabletist help --json` and the
+    /// help's own words.
+    pub const ALL: [(u8, &str); 11] = [
+        (OK, "success"),
+        (INTERNAL, "internal"),
+        (USAGE, "invalid arguments"),
+        (UNAVAILABLE, "Tabletist unavailable"),
+        (UNKNOWN, "unknown connection"),
+        (REFUSED, "refused"),
+        (QUERY_FAILED, "query failed"),
+        (TIMEOUT, "timeout"),
+        (CANCELLED, "cancelled"),
+        (CONNECTION, "connection unavailable"),
+        (INTERRUPTED, "interrupted"),
+    ];
 }
 
 /// The exit code of a refusal's or a failure's code.
 pub fn exit_code(code: &str) -> u8 {
     match code {
         "transport" | "internal" => exit::INTERNAL,
-        "invalid_arguments" | "invalid_params" | "too_large" => exit::USAGE,
+        "invalid_arguments" | "invalid_params" | "too_large" | "not_supported" => exit::USAGE,
         "not_running" | "not_proven" | "endpoint_busy" | "no_answer" | "app_too_old"
         | "app_too_new" => exit::UNAVAILABLE,
         "unknown_connection" | "unknown_schema" | "unknown_table" => exit::UNKNOWN,
@@ -330,8 +347,8 @@ fn unreached(unreached: Unreached) -> Failed {
     match unreached {
         Unreached::NotRunning => Failed::new(
             "not_running",
-            "Tabletist is not running, or agents are off in it. Open Tabletist and turn on \
-             agents in Settings, then try again.",
+            "Tabletist is not running, or programmatic access is off in it. Open Tabletist \
+             and turn on Allow programmatic access in Settings › Agents, then try again.",
         ),
         Unreached::Busy => Failed::new("endpoint_busy", crate::endpoint::BUSY),
         Unreached::NotProven => Failed::new(
@@ -342,6 +359,20 @@ fn unreached(unreached: Unreached) -> Failed {
         Unreached::NoAnswer => Failed::new("no_answer", "Tabletist did not answer."),
         // The app's own words: too many agents connected, or stopping.
         Unreached::Refused(said) => Failed::new("endpoint_busy", said),
+    }
+}
+
+/// The revision of the protocol (`wire::REVISION`) that first had
+/// `request`: an app of an older one is not asked it.
+fn needs(request: &Request) -> u32 {
+    match request {
+        Request::Connections
+        | Request::Capabilities { .. }
+        | Request::Schemas { .. }
+        | Request::Tables { .. }
+        | Request::Describe { .. }
+        | Request::Query { .. } => 1,
+        Request::Search { .. } | Request::Status => 2,
     }
 }
 
@@ -357,7 +388,16 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
             Err(why) => return Outcome::Failed(unreached(why)),
         };
     match answer {
-        crate::endpoint::Answer::Cli { protocol } if protocol == wire::PROTOCOL => {}
+        crate::endpoint::Answer::Cli { protocol, revision }
+            if protocol == wire::PROTOCOL && revision < needs(request) =>
+        {
+            return Outcome::Failed(Failed::new(
+                "app_too_old",
+                "The Tabletist that is running is older than this command, and cannot answer \
+                 it. Update Tabletist, or quit it and open it again after an update.",
+            ));
+        }
+        crate::endpoint::Answer::Cli { protocol, .. } if protocol == wire::PROTOCOL => {}
         crate::endpoint::Answer::Cli { .. } => {
             return Outcome::Failed(Failed::new(
                 "app_too_new",
@@ -425,6 +465,34 @@ async fn ask(_dir: &Path, _request: &Request) -> Outcome {
 mod tests {
     use super::*;
 
+    /// An app of the first revision is asked what it knows, and never a
+    /// search or a status, which it would refuse as a request it cannot
+    /// read.
+    #[test]
+    fn a_request_says_the_revision_it_needs() {
+        let asked = tabletist_access::search::Asked {
+            pattern: "order".into(),
+            ..Default::default()
+        };
+        assert_eq!(needs(&Request::Connections), 1);
+        assert_eq!(
+            needs(&Request::Describe {
+                connection: "Bookshop".into(),
+                table: "orders".into(),
+            }),
+            1
+        );
+        assert_eq!(
+            needs(&Request::Search {
+                connection: "Bookshop".into(),
+                asked,
+            }),
+            2
+        );
+        assert_eq!(needs(&Request::Status), 2);
+        const { assert!(wire::REVISION >= 2) };
+    }
+
     #[test]
     fn each_kind_of_failure_has_its_exit_code() {
         let cases = [
@@ -451,6 +519,7 @@ mod tests {
             ("server_stopped", 8),
             ("connection_unavailable", 9),
             ("busy", 9),
+            ("not_supported", 2),
         ];
         for (code, exit) in cases {
             assert_eq!(exit_code(code), exit, "{code}");

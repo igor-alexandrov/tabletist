@@ -22,6 +22,7 @@ mod log;
 pub mod operations;
 mod refusal;
 pub mod requests;
+pub mod search;
 mod service;
 mod stop;
 pub mod wire;

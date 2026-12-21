@@ -11,6 +11,7 @@
 use std::io::{self, Write};
 
 use serde_json::{Map, Value as Json, json};
+use tabletist_access::search::{Columns, Found, Match};
 use tabletist_access::wire::Response;
 use tabletist_access::{
     Cell, ConnectionInfo, Cut, Guard, Kind, MAX_ANSWER_BYTES, MAX_CELL_CHARS, Object, Rows,
@@ -48,6 +49,14 @@ pub fn write(
         Response::Tables { schema, tables } => tables_out(schema, tables, format, style, out),
         Response::Described { table } => described_out(table, format, style, out, notes),
         Response::Rows { rows } => rows_out(rows, format, style, out, notes),
+        Response::Found { found } => found_out(found, format, style, out, notes),
+        Response::Status {
+            version,
+            connections,
+        } => document(
+            out,
+            &json!({ "version": version, "connections": connections }),
+        ),
         // The caller reports a refusal on stderr: nothing for stdout.
         Response::Refused { .. } => Ok(()),
     }
@@ -369,6 +378,128 @@ fn tables_out(
                 .collect();
             grid(out, &["name", "kind", "rows", "notes"], rows, style)?;
             footer(out, &count(tables.len(), "table", "tables"), style)
+        }
+    }
+}
+
+/// A match as JSON: its schema, table and kind, and a column's name,
+/// type and masking where it is one.
+fn match_json(found: &Match) -> Json {
+    serde_json::to_value(found).unwrap_or(Json::Null)
+}
+
+/// What a search found: the matches, and whether they are all of it.
+fn found_out(
+    found: &Found,
+    format: Format,
+    style: Style,
+    out: &mut dyn Write,
+    notes: &mut dyn Write,
+) -> io::Result<()> {
+    let columns = match found.columns {
+        Columns::Searched => "searched",
+        Columns::NotAsked => "not_asked",
+        Columns::NotSupported => "not_supported",
+    };
+    // What the matches leave out, in words, for where JSON has no room.
+    let mut caveats = Vec::new();
+    if found.truncated {
+        caveats.push(
+            "More matched than the limit: narrow the pattern, name a --schema, or raise \
+             --limit."
+                .to_owned(),
+        );
+    }
+    if found.schemas_left_out {
+        caveats.push(format!(
+            "Only the first {} schemas were searched: name one with --schema.",
+            tabletist_access::search::MAX_SCHEMAS
+        ));
+    }
+    if found.columns == Columns::NotSupported {
+        caveats.push(
+            "This connection's engine cannot be searched for columns: only tables and views \
+             were."
+                .to_owned(),
+        );
+    }
+    match format {
+        Format::Json => document(
+            out,
+            &json!({
+                "matches": found.matches.iter().map(match_json).collect::<Vec<_>>(),
+                "truncated": found.truncated,
+                "schemas_left_out": found.schemas_left_out,
+                "columns": columns,
+            }),
+        ),
+        Format::Jsonl => {
+            found
+                .matches
+                .iter()
+                .try_for_each(|found| line(out, &match_json(found)))?;
+            line(
+                out,
+                &json!({
+                    "truncated": found.truncated,
+                    "schemas_left_out": found.schemas_left_out,
+                    "columns": columns,
+                }),
+            )
+        }
+        Format::Csv => {
+            csv_row(
+                out,
+                ["schema", "table", "kind", "column", "type", "masked"].map(Some),
+            )?;
+            found.matches.iter().try_for_each(|found| {
+                csv_row(
+                    out,
+                    [
+                        Some(found.schema.as_str()),
+                        Some(found.table.as_str()),
+                        Some(found.kind.as_str()),
+                        found.column.as_deref(),
+                        found.type_name.as_deref(),
+                        Some(yes(found.masked)),
+                    ],
+                )
+            })?;
+            caveats
+                .iter()
+                .try_for_each(|caveat| writeln!(notes, "tabletist: {caveat}"))
+        }
+        Format::Table => {
+            let rows = found
+                .matches
+                .iter()
+                .map(|found| {
+                    let note = match found.masked {
+                        true => "masked",
+                        false => "",
+                    };
+                    vec![
+                        Shown::text(&found.schema),
+                        Shown::text(&found.table),
+                        Shown::text(&found.kind),
+                        Shown::text(found.column.as_deref().unwrap_or("")),
+                        Shown::text(found.type_name.as_deref().unwrap_or("")),
+                        Shown::text(note),
+                    ]
+                })
+                .collect();
+            grid(
+                out,
+                &["schema", "table", "kind", "column", "type", "notes"],
+                rows,
+                style,
+            )?;
+            let mut said = count(found.matches.len(), "match", "matches");
+            for caveat in &caveats {
+                said.push_str(". ");
+                said.push_str(caveat.trim_end_matches('.'));
+            }
+            footer(out, &said, style)
         }
     }
 }

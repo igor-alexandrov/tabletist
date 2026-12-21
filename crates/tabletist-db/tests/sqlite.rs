@@ -4333,3 +4333,27 @@ SELECT p.name AS publisher, count(*) AS covers
         tabletist_db::plan::ResultPlan::None
     );
 }
+
+#[tokio::test]
+async fn a_schemas_columns_are_listed_in_one_query_with_their_types() {
+    let (connection, _dir) = fixture().await;
+    let columns = connection.list_columns("main").await.unwrap().unwrap();
+    let users: Vec<(&str, &str)> = columns
+        .iter()
+        .filter(|column| column.table == "users")
+        .map(|column| (column.name.as_str(), column.type_name.as_str()))
+        .collect();
+    assert_eq!(users[0], ("id", "INTEGER"));
+    assert_eq!(users[1], ("email", "TEXT"));
+    // A view's columns are listed too, and the tables are in order.
+    assert!(
+        columns
+            .iter()
+            .any(|column| column.table == "active_users" && column.name == "email")
+    );
+    let tables: Vec<&str> = columns.iter().map(|column| column.table.as_str()).collect();
+    let mut sorted = tables.clone();
+    sorted.sort_unstable();
+    assert_eq!(tables, sorted);
+    assert!(!tables.iter().any(|table| table.starts_with("sqlite_")));
+}

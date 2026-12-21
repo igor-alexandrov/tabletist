@@ -414,6 +414,12 @@ impl<G: Gateway> Service<G> {
             // Stopped, or gone, before it asked: nothing to answer.
             None | Some(Ok(Ok(None))) => None,
             Some(Ok(Ok(Some(line)))) => match serde_json::from_slice::<wire::Request>(&line) {
+                // Asks no database and reads nothing of one: not a call,
+                // and not in the log.
+                Ok(wire::Request::Status) => Some(wire::Response::Status {
+                    version: self.version().to_owned(),
+                    connections: self.inner.gateway.connections().len(),
+                }),
                 Ok(request) => {
                     // Its end, or anything more it sends, is that it is gone.
                     let gone = CancellationToken::new();

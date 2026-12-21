@@ -19,11 +19,12 @@ use crate::agent::{
 };
 use crate::script::{cancelled_commit, cleanup_failed};
 use crate::{
-    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta,
-    ColumnOrigin, Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage, MAX_LISTED,
-    Named, ObjectInfo, ObjectKind, ObjectRef, Origin, ReferencingKey, Result, ResultTable, RowPage,
-    RowQuery, ScriptEnd, ScriptMode, ScriptOutcome, StatementOutcome, StatementResult, StopFlag,
-    Structure, TableOrigin, Value, ValueKind, WriteOutcome, column_class,
+    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnEntry, ColumnInfo, ColumnMeta,
+    ColumnOrigin, Ddl, Dialect, Error, ForeignKeyInfo, IndexInfo, Lookup, LookupPage,
+    MAX_COLUMNS_LISTED, MAX_LISTED, Named, ObjectInfo, ObjectKind, ObjectRef, Origin,
+    ReferencingKey, Result, ResultTable, RowPage, RowQuery, ScriptEnd, ScriptMode, ScriptOutcome,
+    StatementOutcome, StatementResult, StopFlag, Structure, TableOrigin, Value, ValueKind,
+    WriteOutcome, column_class,
 };
 
 mod fence;
@@ -1234,6 +1235,35 @@ impl Adapter for Conn {
                 .collect::<std::result::Result<Vec<_>, _>>()
                 .map_err(map_error)?;
             Ok(objects)
+        })
+        .await
+    }
+
+    /// Each table's and view's `pragma_table_info`, in the order
+    /// `list_objects` lists them.
+    async fn list_columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
+        let sql = format!(
+            "SELECT m.name, p.name, p.type FROM {}.sqlite_master AS m \
+             JOIN pragma_table_info(m.name, ?1) AS p \
+             WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
+             ORDER BY m.name, p.cid LIMIT {MAX_COLUMNS_LISTED}",
+            crate::Dialect::Sqlite.quote_ident(schema)
+        );
+        let schema = schema.to_owned();
+        self.run(move |connection| {
+            let mut statement = connection.prepare(&sql).map_err(map_error)?;
+            let columns = statement
+                .query_map([schema.as_str()], |row| {
+                    Ok(ColumnEntry {
+                        table: text(row, 0)?,
+                        name: text(row, 1)?,
+                        type_name: text(row, 2)?,
+                    })
+                })
+                .map_err(map_error)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(map_error)?;
+            Ok(Some(columns))
         })
         .await
     }

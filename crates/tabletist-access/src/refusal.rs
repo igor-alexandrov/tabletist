@@ -31,6 +31,9 @@ pub mod code {
     /// A table the caller may not read (the command line's: the check's
     /// own word for it).
     pub const TABLE_HIDDEN: &str = "table_hidden";
+    /// Something the connection's engine cannot do, such as a search for
+    /// columns where it lists none together (the command line's).
+    pub const NOT_SUPPORTED: &str = "not_supported";
 }
 
 /// A call that was not answered.

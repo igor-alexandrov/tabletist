@@ -126,6 +126,19 @@ async fn answer<G: Gateway>(
             let rows = operations::read(gateway, stop, &listed, sql, params, *asked, note).await?;
             Ok(Response::Rows { rows })
         }
+        Request::Search { connection, asked } => {
+            let listed = find(connection)?;
+            note.request = Some(kept(&asked.pattern));
+            let found = crate::search::search(gateway, stop, &listed, asked).await?;
+            note.rows = Some(found.matches.len() as u64);
+            Ok(Response::Found { found })
+        }
+        // The service answers it before any session: here only for a
+        // caller that runs requests itself.
+        Request::Status => Ok(Response::Status {
+            version: String::new(),
+            connections: gateway.connections().len(),
+        }),
     }
 }
 

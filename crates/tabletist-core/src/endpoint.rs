@@ -114,12 +114,23 @@ pub enum Answer {
     /// The session begins with the next byte.
     Ok,
     /// To a command line ([`Client::Cli`]): the session begins with the
-    /// next byte, and speaks `protocol` (`tabletist_access::wire::PROTOCOL`).
-    /// An app older than the command line answers [`Answer::Ok`] instead.
-    Cli { protocol: u32 },
+    /// next byte, and speaks `protocol` (`tabletist_access::wire::PROTOCOL`)
+    /// at `revision` (`wire::REVISION`), which an app that said none
+    /// answers at 1. An app older than the command line answers
+    /// [`Answer::Ok`] instead.
+    Cli {
+        protocol: u32,
+        #[serde(default = "first_revision")]
+        revision: u32,
+    },
     /// It does not, and why, for the person: the relay passes it on to the
     /// agent.
     Refused(String),
+}
+
+/// The revision of an app that names none.
+fn first_revision() -> u32 {
+    1
 }
 
 /// The relay's proof that it holds the key, for the app's challenge, and
@@ -454,6 +465,26 @@ mod tests {
         other[63] = if other[63] == b'0' { b'1' } else { b'0' };
         assert!(!same_key(&String::from_utf8(other).unwrap(), &key));
         assert!(!same_key("", &key));
+    }
+
+    /// An app of the first revision says no revision; one of this says
+    /// its own, which an older command line ignores.
+    #[test]
+    fn an_answer_without_a_revision_is_the_first() {
+        let old: Answer = serde_json::from_str(r#"{"cli":{"protocol":1}}"#).unwrap();
+        assert_eq!(
+            old,
+            Answer::Cli {
+                protocol: 1,
+                revision: 1
+            }
+        );
+        let new = serde_json::to_string(&Answer::Cli {
+            protocol: 1,
+            revision: 2,
+        })
+        .unwrap();
+        assert_eq!(new, r#"{"cli":{"protocol":1,"revision":2}}"#);
     }
 
     #[test]

@@ -27,9 +27,9 @@ use gcp_bigquery_client::model::table_row::TableRow;
 use crate::adapter::Adapter;
 use crate::agent::{Catalog, ColumnName, Limits, Param, Read, Sources};
 use crate::{
-    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnInfo, ColumnMeta, ConnectSpec,
-    Ddl, Dialect, Error, FilterOp, Lookup, LookupPage, MAX_LISTED, ObjectInfo, ObjectKind,
-    ObjectRef, Result, RowPage, RowQuery, ScriptMode, ScriptOutcome, StatementOutcome,
+    Access, CancelHandle, CancelInner, ChangeSet, ColumnClass, ColumnEntry, ColumnInfo, ColumnMeta,
+    ConnectSpec, Ddl, Dialect, Error, FilterOp, Lookup, LookupPage, MAX_LISTED, ObjectInfo,
+    ObjectKind, ObjectRef, Result, RowPage, RowQuery, ScriptMode, ScriptOutcome, StatementOutcome,
     StatementResult, StopFlag, Structure, Value, ValueKind, WriteOutcome,
 };
 
@@ -625,6 +625,12 @@ impl Adapter for Conn {
                 None => return Ok(names),
             }
         }
+    }
+
+    /// None: a dataset's columns are its tables' schemas, read one table
+    /// at a time.
+    async fn list_columns(&self, _schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
+        Ok(None)
     }
 
     /// The dataset's tables and views, as objects.

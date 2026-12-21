@@ -428,6 +428,7 @@ async fn greet<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         endpoint::Client::Cli => (
             Answer::Cli {
                 protocol: tabletist_access::wire::PROTOCOL,
+                revision: tabletist_access::wire::REVISION,
             },
             Transport::Cli,
         ),
