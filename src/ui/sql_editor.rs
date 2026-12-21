@@ -446,11 +446,20 @@ fn toolbar(
         tabletist_db::plan::Explain::Estimate
     };
     let explain_face = look.label(&explain_button::name(explain).say(locale));
-    let explain_hover = if menu {
-        gettext(locale, "Explain the statement at the cursor")
-    } else {
-        // Translators: the hover text of SQLite's Explain button.
-        gettext(locale, "SQLite's query plan: nothing runs")
+    // Each engine's own words, so that a new one decides its own.
+    let explain_hover = match workspace.plan_engine() {
+        Some(tabletist_db::plan::Engine::Sqlite) => {
+            // Translators: the hover text of SQLite's Explain button.
+            gettext(locale, "SQLite's query plan: nothing runs")
+        }
+        // MariaDB has no button yet (#476's step 2), nor has a session
+        // whose plans are not read.
+        Some(
+            tabletist_db::plan::Engine::Postgres
+            | tabletist_db::plan::Engine::MySql
+            | tabletist_db::plan::Engine::MariaDb,
+        )
+        | None => gettext(locale, "Explain the statement at the cursor"),
     };
     let bar = Bar {
         tab,
