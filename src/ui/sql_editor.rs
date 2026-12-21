@@ -452,8 +452,8 @@ fn toolbar(
             // Translators: the hover text of SQLite's Explain button.
             gettext(locale, "SQLite's query plan: nothing runs")
         }
-        // PostgreSQL's, MySQL's and MariaDB's; DuckDB has no button yet
-        // (#477's step 2), nor has a session whose plans are not read.
+        // PostgreSQL's, MySQL's, MariaDB's and DuckDB's; a session whose
+        // plans are not read has no button.
         Some(
             tabletist_db::plan::Engine::Postgres
             | tabletist_db::plan::Engine::MySql

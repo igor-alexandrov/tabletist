@@ -1,8 +1,9 @@
 //! The statement the Explain button sends: the one at the caret, wrapped
 //! in PostgreSQL's `EXPLAIN`, MySQL's `EXPLAIN FORMAT=TREE` / `EXPLAIN
 //! ANALYZE`, MariaDB's `EXPLAIN FORMAT=JSON` / `ANALYZE FORMAT=JSON` or
-//! SQLite's `EXPLAIN QUERY PLAN`, and where an error the server places in
-//! what was sent falls in the statement the editor holds.
+//! DuckDB's `EXPLAIN (FORMAT JSON)` or SQLite's `EXPLAIN QUERY PLAN`, and
+//! where an error the server places in what was sent falls in the
+//! statement the editor holds.
 
 use super::Engine;
 use crate::Dialect;
@@ -25,8 +26,9 @@ impl Explain {
     /// as text, never `FORMAT JSON`: Raw shows the engine's own words (the
     /// spec's Decision 7). MySQL's estimates are `FORMAT=TREE`, the tree
     /// its `EXPLAIN ANALYZE` writes. MariaDB's text `EXPLAIN` is a table,
-    /// so both of its are JSON. SQLite has its query plan alone, and no
-    /// Explain analyze.
+    /// so both of its are JSON. DuckDB's are JSON too: its text is a
+    /// drawing of boxes, and its Raw board shows the JSON (#477). SQLite
+    /// has its query plan alone, and no Explain analyze.
     pub fn prefix(self, engine: Engine) -> Option<&'static str> {
         match (engine, self) {
             (Engine::Postgres, Self::Analyze) => Some("EXPLAIN (ANALYZE, BUFFERS) "),
@@ -35,10 +37,10 @@ impl Explain {
             (Engine::MySql, Self::Estimate) => Some("EXPLAIN FORMAT=TREE "),
             (Engine::MariaDb, Self::Analyze) => Some("ANALYZE FORMAT=JSON "),
             (Engine::MariaDb, Self::Estimate) => Some("EXPLAIN FORMAT=JSON "),
+            (Engine::DuckDb, Self::Analyze) => Some("EXPLAIN (ANALYZE, FORMAT JSON) "),
+            (Engine::DuckDb, Self::Estimate) => Some("EXPLAIN (FORMAT JSON) "),
             (Engine::Sqlite, Self::Estimate) => Some("EXPLAIN QUERY PLAN "),
             (Engine::Sqlite, Self::Analyze) => None,
-            // DuckDB's button is #477's second step.
-            (Engine::DuckDb, _) => None,
         }
     }
 
@@ -54,8 +56,8 @@ impl Explain {
 }
 
 /// Whether the Explain button has Explain analyze for `engine`, and so
-/// two modes and a menu of them: PostgreSQL's, MySQL's and MariaDB's.
-/// SQLite's button has one mode, Explain.
+/// two modes and a menu of them: PostgreSQL's, MySQL's, MariaDB's and
+/// DuckDB's. SQLite's button has one mode, Explain.
 pub fn analyzes(engine: Engine) -> bool {
     Explain::Analyze.prefix(engine).is_some()
 }
@@ -162,6 +164,7 @@ mod tests {
         assert!(analyzes(Engine::Postgres));
         assert!(analyzes(Engine::MySql));
         assert!(analyzes(Engine::MariaDb));
+        assert!(analyzes(Engine::DuckDb));
         assert!(!analyzes(Engine::Sqlite));
     }
 
@@ -178,6 +181,30 @@ mod tests {
             Explain::Analyze.in_statement(Engine::MySql, "EXPLAIN ANALYZE ".len() + 1),
             Some(1)
         );
+    }
+
+    #[test]
+    fn duckdb_is_asked_for_its_json() {
+        let all = statements(Dialect::DuckDb, "SELECT 1;\nFROM orders SELECT count(*);");
+        let statement = statement_at(&all, 12).cloned().unwrap();
+        let estimate = explained(Engine::DuckDb, &statement, Explain::Estimate).unwrap();
+        assert_eq!(
+            estimate.text,
+            "EXPLAIN (FORMAT JSON) FROM orders SELECT count(*)"
+        );
+        assert_eq!(estimate.range, statement.range);
+        let analyze = explained(Engine::DuckDb, &statement, Explain::Analyze).unwrap();
+        assert_eq!(
+            analyze.text,
+            "EXPLAIN (ANALYZE, FORMAT JSON) FROM orders SELECT count(*)"
+        );
+        let prefix = "EXPLAIN (ANALYZE, FORMAT JSON) ".chars().count();
+        assert_eq!(
+            Explain::Analyze.in_statement(Engine::DuckDb, prefix + 1),
+            Some(1)
+        );
+        // What it sends is read as DuckDB's own EXPLAIN, not run again.
+        assert!(is_explain(Engine::DuckDb, Dialect::DuckDb, &analyze.text));
     }
 
     #[test]

@@ -690,6 +690,40 @@ fn runs_a_comment(tokens: &[Token]) -> bool {
         .any(|token| token.kind == TokenKind::ExecutableComment)
 }
 
+/// The first word of the statement a DuckDB `EXPLAIN` explains: after
+/// `EXPLAIN`, an `ANALYZE` and one list of options in brackets, in either
+/// order. `None` where there is no such word, as in a bracket left open.
+fn explained_first_word(statement: &str, tokens: &[Token]) -> Option<String> {
+    let mut code = tokens
+        .iter()
+        .filter(|token| !matches!(token.kind, TokenKind::Whitespace | TokenKind::Comment));
+    if word_of(statement, code.next()?).as_deref() != Some("EXPLAIN") {
+        return None;
+    }
+    let (mut analyze, mut options) = (false, false);
+    loop {
+        let token = code.next()?;
+        let text = &statement[token.range.clone()];
+        let word = word_of(statement, token);
+        match word.as_deref() {
+            Some("ANALYZE" | "ANALYSE") if !analyze => analyze = true,
+            Some(_) => return word,
+            None if text == "(" && !options => {
+                options = true;
+                let mut depth = 1usize;
+                while depth > 0 {
+                    match &statement[code.next()?.range.clone()] {
+                        "(" => depth += 1,
+                        ")" => depth -= 1,
+                        _ => {}
+                    }
+                }
+            }
+            None => return None,
+        }
+    }
+}
+
 /// The word a token spells, if it is a keyword or a name.
 fn word_of(text: &str, token: &Token) -> Option<String> {
     word_text(text, token).map(str::to_ascii_uppercase)
@@ -753,16 +787,30 @@ pub fn refusal(dialect: Dialect, statement: &str) -> Option<String> {
         // database attached or detached, an extension, a file written.
         // An `EXPLAIN ANALYZE` runs the statement it explains: one that
         // names any of them anywhere is refused as that one, whatever the
-        // options between.
+        // options between. But SET and RESET only where they start the
+        // statement explained: an UPDATE's SET is a word of the UPDATE.
         Dialect::DuckDb => {
             let refused = |word: &str| DUCKDB_REFUSED.iter().find(|refused| **refused == word);
             if let Some(first) = refused(word(0)) {
                 return Some((*first).to_owned());
             }
-            if word(0) == "EXPLAIN"
-                && let Some(named) = words.iter().skip(1).find_map(|word| refused(word))
-            {
-                return Some(format!("EXPLAIN {named}"));
+            if word(0) == "EXPLAIN" {
+                let explained = explained_first_word(statement, &tokens);
+                // Where the statement explained cannot be told, every
+                // word counts.
+                let counts = |word: &&String| {
+                    explained.is_none() || !matches!(word.as_str(), "SET" | "RESET")
+                };
+                let named = explained.as_deref().and_then(refused).or_else(|| {
+                    words
+                        .iter()
+                        .skip(1)
+                        .filter(counts)
+                        .find_map(|word| refused(word))
+                });
+                if let Some(named) = named {
+                    return Some(format!("EXPLAIN {named}"));
+                }
             }
         }
         Dialect::Postgres | Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => {}
@@ -3334,6 +3382,22 @@ mod tests {
                 "EXPLAIN COPY",
             ),
             ("explain analyze export database 'out'", "EXPLAIN EXPORT"),
+            // A SET or RESET that is the statement explained.
+            ("EXPLAIN SET threads = 1", "EXPLAIN SET"),
+            (
+                "EXPLAIN (ANALYZE, FORMAT JSON) RESET threads",
+                "EXPLAIN RESET",
+            ),
+            ("EXPLAIN ANALYZE SET VARIABLE x = 1", "EXPLAIN SET"),
+            (
+                "EXPLAIN /* why */ ( ANALYZE ) set threads = 1",
+                "EXPLAIN SET",
+            ),
+            // Where the statement explained cannot be told, any of them.
+            (
+                "EXPLAIN (ANALYZE UPDATE orders SET status = 'x'",
+                "EXPLAIN SET",
+            ),
         ] {
             assert_eq!(
                 refusal(Dialect::DuckDb, statement).as_deref(),
@@ -3348,6 +3412,11 @@ mod tests {
             "SUMMARIZE orders",
             "WITH o AS (SELECT 1) SELECT * FROM o",
             "EXPLAIN ANALYZE SELECT count(*) FROM orders",
+            // An UPDATE's SET is its own word, not a statement: what the
+            // Explain button sends of one.
+            "EXPLAIN (ANALYZE, FORMAT JSON) UPDATE orders SET status = 'x'",
+            "EXPLAIN (FORMAT JSON) UPDATE bookshop_dev.orders SET status = 'x' WHERE id = 1",
+            "EXPLAIN ALTER TABLE t ALTER c SET DEFAULT 1",
         ] {
             assert_eq!(refusal(Dialect::DuckDb, statement), None, "{statement}");
         }

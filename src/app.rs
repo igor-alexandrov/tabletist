@@ -8707,14 +8707,14 @@ impl App {
 
     /// Explains the statement at the editor's caret as `how` asks, or in
     /// the mode picked last. Only where the plan view reads the engine's
-    /// plans: PostgreSQL, MySQL, MariaDB and SQLite. SQLite has one mode,
-    /// Explain: asking it for Explain analyze says so in the status line
-    /// and sends nothing. Only what Run would send now: a connected session, no
-    /// read-write run in flight, no question open. Explain analyze runs
-    /// it read-only whatever the tab's switch says. PostgreSQL refuses a
-    /// write there (SQLSTATE 25006), and the app asks before running it
-    /// again (`explain_refused`). Plain Explain never runs it. Neither
-    /// takes a row limit; both keep the tab's timeout.
+    /// plans: PostgreSQL, MySQL, MariaDB, DuckDB and SQLite. SQLite has
+    /// one mode, Explain: asking it for Explain analyze says so in the
+    /// status line and sends nothing. Only what Run would send now: a
+    /// connected session, no read-write run in flight, no question open.
+    /// Explain analyze runs it read-only whatever the tab's switch says.
+    /// PostgreSQL refuses a write there (SQLSTATE 25006), and the app asks
+    /// before running it again (`explain_refused`). Plain Explain never
+    /// runs it. Neither takes a row limit; both keep the tab's timeout.
     fn explain_statement(
         &mut self,
         tab: ConnTabId,
@@ -8749,9 +8749,8 @@ impl App {
                 tabletist_db::plan::Engine::Sqlite => {
                     crate::i18n::gettext(self.locale, "SQLite has no Explain analyze")
                 }
-                // Never here: PostgreSQL, MySQL and MariaDB analyze, and
-                // DuckDB has no button yet. A new engine decides its own
-                // words.
+                // Never here: PostgreSQL, MySQL, MariaDB and DuckDB analyze.
+                // A new engine decides its own words.
                 tabletist_db::plan::Engine::Postgres
                 | tabletist_db::plan::Engine::MySql
                 | tabletist_db::plan::Engine::MariaDb
@@ -8813,8 +8812,8 @@ impl App {
     }
 
     /// Opens the question for the answer to `request`, when it is an
-    /// Explain analyze the server refused as a write, and no other dialog
-    /// is open (one the person opened is not taken away: the run then ends
+    /// Explain analyze the server refused as a write, off a Files
+    /// connection, and no other dialog is open (one the person opened is not taken away: the run then ends
     /// as any refused run). The attempt is forgotten, and the last result
     /// stays for Cancel to bring back. Returns whether it asked.
     fn explain_refused(
@@ -8836,6 +8835,11 @@ impl App {
         let Some(engine) = workspace.plan_engine() else {
             return false;
         };
+        // A Files connection's scripts only read: nothing to ask, and the
+        // run ends with the Files card, as after Run.
+        if workspace.sql_writes() == Err(crate::model::NoWrites::Files) {
+            return false;
+        }
         let (writes, on) = (
             workspace.sql_writes(),
             crate::model::RanOn(workspace.spec.clone()),
