@@ -22,6 +22,15 @@ pub mod code {
     pub const QUERY_FAILED: &str = "query_failed";
     pub const CANCELLED: &str = "cancelled";
     pub const SERVER_STOPPED: &str = "server_stopped";
+    /// A caller asked for a limit no read can keep (the command line's).
+    pub const INVALID_ARGUMENTS: &str = "invalid_arguments";
+    /// A schema the connection does not have (the command line's).
+    pub const UNKNOWN_SCHEMA: &str = "unknown_schema";
+    /// A table the connection does not have (the command line's).
+    pub const UNKNOWN_TABLE: &str = "unknown_table";
+    /// A table the caller may not read (the command line's: the check's
+    /// own word for it).
+    pub const TABLE_HIDDEN: &str = "table_hidden";
 }
 
 /// A call that was not answered.
@@ -57,6 +66,15 @@ impl Refused {
         }
     }
 
+    /// The same refusal, its sentence said otherwise; what the log keeps
+    /// in its place, where it keeps another, stays.
+    pub(crate) fn reworded(self, say: impl FnOnce(&str) -> String) -> Self {
+        Self {
+            message: say(&self.message),
+            ..self
+        }
+    }
+
     /// The sentence as the log keeps it.
     pub(crate) fn for_the_log(&self) -> &str {
         self.logged.as_deref().unwrap_or(&self.message)
@@ -69,6 +87,15 @@ impl Refused {
         Self::new(
             code::UNKNOWN_CONNECTION,
             format!("No connection named {name}. list_connections has the names."),
+        )
+    }
+
+    /// The connection has no schema of that name.
+    pub(crate) fn unknown_schema(name: &str) -> Self {
+        let name: String = name.chars().take(MAX_ECHO_CHARS).collect();
+        Self::new(
+            code::UNKNOWN_SCHEMA,
+            format!("No schema named {name}. `tabletist schemas` has the names."),
         )
     }
 
@@ -102,6 +129,30 @@ impl Refused {
             format!(
                 "The query was stopped after {}, this connection's limit.",
                 seconds(limit)
+            ),
+        )
+    }
+
+    /// The time the caller asked for ran out: less than the connection
+    /// allows.
+    pub(crate) fn timeout_asked(limit: Duration) -> Self {
+        Self::new(
+            code::TIMEOUT,
+            format!(
+                "The query was stopped after {}, the limit this call asked for.",
+                seconds(limit)
+            ),
+        )
+    }
+
+    /// The connection's settings for agents changed while the call waited
+    /// for it.
+    pub(crate) fn changed(connection: &str) -> Self {
+        Self::new(
+            code::CONNECTION_UNAVAILABLE,
+            format!(
+                "What agents may read on {connection} changed while the call waited for it. Call \
+                 again."
             ),
         )
     }
@@ -241,6 +292,10 @@ mod tests {
                 code::QUERY_FAILED,
                 code::CANCELLED,
                 code::SERVER_STOPPED,
+                code::INVALID_ARGUMENTS,
+                code::UNKNOWN_SCHEMA,
+                code::UNKNOWN_TABLE,
+                code::TABLE_HIDDEN,
             ],
             [
                 "unknown_connection",
@@ -252,6 +307,10 @@ mod tests {
                 "query_failed",
                 "cancelled",
                 "server_stopped",
+                "invalid_arguments",
+                "unknown_schema",
+                "unknown_table",
+                "table_hidden",
             ]
         );
     }

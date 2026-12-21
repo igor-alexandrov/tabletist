@@ -104,10 +104,12 @@ jobs:
       # Windows makes a GUI program: an agent must reach the app through
       # that one too. `release-check` is the release profile without its
       # optimization (Cargo.toml).
-      - name: The relay from the GUI build (Windows)
+      # And the console program a release ships beside it as tabletist.com
+      # (the `console` feature): the commands' tests run on it too.
+      - name: The relay from the GUI build, and the console program (Windows)
         if: runner.os == 'Windows'
         timeout-minutes: 60
-        run: cargo test --locked --profile release-check --test cli -- "mcp::" a_release_build_on_windows_is_a_gui_program
+        run: cargo test --locked --profile release-check --features console --test cli -- "mcp::" "console" a_release_build_on_windows_is_a_gui_program
       - name: Native keyring round trip
         if: runner.os == 'Windows' || runner.os == 'macOS'
         timeout-minutes: 2

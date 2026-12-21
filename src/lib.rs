@@ -22,7 +22,7 @@ pub mod ui;
 #[cfg(test)]
 pub use tabletist_core::fixtures;
 pub use tabletist_core::{
-    agents_shown, assistant, backend, cell_filter, changed, clock, color_scheme, completion,
+    agents_shown, assistant, backend, cell_filter, changed, cli, clock, color_scheme, completion,
     connections, css_color, dates, desktop_theme, edit, endpoint, env, export, export_sheet,
     font_files, format, history, i18n, ids, json, json_part, key_picker, keymap, keyspace,
     known_hosts, labels, managed, model, password_command, paths, plan_view, recents, references,

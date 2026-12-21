@@ -105,6 +105,10 @@ pub enum Answer {
     Prove { proof: String, challenge: String },
     /// The session begins with the next byte.
     Ok,
+    /// To a command line ([`Client::Cli`]): the session begins with the
+    /// next byte, and speaks `protocol` (`tabletist_mcp::wire::PROTOCOL`).
+    /// An app older than the command line answers [`Answer::Ok`] instead.
+    Cli { protocol: u32 },
     /// It does not, and why, for the person: the relay passes it on to the
     /// agent.
     Refused(String),
@@ -118,6 +122,23 @@ pub struct Reply {
     /// The directory the agent started the relay in: its last part names
     /// the session's project for the person.
     pub cwd: Option<String>,
+    /// Which protocol follows. Left out, as `tabletist mcp` and every relay
+    /// before the command line leave it, it is MCP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<Client>,
+}
+
+/// What speaks once the greeting is over. It says which protocol the
+/// session is, not who is at the other end: anything that holds the key
+/// may speak either.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Client {
+    /// An agent's MCP client, through `tabletist mcp`.
+    Mcp,
+    /// A command of `tabletist`'s own (`tabletist query`): one request of
+    /// `tabletist_mcp::wire`, one answer.
+    Cli,
 }
 
 /// Who proves: each side's proof is its own, so neither can hand back the

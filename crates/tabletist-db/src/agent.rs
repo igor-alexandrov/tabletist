@@ -180,6 +180,9 @@ pub enum Refusal {
     /// a file has no catalog to say what a statement reads. Agents may not
     /// use the connection until the rule is taken off.
     NotKeptOnFiles,
+    /// The same of a BigQuery connection: nothing of its catalog is read
+    /// for what a statement reads.
+    NotKeptOnBigQuery,
 }
 
 /// How a statement reads a masked column otherwise than selecting it as it
@@ -267,9 +270,10 @@ impl Refusal {
             Self::TableHidden { .. } => "table_hidden",
             Self::SystemCatalog => "system_catalog",
             Self::MaskedColumnUsed { .. } => "masked_column_used",
-            Self::SettingsNeedALook { .. } | Self::PolicyNeedsFixing | Self::NotKeptOnFiles => {
-                "connection_unavailable"
-            }
+            Self::SettingsNeedALook { .. }
+            | Self::PolicyNeedsFixing
+            | Self::NotKeptOnFiles
+            | Self::NotKeptOnBigQuery => "connection_unavailable",
         }
     }
 }
@@ -377,6 +381,10 @@ impl fmt::Display for Refusal {
             Self::NotKeptOnFiles => f.write_str(
                 "A Files connection cannot hide tables or mask columns, so agents may not use \
                  it while a rule does.",
+            ),
+            Self::NotKeptOnBigQuery => f.write_str(
+                "A BigQuery connection cannot hide tables or mask columns, so agents may not \
+                 query it while its settings or a rule do.",
             ),
             Self::MaskedColumnUsed { column, how, by } => masked_sentence(f, column, how, *by),
             Self::SystemCatalog => f.write_str(
@@ -508,6 +516,22 @@ pub fn check_read(dialect: Dialect, sql: &str, params: &[Param]) -> Result<Read,
     })
 }
 
+/// Why a read of an agent's may not run on an engine of `dialect` with
+/// `sources`: one that cannot keep a table hidden or a column masked
+/// ([`crate::capabilities::Support::guards`]) reads nothing while anything
+/// is. `None` where it may run.
+pub fn unguarded(dialect: Dialect, sources: &Sources) -> Option<Refusal> {
+    if dialect.agent_support().guards || !sources.guards_anything() {
+        return None;
+    }
+    match dialect {
+        Dialect::DuckDb => Some(Refusal::NotKeptOnFiles),
+        Dialect::BigQuery => Some(Refusal::NotKeptOnBigQuery),
+        // Each of these keeps what is hidden and masked itself.
+        Dialect::Postgres | Dialect::MySql | Dialect::Sqlite => None,
+    }
+}
+
 /// Runs `check` on a thread with [`CHECK_STACK_BYTES`] of stack. A thread
 /// that cannot be started refuses the statement. So does a check that
 /// panicked, in a build that unwinds: the app's release build aborts on a
@@ -573,6 +597,12 @@ fn read_parsed(dialect: Dialect, text: &str, params: &[Param]) -> Result<bool, R
                         "EXPLAIN of anything but a query".into(),
                     ));
                 }
+            }
+            if !dialect.agent_support().explain {
+                return Err(Refusal::NotAllowed(format!(
+                    "EXPLAIN on {}",
+                    dialect.agent_support().engine
+                )));
             }
             true
         }
@@ -1590,6 +1620,43 @@ mod tests {
                 "{dialect:?}: {sql}"
             );
         }
+    }
+
+    #[test]
+    fn an_explain_is_refused_where_the_engine_has_none() {
+        let explained = read(Dialect::DuckDb, "EXPLAIN SELECT * FROM books").unwrap();
+        assert!(explained.explains());
+        assert_eq!(
+            refused(Dialect::BigQuery, "EXPLAIN SELECT * FROM books"),
+            not_allowed("EXPLAIN on BigQuery")
+        );
+        // A query is a query there.
+        assert!(!read(Dialect::BigQuery, "SELECT 1").unwrap().explains());
+    }
+
+    #[test]
+    fn an_engine_that_cannot_keep_what_is_hidden_reads_nothing_while_anything_is() {
+        let hiding = Sources::person(Tables::AllExcept(vec!["orders".parse().unwrap()]), vec![]);
+        let masking = Sources::person(Tables::All, vec!["orders.email".parse().unwrap()]);
+        let open = Sources::default();
+        for dialect in [
+            Dialect::Postgres,
+            Dialect::MySql,
+            Dialect::Sqlite,
+            Dialect::BigQuery,
+            Dialect::DuckDb,
+        ] {
+            assert_eq!(unguarded(dialect, &open), None, "{dialect:?}");
+            for sources in [&hiding, &masking] {
+                let expected = match dialect {
+                    Dialect::DuckDb => Some(Refusal::NotKeptOnFiles),
+                    Dialect::BigQuery => Some(Refusal::NotKeptOnBigQuery),
+                    Dialect::Postgres | Dialect::MySql | Dialect::Sqlite => None,
+                };
+                assert_eq!(unguarded(dialect, sources), expected, "{dialect:?}");
+            }
+        }
+        assert_eq!(Refusal::NotKeptOnBigQuery.code(), "connection_unavailable");
     }
 
     #[test]

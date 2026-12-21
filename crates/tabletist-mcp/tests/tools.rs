@@ -67,8 +67,19 @@ async fn list_connections_names_what_an_agent_may_use() {
             "connections": [{
                 "name": DEV,
                 "engine": "SQLite",
+                "environment": "dev",
                 "parameters": "?",
                 "access": "read",
+                "execution": "read_only_transaction",
+                "capabilities": {
+                    "list_schemas": true,
+                    "list_tables": true,
+                    "describe_tables": true,
+                    "query": true,
+                    "parameters": true,
+                    "explain": true,
+                    "write": false,
+                },
                 "rows": 500,
                 "timeout_s": 10,
             }]

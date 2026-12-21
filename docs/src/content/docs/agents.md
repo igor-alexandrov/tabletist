@@ -25,8 +25,12 @@ An agent has three tools:
 | `describe_schema` | Names a connection's tables and views, and describes the columns, keys and comments of those it asks about |
 | `run_query` | Runs one `SELECT`, `WITH … SELECT`, `VALUES` or `EXPLAIN` of one, and returns its rows |
 
-Every read runs in a read-only transaction that is rolled back, with the
-connection's limits:
+On PostgreSQL, MySQL, MariaDB, SQLite and Files connections every read
+runs in a read-only transaction that is rolled back; on BigQuery it runs as
+a query job, which has no transaction, is billed as any query is, and has
+no `EXPLAIN`. `list_connections` says which for each connection
+(`execution`), and what the agent may do on it now (`capabilities`). Every
+read keeps to the connection's limits:
 rows per answer and a statement timeout. Tabletist checks each statement
 before it runs. A statement that would write, lock or change the schema is
 refused, and so are several statements at once and `COPY`. An agent sees
@@ -60,6 +64,15 @@ itself: agents cannot read it. Grant the user `SELECT` on what the view
 reads, or make the view `SQL SECURITY INVOKER`, and agents can read it.
 
 Agents cannot write in this version.
+
+A Files or BigQuery connection cannot keep tables hidden or columns
+masked: while its settings or a rule hide or mask anything, agents may not
+query it, and on BigQuery not list or describe it either.
+
+The same reads are open to a terminal and to shell scripts, with the same
+rights and limits, through the [command line](/tabletist/command-line/):
+`tabletist query`, `tabletist describe` and the rest. Its calls are in the
+same log.
 
 ## Turn it on
 
@@ -258,7 +271,8 @@ and the taskbar button flashing on Windows.
 
 ## The log
 
-The Agents tab's **Log** view lists every call agents made, on this
+The Agents tab's **Log** view lists every call agents made, over MCP or
+from the [command line](/tabletist/command-line/), on this
 connection or on all of them, the newest first: the time, the agent, the
 tool, the statement or the tables asked for, how many rows it returned,
 how long it took, and how it ended. Rows themselves are never logged. The
@@ -299,7 +313,8 @@ bar says what they are set to.
 
 A call you select shows its details beside the list: the statement as it
 ran, its values, what it returned, the columns that were masked, how it
-ran and how long it took, or why it was refused or failed. **Open in SQL
+ran and how long it took, or why it was refused or failed, and how it
+came: **Via: MCP**, or **Via: command line**. **Open in SQL
 editor** puts the statement in a new SQL editor of its connection, in
 read-only mode and not run, in a window of that connection on its saved
 database: this one for a call on this connection, another that is open,
@@ -320,7 +335,7 @@ column names first. Each call has:
 | Field | What it is |
 |---|---|
 | `at`, `at_ms` | When the call came, as RFC 3339 in UTC and in milliseconds since 1970 |
-| `session`, `agent`, `project`, `transport` | Who called: the session, the agent as it names itself, its project, and how it connected |
+| `session`, `agent`, `project`, `transport` | Who called: the session, the agent as it names itself, its project, and how it connected: `stdio` over MCP, `cli` from the command line, `app` for the assistant |
 | `connection_id`, `connection` | The connection, by its id and by its name then |
 | `tool`, `sql`, `params`, `request` | What was asked: the statement and its values (as JSON), or the tables asked for. For the assistant's `ask`, `request` is your words, `sql` the suggested statement, and `params` the model, the tables sent, the names beside them and the tokens (as JSON) |
 | `result`, `code`, `message` | How it ended, the refusal's code, and its sentence |

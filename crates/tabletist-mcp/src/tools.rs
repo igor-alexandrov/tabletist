@@ -6,15 +6,13 @@ mod connections;
 mod query;
 mod schema;
 
-use std::future::Future;
 use std::time::Duration;
 
 use serde_json::{Map, Value as Json, json};
-use tabletist_db::agent::Limits;
 
-use crate::gateway::{Failure, Gateway, Listed};
+use crate::gateway::Gateway;
 use crate::refusal::Refused;
-use crate::stop::{Stop, Why};
+use crate::stop::Stop;
 
 /// A tool as an agent is told of it.
 #[derive(Debug, Clone, PartialEq)]
@@ -81,10 +79,6 @@ pub(crate) struct Done {
     pub note: Note,
 }
 
-/// How long past its connection's time a call is left before this crate
-/// ends it: the database's own timeout comes first, and says more.
-pub(crate) const GRACE: Duration = Duration::from_secs(2);
-
 /// Runs the tool called `name`.
 pub(crate) async fn call<G: Gateway>(
     gateway: &G,
@@ -142,51 +136,6 @@ impl<'a> Arguments<'a> {
     }
 }
 
-/// The connection an agent named. The name is the whole of it: a name
-/// that is not listed is unknown, whatever else it is.
-fn find<G: Gateway>(gateway: &G, name: &str) -> Result<Listed, Refused> {
-    gateway
-        .connections()
-        .into_iter()
-        .find(|listed| listed.name == name)
-        .ok_or_else(|| Refused::unknown_connection(name))
-}
-
-/// Awaits `work` to its end, and ends the call when it runs past its
-/// connection's time by [`GRACE`]. The work is never dropped: once the call
-/// is ended it is the gateway that brings it to its end.
-async fn within<T>(stop: &Stop, limits: Limits, work: impl Future<Output = T>) -> T {
-    tokio::pin!(work);
-    tokio::select! {
-        done = &mut work => done,
-        () = tokio::time::sleep(limits.timeout.saturating_add(GRACE)) => {
-            stop.end(Why::Timeout);
-            work.await
-        }
-    }
-}
-
-/// What the work on a connection comes to. A call the person stopped
-/// answers that, whatever it had got to: an agent that was stopped is
-/// given nothing more.
-fn settle<T>(result: Result<T, Failure>, stop: &Stop, listed: &Listed) -> Result<T, Refused> {
-    match (result, stop.why()) {
-        (_, Some(Why::Stopped)) => Err(Refused::stopped()),
-        (Ok(done), _) => Ok(done),
-        (Err(failure), why) => Err(Refused::failed(failure, &listed.name, listed.limits, why)),
-    }
-}
-
-/// What an agent sent, as the log keeps it: as it came, up to the size a
-/// statement may have.
-fn kept(text: &str) -> String {
-    let mut end = text.len().min(tabletist_db::agent::MAX_SQL_BYTES);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
-}
-
 /// The schema of an object: `properties`, all of them strings unless said
 /// otherwise, of which `required` must be there.
 fn schema(properties: Json, required: &[&str]) -> Json {
@@ -201,49 +150,6 @@ fn schema(properties: Json, required: &[&str]) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn ten_seconds() -> Limits {
-        Limits {
-            rows: 500,
-            timeout: Duration::from_secs(10),
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn work_that_runs_past_its_time_is_ended_and_awaited_all_the_same() {
-        let stop = Stop::new();
-        // Work that ends only once it is told to, as a gateway's does.
-        let work = async {
-            stop.ended().await;
-            "ended"
-        };
-        let started = tokio::time::Instant::now();
-        assert_eq!(within(&stop, ten_seconds(), work).await, "ended");
-        assert_eq!(started.elapsed(), Duration::from_secs(10) + GRACE);
-        assert_eq!(stop.why(), Some(Why::Timeout));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn work_the_database_ends_in_its_own_time_is_left_alone() {
-        let stop = Stop::new();
-        // Past the connection's time, and within what the database is given
-        // to end the statement by itself.
-        let work = async {
-            tokio::time::sleep(Duration::from_secs(11)).await;
-            7
-        };
-        assert_eq!(within(&stop, ten_seconds(), work).await, 7);
-        assert_eq!(stop.why(), None);
-    }
-
-    #[test]
-    fn the_log_keeps_what_was_sent_up_to_the_size_a_statement_may_have() {
-        assert_eq!(kept("SELECT 1"), "SELECT 1");
-        let long = "é".repeat(tabletist_db::agent::MAX_SQL_BYTES);
-        let kept = kept(&long);
-        assert!(kept.len() <= tabletist_db::agent::MAX_SQL_BYTES);
-        assert!(long.starts_with(&kept));
-    }
 
     #[test]
     fn the_tools_are_told_as_they_are() {
