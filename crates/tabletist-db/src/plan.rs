@@ -1,9 +1,10 @@
-//! A query plan as PostgreSQL or MySQL writes it, read from `EXPLAIN`'s
-//! text or JSON into one tree, with the numbers the plan view shows: each
-//! node's own time or cost, the node that takes most of it, and estimates
-//! that are far off. SQLite's `EXPLAIN QUERY PLAN` is read into the same
-//! tree, its steps alone.
+//! A query plan as PostgreSQL, MySQL or DuckDB writes it, read from
+//! `EXPLAIN`'s text or JSON into one tree, with the numbers the plan view
+//! shows: each node's own time or cost, the node that takes most of it,
+//! and estimates that are far off. SQLite's `EXPLAIN QUERY PLAN` is read
+//! into the same tree, its steps alone.
 
+mod duck;
 mod explain;
 mod json;
 mod mariadb;
@@ -13,6 +14,7 @@ mod text;
 
 use crate::{ColumnMeta, Value};
 
+pub use duck::{FILES, FILES_READ, ROW_GROUPS_SCANNED, ROW_GROUPS_TO_SCAN, ROWS_SCANNED};
 pub use explain::{Explain, explained, is_explain};
 pub use mariadb::{
     FILTERED, HAVING, INDEX_CONDITION, KEPT, POSSIBLE_KEYS, ROWS_EXAMINED, ROWS_READ,
@@ -40,6 +42,10 @@ pub enum Engine {
     /// for buffers; no widths; each table's filtered share as
     /// [`FILTERED`].
     MariaDb,
+    /// No costs, widths, planning time or buffers: an estimate is its rows
+    /// alone (its costs 0). Analyzed, the time the run took and the bytes
+    /// it read.
+    DuckDb,
 }
 
 impl Engine {
@@ -52,9 +58,10 @@ impl Engine {
         match (driver, version) {
             (Driver::Postgres, _) => Some(Self::Postgres),
             (Driver::Sqlite, _) => Some(Self::Sqlite),
+            (Driver::Files, _) => Some(Self::DuckDb),
             (Driver::MySql, Some(version)) if version.starts_with("MariaDB") => Some(Self::MariaDb),
             (Driver::MySql, Some(_)) => Some(Self::MySql),
-            (Driver::MySql | Driver::BigQuery | Driver::Redis | Driver::Files, _) => None,
+            (Driver::MySql | Driver::BigQuery | Driver::Redis, _) => None,
         }
     }
 
@@ -64,8 +71,9 @@ impl Engine {
     pub fn rolls_back(self) -> bool {
         match self {
             Self::Postgres => true,
-            // MariaDB's question is #476's step 2; its button is off.
-            Self::MySql | Self::Sqlite | Self::MariaDb => false,
+            // MariaDB's question is #476's step 2; its button is off, and
+            // DuckDB's comes with #477's second step.
+            Self::MySql | Self::Sqlite | Self::MariaDb | Self::DuckDb => false,
         }
     }
 }
@@ -79,6 +87,8 @@ pub struct Plan {
     pub nodes: Vec<Node>,
     pub planning_ms: Option<f64>,
     pub execution_ms: Option<f64>,
+    /// What the run read from its files (DuckDB's).
+    pub bytes_read: Option<u64>,
     /// The plan's lines other than its two times (triggers, JIT, the
     /// planner's buffers), as written.
     pub notes: Vec<Property>,
@@ -531,6 +541,7 @@ impl Plan {
         match self.engine {
             Engine::Postgres | Engine::MySql | Engine::MariaDb => false,
             Engine::Sqlite => true,
+            Engine::DuckDb => false,
         }
     }
 
@@ -739,8 +750,8 @@ pub enum ResultPlan {
 /// or `FORMAT=JSON`'s version 2; its table (plain `EXPLAIN`) is no plan
 /// here. MariaDB answers `ANALYZE FORMAT=JSON` in one cell of a column
 /// named `ANALYZE`. SQLite answers `EXPLAIN QUERY PLAN` in four columns,
-/// a row per step. Other engines' plans are not read, even under columns of those
-/// names.
+/// a row per step, and DuckDB its JSON in two. Other engines' plans are
+/// not read, even under columns of those names.
 pub fn read_result(
     engine: Option<Engine>,
     columns: &[ColumnMeta],
@@ -753,6 +764,7 @@ pub fn read_result(
             return read_mysql(engine, columns, rows);
         }
         Some(Engine::Sqlite) => return sqlite::read_result(columns, rows, truncated),
+        Some(Engine::DuckDb) => return read_duckdb(columns, rows),
         None => return ResultPlan::None,
     }
     let [column] = columns else {
@@ -783,6 +795,29 @@ pub fn read_result(
     }
 }
 
+/// DuckDB answers `EXPLAIN (FORMAT JSON)` in two columns, `explain_key`
+/// and `explain_value`: one row, its key `physical_plan` (or, analyzed,
+/// `analyzed_plan`) and its JSON. Its plain `EXPLAIN` draws boxes in the
+/// same columns: not read, the grid shows it.
+fn read_duckdb(columns: &[ColumnMeta], rows: &[Vec<Value>]) -> ResultPlan {
+    let ([key_column, value_column], [row]) = (columns, rows) else {
+        return ResultPlan::None;
+    };
+    if key_column.name != "explain_key" || value_column.name != "explain_value" {
+        return ResultPlan::None;
+    }
+    let (Some(Value::Text(key)), Some(Value::Text(text))) = (row.first(), row.get(1)) else {
+        return ResultPlan::None;
+    };
+    match duck::read(key, text).map(Plan::measure) {
+        Some(plan) => ResultPlan::Plan {
+            plan,
+            text: text.to_string(),
+        },
+        None => ResultPlan::None,
+    }
+}
+
 /// MySQL's one cell under `EXPLAIN`, or MariaDB's under `ANALYZE`
 /// (its `ANALYZE FORMAT=JSON`), read as a plan.
 fn read_mysql(engine: Engine, columns: &[ColumnMeta], rows: &[Vec<Value>]) -> ResultPlan {
@@ -792,7 +827,7 @@ fn read_mysql(engine: Engine, columns: &[ColumnMeta], rows: &[Vec<Value>]) -> Re
     let mariadb = match engine {
         Engine::MySql => false,
         Engine::MariaDb => true,
-        Engine::Postgres | Engine::Sqlite => return ResultPlan::None,
+        Engine::Postgres | Engine::Sqlite | Engine::DuckDb => return ResultPlan::None,
     };
     if column.name != if mariadb { "ANALYZE" } else { "EXPLAIN" } {
         return ResultPlan::None;
@@ -1948,7 +1983,7 @@ Execution Time: 1.0 ms
     }
 
     #[test]
-    fn only_postgresql_rows_are_read_as_a_plan() {
+    fn only_postgresql_rows_are_read_as_a_postgresql_plan() {
         // `SELECT 'Seq Scan on t' AS "QUERY PLAN"` names its column so too.
         let (columns, rows) = plan_rows(ANALYZE);
         for engine in [
@@ -1963,6 +1998,83 @@ Execution Time: 1.0 ms
                 "{engine:?}"
             );
         }
+    }
+
+    const DUCKDB_ESTIMATE: &str = include_str!("../fixtures/plans/duckdb_estimate.json");
+    const DUCKDB_ANALYZE: &str = include_str!("../fixtures/plans/duckdb_analyze.json");
+
+    fn duckdb_rows(key: &str, text: &str) -> (Vec<ColumnMeta>, Vec<Vec<Value>>) {
+        let column = |name: &str| ColumnMeta {
+            name: name.to_owned(),
+            type_name: "VARCHAR".to_owned(),
+            kind: ValueKind::Text,
+        };
+        (
+            vec![column("explain_key"), column("explain_value")],
+            vec![vec![Value::Text(key.into()), Value::Text(text.into())]],
+        )
+    }
+
+    #[test]
+    fn duckdb_s_json_is_a_plan_its_text_as_it_came() {
+        let (columns, rows) = duckdb_rows("physical_plan", DUCKDB_ESTIMATE);
+        let ResultPlan::Plan { plan, text } =
+            read_result(Some(Engine::DuckDb), &columns, &rows, false)
+        else {
+            panic!("no plan");
+        };
+        assert_eq!(plan.engine, Engine::DuckDb);
+        assert_eq!(text, DUCKDB_ESTIMATE);
+        assert!(!plan.analyzed());
+        // No costs: nothing weighed, nothing marked, nothing folded.
+        assert!(!plan.timed);
+        assert_eq!(plan.total, 0.0);
+        assert_eq!(plan.hottest, None);
+        assert!((0..plan.nodes.len()).all(|node| !plan.starts_folded(node)));
+    }
+
+    #[test]
+    fn duckdb_s_analyzed_json_weighs_each_operator_by_its_own_time() {
+        let (columns, rows) = duckdb_rows("analyzed_plan", DUCKDB_ANALYZE);
+        let ResultPlan::Plan { plan, .. } =
+            read_result(Some(Engine::DuckDb), &columns, &rows, false)
+        else {
+            panic!("no plan");
+        };
+        assert!(plan.analyzed() && plan.timed);
+        // Each operator's self time is DuckDB's own timing, in ms.
+        let join = plan
+            .nodes
+            .iter()
+            .position(|node| node.operation == "Hash Join")
+            .unwrap();
+        assert!(close(plan.nodes[join].self_ms.unwrap(), 147.236454));
+        let scan = plan
+            .nodes
+            .iter()
+            .position(|node| node.target == "order_items.parquet")
+            .unwrap();
+        assert!(close(plan.nodes[scan].self_ms.unwrap(), 143.605223));
+        assert_eq!(plan.hottest, Some(join));
+        // 802,418 rows found for 299,665 guessed: not 10 times off.
+        assert!(!plan.far_off(join));
+    }
+
+    #[test]
+    fn duckdb_s_boxes_and_other_rows_are_no_plan() {
+        let boxes = "┌───────────────────────────┐\n│         ORDER_BY          │";
+        for (key, text) in [("physical_plan", boxes), ("physical_plan", "[]")] {
+            let (columns, rows) = duckdb_rows(key, text);
+            assert_eq!(
+                read_result(Some(Engine::DuckDb), &columns, &rows, false),
+                ResultPlan::None
+            );
+        }
+        let (columns, rows) = plan_rows(ANALYZE);
+        assert_eq!(
+            read_result(Some(Engine::DuckDb), &columns, &rows, false),
+            ResultPlan::None
+        );
     }
 
     #[test]
@@ -2121,11 +2233,13 @@ Execution Time: 1.0 ms
         );
         // A version not known yet names neither.
         assert_eq!(Engine::of(Driver::MySql, None), None);
-        for driver in [Driver::BigQuery, Driver::Redis, Driver::Files] {
+        assert_eq!(Engine::of(Driver::Files, None), Some(Engine::DuckDb));
+        for driver in [Driver::BigQuery, Driver::Redis] {
             assert_eq!(Engine::of(driver, Some("x")), None);
         }
         assert!(Engine::Postgres.rolls_back());
         assert!(!Engine::MySql.rolls_back());
+        assert!(!Engine::DuckDb.rolls_back());
         assert!(!Engine::MariaDb.rolls_back());
     }
 
