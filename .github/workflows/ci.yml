@@ -18,9 +18,9 @@ env:
 
 # A cold cache compiles DuckDB's C++ from source (libduckdb-sys, bundled):
 # over 20 minutes on a runner before a test starts, so the limits below
-# leave room for it. The cache is saved only by a job that passes. The
-# database jobs build twice, for tabletist-db's tests and then for
-# tabletist-core's.
+# leave room for it. The cache is saved only by a job that passes.
+# Build the database and core tests together so their dependency features
+# agree and Cargo compiles bundled DuckDB only once per database job.
 jobs:
   quality:
     runs-on: ubuntu-latest
@@ -151,9 +151,6 @@ jobs:
             pg_isready -h localhost -p 55432 && break
             sleep 1
           done
-      - run: cargo test --locked -p tabletist-db --lib --test postgres --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
-        env:
-          TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
       # The app's gateway for the MCP server, which opens its own sessions:
       # tabletist-core's. Its file dialogs (rfd) build a Wayland client,
       # which wants these.
@@ -161,7 +158,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-      - run: cargo test --locked -p tabletist-core --lib backend::agents
+      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test postgres --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
         env:
           TABLETIST_TEST_PG_URL: postgres://tabletist:tabletist@localhost:55432/tabletist
 
@@ -181,9 +178,6 @@ jobs:
         run: rm -rf target/duckdb-sources
       - name: Start MySQL
         run: docker compose up -d --wait mysql
-      - run: cargo test --locked -p tabletist-db --lib --test mysql --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
-        env:
-          TABLETIST_TEST_MYSQL_URL: mysql://tabletist:tabletist@localhost:53306/tabletist
       # The app's gateway for the MCP server, which opens its own sessions:
       # tabletist-core's. Its file dialogs (rfd) build a Wayland client,
       # which wants these.
@@ -191,7 +185,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-      - run: cargo test --locked -p tabletist-core --lib backend::agents
+      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test mysql --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export --test files_attach
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://tabletist:tabletist@localhost:53306/tabletist
 
@@ -218,9 +212,6 @@ jobs:
         run: docker compose up -d --wait mariadb
         env:
           MARIADB_VERSION: ${{ matrix.version }}
-      - run: cargo test --locked -p tabletist-db --lib --test mysql --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export
-        env:
-          TABLETIST_TEST_MYSQL_URL: mysql://tabletist:tabletist@localhost:53307/tabletist
       # The app's gateway for the MCP server, which opens its own sessions:
       # tabletist-core's. Its file dialogs (rfd) build a Wayland client,
       # which wants these.
@@ -228,7 +219,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-      - run: cargo test --locked -p tabletist-core --lib backend::agents
+      - run: cargo test --locked -p tabletist-db -p tabletist-core --lib --test mysql --test insert_audit --test lookup --test delete_rows --test agent --test ddl --test export
         env:
           TABLETIST_TEST_MYSQL_URL: mysql://tabletist:tabletist@localhost:53307/tabletist
 

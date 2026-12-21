@@ -2170,14 +2170,16 @@ fn a_column_that_is_no_foreign_key_keeps_the_terminal_editor() {
 #[test]
 fn a_narrow_line_keeps_esc_close_when_the_keys_do_not_fit() {
     let mut seen = Vec::new();
+    let mut harness = Harness::with_size(egui::vec2(1280.0, 800.0));
+    harness.set_look(Look::omarchy());
+    let (tab, id) = harness.keyed_covers();
+    harness.app.workspace_mut(tab).unwrap().pane = Pane::Grid;
+    harness.settle();
+    open_in_terminal(&mut harness, tab, id);
+    type_on_cell(&mut harness, "harb");
     for width in (300..=1280).rev().step_by(10) {
-        let mut harness = Harness::with_size(egui::vec2(width as f32, 800.0));
-        harness.set_look(Look::omarchy());
-        let (tab, id) = harness.keyed_covers();
-        harness.app.workspace_mut(tab).unwrap().pane = Pane::Grid;
+        harness.size.x = width as f32;
         harness.settle();
-        open_in_terminal(&mut harness, tab, id);
-        type_on_cell(&mut harness, "harb");
         let has = |text: &str| harness.painted.iter().any(|(piece, _)| piece == text);
         seen.push((has(PICKER_KEYS), has("esc close")));
     }

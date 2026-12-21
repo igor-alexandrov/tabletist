@@ -497,9 +497,7 @@ fn cursor_on(harness: &mut Harness, on: Row) {
 
 /// Frames until a key of several is over its wait.
 fn wait_out(harness: &mut Harness) {
-    for _ in 0..60 {
-        harness.frame(Vec::new());
-    }
+    harness.frame_after(1.0, Vec::new());
     harness.settle();
 }
 

@@ -6486,12 +6486,20 @@ mod tests {
         });
     }
 
+    // Keep the count pending until the test observes request 2 and aborts
+    // the session. If the interrupt arrives before SQLite starts counting,
+    // the runtime waits for the blocking query to finish on its own.
+    fn count_for_session_drop() -> RowQuery {
+        slow_count(1_000)
+    }
+
     #[test]
     fn a_session_that_is_dropped_answers_its_requests_and_is_disconnected() {
         let (outbox, received) = quiet_outbox();
         runtime().block_on(async {
             let (_dir, handle, task) =
-                session_with_two_requests(Running::default(), slow_count(100_000), outbox).await;
+                session_with_two_requests(Running::default(), count_for_session_drop(), outbox)
+                    .await;
             runs(&handle, RequestId(2)).await;
             task.abort();
             let ended = tokio::time::timeout(WAIT, task)
@@ -6508,7 +6516,8 @@ mod tests {
         let (outbox, received) = quiet_outbox();
         runtime().block_on(async {
             let (_dir, handle, task) =
-                session_with_two_requests(Running::default(), slow_count(100_000), outbox).await;
+                session_with_two_requests(Running::default(), count_for_session_drop(), outbox)
+                    .await;
             runs(&handle, RequestId(2)).await;
             // A Close, or the backend shutting down: no tab waits for this
             // session any more.

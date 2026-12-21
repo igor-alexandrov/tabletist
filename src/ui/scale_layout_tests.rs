@@ -124,11 +124,13 @@ fn overflowing(harness: &Harness, tree: &TreeUpdate) -> Vec<String> {
         }
         // The words it is called by, painted starting inside it: its own.
         for (text, at, clip) in &harness.clipped_text {
-            let own = text == label && rect.contains(at.left_center() + egui::vec2(0.5, 0.0));
+            if text != label || !rect.contains(at.left_center() + egui::vec2(0.5, 0.0)) {
+                continue;
+            }
             // What its clip hides is a scroll's, told by `cut`, and what
             // is scrolled out of sight shows nothing.
             let shown = at.intersect(*clip);
-            if own && shown.is_positive() && !holds(rect, shown) {
+            if shown.is_positive() && !holds(rect, shown) {
                 found.push(format!("{label:?} drawn at {at:?} past {rect:?}"));
             }
         }
@@ -137,31 +139,11 @@ fn overflowing(harness: &Harness, tree: &TreeUpdate) -> Vec<String> {
 }
 
 /// Neither kind of cut text in what the window shows now.
-fn nothing_cut_here(harness: &mut Harness, what: &str) {
-    let tree = harness.settle();
+fn nothing_cut_here(harness: &Harness, tree: &TreeUpdate, what: &str) {
     let cut = cut(harness);
     assert!(cut.is_empty(), "{what}: cut off: {cut:#?}");
-    let over = overflowing(harness, &tree);
+    let over = overflowing(harness, tree);
     assert!(over.is_empty(), "{what}: past their controls: {over:#?}");
-}
-
-/// The wheel turned down by `delta` with the pointer at `at`, until it has
-/// landed.
-fn wheel_at(harness: &mut Harness, at: egui::Pos2, delta: f32) {
-    harness.frame(vec![
-        egui::Event::PointerMoved(at),
-        egui::Event::MouseWheel {
-            source: egui::MouseWheelSource::Unknown,
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, -delta),
-            modifiers: Modifiers::NONE,
-            phase: egui::TouchPhase::Move,
-        },
-    ]);
-    // Smooth scrolling ended, and a scroll asked for lands two frames on.
-    harness.finish_animations();
-    harness.frame(Vec::new());
-    harness.frame(Vec::new());
 }
 
 /// Whether a piece of text the frames both painted moved between them:
@@ -185,15 +167,16 @@ fn moved(before: &[(String, Rect)], after: &[(String, Rect)]) -> bool {
 /// points), so a line cut at the bottom of one view is whole in the next. The terminal look's screens scroll by their
 /// cursor, not the wheel, and paint every row: the first view has them.
 fn nothing_cut(harness: &mut Harness, what: &str, at: Vec2) {
+    let mut tree = harness.settle();
     if harness.app.look.terminal {
-        return nothing_cut_here(harness, what);
+        return nothing_cut_here(harness, &tree, what);
     }
     let at = (harness.size * at).to_pos2();
     for step in 0..40 {
-        nothing_cut_here(harness, &format!("{what}, scrolled {step} times"));
+        nothing_cut_here(harness, &tree, &format!("{what}, scrolled {step} times"));
         let before = harness.text_rects.clone();
         let by = harness.size.y * 0.4;
-        wheel_at(harness, at, by);
+        tree = harness.wheel_at(at, -by);
         if !moved(&before, &harness.text_rects) {
             return;
         }
@@ -274,9 +257,8 @@ fn tab_reaches_every_control_of_the_settings_in_sight_at_250_percent() {
         let mut reached = Vec::new();
         for _ in 0..30 {
             harness.press(Key::Tab, Modifiers::NONE);
-            // A control scrolled to lands two frames on.
-            harness.settle();
-            let tree = harness.settle();
+            // press already settles three frames after the key goes up.
+            let tree = harness.frame(Vec::new());
             let Some((name, rect)) = focused(&tree) else {
                 continue;
             };

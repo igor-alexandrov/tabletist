@@ -151,6 +151,8 @@ tabletist-appkit = { path = "../tabletist-appkit" }
 windows-native-keyring-store = { version = "1.1", default-features = false }
 
 [dev-dependencies]
+# The desktop font tests read Hack even when eframe is outside the build.
+egui = { version = "0.38", features = ["default_fonts"] }
 # A paused clock (`start_paused`) for the backend test that reads the waits
 # between two cancels, which grow to seconds: they pass at once, and exactly.
 tokio = { version = "1", features = ["test-util"] }

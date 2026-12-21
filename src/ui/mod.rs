@@ -20038,11 +20038,9 @@ value_tags   = true
             assert!(harness.ctx.text_edit_focused(), "large: {large}");
             // More characters than the limit, and more bytes than
             // characters: what fits in characters is still over the limit
-            // in bytes. A face between the letters, drawn from another
-            // font, keeps each run of one font short: the shaper takes a
-            // time that grows with the square of a run's length, and one
-            // run of this size takes seconds to lay out.
-            let paste = format!("{}☺", "x".repeat(63)).repeat(MAX_EDIT_BYTES / 64 + 2);
+            // in bytes. egui shapes each emoji as a separate run, keeping
+            // the shaper's quadratic cluster search off the full paste.
+            let paste = format!("{}☕", "x".repeat(63)).repeat(MAX_EDIT_BYTES / 64 + 2);
             assert!(paste.chars().count() > MAX_EDIT_BYTES);
             harness.frame(vec![egui::Event::Paste(paste)]);
             let editor = edits(&harness, tab, id).editor.as_ref().unwrap();
@@ -20050,7 +20048,7 @@ value_tags   = true
             // characters cut by their count alone would be larger still.
             assert!(editor.text.len() > MAX_EDIT_BYTES, "large: {large}");
             assert!(
-                editor.text.len() <= MAX_EDIT_BYTES + '☺'.len_utf8(),
+                editor.text.len() <= MAX_EDIT_BYTES + '☕'.len_utf8(),
                 "large: {large}: {}",
                 editor.text.len()
             );

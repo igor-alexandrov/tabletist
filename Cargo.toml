@@ -199,6 +199,11 @@ opt-level = 2
 [profile.dev.package.libduckdb-sys]
 debug = false
 
+# Keep file names and line numbers in test backtraces without linking
+# full type information into every integration test.
+[profile.test]
+debug = "line-tables-only"
+
 [patch.crates-io]
 # crmne/egui apps-0.38 at f10a3930, the revision fastframe 0.20's guide
 # names, shared with spotifast: bidi shaping with right-to-left runs

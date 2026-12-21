@@ -759,12 +759,14 @@ fn the_terminal_lines_offer_is_e() {
     );
 }
 
-/// More frames than the toast's 4 s, at egui's 1/60 s each.
+/// Advance past the toast's lifetime with the pointer at the given position.
 fn past_the_toast(harness: &mut Harness, pointer: Option<egui::Pos2>) {
-    let frames = (crate::ui::toast::SECONDS * 60.0) as usize + 30;
-    for _ in 0..frames {
+    // Give hover or focus a chance to renew the offer before the
+    // original deadline, then cross it by half a second.
+    let half = crate::ui::toast::SECONDS as f32 / 2.0;
+    for seconds in [half, half, 0.5] {
         let events = pointer.map(egui::Event::PointerMoved).into_iter().collect();
-        harness.frame(events);
+        harness.frame_after(seconds, events);
     }
     harness.settle();
 }
