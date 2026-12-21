@@ -3399,17 +3399,75 @@ mod tests {
     /// What DuckDB says of a write in a Files connection's read-only
     /// transaction.
     fn duckdb_refused() -> tabletist_db::StatementOutcome {
+        duckdb_said(
+            "TransactionContext Error: Cannot write to database \"memory\" - \
+             transaction is launched in read-only mode",
+        )
+    }
+
+    /// An error DuckDB gives as `message`, with no code.
+    fn duckdb_said(message: &str) -> tabletist_db::StatementOutcome {
         tabletist_db::StatementOutcome::Error {
             error: tabletist_db::Error::Query {
                 code: None,
-                message: "TransactionContext Error: Cannot write to database \"memory\" - \
-                          transaction is launched in read-only mode"
-                    .into(),
+                message: message.into(),
                 detail: None,
                 hint: None,
                 named: Box::default(),
             },
             position: None,
+        }
+    }
+
+    #[test]
+    fn an_update_of_a_files_view_says_where_files_are_edited() {
+        for look in Look::ALL {
+            let (mut harness, tab) = editor(look, "UPDATE orders SET status = 'paid'");
+            harness.app.workspace_mut(tab).unwrap().driver = Driver::Files;
+            run(&mut harness);
+            // What DuckDB says of an UPDATE of a view, which is what a
+            // Files connection makes of each file.
+            harness.answer_sql(
+                Ok(script_outcome(vec![duckdb_said(
+                    "Binder Error: Can only update base table",
+                )])),
+                None,
+            );
+            assert!(harness.app.dialog.is_none(), "{}", look.name);
+            assert_eq!(
+                sql(&harness, tab).pane,
+                ResultPane::Messages,
+                "{}",
+                look.name
+            );
+            let said = |text: &str| {
+                if look.terminal {
+                    text.to_lowercase()
+                } else {
+                    text.to_owned()
+                }
+            };
+            let lines = message_lines(&mut harness);
+            let at = lines
+                .iter()
+                .position(|line| *line == said("Files are edited in their tables"))
+                .unwrap_or_else(|| panic!("{}: no card in {lines:?}", look.name));
+            assert_eq!(
+                lines[at + 1],
+                said(
+                    "A Files connection's scripts only read, so Files refused the UPDATE. \
+                     Nothing changed."
+                ),
+                "{}",
+                look.name
+            );
+            let tree = harness.settle();
+            for button in [
+                "Run in a read-write transaction",
+                "Allow writes in this tab",
+            ] {
+                assert!(node(&tree, button, Role::Button).is_none(), "{}", look.name);
+            }
         }
     }
 
