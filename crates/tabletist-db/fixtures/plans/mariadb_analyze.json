@@ -1,0 +1,70 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.077957356
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 1.90160188,
+    "r_loops": 1,
+    "r_total_time_ms": 1.504620124,
+    "filesort": {
+      "sort_key": "count(0) desc",
+      "r_loops": 1,
+      "r_total_time_ms": 0.037127329,
+      "r_used_priority_queue": false,
+      "r_output_rows": 412,
+      "r_buffer_size": "9KiB",
+      "r_sort_mode": "sort_key,rowid",
+      "temporary_table": {
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "c",
+              "access_type": "range",
+              "possible_keys": ["publisher_id", "kind_created"],
+              "key": "kind_created",
+              "key_length": "47",
+              "used_key_parts": ["kind", "created_at"],
+              "loops": 1,
+              "r_loops": 1,
+              "rows": 963,
+              "r_rows": 963,
+              "cost": 1.03943696,
+              "r_table_time_ms": 0.684778461,
+              "r_other_time_ms": 0.039304797,
+              "r_engine_stats": {
+                "pages_accessed": 1934
+              },
+              "filtered": 100,
+              "r_filtered": 100,
+              "index_condition": "c.kind = 'ebook' and c.created_at >= '2026-09-20 15:43:49'"
+            }
+          },
+          {
+            "table": {
+              "table_name": "p",
+              "access_type": "eq_ref",
+              "possible_keys": ["PRIMARY"],
+              "key": "PRIMARY",
+              "key_length": "4",
+              "used_key_parts": ["id"],
+              "ref": ["tabletist.c.publisher_id"],
+              "loops": 963,
+              "r_loops": 963,
+              "rows": 1,
+              "r_rows": 1,
+              "cost": 0.86216492,
+              "r_table_time_ms": 0.312983383,
+              "r_other_time_ms": 0.415254122,
+              "r_engine_stats": {
+                "pages_accessed": 963
+              },
+              "filtered": 100,
+              "r_filtered": 100
+            }
+          }
+        ]
+      }
+    }
+  }
+}

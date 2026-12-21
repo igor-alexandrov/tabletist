@@ -1,0 +1,65 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.00734519
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 12.94405349,
+    "r_loops": 1,
+    "r_total_time_ms": 0.018563664,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "p",
+          "access_type": "range",
+          "possible_keys": ["PRIMARY"],
+          "key": "PRIMARY",
+          "key_length": "4",
+          "used_key_parts": ["id"],
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 3,
+          "r_rows": 3,
+          "cost": 0.00301265,
+          "r_table_time_ms": 9.23166e-4,
+          "r_other_time_ms": 0.005187792,
+          "r_engine_stats": {
+            "pages_accessed": 2
+          },
+          "filtered": 100,
+          "r_filtered": 100,
+          "attached_condition": "p.`id` < 4"
+        }
+      },
+      {
+        "range-checked-for-each-record": {
+          "keys": ["publisher_id"],
+          "r_keys": {
+            "full_scan": 0,
+            "index_merge": 0,
+            "range": {
+              "publisher_id": 3
+            }
+          },
+          "table": {
+            "table_name": "c",
+            "access_type": "ALL",
+            "possible_keys": ["publisher_id"],
+            "loops": 3,
+            "r_loops": 3,
+            "rows": 30375,
+            "r_rows": 48.33333333,
+            "cost": 12.94104084,
+            "r_table_time_ms": 0.006513672,
+            "r_other_time_ms": 0.005517589,
+            "r_engine_stats": {
+              "pages_accessed": 12
+            },
+            "filtered": 100,
+            "r_filtered": 100
+          }
+        }
+      }
+    ]
+  }
+}

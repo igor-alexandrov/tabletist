@@ -1,0 +1,43 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "cost": 1.90160188,
+    "filesort": {
+      "sort_key": "count(0) desc",
+      "temporary_table": {
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "c",
+              "access_type": "range",
+              "possible_keys": ["publisher_id", "kind_created"],
+              "key": "kind_created",
+              "key_length": "47",
+              "used_key_parts": ["kind", "created_at"],
+              "loops": 1,
+              "rows": 963,
+              "cost": 1.03943696,
+              "filtered": 100,
+              "index_condition": "c.kind = 'ebook' and c.created_at >= <cache>(current_timestamp() - interval 90 day)"
+            }
+          },
+          {
+            "table": {
+              "table_name": "p",
+              "access_type": "eq_ref",
+              "possible_keys": ["PRIMARY"],
+              "key": "PRIMARY",
+              "key_length": "4",
+              "used_key_parts": ["id"],
+              "ref": ["tabletist.c.publisher_id"],
+              "loops": 963,
+              "rows": 1,
+              "cost": 0.86216492,
+              "filtered": 100
+            }
+          }
+        ]
+      }
+    }
+  }
+}

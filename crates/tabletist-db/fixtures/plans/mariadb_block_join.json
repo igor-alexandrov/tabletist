@@ -1,0 +1,65 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.019537003
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 13.5096501,
+    "r_loops": 1,
+    "r_total_time_ms": 3.594657949,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "p",
+          "access_type": "range",
+          "possible_keys": ["PRIMARY"],
+          "key": "PRIMARY",
+          "key_length": "4",
+          "used_key_parts": ["id"],
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 3,
+          "r_rows": 3,
+          "cost": 0.00301265,
+          "r_table_time_ms": 0.001685781,
+          "r_other_time_ms": 0.001344611,
+          "r_engine_stats": {
+            "pages_accessed": 2
+          },
+          "filtered": 100,
+          "r_filtered": 100,
+          "attached_condition": "p.`id` < 4"
+        }
+      },
+      {
+        "block-nl-join": {
+          "table": {
+            "table_name": "c",
+            "access_type": "ALL",
+            "loops": 3,
+            "r_loops": 1,
+            "rows": 30375,
+            "r_rows": 30000,
+            "cost": 13.50663745,
+            "r_table_time_ms": 1.252080367,
+            "r_other_time_ms": 0.247517867,
+            "r_engine_stats": {
+              "pages_accessed": 76
+            },
+            "filtered": 100,
+            "r_filtered": 100
+          },
+          "buffer_type": "flat",
+          "buffer_size": "3KiB",
+          "join_type": "BNL",
+          "attached_condition": "c.publisher_id + 0 = p.`id`",
+          "r_loops": 3,
+          "r_filtered": 0.242222222,
+          "r_unpack_time_ms": 0.817912045,
+          "r_other_time_ms": 1.273264351,
+          "r_effective_rows": 30000
+        }
+      }
+    ]
+  }
+}

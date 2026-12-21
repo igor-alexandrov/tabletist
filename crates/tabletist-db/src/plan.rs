@@ -6,6 +6,7 @@
 
 mod explain;
 mod json;
+mod mariadb;
 mod mysql;
 mod sqlite;
 mod text;
@@ -13,6 +14,9 @@ mod text;
 use crate::{ColumnMeta, Value};
 
 pub use explain::{Explain, explained, is_explain};
+pub use mariadb::{
+    FILTERED, HAVING, INDEX_CONDITION, KEPT, POSSIBLE_KEYS, ROWS_EXAMINED, ROWS_READ,
+};
 pub use mysql::{AS_WRITTEN, CONDITION};
 
 /// How far off an estimate must be, either way, to be marked.
@@ -32,19 +36,24 @@ pub enum Engine {
     MySql,
     /// Each step's words alone: no costs, rows or times.
     Sqlite,
+    /// Times and costs only for tables and sorts, each its own; pages
+    /// for buffers; no widths; each table's filtered share as
+    /// [`FILTERED`].
+    MariaDb,
 }
 
 impl Engine {
     /// The engine whose plans a session on `driver` gets, its server
     /// having named itself `version` (`MySQL 8.4.3`), or `None` where the
-    /// plan view reads none of them: MariaDB's are #476's, and a MySQL
-    /// session whose version is not known yet may be either.
+    /// plan view reads none of them: a MySQL session whose version is not
+    /// known yet may be MySQL or MariaDB.
     pub fn of(driver: crate::Driver, version: Option<&str>) -> Option<Self> {
         use crate::Driver;
         match (driver, version) {
             (Driver::Postgres, _) => Some(Self::Postgres),
             (Driver::Sqlite, _) => Some(Self::Sqlite),
-            (Driver::MySql, Some(version)) if !version.starts_with("MariaDB") => Some(Self::MySql),
+            (Driver::MySql, Some(version)) if version.starts_with("MariaDB") => Some(Self::MariaDb),
+            (Driver::MySql, Some(_)) => Some(Self::MySql),
             (Driver::MySql | Driver::BigQuery | Driver::Redis | Driver::Files, _) => None,
         }
     }
@@ -55,7 +64,8 @@ impl Engine {
     pub fn rolls_back(self) -> bool {
         match self {
             Self::Postgres => true,
-            Self::MySql | Self::Sqlite => false,
+            // MariaDB's question is #476's step 2; its button is off.
+            Self::MySql | Self::Sqlite | Self::MariaDb => false,
         }
     }
 }
@@ -519,7 +529,7 @@ impl Plan {
     /// SQLite's.
     pub fn shape_only(&self) -> bool {
         match self.engine {
-            Engine::Postgres | Engine::MySql => false,
+            Engine::Postgres | Engine::MySql | Engine::MariaDb => false,
             Engine::Sqlite => true,
         }
     }
@@ -727,8 +737,9 @@ pub enum ResultPlan {
 /// per line of text, or one cell of JSON. MySQL answers in one cell of a
 /// column named `EXPLAIN`: the tree of `EXPLAIN ANALYZE` and `FORMAT=TREE`,
 /// or `FORMAT=JSON`'s version 2; its table (plain `EXPLAIN`) is no plan
-/// here. SQLite answers `EXPLAIN QUERY PLAN` in four columns, a row per
-/// step. Other engines' plans are not read, even under columns of those
+/// here. MariaDB answers `ANALYZE FORMAT=JSON` in one cell of a column
+/// named `ANALYZE`. SQLite answers `EXPLAIN QUERY PLAN` in four columns,
+/// a row per step. Other engines' plans are not read, even under columns of those
 /// names.
 pub fn read_result(
     engine: Option<Engine>,
@@ -738,7 +749,9 @@ pub fn read_result(
 ) -> ResultPlan {
     match engine {
         Some(Engine::Postgres) => {}
-        Some(Engine::MySql) => return read_mysql(columns, rows),
+        Some(engine @ (Engine::MySql | Engine::MariaDb)) => {
+            return read_mysql(engine, columns, rows);
+        }
         Some(Engine::Sqlite) => return sqlite::read_result(columns, rows, truncated),
         None => return ResultPlan::None,
     }
@@ -770,12 +783,18 @@ pub fn read_result(
     }
 }
 
-/// MySQL's one cell under `EXPLAIN`, read as a plan.
-fn read_mysql(columns: &[ColumnMeta], rows: &[Vec<Value>]) -> ResultPlan {
+/// MySQL's one cell under `EXPLAIN`, or MariaDB's under `ANALYZE`
+/// (its `ANALYZE FORMAT=JSON`), read as a plan.
+fn read_mysql(engine: Engine, columns: &[ColumnMeta], rows: &[Vec<Value>]) -> ResultPlan {
     let ([column], [row]) = (columns, rows) else {
         return ResultPlan::None;
     };
-    if column.name != "EXPLAIN" {
+    let mariadb = match engine {
+        Engine::MySql => false,
+        Engine::MariaDb => true,
+        Engine::Postgres | Engine::Sqlite => return ResultPlan::None,
+    };
+    if column.name != if mariadb { "ANALYZE" } else { "EXPLAIN" } {
         return ResultPlan::None;
     }
     let text = match row.first() {
@@ -787,7 +806,9 @@ fn read_mysql(columns: &[ColumnMeta], rows: &[Vec<Value>]) -> ResultPlan {
         _ => return ResultPlan::None,
     };
     let start = text.trim_start();
-    let plan = if start.starts_with("->") {
+    let plan = if mariadb {
+        mariadb::read(&text)
+    } else if start.starts_with("->") {
         mysql::read_text(&text)
     } else if start.starts_with('{') {
         mysql::read_json(&text)
@@ -1930,7 +1951,12 @@ Execution Time: 1.0 ms
     fn only_postgresql_rows_are_read_as_a_plan() {
         // `SELECT 'Seq Scan on t' AS "QUERY PLAN"` names its column so too.
         let (columns, rows) = plan_rows(ANALYZE);
-        for engine in [Some(Engine::MySql), Some(Engine::Sqlite), None] {
+        for engine in [
+            Some(Engine::MySql),
+            Some(Engine::MariaDb),
+            Some(Engine::Sqlite),
+            None,
+        ] {
             assert_eq!(
                 read_result(engine, &columns, &rows, false),
                 ResultPlan::None,
@@ -2089,14 +2115,44 @@ Execution Time: 1.0 ms
             Engine::of(Driver::MySql, Some("MySQL 8.4.3")),
             Some(Engine::MySql)
         );
-        // MariaDB's plans are #476's; a version not known yet names neither.
-        assert_eq!(Engine::of(Driver::MySql, Some("MariaDB 11.4.2")), None);
+        assert_eq!(
+            Engine::of(Driver::MySql, Some("MariaDB 11.4.2")),
+            Some(Engine::MariaDb)
+        );
+        // A version not known yet names neither.
         assert_eq!(Engine::of(Driver::MySql, None), None);
         for driver in [Driver::BigQuery, Driver::Redis, Driver::Files] {
             assert_eq!(Engine::of(driver, Some("x")), None);
         }
         assert!(Engine::Postgres.rolls_back());
         assert!(!Engine::MySql.rolls_back());
+        assert!(!Engine::MariaDb.rolls_back());
+    }
+
+    #[test]
+    fn mariadb_s_analyze_cell_is_its_plan_and_only_its() {
+        let (mut columns, rows) = mysql_cell(mariadb::tests::ANALYZE);
+        columns[0].name = "ANALYZE".to_owned();
+        let Some(Engine::MariaDb) = Engine::of(crate::Driver::MySql, Some("MariaDB 11.4.2")) else {
+            panic!("not MariaDB");
+        };
+        let ResultPlan::Plan { plan, .. } =
+            read_result(Some(Engine::MariaDb), &columns, &rows, false)
+        else {
+            panic!("no plan");
+        };
+        assert_eq!(plan.engine, Engine::MariaDb);
+        // MySQL names no column so: a query's alias is no plan there.
+        assert_eq!(
+            read_result(Some(Engine::MySql), &columns, &rows, false),
+            ResultPlan::None
+        );
+        // MariaDB's EXPLAIN FORMAT=JSON is #476's step 2.
+        let (columns, rows) = mysql_cell(mariadb::tests::EXPLAIN);
+        assert_eq!(
+            read_result(Some(Engine::MariaDb), &columns, &rows, false),
+            ResultPlan::None
+        );
     }
 
     #[test]

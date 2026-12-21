@@ -6059,7 +6059,7 @@ msgstr "DDL"
 msgid "Detail"
 msgstr "Подробности"
 
-#: src/ui/data_view.rs
+#: src/ui/data_view.rs src/ui/plan_view.rs
 msgid "Filtered"
 msgstr "Отфильтровано"
 
@@ -9226,6 +9226,14 @@ msgid "secrets: keyring"
 msgstr "секреты: связка ключей"
 
 #: src/ui/plan_view.rs
+msgid "ANALYZE FORMAT=JSON measures"
+msgstr "ANALYZE FORMAT=JSON измеряет"
+
+#: src/ui/plan_view.rs
+msgid "ANALYZE FORMAT=JSON runs it and measures time and rows."
+msgstr "ANALYZE FORMAT=JSON выполняет запрос и измеряет время и строки."
+
+#: src/ui/plan_view.rs
 msgid "Actual"
 msgstr "Фактически"
 
@@ -9256,6 +9264,18 @@ msgstr "Стоимость"
 #: src/ui/plan_view.rs
 msgid "Cost (self)"
 msgstr "Стоимость (своя)"
+
+#: src/ui/plan_view.rs
+msgid ""
+"Cost is MariaDB's estimate in its own units. MariaDB costs each table; other "
+"steps show –. Rows are per loop."
+msgstr ""
+"Стоимость: оценка MariaDB в её собственных единицах. MariaDB оценивает "
+"каждую таблицу; у остальных шагов –. Строки указаны на цикл."
+
+#: src/ui/plan_view.rs
+msgid "Cost is MariaDB's estimate per table, – elsewhere · rows are per loop"
+msgstr "Стоимость: оценка MariaDB по таблице, – у остальных · строки на цикл"
 
 #: src/ui/plan_view.rs
 msgid ""
@@ -9319,6 +9339,14 @@ msgid "Fast branches start folded."
 msgstr "Быстрые ветви сначала свёрнуты."
 
 #: src/ui/plan_view.rs
+msgid "Having"
+msgstr "HAVING"
+
+#: src/ui/plan_view.rs
+msgid "Index condition"
+msgstr "Условие индекса"
+
+#: src/ui/plan_view.rs
 msgid "MySQL costs only joins and scans"
 msgstr "MySQL оценивает только соединения и чтения"
 
@@ -9338,6 +9366,10 @@ msgstr "Ни стоимости, ни строк, ни времени, ниче�
 msgid "Operation"
 msgstr "Операция"
 
+#: src/ui/plan_view.rs
+msgid "Pages"
+msgstr "Страницы"
+
 #. Translators: what a screen reader calls the view of a query plan
 #. shown in Results.
 #: src/ui/plan_view.rs
@@ -9353,12 +9385,24 @@ msgid "Planning"
 msgstr "Планирование"
 
 #: src/ui/plan_view.rs
+msgid "Possible keys"
+msgstr "Возможные ключи"
+
+#: src/ui/plan_view.rs
 msgid "Raw"
 msgstr "Текст"
 
 #: src/ui/plan_view.rs
 msgid "Rows (est.)"
 msgstr "Строки (оц.)"
+
+#: src/ui/plan_view.rs
+msgid "Rows examined"
+msgstr "Строк просмотрено"
+
+#: src/ui/plan_view.rs
+msgid "Rows read"
+msgstr "Строк прочитано"
 
 #: src/ui/plan_view.rs
 msgid "Rows returned"
@@ -9385,6 +9429,12 @@ msgstr "Своё время"
 #: src/ui/plan_view.rs
 msgid "Steps"
 msgstr "Шаги"
+
+#: src/ui/plan_view.rs
+msgid "The plan as MariaDB wrote it. Select to copy part of it."
+msgstr ""
+"План в том виде, в каком его вывел MariaDB. Выделите часть, чтобы "
+"скопировать её."
 
 #: src/ui/plan_view.rs
 msgid "The plan as MySQL wrote it. Select to copy part of it."
@@ -9428,6 +9478,14 @@ msgstr "Время каждой операции, без дочерних, с у
 
 #: src/ui/plan_view.rs
 msgid ""
+"Time is per operation, children excluded, loops counted · MariaDB times "
+"tables and sorts, – elsewhere"
+msgstr ""
+"Время по операциям, без дочерних, с учётом циклов · MariaDB замеряет таблицы "
+"и сортировки, – у остальных"
+
+#: src/ui/plan_view.rs
+msgid ""
 "Time is per operation, children excluded, loops counted · – where MySQL "
 "gives no estimate"
 msgstr ""
@@ -9437,6 +9495,14 @@ msgstr ""
 #: src/ui/plan_view.rs
 msgid "Time is per operation, children excluded, loops counted."
 msgstr "Время каждой операции, без дочерних, с учётом циклов."
+
+#: src/ui/plan_view.rs
+msgid ""
+"Time is per operation, children excluded, loops counted. MariaDB times "
+"tables and sorts; other steps show –."
+msgstr ""
+"Время по операциям, без дочерних, с учётом циклов. MariaDB замеряет таблицы "
+"и сортировки; у остальных шагов –."
 
 #: src/ui/plan_view.rs
 msgid ""
@@ -9547,6 +9613,11 @@ msgstr "{n}%"
 
 #: src/ui/plan_view.rs
 #, rust-format
+msgid "{pages} · {read} read from disk"
+msgstr "{pages} · {read} прочитано с диска"
+
+#: src/ui/plan_view.rs
+#, rust-format
 msgid "{percent} from disk"
 msgstr "{percent} с диска"
 
@@ -9559,6 +9630,16 @@ msgstr "{percent} стоимости"
 #, rust-format
 msgid "{percent} of time"
 msgstr "{percent} времени"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{rows} · kept {percent}"
+msgstr "{rows} · оставлено {percent}"
+
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{rows} · {percent} kept"
+msgstr "{rows} · оставлено {percent}"
 
 #: src/ui/plan_view.rs
 #, rust-format
