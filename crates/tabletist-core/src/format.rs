@@ -885,6 +885,18 @@ pub fn capped(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// What DuckDB says of a write on a Files connection, in the bundled
+/// version: in the script's read-only transaction; on a `.duckdb` file,
+/// which is attached read-only; and on a file's view, which INSERT,
+/// UPDATE and DELETE cannot change (the typo is DuckDB's).
+const FILES_REFUSALS: [&str; 5] = [
+    "transaction is launched in read-only mode",
+    "attached in read-only mode",
+    " is not an table",
+    "Can only update base table",
+    "Can only delete from base table",
+];
+
 /// Whether `error` is a write the database refused: on a read-only
 /// session or, on a writable one, in the script's read-only transaction
 /// (SQLite's `query_only`). PostgreSQL and MySQL say SQLSTATE 25006; SQLite
@@ -893,7 +905,8 @@ pub fn capped(text: &str) -> Cow<'_, str> {
 /// lock or a directory it cannot have, which a SELECT can meet. What
 /// Tabletist's own guard refuses (`Error::Refused`) is none either: that
 /// list is about the run's transaction, not about writing, and its
-/// sentence says so.
+/// sentence says so. DuckDB, on a Files connection, gives no code: its
+/// words are `FILES_REFUSALS`.
 pub fn refuses_writes(error: &tabletist_db::Error, driver: tabletist_db::Driver) -> bool {
     use tabletist_db::{Driver, Error};
     match error {
@@ -904,7 +917,7 @@ pub fn refuses_writes(error: &tabletist_db::Error, driver: tabletist_db::Driver)
             // never written to.
             Driver::BigQuery | Driver::Redis => false,
             // DuckDB gives no code: its own words, which no setting changes.
-            Driver::Files => message.contains("transaction is launched in read-only mode"),
+            Driver::Files => FILES_REFUSALS.iter().any(|words| message.contains(words)),
         },
         _ => false,
     }
@@ -1017,6 +1030,135 @@ mod tests {
         }
         // A SQLSTATE whose number ends in the same byte is not SQLite's code.
         assert!(!refuses_writes(&coded("23048"), Driver::Postgres));
+    }
+
+    #[test]
+    fn a_write_files_refuse_is_told_by_duckdbs_words() {
+        use super::refuses_writes;
+        use tabletist_db::{Driver, Error};
+        let said = |message: &str| Error::Query {
+            code: None,
+            message: message.into(),
+            detail: None,
+            hint: None,
+            named: Box::default(),
+        };
+        for message in [
+            "TransactionContext Error: Cannot write to database \"memory\" - \
+             transaction is launched in read-only mode",
+            "Invalid Input Error: Cannot execute statement of type \"EXECUTE\" on \
+             database \"bookshop\" which is attached in read-only mode!",
+            "Catalog Error: orders is not an table",
+            "Binder Error: Can only update base table",
+            "Binder Error: Can only delete from base table",
+        ] {
+            assert!(refuses_writes(&said(message), Driver::Files), "{message}");
+            // DuckDB's words, which no other database says this way.
+            for driver in [Driver::Postgres, Driver::MySql, Driver::Sqlite] {
+                assert!(!refuses_writes(&said(message), driver), "{message}");
+            }
+        }
+        for message in [
+            "Catalog Error: Table with name nosuch does not exist!",
+            "Binder Error: Referenced column \"nosuch\" not found in FROM clause!",
+            "Parser Error: syntax error at or near \"UPDATE\"",
+        ] {
+            assert!(!refuses_writes(&said(message), Driver::Files), "{message}");
+        }
+    }
+
+    /// Every write a Files connection's script can try, on the Bookshop's
+    /// exports, in a session that may save edits and one that may not:
+    /// DuckDB's own words, as the bundled version says them.
+    #[tokio::test]
+    async fn every_write_a_files_script_tries_is_a_refused_write() {
+        use super::refuses_writes;
+        use tabletist_db::files::Source;
+        use tabletist_db::{
+            Access, ConnectSpec, Connection, Dialect, Driver, HostKeys, ScriptMode, Secrets,
+            StatementOutcome, StopFlag, sql,
+        };
+        for access in [Access::ReadOnly, Access::Writable] {
+            let dir = tempfile::tempdir().unwrap();
+            tabletist_db::fixtures::write_bookshop_files(dir.path()).unwrap();
+            let connection = Connection::connect_with(
+                &ConnectSpec::files(Source::Folder(dir.path().to_owned())),
+                &Secrets::default(),
+                &HostKeys::default(),
+                access,
+            )
+            .await
+            .unwrap();
+            for (text, says) in [
+                // The script's read-only transaction.
+                ("CREATE TABLE notes (id INTEGER)", "transaction is launched"),
+                // A `.duckdb` file, attached read-only.
+                (
+                    "INSERT INTO bookshop.book_covers SELECT * FROM bookshop.book_covers",
+                    "attached in read-only mode",
+                ),
+                (
+                    "UPDATE bookshop.order_items SET id = id",
+                    "attached in read-only mode",
+                ),
+                (
+                    "DELETE FROM bookshop.order_items",
+                    "attached in read-only mode",
+                ),
+                // A file's view.
+                ("INSERT INTO orders SELECT * FROM orders", "is not an table"),
+                ("UPDATE orders SET id = id", "Can only update base table"),
+                ("DELETE FROM orders", "Can only delete from base table"),
+                // And Explain analyze of each, which the Explain button sends.
+                (
+                    "EXPLAIN ANALYZE UPDATE bookshop.order_items SET id = id",
+                    "attached in read-only mode",
+                ),
+                (
+                    "EXPLAIN ANALYZE UPDATE orders SET id = id",
+                    "Can only update base table",
+                ),
+                (
+                    "EXPLAIN ANALYZE DELETE FROM orders",
+                    "Can only delete from base table",
+                ),
+                (
+                    "EXPLAIN ANALYZE INSERT INTO orders SELECT * FROM orders",
+                    "is not an table",
+                ),
+            ] {
+                let statements = sql::statements(Dialect::DuckDb, text);
+                let outcome = connection
+                    .run_script(&statements, 10, ScriptMode::ReadOnly, &StopFlag::new())
+                    .await
+                    .unwrap();
+                let error = match &outcome.results[0].outcome {
+                    StatementOutcome::Error { error, .. } => error,
+                    other => panic!("{access:?} {text} ran: {other:?}"),
+                };
+                assert!(
+                    error.to_string().contains(says),
+                    "{access:?} {text}: {error}"
+                );
+                assert!(
+                    refuses_writes(error, Driver::Files),
+                    "{access:?} {text}: {error}"
+                );
+            }
+            // A mistake in a write is not a refused one.
+            let statements = sql::statements(Dialect::DuckDb, "UPDATE nosuch SET id = 1");
+            let outcome = connection
+                .run_script(&statements, 10, ScriptMode::ReadOnly, &StopFlag::new())
+                .await
+                .unwrap();
+            match &outcome.results[0].outcome {
+                StatementOutcome::Error { error, .. } => {
+                    assert!(!refuses_writes(error, Driver::Files), "{error}");
+                }
+                other => panic!("UPDATE nosuch ran: {other:?}"),
+            }
+            connection.close().await.unwrap();
+        }
     }
 
     #[test]
