@@ -1,7 +1,8 @@
 //! The question before Explain analyze runs again, in a write transaction
 //! that is rolled back, a statement PostgreSQL refused as a write. MySQL's
-//! question offers no Run and roll back: a rollback there does not undo
-//! every write (`MacExplainWriteMySql`).
+//! and MariaDB's question offers no Run and roll back: a rollback there
+//! does not undo every write (`MacExplainWriteMySql`,
+//! `MacExplainWriteMariaDb`).
 //!
 //! macOS and Windows: a dialog with the question, why it is asked, the
 //! statement, what a rollback does not undo, and Cancel, Explain without
@@ -40,6 +41,18 @@ fn words(engine: Engine, writes: Result<(), NoWrites>) -> (Msgid, Msgid) {
             msgid("This connection is read-only"),
             msgid(
                 "MySQL refused this statement in a read-only transaction, so it writes. Explain analyze can't run it here.",
+            ),
+        ),
+        (Engine::MariaDb, Ok(())) => (
+            msgid("Explain it without running it?"),
+            msgid(
+                "MariaDB refused it in a read-only transaction, so it writes. Explain analyze won't run it: on MariaDB a rollback does not undo every write.",
+            ),
+        ),
+        (Engine::MariaDb, Err(NoWrites::ReadOnlyConnection | NoWrites::Files)) => (
+            msgid("This connection is read-only"),
+            msgid(
+                "MariaDB refused this statement in a read-only transaction, so it writes. Explain analyze can't run it here.",
             ),
         ),
         (_, Ok(())) => (
@@ -193,13 +206,22 @@ fn sheet(
                 ][..],
             ))
         } else if never_runs(ask) {
-            Some((
-                msgid("A rollback on MySQL does not undo:"),
-                &[
-                    msgid("Changes to MyISAM and other tables without transactions."),
-                    msgid("AUTO_INCREMENT values it takes."),
-                ][..],
-            ))
+            Some(match ask.engine {
+                Engine::MariaDb => (
+                    msgid("A rollback on MariaDB does not undo:"),
+                    &[
+                        msgid("Changes to MyISAM, Aria and other tables without transactions."),
+                        msgid("AUTO_INCREMENT values it takes."),
+                    ][..],
+                ),
+                Engine::MySql | Engine::Postgres | Engine::Sqlite | Engine::DuckDb => (
+                    msgid("A rollback on MySQL does not undo:"),
+                    &[
+                        msgid("Changes to MyISAM and other tables without transactions."),
+                        msgid("AUTO_INCREMENT values it takes."),
+                    ][..],
+                ),
+            })
         } else {
             None
         };
@@ -359,9 +381,14 @@ fn terminal(
                             "a rollback does not undo: sequences it advances · what its triggers do outside the database · row locks while it runs",
                         ))
                     } else if never_runs(ask) {
-                        Some(msgid(
-                            "a rollback on mysql does not undo: myisam and other tables without transactions · auto_increment values it takes",
-                        ))
+                        Some(match ask.engine {
+                            Engine::MariaDb => msgid(
+                                "a rollback on mariadb does not undo: myisam, aria and other tables without transactions · auto_increment values it takes",
+                            ),
+                            Engine::MySql | Engine::Postgres | Engine::Sqlite | Engine::DuckDb => msgid(
+                                "a rollback on mysql does not undo: myisam and other tables without transactions · auto_increment values it takes",
+                            ),
+                        })
                     } else {
                         None
                     };
