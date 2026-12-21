@@ -8113,7 +8113,7 @@ impl Workspace {
 
     /// Whether the SQL editors of this workspace have the Explain button:
     /// where its plans are read, and the engine has Explain's words
-    /// (PostgreSQL's and MySQL's; SQLite's is a later issue).
+    /// (PostgreSQL's, MySQL's and MariaDB's; SQLite's is a later issue).
     pub fn explains(&self) -> bool {
         self.plan_engine().is_some_and(|engine| {
             tabletist_db::plan::Explain::Estimate
@@ -9030,8 +9030,7 @@ mod tests {
             Some(tabletist_db::plan::Engine::MySql)
         );
         workspace.server_version.value = Some("MariaDB 11.4.2".into());
-        assert!(!workspace.explains());
-        // Its typed ANALYZE FORMAT=JSON is read; the button is #476's step 2.
+        assert!(workspace.explains());
         assert_eq!(
             workspace.plan_engine(),
             Some(tabletist_db::plan::Engine::MariaDb)
