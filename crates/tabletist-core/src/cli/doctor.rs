@@ -183,10 +183,16 @@ fn app_of(asked: Outcome) -> App {
                 problem: Some("transport".to_owned()),
             },
         },
-        // A version that does not fit is said after the app proved its key:
-        // it was reached. Any other failure comes before that.
+        // Whether the app proved its key before the failure, whatever the
+        // failure was: a code such as no_answer comes either side of it.
         Outcome::Failed(Failed { code, .. }) => App {
-            reached: matches!(code.as_str(), "app_too_old" | "app_too_new"),
+            reached: false,
+            version: None,
+            connections: None,
+            problem: Some(code),
+        },
+        Outcome::Broke(Failed { code, .. }) => App {
+            reached: true,
             version: None,
             connections: None,
             problem: Some(code),
@@ -210,6 +216,8 @@ fn status(access: Option<bool>, policy_allows: bool, app: &App) -> Status {
     }
     match app.problem.as_deref() {
         Some("app_too_old" | "app_too_new") => Status::Incompatible,
+        // An app that proved its key runs, whatever broke after.
+        Some("not_running") if app.reached => Status::Unreachable,
         Some("not_running") if !policy_allows => Status::PolicyOff,
         Some("not_running") if access == Some(false) => Status::AccessOff,
         Some("not_running") => Status::NotRunning,
@@ -440,17 +448,47 @@ mod tests {
     #[test]
     fn an_app_of_another_version_was_reached_and_is_incompatible() {
         for code in ["app_too_old", "app_too_new"] {
-            let app = app_of(Outcome::Failed(Failed::new(code, "")));
+            let app = app_of(Outcome::Broke(Failed::new(code, "")));
             assert!(app.reached, "{code}");
             assert_eq!(status(Some(true), true, &app), Status::Incompatible);
         }
-        // Not proven, or not there: not reached.
-        for code in ["not_running", "not_proven", "no_answer"] {
+    }
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn an_app_that_proves_its_key_and_hangs_up_was_reached() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        std::fs::write(&places.settings, "[mcp]\nenabled = true\n").unwrap();
+        let app = crate::endpoint::reach::testing::app_that_hangs_up(&places.endpoint, true).await;
+        let report = examine(&places).await;
+        app.await.unwrap();
+        assert!(report.app.reached);
+        assert_eq!(report.app.problem.as_deref(), Some("no_answer"));
+        assert_eq!(report.status, Status::Unreachable);
+    }
+
+    #[test]
+    fn whether_the_app_was_reached_is_whether_it_proved_its_key() {
+        // The same codes come before the proof and after it.
+        for code in ["not_running", "no_answer", "endpoint_busy", "transport"] {
             assert!(
                 !app_of(Outcome::Failed(Failed::new(code, ""))).reached,
                 "{code}"
             );
+            let app = app_of(Outcome::Broke(Failed::new(code, "")));
+            assert!(app.reached, "{code}");
+            // It runs: never "not running", nor access or policy off.
+            for (access, policy_allows) in [(Some(true), true), (Some(false), true), (None, false)]
+            {
+                assert_eq!(
+                    status(access, policy_allows, &app),
+                    Status::Unreachable,
+                    "{code}"
+                );
+            }
         }
+        assert!(!app_of(Outcome::Failed(Failed::new("not_proven", ""))).reached);
     }
 
     #[test]

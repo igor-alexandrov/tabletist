@@ -239,7 +239,11 @@ const MAX_RESPONSE: u64 = 64 * 1024 * 1024;
 #[derive(Debug)]
 enum Outcome {
     Answered(Box<Response>),
+    /// The app was not reached, or did not prove it holds the key.
     Failed(Failed),
+    /// The app proved its key, then the call came to nothing: a version
+    /// that does not fit, a refusal, or a connection lost.
+    Broke(Failed),
     /// Ctrl+C: the connection to the app was let go, which stops the call.
     Interrupted,
 }
@@ -291,7 +295,7 @@ pub fn main(invocation: Invocation) -> ExitCode {
                     }
                 }
             },
-            Outcome::Failed(failed) => report(format, &failed),
+            Outcome::Failed(failed) | Outcome::Broke(failed) => report(format, &failed),
             Outcome::Interrupted => {
                 let failed = Failed::new("cancelled", "Cancelled. Tabletist stopped the call.");
                 report(format, &failed);
@@ -401,18 +405,22 @@ fn needs(request: &Request) -> u32 {
 #[cfg(any(unix, windows))]
 async fn ask(dir: &Path, request: &Request) -> Outcome {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
-    let (stream, answer) =
-        match crate::endpoint::reach::greet(dir, Some(crate::endpoint::Client::Cli), REACH_TIME)
-            .await
-        {
-            Ok(greeted) => greeted,
-            Err(why) => return Outcome::Failed(unreached(why)),
-        };
+    let (stream, answer) = match crate::endpoint::reach::greet_telling(
+        dir,
+        Some(crate::endpoint::Client::Cli),
+        REACH_TIME,
+    )
+    .await
+    {
+        Ok(greeted) => greeted,
+        Err(not) if not.proven => return Outcome::Broke(unreached(not.why)),
+        Err(not) => return Outcome::Failed(unreached(not.why)),
+    };
     match answer {
         crate::endpoint::Answer::Cli { protocol, revision }
             if protocol == wire::PROTOCOL && revision < needs(request) =>
         {
-            return Outcome::Failed(Failed::new(
+            return Outcome::Broke(Failed::new(
                 "app_too_old",
                 "The Tabletist that is running is older than this command, and cannot answer \
                  it. Update Tabletist, or quit it and open it again after an update.",
@@ -420,7 +428,7 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
         }
         crate::endpoint::Answer::Cli { protocol, .. } if protocol == wire::PROTOCOL => {}
         crate::endpoint::Answer::Cli { .. } => {
-            return Outcome::Failed(Failed::new(
+            return Outcome::Broke(Failed::new(
                 "app_too_new",
                 "The Tabletist that is running speaks a later version of the command line's \
                  protocol. Run the tabletist that came with it.",
@@ -430,7 +438,7 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
         crate::endpoint::Answer::Ok
         | crate::endpoint::Answer::Prove { .. }
         | crate::endpoint::Answer::Refused(_) => {
-            return Outcome::Failed(Failed::new(
+            return Outcome::Broke(Failed::new(
                 "app_too_old",
                 "The Tabletist that is running is older than this command. Quit Tabletist and \
                  open it again, then try again.",
@@ -439,7 +447,7 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
     }
     let (reader, mut writer) = tokio::io::split(stream);
     let lost = |what: &str| {
-        Outcome::Failed(Failed::new(
+        Outcome::Broke(Failed::new(
             "transport",
             format!("The connection to Tabletist {what}."),
         ))
@@ -465,7 +473,7 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
     drop(writer);
     match serde_json::from_slice::<Response>(&answer) {
         Ok(response) => Outcome::Answered(Box::new(response)),
-        Err(_) => Outcome::Failed(Failed::new(
+        Err(_) => Outcome::Broke(Failed::new(
             "transport",
             "Tabletist's answer could not be read. Run the tabletist that came with the app.",
         )),

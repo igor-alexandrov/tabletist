@@ -68,6 +68,15 @@ impl Unreached {
     }
 }
 
+/// Why a greeting came to nothing, and whether the app had proved it holds
+/// the key before it did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotGreeted {
+    pub why: Unreached,
+    /// The app proved its key: it was reached, and it broke off after.
+    pub proven: bool,
+}
+
 /// Connects to the endpoint in `dir`, trying for `reach_time` while the
 /// app may be starting, proves the key both ways, says which protocol
 /// follows (`client`, which MCP leaves out), and reads the app's last
@@ -78,7 +87,21 @@ pub async fn greet(
     client: Option<endpoint::Client>,
     reach_time: Duration,
 ) -> Result<(Stream, endpoint::Answer), Unreached> {
+    greet_telling(dir, client, reach_time)
+        .await
+        .map_err(|not| not.why)
+}
+
+/// [`greet`], and whether the app proved its key before a failure.
+#[cfg(any(unix, windows))]
+pub async fn greet_telling(
+    dir: &Path,
+    client: Option<endpoint::Client>,
+    reach_time: Duration,
+) -> Result<(Stream, endpoint::Answer), NotGreeted> {
     use tokio::io::AsyncWriteExt;
+    let before = |why| NotGreeted { why, proven: false };
+    let after = |why| NotGreeted { why, proven: true };
     let deadline = tokio::time::Instant::now() + reach_time;
     let mut stream = loop {
         match connect(dir).await {
@@ -86,8 +109,8 @@ pub async fn greet(
             Err(_) if tokio::time::Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            Err(error) if busy(&error) => return Err(Unreached::Busy),
-            Err(_) => return Err(Unreached::NotRunning),
+            Err(error) if busy(&error) => return Err(before(Unreached::Busy)),
+            Err(_) => return Err(before(Unreached::NotRunning)),
         }
     };
     let challenge = endpoint::new_nonce();
@@ -98,30 +121,30 @@ pub async fn greet(
     stream
         .write_all(&endpoint::line_of(&hello))
         .await
-        .map_err(|_| Unreached::NotRunning)?;
+        .map_err(|_| before(Unreached::NotRunning))?;
     let (proof, theirs) = match answer(&mut stream).await {
         Some(endpoint::Answer::Prove { proof, challenge }) => (proof, challenge),
         // Not proven yet: only the app's own words for it reach the agent.
         Some(endpoint::Answer::Refused(said)) => {
             let said = endpoint::refused_before_proof(said);
-            return Err(match said.as_str() {
+            return Err(before(match said.as_str() {
                 NOT_RUNNING => Unreached::NotRunning,
                 endpoint::NOT_PROVEN => Unreached::NotProven,
                 _ => Unreached::Refused(said),
-            });
+            }));
         }
         Some(endpoint::Answer::Ok | endpoint::Answer::Cli { .. }) | None => {
-            return Err(Unreached::NoAnswer);
+            return Err(before(Unreached::NoAnswer));
         }
     };
     // Read now, the key of the start that answers. What cannot prove it
     // holds it is told nothing: not the relay's proof, nor the agent's
     // first request.
-    let key =
-        std::fs::read_to_string(dir.join(endpoint::KEY)).map_err(|_| Unreached::NotRunning)?;
+    let key = std::fs::read_to_string(dir.join(endpoint::KEY))
+        .map_err(|_| before(Unreached::NotRunning))?;
     let key = key.trim();
     if !endpoint::same_key(&proof, &endpoint::prove(key, Side::App, &challenge)) {
-        return Err(Unreached::NotProven);
+        return Err(before(Unreached::NotProven));
     }
     let reply = endpoint::Reply {
         proof: endpoint::prove(key, Side::Relay, &theirs),
@@ -133,10 +156,10 @@ pub async fn greet(
     stream
         .write_all(&endpoint::line_of(&reply))
         .await
-        .map_err(|_| Unreached::NotRunning)?;
+        .map_err(|_| after(Unreached::NotRunning))?;
     match answer(&mut stream).await {
-        Some(endpoint::Answer::Refused(said)) => Err(Unreached::Refused(said)),
-        Some(endpoint::Answer::Prove { .. }) | None => Err(Unreached::NoAnswer),
+        Some(endpoint::Answer::Refused(said)) => Err(after(Unreached::Refused(said))),
+        Some(endpoint::Answer::Prove { .. }) | None => Err(after(Unreached::NoAnswer)),
         Some(last @ (endpoint::Answer::Ok | endpoint::Answer::Cli { .. })) => Ok((stream, last)),
     }
 }
@@ -167,6 +190,56 @@ async fn answer(stream: &mut Stream) -> Option<endpoint::Answer> {
     }
 }
 
+/// What tests elsewhere play the app with.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// An app at the endpoint in `dir` that hangs up, for tests: once it has
+    /// proved the key and read the reply (`proves`), or right after the hello.
+    #[cfg(any(unix, windows))]
+    pub(crate) async fn app_that_hangs_up(dir: &Path, proves: bool) -> tokio::task::JoinHandle<()> {
+        use tokio::io::AsyncWriteExt;
+        std::fs::create_dir_all(dir).unwrap();
+        let key = endpoint::new_key();
+        std::fs::write(dir.join(endpoint::KEY), &key).unwrap();
+        #[cfg(unix)]
+        let listener = tokio::net::UnixListener::bind(dir.join(endpoint::SOCKET)).unwrap();
+        #[cfg(windows)]
+        let pipe = {
+            let name = endpoint::new_pipe();
+            std::fs::write(dir.join(endpoint::PIPE), &name).unwrap();
+            tokio::net::windows::named_pipe::ServerOptions::new()
+                .create(&name)
+                .unwrap()
+        };
+        tokio::spawn(async move {
+            #[cfg(unix)]
+            let (mut stream, _) = listener.accept().await.unwrap();
+            #[cfg(windows)]
+            let mut stream = {
+                pipe.connect().await.unwrap();
+                pipe
+            };
+            let hello = endpoint::read_line(&mut stream, endpoint::MAX_LINE)
+                .await
+                .unwrap()
+                .unwrap();
+            if !proves {
+                return;
+            }
+            let hello: endpoint::Hello = serde_json::from_slice(&hello).unwrap();
+            let prove = endpoint::Answer::Prove {
+                proof: endpoint::prove(&key, Side::App, &hello.challenge),
+                challenge: endpoint::new_nonce(),
+            };
+            stream.write_all(&endpoint::line_of(&prove)).await.unwrap();
+            // The reply, with the command line's proof: then nothing.
+            let _ = endpoint::read_line(&mut stream, endpoint::MAX_LINE).await;
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,5 +251,27 @@ mod tests {
         assert_eq!(busy(&busy_pipe), cfg!(windows));
         let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
         assert!(!busy(&gone));
+    }
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn a_greeting_says_whether_the_app_proved_its_key_before_it_hung_up() {
+        for proves in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path().join("run");
+            let app = testing::app_that_hangs_up(&at, proves).await;
+            let not = greet_telling(&at, Some(endpoint::Client::Cli), Duration::from_secs(2))
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(
+                not,
+                NotGreeted {
+                    why: Unreached::NoAnswer,
+                    proven: proves,
+                }
+            );
+            app.await.unwrap();
+        }
     }
 }
