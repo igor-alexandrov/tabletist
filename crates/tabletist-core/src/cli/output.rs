@@ -11,8 +11,8 @@
 use std::io::{self, Write};
 
 use serde_json::{Map, Value as Json, json};
-use tabletist_mcp::wire::Response;
-use tabletist_mcp::{
+use tabletist_access::wire::Response;
+use tabletist_access::{
     Cell, ConnectionInfo, Cut, Guard, Kind, MAX_ANSWER_BYTES, MAX_CELL_CHARS, Object, Rows,
     SchemaList, TableDescription, Text,
 };
@@ -383,7 +383,7 @@ fn described_json(table: &TableDescription) -> Json {
     entry
 }
 
-fn column_json(column: &tabletist_mcp::ColumnDescription) -> Json {
+fn column_json(column: &tabletist_access::ColumnDescription) -> Json {
     let mut entry = Map::new();
     entry.insert("name".into(), json!(column.name));
     entry.insert("type".into(), json!(column.type_name));
@@ -933,7 +933,7 @@ fn grid(
 
 #[cfg(test)]
 mod tests {
-    use tabletist_mcp::{Capabilities, Column, TableDescription, Text};
+    use tabletist_access::{Capabilities, Column, TableDescription, Text};
 
     use super::*;
 
@@ -1207,7 +1207,7 @@ mod tests {
     }
 
     fn orders() -> TableDescription {
-        let column = |name: &str| tabletist_mcp::ColumnDescription {
+        let column = |name: &str| tabletist_access::ColumnDescription {
             name: name.into(),
             type_name: "text".into(),
             nullable: true,
@@ -1225,11 +1225,11 @@ mod tests {
             reads_masked: Some("customers.e\x1bmail".into()),
             comment: None,
             columns: vec![
-                tabletist_mcp::ColumnDescription {
+                tabletist_access::ColumnDescription {
                     values: Some(vec!["new".into(), "paid, in full".into()]),
                     ..column("status")
                 },
-                tabletist_mcp::ColumnDescription {
+                tabletist_access::ColumnDescription {
                     comment: Some(Text::Cut {
                         start: "said".into(),
                         characters: 5_000,

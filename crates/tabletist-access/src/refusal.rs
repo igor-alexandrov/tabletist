@@ -53,7 +53,7 @@ const MAX_ECHO_CHARS: usize = 80;
 pub const MAX_SENTENCE_CHARS: usize = 2_000;
 
 impl Refused {
-    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         let message: String = message.into();
         let message = match message.char_indices().nth(MAX_SENTENCE_CHARS) {
             Some((end, _)) => format!("{}…", &message[..end]),

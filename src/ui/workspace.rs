@@ -3093,7 +3093,7 @@ fn status_asked(app: &App, tab: ConnTabId) -> Option<StatusAsked> {
 /// call selected in it.
 fn shown_log(
     workspace: &crate::model::Workspace,
-) -> Option<(&crate::model::AgentsLog, Option<&tabletist_mcp::Logged>)> {
+) -> Option<(&crate::model::AgentsLog, Option<&tabletist_access::Logged>)> {
     workspace.tabs.iter().find_map(|open| match open {
         crate::model::Tab::Agents(agents) if agents.view == crate::model::AgentsView::Log => {
             let log = &agents.log;

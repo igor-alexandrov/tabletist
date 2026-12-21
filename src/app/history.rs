@@ -785,7 +785,7 @@ impl App {
     /// An agent's call that ended, as its entry: on the connection it
     /// named, where it brought a statement. What it sent stays in the
     /// Agents Log, which the entry names the call's place in.
-    pub(super) fn record_call(&mut self, call: &tabletist_mcp::Call) {
+    pub(super) fn record_call(&mut self, call: &tabletist_access::Call) {
         let Some(connection) = call.connection.clone().filter(|_| call.statement) else {
             return;
         };

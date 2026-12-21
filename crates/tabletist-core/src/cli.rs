@@ -20,9 +20,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use tabletist_mcp::wire::{self, Request, Response};
+use tabletist_access::wire::{self, Request, Response};
 
-use crate::relay::Unreached;
+use crate::endpoint::reach::Unreached;
 
 /// How an answer is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -350,7 +350,9 @@ fn unreached(unreached: Unreached) -> Failed {
 async fn ask(dir: &Path, request: &Request) -> Outcome {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
     let (stream, answer) =
-        match crate::relay::greet(dir, Some(crate::endpoint::Client::Cli), REACH_TIME).await {
+        match crate::endpoint::reach::greet(dir, Some(crate::endpoint::Client::Cli), REACH_TIME)
+            .await
+        {
             Ok(greeted) => greeted,
             Err(why) => return Outcome::Failed(unreached(why)),
         };
@@ -533,8 +535,8 @@ mod tests {
         use std::time::{Duration, Instant};
 
         use serde_json::{Value as Json, json};
-        use tabletist_mcp::wire::{Request, Response};
-        use tabletist_mcp::{Asked, Cell};
+        use tabletist_access::wire::{Request, Response};
+        use tabletist_access::{Asked, Cell};
 
         use super::super::{Outcome, ask};
         use crate::backend::{AgentsCommand, AgentsEvent, Backend, Command, Event, Waker};
@@ -652,12 +654,12 @@ mod tests {
             }
 
             /// The calls in the log, the newest first, once `count` are.
-            fn logged(&self, count: usize) -> Vec<tabletist_mcp::Entry> {
+            fn logged(&self, count: usize) -> Vec<tabletist_access::Entry> {
                 let path = self.dir.path().join("agents.sqlite3");
                 let deadline = Instant::now() + WAIT;
                 loop {
                     let calls = self.runtime.block_on(async {
-                        let log = tabletist_mcp::Log::open_to_read(&path).unwrap().unwrap();
+                        let log = tabletist_access::Log::open_to_read(&path).unwrap().unwrap();
                         log.latest(100).await.unwrap()
                     });
                     if calls.len() >= count {
@@ -704,9 +706,10 @@ mod tests {
                 .build()
                 .unwrap();
             runtime.block_on(async {
-                let (stream, answer) = crate::relay::greet(endpoint, None, Duration::from_secs(2))
-                    .await
-                    .unwrap();
+                let (stream, answer) =
+                    crate::endpoint::reach::greet(endpoint, None, Duration::from_secs(2))
+                        .await
+                        .unwrap();
                 assert_eq!(answer, crate::endpoint::Answer::Ok);
                 let (read, mut write) = tokio::io::split(stream);
                 let mut lines = tokio::io::BufReader::new(read).lines();
@@ -852,7 +855,7 @@ mod tests {
             };
             assert_eq!(rows.rows.len(), 3);
             assert_eq!(rows.rows[0][0], Cell::Int(3));
-            assert_eq!(rows.cut, Some(tabletist_mcp::Cut::RowLimit));
+            assert_eq!(rows.cut, Some(tabletist_access::Cut::RowLimit));
             // Asking for more than the connection allows is the connection's.
             let Response::Rows { rows } = app.query(
                 "SELECT id FROM books",
@@ -911,7 +914,7 @@ mod tests {
             assert!(
                 logged
                     .iter()
-                    .all(|entry| entry.agent == tabletist_mcp::CLI_AGENT)
+                    .all(|entry| entry.agent == tabletist_access::CLI_AGENT)
             );
             let read = logged
                 .iter()
@@ -984,7 +987,7 @@ mod tests {
             let listed = app.mcp("list_connections", json!({}));
             let ours: Vec<Json> = connections
                 .iter()
-                .map(tabletist_mcp::ConnectionInfo::json)
+                .map(tabletist_access::ConnectionInfo::json)
                 .collect();
             assert_eq!(Json::Array(ours), listed["connections"]);
             let logged = app.logged(6);

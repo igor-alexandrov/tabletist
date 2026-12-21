@@ -12,8 +12,8 @@ use rmcp::model::ErrorCode;
 use rmcp::service::ServiceError;
 use serde_json::{Value as Json, json};
 use support::{Agent, LIMITS, Shop, request, server};
+use tabletist_access::{MAX_ANSWER_BYTES, MAX_CELL_CHARS};
 use tabletist_db::agent::{Limits, TableName, Tables};
-use tabletist_mcp::{MAX_ANSWER_BYTES, MAX_CELL_CHARS};
 
 const DEV: &str = "Bookshop · dev";
 

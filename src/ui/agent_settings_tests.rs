@@ -387,11 +387,11 @@ fn an_enter_held_on_the_status_row_shows_the_agents_tab_and_goes_no_further() {
         .app
         .agents
         .sessions
-        .push(tabletist_mcp::SessionInfo {
+        .push(tabletist_access::SessionInfo {
             id: "elsewhere".into(),
             agent: Some("Cursor".into()),
             project: None,
-            transport: tabletist_mcp::Transport::Stdio,
+            transport: tabletist_access::Transport::Mcp,
             connected_at: std::time::SystemTime::UNIX_EPOCH,
             calls: 1,
             connections: vec!["ledger".into()],

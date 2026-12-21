@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 /// Why a call was stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Why {
+pub enum Why {
     /// It ran past the connection's time, and the database had not ended
     /// it by itself.
     Timeout,
@@ -22,7 +22,7 @@ pub(crate) enum Why {
 /// its parent: the server's stop is every session's, and a session's is
 /// every call's.
 #[derive(Debug, Clone)]
-pub(crate) struct Stop {
+pub struct Stop {
     token: CancellationToken,
     reasons: Arc<Reasons>,
 }
@@ -32,6 +32,12 @@ pub(crate) struct Stop {
 struct Reasons {
     own: OnceLock<Why>,
     parent: Option<Arc<Reasons>>,
+}
+
+impl Default for Stop {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Stop {

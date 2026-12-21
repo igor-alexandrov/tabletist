@@ -54,9 +54,9 @@ pub struct Asked {
     pub allowed: Option<crate::connections::AgentAccess>,
     /// The sessions here, those that work elsewhere and the calls made
     /// here.
-    pub sessions: Vec<tabletist_mcp::SessionInfo>,
+    pub sessions: Vec<tabletist_access::SessionInfo>,
     pub elsewhere: Vec<Elsewhere>,
-    pub calls: Vec<tabletist_mcp::Call>,
+    pub calls: Vec<tabletist_access::Call>,
     /// The session the terminal look's list has selected.
     pub selected: Option<String>,
     /// How many days the log keeps.
@@ -628,7 +628,7 @@ pub struct Elsewhere {
 }
 
 impl Elsewhere {
-    pub fn of(saved: &[SavedConnection], session: &tabletist_mcp::SessionInfo) -> Self {
+    pub fn of(saved: &[SavedConnection], session: &tabletist_access::SessionInfo) -> Self {
         let names = crate::backend::agent_names(saved);
         let on = session.connections.iter().rev().find_map(|id| {
             saved
@@ -728,7 +728,7 @@ fn also(
 fn activity(
     ui: &mut egui::Ui,
     rect: Rect,
-    (sessions, calls): (&[tabletist_mcp::SessionInfo], &[tabletist_mcp::Call]),
+    (sessions, calls): (&[tabletist_access::SessionInfo], &[tabletist_access::Call]),
     runs_as: Option<&str>,
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) -> Vec<String> {
@@ -761,7 +761,7 @@ const SESSION_ROW: f32 = 44.0;
 fn session_rows(
     ui: &mut egui::Ui,
     rect: Rect,
-    sessions: &[tabletist_mcp::SessionInfo],
+    sessions: &[tabletist_access::SessionInfo],
     runs_as: Option<&str>,
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) -> Vec<String> {
@@ -819,7 +819,7 @@ fn session_rows(
 
 /// Where a session was started, since when by the clock, and how many
 /// calls it made.
-fn session_facts(session: &tabletist_mcp::SessionInfo, locale: crate::i18n::Locale) -> String {
+fn session_facts(session: &tabletist_access::SessionInfo, locale: crate::i18n::Locale) -> String {
     let mut facts = Vec::new();
     if let Some(project) = &session.project {
         facts.push(project.clone());
@@ -841,8 +841,8 @@ fn session_facts(session: &tabletist_mcp::SessionInfo, locale: crate::i18n::Loca
 fn terminal_activity(
     ui: &mut egui::Ui,
     tab: ConnTabId,
-    (here, elsewhere, selected): (&[tabletist_mcp::SessionInfo], &[Elsewhere], Option<&str>),
-    calls: &[tabletist_mcp::Call],
+    (here, elsewhere, selected): (&[tabletist_access::SessionInfo], &[Elsewhere], Option<&str>),
+    calls: &[tabletist_access::Call],
     (stop_key, show_key): (&crate::keymap::Written, &crate::keymap::Written),
     runs_as: Option<&str>,
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
@@ -928,7 +928,7 @@ fn terminal_activity(
 fn terminal_nav(
     ui: &mut egui::Ui,
     tab: ConnTabId,
-    (here, elsewhere, selected): (&[tabletist_mcp::SessionInfo], &[Elsewhere], Option<&str>),
+    (here, elsewhere, selected): (&[tabletist_access::SessionInfo], &[Elsewhere], Option<&str>),
     show_key: &crate::keymap::Written,
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) {
@@ -1536,7 +1536,7 @@ fn closed(ui: &egui::Ui, look: &Look) -> bool {
 fn log_pane(
     ui: &mut egui::Ui,
     rect: Rect,
-    logged: &tabletist_mcp::Logged,
+    logged: &tabletist_access::Logged,
     (all, call): (bool, LogCall),
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) -> Option<LogAsk> {
@@ -1661,7 +1661,10 @@ fn log_pane(
 /// tables asked for, what it returned, the columns masked, how it ran and
 /// for how long; or why it ended as it did; and the agent's project. A
 /// request to the assistant says its own.
-fn log_facts(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> Vec<(String, String)> {
+fn log_facts(
+    entry: &tabletist_access::Entry,
+    locale: crate::i18n::Locale,
+) -> Vec<(String, String)> {
     if entry.tool == "ask" {
         return assistant_facts(entry, locale);
     }
@@ -1790,7 +1793,7 @@ fn log_facts(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> Vec<(
 /// long it took. The facts the log has no column for are in `params`, as
 /// JSON; one that is not says none of them.
 fn assistant_facts(
-    entry: &tabletist_mcp::Entry,
+    entry: &tabletist_access::Entry,
     locale: crate::i18n::Locale,
 ) -> Vec<(String, String)> {
     let say = |text: Msgid| text.say(locale).into_owned();
@@ -2259,7 +2262,7 @@ fn result_word(result: &str, locale: crate::i18n::Locale) -> String {
 
 /// The selected call's line: who, when to the second, and what it came
 /// to. A read says its rows are not logged.
-fn log_detail(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> String {
+fn log_detail(entry: &tabletist_access::Entry, locale: crate::i18n::Locale) -> String {
     let at = crate::clock::of_millis(entry.at_ms);
     // A phrase from `ngettext` with its count put in.
     let count = |phrase: std::borrow::Cow<'static, str>, n: i64| {
@@ -2330,7 +2333,7 @@ fn feed_height(calls: usize, look: &Look) -> f32 {
 fn feed(
     ui: &egui::Ui,
     rect: Rect,
-    calls: &[tabletist_mcp::Call],
+    calls: &[tabletist_access::Call],
     (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
 ) {
     let row = feed_row(look);
@@ -2422,7 +2425,7 @@ fn feed(
 /// How a call ended, as the feed says it, and its colour: what it
 /// returned, or why it did not.
 fn ended(
-    call: &tabletist_mcp::Call,
+    call: &tabletist_access::Call,
     palette: &Palette,
     locale: crate::i18n::Locale,
 ) -> (String, egui::Color32) {

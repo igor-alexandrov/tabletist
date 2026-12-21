@@ -784,7 +784,7 @@ pub struct Backend {
     /// What a test asked to export of the agents' log: its filter, and
     /// the name the dialog suggests.
     #[cfg(any(test, feature = "testing"))]
-    pub exports: Vec<(tabletist_mcp::LogFilter, String)>,
+    pub exports: Vec<(tabletist_access::LogFilter, String)>,
     /// Where a test asked the save panel to start an export: its job and
     /// the path suggested.
     #[cfg(any(test, feature = "testing"))]
@@ -1145,7 +1145,7 @@ impl Backend {
     /// `.jsonl`, else as CSV. Read and written off the UI thread, the file
     /// private to the user, as the log is. A dialog closed without a
     /// choice exports nothing; one that fails is told as a failed save is.
-    pub fn export_log(&mut self, file: PathBuf, filter: tabletist_mcp::LogFilter, name: String) {
+    pub fn export_log(&mut self, file: PathBuf, filter: tabletist_access::LogFilter, name: String) {
         #[cfg(any(test, feature = "testing"))]
         self.exports.push((filter.clone(), name.clone()));
         let Some(runtime) = &self.runtime else {

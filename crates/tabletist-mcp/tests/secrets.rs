@@ -229,7 +229,8 @@ fn the_crate_never_names_what_opens_a_database() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
         &mut files,
     );
-    assert!(files.len() >= 8, "{files:?}");
+    // The adapter: its root, the adapter, the protocol and the tools.
+    assert!(files.len() >= 5, "{files:?}");
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
         for name in [

@@ -6,13 +6,9 @@ mod connections;
 mod query;
 mod schema;
 
-use std::time::Duration;
-
 use serde_json::{Map, Value as Json, json};
 
-use crate::gateway::Gateway;
-use crate::refusal::Refused;
-use crate::stop::Stop;
+use tabletist_access::{Gateway, Stop};
 
 /// A tool as an agent is told of it.
 #[derive(Debug, Clone, PartialEq)]
@@ -50,34 +46,11 @@ impl Invalid {
     }
 }
 
-/// What a call was about and what came of it, for the log. Never a row's
-/// value.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct Note {
-    /// The id and the name of the connection the call named, once it was
-    /// found.
-    pub connection: Option<(String, String)>,
-    pub sql: Option<String>,
-    /// The values, as JSON: as they came, or their start and their length.
-    pub params: Option<String>,
-    /// The tables `describe_schema` was asked for.
-    pub request: Option<String>,
-    pub ran_as: Option<&'static str>,
-    pub rows: Option<u64>,
-    /// The statement's rows, where the answer holds them all.
-    pub matched: Option<u64>,
-    pub columns: Option<u64>,
-    /// The answer's masked columns, by name, as a JSON list.
-    pub masked: Option<String>,
-    pub took: Option<Duration>,
-}
+/// What the log keeps of a call.
+pub(crate) use tabletist_access::Note;
 
-/// A call's end: the answer or the refusal, and the note.
-#[derive(Debug)]
-pub(crate) struct Done {
-    pub answer: Result<Map<String, Json>, Refused>,
-    pub note: Note,
-}
+/// A tool call's end: its answer, as JSON, or its refusal, and the note.
+pub(crate) type Done = tabletist_access::Done<Map<String, Json>>;
 
 /// Runs the tool called `name`.
 pub(crate) async fn call<G: Gateway>(

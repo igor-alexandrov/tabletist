@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tabletist_mcp::{Origin, Server, Transport};
+use tabletist_access::{Origin, Service, Transport};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 #[cfg(unix)]
 use tokio::net::UnixListener;
@@ -105,7 +105,7 @@ pub(super) fn served_by_another(dir: &Path) -> bool {
 /// Listens in `dir` for `server`: makes the directory private, a new key,
 /// and the socket, or on Windows the pipe. Why it could not, for the
 /// person.
-pub(super) fn listen(dir: &Path, server: Server<AppGateway>) -> Result<Listening, String> {
+pub(super) fn listen(dir: &Path, server: Service<AppGateway>) -> Result<Listening, String> {
     let shown = dir.display();
     crate::util::create_private_dir(dir)
         .map_err(|error| format!("could not make the folder {shown}: {error}"))?;
@@ -163,7 +163,7 @@ fn new_key(dir: &Path, locked: std::fs::File) -> Result<(Files, String), String>
 fn listen_on_socket(
     dir: &Path,
     locked: std::fs::File,
-    server: Server<AppGateway>,
+    server: Service<AppGateway>,
 ) -> Result<Listening, String> {
     let socket = dir.join(endpoint::SOCKET);
     match std::fs::symlink_metadata(&socket) {
@@ -201,7 +201,7 @@ fn listen_on_socket(
 fn listen_on_pipe(
     dir: &Path,
     locked: std::fs::File,
-    server: Server<AppGateway>,
+    server: Service<AppGateway>,
 ) -> Result<Listening, String> {
     // The name an ended start left goes before the new key is written: a
     // relay that read it would find, at best, a pipe another account made
@@ -288,7 +288,7 @@ impl Endpoint for Pipe {
 async fn accept<E: Endpoint>(
     mut endpoint: E,
     key: Arc<String>,
-    server: Server<AppGateway>,
+    server: Service<AppGateway>,
     stop: CancellationToken,
 ) {
     let open = Arc::new(AtomicUsize::new(0));
@@ -309,7 +309,7 @@ async fn accept<E: Endpoint>(
             accepted = endpoint.next() => match accepted {
                 Ok(stream) => stream,
                 Err(error) => {
-                    log::warn!("the agent server could not take a connection: {error}");
+                    log::warn!("the access service could not take a connection: {error}");
                     // Out of descriptors, most likely: not again at once.
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                     continue;
@@ -350,7 +350,7 @@ impl Drop for Held {
 async fn greet<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     mut stream: S,
     key: &str,
-    server: &Server<AppGateway>,
+    server: &Service<AppGateway>,
     open: &Arc<AtomicUsize>,
     greeting: OwnedSemaphorePermit,
     stop: &CancellationToken,
@@ -381,7 +381,7 @@ async fn greet<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         _ => None,
     };
     let Some(hello) = hello else {
-        log::warn!("a connection to the agent server said nothing it could read");
+        log::warn!("a connection to the access service said nothing it could read");
         return refuse(&mut stream, endpoint::UNREAD).await;
     };
     // The app's proof first: a relay tells nothing to what cannot give it.
@@ -405,7 +405,7 @@ async fn greet<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         endpoint::same_key(&reply.proof, &endpoint::prove(key, Side::Relay, &challenge))
     });
     let Some(reply) = reply else {
-        log::warn!("a relay did not prove it holds the agent server's key");
+        log::warn!("a caller did not prove it holds the access service's key");
         return refuse(
             &mut stream,
             "The relay's key is not the one Tabletist made: start the agent's MCP server again.",
@@ -424,10 +424,10 @@ async fn greet<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let project = reply.cwd.as_deref().and_then(endpoint::project);
     let client = reply.client.unwrap_or(endpoint::Client::Mcp);
     let (answer, transport) = match client {
-        endpoint::Client::Mcp => (Answer::Ok, Transport::Stdio),
+        endpoint::Client::Mcp => (Answer::Ok, Transport::Mcp),
         endpoint::Client::Cli => (
             Answer::Cli {
-                protocol: tabletist_mcp::wire::PROTOCOL,
+                protocol: tabletist_access::wire::PROTOCOL,
             },
             Transport::Cli,
         ),
@@ -439,7 +439,9 @@ async fn greet<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     // Boxed: the session's future is deep, too deep for the compiler to
     // lay out inside this one.
     match client {
-        endpoint::Client::Mcp => Box::pin(server.serve(stream, origin)).await,
+        // The deprecated protocol, through its adapter: the one place the
+        // app names MCP's crate, which a later release removes.
+        endpoint::Client::Mcp => Box::pin(tabletist_mcp::serve(server, stream, origin)).await,
         endpoint::Client::Cli => Box::pin(server.serve_cli(stream, origin)).await,
     }
     drop(held);
@@ -450,11 +452,11 @@ mod tests {
     use super::*;
     use crate::secrets::Keyring;
 
-    fn server(dir: &Path) -> Server<AppGateway> {
-        let log = tabletist_mcp::Log::open(&dir.join("agents.sqlite3"))
+    fn server(dir: &Path) -> Service<AppGateway> {
+        let log = tabletist_access::Log::open(&dir.join("agents.sqlite3"))
             .unwrap()
             .log;
-        Server::new(AppGateway::new(Keyring::memory()), log, "test")
+        Service::new(AppGateway::new(Keyring::memory()), log, "test")
     }
 
     /// What a relay connects with.

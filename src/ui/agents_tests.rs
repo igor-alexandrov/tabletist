@@ -36,15 +36,19 @@ fn allow(harness: &mut Harness, tab: ConnTabId, access: AgentAccess) {
 
 /// A session of `agent` whose calls have named `tab`'s connection, or
 /// none.
-fn session(harness: &Harness, tab: Option<ConnTabId>, agent: &str) -> tabletist_mcp::SessionInfo {
+fn session(
+    harness: &Harness,
+    tab: Option<ConnTabId>,
+    agent: &str,
+) -> tabletist_access::SessionInfo {
     let connections = tab
         .map(|tab| vec![harness.app.workspace(tab).unwrap().conn_id.0.clone()])
         .unwrap_or_default();
-    tabletist_mcp::SessionInfo {
+    tabletist_access::SessionInfo {
         id: format!("session of {agent}"),
         agent: Some(agent.to_owned()),
         project: Some("tabletist-repo".into()),
-        transport: tabletist_mcp::Transport::Stdio,
+        transport: tabletist_access::Transport::Mcp,
         connected_at: at(),
         calls: 14,
         connections,
@@ -509,8 +513,8 @@ fn working_elsewhere(harness: &mut Harness, agent: &str) -> crate::connections::
 }
 
 /// A call of the session of `agent`'s on `tab`'s connection, or on another.
-fn call(harness: &Harness, tab: Option<ConnTabId>, sql: &str) -> tabletist_mcp::Call {
-    tabletist_mcp::Call {
+fn call(harness: &Harness, tab: Option<ConnTabId>, sql: &str) -> tabletist_access::Call {
+    tabletist_access::Call {
         at: at(),
         session: "session of Claude Code".into(),
         agent: "Claude Code".into(),
@@ -809,7 +813,7 @@ fn log_asked(harness: &Harness) -> (u64, Option<String>) {
 /// Answers the log's read with one call of Claude Code's.
 fn log_answered(harness: &mut Harness) {
     let (asked, connection) = log_asked(harness);
-    let entry = tabletist_mcp::Entry {
+    let entry = tabletist_access::Entry {
         at_ms: 1_791_880_982_000,
         session: "s".into(),
         agent: "Claude Code".into(),
@@ -822,10 +826,10 @@ fn log_answered(harness: &mut Harness) {
         rows: Some(3),
         columns: Some(2),
         took_ms: Some(4),
-        ..tabletist_mcp::Entry::default()
+        ..tabletist_access::Entry::default()
     };
-    let page = tabletist_mcp::Page {
-        calls: vec![tabletist_mcp::Logged { id: 5, entry }],
+    let page = tabletist_access::Page {
+        calls: vec![tabletist_access::Logged { id: 5, entry }],
         total: 1,
         more: false,
         agents: vec!["Claude Code".into(), "Cursor".into()],
@@ -902,7 +906,7 @@ fn the_log_lists_the_calls_and_says_what_the_selected_one_came_to() {
 }
 
 /// The filter of the last read of the log.
-fn log_filter(harness: &Harness) -> tabletist_mcp::LogFilter {
+fn log_filter(harness: &Harness) -> tabletist_access::LogFilter {
     harness
         .app
         .backend
@@ -923,9 +927,9 @@ fn log_filter(harness: &Harness) -> tabletist_mcp::LogFilter {
 /// Code and Cursor called: what a filter that matches nothing reads.
 fn log_answered_empty(harness: &mut Harness) {
     let (asked, _) = log_asked(harness);
-    let page = tabletist_mcp::Page {
+    let page = tabletist_access::Page {
         agents: vec!["Claude Code".into(), "Cursor".into()],
-        ..tabletist_mcp::Page::default()
+        ..tabletist_access::Page::default()
     };
     said(
         harness,
@@ -984,10 +988,10 @@ fn the_logs_filters_read_an_agents_calls_a_result_and_a_search() {
     assert!(harness.has("Claude Code"));
     harness.click("Cursor");
     harness.settle();
-    let mut wanted = tabletist_mcp::LogFilter {
+    let mut wanted = tabletist_access::LogFilter {
         connection: Some(conn.clone()),
         agent: Some("Cursor".into()),
-        ..tabletist_mcp::LogFilter::default()
+        ..tabletist_access::LogFilter::default()
     };
     assert_eq!(log_filter(&harness), wanted);
     // How they ended, as the list says it.
@@ -1065,7 +1069,7 @@ fn omarchys_slash_opens_the_logs_filters_and_esc_keeps_them() {
     assert!(harness.has("filters agent claude code · search “all”"));
     assert_eq!(
         log_filter(&harness),
-        tabletist_mcp::LogFilter {
+        tabletist_access::LogFilter {
             connection: Some(conn),
             agent: Some("Claude Code".into()),
             result: None,
@@ -1248,9 +1252,9 @@ fn omarchys_enter_shows_the_calls_pane_esc_closes_it_and_o_opens_its_statement()
 
 /// A request to the assistant on `tab`'s connection, as the app writes
 /// its row: answered with a statement, two tables' columns sent.
-fn assistant_entry(harness: &Harness, tab: ConnTabId) -> tabletist_mcp::Entry {
+fn assistant_entry(harness: &Harness, tab: ConnTabId) -> tabletist_access::Entry {
     let conn = harness.app.workspace(tab).unwrap().conn_id.0.clone();
-    tabletist_mcp::Entry {
+    tabletist_access::Entry {
         at_ms: 1_791_880_990_000,
         session: "app-7".into(),
         agent: "Assistant".into(),
@@ -1272,13 +1276,13 @@ fn assistant_entry(harness: &Harness, tab: ConnTabId) -> tabletist_mcp::Entry {
         result: "ok".into(),
         masked: Some(r#"["orders.email"]"#.into()),
         took_ms: Some(1_812),
-        ..tabletist_mcp::Entry::default()
+        ..tabletist_access::Entry::default()
     }
 }
 
 /// Puts `entry` at the top of `tab`'s Log as call 6, and selects it with
 /// its pane open.
-fn select_logged(harness: &mut Harness, tab: ConnTabId, entry: tabletist_mcp::Entry) {
+fn select_logged(harness: &mut Harness, tab: ConnTabId, entry: tabletist_access::Entry) {
     let log = &mut harness
         .app
         .workspace_mut(tab)
@@ -1286,7 +1290,8 @@ fn select_logged(harness: &mut Harness, tab: ConnTabId, entry: tabletist_mcp::En
         .agents_tab_mut()
         .unwrap()
         .log;
-    log.calls.insert(0, tabletist_mcp::Logged { id: 6, entry });
+    log.calls
+        .insert(0, tabletist_access::Logged { id: 6, entry });
     log.selected = Some(6);
     log.details_open = true;
     harness.settle();
@@ -1369,10 +1374,10 @@ fn a_call_says_whether_it_came_by_mcp_or_the_command_line() {
         let (mut harness, tab) = on_the_log(look);
         harness.size = egui::vec2(1600.0, 800.0);
         let conn = harness.app.workspace(tab).unwrap().conn_id.0.clone();
-        let call = |transport: &str, tool: &str, rows: i64| tabletist_mcp::Entry {
+        let call = |transport: &str, tool: &str, rows: i64| tabletist_access::Entry {
             at_ms: 1_791_880_990_000,
             session: format!("{transport}-1"),
-            agent: tabletist_mcp::CLI_AGENT.into(),
+            agent: tabletist_access::CLI_AGENT.into(),
             transport: transport.into(),
             connection_id: Some(conn.clone()),
             connection: Some("Fixture · dev".into()),
@@ -1380,7 +1385,7 @@ fn a_call_says_whether_it_came_by_mcp_or_the_command_line() {
             result: "ok".into(),
             rows: Some(rows),
             took_ms: Some(7),
-            ..tabletist_mcp::Entry::default()
+            ..tabletist_access::Entry::default()
         };
         let name = look.name;
         for (entry, via, said) in [
@@ -1451,10 +1456,10 @@ fn export_sends_the_logs_filter_to_the_save_dialog_in_both_looks() {
             harness.click("Export…");
         }
         harness.settle();
-        let wanted = tabletist_mcp::LogFilter {
+        let wanted = tabletist_access::LogFilter {
             connection: Some(conn),
             result: Some("ok".into()),
-            ..tabletist_mcp::LogFilter::default()
+            ..tabletist_access::LogFilter::default()
         };
         assert_eq!(
             harness.app.backend.exports.last(),
@@ -1578,19 +1583,19 @@ fn a_call_selected_with_j_is_kept_in_sight() {
     });
     let (asked, _) = log_asked(&harness);
     let calls = (0..200)
-        .map(|n| tabletist_mcp::Logged {
+        .map(|n| tabletist_access::Logged {
             id: 1_000 - n,
-            entry: tabletist_mcp::Entry {
+            entry: tabletist_access::Entry {
                 at_ms: 1_791_880_982_000,
                 agent: "Claude Code".into(),
                 tool: "run_query".into(),
                 sql: Some(format!("SELECT {n}")),
                 result: "ok".into(),
-                ..tabletist_mcp::Entry::default()
+                ..tabletist_access::Entry::default()
             },
         })
         .collect();
-    let page = tabletist_mcp::Page {
+    let page = tabletist_access::Page {
         calls,
         total: 200,
         more: false,

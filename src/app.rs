@@ -8005,7 +8005,7 @@ impl App {
 
     /// A page of the log, for the tab that asked for it: the first page in
     /// the place of what was shown, a later one after it.
-    fn agents_log_read(&mut self, asked: u64, page: Result<tabletist_mcp::Page, String>) {
+    fn agents_log_read(&mut self, asked: u64, page: Result<tabletist_access::Page, String>) {
         let tabs: Vec<ConnTabId> = self.open_connections().map(|(tab, _)| tab).collect();
         let mut stale = Vec::new();
         let mut seek = Vec::new();
@@ -8106,7 +8106,7 @@ impl App {
     /// Tells the person of each session that opened with its agent named,
     /// once: a notification on Linux, the Dock's bounce on macOS, the
     /// taskbar button's flash on Windows, while `[mcp] notify` is on.
-    fn tell_of_sessions(&mut self, open: &[tabletist_mcp::SessionInfo]) {
+    fn tell_of_sessions(&mut self, open: &[tabletist_access::SessionInfo]) {
         self.agents
             .told
             .retain(|id| open.iter().any(|session| session.id == *id));
@@ -8115,8 +8115,8 @@ impl App {
             // A command line's session lasts one command: the person ran it,
             // or a program of theirs did, and is not told of each.
             let told = match session.transport {
-                tabletist_mcp::Transport::Stdio => true,
-                tabletist_mcp::Transport::Cli => false,
+                tabletist_access::Transport::Mcp => true,
+                tabletist_access::Transport::Cli => false,
             };
             if told && session.agent.is_some() && self.agents.told.insert(session.id.clone()) {
                 new.push(crate::model::agent_name(session));
@@ -8293,7 +8293,7 @@ impl App {
     /// The session the Agents tab of `tab` has selected, in the terminal
     /// look: the first of the list until one is, and where that one has
     /// ended.
-    pub fn agents_selected(&self, tab: ConnTabId) -> Option<&tabletist_mcp::SessionInfo> {
+    pub fn agents_selected(&self, tab: ConnTabId) -> Option<&tabletist_access::SessionInfo> {
         let workspace = self.workspace(tab)?;
         let selected = workspace.tabs.iter().find_map(|open| match open {
             Tab::Agents(agents) => Some(agents.selected.as_ref()),
@@ -13249,12 +13249,12 @@ mod tests {
     }
 
     /// A session of Claude Code's that works on `conns`, by their ids.
-    fn agent_session(id: &str, conns: &[&ConnectionId]) -> tabletist_mcp::SessionInfo {
-        tabletist_mcp::SessionInfo {
+    fn agent_session(id: &str, conns: &[&ConnectionId]) -> tabletist_access::SessionInfo {
+        tabletist_access::SessionInfo {
             id: id.into(),
             agent: Some("Claude Code".into()),
             project: Some("tabletist-repo".into()),
-            transport: tabletist_mcp::Transport::Stdio,
+            transport: tabletist_access::Transport::Mcp,
             connected_at: std::time::SystemTime::now(),
             calls: 3,
             connections: conns.iter().map(|conn| conn.0.clone()).collect(),
@@ -13268,7 +13268,7 @@ mod tests {
         let (tab, _, _) = connect(&mut app);
         let conn = app.workspace(tab).unwrap().conn_id.clone();
         let (active, tabs) = (app.active_tab_id(), app.tabs.len());
-        app.apply_event(Event::Agents(AgentsEvent::Called(tabletist_mcp::Call {
+        app.apply_event(Event::Agents(AgentsEvent::Called(tabletist_access::Call {
             at: std::time::SystemTime::now(),
             session: "one".into(),
             agent: "Claude Code".into(),
@@ -13400,22 +13400,22 @@ mod tests {
     }
 
     /// A page of `count` calls on `conn`, the newest first, from `top` down.
-    fn log_page(conn: &str, top: i64, count: i64, more: bool) -> tabletist_mcp::Page {
+    fn log_page(conn: &str, top: i64, count: i64, more: bool) -> tabletist_access::Page {
         let calls = (0..count)
-            .map(|n| tabletist_mcp::Logged {
+            .map(|n| tabletist_access::Logged {
                 id: top - n,
-                entry: tabletist_mcp::Entry {
+                entry: tabletist_access::Entry {
                     at_ms: 1_791_880_982_000,
                     agent: "Claude Code".into(),
                     connection_id: Some(conn.into()),
                     tool: "run_query".into(),
                     sql: Some(format!("SELECT {n}")),
                     result: "ok".into(),
-                    ..tabletist_mcp::Entry::default()
+                    ..tabletist_access::Entry::default()
                 },
             })
             .collect();
-        tabletist_mcp::Page {
+        tabletist_access::Page {
             calls,
             total: 186,
             more,
@@ -13540,16 +13540,16 @@ mod tests {
             tab,
             view: crate::model::AgentsView::Log,
         });
-        let call = |id: i64, on: &str, sql: Option<&str>| tabletist_mcp::Logged {
+        let call = |id: i64, on: &str, sql: Option<&str>| tabletist_access::Logged {
             id,
-            entry: tabletist_mcp::Entry {
+            entry: tabletist_access::Entry {
                 agent: "Claude Code".into(),
                 connection_id: Some(on.into()),
                 tool: "run_query".into(),
                 sql: sql.map(str::to_owned),
                 params: Some("[3]".into()),
                 result: "ok".into(),
-                ..tabletist_mcp::Entry::default()
+                ..tabletist_access::Entry::default()
             },
         };
         let sql = "SELECT * FROM books WHERE id = ?1";
@@ -13682,7 +13682,7 @@ mod tests {
         set(&mut app, AgentsLogFilter::Agent(Some("Cursor".into())));
         set(&mut app, AgentsLogFilter::Result(Some("refused".into())));
         set(&mut app, AgentsLogFilter::Search("books".into()));
-        let wanted = tabletist_mcp::LogFilter {
+        let wanted = tabletist_access::LogFilter {
             connection: Some(conn.clone()),
             agent: Some("Cursor".into()),
             result: Some("refused".into()),
@@ -13703,7 +13703,7 @@ mod tests {
         let (read, _) = filter(&app);
         assert_eq!(
             read,
-            tabletist_mcp::LogFilter {
+            tabletist_access::LogFilter {
                 connection: None,
                 search: None,
                 ..wanted
@@ -13735,7 +13735,7 @@ mod tests {
         let (_, _, asked) = log_asked(&app).unwrap();
         let page = Ok(log_page(&conn, 3, 3, false));
         app.apply_event(Event::Agents(AgentsEvent::LogRead { asked, page }));
-        let call = |on: &str| tabletist_mcp::Call {
+        let call = |on: &str| tabletist_access::Call {
             at: std::time::SystemTime::now(),
             session: "one".into(),
             agent: "Claude Code".into(),

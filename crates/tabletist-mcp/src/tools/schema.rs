@@ -4,11 +4,12 @@
 use serde_json::{Map, Value as Json, json};
 
 use super::{Arguments, Done, Invalid, Note, Tool, schema};
-use crate::access::{self, Described, Listing, kept};
-use crate::answer::MAX_ANSWER_BYTES;
-use crate::gateway::Gateway;
-use crate::refusal::Refused;
-use crate::stop::Stop;
+use tabletist_access::Gateway;
+use tabletist_access::MAX_ANSWER_BYTES;
+use tabletist_access::Refused;
+use tabletist_access::Stop;
+use tabletist_access::operations::{self as access, kept};
+use tabletist_access::{Described, Listing};
 
 pub const NAME: &str = "describe_schema";
 
@@ -246,73 +247,7 @@ impl Room {
 
 #[cfg(test)]
 mod tests {
-    use tabletist_db::agent::Hidden;
-    use tabletist_db::{ObjectKind, ObjectRef, Structure};
-
     use super::*;
-    use crate::access::{places, table, type_of};
-
-    #[test]
-    fn a_table_the_catalog_does_not_list_keeps_its_comment_back_for_its_masked_column() {
-        use tabletist_db::agent::{Catalog, ColumnName, Tables};
-        use tabletist_db::{ColumnInfo, Dialect};
-        // A table made after the catalog was read: only the masked
-        // column's entry names it.
-        let masked: Vec<ColumnName> = vec!["orders.email".parse().unwrap()];
-        let hidden = Hidden::masking(
-            Dialect::Postgres,
-            &Catalog::default(),
-            &Tables::All,
-            &masked,
-        );
-        let column = |name: &str| ColumnInfo {
-            name: name.into(),
-            type_name: "text".into(),
-            comment: Some(format!("For example the {name} of ada@example.com")),
-            ..ColumnInfo::default()
-        };
-        let structure = Structure {
-            columns: vec![column("id"), column("email")],
-            comment: Some("Orders, by the email of ada@example.com".into()),
-            ..Structure::default()
-        };
-        let orders = ObjectRef::new("public", "orders");
-        let entry = table(&orders, ObjectKind::Table, false, &structure, &hidden).json();
-        assert_eq!(entry["columns"][1]["masked"], json!(true));
-        assert!(entry["columns"][1].get("comment").is_none());
-        assert!(entry.get("comment").is_none(), "{entry}");
-    }
-
-    #[test]
-    fn a_masked_columns_type_is_told_without_the_values_mysql_writes_into_it() {
-        assert_eq!(type_of("enum('new','paid','shipped')", true), "enum");
-        assert_eq!(type_of("SET('a','b')", true), "SET");
-        assert_eq!(type_of("enum('new','paid')", false), "enum('new','paid')");
-        assert_eq!(type_of("varchar(255)", true), "varchar(255)");
-        assert_eq!(type_of("text", true), "text");
-        // A name of other letters than ASCII is no MySQL list either.
-        assert_eq!(type_of("ééé", true), "ééé");
-        assert_eq!(type_of("éé", false), "éé");
-    }
-
-    #[test]
-    fn a_name_is_looked_for_at_home_first_and_then_by_its_schema() {
-        let schemas = ["public".to_owned(), "sales".to_owned()];
-        assert_eq!(
-            places("book_covers", Some("public"), &schemas),
-            [("public", "book_covers")]
-        );
-        assert_eq!(
-            places("sales.customers", Some("public"), &schemas),
-            [("public", "sales.customers"), ("sales", "customers")]
-        );
-        // A dot in a name of the connection's own schema.
-        assert_eq!(
-            places("v1.events", Some("public"), &schemas),
-            [("public", "v1.events")]
-        );
-        assert_eq!(places("book_covers", None, &schemas), []);
-    }
 
     #[test]
     fn room_is_taken_until_there_is_no_more() {

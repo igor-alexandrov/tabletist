@@ -12,8 +12,8 @@ use rmcp::model::{CallToolRequest, ClientRequest};
 use rmcp::service::PeerRequestOptions;
 use serde_json::json;
 use support::{Agent, LIMITS, Raw, Shop, entries, request, server, slow};
+use tabletist_access::Log;
 use tabletist_db::agent::Limits;
-use tabletist_mcp::Log;
 use tokio::io::AsyncWriteExt;
 
 const BRIEF: &str = "Bookshop · brief";
@@ -34,7 +34,7 @@ fn long_query() -> serde_json::Value {
 }
 
 /// Waits for the log to hold `count` entries.
-async fn logged(log: &Log, count: usize) -> Vec<tabletist_mcp::Entry> {
+async fn logged(log: &Log, count: usize) -> Vec<tabletist_access::Entry> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let entries = entries(log).await;

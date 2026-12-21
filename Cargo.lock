@@ -6866,15 +6866,30 @@ dependencies = [
  "serde",
  "serde_json",
  "skrifa 0.44.0",
+ "tabletist-access",
  "tabletist-core",
  "tabletist-db",
- "tabletist-mcp",
  "tabletist-menubar",
  "tempfile",
  "tokio",
  "toml",
  "winit",
  "winresource",
+]
+
+[[package]]
+name = "tabletist-access"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tabletist-db",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
 ]
 
 [[package]]
@@ -6912,6 +6927,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "skrifa 0.44.0",
+ "tabletist-access",
  "tabletist-appkit",
  "tabletist-db",
  "tabletist-mcp",
@@ -6968,14 +6984,13 @@ dependencies = [
  "log",
  "rmcp",
  "rusqlite",
- "serde",
  "serde_json",
+ "tabletist-access",
  "tabletist-db",
  "tempfile",
  "tokio",
  "tokio-util",
  "tracing",
- "uuid",
 ]
 
 [[package]]

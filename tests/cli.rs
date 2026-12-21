@@ -553,7 +553,7 @@ mod mcp {
         // The log has the calls, under the project's name.
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let entries = runtime.block_on(async {
-            tabletist_mcp::Log::open(&log)
+            tabletist_access::Log::open(&log)
                 .unwrap()
                 .log
                 .latest(10)
@@ -793,13 +793,13 @@ mod command_line {
         }
 
         /// The calls in the log, the newest first, once there are `count`.
-        fn logged(&self, count: usize) -> Vec<tabletist_mcp::Entry> {
+        fn logged(&self, count: usize) -> Vec<tabletist_access::Entry> {
             let path = self.dir.path().join("agents.sqlite3");
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let deadline = Instant::now() + WAIT;
             loop {
                 let calls = runtime.block_on(async {
-                    tabletist_mcp::Log::open_to_read(&path)
+                    tabletist_access::Log::open_to_read(&path)
                         .unwrap()
                         .unwrap()
                         .latest(100)
@@ -828,7 +828,7 @@ mod command_line {
                 for event in self.backend.poll() {
                     if let Event::Agents(AgentsEvent::Sessions(open)) = event
                         && open.iter().any(|session| {
-                            session.transport == tabletist_mcp::Transport::Cli
+                            session.transport == tabletist_access::Transport::Cli
                                 && session.last_call_at.is_some()
                         })
                     {

@@ -7,8 +7,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-use crate::access::{Asked, ConnectionInfo, Object, SchemaList, TableDescription};
 use crate::answer::Rows;
+use crate::operations::{Asked, ConnectionInfo, Object, SchemaList, TableDescription};
 
 /// The version of this protocol, which the app says as it takes a command
 /// line's connection. A change that an older command line could not read

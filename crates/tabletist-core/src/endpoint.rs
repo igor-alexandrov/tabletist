@@ -1,18 +1,26 @@
-//! How `tabletist mcp` reaches the running app: a socket in a directory
-//! private to the user (`AppDirs::agents_dir`), or on Windows a named pipe
-//! whose name is written there, and a key beside it that each side proves
-//! it holds.
+//! How the command line and `tabletist mcp` reach the running app: a
+//! socket in a directory private to the user (`AppDirs::agents_dir`), or
+//! on Windows a named pipe whose name is written there, and a key beside
+//! it that each side proves it holds. [`reach`] is the caller's side.
 //!
-//! The relay sends one line, a [`Hello`] with a challenge. The app answers
-//! with its proof that it holds the key, and a challenge of its own
-//! ([`Answer::Prove`]); the relay checks it before it says anything else,
-//! and sends its own proof ([`Reply`]); the app answers [`Answer::Ok`].
-//! Neither sends the key, so what does not hold it learns nothing: not the
-//! key from a relay that reached something else at the endpoint, which on
-//! Windows another account can make once the app's pipe is gone, nor an
-//! agent's requests. After that the bytes are the agent's and the
-//! server's, and the relay understands none of them: the protocol lives in
-//! the app.
+//! The caller sends one line, a [`Hello`] with a challenge. The app
+//! answers with its proof that it holds the key, and a challenge of its
+//! own ([`Answer::Prove`]); the caller checks it before it says anything
+//! else, and sends its own proof ([`Reply`]), with the protocol that
+//! follows ([`Client`]); the app answers [`Answer::Ok`] for MCP or
+//! [`Answer::Cli`] for the command line. Neither sends the key, so what
+//! does not hold it learns nothing: not the key from a caller that reached
+//! something else at the endpoint, which on Windows another account can
+//! make once the app's pipe is gone, nor a request. After that the bytes
+//! are the protocol's: the command line's one request and answer, or an
+//! MCP session that the relay copies and understands none of.
+//!
+//! The files keep the names they had when MCP was the only way in
+//! (`mcp.sock`, `mcp.key`, `mcp.lock`, `mcp.pipe`, the pipe's
+//! `tabletist-mcp-` prefix): a command line or relay of another version
+//! finds them there.
+
+pub mod reach;
 
 use std::time::Duration;
 
@@ -106,7 +114,7 @@ pub enum Answer {
     /// The session begins with the next byte.
     Ok,
     /// To a command line ([`Client::Cli`]): the session begins with the
-    /// next byte, and speaks `protocol` (`tabletist_mcp::wire::PROTOCOL`).
+    /// next byte, and speaks `protocol` (`tabletist_access::wire::PROTOCOL`).
     /// An app older than the command line answers [`Answer::Ok`] instead.
     Cli { protocol: u32 },
     /// It does not, and why, for the person: the relay passes it on to the
@@ -137,7 +145,7 @@ pub enum Client {
     /// An agent's MCP client, through `tabletist mcp`.
     Mcp,
     /// A command of `tabletist`'s own (`tabletist query`): one request of
-    /// `tabletist_mcp::wire`, one answer.
+    /// `tabletist_access::wire`, one answer.
     Cli,
 }
 
@@ -211,7 +219,7 @@ pub fn same_key(given: &str, key: &str) -> bool {
 pub fn project(cwd: &str) -> Option<String> {
     let last = std::path::Path::new(cwd).file_name()?.to_string_lossy();
     // Nothing that moves the cursor, turns the line around or cannot be
-    // seen, as an agent's own name (`tabletist_mcp`'s `label`).
+    // seen, as an agent's own name (`tabletist_access`'s `label`).
     let unseen = |c: char| {
         c.is_control()
             || matches!(

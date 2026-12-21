@@ -48,8 +48,12 @@ fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # The database layer (no UI dependencies).
 tabletist-db = { path = "../tabletist-db" }
-# The MCP server agents reach the saved connections through. The backend
-# runs it, and is its gateway to the databases (src/backend/agents.rs).
+# The local access service the command line and agents reach the saved
+# connections through. The backend runs it, and is its gateway to the
+# databases (src/backend/agents.rs).
+tabletist-access = { path = "../tabletist-access" }
+# The deprecated MCP adapter over that service. Only the listener names it
+# (src/backend/agents/listen.rs, which `tests/interface.rs` holds to).
 tabletist-mcp = { path = "../tabletist-mcp" }
 # The check for updates and the updater's HTTP client: blocking GETs to
 # GitHub, on rustls with ring and Mozilla's roots (webpki-roots), all
@@ -62,7 +66,7 @@ ureq = { version = "3.4", default-features = false, features = ["rustls"] }
 # it. Already in the tree, by fastframe-update.
 url = "2.5"
 # `CancellationToken`: how the server tells its gateway that a call is
-# over. In the tree through tabletist-mcp, which hands one to every call.
+# over. In the tree through tabletist-access, which hands one to every call.
 tokio-util = "0.7"
 # The backend runtime: one OS thread running tokio, where every database
 # call happens (src/backend.rs). `net` for the socket agents reach the app
@@ -107,7 +111,7 @@ toml = { version = "1.1", default-features = false, features = ["parse", "serde"
 # theme: nothing new is built.
 notify = "8.2"
 # The query history's file (src/history.rs), SQLite as the Agents Log's is.
-# The version and the features tabletist-mcp already brings in: nothing new
+# The version and the features tabletist-access already brings in: nothing new
 # is built.
 rusqlite = { version = "0.41", features = ["bundled"] }
 # The person's clock and time zone, for the times of agents' calls, and the

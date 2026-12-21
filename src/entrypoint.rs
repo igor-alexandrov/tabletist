@@ -177,7 +177,7 @@ fn parse_seconds(text: &str) -> Result<u64, String> {
 /// and the window: none of them is needed, and stdout is the answer's.
 fn command(sub: Sub) -> std::process::ExitCode {
     use crate::cli::{Invocation, Source};
-    use tabletist_mcp::wire::Request;
+    use tabletist_access::wire::Request;
     let invocation = |request: Request, common: Common| Invocation {
         request,
         format: common.format.map(Into::into),
@@ -237,7 +237,7 @@ fn command(sub: Sub) -> std::process::ExitCode {
                 Ok(read) => read,
                 Err(failed) => return crate::cli::failed(format, &failed),
             };
-            let asked = tabletist_mcp::Asked {
+            let asked = tabletist_access::Asked {
                 rows: limit,
                 timeout_ms: timeout,
             };
@@ -858,7 +858,7 @@ mod tests {
         // Every other crate's line is as it was, the app's own among them.
         for target in [
             "tabletist",
-            "tabletist_mcp::server",
+            "tabletist_access::server",
             "zbus",
             "rmcpx",
             "tracingfoo",

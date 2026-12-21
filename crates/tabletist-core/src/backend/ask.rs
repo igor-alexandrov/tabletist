@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use tabletist_access::{Entry, Log};
 use tabletist_db::agent::Sources;
 use tabletist_db::{Connection, Dialect, Error, ObjectKind, ObjectRef, Structure};
-use tabletist_mcp::{Entry, Log};
 use tokio::sync::oneshot;
 
 use super::assistant::{KeyFrom, Source, TestFailed, logged};
@@ -754,7 +754,7 @@ mod tests {
         runtime.block_on(async {
             let log = Log::open_to_read(file).unwrap().expect("no log");
             let page = log
-                .page(tabletist_mcp::LogFilter::default(), None, 10)
+                .page(tabletist_access::LogFilter::default(), None, 10)
                 .await
                 .unwrap();
             page.calls.into_iter().map(|logged| logged.entry).collect()
