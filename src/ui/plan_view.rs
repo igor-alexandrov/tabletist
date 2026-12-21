@@ -565,7 +565,8 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
                     locale,
                     "Estimates only, nothing ran · DuckDB gives no costs: nothing weighed or marked",
                 )),
-                paint.said(gettext(locale, "EXPLAIN (ANALYZE, FORMAT JSON) measures")),
+                // The button's mode, as PostgreSQL's terminal note says it.
+                paint.said(gettext(locale, "EXPLAIN ANALYZE measures")),
             ),
             (false, true) => (
                 gettext(
@@ -575,7 +576,7 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
                 .into_owned(),
                 gettext(
                     locale,
-                    "EXPLAIN (ANALYZE, FORMAT JSON) runs it and measures each operation.",
+                    "Explain analyze runs it, measures each operation and rolls it back.",
                 )
                 .into_owned(),
             ),

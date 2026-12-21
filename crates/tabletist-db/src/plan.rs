@@ -72,7 +72,7 @@ impl Engine {
     pub fn rolls_back(self) -> bool {
         match self {
             Self::Postgres => true,
-            // DuckDB's question comes with #477's second step.
+            // A Files connection is never asked: its scripts only read.
             Self::MySql | Self::Sqlite | Self::MariaDb | Self::DuckDb => false,
         }
     }

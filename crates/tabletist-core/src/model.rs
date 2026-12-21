@@ -8089,7 +8089,8 @@ impl Workspace {
 
     /// Whether the SQL editors of this workspace have the Explain button:
     /// where its plans are read, and the engine has Explain's words
-    /// (PostgreSQL's, MySQL's and MariaDB's; SQLite's is a later issue).
+    /// (PostgreSQL's, MySQL's, MariaDB's and DuckDB's on Files; SQLite's is
+    /// a later issue).
     pub fn explains(&self) -> bool {
         self.plan_engine().is_some_and(|engine| {
             tabletist_db::plan::Explain::Estimate
@@ -9011,11 +9012,13 @@ mod tests {
             workspace.plan_engine(),
             Some(tabletist_db::plan::Engine::MariaDb)
         );
+        // A Files connection explains with DuckDB's JSON (#477).
+        workspace.driver = tabletist_db::Driver::Files;
+        assert!(workspace.explains());
         for driver in [
             tabletist_db::Driver::Sqlite,
             tabletist_db::Driver::BigQuery,
             tabletist_db::Driver::Redis,
-            tabletist_db::Driver::Files,
         ] {
             workspace.driver = driver;
             assert!(!workspace.explains(), "{driver:?}");

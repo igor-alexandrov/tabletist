@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 23:09-0500\n"
+"POT-Creation-Date: 2026-12-21 08:12-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -9356,15 +9356,6 @@ msgstr ""
 "Read Csv или Read Parquet, с его столбцами."
 
 #: src/ui/plan_view.rs
-msgid "EXPLAIN (ANALYZE, FORMAT JSON) measures"
-msgstr "EXPLAIN (ANALYZE, FORMAT JSON) измеряет"
-
-#: src/ui/plan_view.rs
-msgid "EXPLAIN (ANALYZE, FORMAT JSON) runs it and measures each operation."
-msgstr ""
-"EXPLAIN (ANALYZE, FORMAT JSON) выполняет запрос и измеряет каждую операцию."
-
-#: src/ui/plan_view.rs
 msgid "EXPLAIN ANALYZE measures"
 msgstr "EXPLAIN ANALYZE измеряет"
 
@@ -9407,6 +9398,11 @@ msgstr ""
 #: src/ui/plan_view.rs
 msgid "Execution"
 msgstr "Выполнение"
+
+#: src/ui/plan_view.rs
+msgid "Explain analyze runs it, measures each operation and rolls it back."
+msgstr ""
+"Explain analyze выполняет запрос, измеряет каждую операцию и откатывает его."
 
 #: src/ui/plan_view.rs
 msgid "Fast branches start folded"
