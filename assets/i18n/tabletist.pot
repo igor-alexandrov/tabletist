@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 23:09-0500\n"
+"POT-Creation-Date: 2026-12-21 08:11-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -6660,6 +6660,18 @@ msgid ""
 "Explain analyze can't run it here."
 msgstr ""
 
+#: src/ui/explain_ask.rs
+msgid ""
+"MariaDB refused it in a read-only transaction, so it writes. Explain analyze "
+"won't run it: on MariaDB a rollback does not undo every write."
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid ""
+"MariaDB refused this statement in a read-only transaction, so it writes. "
+"Explain analyze can't run it here."
+msgstr ""
+
 #. Translators: the title of the question before Explain
 #. analyze runs a statement that writes.
 #: src/ui/explain_ask.rs
@@ -6695,15 +6707,23 @@ msgid "The rows it changes stay locked while it runs."
 msgstr ""
 
 #: src/ui/explain_ask.rs
+msgid "A rollback on MariaDB does not undo:"
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid "Changes to MyISAM, Aria and other tables without transactions."
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid "AUTO_INCREMENT values it takes."
+msgstr ""
+
+#: src/ui/explain_ask.rs
 msgid "A rollback on MySQL does not undo:"
 msgstr ""
 
 #: src/ui/explain_ask.rs
 msgid "Changes to MyISAM and other tables without transactions."
-msgstr ""
-
-#: src/ui/explain_ask.rs
-msgid "AUTO_INCREMENT values it takes."
 msgstr ""
 
 #: src/ui/explain_ask.rs
@@ -6714,6 +6734,12 @@ msgstr ""
 msgid ""
 "a rollback does not undo: sequences it advances · what its triggers do "
 "outside the database · row locks while it runs"
+msgstr ""
+
+#: src/ui/explain_ask.rs
+msgid ""
+"a rollback on mariadb does not undo: myisam, aria and other tables without "
+"transactions · auto_increment values it takes"
 msgstr ""
 
 #: src/ui/explain_ask.rs

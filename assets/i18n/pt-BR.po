@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 23:09-0500\n"
+"POT-Creation-Date: 2026-12-21 08:11-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -6788,6 +6788,10 @@ msgid "A rollback does not undo everything:"
 msgstr "O rollback não desfaz tudo:"
 
 #: src/ui/explain_ask.rs
+msgid "A rollback on MariaDB does not undo:"
+msgstr "O rollback no MariaDB não desfaz:"
+
+#: src/ui/explain_ask.rs
 msgid "A rollback on MySQL does not undo:"
 msgstr "O rollback no MySQL não desfaz:"
 
@@ -6799,12 +6803,33 @@ msgstr "Os valores de AUTO_INCREMENT que ela consome."
 msgid "Changes to MyISAM and other tables without transactions."
 msgstr "Alterações em MyISAM e outras tabelas sem transações."
 
+#: src/ui/explain_ask.rs
+msgid "Changes to MyISAM, Aria and other tables without transactions."
+msgstr "Alterações em MyISAM, Aria e outras tabelas sem transações."
+
 #. Translators: the title of the question before Explain
 #. analyze of a statement that writes, on MySQL, where it is
 #. never run: only its estimates are offered.
 #: src/ui/explain_ask.rs
 msgid "Explain it without running it?"
 msgstr "Explicar sem executar?"
+
+#: src/ui/explain_ask.rs
+msgid ""
+"MariaDB refused it in a read-only transaction, so it writes. Explain analyze "
+"won't run it: on MariaDB a rollback does not undo every write."
+msgstr ""
+"O MariaDB a recusou em uma transação somente leitura, então ela grava. O "
+"Explain analyze não vai executá-la: no MariaDB o rollback não desfaz toda "
+"gravação."
+
+#: src/ui/explain_ask.rs
+msgid ""
+"MariaDB refused this statement in a read-only transaction, so it writes. "
+"Explain analyze can't run it here."
+msgstr ""
+"O MariaDB recusou esta instrução em uma transação somente leitura, então ela "
+"grava. O Explain analyze não pode executá-la aqui."
 
 #: src/ui/explain_ask.rs
 msgid ""
@@ -6873,6 +6898,14 @@ msgid ""
 msgstr ""
 "o rollback não desfaz: sequências que ela avança · o que os triggers dela "
 "fazem fora do banco de dados · bloqueios de linhas enquanto é executada"
+
+#: src/ui/explain_ask.rs
+msgid ""
+"a rollback on mariadb does not undo: myisam, aria and other tables without "
+"transactions · auto_increment values it takes"
+msgstr ""
+"o rollback no mariadb não desfaz: myisam, aria e outras tabelas sem "
+"transações · valores de auto_increment que ela consome"
 
 #: src/ui/explain_ask.rs
 msgid ""
