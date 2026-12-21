@@ -8707,9 +8707,9 @@ impl App {
 
     /// Explains the statement at the editor's caret as `how` asks, or in
     /// the mode picked last. Only where the plan view reads the engine's
-    /// plans: PostgreSQL, MySQL and SQLite. SQLite has one mode, Explain:
-    /// asking it for Explain analyze says so in the status line and sends
-    /// nothing. Only what Run would send now: a connected session, no
+    /// plans: PostgreSQL, MySQL, MariaDB and SQLite. SQLite has one mode,
+    /// Explain: asking it for Explain analyze says so in the status line
+    /// and sends nothing. Only what Run would send now: a connected session, no
     /// read-write run in flight, no question open. Explain analyze runs
     /// it read-only whatever the tab's switch says. PostgreSQL refuses a
     /// write there (SQLSTATE 25006), and the app asks before running it

@@ -54,8 +54,8 @@ impl Explain {
 }
 
 /// Whether the Explain button has Explain analyze for `engine`, and so
-/// two modes and a menu of them: PostgreSQL's and MySQL's. SQLite's
-/// button has one mode, Explain.
+/// two modes and a menu of them: PostgreSQL's, MySQL's and MariaDB's.
+/// SQLite's button has one mode, Explain.
 pub fn analyzes(engine: Engine) -> bool {
     Explain::Analyze.prefix(engine).is_some()
 }
@@ -161,6 +161,7 @@ mod tests {
         );
         assert!(analyzes(Engine::Postgres));
         assert!(analyzes(Engine::MySql));
+        assert!(analyzes(Engine::MariaDb));
         assert!(!analyzes(Engine::Sqlite));
     }
 
