@@ -33,6 +33,9 @@ use crate::secrets::{Keyring, password_account, ssh_account};
 mod listen;
 #[cfg(target_os = "linux")]
 pub(super) mod notify;
+pub mod test_cli;
+
+pub use test_cli::CliTested;
 
 /// A connection agents may use, as the server is given it: what opens it,
 /// and what an agent calls it. Its password is not here: the gateway reads
@@ -277,6 +280,10 @@ pub enum AgentsCommand {
     /// Stops it: every session ends, and the connections are closed.
     /// Answered with [`AgentsEvent::Stopped`].
     Stop,
+    /// Runs the command line's doctor as an agent would, asking the app
+    /// at `endpoint` where it is given; `on` is whether the app's switch
+    /// is. Answered with [`AgentsEvent::CliTested`].
+    TestCli { endpoint: Option<PathBuf>, on: bool },
 }
 
 /// What the backend tells of the server.
@@ -304,6 +311,8 @@ pub enum AgentsEvent {
     },
     /// The person clicked Review on a notification.
     Reviewed,
+    /// What Test command line found.
+    CliTested(CliTested),
 }
 
 /// How many calls a page of the log holds.
@@ -389,6 +398,20 @@ impl Agents {
                 tokio::spawn(notify::notify(summary, body, outbox.clone()));
                 #[cfg(not(target_os = "linux"))]
                 let _ = (summary, body);
+            }
+            AgentsCommand::TestCli { endpoint, on } => {
+                let outbox = outbox.clone();
+                tokio::spawn(async move {
+                    // Looks at the disk, the first time.
+                    let program =
+                        tokio::task::spawn_blocking(|| crate::endpoint::command_line().run.clone())
+                            .await;
+                    let tested = match program {
+                        Ok(program) => test_cli::test(program, endpoint, on).await,
+                        Err(_) => CliTested::NotFound,
+                    };
+                    outbox.emit(super::Event::Agents(AgentsEvent::CliTested(tested)));
+                });
             }
             AgentsCommand::StopSession(id) => {
                 if let Some(running) = lock(&self.running).as_ref()

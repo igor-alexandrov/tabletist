@@ -630,7 +630,7 @@ pub fn agents_held_said(
         .iter()
         .map(|raise| match raise {
             Raised::Server => {
-                crate::i18n::gettext(locale, "the agent server was turned on").into_owned()
+                crate::i18n::gettext(locale, "programmatic access was turned on").into_owned()
             }
             Raised::Access { id, .. } => {
                 let name = called(id);

@@ -18,19 +18,30 @@ use crate::ui::{Paint, states, widgets};
 /// What the app says once the command is on the clipboard.
 pub const COPIED_COMMAND: Msgid = msgid("Copied the command");
 
-/// Puts the command that connects an agent on the clipboard, and says so.
-/// Nothing while it is still being worked out, which takes a moment once,
-/// as the app starts.
-pub fn copy_command(ctx: &egui::Context, locale: crate::i18n::Locale) {
-    if let Some(command) = crate::endpoint::agent_command_ready() {
-        ctx.copy_text(command.to_owned());
+/// The command that tries the command line on `connection`, by the name
+/// the command line knows it by: `tabletist tables "Bookshop · dev"`.
+pub fn command_for(connection: &str) -> Option<String> {
+    let word = &crate::endpoint::command_line_ready()?.word;
+    let quoted = format!(
+        "\"{}\"",
+        connection.replace('\\', "\\\\").replace('"', "\\\"")
+    );
+    Some(format!("{word} tables {quoted}"))
+}
+
+/// Puts the command that tries the command line on `connection` on the
+/// clipboard, and says so. Nothing while it is still being worked out,
+/// which takes a moment once, as the app starts.
+pub fn copy_command(ctx: &egui::Context, connection: &str, locale: crate::i18n::Locale) {
+    if let Some(command) = command_for(connection) {
+        ctx.copy_text(command);
         crate::ui::toast::say(ctx, &COPIED_COMMAND.say(locale));
     }
 }
 
 /// What the Nobody here state's buttons ask for.
 enum NoneAsk {
-    /// Other agents…: Settings › Agents.
+    /// Agent instructions…: Settings › Agents.
     Settings,
     Log,
 }
@@ -308,10 +319,10 @@ pub fn show(
                 AgentsHere::ServerOff => {
                     let notice = states::Notice {
                         icon: Icon::SquareTerminal,
-                        title: &gettext(locale, "The agent server is off"),
+                        title: &gettext(locale, "Programmatic access is off"),
                         text: &gettext(
                             locale,
-                            "Turn it on to let agents like Claude Code use the connections you allow. It runs only while Tabletist is open, on this computer.",
+                            "Turn it on to let scripts and coding agents read the connections you allow with the tabletist command line. It runs only while Tabletist is open, on this computer.",
                         ),
                     };
                     let (settings_label, label) =
@@ -464,8 +475,9 @@ fn status_bar(
         });
 }
 
-/// Nobody here: how to connect an agent, the command with Copy beside it,
-/// and what agents may do on this connection, with Other agents… and Show
+/// Nobody here: how to read it with the command line, a command with Copy
+/// beside it, and what agents may do on this connection, with Agent
+/// instructions… and Show
 /// log under them. Centred under an icon tile, or in the terminal look
 /// from the top left without one, as an empty state is (`states::empty`).
 fn none_connected(
@@ -497,7 +509,7 @@ fn none_connected(
         gettext(locale, "No agents connected to {connection}").replace("{connection}", connection);
     let text = gettext(
         locale,
-        "Agents like Claude Code can read this database. Connect one with this command, then ask it about {name}.",
+        "Scripts and coding agents read this database with the tabletist command line. Try this in a terminal, then ask your agent about {name}.",
     )
     .replace("{name}", name);
     let title_laid = lay(states::title_role(look), &title, palette.text);
@@ -511,13 +523,13 @@ fn none_connected(
     let mono = TextRole::pick(look, TextRole::GridCell, TextRole::OBody);
     // Worked out off the UI thread as the app starts: a moment's "…" until
     // then, and a frame asked for to show it.
-    let command = crate::endpoint::agent_command_ready().unwrap_or_else(|| {
+    let command = command_for(connection).unwrap_or_else(|| {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
-        "…"
+        "…".to_owned()
     });
     let fits = (room - 8.0 - copy_width - 24.0).clamp(0.0, 520.0);
-    let shown = crate::ui::grid::ellipsize(command, fits, true, |text| {
+    let shown = crate::ui::grid::ellipsize(&command, fits, true, |text| {
         mono.width(&ctx, look.faces, text)
     });
     let command_laid = Text::one(look, mono, &shown, palette.text).layout(&ctx);
@@ -582,10 +594,10 @@ fn none_connected(
     let boxed = Rect::from_min_size(pos2(row_left, y), vec2(command_laid.width() + 24.0, height));
     widgets::card(ui, boxed, false, look, palette);
     command_laid.paint_left(ui.painter(), boxed.left() + 12.0, boxed.center().y);
-    widgets::announce(ui, boxed, command);
+    widgets::announce(ui, boxed, &command);
     let at = Rect::from_min_size(pos2(boxed.right() + 8.0, y), vec2(copy_width, height));
     if copy.show_at(ui, at, look, palette).clicked() {
-        copy_command(ui.ctx(), locale);
+        copy_command(ui.ctx(), connection, locale);
     }
     y += height + 18.0;
     let facts_left = left(facts.width());
@@ -599,7 +611,7 @@ fn none_connected(
     // here before.
     y += facts.height() + 18.0;
     let (other_label, label) = (
-        gettext(locale, "Other agents…"),
+        gettext(locale, "Agent instructions…"),
         gettext(locale, "Show log"),
     );
     let other = states::key_button(&other_label, settings_key, look);
@@ -1695,8 +1707,13 @@ fn log_facts(
         };
         facts.push((say(msgid("Params")), value));
     }
-    if let Some(tables) = &entry.request {
-        facts.push((say(msgid("Tables")), tables.clone()));
+    // What was asked for: the tables described, or the text searched.
+    if let Some(request) = &entry.request {
+        let label = match entry.tool.as_str() {
+            "search_schema" => msgid("Searched for"),
+            _ => msgid("Tables"),
+        };
+        facts.push((say(label), request.clone()));
     }
     if entry.result == "ok" {
         match (entry.tool.as_str(), entry.rows) {
@@ -1719,6 +1736,12 @@ fn log_facts(
                         ngettext(locale, "{n} schema", "{n} schemas", schemas),
                         schemas,
                     ),
+                ));
+            }
+            ("search_schema", Some(found)) => {
+                facts.push((
+                    say(msgid("Found")),
+                    count(ngettext(locale, "{n} match", "{n} matches", found), found),
                 ));
             }
             ("connection_capabilities", _) => {}
@@ -1777,7 +1800,7 @@ fn log_facts(
     }
     // How the call came: which protocol, never who sent it.
     let via = match entry.transport.as_str() {
-        "stdio" => Some(msgid("MCP")),
+        "stdio" => Some(msgid("MCP (legacy)")),
         "cli" => Some(msgid("command line")),
         _ => None,
     };

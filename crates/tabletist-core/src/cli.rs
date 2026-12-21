@@ -16,6 +16,27 @@
 pub mod doctor;
 pub mod output;
 
+/// The Agent Skill that teaches the command line, whose marked part is
+/// what Settings' Copy agent instructions copies.
+const SKILL: &str = include_str!("../../../skills/tabletist/SKILL.md");
+
+/// The skill's agent instructions, with `word` (see
+/// `endpoint::CommandLine`) for each `tabletist` that names the program:
+/// one source for the skill and the button.
+pub fn agent_instructions(word: &str) -> String {
+    let marked = SKILL
+        .split_once("<!-- agent-instructions:start -->")
+        .and_then(|(_, rest)| rest.split_once("<!-- agent-instructions:end -->"))
+        .map_or("", |(marked, _)| marked)
+        .trim();
+    if word == "tabletist" {
+        return marked.to_owned();
+    }
+    marked
+        .replace("`tabletist`", &format!("`{word}`"))
+        .replace("`tabletist ", &format!("`{word} "))
+}
+
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -464,6 +485,21 @@ async fn ask(_dir: &Path, _request: &Request) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_agent_instructions_name_the_program_as_a_shell_finds_it() {
+        let plain = agent_instructions("tabletist");
+        assert!(plain.starts_with("To read a database"), "{plain}");
+        assert!(plain.contains("`tabletist doctor --format json`"));
+        assert!(!plain.contains("<!--"));
+        let path = "'/Users/ada/My Apps/tabletist'";
+        let named = agent_instructions(path);
+        assert!(named.contains(&format!("`{path} doctor --format json`")));
+        assert!(named.contains(&format!("use the `{path}` command")));
+        assert!(!named.contains("`tabletist"), "{named}");
+        // Tabletist, the app, keeps its name.
+        assert!(named.contains("in Tabletist"));
+    }
 
     /// An app of the first revision is asked what it knows, and never a
     /// search or a status, which it would refuse as a request it cannot

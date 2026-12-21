@@ -1354,8 +1354,9 @@ pub enum Action {
     /// The sheet has scrolled to the row it was asked for and given its
     /// control the keyboard.
     SettingShown,
-    /// Show how this agent is connected, in Settings › Agents.
-    ChooseAgentSetup(crate::endpoint::Agent),
+    /// Settings › Agents' Test command line: runs the command line's
+    /// doctor in the background, and shows what it found.
+    TestCli,
     /// Ask GitHub for a newer release now: Check now, Try again, the
     /// menu's Check for Updates…, `c`, `:update`. A version the settings
     /// skip is offered by a check asked for.
@@ -4604,8 +4605,8 @@ pub struct SettingsDialog {
     /// `:update` asks whether to install this version and restart: the
     /// Updates pane's footer asks it, as it asks the history's.
     pub update_question: Option<String>,
-    /// The agent Settings › Agents says how to connect.
-    pub agent: crate::endpoint::Agent,
+    /// What Settings › Agents' Test command line found, or that it runs.
+    pub cli_test: CliTest,
     /// The option quick open opened the window at: the sheet draws its row
     /// on the selection's ground while its pane shows.
     pub asked: Option<crate::settings::OptionId>,
@@ -4983,7 +4984,9 @@ impl SettingsPane {
             Self::Agents => &[
                 SettingsRow::Option(OptionId::AgentsOn),
                 SettingsRow::AgentsStatus,
+                SettingsRow::AgentsTest,
                 SettingsRow::AgentsAccess,
+                SettingsRow::AgentsLegacy,
                 SettingsRow::Option(OptionId::LogDays),
                 SettingsRow::Option(OptionId::AgentsNotify),
             ],
@@ -4991,6 +4994,16 @@ impl SettingsPane {
             Self::Updates => &[SettingsRow::Option(OptionId::UpdatesCheck)],
         }
     }
+}
+
+/// Settings › Agents' Test command line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum CliTest {
+    /// Not asked while the window is open.
+    #[default]
+    Untested,
+    Testing,
+    Tested(crate::backend::CliTested),
 }
 
 /// A row of the terminal look's Settings screen that the cursor can be on.
@@ -5002,6 +5015,10 @@ pub enum SettingsRow {
     AgentsStatus,
     /// What agents may do, which is set in Connections: Enter opens them.
     AgentsAccess,
+    /// Test command line: Enter tests.
+    AgentsTest,
+    /// MCP, deprecated: Enter opens the migration guide.
+    AgentsLegacy,
     /// The provider's API key: kept, tested.
     AiKey,
     /// The model asked.
@@ -5013,7 +5030,12 @@ impl SettingsRow {
     pub fn option(self) -> Option<crate::settings::OptionId> {
         match self {
             Self::Option(option) => Some(option),
-            Self::AgentsStatus | Self::AgentsAccess | Self::AiKey | Self::AiModel => None,
+            Self::AgentsStatus
+            | Self::AgentsAccess
+            | Self::AgentsTest
+            | Self::AgentsLegacy
+            | Self::AiKey
+            | Self::AiModel => None,
         }
     }
 }

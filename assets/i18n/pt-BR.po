@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 11:58-0500\n"
+"POT-Creation-Date: 2026-12-20 21:51-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1106,8 +1106,8 @@ msgid "Copy the JSON line's value"
 msgstr "Copiar o valor da linha JSON"
 
 #: crates/tabletist-core/src/keymap.rs
-msgid "Copy the command that connects an agent"
-msgstr "Copiar o comando que conecta um agente"
+msgid "Copy the command that tries the command line"
+msgstr "Copiar o comando que testa a linha de comando"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Copy the command the settings show: an agent's, or the update's"
@@ -2320,8 +2320,8 @@ msgid "Tree or flat list"
 msgstr "Árvore ou lista simples"
 
 #: crates/tabletist-core/src/keymap.rs
-msgid "Turn the agent server on"
-msgstr "Ativar o servidor de agentes"
+msgid "Turn programmatic access on"
+msgstr "Ativar o acesso programático"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Unbind the keyboard row's keys"
@@ -3053,8 +3053,7 @@ msgid "Close Tab"
 msgstr "Fechar aba"
 
 #: src/menu.rs src/ui/agents.rs src/ui/copy_as.rs src/ui/ddl.rs
-#: src/ui/row_panel.rs src/ui/settings/agents.rs src/ui/settings/terminal.rs
-#: src/ui/settings/updates.rs
+#: src/ui/row_panel.rs src/ui/settings/updates.rs
 msgid "Copy"
 msgstr "Copiar"
 
@@ -3291,7 +3290,6 @@ msgstr[1] " e mais {n}"
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 #: src/ui/connect_dialog/redis.rs src/ui/settings/agents.rs
-#: src/ui/settings/terminal.rs
 msgid "Access"
 msgstr "Acesso"
 
@@ -3304,18 +3302,13 @@ msgid "Activity"
 msgstr "Atividade"
 
 #: src/ui/agents.rs
-#, rust-format
-msgid "Agents can't use {connection}"
-msgstr "Os agentes não podem usar {connection}"
+msgid "Agent instructions…"
+msgstr "Instruções para agentes…"
 
 #: src/ui/agents.rs
 #, rust-format
-msgid ""
-"Agents like Claude Code can read this database. Connect one with this "
-"command, then ask it about {name}."
-msgstr ""
-"Agentes como o Claude Code podem ler este banco de dados. Conecte um com "
-"este comando e pergunte a ele sobre {name}."
+msgid "Agents can't use {connection}"
+msgstr "Os agentes não podem usar {connection}"
 
 #: src/ui/agents.rs
 #, rust-format
@@ -3371,6 +3364,10 @@ msgid "Elsewhere"
 msgstr "Em outras conexões"
 
 #: src/ui/agents.rs
+msgid "Found"
+msgstr "Encontrado"
+
+#: src/ui/agents.rs
 msgid "Its connection was deleted."
 msgstr "A conexão foi excluída."
 
@@ -3383,8 +3380,8 @@ msgid "Log"
 msgstr "Log"
 
 #: src/ui/agents.rs
-msgid "MCP"
-msgstr "MCP"
+msgid "MCP (legacy)"
+msgstr "MCP (legado)"
 
 #: src/ui/agents.rs src/ui/connect_dialog/agents.rs
 msgid "Masked"
@@ -3444,12 +3441,12 @@ msgid "Open in SQL editor"
 msgstr "Abrir no editor SQL"
 
 #: src/ui/agents.rs
-msgid "Other agents…"
-msgstr "Outros agentes…"
-
-#: src/ui/agents.rs
 msgid "Params"
 msgstr "Parâmetros"
+
+#: src/ui/agents.rs src/ui/settings/cli_test.rs
+msgid "Programmatic access is off"
+msgstr "O acesso programático está desativado"
 
 #: src/ui/agents.rs src/ui/connect_dialog/sheet.rs
 #: src/ui/connect_dialog/terminal.rs src/ui/workspace.rs
@@ -3495,8 +3492,22 @@ msgid "Runs as {environment}"
 msgstr "Executa como {environment}"
 
 #: src/ui/agents.rs
+#, rust-format
+msgid ""
+"Scripts and coding agents read this database with the tabletist command "
+"line. Try this in a terminal, then ask your agent about {name}."
+msgstr ""
+"Scripts e agentes de programação leem este banco de dados com a linha de "
+"comando tabletist. Experimente isto num terminal e depois pergunte ao seu "
+"agente sobre {name}."
+
+#: src/ui/agents.rs
 msgid "Search requests…"
 msgstr "Pesquisar solicitações…"
+
+#: src/ui/agents.rs
+msgid "Searched for"
+msgstr "Pesquisado"
 
 #: src/ui/agents.rs
 msgid "Server: off"
@@ -3539,10 +3550,6 @@ msgid "Tables"
 msgstr "Tabelas"
 
 #: src/ui/agents.rs
-msgid "The agent server is off"
-msgstr "O servidor de agentes está desativado"
-
-#: src/ui/agents.rs
 msgid "The editor's script and the schema text are not logged."
 msgstr "O script do editor e o texto do esquema não são registrados."
 
@@ -3572,11 +3579,13 @@ msgstr "Ferramenta"
 
 #: src/ui/agents.rs
 msgid ""
-"Turn it on to let agents like Claude Code use the connections you allow. It "
-"runs only while Tabletist is open, on this computer."
+"Turn it on to let scripts and coding agents read the connections you allow "
+"with the tabletist command line. It runs only while Tabletist is open, on "
+"this computer."
 msgstr ""
-"Ative-o para que agentes como o Claude Code usem as conexões que você "
-"permitir. Ele só funciona enquanto o Tabletist está aberto, neste computador."
+"Ative-o para que scripts e agentes de programação leiam as conexões que você "
+"permitir com a linha de comando tabletist. Ele funciona só enquanto o "
+"Tabletist está aberto, neste computador."
 
 #: src/ui/agents.rs
 msgid "Turn on"
@@ -3783,6 +3792,13 @@ msgid "{n} connection"
 msgid_plural "{n} connections"
 msgstr[0] "{n} conexão"
 msgstr[1] "{n} conexões"
+
+#: src/ui/agents.rs
+#, rust-format
+msgid "{n} match"
+msgid_plural "{n} matches"
+msgstr[0] "{n} resultado"
+msgstr[1] "{n} resultados"
 
 #: src/ui/agents.rs
 #, rust-format
@@ -5299,7 +5315,8 @@ msgstr "Salvo no chaveiro"
 msgid "System certificates"
 msgstr "Certificados do sistema"
 
-#: src/ui/connect_dialog/mod.rs src/ui/settings/assistant.rs
+#: src/ui/connect_dialog/mod.rs src/ui/settings/agents.rs
+#: src/ui/settings/assistant.rs src/ui/settings/cli_test.rs
 msgid "Testing…"
 msgstr "Testando…"
 
@@ -5921,6 +5938,7 @@ msgid "save"
 msgstr "salvar"
 
 #: src/ui/connect_dialog/terminal.rs src/ui/settings/assistant_terminal.rs
+#: src/ui/settings/terminal.rs
 msgid "test"
 msgstr "testar"
 
@@ -7250,8 +7268,7 @@ msgstr ""
 msgid "always, with a separator line"
 msgstr "sempre, com uma linha separadora"
 
-#: src/ui/export.rs src/ui/settings/terminal.rs
-#: src/ui/settings/updates_terminal.rs src/ui/workspace.rs
+#: src/ui/export.rs src/ui/settings/updates_terminal.rs src/ui/workspace.rs
 msgid "copy"
 msgstr "copiar"
 
@@ -8378,8 +8395,8 @@ msgid "agents may read {name}"
 msgstr "os agentes podem ler {name}"
 
 #: src/ui/mod.rs
-msgid "the agent server was turned on"
-msgstr "o servidor de agentes foi ativado"
+msgid "programmatic access was turned on"
+msgstr "o acesso programático foi ativado"
 
 #: src/ui/mod.rs
 #, rust-format
@@ -10322,32 +10339,54 @@ msgstr[0] "… mais {n} elemento"
 msgstr[1] "… mais {n} elementos"
 
 #: src/ui/settings/agents.rs
+msgid "Access is configured separately for each connection."
+msgstr "O acesso é configurado separadamente para cada conexão."
+
+#: src/ui/settings/agents.rs
 msgid ""
-"Add its tabletist entry under mcpServers in ~/.cursor/mcp.json, or "
-"in .cursor/mcp.json in a project:"
+"Agents set up with tabletist mcp keep working, with the same access. Use the "
+"command line for new integrations."
 msgstr ""
-"Adicione a entrada tabletist em mcpServers no ~/.cursor/mcp.json ou "
-"no .cursor/mcp.json de um projeto:"
+"Agentes configurados com tabletist mcp continuam funcionando, com o mesmo "
+"acesso. Use a linha de comando para novas integrações."
 
 #: src/ui/settings/agents.rs
-msgid "Agents can't connect"
-msgstr "Os agentes não podem se conectar"
+msgid ""
+"Allow programmatic access: scripts and coding agents read the connections "
+"you open to them with the tabletist command line. They use your saved "
+"connections; passwords stay in Credential Manager."
+msgstr ""
+"Permitir acesso programático: scripts e agentes de programação leem as "
+"conexões que você abrir para eles com a linha de comando tabletist. Eles "
+"usam suas conexões salvas; as senhas ficam no Gerenciador de Credenciais."
 
 #: src/ui/settings/agents.rs
-msgid "An agent that starts MCP servers over stdio runs this command:"
-msgstr "Um agente que inicia servidores MCP via stdio executa este comando:"
+msgid ""
+"Allow programmatic access: scripts and coding agents read the connections "
+"you open to them with the tabletist command line. They use your saved "
+"connections; passwords stay in the Keychain."
+msgstr ""
+"Permitir acesso programático: scripts e agentes de programação leem as "
+"conexões que você abrir para eles com a linha de comando tabletist. Eles "
+"usam suas conexões salvas; as senhas ficam nas Chaves."
+
+#: src/ui/settings/agents.rs
+msgid ""
+"Allow programmatic access: scripts and coding agents read the connections "
+"you open to them with the tabletist command line. They use your saved "
+"connections; passwords stay in the keyring."
+msgstr ""
+"Permitir acesso programático: scripts e agentes de programação leem as "
+"conexões que você abrir para eles com a linha de comando tabletist. Eles "
+"usam suas conexões salvas; as senhas ficam no chaveiro."
 
 #: src/ui/settings/agents.rs src/ui/settings/terminal.rs
-msgid "Connect an agent"
-msgstr "Conectar um agente"
+msgid "Command line"
+msgstr "Linha de comando"
 
-#: src/ui/settings/agents.rs
-msgid "Copied the entry for mcp.json"
-msgstr "Entrada para mcp.json copiada"
-
-#: src/ui/settings/agents.rs
-msgid "Each agent gets its own name in the Agents tab."
-msgstr "Cada agente recebe um nome próprio na aba Agentes."
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Copy agent instructions"
+msgstr "Copiar instruções para agentes"
 
 #: src/ui/settings/agents.rs
 msgid ""
@@ -10361,57 +10400,44 @@ msgstr ""
 msgid "How it stays safe"
 msgstr "Como a segurança é mantida"
 
-#: src/ui/settings/agents.rs
-msgid ""
-"Let coding agents query your databases through Tabletist (MCP). They use "
-"your saved connections; passwords stay in Credential Manager."
-msgstr ""
-"Permita que agentes de programação consultem seus bancos de dados pelo "
-"Tabletist (MCP). Eles usam suas conexões salvas; as senhas ficam no "
-"Gerenciador de Credenciais."
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Legacy integrations"
+msgstr "Integrações legadas"
 
 #: src/ui/settings/agents.rs
-msgid ""
-"Let coding agents query your databases through Tabletist (MCP). They use "
-"your saved connections; passwords stay in the Keychain."
-msgstr ""
-"Permita que agentes de programação consultem seus bancos de dados pelo "
-"Tabletist (MCP). Eles usam suas conexões salvas; as senhas ficam no Acesso "
-"às Chaves."
+msgid "MCP is deprecated"
+msgstr "O MCP está obsoleto"
 
-#: src/ui/settings/agents.rs
-msgid ""
-"Let coding agents query your databases through Tabletist (MCP). They use "
-"your saved connections; passwords stay in the keyring."
-msgstr ""
-"Permita que agentes de programação consultem seus bancos de dados pelo "
-"Tabletist (MCP). Eles usam suas conexões salvas; as senhas ficam no chaveiro."
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Migration guide"
+msgstr "Guia de migração"
 
 #: src/ui/settings/agents.rs
 msgid "No agents connected"
 msgstr "Nenhum agente conectado"
+
+#: src/ui/settings/agents.rs
+msgid "Nothing can connect"
+msgstr "Nada pode se conectar"
 
 #: src/ui/settings/agents.rs src/ui/settings/terminal.rs
 msgid "Open Connections"
 msgstr "Abrir Conexões"
 
 #: src/ui/settings/agents.rs
-msgid "Other"
-msgstr "Outro"
-
-#: src/ui/settings/agents.rs
 msgid ""
 "Reads run in a read-only transaction with each connection's limits. No DDL, "
-"no multiple statements, no COPY. Agents see what the connection's database "
-"user can see, and never more."
+"no multiple statements, no COPY. A program sees what the connection's "
+"database user can see, and never more."
 msgstr ""
-"As leituras são executadas em uma transação somente leitura, com os limites "
-"de cada conexão. Sem DDL, sem várias instruções, sem COPY. Os agentes veem o "
-"que o usuário do banco de dados da conexão pode ver, e nunca mais que isso."
+"As leituras rodam numa transação somente leitura, com os limites de cada "
+"conexão. Sem DDL, sem várias instruções, sem COPY. Um programa vê o que o "
+"usuário do banco da conexão vê, e nunca mais."
 
 #: src/ui/settings/agents.rs
-msgid "Run this once in your project:"
-msgstr "Execute isto uma vez no seu projeto:"
+msgid "Run these in a terminal, or let a coding agent run them:"
+msgstr ""
+"Rode estes comandos num terminal, ou deixe um agente de programação rodá-los:"
 
 #: src/ui/settings/agents.rs src/ui/sql_results.rs
 msgid "Running"
@@ -10421,9 +10447,13 @@ msgstr "Em execução"
 msgid "Set for each connection, in Connections"
 msgstr "Definido para cada conexão, em Conexões"
 
-#: src/ui/settings/agents.rs
-msgid "stdio · this computer only"
-msgstr "stdio · somente este computador"
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "Test command line"
+msgstr "Testar a linha de comando"
+
+#: src/ui/settings/agents.rs src/ui/settings/terminal.rs
+msgid "this computer only"
+msgstr "só este computador"
 
 #: src/ui/settings/agents.rs
 #, rust-format
@@ -10650,6 +10680,116 @@ msgstr "Configuração"
 msgid "Settings you change in any pane show up here."
 msgstr "As configurações que você alterar em qualquer painel aparecem aqui."
 
+#: src/ui/settings/cli_test.rs
+msgid "Ask your administrator."
+msgstr "Fale com o seu administrador."
+
+#: src/ui/settings/cli_test.rs
+msgid "Copied the agent instructions"
+msgstr "Instruções para agentes copiadas"
+
+#: src/ui/settings/cli_test.rs
+msgid ""
+"It is older than this Tabletist. Update it, or name this one by its path."
+msgstr ""
+"Ela é mais antiga que este Tabletist. Atualize-a, ou indique esta pelo "
+"caminho."
+
+#: src/ui/settings/cli_test.rs
+#, rust-format
+msgid ""
+"It is {theirs}, and this is {ours}. Update it, or name this one by its path."
+msgstr ""
+"Ela é a {theirs}, e esta é a {ours}. Atualize-a, ou indique esta pelo "
+"caminho."
+
+#: src/ui/settings/cli_test.rs
+msgid "Name it by its path, as Copy agent instructions does."
+msgstr "Indique-o pelo caminho, como faz Copiar instruções para agentes."
+
+#: src/ui/settings/cli_test.rs
+msgid "No connection is open to programmatic access"
+msgstr "Nenhuma conexão está aberta ao acesso programático"
+
+#: src/ui/settings/cli_test.rs
+msgid ""
+"Quit Tabletist and open it again. If it goes on, see Command line on the "
+"website."
+msgstr ""
+"Feche o Tabletist e abra de novo. Se continuar, veja Linha de comando no "
+"site."
+
+#: src/ui/settings/cli_test.rs
+#, rust-format
+msgid "Ready: {n} connection open to programmatic access"
+msgid_plural "Ready: {n} connections open to programmatic access"
+msgstr[0] "Pronto: {n} conexão aberta ao acesso programático"
+msgstr[1] "Pronto: {n} conexões abertas ao acesso programático"
+
+#: src/ui/settings/cli_test.rs
+msgid "Set a connection's access to Read in Connections."
+msgstr "Defina o acesso de uma conexão como Leitura em Conexões."
+
+#: src/ui/settings/cli_test.rs
+msgid "The command line could not reach Tabletist"
+msgstr "A linha de comando não conseguiu alcançar o Tabletist"
+
+#: src/ui/settings/cli_test.rs
+msgid "The tabletist program was not found"
+msgstr "O programa tabletist não foi encontrado"
+
+#: src/ui/settings/cli_test.rs
+msgid "This command line is a different version"
+msgstr "Esta linha de comando é de outra versão"
+
+#: src/ui/settings/cli_test.rs
+msgid "Turn on Allow programmatic access above."
+msgstr "Ative Permitir acesso programático acima."
+
+#: src/ui/settings/cli_test.rs
+msgid "Your administrator's policy turns programmatic access off"
+msgstr "A política do seu administrador desativa o acesso programático"
+
+#: src/ui/settings/cli_test.rs
+msgid "access is off · turn on allow programmatic access"
+msgstr "acesso desativado · ative permitir acesso programático"
+
+#: src/ui/settings/cli_test.rs
+#, rust-format
+msgid "different version · {theirs}, this is {ours}"
+msgstr "outra versão · {theirs}, esta é {ours}"
+
+#: src/ui/settings/cli_test.rs
+msgid "no connection open · set one to read in connections"
+msgstr "nenhuma conexão aberta · defina uma como leitura em conexões"
+
+#: src/ui/settings/cli_test.rs
+msgid "not reached · quit tabletist and open it again"
+msgstr "sem resposta · feche o tabletist e abra de novo"
+
+#: src/ui/settings/cli_test.rs
+msgid "not tested"
+msgstr "não testado"
+
+#: src/ui/settings/cli_test.rs
+msgid "off by your administrator's policy"
+msgstr "desativado pela política do administrador"
+
+#: src/ui/settings/cli_test.rs
+msgid "program not found · name it by its path"
+msgstr "programa não encontrado · indique pelo caminho"
+
+#: src/ui/settings/cli_test.rs
+#, rust-format
+msgid "ready · {n} connection"
+msgid_plural "ready · {n} connections"
+msgstr[0] "pronto · {n} conexão"
+msgstr[1] "pronto · {n} conexões"
+
+#: src/ui/settings/cli_test.rs
+msgid "testing…"
+msgstr "testando…"
+
 #: src/ui/settings/file_pane.rs
 msgid ""
 "Edits in the file reload live · invalid lines are shown here in {red}red{/"
@@ -10855,6 +10995,10 @@ msgstr[0] "Após {n} min"
 msgstr[1] "Após {n} min"
 
 #: src/ui/settings/mod.rs
+msgid "Allow programmatic access"
+msgstr "Permitir acesso programático"
+
+#: src/ui/settings/mod.rs
 msgid "Alternate row shading"
 msgstr "Sombreamento alternado das linhas"
 
@@ -11000,10 +11144,6 @@ msgstr "Modo de teclado"
 #: src/ui/settings/mod.rs
 msgid "Keywords"
 msgstr "Palavras-chave"
-
-#: src/ui/settings/mod.rs
-msgid "Let agents use Tabletist"
-msgstr "Permitir que agentes usem o Tabletist"
 
 #: src/ui/settings/mod.rs src/ui/sql_text.rs
 msgid "Line numbers"
@@ -11705,14 +11845,6 @@ msgid "Changes apply right away"
 msgstr "As alterações são aplicadas imediatamente"
 
 #: src/ui/settings/terminal.rs
-msgid "Copy the command"
-msgstr "Copiar o comando"
-
-#: src/ui/settings/terminal.rs
-msgid "Cursor, others"
-msgstr "Cursor, outros"
-
-#: src/ui/settings/terminal.rs
 #, rust-format
 msgid "Format · {format} in normal mode"
 msgstr "Formatação · {format} no modo normal"
@@ -11722,8 +11854,8 @@ msgid "Install and restart"
 msgstr "Instalar e reiniciar"
 
 #: src/ui/settings/terminal.rs
-msgid "MCP server"
-msgstr "Servidor MCP"
+msgid "MCP (deprecated)"
+msgstr "MCP (obsoleto)"
 
 #: src/ui/settings/terminal.rs
 msgid "Open file in editor"
@@ -11732,6 +11864,10 @@ msgstr "Abrir arquivo no editor"
 #: src/ui/settings/terminal.rs
 msgid "Palette"
 msgstr "Paleta"
+
+#: src/ui/settings/terminal.rs
+msgid "Programmatic access"
+msgstr "Acesso programático"
 
 #: src/ui/settings/terminal.rs
 msgid "Record"
@@ -11775,10 +11911,6 @@ msgid "a visual selection always wins"
 msgstr "uma seleção visual sempre tem prioridade"
 
 #: src/ui/settings/terminal.rs
-msgid "agents can't connect"
-msgstr "agentes não conseguem se conectar"
-
-#: src/ui/settings/terminal.rs
 msgid "always tinted"
 msgstr "sempre com cor"
 
@@ -11814,8 +11946,8 @@ msgid "connections that allow writes"
 msgstr "conexões que permitem gravação"
 
 #: src/ui/settings/terminal.rs
-msgid "copy command"
-msgstr "copiar comando"
+msgid "copy agent instructions"
+msgstr "copiar instruções para agentes"
 
 #: src/ui/settings/terminal.rs
 msgid "default for new connections"
@@ -11891,6 +12023,10 @@ msgid "no ddl, no multiple statements, no copy, no secrets sent"
 msgstr "sem ddl, sem várias instruções, sem copy, nenhum segredo enviado"
 
 #: src/ui/settings/terminal.rs
+msgid "nothing can connect"
+msgstr "nada pode se conectar"
+
+#: src/ui/settings/terminal.rs
 msgid "now: dark, from the system"
 msgstr "agora: escuro, do sistema"
 
@@ -11931,8 +12067,16 @@ msgid "open file in {editor}"
 msgstr "abrir arquivo em {editor}"
 
 #: src/ui/settings/terminal.rs
+msgid "open guide"
+msgstr "abrir o guia"
+
+#: src/ui/settings/terminal.rs
 msgid "openai and local models: coming soon"
 msgstr "openai e modelos locais: em breve"
+
+#: src/ui/settings/terminal.rs
+msgid "opens the migration guide"
+msgstr "abre o guia de migração"
 
 #: src/ui/settings/terminal.rs
 msgid "or connections · a chosen connection"
@@ -11986,10 +12130,6 @@ msgid "running"
 msgstr "em execução"
 
 #: src/ui/settings/terminal.rs
-msgid "same server, stdio"
-msgstr "mesmo servidor, stdio"
-
-#: src/ui/settings/terminal.rs
 msgid "schema objects"
 msgstr "objetos do esquema"
 
@@ -12022,16 +12162,16 @@ msgid "shows it"
 msgstr "mostra o log"
 
 #: src/ui/settings/terminal.rs
-msgid "stdio · this computer"
-msgstr "stdio · este computador"
-
-#: src/ui/settings/terminal.rs
 msgid "system monospace"
 msgstr "monoespaçada do sistema"
 
 #: src/ui/settings/terminal.rs
 msgid "table view"
 msgstr "visualização de tabela"
+
+#: src/ui/settings/terminal.rs
+msgid "tabletist mcp keeps working"
+msgstr "tabletist mcp continua funcionando"
 
 #: src/ui/settings/terminal.rs
 msgid "tabletist's own light or dark"
@@ -12044,6 +12184,14 @@ msgstr "as abas se reconectam ao serem usadas"
 #: src/ui/settings/terminal.rs
 msgid "test key"
 msgstr "testar chave"
+
+#: src/ui/settings/terminal.rs
+msgid "tests again · no query runs"
+msgstr "testa de novo · nenhuma consulta roda"
+
+#: src/ui/settings/terminal.rs
+msgid "tests · no query runs"
+msgstr "testa · nenhuma consulta roda"
 
 #: src/ui/settings/terminal.rs
 msgid "to"

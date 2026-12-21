@@ -28,8 +28,8 @@ mod redis;
 mod updates;
 
 pub use agents::{
-    Agentable, AgentsCommand, AgentsEvent, AppGateway, LOG_PAGE, LeftOut, agent_names, agentable,
-    reach_attachments, reaching,
+    Agentable, AgentsCommand, AgentsEvent, AppGateway, CliTested, LOG_PAGE, LeftOut, agent_names,
+    agentable, reach_attachments, reaching,
 };
 pub use ask::{AskAnswered, AskFailure, AskJob, Previewed};
 pub use assistant::{AssistantCommand, AssistantEvent, KeyFrom, TestFailed, Tested};
@@ -844,13 +844,14 @@ impl Backend {
             })
             .expect("spawn the backend thread");
         let runtime = handle_rx.recv().ok();
-        // What the Agents tab copies looks at the disk, in every folder of
-        // the `PATH`: worked out here, once, for when the tab is shown.
+        // How the command line is named looks at the disk, in every folder
+        // of the `PATH`: worked out here, once, for when Settings or the
+        // Agents tab shows it.
         if crate::endpoint::AVAILABLE
             && let Some(runtime) = &runtime
         {
             runtime.spawn_blocking(|| {
-                crate::endpoint::agent_command();
+                crate::endpoint::command_line();
             });
         }
         Self {

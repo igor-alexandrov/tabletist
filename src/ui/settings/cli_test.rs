@@ -1,0 +1,242 @@
+//! What Settings › Agents says of the command line, in both looks: what
+//! Test command line found, the commands it shows, and Copy agent
+//! instructions.
+
+use crate::backend::CliTested;
+use crate::i18n::{Locale, gettext, msgid, ngettext};
+use crate::model::CliTest;
+
+/// Where the migration from MCP to the command line is told.
+pub(super) const MIGRATION: &str = "https://igor.works/tabletist/mcp-migration/";
+
+/// How a result is coloured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tone {
+    Quiet,
+    Good,
+    Warning,
+    Bad,
+}
+
+/// What a test result says: a line, a hint under it where there is one,
+/// and its tone. `terminal` asks for the terminal look's short, lowercase
+/// line, which holds its hint.
+pub(super) fn said(
+    test: &CliTest,
+    terminal: bool,
+    locale: Locale,
+) -> (String, Option<String>, Tone) {
+    let say = |id: crate::i18n::Msgid| id.say(locale).into_owned();
+    let ours = env!("CARGO_PKG_VERSION");
+    match (test, terminal) {
+        (CliTest::Untested, false) => (String::new(), None, Tone::Quiet),
+        (CliTest::Untested, true) => (say(msgid("not tested")), None, Tone::Quiet),
+        (CliTest::Testing, false) => (say(msgid("Testing…")), None, Tone::Quiet),
+        (CliTest::Testing, true) => (say(msgid("testing…")), None, Tone::Warning),
+        (CliTest::Tested(tested), _) => match tested {
+            CliTested::Ready { connections } => {
+                let line = match terminal {
+                    false => ngettext(
+                        locale,
+                        "Ready: {n} connection open to programmatic access",
+                        "Ready: {n} connections open to programmatic access",
+                        *connections,
+                    ),
+                    true => ngettext(
+                        locale,
+                        "ready · {n} connection",
+                        "ready · {n} connections",
+                        *connections,
+                    ),
+                };
+                let n = crate::i18n::number(locale, *connections);
+                (line.replace("{n}", &n), None, Tone::Good)
+            }
+            CliTested::NoConnections => match terminal {
+                false => (
+                    say(msgid("No connection is open to programmatic access")),
+                    Some(say(msgid(
+                        "Set a connection's access to Read in Connections.",
+                    ))),
+                    Tone::Warning,
+                ),
+                true => (
+                    say(msgid("no connection open · set one to read in connections")),
+                    None,
+                    Tone::Warning,
+                ),
+            },
+            CliTested::AccessOff => match terminal {
+                false => (
+                    say(msgid("Programmatic access is off")),
+                    Some(say(msgid("Turn on Allow programmatic access above."))),
+                    Tone::Bad,
+                ),
+                true => (
+                    say(msgid("access is off · turn on allow programmatic access")),
+                    None,
+                    Tone::Bad,
+                ),
+            },
+            CliTested::PolicyOff => match terminal {
+                false => (
+                    say(msgid(
+                        "Your administrator's policy turns programmatic access off",
+                    )),
+                    Some(say(msgid("Ask your administrator."))),
+                    Tone::Bad,
+                ),
+                true => (
+                    say(msgid("off by your administrator's policy")),
+                    None,
+                    Tone::Bad,
+                ),
+            },
+            CliTested::Unreachable => match terminal {
+                false => (
+                    say(msgid("The command line could not reach Tabletist")),
+                    Some(say(msgid(
+                        "Quit Tabletist and open it again. If it goes on, see Command line on the website.",
+                    ))),
+                    Tone::Bad,
+                ),
+                true => (
+                    say(msgid("not reached · quit tabletist and open it again")),
+                    None,
+                    Tone::Bad,
+                ),
+            },
+            CliTested::OtherVersion { theirs } => {
+                let hint = match theirs.is_empty() {
+                    true => gettext(
+                        locale,
+                        "It is older than this Tabletist. Update it, or name this one by its path.",
+                    )
+                    .into_owned(),
+                    false => gettext(
+                        locale,
+                        "It is {theirs}, and this is {ours}. Update it, or name this one by its path.",
+                    )
+                    .replace("{theirs}", theirs)
+                    .replace("{ours}", ours),
+                };
+                match terminal {
+                    false => (
+                        say(msgid("This command line is a different version")),
+                        Some(hint),
+                        Tone::Bad,
+                    ),
+                    true => (
+                        gettext(locale, "different version · {theirs}, this is {ours}")
+                            .replace("{theirs}", if theirs.is_empty() { "older" } else { theirs })
+                            .replace("{ours}", ours),
+                        None,
+                        Tone::Bad,
+                    ),
+                }
+            }
+            CliTested::NotFound => match terminal {
+                false => (
+                    say(msgid("The tabletist program was not found")),
+                    Some(say(msgid(
+                        "Name it by its path, as Copy agent instructions does.",
+                    ))),
+                    Tone::Bad,
+                ),
+                true => (
+                    say(msgid("program not found · name it by its path")),
+                    None,
+                    Tone::Bad,
+                ),
+            },
+        },
+    }
+}
+
+/// The program as the shown commands name it: a moment's `tabletist`
+/// while it is worked out, which asks for a frame to show it once it is.
+pub(super) fn word(ctx: &egui::Context) -> &'static str {
+    match crate::endpoint::command_line_ready() {
+        Some(line) => &line.word,
+        None => {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            "tabletist"
+        }
+    }
+}
+
+/// `name` as a shell reads it back, in double quotes.
+pub(super) fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// The commands the pane shows: on `example`, the first connection open
+/// to programmatic access, or a placeholder.
+pub(super) fn commands(word: &str, example: Option<&str>) -> String {
+    let connection = example.map_or_else(|| "<connection>".to_owned(), quoted);
+    format!(
+        "{word} connections\n{word} describe {connection} <table>\n{word} query {connection} --stdin"
+    )
+}
+
+/// Puts the agent instructions on the clipboard, naming the program as
+/// a shell finds it, and says so. Nothing while that is still being
+/// worked out, as the app starts.
+pub(super) fn copy_instructions(ctx: &egui::Context, locale: Locale) {
+    if let Some(line) = crate::endpoint::command_line_ready() {
+        ctx.copy_text(crate::cli::agent_instructions(&line.word));
+        crate::ui::toast::say(ctx, &gettext(locale, "Copied the agent instructions"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_commands_quote_the_connection_and_name_the_program() {
+        let shown = commands("tabletist", Some("Bookshop · production"));
+        assert_eq!(
+            shown.lines().nth(1),
+            Some("tabletist describe \"Bookshop · production\" <table>")
+        );
+        let path = "'/opt/My Apps/tabletist'";
+        let shown = commands(path, None);
+        assert!(shown.lines().all(|line| line.starts_with(path)), "{shown}");
+        assert!(shown.contains("query <connection> --stdin"));
+        assert_eq!(quoted("a \"b\""), r#""a \"b\"""#);
+    }
+
+    #[test]
+    fn every_result_says_something_in_both_looks() {
+        let results = [
+            CliTested::Ready { connections: 2 },
+            CliTested::NoConnections,
+            CliTested::AccessOff,
+            CliTested::PolicyOff,
+            CliTested::Unreachable,
+            CliTested::OtherVersion {
+                theirs: "0.1.0".into(),
+            },
+            CliTested::OtherVersion {
+                theirs: String::new(),
+            },
+            CliTested::NotFound,
+        ];
+        for tested in results {
+            let test = CliTest::Tested(tested.clone());
+            let (line, hint, tone) = said(&test, false, Locale::English);
+            assert!(!line.is_empty(), "{tested:?}");
+            assert_eq!(hint.is_some(), tone != Tone::Good, "{tested:?}");
+            let (short, hint, _) = said(&test, true, Locale::English);
+            assert_eq!(short, short.to_lowercase(), "{tested:?}");
+            assert!(hint.is_none());
+        }
+        let (ready, _, _) = said(
+            &CliTest::Tested(CliTested::Ready { connections: 2 }),
+            false,
+            Locale::English,
+        );
+        assert_eq!(ready, "Ready: 2 connections open to programmatic access");
+    }
+}

@@ -228,7 +228,7 @@ fn the_tab_shows_its_state_and_its_buttons_do_what_they_say() {
         harness.app.apply(Action::ShowAgents(tab));
         harness.settle();
         // The server off: Turn on, which changes no connection's access.
-        assert!(harness.has("The agent server is off"), "{}", look.name);
+        assert!(harness.has("Programmatic access is off"), "{}", look.name);
         harness.click("Turn on");
         harness.settle();
         assert!(harness.app.settings.mcp_enabled, "{}", look.name);
@@ -236,11 +236,19 @@ fn the_tab_shows_its_state_and_its_buttons_do_what_they_say() {
             harness.app.agents_here(tab),
             Some(AgentsHere::NoneConnected)
         );
-        // Nobody here: the command, and Copy.
-        let command = crate::endpoint::agent_command();
-        assert!(harness.has(command), "{}", look.name);
+        // Nobody here: a command that tries the command line on this
+        // connection, by the name it knows it by, and Copy.
+        crate::endpoint::command_line();
+        let name = harness.app.agents_name(tab).unwrap();
+        let command = crate::ui::agents::command_for(&name).unwrap();
+        assert!(
+            command.ends_with(&format!(" tables \"{name}\"")),
+            "{command}"
+        );
+        assert!(harness.has(&command), "{}", look.name);
         harness.click("Copy");
         harness.settle();
+        assert_eq!(harness.copied.as_deref(), Some(command.as_str()));
         assert_eq!(
             crate::ui::toast::said(&harness.ctx).as_deref(),
             Some("Copied the command"),
@@ -250,7 +258,7 @@ fn the_tab_shows_its_state_and_its_buttons_do_what_they_say() {
         // Off here: no command to copy.
         allow(&mut harness, tab, AgentAccess::Off);
         harness.settle();
-        assert!(!harness.has(command), "{}", look.name);
+        assert!(!harness.has(&command), "{}", look.name);
         // Who is here.
         allow(&mut harness, tab, AgentAccess::Read);
         let here = session(&harness, Some(tab), "Claude Code");
@@ -280,7 +288,7 @@ fn the_tab_shows_its_state_and_its_buttons_do_what_they_say() {
 #[test]
 fn omarchys_letters_copy_and_turn_on_where_the_tab_offers_them() {
     // Worked out, as the backend's start does off the UI thread.
-    crate::endpoint::agent_command();
+    crate::endpoint::command_line();
     let (mut harness, tab) = connected(Look::omarchy());
     allow(&mut harness, tab, AgentAccess::Read);
     harness.app.apply(Action::ShowAgents(tab));
@@ -777,8 +785,11 @@ fn omarchy_lists_who_works_elsewhere_while_nobody_is_here() {
     harness.settle();
     assert!(harness.has(&entry(&Look::omarchy(), "None connected")));
     assert!(harness.has("cursor · Ledger · staging · enter shows"));
-    // With the way to connect one beside it.
-    assert!(harness.has(crate::endpoint::agent_command()));
+    // With the way to try the command line beside it.
+    crate::endpoint::command_line();
+    let name = harness.app.agents_name(tab).unwrap();
+    harness.settle();
+    assert!(harness.has(&crate::ui::agents::command_for(&name).unwrap()));
     // `X` has nobody here to stop: nothing changes.
     super::tests::type_key(&mut harness, egui::Key::X, "X");
     let conn = harness.app.workspace(tab).unwrap().conn_id.clone();
@@ -1391,7 +1402,12 @@ fn a_call_says_whether_it_came_by_mcp_or_the_command_line() {
         for (entry, via, said) in [
             (call("cli", "list_schemas", 3), "command line", "3 schemas"),
             (call("cli", "describe_table", 1), "command line", "1 table"),
-            (call("stdio", "describe_schema", 2), "MCP", "2 tables"),
+            (
+                call("stdio", "describe_schema", 2),
+                "MCP (legacy)",
+                "2 tables",
+            ),
+            (call("cli", "search_schema", 4), "command line", "4 matches"),
         ] {
             select_logged(&mut harness, tab, entry);
             assert!(
@@ -1554,7 +1570,7 @@ fn omarchy_shows_the_log_with_l_and_the_agents_log_line() {
 #[test]
 fn in_the_log_view_the_activitys_letters_do_nothing_and_l_is_named() {
     // Worked out, as the backend's start does off the UI thread.
-    crate::endpoint::agent_command();
+    crate::endpoint::command_line();
     let (mut harness, tab) = connected(Look::omarchy());
     allow(&mut harness, tab, AgentAccess::Read);
     harness.app.apply(Action::ShowAgents(tab));

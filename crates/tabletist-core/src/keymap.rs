@@ -1012,11 +1012,11 @@ impl Command {
             // Nothing of agents answers where they cannot reach the app.
             C::ShowAgents => agents(info(msgid("Show the Agents tab"), "", Navigation)),
             C::CopyAgentCommand => agents(info(
-                msgid("Copy the command that connects an agent"),
+                msgid("Copy the command that tries the command line"),
                 "",
                 Window,
             )),
-            C::TurnAgentsOn => agents(info(msgid("Turn the agent server on"), "", Window)),
+            C::TurnAgentsOn => agents(info(msgid("Turn programmatic access on"), "", Window)),
             C::MoveInAgentSessions => {
                 agents(info(msgid("Move in the agents' sessions"), "", Window))
             }

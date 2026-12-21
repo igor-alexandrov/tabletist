@@ -3095,10 +3095,19 @@ impl App {
                 }
                 self.assistant_action(action);
             }
-            Action::ChooseAgentSetup(agent) => {
-                if let Some(Dialog::Settings(dialog)) = &mut self.dialog {
-                    dialog.agent = agent;
+            Action::TestCli => {
+                let Some(Dialog::Settings(dialog)) = &mut self.dialog else {
+                    return;
+                };
+                // One at a time: another press waits for its answer.
+                if dialog.cli_test == crate::model::CliTest::Testing {
+                    return;
                 }
+                dialog.cli_test = crate::model::CliTest::Testing;
+                self.backend.send(Command::Agents(AgentsCommand::TestCli {
+                    endpoint: Some(self.dirs.agents_dir()),
+                    on: self.agents_on(),
+                }));
             }
             Action::ShowAgentsFromSettings(view) => {
                 if !matches!(self.dialog, Some(Dialog::Settings(_))) {
@@ -3130,6 +3139,13 @@ impl App {
             Action::ResetChangedRow(row) => self.reset_changed_row(row),
             Action::UndoChangedRow(row) => self.undo_changed_row(row),
             Action::SetOption(value) => {
+                // What Test command line found is of the switch as it was.
+                if let (crate::settings::OptionValue::AgentsOn(_), Some(Dialog::Settings(dialog))) =
+                    (&value, &mut self.dialog)
+                    && dialog.cli_test != crate::model::CliTest::Testing
+                {
+                    dialog.cli_test = crate::model::CliTest::Untested;
+                }
                 self.set_option(value);
             }
             Action::ShowHistoryFromSettings => {
@@ -5960,6 +5976,14 @@ impl App {
                 }
                 AgentsEvent::LogRead { asked, page } => self.agents_log_read(asked, page),
                 AgentsEvent::Reviewed => self.reviewed(),
+                // For the Settings window that asked, while it waits.
+                AgentsEvent::CliTested(tested) => {
+                    if let Some(Dialog::Settings(dialog)) = &mut self.dialog
+                        && dialog.cli_test == crate::model::CliTest::Testing
+                    {
+                        dialog.cli_test = crate::model::CliTest::Tested(tested);
+                    }
+                }
                 AgentsEvent::Started {
                     kept_aside: Some(path),
                 } => {
@@ -13062,7 +13086,7 @@ mod tests {
             crate::ui::agents_held_said(app.locale, &app.agents_held, &app.connections.connections)
                 .as_deref(),
             Some(
-                "Agent access was changed outside Tabletist: the agent server was turned on, \
+                "Agent access was changed outside Tabletist: programmatic access was turned on, \
                  and agents may read Shop · dev. Until you answer, agents may not. Keep it, or \
                  put it back?"
             )
@@ -13109,7 +13133,7 @@ mod tests {
             crate::ui::agents_held_said(app.locale, &app.agents_held, &app.connections.connections)
                 .as_deref(),
             Some(
-                "Agent access was changed outside Tabletist: the agent server was turned on, \
+                "Agent access was changed outside Tabletist: programmatic access was turned on, \
                  agents may read Shop · dev, and agents may read Ledger · dev. Until you \
                  answer, agents may not. Keep it, or put it back?"
             )

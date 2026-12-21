@@ -275,125 +275,104 @@ pub async fn read_line<R: AsyncRead + Unpin>(
     }
 }
 
-/// The agents Settings says how to connect: each is told in its own way.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Agent {
-    /// A command to run once.
-    #[default]
-    ClaudeCode,
-    /// An entry of its `mcp.json`.
-    Cursor,
-    /// Any agent that starts an MCP server over stdio: the command it
-    /// starts.
-    Other,
+/// The command line as a person or an agent starts it: how a shell names
+/// it, and the file that runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandLine {
+    /// `tabletist` where the program a shell finds by that name is this
+    /// one; else this one's whole path, quoted as this system's shell
+    /// reads it back.
+    pub word: String,
+    /// The file Settings' Test command line runs: the one `word` names.
+    pub run: std::path::PathBuf,
 }
 
-impl Agent {
-    /// In the order Settings shows them.
-    pub const ALL: [Agent; 3] = [Self::ClaudeCode, Self::Cursor, Self::Other];
+static COMMAND_LINE: std::sync::OnceLock<CommandLine> = std::sync::OnceLock::new();
+
+/// [`command_line`] where it is worked out already: what the UI reads.
+pub fn command_line_ready() -> Option<&'static CommandLine> {
+    COMMAND_LINE.get()
 }
 
-/// What connects each agent, once worked out.
-struct Setups {
-    claude_code: String,
-    cursor: String,
-    other: String,
-}
-
-static SETUPS: std::sync::OnceLock<Setups> = std::sync::OnceLock::new();
-
-/// [`agent_command`] where it is worked out already: what the UI reads.
-pub fn agent_command_ready() -> Option<&'static str> {
-    agent_setup_ready(Agent::ClaudeCode)
-}
-
-/// What connects `agent`, where it is worked out already.
-pub fn agent_setup_ready(agent: Agent) -> Option<&'static str> {
-    let setups = SETUPS.get()?;
-    Some(match agent {
-        Agent::ClaudeCode => &setups.claude_code,
-        Agent::Cursor => &setups.cursor,
-        Agent::Other => &setups.other,
+/// How this Tabletist's command line is started, worked out once by
+/// looking at the disk: on the backend's runtime as it starts
+/// (`Backend::start_with`), never on the UI thread, which asks
+/// [`command_line_ready`].
+///
+/// This program is the command line, but for where it cannot be started
+/// as one: an AppImage's program is in a mount that goes with the app, so
+/// the AppImage itself (`$APPIMAGE`) is named; on Windows the windowed
+/// `tabletist.exe` writes to no console, so `tabletist.com` beside it is.
+/// A package's program on the `PATH` is `tabletist`.
+pub fn command_line() -> &'static CommandLine {
+    COMMAND_LINE.get_or_init(|| {
+        let exe = std::env::current_exe().ok();
+        let appimage = std::env::var_os("APPIMAGE")
+            .map(std::path::PathBuf::from)
+            .filter(|file| cfg!(target_os = "linux") && file.is_file());
+        let console = exe
+            .as_deref()
+            .map(|exe| exe.with_file_name("tabletist.com"))
+            .filter(|file| cfg!(windows) && file.is_file());
+        let on_path = std::env::var_os("PATH").and_then(|path| {
+            std::env::split_paths(&path).find_map(|dir| {
+                EXES.iter()
+                    .map(|name| dir.join(name))
+                    .find(|file| file.is_file())
+            })
+        });
+        command_line_for(
+            exe.as_deref(),
+            appimage.or(console).as_deref(),
+            on_path.as_deref(),
+        )
     })
 }
 
-/// The command that connects Claude Code, the agent the boards name, to
-/// this Tabletist: `claude mcp add tabletist -- tabletist mcp`, with this
-/// program's whole path where `tabletist` on the `PATH` is not this
-/// program (the app bundle on macOS). Worked out once, with what connects
-/// the other agents, by looking at the disk: on the backend's runtime as
-/// it starts (`Backend::start_with`), never on the UI thread, which asks
-/// [`agent_setup_ready`].
-pub fn agent_command() -> &'static str {
-    &SETUPS
-        .get_or_init(|| {
-            let exe = std::env::current_exe().ok();
-            let on_path = std::env::var_os("PATH").and_then(|path| {
-                std::env::split_paths(&path)
-                    .map(|dir| dir.join(EXE))
-                    .find(|file| file.is_file())
-            });
-            let program = program_for(exe.as_deref(), on_path.as_deref());
-            let relay = relay_of(&program);
-            Setups {
-                claude_code: command_for(&relay),
-                cursor: cursor_entry(&program),
-                other: relay,
-            }
-        })
-        .claude_code
-}
-
-/// This program's file name.
-const EXE: &str = if cfg!(windows) {
-    "tabletist.exe"
+/// The program's file names on the `PATH`, in the order a shell tries
+/// them: on Windows the console program first, as `PATHEXT` has it.
+const EXES: &[&str] = if cfg!(windows) {
+    &["tabletist.com", "tabletist.exe"]
 } else {
-    "tabletist"
+    &["tabletist"]
 };
 
-/// What adds `relay` to Claude Code as Tabletist's MCP server.
-fn command_for(relay: &str) -> String {
-    format!("claude mcp add tabletist -- {relay}")
-}
-
-/// Cursor's entry for Tabletist in its `mcp.json`: `program` started with
-/// `mcp`.
-fn cursor_entry(program: &str) -> String {
-    let command = serde_json::to_string(program).unwrap_or_default();
-    format!(
-        "{{\n  \"mcpServers\": {{\n    \"tabletist\": {{ \"command\": {command}, \"args\": [\"mcp\"] }}\n  }}\n}}"
-    )
-}
-
-/// The program an agent starts as the relay: `tabletist` when `on_path`,
-/// the program a shell finds by that name, is `exe`, this program; else
-/// `exe`'s whole path.
-fn program_for(exe: Option<&std::path::Path>, on_path: Option<&std::path::Path>) -> String {
-    let same = |a: &std::path::Path, b: &std::path::Path| match (
-        std::fs::canonicalize(a),
-        std::fs::canonicalize(b),
-    ) {
+/// The command line of `exe`, this program, whose command line is
+/// `instead` where it has another (an AppImage, or Windows' console
+/// program); `on_path` is the program a shell finds as `tabletist`.
+fn command_line_for(
+    exe: Option<&std::path::Path>,
+    instead: Option<&std::path::Path>,
+    on_path: Option<&std::path::Path>,
+) -> CommandLine {
+    use std::path::Path;
+    let same = |a: &Path, b: &Path| match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
     };
-    match exe {
-        Some(exe) if !on_path.is_some_and(|found| same(exe, found)) => {
-            exe.to_string_lossy().into_owned()
-        }
-        _ => "tabletist".to_owned(),
+    let file = instead.or(exe);
+    // The one on the PATH is this one where it is either file: Windows'
+    // finds the console program first, an AppImage's link the AppImage.
+    let ours = |found: &Path| {
+        [exe, instead]
+            .into_iter()
+            .flatten()
+            .any(|ours| same(ours, found))
+    };
+    match (file, on_path) {
+        (Some(_), Some(found)) if ours(found) => CommandLine {
+            word: "tabletist".to_owned(),
+            run: found.to_path_buf(),
+        },
+        (Some(file), _) => CommandLine {
+            word: shell_word(&file.to_string_lossy()),
+            run: file.to_path_buf(),
+        },
+        (None, found) => CommandLine {
+            word: "tabletist".to_owned(),
+            run: found.map_or_else(|| EXES[0].into(), Path::to_path_buf),
+        },
     }
-}
-
-/// How a shell starts the relay of `program`.
-fn relay_of(program: &str) -> String {
-    format!("{} mcp", shell_word(program))
-}
-
-/// How an agent starts the relay: `tabletist mcp`, or this program's whole
-/// path as a shell reads it (see [`program_for`]).
-#[cfg(test)]
-fn relay_for(exe: Option<&std::path::Path>, on_path: Option<&std::path::Path>) -> String {
-    relay_of(&program_for(exe, on_path))
 }
 
 /// `word` as this system's shell reads it back: a POSIX shell's, or on
@@ -572,31 +551,46 @@ mod tests {
     }
 
     #[test]
-    fn the_command_starts_this_program_and_quotes_its_path_where_it_must() {
+    fn the_command_line_is_this_program_and_quotes_its_path_where_it_must() {
         use std::path::Path;
-        let exe = Path::new("/usr/bin/tabletist");
-        assert_eq!(relay_for(Some(exe), Some(exe)), "tabletist mcp");
+        let word = |exe: Option<&str>, instead: Option<&str>, on_path: Option<&str>| {
+            command_line_for(
+                exe.map(Path::new),
+                instead.map(Path::new),
+                on_path.map(Path::new),
+            )
+            .word
+        };
+        let exe = "/usr/bin/tabletist";
+        assert_eq!(word(Some(exe), None, Some(exe)), "tabletist");
         // Another tabletist on the PATH, or none: this one, by its path.
-        let other = Path::new("/opt/old/tabletist");
-        assert_eq!(relay_for(Some(exe), Some(other)), "/usr/bin/tabletist mcp");
-        assert_eq!(relay_for(Some(exe), None), "/usr/bin/tabletist mcp");
-        let bundle = Path::new("/Applications/Tabletist.app/Contents/MacOS/tabletist");
-        assert_eq!(
-            relay_for(Some(bundle), None),
-            "/Applications/Tabletist.app/Contents/MacOS/tabletist mcp"
-        );
+        assert_eq!(word(Some(exe), None, Some("/opt/old/tabletist")), exe);
+        assert_eq!(word(Some(exe), None, None), exe);
+        let bundle = "/Applications/Tabletist.app/Contents/MacOS/tabletist";
+        assert_eq!(word(Some(bundle), None, None), bundle);
         // Quoted where it must be, as this system's shell reads it.
-        let spaced = Path::new("/Users/ada/My Apps/Tabletist's/tabletist");
+        let spaced = "/Users/ada/My Apps/Tabletist's/tabletist";
+        assert_eq!(word(Some(spaced), None, None), shell_word(spaced));
+        // An AppImage is named, never the mount it runs from; and one
+        // on the PATH is the command line.
+        let mount = "/tmp/.mount_TabletXYZ/usr/bin/tabletist";
+        let image = "/home/ada/Apps/Tabletist.AppImage";
+        let line = command_line_for(Some(Path::new(mount)), Some(Path::new(image)), None);
+        assert_eq!(line.word, image);
+        assert_eq!(line.run, Path::new(image));
+        assert_eq!(word(Some(mount), Some(image), Some(image)), "tabletist");
+        // Windows: the console program beside the windowed one.
+        let windowed = r"C:\Program Files\Tabletist\tabletist.exe";
+        let console = r"C:\Program Files\Tabletist\tabletist.com";
+        let line = command_line_for(Some(Path::new(windowed)), Some(Path::new(console)), None);
+        assert_eq!(line.word, shell_word(console));
+        assert_eq!(line.run, Path::new(console));
         assert_eq!(
-            relay_for(Some(spaced), None),
-            format!("{} mcp", shell_word(&spaced.to_string_lossy()))
+            word(Some(windowed), Some(console), Some(console)),
+            "tabletist"
         );
         // Not known at all: the name.
-        assert_eq!(relay_for(None, None), "tabletist mcp");
-        assert_eq!(
-            command_for("tabletist mcp"),
-            "claude mcp add tabletist -- tabletist mcp"
-        );
+        assert_eq!(word(None, None, None), "tabletist");
     }
 
     #[test]
@@ -644,32 +638,10 @@ mod tests {
     }
 
     #[test]
-    fn the_command_is_ready_once_it_is_worked_out() {
-        let command = agent_command();
-        assert_eq!(agent_command_ready(), Some(command));
-        assert!(
-            command.starts_with("claude mcp add tabletist -- "),
-            "{command}"
-        );
-        assert!(command.ends_with(" mcp"), "{command}");
-        // The others start the same relay.
-        let relay = agent_setup_ready(Agent::Other).unwrap();
-        assert_eq!(command, command_for(relay));
-        let cursor = agent_setup_ready(Agent::Cursor).unwrap();
-        assert!(cursor.contains("\"args\": [\"mcp\"]"), "{cursor}");
-    }
-
-    #[test]
-    fn cursors_entry_starts_the_program_by_its_path_as_json_writes_it() {
-        let entry = cursor_entry("tabletist");
-        let read: serde_json::Value = serde_json::from_str(&entry).unwrap();
-        let server = &read["mcpServers"]["tabletist"];
-        assert_eq!(server["command"], "tabletist");
-        assert_eq!(server["args"], serde_json::json!(["mcp"]));
-        // A path a shell would quote is written as JSON writes it.
-        let spaced = "C:\\Program Files\\Tabletist's \"app\"\\tabletist";
-        let read: serde_json::Value = serde_json::from_str(&cursor_entry(spaced)).unwrap();
-        assert_eq!(read["mcpServers"]["tabletist"]["command"], spaced);
+    fn the_command_line_is_ready_once_it_is_worked_out() {
+        let line = command_line();
+        assert_eq!(command_line_ready(), Some(line));
+        assert!(!line.word.is_empty());
     }
 
     #[tokio::test]
