@@ -171,9 +171,10 @@ pub(super) fn word(ctx: &egui::Context) -> &'static str {
     }
 }
 
-/// `name` as a shell reads it back, as one argument.
+/// `name` as a shell reads it back, as one argument, or the placeholder
+/// where it cannot be written so.
 pub(super) fn quoted(name: &str) -> String {
-    crate::endpoint::shell_argument(name)
+    crate::endpoint::shell_argument(name).unwrap_or_else(|| "<connection>".to_owned())
 }
 
 /// The commands the pane shows: on `example`, the first connection open

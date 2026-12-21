@@ -245,7 +245,7 @@ fn the_agents_pane_shows_the_command_line_and_copies_the_agent_instructions() {
         // long path gives way in its middle, and the line's end is there.
         let describe = format!(
             " describe {} <table>",
-            crate::endpoint::shell_argument("Fixture · dev")
+            crate::endpoint::shell_argument("Fixture · dev").unwrap()
         );
         assert!(
             harness

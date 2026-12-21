@@ -1241,30 +1241,57 @@ impl Adapter for Conn {
 
     /// Each table's and view's `pragma_table_xinfo`, generated columns
     /// too, as a description lists them, in the order `list_objects`
-    /// lists them. A virtual table's hidden columns (1) are left out.
+    /// lists them. A virtual table's hidden columns (1) are left out. Read
+    /// one relation at a time in one trip to the connection, so a view
+    /// SQLite cannot compile any more (its table dropped or renamed) is
+    /// left out alone, as its description would fail alone.
     async fn list_columns(&self, schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
-        let sql = format!(
-            "SELECT m.name, p.name, p.type FROM {}.sqlite_master AS m \
-             JOIN pragma_table_xinfo(m.name, ?1) AS p \
-             WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
-             AND p.hidden <> 1 \
-             ORDER BY m.name, p.cid LIMIT {MAX_COLUMNS_LISTED}",
+        let names = format!(
+            "SELECT name FROM {}.sqlite_master \
+             WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
+             ORDER BY name",
             crate::Dialect::Sqlite.quote_ident(schema)
         );
         let schema = schema.to_owned();
         self.run(move |connection| {
-            let mut statement = connection.prepare(&sql).map_err(map_error)?;
-            let columns = statement
-                .query_map([schema.as_str()], |row| {
-                    Ok(ColumnEntry {
-                        table: text(row, 0)?,
-                        name: text(row, 1)?,
-                        type_name: text(row, 2)?,
-                    })
+            let relations = connection
+                .prepare(&names)
+                .and_then(|mut statement| {
+                    statement
+                        .query_map([], |row| row.get::<_, String>(0))?
+                        .collect::<std::result::Result<Vec<_>, _>>()
                 })
-                .map_err(map_error)?
-                .collect::<std::result::Result<Vec<_>, _>>()
                 .map_err(map_error)?;
+            let mut statement = connection
+                .prepare(
+                    "SELECT name, type FROM pragma_table_xinfo(?1, ?2) \
+                     WHERE hidden <> 1 ORDER BY cid",
+                )
+                .map_err(map_error)?;
+            let mut columns = Vec::new();
+            for relation in relations {
+                let read = statement
+                    .query_map([relation.as_str(), schema.as_str()], |row| {
+                        Ok((text(row, 0)?, text(row, 1)?))
+                    })
+                    .and_then(|rows| rows.collect::<std::result::Result<Vec<_>, _>>());
+                let read = match read.map_err(map_error) {
+                    Ok(read) => read,
+                    // A stop is the call's, not the relation's.
+                    Err(Error::Cancelled) => return Err(Error::Cancelled),
+                    Err(_) => continue,
+                };
+                for (name, type_name) in read {
+                    if columns.len() == MAX_COLUMNS_LISTED as usize {
+                        return Ok(Some(columns));
+                    }
+                    columns.push(ColumnEntry {
+                        table: relation.clone(),
+                        name,
+                        type_name,
+                    });
+                }
+            }
             Ok(Some(columns))
         })
         .await

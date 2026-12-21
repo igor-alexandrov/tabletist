@@ -398,3 +398,26 @@ async fn a_schema_past_the_listing_bound_says_the_search_may_be_cut() {
     assert!(found.matches.is_empty());
     assert!(found.truncated);
 }
+
+#[tokio::test]
+async fn a_view_over_a_dropped_table_does_not_stop_a_search() {
+    let shop = Shop::new();
+    shop.change(
+        "CREATE TABLE gone (gone_id INTEGER); \
+         CREATE VIEW stale_names AS SELECT gone_id FROM gone; \
+         DROP TABLE gone;",
+    );
+    let found = searched(&shop, asked("customer")).await.unwrap();
+    assert!(!found.matches.is_empty(), "{:?}", names(&found));
+    assert!(
+        found
+            .matches
+            .iter()
+            .any(|found| found.column.as_deref() == Some("customer_id")),
+        "{:?}",
+        names(&found)
+    );
+    // The view is still a name to find; its columns are not to be had.
+    let found = searched(&shop, asked("stale")).await.unwrap();
+    assert_eq!(names(&found), ["main.stale_names (view)"]);
+}

@@ -420,19 +420,26 @@ fn windows_word(word: &str) -> String {
     }
 }
 
-/// `argument` (a connection's name, say) as a shell reads it back as one
-/// argument: on Unix as it is when nothing in it is special, else in single
-/// quotes, inside which no shell expands `$`, a backtick or `!`. On Windows
-/// in double quotes, a `"` in it escaped as a program reads its arguments:
-/// the Command Prompt has no single quotes, and PowerShell still expands
-/// `$` and a backtick in double quotes.
-pub fn shell_argument(argument: &str) -> String {
-    match cfg!(windows) {
-        true => match plain_word(argument, "\\/._-:") {
-            true => argument.to_owned(),
-            false => format!("\"{}\"", argument.replace('"', "\\\"")),
-        },
-        false => posix_word(argument),
+/// `argument` (a connection's name, say) as this system's shells read it
+/// back as one argument, or None where none can be written that every
+/// shell reads back: see [`quote_argument`].
+pub fn shell_argument(argument: &str) -> Option<String> {
+    quote_argument(argument, cfg!(windows))
+}
+
+/// `argument` as a shell reads it back as one argument. On Unix as it is
+/// when nothing in it is special, else in single quotes, inside which no
+/// shell expands `$`, a backtick or `!`: always. On Windows in double
+/// quotes, which the Command Prompt and PowerShell both take, but inside
+/// which PowerShell expands `$` and a backtick, the Command Prompt `%`, and
+/// a program reads `\"` as a quote: a name holding any of those, or `"`
+/// itself, or ending in `\`, is None, and the caller shows a placeholder.
+pub fn quote_argument(argument: &str, windows: bool) -> Option<String> {
+    match windows {
+        true if plain_word(argument, "\\/._-:") => Some(argument.to_owned()),
+        true if argument.contains(['$', '`', '%', '"']) || argument.ends_with('\\') => None,
+        true => Some(format!("\"{argument}\"")),
+        false => Some(posix_word(argument)),
     }
 }
 
@@ -564,6 +571,44 @@ mod tests {
             standard,
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
+    }
+
+    #[test]
+    fn a_name_is_quoted_as_each_shell_reads_it_back_or_not_at_all() {
+        // Unix: single quotes, in which nothing is expanded.
+        for (name, quoted) in [
+            ("Bookshop", "Bookshop"),
+            ("Bookshop · dev", "'Bookshop · dev'"),
+            ("Prod $USER", "'Prod $USER'"),
+            ("a`id`b!", "'a`id`b!'"),
+            ("Ada's", r"'Ada'\''s'"),
+        ] {
+            assert_eq!(
+                quote_argument(name, false).as_deref(),
+                Some(quoted),
+                "{name}"
+            );
+        }
+        // Windows: double quotes where both shells keep the name as it is.
+        assert_eq!(
+            quote_argument("Bookshop · dev", true).as_deref(),
+            Some("\"Bookshop · dev\"")
+        );
+        assert_eq!(
+            quote_argument("Bookshop", true).as_deref(),
+            Some("Bookshop")
+        );
+        // And none where PowerShell, the Command Prompt or a program's
+        // reading of its arguments would change it.
+        for name in [
+            "Prod $env:USERNAME",
+            "Sales %USERPROFILE%",
+            "a`b c",
+            "say \"hi\"",
+            "C:\\Data dir\\",
+        ] {
+            assert_eq!(quote_argument(name, true), None, "{name}");
+        }
     }
 
     #[test]

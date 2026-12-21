@@ -22,10 +22,9 @@ pub const COPIED_COMMAND: Msgid = msgid("Copied the command");
 /// the command line knows it by: `tabletist tables "Bookshop · dev"`.
 pub fn command_for(connection: &str) -> Option<String> {
     let word = &crate::endpoint::command_line_ready()?.word;
-    Some(format!(
-        "{word} tables {}",
-        crate::endpoint::shell_argument(connection)
-    ))
+    let connection =
+        crate::endpoint::shell_argument(connection).unwrap_or_else(|| "<connection>".to_owned());
+    Some(format!("{word} tables {connection}"))
 }
 
 /// Puts the command that tries the command line on `connection` on the
