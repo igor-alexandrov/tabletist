@@ -60,11 +60,11 @@ impl Engine {
 
     /// Whether a write Explain analyze measures can be rolled back whole,
     /// so that the question before it may offer Run and roll back. Not on
-    /// MySQL: a rollback leaves MyISAM tables and AUTO_INCREMENT changed.
+    /// MySQL or MariaDB: a rollback leaves MyISAM (and MariaDB's Aria)
+    /// tables and AUTO_INCREMENT changed.
     pub fn rolls_back(self) -> bool {
         match self {
             Self::Postgres => true,
-            // MariaDB's question is #476's step 2; its button is off.
             Self::MySql | Self::Sqlite | Self::MariaDb => false,
         }
     }

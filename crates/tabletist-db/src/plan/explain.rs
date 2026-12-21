@@ -73,14 +73,14 @@ pub fn is_explain(engine: Engine, dialect: Dialect, text: &str) -> bool {
     match words.first().map(String::as_str) {
         Some("EXPLAIN") => true,
         // MariaDB's ANALYZE runs a statement and explains it; ANALYZE
-        // TABLE, there and elsewhere, gathers statistics.
-        Some("ANALYZE") => {
-            matches!(engine, Engine::MariaDb)
-                && !matches!(
-                    words.get(1).map(String::as_str),
-                    None | Some("TABLE" | "LOCAL" | "NO_WRITE_TO_BINLOG")
-                )
-        }
+        // TABLE (or TABLES), there and elsewhere, gathers statistics.
+        Some("ANALYZE") => match engine {
+            Engine::MariaDb => !matches!(
+                words.get(1).map(String::as_str),
+                None | Some("TABLE" | "TABLES" | "LOCAL" | "NO_WRITE_TO_BINLOG")
+            ),
+            Engine::MySql | Engine::Postgres | Engine::Sqlite => false,
+        },
         _ => false,
     }
 }
@@ -160,6 +160,7 @@ mod tests {
         }
         for text in [
             "ANALYZE TABLE books",
+            "ANALYZE TABLES books, authors",
             "ANALYZE LOCAL TABLE books",
             "ANALYZE NO_WRITE_TO_BINLOG TABLE books",
             "ANALYZE",
