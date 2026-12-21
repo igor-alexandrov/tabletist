@@ -886,15 +886,30 @@ pub fn capped(text: &str) -> Cow<'_, str> {
 }
 
 /// What DuckDB says of a write on a Files connection, in the bundled
-/// version: in the script's read-only transaction; on a `.duckdb` file,
-/// which is attached read-only; and on a file's view, which INSERT,
-/// UPDATE and DELETE cannot change (the typo is DuckDB's).
-const FILES_REFUSALS: [&str; 5] = [
-    "transaction is launched in read-only mode",
-    "attached in read-only mode",
-    " is not an table",
-    "Can only update base table",
-    "Can only delete from base table",
+/// version, by how its message starts and ends: in the script's read-only
+/// transaction; on a `.duckdb` file, which is attached read-only; and on a
+/// file's view, which INSERT, UPDATE and DELETE cannot change (the typo is
+/// DuckDB's). The whole message is held to the shape, not searched for the
+/// words: an error about something else can echo a name that holds them,
+/// a table or a column called "attached in read-only mode".
+const FILES_REFUSALS: [(&str, &str); 5] = [
+    (
+        "TransactionContext Error: Cannot write to database ",
+        " - transaction is launched in read-only mode",
+    ),
+    (
+        "Invalid Input Error: Cannot execute statement of type ",
+        " which is attached in read-only mode!",
+    ),
+    ("Catalog Error: ", " is not an table"),
+    (
+        "Binder Error: Can only update base table",
+        "Binder Error: Can only update base table",
+    ),
+    (
+        "Binder Error: Can only delete from base table",
+        "Binder Error: Can only delete from base table",
+    ),
 ];
 
 /// Whether `error` is a write the database refused: on a read-only
@@ -917,7 +932,12 @@ pub fn refuses_writes(error: &tabletist_db::Error, driver: tabletist_db::Driver)
             // never written to.
             Driver::BigQuery | Driver::Redis => false,
             // DuckDB gives no code: its own words, which no setting changes.
-            Driver::Files => FILES_REFUSALS.iter().any(|words| message.contains(words)),
+            Driver::Files => {
+                let message = message.trim_end();
+                FILES_REFUSALS
+                    .iter()
+                    .any(|(starts, ends)| message.starts_with(starts) && message.ends_with(ends))
+            }
         },
         _ => false,
     }
@@ -1062,6 +1082,14 @@ mod tests {
             "Catalog Error: Table with name nosuch does not exist!",
             "Binder Error: Referenced column \"nosuch\" not found in FROM clause!",
             "Parser Error: syntax error at or near \"UPDATE\"",
+            // Another error that echoes a name holding the words.
+            "Catalog Error: Table with name attached in read-only mode does not exist!",
+            "Catalog Error: Table with name x is not an table does not exist!\n\
+             Did you mean \"orders\"?",
+            "Binder Error: Referenced column \"Can only update base table\" not found \
+             in FROM clause!",
+            "Binder Error: Values list \"orders\" does not have a column named \
+             \"Can only delete from base table\"",
         ] {
             assert!(!refuses_writes(&said(message), Driver::Files), "{message}");
         }
@@ -1145,17 +1173,27 @@ mod tests {
                     "{access:?} {text}: {error}"
                 );
             }
-            // A mistake in a write is not a refused one.
-            let statements = sql::statements(Dialect::DuckDb, "UPDATE nosuch SET id = 1");
-            let outcome = connection
-                .run_script(&statements, 10, ScriptMode::ReadOnly, &StopFlag::new())
-                .await
-                .unwrap();
-            match &outcome.results[0].outcome {
-                StatementOutcome::Error { error, .. } => {
-                    assert!(!refuses_writes(error, Driver::Files), "{error}");
+            // A mistake in a write is not a refused one, nor a read whose
+            // error echoes a name that holds the words.
+            for text in [
+                "UPDATE nosuch SET id = 1",
+                "SELECT * FROM \"attached in read-only mode\"",
+                "SELECT * FROM \"x is not an table\"",
+                "SELECT orders.\"Can only update base table\" FROM orders",
+                "SELECT \"Can only delete from base table\" FROM orders",
+                "SELECT * FROM \"transaction is launched in read-only mode\"",
+            ] {
+                let statements = sql::statements(Dialect::DuckDb, text);
+                let outcome = connection
+                    .run_script(&statements, 10, ScriptMode::ReadOnly, &StopFlag::new())
+                    .await
+                    .unwrap();
+                match &outcome.results[0].outcome {
+                    StatementOutcome::Error { error, .. } => {
+                        assert!(!refuses_writes(error, Driver::Files), "{text}: {error}");
+                    }
+                    other => panic!("{text} ran: {other:?}"),
                 }
-                other => panic!("UPDATE nosuch ran: {other:?}"),
             }
             connection.close().await.unwrap();
         }
