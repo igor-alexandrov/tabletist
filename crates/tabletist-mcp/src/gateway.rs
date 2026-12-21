@@ -18,6 +18,9 @@ pub struct Listed {
     /// What an agent calls the connection. No two listed connections share
     /// a name.
     pub name: String,
+    /// The environment the person gave it ("production"), where it has
+    /// one: the name says it too.
+    pub environment: Option<String>,
     pub dialect: Dialect,
     /// The most rows of an answer, and how long a call may take.
     pub limits: Limits,

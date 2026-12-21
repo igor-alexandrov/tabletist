@@ -98,6 +98,9 @@ impl Shop {
             listed: Listed {
                 id: format!("id:{name}"),
                 name: name.to_owned(),
+                environment: name
+                    .split_once(" · ")
+                    .map(|(_, environment)| environment.to_owned()),
                 dialect: Dialect::Sqlite,
                 limits,
                 sources: Sources::default(),

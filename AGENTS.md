@@ -319,7 +319,8 @@ other way round.
 2. On that commit: `git tag -s v0.3.0 -m v0.3.0 && git push origin v0.3.0`.
 3. `release.yml` builds Linux (x86_64, aarch64 `.tar.gz`, and `.AppImage`
    named `tabletist-<version>-<arch>.AppImage`), Windows (x64, arm64 `.zip`
-   and `-setup.exe`) and macOS (universal `.dmg`), signs `checksums.txt`
+   and `-setup.exe`, each with `tabletist.com`, the console program the
+   `console` feature builds, beside the windowed `tabletist.exe`) and macOS (universal `.dmg`), signs `checksums.txt`
    (`checksums.txt.sig`), publishes a GitHub release with both, then updates
    the AUR and the Homebrew tap, opens the winget-pkgs pull request and
    builds the rpm in Fedora COPR. A tag with a `-` (`v0.2.0-rc1`) is a

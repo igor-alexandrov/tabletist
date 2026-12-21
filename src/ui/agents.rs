@@ -1697,12 +1697,28 @@ fn log_facts(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> Vec<(
     }
     if entry.result == "ok" {
         match (entry.tool.as_str(), entry.rows) {
-            ("describe_schema", Some(tables)) => {
+            ("describe_schema" | "describe_table", Some(tables)) => {
                 facts.push((
                     say(msgid("Described")),
                     count(ngettext(locale, "{n} table", "{n} tables", tables), tables),
                 ));
             }
+            ("list_tables", Some(tables)) => {
+                facts.push((
+                    say(msgid("Listed")),
+                    count(ngettext(locale, "{n} table", "{n} tables", tables), tables),
+                ));
+            }
+            ("list_schemas", Some(schemas)) => {
+                facts.push((
+                    say(msgid("Listed")),
+                    count(
+                        ngettext(locale, "{n} schema", "{n} schemas", schemas),
+                        schemas,
+                    ),
+                ));
+            }
+            ("connection_capabilities", _) => {}
             ("list_connections", Some(listed)) => {
                 facts.push((
                     say(msgid("Listed")),
@@ -1755,6 +1771,15 @@ fn log_facts(entry: &tabletist_mcp::Entry, locale: crate::i18n::Locale) -> Vec<(
     }
     if let Some(project) = &entry.project {
         facts.push((say(msgid("Project")), project.clone()));
+    }
+    // How the call came: which protocol, never who sent it.
+    let via = match entry.transport.as_str() {
+        "stdio" => Some(msgid("MCP")),
+        "cli" => Some(msgid("command line")),
+        _ => None,
+    };
+    if let Some(via) = via {
+        facts.push((say(msgid("Via")), say(via)));
     }
     facts
 }

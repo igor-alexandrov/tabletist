@@ -1,12 +1,12 @@
 //! `run_query`: one statement that reads.
 
 use serde_json::{Map, Value as Json, json};
-use tabletist_db::agent::{self, Param};
 
-use super::{Arguments, Done, Invalid, Note, Tool, find, kept, schema, settle, within};
-use crate::answer::{self, MAX_ANSWER_BYTES};
-use crate::gateway::{Gateway, Session};
-use crate::refusal::{Refused, code};
+use super::{Arguments, Done, Invalid, Note, Tool, schema};
+use crate::access::{self, Asked, kept, kept_values};
+use crate::answer;
+use crate::gateway::Gateway;
+use crate::refusal::Refused;
 use crate::stop::Stop;
 
 pub const NAME: &str = "run_query";
@@ -16,8 +16,11 @@ pub fn tool() -> Tool {
         name: NAME,
         title: "Run a query",
         description: "Runs one SELECT (or WITH … SELECT, VALUES, or an EXPLAIN of one) on a \
-                      connection, in a read-only transaction that is rolled back. Nothing it \
-                      runs can change data. Write values as parameters, in the form \
+                      connection. On PostgreSQL, MySQL, MariaDB, SQLite and Files connections \
+                      it runs in a read-only transaction that is rolled back; on BigQuery as a \
+                      query job, which has no transaction and is billed as any query is, and \
+                      which has no EXPLAIN. list_connections says which (`execution`). Only a \
+                      read passes the check, so nothing it runs can change data. Write values as parameters, in the form \
                       list_connections gives for the connection, and send them in `params`. \
                       The answer has `columns` and `rows`, at most the connection's rows and \
                       within its timeout; `truncated` says that rows were left out, and \
@@ -47,9 +50,6 @@ pub fn tool() -> Tool {
     }
 }
 
-/// How the log says a read was run.
-const RAN_AS: &str = "read-only transaction";
-
 pub async fn call<G: Gateway>(
     gateway: &G,
     stop: &Stop,
@@ -76,109 +76,19 @@ async fn run<G: Gateway>(
     given: &[Json],
     note: &mut Note,
 ) -> Result<Map<String, Json>, Refused> {
-    let listed = find(gateway, connection)?;
+    let listed = access::find(gateway, connection)?;
     note.connection = Some((listed.id.clone(), listed.name.clone()));
-    let params = params(given)?;
-    // The check parses on a thread of its own and blocks until it has.
-    let (dialect, text) = (listed.dialect, sql.to_owned());
-    let read = tokio::task::spawn_blocking(move || agent::check_read(dialect, &text, &params))
-        .await
-        .map_err(|_| Refused::from(agent::Refusal::NotParsed))??;
-    let session = settle(gateway.open(&listed.id, stop.token()).await, stop, &listed)?;
-    note.ran_as = Some(RAN_AS);
-    let limits = listed.limits;
-    let reading = session.read(&read, limits, &listed.sources);
-    let answer = within(stop, limits, reading).await;
-    let answer = settle(answer, stop, &listed)?;
-    let written = answer::write(&answer, MAX_ANSWER_BYTES).map_err(|_| {
-        Refused::new(
-            code::TOO_LARGE,
-            "The answer's columns alone are more than an answer may hold. Select fewer \
-             columns, or give them shorter names.",
-        )
-    })?;
-    note.rows = Some(written.rows as u64);
-    note.columns = Some(written.columns as u64);
-    note.matched = written.cut.is_none().then_some(written.rows as u64);
-    note.took = Some(answer.elapsed);
-    let masked: Vec<&str> = answer
-        .columns
-        .iter()
-        .zip(&answer.masked)
-        .filter(|(_, masked)| **masked)
-        .map(|(column, _)| column.name.as_str())
-        .collect();
-    note.masked = (!masked.is_empty()).then(|| json!(masked).to_string());
-    Ok(written.json)
-}
-
-/// An agent's values as the log keeps them: the list as it came, as JSON.
-/// Where that is more than the log keeps of a call, its start and its
-/// length, which is JSON too: whoever reads the log reads every entry.
-fn kept_values(given: &[Json]) -> String {
-    let whole = Json::Array(given.to_vec()).to_string();
-    if whole.len() <= agent::MAX_SQL_BYTES {
-        return whole;
-    }
-    // A start that fits once it is written as a string: a quote mark in it
-    // takes two bytes then, so the start is halved until it does.
-    let mut end = agent::MAX_SQL_BYTES / 2;
-    loop {
-        while !whole.is_char_boundary(end) {
-            end -= 1;
-        }
-        let kept = json!({ "cut": &whole[..end], "bytes": whole.len() }).to_string();
-        if kept.len() <= agent::MAX_SQL_BYTES {
-            return kept;
-        }
-        end /= 2;
-    }
-}
-
-/// An agent's values as the check takes them. A value is a string, a
-/// number, true, false or null.
-fn params(given: &[Json]) -> Result<Vec<Param>, Refused> {
-    given
-        .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            let position = index + 1;
-            let refused = |what: &str| {
-                Refused::new(
-                    code::INVALID_PARAMS,
-                    format!("Parameter {position} is {what}."),
-                )
-            };
-            match value {
-                Json::Null => Ok(Param::Null),
-                Json::Bool(value) => Ok(Param::Bool(*value)),
-                Json::String(value) => Ok(Param::Text(value.clone())),
-                Json::Number(number) => match (number.as_i64(), number.as_u64()) {
-                    (Some(value), _) => Ok(Param::Int(value)),
-                    // Past what a signed 64-bit integer holds, and no
-                    // driver here sends an unsigned one.
-                    (None, Some(_)) => Err(refused(
-                        "a whole number too large to send as one. Send it as a string",
-                    )),
-                    (None, None) => number
-                        .as_f64()
-                        .map(Param::Float)
-                        .ok_or_else(|| refused("not a number Tabletist can send")),
-                },
-                Json::Array(_) => Err(refused(
-                    "a list. A parameter is a string, a number, true, false or null",
-                )),
-                Json::Object(_) => Err(refused(
-                    "an object. A parameter is a string, a number, true, false or null",
-                )),
-            }
-        })
-        .collect()
+    let params = access::params(given)?;
+    let rows = access::read(gateway, stop, &listed, sql, params, Asked::default(), note).await?;
+    Ok(answer::json(&rows))
 }
 
 #[cfg(test)]
 mod tests {
+    use tabletist_db::agent::{self, Param};
+
     use super::*;
+    use crate::access::params;
 
     #[test]
     fn a_value_is_a_string_a_number_a_boolean_or_null() {

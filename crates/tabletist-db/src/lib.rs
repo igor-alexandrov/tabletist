@@ -15,6 +15,7 @@
 mod adapter;
 pub mod agent;
 mod bigquery;
+pub mod capabilities;
 mod catalog;
 mod check;
 mod class;
@@ -387,6 +388,12 @@ impl Connection {
         // sources, so no engine's check would stop the read.
         if sources.policy_unread {
             return Err(Error::Agent(agent::Refusal::PolicyNeedsFixing));
+        }
+        // An engine that cannot keep a table hidden or a column masked
+        // reads nothing while anything is: fail closed, whatever its
+        // adapter does with the sources.
+        if let Some(refusal) = agent::unguarded(read.dialect(), sources) {
+            return Err(Error::Agent(refusal));
         }
         let (outcome, masked) = match &self.inner {
             Inner::Sqlite(conn) => conn.run_read(read, limits, sources, stop).await,

@@ -56,11 +56,11 @@ async fn relay(dir: &Path) -> ExitCode {
 
 /// The app's socket.
 #[cfg(unix)]
-type Stream = tokio::net::UnixStream;
+pub(crate) type Stream = tokio::net::UnixStream;
 
 /// The app's pipe.
 #[cfg(windows)]
-type Stream = tokio::net::windows::named_pipe::NamedPipeClient;
+pub(crate) type Stream = tokio::net::windows::named_pipe::NamedPipeClient;
 
 /// Connects to the app's socket in `dir`.
 #[cfg(unix)]
@@ -85,19 +85,64 @@ async fn connect(dir: &Path) -> std::io::Result<Stream> {
     tokio::net::windows::named_pipe::ClientOptions::new().open(name)
 }
 
+/// Why the app could not be reached, or would not take the connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Unreached {
+    /// Nothing listens: the app is not running, or agents are off in it.
+    NotRunning,
+    /// The pipe is there and stays busy (Windows).
+    Busy,
+    /// What answered did not prove it holds the key, and was told nothing.
+    NotProven,
+    /// The app said nothing the relay could read.
+    NoAnswer,
+    /// The app's own words for why not.
+    Refused(String),
+}
+
+impl Unreached {
+    /// What the relay tells the agent.
+    pub(crate) fn said(self) -> String {
+        match self {
+            Self::NotRunning => NOT_RUNNING.to_owned(),
+            Self::Busy => endpoint::BUSY.to_owned(),
+            Self::NotProven => endpoint::NOT_PROVEN.to_owned(),
+            Self::NoAnswer => NO_ANSWER.to_owned(),
+            Self::Refused(said) => said,
+        }
+    }
+}
+
 /// The app's endpoint, once it has taken the key. Why not, for the agent.
 #[cfg(any(unix, windows))]
 async fn reach(dir: &Path) -> Result<Stream, String> {
+    match greet(dir, None, REACH_TIME).await {
+        Ok((stream, endpoint::Answer::Ok)) => Ok(stream),
+        Ok(_) => Err(NO_ANSWER.into()),
+        Err(unreached) => Err(unreached.said()),
+    }
+}
+
+/// Connects to the endpoint in `dir`, trying for `reach_time` while the
+/// app may be starting, proves the key both ways, says which protocol
+/// follows (`client`, which MCP leaves out), and reads the app's last
+/// answer to it: what to do with it is the caller's.
+#[cfg(any(unix, windows))]
+pub(crate) async fn greet(
+    dir: &Path,
+    client: Option<endpoint::Client>,
+    reach_time: Duration,
+) -> Result<(Stream, endpoint::Answer), Unreached> {
     use tokio::io::AsyncWriteExt;
-    let deadline = tokio::time::Instant::now() + REACH_TIME;
+    let deadline = tokio::time::Instant::now() + reach_time;
     let mut stream = loop {
         match connect(dir).await {
             Ok(stream) => break stream,
             Err(_) if tokio::time::Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            Err(error) if busy(&error) => return Err(endpoint::BUSY.into()),
-            Err(_) => return Err(NOT_RUNNING.into()),
+            Err(error) if busy(&error) => return Err(Unreached::Busy),
+            Err(_) => return Err(Unreached::NotRunning),
         }
     };
     let challenge = endpoint::new_nonce();
@@ -108,37 +153,46 @@ async fn reach(dir: &Path) -> Result<Stream, String> {
     stream
         .write_all(&endpoint::line_of(&hello))
         .await
-        .map_err(|_| NOT_RUNNING)?;
+        .map_err(|_| Unreached::NotRunning)?;
     let (proof, theirs) = match answer(&mut stream).await {
         Some(endpoint::Answer::Prove { proof, challenge }) => (proof, challenge),
         // Not proven yet: only the app's own words for it reach the agent.
         Some(endpoint::Answer::Refused(said)) => {
-            return Err(endpoint::refused_before_proof(said));
+            let said = endpoint::refused_before_proof(said);
+            return Err(match said.as_str() {
+                NOT_RUNNING => Unreached::NotRunning,
+                endpoint::NOT_PROVEN => Unreached::NotProven,
+                _ => Unreached::Refused(said),
+            });
         }
-        Some(endpoint::Answer::Ok) | None => return Err(NO_ANSWER.into()),
+        Some(endpoint::Answer::Ok | endpoint::Answer::Cli { .. }) | None => {
+            return Err(Unreached::NoAnswer);
+        }
     };
     // Read now, the key of the start that answers. What cannot prove it
     // holds it is told nothing: not the relay's proof, nor the agent's
     // first request.
-    let key = std::fs::read_to_string(dir.join(endpoint::KEY)).map_err(|_| NOT_RUNNING)?;
+    let key =
+        std::fs::read_to_string(dir.join(endpoint::KEY)).map_err(|_| Unreached::NotRunning)?;
     let key = key.trim();
     if !endpoint::same_key(&proof, &endpoint::prove(key, Side::App, &challenge)) {
-        return Err(endpoint::NOT_PROVEN.into());
+        return Err(Unreached::NotProven);
     }
     let reply = endpoint::Reply {
         proof: endpoint::prove(key, Side::Relay, &theirs),
         cwd: std::env::current_dir()
             .ok()
             .map(|cwd| cwd.to_string_lossy().into_owned()),
+        client,
     };
     stream
         .write_all(&endpoint::line_of(&reply))
         .await
-        .map_err(|_| NOT_RUNNING)?;
+        .map_err(|_| Unreached::NotRunning)?;
     match answer(&mut stream).await {
-        Some(endpoint::Answer::Ok) => Ok(stream),
-        Some(endpoint::Answer::Refused(said)) => Err(said),
-        Some(endpoint::Answer::Prove { .. }) | None => Err(NO_ANSWER.into()),
+        Some(endpoint::Answer::Refused(said)) => Err(Unreached::Refused(said)),
+        Some(endpoint::Answer::Prove { .. }) | None => Err(Unreached::NoAnswer),
+        Some(last @ (endpoint::Answer::Ok | endpoint::Answer::Cli { .. })) => Ok((stream, last)),
     }
 }
 

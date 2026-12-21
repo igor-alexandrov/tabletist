@@ -50,6 +50,10 @@ temporary SQLite database and leaves your saved connections alone.
 - **Give coding agents read-only access.** Choose which connections to share
   over [MCP](https://igor.works/tabletist/agents/), set limits and inspect
   the log of calls.
+- **Query from the terminal.** `tabletist query Bookshop 'SELECT …' --format json`
+  reads the same connections through the running app, with the same
+  read-only limits, for shell scripts and agents that run commands. See the
+  [command line](https://igor.works/tabletist/command-line/).
 
 If Tabletist makes your work easier, **star it on GitHub** to help other
 developers find it.
