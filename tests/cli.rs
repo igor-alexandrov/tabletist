@@ -349,6 +349,12 @@ mod mcp {
             stderr.contains(tabletist::endpoint::NOT_RUNNING),
             "{stderr}"
         );
+        // Deprecated, said once, on stderr: stdout held the one answer.
+        assert_eq!(
+            stderr.matches("Tabletist MCP is deprecated").count(),
+            1,
+            "{stderr}"
+        );
     }
 
     /// What the app hears of an agent through the backend: each event of
@@ -595,6 +601,8 @@ fn the_commands_are_listed_and_query_says_its_inputs() {
         "tables",
         "describe",
         "query",
+        "search",
+        "doctor",
         "completions",
         "mcp",
     ] {
@@ -679,6 +687,65 @@ fn without_the_app_a_command_says_so_and_ends_with_its_code() {
             && said.ends_with("(not_running)\n"),
         "{said}"
     );
+}
+
+/// Help as JSON needs no app, and says what clap parses.
+#[test]
+fn help_as_json_needs_no_app() {
+    let output = tabletist()
+        .args(["help", "--json"])
+        .env("HOME", "/nonexistent")
+        .output()
+        .expect("run tabletist");
+    assert!(output.status.success());
+    let help: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(help["schema_version"], 1);
+    let names: Vec<&str> = help["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|command| command["name"].as_str().unwrap())
+        .collect();
+    for name in ["search", "doctor", "query", "mcp"] {
+        assert!(names.contains(&name), "{names:?}");
+    }
+    for command in ["query", "describe", "search"] {
+        let output = tabletist()
+            .args(["help", command, "--json"])
+            .output()
+            .expect("run tabletist");
+        assert!(output.status.success(), "{command}");
+        let help: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(help["name"], command);
+        assert_eq!(help["schema_version"], 1);
+    }
+    // Plain help as before, and a command that is not one.
+    let plain = tabletist().args(["help", "query"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&plain.stdout).contains("Usage: tabletist query"));
+    let wrong = tabletist().args(["help", "nothing"]).output().unwrap();
+    assert_eq!(wrong.status.code(), Some(2));
+    let mcp = tabletist().args(["mcp", "--help"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&mcp.stdout).contains("Tabletist MCP is deprecated"));
+}
+
+/// Doctor with the app closed: what to do, and exit 3, opening nothing.
+#[test]
+fn the_doctor_runs_with_the_app_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = tabletist()
+        .args(["doctor", "--format", "json", "--endpoint"])
+        .arg(dir.path().join("run"))
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .env("XDG_DATA_HOME", dir.path().join("data"))
+        .env("XDG_STATE_HOME", dir.path().join("state"))
+        .output()
+        .expect("run tabletist");
+    assert_eq!(output.status.code(), Some(3));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["app"]["reached"], false);
+    assert_eq!(report["status"], "access_off");
+    assert!(!report["actions"].as_array().unwrap().is_empty());
 }
 
 #[test]
@@ -978,6 +1045,74 @@ mod command_line {
             .find(|entry| entry.params.as_deref() == Some(r#"["Lanterns"]"#))
             .unwrap();
         assert_eq!(bound.result, "ok");
+    }
+
+    /// Search finds names and nothing else, and is logged as a call.
+    #[test]
+    fn a_script_searches_the_bookshops_names() {
+        let served = Served::start();
+        let found = json_of(&served.run(&["search", "Bookshop · dev", "CUSTOMER"]));
+        let matches = found["matches"].as_array().unwrap();
+        assert!(
+            matches
+                .iter()
+                .any(|found| found["table"] == "customers" && found["kind"] == "table"),
+            "{found}"
+        );
+        assert!(
+            matches
+                .iter()
+                .any(|found| found["table"] == "orders" && found["column"] == "customer_id"),
+            "{found}"
+        );
+        assert_eq!(found["truncated"], false);
+        assert_eq!(found["columns"], "searched");
+        let views =
+            json_of(&served.run(&["search", "Bookshop · dev", "customer", "--type", "view"]));
+        assert_eq!(views["matches"].as_array().unwrap().len(), 1);
+        let logged = served.logged(2);
+        assert!(
+            logged
+                .iter()
+                .all(|call| call.tool == "search_schema" && call.transport == "cli")
+        );
+        // A limit out of bounds is the command's to refuse.
+        let wrong = served.run(&["search", "Bookshop · dev", "id", "--limit", "501"]);
+        assert_eq!(wrong.status.code(), Some(2));
+    }
+
+    /// Doctor asks the app, which says how many connections are open,
+    /// and reads no database: nothing is logged.
+    #[test]
+    fn the_doctor_finds_the_app_ready() {
+        let served = Served::start();
+        let home = tempfile::tempdir().unwrap();
+        let output = served
+            .command(&["doctor", "--format", "json"])
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path().join("config"))
+            .env("XDG_DATA_HOME", home.path().join("data"))
+            .env("XDG_STATE_HOME", home.path().join("state"))
+            .output()
+            .unwrap();
+        let report = json_of(&output);
+        assert_eq!(report["status"], "ready", "{report}");
+        assert_eq!(report["app"]["connections"], 1);
+        assert_eq!(report["app"]["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(report["revision"], 2);
+        assert!(report["actions"].as_array().unwrap().is_empty());
+        std::thread::sleep(Duration::from_millis(200));
+        let path = served.dir.path().join("agents.sqlite3");
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let calls = runtime.block_on(async {
+            tabletist_access::Log::open_to_read(&path)
+                .unwrap()
+                .unwrap()
+                .latest(10)
+                .await
+                .unwrap()
+        });
+        assert!(calls.is_empty(), "{calls:?}");
     }
 
     #[test]
