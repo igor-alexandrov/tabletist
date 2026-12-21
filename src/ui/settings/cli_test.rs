@@ -127,9 +127,15 @@ pub(super) fn said(
                         Tone::Bad,
                     ),
                     true => (
-                        gettext(locale, "different version · {theirs}, this is {ours}")
-                            .replace("{theirs}", if theirs.is_empty() { "older" } else { theirs })
-                            .replace("{ours}", ours),
+                        match theirs.is_empty() {
+                            true => gettext(locale, "different version · older, this is {ours}")
+                                .replace("{ours}", ours),
+                            false => {
+                                gettext(locale, "different version · {theirs}, this is {ours}")
+                                    .replace("{theirs}", theirs)
+                                    .replace("{ours}", ours)
+                            }
+                        },
                         None,
                         Tone::Bad,
                     ),
@@ -165,9 +171,9 @@ pub(super) fn word(ctx: &egui::Context) -> &'static str {
     }
 }
 
-/// `name` as a shell reads it back, in double quotes.
+/// `name` as a shell reads it back, as one argument.
 pub(super) fn quoted(name: &str) -> String {
-    format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+    crate::endpoint::shell_argument(name)
 }
 
 /// The commands the pane shows: on `example`, the first connection open
@@ -196,15 +202,26 @@ mod tests {
     #[test]
     fn the_commands_quote_the_connection_and_name_the_program() {
         let shown = commands("tabletist", Some("Bookshop · production"));
-        assert_eq!(
-            shown.lines().nth(1),
-            Some("tabletist describe \"Bookshop · production\" <table>")
-        );
+        let expected = match cfg!(windows) {
+            true => "tabletist describe \"Bookshop · production\" <table>",
+            false => "tabletist describe 'Bookshop · production' <table>",
+        };
+        assert_eq!(shown.lines().nth(1), Some(expected));
         let path = "'/opt/My Apps/tabletist'";
         let shown = commands(path, None);
         assert!(shown.lines().all(|line| line.starts_with(path)), "{shown}");
         assert!(shown.contains("query <connection> --stdin"));
-        assert_eq!(quoted("a \"b\""), r#""a \"b\"""#);
+        assert_eq!(quoted("Bookshop"), "Bookshop");
+        match cfg!(windows) {
+            true => assert_eq!(quoted("a \"b\""), r#""a \"b\"""#),
+            // Nothing in single quotes is expanded, and a quote of the name
+            // ends them, is written as it is, and opens them again.
+            false => {
+                assert_eq!(quoted("Prod $USER"), "'Prod $USER'");
+                assert_eq!(quoted("a`id`b!"), "'a`id`b!'");
+                assert_eq!(quoted("Ada's"), r#"'Ada'\''s'"#);
+            }
+        }
     }
 
     #[test]

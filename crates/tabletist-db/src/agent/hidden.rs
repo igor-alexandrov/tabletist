@@ -1170,9 +1170,6 @@ impl Why {
     }
 }
 
-/// Whether the relation `name` of `schema` is one of the system catalogs,
-/// which describe every table: its schema's, or by its name where the
-/// database finds such a name in its catalog first.
 /// Whether `schema` is one of `dialect`'s system schemas, all of whose
 /// relations are system catalogs: a search over names does not look in it.
 pub fn system_schema(dialect: Dialect, schema: &str) -> bool {
@@ -1186,6 +1183,9 @@ pub fn system_schema(dialect: Dialect, schema: &str) -> bool {
     }
 }
 
+/// Whether the relation `name` of `schema` is one of the system catalogs,
+/// which describe every table: its schema's, or by its name where the
+/// database finds such a name in its catalog first.
 fn system_catalog(dialect: Dialect, schema: Option<&str>, name: &str) -> bool {
     let in_schema = |systems: &[&str]| {
         schema.is_some_and(|schema| systems.iter().any(|system| same(system, schema)))

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 22:21-0500\n"
+"POT-Creation-Date: 2026-12-20 22:46-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -10753,6 +10753,11 @@ msgstr "A política do seu administrador desativa o acesso programático"
 #: src/ui/settings/cli_test.rs
 msgid "access is off · turn on allow programmatic access"
 msgstr "acesso desativado · ative permitir acesso programático"
+
+#: src/ui/settings/cli_test.rs
+#, rust-format
+msgid "different version · older, this is {ours}"
+msgstr "outra versão · mais antiga, esta é {ours}"
 
 #: src/ui/settings/cli_test.rs
 #, rust-format

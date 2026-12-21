@@ -242,7 +242,10 @@ fn the_tab_shows_its_state_and_its_buttons_do_what_they_say() {
         let name = harness.app.agents_name(tab).unwrap();
         let command = crate::ui::agents::command_for(&name).unwrap();
         assert!(
-            command.ends_with(&format!(" tables \"{name}\"")),
+            command.ends_with(&format!(
+                " tables {}",
+                crate::endpoint::shell_argument(&name)
+            )),
             "{command}"
         );
         assert!(harness.has(&command), "{}", look.name);

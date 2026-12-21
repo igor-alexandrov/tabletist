@@ -420,6 +420,22 @@ fn windows_word(word: &str) -> String {
     }
 }
 
+/// `argument` (a connection's name, say) as a shell reads it back as one
+/// argument: on Unix as it is when nothing in it is special, else in single
+/// quotes, inside which no shell expands `$`, a backtick or `!`. On Windows
+/// in double quotes, a `"` in it escaped as a program reads its arguments:
+/// the Command Prompt has no single quotes, and PowerShell still expands
+/// `$` and a backtick in double quotes.
+pub fn shell_argument(argument: &str) -> String {
+    match cfg!(windows) {
+        true => match plain_word(argument, "\\/._-:") {
+            true => argument.to_owned(),
+            false => format!("\"{}\"", argument.replace('"', "\\\"")),
+        },
+        false => posix_word(argument),
+    }
+}
+
 /// `value` as one line of JSON, with its end.
 pub fn line_of<T: Serialize>(value: &T) -> Vec<u8> {
     let mut line = serde_json::to_vec(value).unwrap_or_default();
