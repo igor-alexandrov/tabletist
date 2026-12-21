@@ -5461,7 +5461,7 @@ async fn mysql_s_explain_button_words_read_as_plans() {
     let analyze = Explain::Analyze.prefix(engine).unwrap();
     let write = match engine {
         Engine::MariaDb => "UPDATE users SET name = name",
-        Engine::MySql | Engine::Postgres | Engine::Sqlite => {
+        Engine::MySql | Engine::Postgres | Engine::Sqlite | Engine::DuckDb => {
             "UPDATE users u JOIN orders o ON o.user_id = u.id SET u.name = u.name"
         }
     };

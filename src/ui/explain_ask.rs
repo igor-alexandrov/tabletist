@@ -214,7 +214,7 @@ fn sheet(
                         msgid("AUTO_INCREMENT values it takes."),
                     ][..],
                 ),
-                Engine::MySql | Engine::Postgres | Engine::Sqlite => (
+                Engine::MySql | Engine::Postgres | Engine::Sqlite | Engine::DuckDb => (
                     msgid("A rollback on MySQL does not undo:"),
                     &[
                         msgid("Changes to MyISAM and other tables without transactions."),
@@ -385,7 +385,7 @@ fn terminal(
                             Engine::MariaDb => msgid(
                                 "a rollback on mariadb does not undo: myisam, aria and other tables without transactions · auto_increment values it takes",
                             ),
-                            Engine::MySql | Engine::Postgres | Engine::Sqlite => msgid(
+                            Engine::MySql | Engine::Postgres | Engine::Sqlite | Engine::DuckDb => msgid(
                                 "a rollback on mysql does not undo: myisam and other tables without transactions · auto_increment values it takes",
                             ),
                         })

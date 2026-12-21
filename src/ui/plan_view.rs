@@ -1,4 +1,4 @@
-//! A plan in Results: PostgreSQL's or MySQL's `EXPLAIN` as a tree of its
+//! A plan in Results: PostgreSQL's, MySQL's or DuckDB's `EXPLAIN` as a tree of its
 //! operations, each with its own time (or cost), the node that takes most
 //! of it and the estimates far off marked, branches folding; or its text
 //! as the engine wrote it. SQLite's `EXPLAIN QUERY PLAN` as the same tree
@@ -8,8 +8,9 @@
 use crate::plan_view::{PlanKey, PlanView};
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
 use tabletist_db::plan::{
-    AS_WRITTEN, Buffers, CONDITION, Engine, FILTERED, HAVING, INDEX_CONDITION, KEPT, Node,
-    POSSIBLE_KEYS, Plan, ROWS_EXAMINED, ROWS_READ, Summary,
+    AS_WRITTEN, Buffers, CONDITION, Engine, FILES, FILES_READ, FILTERED, HAVING, INDEX_CONDITION,
+    KEPT, Node, POSSIBLE_KEYS, Plan, ROW_GROUPS_SCANNED, ROW_GROUPS_TO_SCAN, ROWS_EXAMINED,
+    ROWS_READ, ROWS_SCANNED, Summary,
 };
 
 use crate::i18n::{Locale, Msgid, fill, gettext, msgid, ngettext, numbers, pgettext, pmsgid};
@@ -105,6 +106,9 @@ struct Columns {
     bar: Option<(f32, f32)>,
     rows: f32,
     estimate: f32,
+    /// Whether the plan's nodes are weighed: without, the line has its
+    /// rows alone (DuckDB's estimates have no cost).
+    weighed: bool,
 }
 
 impl Columns {
@@ -116,13 +120,25 @@ impl Columns {
             bar: None,
             rows: right,
             estimate: right,
+            weighed: false,
         }
     }
 
-    /// The columns of a line from `left` to `right`; without the last
-    /// (`estimate`) where the plan has nothing for it.
-    fn of(look: &Look, left: f32, right: f32, estimate: bool) -> Self {
+    /// The columns of a line from `left` to `right`: with nothing
+    /// `weighed`, the rows alone; without the last (`estimate`) where the
+    /// plan has nothing for it.
+    fn of(look: &Look, left: f32, right: f32, weighed: bool, estimate: bool) -> Self {
         let (value_width, bar_width, rows_width, estimate_width) = widths(look);
+        if !weighed {
+            return Self {
+                names: right - rows_width - 8.0,
+                value: right,
+                bar: None,
+                rows: right,
+                estimate: right,
+                weighed,
+            };
+        }
         let estimate_width = if estimate { estimate_width } else { 0.0 };
         let estimate = right;
         let rows = estimate - estimate_width;
@@ -140,7 +156,18 @@ impl Columns {
             bar,
             rows,
             estimate,
+            weighed,
         }
+    }
+}
+
+/// Whether `plan`'s nodes have a weight to show: a time, or a cost. DuckDB
+/// costs nothing before it runs.
+fn weighed(plan: &Plan, analyzed: bool) -> bool {
+    match plan.engine {
+        Engine::Postgres | Engine::MySql | Engine::MariaDb => true,
+        Engine::Sqlite => false,
+        Engine::DuckDb => analyzed,
     }
 }
 
@@ -228,6 +255,16 @@ fn percent(locale: Locale, share: f64) -> String {
     )
 }
 
+/// Bytes as the export toasts write them: 41.6 MB, 312 KB, 640 bytes.
+fn size(locale: Locale, bytes: u64) -> String {
+    numbers::decimal_size(locale, bytes).unwrap_or_else(|| {
+        fill(
+            &ngettext(locale, "{n} byte", "{n} bytes", bytes),
+            &[("{n}", &numbers::number(locale, bytes))],
+        )
+    })
+}
+
 /// A share MariaDB gives in percent, as [`percent`] writes it, but to
 /// two decimals below 1%: a condition that keeps 0.0059% of the rows
 /// keeps some, so "0%" would mislead.
@@ -282,6 +319,10 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         after: None,
     };
     let mut stats: Vec<Stat> = Vec::new();
+    let duckdb = match plan.engine {
+        Engine::Postgres | Engine::MySql | Engine::MariaDb | Engine::Sqlite => false,
+        Engine::DuckDb => true,
+    };
     let shape_only = plan.shape_only();
     if shape_only {
         stats.push(stat(
@@ -295,7 +336,13 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
             .execution_ms
             .or_else(|| root.actual.and_then(|actual| actual.total_ms))
         {
-            stats.push(stat(msgid("Execution"), ms(locale, execution)));
+            // DuckDB's is the run's time, its planning in it.
+            let label = if duckdb {
+                msgid("Total time")
+            } else {
+                msgid("Execution")
+            };
+            stats.push(stat(label, ms(locale, execution)));
         }
         if let Some(planning) = plan.planning_ms {
             stats.push(stat(msgid("Planning"), ms(locale, planning)));
@@ -308,6 +355,15 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
                 msgid("Rows returned")
             };
             stats.push(stat(label, rows_text(locale, rows)));
+        }
+        if let Some(bytes) = plan.bytes_read {
+            // The terminal's board says it in one word.
+            let label = if look.terminal {
+                pmsgid("bytes", "Read")
+            } else {
+                msgid("Data read")
+            };
+            stats.push(stat(label, size(locale, bytes)));
         }
         // MariaDB counts each table's pages by itself: the plan's are
         // all of them.
@@ -322,7 +378,9 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
                     }),
                 msgid("Pages"),
             ),
-            Engine::Postgres | Engine::MySql | Engine::Sqlite => (root.buffers, msgid("Buffers")),
+            Engine::Postgres | Engine::MySql | Engine::Sqlite | Engine::DuckDb => {
+                (root.buffers, msgid("Buffers"))
+            }
         };
         if let Some(buffers) = buffers {
             let all = buffers.shared_hit + buffers.shared_read;
@@ -351,12 +409,15 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
             }
             // MySQL estimates no sort or temporary table: the totals are
             // the highest step's that has them.
-            Engine::Postgres | Engine::MySql | Engine::Sqlite => {
+            // DuckDB costs nothing.
+            Engine::Postgres | Engine::MySql | Engine::Sqlite | Engine::DuckDb => {
                 if let Some(estimate) = plan.nodes.iter().find_map(|node| node.estimate) {
-                    stats.push(stat(
-                        msgid("Total cost"),
-                        decimal(locale, estimate.total_cost),
-                    ));
+                    if !duckdb {
+                        stats.push(stat(
+                            msgid("Total cost"),
+                            decimal(locale, estimate.total_cost),
+                        ));
+                    }
                     stats.push(stat(
                         msgid("Estimated rows"),
                         rows_text(locale, estimate.rows),
@@ -467,19 +528,20 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
                 )
                 .into_owned(),
             )
-        } else if look.terminal {
-            (
+        } else {
+            match (look.terminal, duckdb) {
+            (true, false) => (
                 paint.said(gettext(locale, "Estimates only, nothing ran")),
                 paint.said(match plan.engine {
                     Engine::MySql => gettext(locale, "MySQL costs only joins and scans"),
                     Engine::MariaDb => gettext(locale, "ANALYZE FORMAT=JSON measures"),
-                    Engine::Postgres | Engine::Sqlite => {
+                    // DuckDB's is the arm below.
+                    Engine::Postgres | Engine::Sqlite | Engine::DuckDb => {
                         gettext(locale, "EXPLAIN ANALYZE measures")
                     }
                 }),
-            )
-        } else {
-            (
+            ),
+            (false, false) => (
                 gettext(locale, "Estimates only: nothing ran.").into_owned(),
                 match plan.engine {
                     Engine::MySql => gettext(
@@ -490,16 +552,37 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
                         locale,
                         "ANALYZE FORMAT=JSON runs it and measures time and rows.",
                     ),
-                    Engine::Postgres | Engine::Sqlite => gettext(
+                    Engine::Postgres | Engine::Sqlite | Engine::DuckDb => gettext(
                         locale,
                         "EXPLAIN ANALYZE runs it and measures time and rows.",
                     ),
                 }
                 .into_owned(),
-            )
+            ),
+            // DuckDB's also says why nothing is weighed.
+            (true, true) => (
+                paint.said(gettext(
+                    locale,
+                    "Estimates only, nothing ran · DuckDB gives no costs: nothing weighed or marked",
+                )),
+                paint.said(gettext(locale, "EXPLAIN (ANALYZE, FORMAT JSON) measures")),
+            ),
+            (false, true) => (
+                gettext(
+                    locale,
+                    "Estimates only: nothing ran. DuckDB gives no costs, so nothing is weighed or marked.",
+                )
+                .into_owned(),
+                gettext(
+                    locale,
+                    "EXPLAIN (ANALYZE, FORMAT JSON) runs it and measures each operation.",
+                )
+                .into_owned(),
+            ),
+            }
         };
         let room = strip.room();
-        let room = if !shape_only && width(&first) <= room - strip.gap - bar_least {
+        let room = if weighed(plan, analyzed) && width(&first) <= room - strip.gap - bar_least {
             room - strip.gap - bar_least
         } else {
             room
@@ -530,9 +613,9 @@ fn summary(ui: &mut Ui, rect: Rect, plan: &Plan, analyzed: bool, paint: Paint<'_
         }
     }
     // The bar and its label go together where the bar would be shorter
-    // than its least.
+    // than its least; with nothing weighed, there is none.
     let room = strip.room();
-    if shape_only || room < bar_least {
+    if room < bar_least || !weighed(plan, analyzed) {
         return;
     }
     let x = strip.take(ui, room);
@@ -626,11 +709,59 @@ impl Strip {
 
 /// The tree's footer words: what its numbers are, and that the light
 /// branches start folded.
-pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Engine) -> Note {
+pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, engine: Engine) -> Note {
+    // The terminal look writes its words in lower case.
+    let said = |text: std::borrow::Cow<'_, str>| {
+        if look.terminal {
+            text.to_lowercase()
+        } else {
+            text.into_owned()
+        }
+    };
+    let joint = if look.terminal { " · " } else { " " };
+    // Each engine named, so a new one is decided for here.
+    let duckdb = match engine {
+        Engine::Postgres | Engine::MySql | Engine::MariaDb | Engine::Sqlite => false,
+        Engine::DuckDb => true,
+    };
+    if duckdb {
+        // DuckDB's time is every thread's; before it runs, nothing is
+        // weighed, so nothing folds, and its plan names no file.
+        let first = match (look.terminal, timed) {
+            (true, true) => gettext(
+                locale,
+                "Time is per operation, children excluded, every thread's time added",
+            ),
+            (false, true) => gettext(
+                locale,
+                "Time is per operation, children excluded, every thread's time added.",
+            ),
+            (true, false) => gettext(
+                locale,
+                "DuckDB's plan before it runs names no file: a file is read by an operation such as Read Csv or Read Parquet, with its columns",
+            ),
+            (false, false) => gettext(
+                locale,
+                "DuckDB's plan before it runs names no file: a file is read by an operation such as Read Csv or Read Parquet, with its columns.",
+            ),
+        };
+        let second = timed.then(|| {
+            said(if look.terminal {
+                gettext(locale, "Fast branches start folded")
+            } else {
+                gettext(locale, "Fast branches start folded.")
+            })
+        });
+        return Note {
+            first: said(first),
+            second,
+            joint,
+        };
+    }
     // Two sentences on macOS, two parts of one line in the terminal: each
     // look's words are its own msgids, the full stops inside them. MySQL's
     // first part also says what a dash stands for.
-    let first = match (source, look.terminal, timed) {
+    let first = match (engine, look.terminal, timed) {
         (Engine::MySql, true, true) => Some(gettext(
             locale,
             "Time is per operation, children excluded, loops counted · – where MySQL gives no estimate",
@@ -665,7 +796,7 @@ pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Engine
             locale,
             "Cost is MariaDB's estimate in its own units. MariaDB costs each table; other steps show –. Rows are per loop.",
         )),
-        (Engine::Postgres | Engine::Sqlite, _, _) => None,
+        (Engine::Postgres | Engine::Sqlite | Engine::DuckDb, _, _) => None,
     };
     let (postgres, second) = match (look.terminal, timed) {
         (true, true) => (
@@ -697,18 +828,10 @@ pub(super) fn tree_note(look: &Look, locale: Locale, timed: bool, source: Engine
             gettext(locale, "Cheap branches start folded."),
         ),
     };
-    // The terminal look writes its words in lower case.
-    let said = |text: std::borrow::Cow<'_, str>| {
-        if look.terminal {
-            text.to_lowercase()
-        } else {
-            text.into_owned()
-        }
-    };
     Note {
         first: said(first.unwrap_or(postgres)),
         second: Some(said(second)),
-        joint: if look.terminal { " · " } else { " " },
+        joint,
     }
 }
 
@@ -812,6 +935,7 @@ fn tree(
             look,
             header.left(),
             header.right() - side,
+            weighed(plan, analyzed),
             fourth_column(plan, analyzed),
         )
     };
@@ -827,7 +951,7 @@ fn tree(
     } else {
         let fourth = match plan.engine {
             Engine::MariaDb => msgid("Filtered"),
-            Engine::Postgres | Engine::MySql | Engine::Sqlite => msgid("Width"),
+            Engine::Postgres | Engine::MySql | Engine::Sqlite | Engine::DuckDb => msgid("Width"),
         };
         (msgid("Rows (est.)"), fourth)
     };
@@ -848,8 +972,10 @@ fn tree(
         center,
     );
     if !shape_only {
-        widgets::paint_text_right(ui, columns.value, center, head(value_name));
         widgets::paint_text_right(ui, columns.rows, center, head(rows_name));
+    }
+    if columns.weighed {
+        widgets::paint_text_right(ui, columns.value, center, head(value_name));
     }
     if fourth_column(plan, analyzed) {
         widgets::paint_text_right(ui, columns.estimate, center, head(estimate_name));
@@ -1264,20 +1390,22 @@ fn draw_line(
     };
     let value_role = if hot { paint.strong() } else { paint.body() };
     let value_color = if hot { palette.danger } else { palette.text };
-    widgets::paint_text_right(
-        ui,
-        columns.value,
-        center,
-        paint.text(
-            value_role,
-            value.as_deref().unwrap_or(match plan.engine {
-                Engine::MariaDb => NONE,
-                Engine::MySql if !plan.timed => NONE,
-                Engine::Postgres | Engine::MySql | Engine::Sqlite => "",
-            }),
-            value_color,
-        ),
-    );
+    if columns.weighed {
+        widgets::paint_text_right(
+            ui,
+            columns.value,
+            center,
+            paint.text(
+                value_role,
+                value.as_deref().unwrap_or(match plan.engine {
+                    Engine::MariaDb => NONE,
+                    Engine::MySql if !plan.timed => NONE,
+                    Engine::Postgres | Engine::MySql | Engine::Sqlite | Engine::DuckDb => "",
+                }),
+                value_color,
+            ),
+        );
+    }
     if let Some((bar_right, bar_width)) = columns.bar {
         let bar = Rect::from_min_max(
             pos2(bar_right - bar_width, center - 4.0),
@@ -1305,16 +1433,18 @@ fn draw_line(
     } else {
         palette.secondary
     };
-    widgets::paint_text_right(
-        ui,
-        columns.estimate,
-        center,
-        paint.text(
-            paint.mono(),
-            estimate.as_deref().unwrap_or(""),
-            estimate_color,
-        ),
-    );
+    if columns.weighed {
+        widgets::paint_text_right(
+            ui,
+            columns.estimate,
+            center,
+            paint.text(
+                paint.mono(),
+                estimate.as_deref().unwrap_or(""),
+                estimate_color,
+            ),
+        );
+    }
     twisty
 }
 
@@ -1336,7 +1466,7 @@ fn rows_returned(plan: &Plan) -> Option<f64> {
                 .any(|node| matches!(node.operation.as_str(), "Update" | "Delete"));
             (gives && !writes).then_some(rows)
         }
-        Engine::Postgres | Engine::MySql | Engine::Sqlite => Some(rows),
+        Engine::Postgres | Engine::MySql | Engine::Sqlite | Engine::DuckDb => Some(rows),
     }
 }
 
@@ -1350,7 +1480,7 @@ fn numbers_of(
 ) -> (String, Option<String>) {
     // MySQL leaves some steps without an estimate: the cell says so.
     let none = || match source {
-        Engine::Postgres | Engine::Sqlite => None,
+        Engine::Postgres | Engine::Sqlite | Engine::DuckDb => None,
         Engine::MySql | Engine::MariaDb => Some(NONE.to_owned()),
     };
     let estimated = |estimate: Option<tabletist_db::plan::Estimate>| {
@@ -1368,7 +1498,7 @@ fn numbers_of(
         }
         (None, estimate) if !analyzed => {
             match source {
-                Engine::Postgres | Engine::Sqlite => (
+                Engine::Postgres | Engine::Sqlite | Engine::DuckDb => (
                     estimate.map_or_else(String::new, |estimate| rows_text(locale, estimate.rows)),
                     estimate.map(|estimate| numbers::number(locale, estimate.width)),
                 ),
@@ -1391,7 +1521,7 @@ fn numbers_of(
         (None, estimate) => match source {
             // A step MariaDB counts no rows for.
             Engine::MariaDb => (NONE.to_owned(), estimated(estimate)),
-            Engine::Postgres | Engine::MySql | Engine::Sqlite => {
+            Engine::Postgres | Engine::MySql | Engine::Sqlite | Engine::DuckDb => {
                 (String::new(), estimated(estimate))
             }
         },
@@ -1406,7 +1536,7 @@ const NONE: &str = "–";
 fn fourth_column(plan: &Plan, analyzed: bool) -> bool {
     match plan.engine {
         Engine::Postgres | Engine::MariaDb => true,
-        Engine::MySql => analyzed,
+        Engine::MySql | Engine::DuckDb => analyzed,
         Engine::Sqlite => false,
     }
 }
@@ -1448,6 +1578,7 @@ fn detail_lines(source: Engine, item: &Node, paint: Paint<'_>) -> Vec<(String, S
     let locale = paint.locale;
     let said = |text: Msgid| paint.said(text.say(locale).into_owned());
     match source {
+        Engine::DuckDb => duckdb_lines(item, paint),
         Engine::Postgres | Engine::Sqlite => item
             .properties
             .iter()
@@ -1504,6 +1635,56 @@ fn detail_lines(source: Engine, item: &Node, paint: Paint<'_>) -> Vec<(String, S
         }
         Engine::MariaDb => mariadb_lines(item, paint),
     }
+}
+
+/// A DuckDB node's lines: its own words as DuckDB wrote them, and the
+/// counts it gives without a name written in the reader's language.
+fn duckdb_lines(item: &Node, paint: Paint<'_>) -> Vec<(String, String, String)> {
+    let locale = paint.locale;
+    let said = |text: std::borrow::Cow<'_, str>| paint.said(text.into_owned());
+    let count = |name: &str| {
+        item.property(name)
+            .and_then(|value| value.parse::<u64>().ok())
+    };
+    item.properties
+        .iter()
+        .filter_map(|line| {
+            let name = line.name.as_str();
+            let (label, value) = if name == ROWS_SCANNED {
+                let value = count(name)
+                    .map_or_else(|| line.value.clone(), |rows| numbers::number(locale, rows));
+                // Translators: a line of a DuckDB plan's operation: how
+                // many rows it scanned.
+                (said(gettext(locale, "Rows Scanned")), value)
+            } else if name == ROW_GROUPS_SCANNED {
+                let all = count(ROW_GROUPS_TO_SCAN)?;
+                let value = fill(
+                    // Translators: the row groups (parts of a Parquet
+                    // file) a scan read, of those it had to.
+                    &gettext(locale, "{scanned} of {all}"),
+                    &[
+                        ("{scanned}", &numbers::number(locale, count(name)?)),
+                        ("{all}", &numbers::number(locale, all)),
+                    ],
+                );
+                (said(gettext(locale, "Row Groups")), value)
+            } else if name == FILES {
+                let read = count(FILES_READ).unwrap_or(1);
+                // The file it read, or its files.
+                let label = if read > 1 {
+                    msgid("Files")
+                } else {
+                    msgid("File")
+                };
+                (said(label.say(locale)), line.value.clone())
+            } else if name == ROW_GROUPS_TO_SCAN || name == FILES_READ {
+                return None;
+            } else {
+                (line.name.clone(), line.value.clone())
+            };
+            Some((line.name.clone(), label, value))
+        })
+        .collect()
 }
 
 /// MariaDB's details: its conditions as written; what a table read and
@@ -1721,6 +1902,10 @@ fn raw(ui: &mut Ui, rect: Rect, shown: &Shown<'_>, paint: Paint<'_>) -> bool {
             Engine::Sqlite => gettext(
                 locale,
                 "The plan as SQLite's shell draws it. Select to copy part of it.",
+            ),
+            Engine::DuckDb => gettext(
+                locale,
+                "The plan as DuckDB wrote it, in JSON. Select to copy part of it.",
             ),
             Engine::MariaDb => gettext(
                 locale,

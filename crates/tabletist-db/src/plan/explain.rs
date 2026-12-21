@@ -34,7 +34,8 @@ impl Explain {
             (Engine::MySql, Self::Estimate) => Some("EXPLAIN FORMAT=TREE "),
             (Engine::MariaDb, Self::Analyze) => Some("ANALYZE FORMAT=JSON "),
             (Engine::MariaDb, Self::Estimate) => Some("EXPLAIN FORMAT=JSON "),
-            (Engine::Sqlite, _) => None,
+            // DuckDB's button is #477's second step.
+            (Engine::Sqlite | Engine::DuckDb, _) => None,
         }
     }
 
@@ -79,7 +80,7 @@ pub fn is_explain(engine: Engine, dialect: Dialect, text: &str) -> bool {
                 words.get(1).map(String::as_str),
                 None | Some("TABLE" | "TABLES" | "LOCAL" | "NO_WRITE_TO_BINLOG")
             ),
-            Engine::MySql | Engine::Postgres | Engine::Sqlite => false,
+            Engine::MySql | Engine::Postgres | Engine::Sqlite | Engine::DuckDb => false,
         },
         _ => false,
     }

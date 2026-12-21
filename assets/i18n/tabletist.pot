@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 20:42-0500\n"
+"POT-Creation-Date: 2026-12-20 23:09-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -63,7 +63,7 @@ msgstr ""
 msgid "about {n} min left"
 msgstr ""
 
-#: crates/tabletist-core/src/export_sheet.rs
+#: crates/tabletist-core/src/export_sheet.rs src/ui/plan_view.rs
 #, rust-format
 msgid "{n} byte"
 msgid_plural "{n} bytes"
@@ -2512,7 +2512,7 @@ msgid "Folder"
 msgstr ""
 
 #: crates/tabletist-core/src/model.rs src/ui/connect_dialog/files.rs
-#: src/ui/workspace.rs
+#: src/ui/plan_view.rs src/ui/workspace.rs
 msgid "Files"
 msgstr ""
 
@@ -2983,7 +2983,7 @@ msgid "Tabletist"
 msgstr ""
 
 #: src/menu.rs src/ui/connect_dialog/mod.rs src/ui/export.rs
-#: src/ui/structure.rs src/ui/workspace.rs
+#: src/ui/plan_view.rs src/ui/structure.rs src/ui/workspace.rs
 msgid "File"
 msgstr ""
 
@@ -8918,6 +8918,10 @@ msgid "Steps"
 msgstr ""
 
 #: src/ui/plan_view.rs
+msgid "Total time"
+msgstr ""
+
+#: src/ui/plan_view.rs
 msgid "Execution"
 msgstr ""
 
@@ -8927,6 +8931,15 @@ msgstr ""
 
 #: src/ui/plan_view.rs
 msgid "Rows returned"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgctxt "bytes"
+msgid "Read"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Data read"
 msgstr ""
 
 #: src/ui/plan_view.rs
@@ -9019,6 +9032,54 @@ msgstr ""
 
 #: src/ui/plan_view.rs
 msgid ""
+"Estimates only, nothing ran · DuckDB gives no costs: nothing weighed or "
+"marked"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN (ANALYZE, FORMAT JSON) measures"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid ""
+"Estimates only: nothing ran. DuckDB gives no costs, so nothing is weighed or "
+"marked."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN (ANALYZE, FORMAT JSON) runs it and measures each operation."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, every thread's time added"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, every thread's time added."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid ""
+"DuckDB's plan before it runs names no file: a file is read by an operation "
+"such as Read Csv or Read Parquet, with its columns"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid ""
+"DuckDB's plan before it runs names no file: a file is read by an operation "
+"such as Read Csv or Read Parquet, with its columns."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Fast branches start folded"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Fast branches start folded."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid ""
 "Time is per operation, children excluded, loops counted · – where MySQL "
 "gives no estimate"
 msgstr ""
@@ -9066,10 +9127,6 @@ msgid "Time is per operation, children excluded, loops counted"
 msgstr ""
 
 #: src/ui/plan_view.rs
-msgid "Fast branches start folded"
-msgstr ""
-
-#: src/ui/plan_view.rs
 msgid "Cost is the planner's estimate in its own units, children excluded"
 msgstr ""
 
@@ -9079,10 +9136,6 @@ msgstr ""
 
 #: src/ui/plan_view.rs
 msgid "Time is per operation, children excluded, loops counted."
-msgstr ""
-
-#: src/ui/plan_view.rs
-msgid "Fast branches start folded."
 msgstr ""
 
 #: src/ui/plan_view.rs
@@ -9224,6 +9277,23 @@ msgstr ""
 msgid "As written"
 msgstr ""
 
+#. Translators: a line of a DuckDB plan's operation: how
+#. many rows it scanned.
+#: src/ui/plan_view.rs
+msgid "Rows Scanned"
+msgstr ""
+
+#. Translators: the row groups (parts of a Parquet
+#. file) a scan read, of those it had to.
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{scanned} of {all}"
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "Row Groups"
+msgstr ""
+
 #: src/ui/plan_view.rs
 msgid "Index condition"
 msgstr ""
@@ -9269,6 +9339,10 @@ msgstr ""
 
 #: src/ui/plan_view.rs
 msgid "The plan as SQLite's shell draws it. Select to copy part of it."
+msgstr ""
+
+#: src/ui/plan_view.rs
+msgid "The plan as DuckDB wrote it, in JSON. Select to copy part of it."
 msgstr ""
 
 #: src/ui/plan_view.rs
