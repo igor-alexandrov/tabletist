@@ -1,6 +1,7 @@
 //! The statement the Explain button sends: the one at the caret, wrapped
-//! in PostgreSQL's `EXPLAIN` or MySQL's `EXPLAIN FORMAT=TREE` / `EXPLAIN
-//! ANALYZE`, and where an error the server places in what was sent falls
+//! in PostgreSQL's `EXPLAIN`, MySQL's `EXPLAIN FORMAT=TREE` / `EXPLAIN
+//! ANALYZE` or MariaDB's `EXPLAIN FORMAT=JSON` / `ANALYZE FORMAT=JSON`,
+//! and where an error the server places in what was sent falls
 //! in the statement the editor holds.
 
 use super::Engine;
@@ -20,17 +21,21 @@ pub enum Explain {
 
 impl Explain {
     /// The words put before the statement for `engine`, or `None` where
-    /// the button explains nothing. Text, never `FORMAT JSON`: Raw shows
-    /// the engine's own words (the spec's Decision 7). MySQL's estimates
-    /// are `FORMAT=TREE`, the tree its `EXPLAIN ANALYZE` writes.
+    /// the button explains nothing. Text where the engine writes its plan
+    /// as text, never `FORMAT JSON`: Raw shows the engine's own words (the
+    /// spec's Decision 7). MySQL's estimates are `FORMAT=TREE`, the tree
+    /// its `EXPLAIN ANALYZE` writes. MariaDB's text `EXPLAIN` is a table,
+    /// so both of its are JSON.
     pub fn prefix(self, engine: Engine) -> Option<&'static str> {
         match (engine, self) {
             (Engine::Postgres, Self::Analyze) => Some("EXPLAIN (ANALYZE, BUFFERS) "),
             (Engine::Postgres, Self::Estimate) => Some("EXPLAIN "),
             (Engine::MySql, Self::Analyze) => Some("EXPLAIN ANALYZE "),
             (Engine::MySql, Self::Estimate) => Some("EXPLAIN FORMAT=TREE "),
-            // MariaDB's button is #476's step 2, DuckDB's #477's.
-            (Engine::Sqlite | Engine::MariaDb | Engine::DuckDb, _) => None,
+            (Engine::MariaDb, Self::Analyze) => Some("ANALYZE FORMAT=JSON "),
+            (Engine::MariaDb, Self::Estimate) => Some("EXPLAIN FORMAT=JSON "),
+            // DuckDB's button is #477's second step.
+            (Engine::Sqlite | Engine::DuckDb, _) => None,
         }
     }
 
@@ -60,13 +65,25 @@ pub fn explained(engine: Engine, statement: &Statement, how: Explain) -> Option<
     })
 }
 
-/// Whether `text` is an `EXPLAIN` already, by its first word: a courtesy
-/// that keeps the button from sending `EXPLAIN EXPLAIN …`, never a
-/// protection. What writes is the server's to say.
-pub fn is_explain(dialect: Dialect, text: &str) -> bool {
-    words(dialect, text)
-        .first()
-        .is_some_and(|word| word == "EXPLAIN")
+/// Whether `text` is an `EXPLAIN` already, on `engine`, by its first
+/// words: a courtesy that keeps the button from sending `EXPLAIN EXPLAIN
+/// …`, never a protection. What writes is the server's to say. On
+/// MariaDB an `ANALYZE` of a statement is one too.
+pub fn is_explain(engine: Engine, dialect: Dialect, text: &str) -> bool {
+    let words = words(dialect, text);
+    match words.first().map(String::as_str) {
+        Some("EXPLAIN") => true,
+        // MariaDB's ANALYZE runs a statement and explains it; ANALYZE
+        // TABLE (or TABLES), there and elsewhere, gathers statistics.
+        Some("ANALYZE") => match engine {
+            Engine::MariaDb => !matches!(
+                words.get(1).map(String::as_str),
+                None | Some("TABLE" | "TABLES" | "LOCAL" | "NO_WRITE_TO_BINLOG")
+            ),
+            Engine::MySql | Engine::Postgres | Engine::Sqlite | Engine::DuckDb => false,
+        },
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -119,6 +136,52 @@ mod tests {
     }
 
     #[test]
+    fn mariadb_is_asked_for_its_json_and_its_analyze() {
+        let all = statements(Dialect::MySql, "SELECT 1;\nSELECT title FROM books;");
+        let statement = statement_at(&all, 12).cloned().unwrap();
+        let estimate = explained(Engine::MariaDb, &statement, Explain::Estimate).unwrap();
+        assert_eq!(estimate.text, "EXPLAIN FORMAT=JSON SELECT title FROM books");
+        assert_eq!(estimate.range, statement.range);
+        let analyze = explained(Engine::MariaDb, &statement, Explain::Analyze).unwrap();
+        assert_eq!(analyze.text, "ANALYZE FORMAT=JSON SELECT title FROM books");
+        assert_eq!(
+            Explain::Analyze.in_statement(Engine::MariaDb, "ANALYZE FORMAT=JSON ".len() + 1),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn mariadb_s_analyze_is_an_explain_and_its_analyze_table_is_not() {
+        for text in [
+            "ANALYZE SELECT 1",
+            "analyze format=json select 1",
+            "ANALYZE UPDATE t SET a = 1",
+        ] {
+            assert!(is_explain(Engine::MariaDb, Dialect::MySql, text), "{text}");
+        }
+        for text in [
+            "ANALYZE TABLE books",
+            "ANALYZE TABLES books, authors",
+            "ANALYZE LOCAL TABLE books",
+            "ANALYZE NO_WRITE_TO_BINLOG TABLE books",
+            "ANALYZE",
+        ] {
+            assert!(!is_explain(Engine::MariaDb, Dialect::MySql, text), "{text}");
+        }
+        // MySQL's and PostgreSQL's ANALYZE gathers statistics.
+        assert!(!is_explain(
+            Engine::MySql,
+            Dialect::MySql,
+            "ANALYZE SELECT 1"
+        ));
+        assert!(!is_explain(
+            Engine::Postgres,
+            Dialect::Postgres,
+            "ANALYZE books"
+        ));
+    }
+
+    #[test]
     fn a_position_in_what_was_sent_is_one_in_the_statement() {
         let prefix = "EXPLAIN (ANALYZE, BUFFERS) ".chars().count();
         // The statement's first character.
@@ -145,14 +208,20 @@ mod tests {
             "explain analyze select 1",
             "-- why\nEXPLAIN (FORMAT JSON) SELECT 1",
         ] {
-            assert!(is_explain(Dialect::Postgres, text), "{text}");
+            assert!(
+                is_explain(Engine::Postgres, Dialect::Postgres, text),
+                "{text}"
+            );
         }
         for text in [
             "SELECT 'EXPLAIN'",
             "WITH x AS (SELECT 1) SELECT * FROM x",
             "",
         ] {
-            assert!(!is_explain(Dialect::Postgres, text), "{text}");
+            assert!(
+                !is_explain(Engine::Postgres, Dialect::Postgres, text),
+                "{text}"
+            );
         }
     }
 }

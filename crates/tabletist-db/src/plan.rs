@@ -67,12 +67,12 @@ impl Engine {
 
     /// Whether a write Explain analyze measures can be rolled back whole,
     /// so that the question before it may offer Run and roll back. Not on
-    /// MySQL: a rollback leaves MyISAM tables and AUTO_INCREMENT changed.
+    /// MySQL or MariaDB: a rollback leaves MyISAM (and MariaDB's Aria)
+    /// tables and AUTO_INCREMENT changed.
     pub fn rolls_back(self) -> bool {
         match self {
             Self::Postgres => true,
-            // MariaDB's question is #476's step 2; its button is off, and
-            // DuckDB's comes with #477's second step.
+            // DuckDB's question comes with #477's second step.
             Self::MySql | Self::Sqlite | Self::MariaDb | Self::DuckDb => false,
         }
     }
@@ -749,9 +749,10 @@ pub enum ResultPlan {
 /// column named `EXPLAIN`: the tree of `EXPLAIN ANALYZE` and `FORMAT=TREE`,
 /// or `FORMAT=JSON`'s version 2; its table (plain `EXPLAIN`) is no plan
 /// here. MariaDB answers `ANALYZE FORMAT=JSON` in one cell of a column
-/// named `ANALYZE`. SQLite answers `EXPLAIN QUERY PLAN` in four columns,
-/// a row per step, and DuckDB its JSON in two. Other engines' plans are
-/// not read, even under columns of those names.
+/// named `ANALYZE`, and `EXPLAIN FORMAT=JSON` in one named `EXPLAIN`.
+/// SQLite answers `EXPLAIN QUERY PLAN` in four columns, a row per step,
+/// and DuckDB its JSON in two. Other engines' plans are not read, even
+/// under columns of those names.
 pub fn read_result(
     engine: Option<Engine>,
     columns: &[ColumnMeta],
@@ -818,18 +819,21 @@ fn read_duckdb(columns: &[ColumnMeta], rows: &[Vec<Value>]) -> ResultPlan {
     }
 }
 
-/// MySQL's one cell under `EXPLAIN`, or MariaDB's under `ANALYZE`
-/// (its `ANALYZE FORMAT=JSON`), read as a plan.
+/// MySQL's one cell under `EXPLAIN`, or MariaDB's under `ANALYZE` (its
+/// `ANALYZE FORMAT=JSON`) or `EXPLAIN` (its `EXPLAIN FORMAT=JSON`), read
+/// as a plan.
 fn read_mysql(engine: Engine, columns: &[ColumnMeta], rows: &[Vec<Value>]) -> ResultPlan {
     let ([column], [row]) = (columns, rows) else {
         return ResultPlan::None;
     };
-    let mariadb = match engine {
-        Engine::MySql => false,
-        Engine::MariaDb => true,
+    // MariaDB's ANALYZE FORMAT=JSON comes under ANALYZE, its EXPLAIN
+    // FORMAT=JSON under EXPLAIN; MySQL's every plan under EXPLAIN.
+    let (mariadb, named) = match engine {
+        Engine::MySql => (false, column.name == "EXPLAIN"),
+        Engine::MariaDb => (true, matches!(column.name.as_str(), "ANALYZE" | "EXPLAIN")),
         Engine::Postgres | Engine::Sqlite | Engine::DuckDb => return ResultPlan::None,
     };
-    if column.name != if mariadb { "ANALYZE" } else { "EXPLAIN" } {
+    if !named {
         return ResultPlan::None;
     }
     let text = match row.first() {
@@ -2261,12 +2265,15 @@ Execution Time: 1.0 ms
             read_result(Some(Engine::MySql), &columns, &rows, false),
             ResultPlan::None
         );
-        // MariaDB's EXPLAIN FORMAT=JSON is #476's step 2.
+        // Its EXPLAIN FORMAT=JSON comes under EXPLAIN: its estimates.
         let (columns, rows) = mysql_cell(mariadb::tests::EXPLAIN);
-        assert_eq!(
-            read_result(Some(Engine::MariaDb), &columns, &rows, false),
-            ResultPlan::None
-        );
+        let ResultPlan::Plan { plan, .. } =
+            read_result(Some(Engine::MariaDb), &columns, &rows, false)
+        else {
+            panic!("no estimates");
+        };
+        assert_eq!(plan.engine, Engine::MariaDb);
+        assert!(!plan.analyzed(), "{plan:?}");
     }
 
     #[test]

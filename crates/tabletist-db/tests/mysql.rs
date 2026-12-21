@@ -5444,22 +5444,27 @@ async fn mysql_s_explain_button_words_read_as_plans() {
     let Some(connection) = connect().await else {
         return;
     };
-    // MariaDB has no button yet (#476).
-    if on_mariadb(&connection).await {
-        return;
-    }
+    // MySQL's words or MariaDB's, as the app tells them: by the version.
+    let version = connection.server_version().await.unwrap();
+    let engine = Engine::of(tabletist_db::Driver::MySql, Some(&version)).unwrap();
     let query = "SELECT u.name FROM users u JOIN orders o ON o.user_id = u.id";
     for how in [Explain::Analyze, Explain::Estimate] {
-        let prefix = how.prefix(Engine::MySql).unwrap();
+        let prefix = how.prefix(engine).unwrap();
         let plan = mysql_plan(&connection, &format!("{prefix}{query}"))
             .await
             .unwrap_or_else(|| panic!("{how:?} reads as a plan"));
+        assert_eq!(plan.engine, engine, "{plan:?}");
         assert_eq!(plan.analyzed(), how == Explain::Analyze, "{plan:?}");
     }
     // Explain analyze goes read-only, as `run` sends it: a write it would
     // run is refused, 25006. (MySQL measures multi-table writes only.)
-    let analyze = Explain::Analyze.prefix(Engine::MySql).unwrap();
-    let write = "UPDATE users u JOIN orders o ON o.user_id = u.id SET u.name = u.name";
+    let analyze = Explain::Analyze.prefix(engine).unwrap();
+    let write = match engine {
+        Engine::MariaDb => "UPDATE users SET name = name",
+        Engine::MySql | Engine::Postgres | Engine::Sqlite | Engine::DuckDb => {
+            "UPDATE users u JOIN orders o ON o.user_id = u.id SET u.name = u.name"
+        }
+    };
     let outcome = run(&connection, &format!("{analyze}{write}"), 10)
         .await
         .unwrap();
@@ -5604,10 +5609,23 @@ async fn mariadb_s_analyze_reads_as_a_tree_and_a_write_is_refused() {
         );
         assert!(table.target.starts_with("on "), "{table:?}");
     }
-    // EXPLAIN FORMAT=JSON's column is MySQL's name: not read before the
-    // app knows the server is MariaDB.
+    // EXPLAIN FORMAT=JSON: the same tables, estimated.
+    let estimated = mysql_plan(&connection, &format!("EXPLAIN FORMAT=JSON {query}"))
+        .await
+        .expect("EXPLAIN FORMAT=JSON reads as a plan");
+    assert_eq!(estimated.engine, tabletist_db::plan::Engine::MariaDb);
+    assert!(!estimated.analyzed(), "{estimated:?}");
+    let targets = |plan: &tabletist_db::plan::Plan| -> Vec<String> {
+        plan.nodes
+            .iter()
+            .filter(|node| node.estimate.is_some())
+            .map(|node| node.target.clone())
+            .collect()
+    };
+    assert_eq!(targets(&estimated), targets(&analyzed));
+    // Plain EXPLAIN is MariaDB's table: no plan.
     assert!(
-        mysql_plan(&connection, &format!("EXPLAIN FORMAT=JSON {query}"))
+        mysql_plan(&connection, &format!("EXPLAIN {query}"))
             .await
             .is_none()
     );
