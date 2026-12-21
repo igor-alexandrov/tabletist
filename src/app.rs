@@ -8781,10 +8781,18 @@ impl App {
         }
         // SQLite sets a PRAGMA as it prepares it, explained or not.
         if tabletist_db::plan::acts_when_prepared(engine, &statement.text) {
-            let said = crate::i18n::gettext(
-                self.locale,
-                "SQLite has no plan for a PRAGMA: run it with Run",
-            );
+            let said = match engine {
+                tabletist_db::plan::Engine::Sqlite => crate::i18n::gettext(
+                    self.locale,
+                    "SQLite has no plan for a PRAGMA: run it with Run",
+                ),
+                // Never here: no other engine acts on what it prepares.
+                // A new one that does decides its own words.
+                tabletist_db::plan::Engine::Postgres
+                | tabletist_db::plan::Engine::MySql
+                | tabletist_db::plan::Engine::MariaDb
+                | tabletist_db::plan::Engine::DuckDb => return,
+            };
             self.said = Some(said.into_owned());
             return;
         }
