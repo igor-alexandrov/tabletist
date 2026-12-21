@@ -423,9 +423,10 @@ fn a_click_on_a_macos_chevron_opens_and_folds_its_branch() {
 fn the_tree_and_raw_control_gives_way_in_a_narrow_bar() {
     for look in Look::ALL {
         let mut gave_way = false;
+        let window = Harness::with_size(egui::vec2(640.0, 800.0));
+        let (mut harness, _tab) = ran_in(window, look, plan_rows(ANALYZE, false));
         for width in (640..=1400).step_by(40) {
-            let window = Harness::with_size(egui::vec2(width as f32, 800.0));
-            let (mut harness, _tab) = ran_in(window, look, plan_rows(ANALYZE, false));
+            harness.size.x = width as f32;
             let tree = harness.settle();
             let messages = if look.terminal {
                 "messages"
@@ -944,8 +945,9 @@ fn narrow_windows_keep_the_summary_and_footer_words_inside_the_view() {
 fn the_footer_note_is_whole_sentences_or_ends_with_an_ellipsis() {
     for look in Look::ALL {
         for locale in [Locale::English, Locale::Russian] {
+            let (mut harness, _tab) = narrow(look, locale, 1600.0, ANALYZE);
             for width in [1600.0, 1280.0, 900.0, 760.0, 640.0] {
-                let (mut harness, _tab) = narrow(look, locale, width, ANALYZE);
+                harness.size.x = width;
                 let pane = pane(&mut harness);
                 let (_, footer) = strip_and_footer(&look, pane);
                 let note = crate::ui::plan_view::tree_note(

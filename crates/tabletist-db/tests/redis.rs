@@ -164,20 +164,24 @@ async fn a_server_that_closes_the_handshake_may_want_tls() {
 async fn a_server_that_never_answers_times_out() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
+    // Wait for real TCP traffic before allowing Tokio to skip idle time.
+    // The task's result keeps the socket open without answering the client.
     let held = tokio::spawn(async move {
-        let mut held = Vec::new();
-        while let Ok((socket, _)) = listener.accept().await {
-            held.push(socket);
-        }
+        use tokio::io::AsyncReadExt as _;
+        let (mut socket, _) = listener.accept().await.unwrap();
+        socket.read_u8().await.unwrap();
+        tokio::time::pause();
+        socket
     });
-    let started = std::time::Instant::now();
+    let started = tokio::time::Instant::now();
     let error = open(&ConnectSpec::redis("127.0.0.1", port), &Secrets::default())
         .await
         .err()
         .unwrap();
     assert_eq!(error, Error::Timeout);
     assert!(started.elapsed() >= redis::CONNECT_TIMEOUT - Duration::from_millis(100));
-    held.abort();
+    assert!(held.is_finished());
+    drop(held.await.unwrap());
 }
 
 #[tokio::test]

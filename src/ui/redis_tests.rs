@@ -549,7 +549,9 @@ fn a_long_string_says_it_is_cut_and_a_binary_one_shows_as_hex() {
         length: Some(1024 * 1024),
     };
     let page = Page::Text {
-        bytes: vec![b'a'; 256 * 1024],
+        // A full 256 KiB on one line, in 64-byte runs separated by emoji
+        // so text shaping stays cheap even at the limit.
+        bytes: format!("{}☕", "a".repeat(61)).repeat(4096).into_bytes(),
         length: 1024 * 1024,
     };
     answer_open(&mut harness, info, page, "GETRANGE");

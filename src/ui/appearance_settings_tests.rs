@@ -120,10 +120,7 @@ fn row_density_keeps_the_top_row_where_it_was() {
                 },
             ]);
         }
-        // The wheel scrolls smoothly: until it has stopped.
-        for _ in 0..5 {
-            harness.finish_animations();
-        }
+        harness.finish_scroll();
         // The row at the top: the first one under the sticky header.
         let under = grid_top(&mut harness) + crate::ui::grid::header_height(&look) + 1.0;
         let top = |harness: &mut Harness| {
