@@ -28,7 +28,9 @@ first start does.
 
 Open Tabletist. With nothing saved yet, the picker says
 **No connections yet**. Press :key[Mod+N]{omarchy="`n`"} for a new
-connection.
+connection. Connections you keep in `.pgpass`, `pg_service.conf`, pgAdmin
+or DBeaver can be imported instead, with **Import connections**: see
+[Import connections](/tabletist/connections/#import-connections).
 
 <a class="shot" href="/tabletist/assets/images/macos-connections.webp"><img src="/tabletist/assets/images/macos-connections.webp" alt="The connection picker with five saved connections, each tagged with its environment and when it was last used" width="2560" height="1600" loading="lazy"></a>
 

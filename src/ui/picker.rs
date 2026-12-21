@@ -404,10 +404,43 @@ fn header(
     if button.clicked() {
         actions.push(Action::NewConnection);
     }
+    // Import, left of it: a quieter button with its own key.
+    let import_label = if look.terminal {
+        gettext(locale, "import").into_owned()
+    } else {
+        gettext(locale, "Import…").into_owned()
+    };
+    let import_key = keymap.key(paint.layout(), Command::ImportConnections);
+    let import = if look.terminal {
+        ButtonSpec::new(&import_label)
+            .role(TextRole::OGroup)
+            .shortcut(&import_key)
+            .shortcut_role(TextRole::OBody)
+            .padding(11.0)
+            .gap(8.0)
+    } else {
+        ButtonSpec::new(&import_label)
+            .shortcut(&import_key)
+            .padding(14.0)
+            .gap(8.0)
+    };
+    let import_width = import.width(ui, &look);
+    let import_place = Rect::from_min_size(
+        pos2(place.left() - 8.0 - import_width, y - height / 2.0),
+        vec2(import_width, height),
+    );
+    let import_name = gettext(locale, "Import connections");
+    if import
+        .label(&import_name)
+        .show_at(ui, import_place, &look, &palette)
+        .clicked()
+    {
+        actions.push(Action::Import(crate::import::Action::Open));
+    }
     let line = Line {
         y,
         count_right: x,
-        new_left: place.left(),
+        new_left: import_place.left(),
     };
     (line, actions)
 }
@@ -720,8 +753,21 @@ fn body(
         } else {
             add.primary().icon(Icon::Plus).padding(14.0).gap(8.0)
         };
-        if states::empty(&mut list, body, &notice, vec![add], &look, &palette).is_some() {
-            actions.push(Action::NewConnection);
+        // Or bring in what another app, or PostgreSQL's files, keep.
+        let import_name = look.label(&gettext(locale, "Import connections"));
+        let import_key = key(Command::ImportConnections);
+        let import = states::key_button(&import_name, &import_key, &look)
+            .label("Import connections")
+            .salt("empty");
+        let import = if look.terminal {
+            import
+        } else {
+            import.padding(14.0).gap(8.0)
+        };
+        match states::empty(&mut list, body, &notice, vec![add, import], &look, &palette) {
+            Some(0) => actions.push(Action::NewConnection),
+            Some(_) => actions.push(Action::Import(crate::import::Action::Open)),
+            None => {}
         }
     } else if found.is_empty() {
         list.add_space(40.0);

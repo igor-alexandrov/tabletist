@@ -96,6 +96,7 @@ pub fn bar(platform: Platform) -> Vec<Menu> {
     }
     let mut file = vec![
         Run(C::NewConnection),
+        Run(C::ImportConnections),
         Run(C::NewSqlTab),
         Run(C::Connections),
         Sep,
@@ -209,6 +210,7 @@ pub fn title(item: Item, on: bool) -> Msgid {
     match item {
         Item::Command(command) => match command {
             C::NewConnection => msgid("New Connection"),
+            C::ImportConnections => msgid("Import Connections…"),
             C::NewSqlTab => msgid("New SQL Query"),
             C::Connections => msgid("Connections"),
             C::EditConnection => msgid("Edit Connection"),

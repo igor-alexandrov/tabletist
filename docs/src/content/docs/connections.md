@@ -1,6 +1,6 @@
 ---
 title: Connections
-description: Every field of a connection, connection URLs, Redis, TLS modes, SSH tunnels, host keys, passwords and read-only connections.
+description: Every field of a connection, importing connections from other apps, connection URLs, Redis, TLS modes, SSH tunnels, host keys, passwords and read-only connections.
 ---
 
 A connection is what Tabletist needs to reach one database, or a folder
@@ -63,6 +63,64 @@ about from its form opens the form again, edits and all. Deleting cannot
 be undone: the
 connection goes with its saved password and SSH secret, its labels, and
 what was last open on it.
+
+## Import connections
+
+Connections you already keep in PostgreSQL's files or in another app can
+be brought in rather than typed again. **Import…** in the picker's
+header, **Import connections** on the empty picker,
+:key[Mod+Shift+I]{omarchy="`I`"} in the picker, or **File › Import
+Connections…** opens the dialog. It lists the files it found where they
+usually are, and **Choose a file…** opens any other. Tabletist reads:
+
+| File | Where it usually is |
+| --- | --- |
+| PostgreSQL's password file | `~/.pgpass`, or `PGPASSFILE`; `%APPDATA%\postgresql\pgpass.conf` on Windows |
+| PostgreSQL's service file | `~/.pg_service.conf`, or `PGSERVICEFILE` |
+| A pgAdmin servers export | wherever you saved it from pgAdmin's **Tools › Import/Export Servers…** |
+| DBeaver's connections | `data-sources.json` in DBeaver's workspace, under `General/.dbeaver/` |
+
+Nothing is saved until you review it. The review lists each connection
+with a box to import it, and the details of the one you pick: its name
+and user, which you can change, where it points, its TLS mode and SSH
+tunnel, its environment and whether it is read-only, and what was left
+out. A connection that is already saved is listed unticked. **Import**
+saves the ticked ones.
+
+:::caution
+Every imported connection opens read-only until you turn that off, in the
+review or later in its form. Choose each one's environment in the review:
+Tabletist starts from DBeaver's connection type, else from where the
+connection points, but only you know which one is production.
+:::
+
+Passwords are never imported. A password, a password command or a
+password file named in the file is left where it is, and the connection
+asks for its password when it connects; save it in the keyring then, or
+in the connection's form. Tabletist reads only the file you chose: it
+opens no file that one names, runs no command, and writes nothing that
+the file holds to its log. DBeaver's `credentials-config.json` is never
+read.
+
+Some entries are not imported, and the review says why under **Not
+imported**:
+
+- a line of `.pgpass` whose host is `*`: it matches any server, so it is
+  no one connection. A port, database or user of `*` is imported with the
+  default port, or with no database or user named;
+- a connection through a Unix socket, through several hosts, or to a
+  host name and a different `hostaddr`;
+- a connection through a proxy, a Kubernetes or AWS tunnel, SSH jump
+  hosts, or one of DBeaver's network profiles;
+- a sign-in other than a password (Kerberos, a cloud's tokens);
+- a TLS mode Tabletist does not know, and a check it cannot make
+  (`channel_binding=require`, `sslcrl`, `require_auth`,
+  `sslrootcert=system` with a mode weaker than `verify-full`): imported,
+  it would connect less safely than the file asks;
+- an engine Tabletist does not open, and one that takes its settings from
+  a `pg_service.conf` service (import that file instead).
+
+When a file names a TLS mode in two places, the stricter one is kept.
 
 ## Another database of the server
 

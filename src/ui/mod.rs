@@ -124,6 +124,9 @@ pub mod host_key_prompt;
 pub mod id_time;
 #[cfg(test)]
 mod id_time_tests;
+pub mod import_dialog;
+#[cfg(test)]
+mod import_dialog_tests;
 #[cfg(test)]
 mod indent_settings_tests;
 #[cfg(test)]
@@ -354,6 +357,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.actions.extend(asked);
     } else {
         connect_dialog::fold(ui.ctx());
+    }
+    if let Some(Dialog::Import(dialog)) = &mut app.dialog {
+        let fixed = app.settings.production_read_only;
+        let asked = import_dialog::show(&ui.ctx().clone(), paint, dialog, fixed);
+        app.actions.extend(asked);
     }
     if let Some(Dialog::Password(prompt)) = &mut app.dialog {
         let asked = password_prompt::show(&ui.ctx().clone(), paint, prompt);
