@@ -452,12 +452,13 @@ fn toolbar(
             // Translators: the hover text of SQLite's Explain button.
             gettext(locale, "SQLite's query plan: nothing runs")
         }
-        // MariaDB has no button yet (#476's step 2), nor has a session
-        // whose plans are not read.
+        // MariaDB and DuckDB have no button yet (#476's and #477's step 2),
+        // nor has a session whose plans are not read.
         Some(
             tabletist_db::plan::Engine::Postgres
             | tabletist_db::plan::Engine::MySql
-            | tabletist_db::plan::Engine::MariaDb,
+            | tabletist_db::plan::Engine::MariaDb
+            | tabletist_db::plan::Engine::DuckDb,
         )
         | None => gettext(locale, "Explain the statement at the cursor"),
     };

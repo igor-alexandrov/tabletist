@@ -32,8 +32,8 @@ impl Explain {
             (Engine::MySql, Self::Estimate) => Some("EXPLAIN FORMAT=TREE "),
             (Engine::Sqlite, Self::Estimate) => Some("EXPLAIN QUERY PLAN "),
             (Engine::Sqlite, Self::Analyze) => None,
-            // MariaDB's button is #476's step 2.
-            (Engine::MariaDb, _) => None,
+            // MariaDB's button is #476's step 2, DuckDB's #477's.
+            (Engine::MariaDb | Engine::DuckDb, _) => None,
         }
     }
 
@@ -89,7 +89,7 @@ pub fn acts_when_prepared(engine: Engine, text: &str) -> bool {
         Engine::Sqlite => words(Dialect::Sqlite, text)
             .first()
             .is_some_and(|word| word == "PRAGMA"),
-        Engine::Postgres | Engine::MySql | Engine::MariaDb => false,
+        Engine::Postgres | Engine::MySql | Engine::MariaDb | Engine::DuckDb => false,
     }
 }
 
