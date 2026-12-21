@@ -1,6 +1,6 @@
 //! The skill in `skills/tabletist` teaches commands the program parses,
-//! and the exit codes it ends with: an example that drifts from clap
-//! fails here.
+//! and the exit codes it ends with, and so do the website's pages on the
+//! command line: an example that drifts from clap fails here.
 
 // `allow-unwrap-in-tests` does not cover helpers in an integration-test crate.
 #![allow(clippy::unwrap_used)]
@@ -9,6 +9,49 @@ use clap::Parser;
 use tabletist::entrypoint::Cli;
 
 const SKILL: &str = include_str!("../skills/tabletist/SKILL.md");
+
+/// The website's pages that show commands.
+const PAGES: [(&str, &str); 4] = [
+    (
+        "command-line",
+        include_str!("../docs/src/content/docs/command-line.md"),
+    ),
+    ("agents", include_str!("../docs/src/content/docs/agents.md")),
+    (
+        "mcp-migration",
+        include_str!("../docs/src/content/docs/mcp-migration.md"),
+    ),
+    (
+        "database-mcp-server",
+        include_str!("../docs/src/content/docs/database-mcp-server.md"),
+    ),
+];
+
+/// The `tabletist` command in a shell line: what a pipe gives it to read
+/// and what it writes to are left off, outside quotes.
+fn program_part(line: &str) -> Option<String> {
+    let mut parts = vec![String::new()];
+    let mut quote = None;
+    for character in line.chars() {
+        match (quote, character) {
+            (None, '\'' | '"') => quote = Some(character),
+            (Some(open), _) if character == open => quote = None,
+            (None, '|') => {
+                parts.push(String::new());
+                continue;
+            }
+            (None, '>') => break,
+            _ => {}
+        }
+        if let Some(part) = parts.last_mut() {
+            part.push(character);
+        }
+    }
+    parts
+        .into_iter()
+        .map(|part| part.trim().to_owned())
+        .find(|part| part.starts_with("tabletist "))
+}
 
 /// Splits a shell line as `sh` would for these examples: words, single
 /// and double quotes, and nothing else.
@@ -46,11 +89,16 @@ fn words(line: &str) -> Vec<String> {
 /// Each command in the skill's `sh` blocks, its continued lines joined
 /// and a here-document's redirection left off.
 fn commands() -> Vec<String> {
+    commands_in(SKILL)
+}
+
+/// Each `tabletist` command in `text`'s `sh` blocks.
+fn commands_in(text: &str) -> Vec<String> {
     let mut commands = Vec::new();
     let mut in_block = false;
     let mut in_document = false;
     let mut pending = String::new();
-    for line in SKILL.lines() {
+    for line in text.lines() {
         let line = line.trim();
         if line.starts_with("```") {
             in_block = line == "```sh";
@@ -75,7 +123,7 @@ fn commands() -> Vec<String> {
             command = before.trim().to_owned();
             in_document = true;
         }
-        if command.starts_with("tabletist ") {
+        if let Some(command) = program_part(&command) {
             commands.push(command);
         }
     }
@@ -162,4 +210,28 @@ fn the_front_matter_is_an_agent_skill() {
     for word in ["Use it", "tabletist"] {
         assert!(description.contains(word), "{word}");
     }
+}
+
+#[test]
+fn every_example_on_the_website_parses() {
+    for (page, text) in PAGES {
+        for command in commands_in(text) {
+            if let Err(error) = Cli::try_parse_from(words(&command)) {
+                panic!("{page}: {command}: {error}");
+            }
+        }
+    }
+    assert!(commands_in(PAGES[0].1).len() >= 30);
+}
+
+#[test]
+fn the_command_line_page_quotes_the_agent_instructions_as_they_are() {
+    let (_, rest) = SKILL
+        .split_once("<!-- agent-instructions:start -->\n")
+        .unwrap();
+    let (instructions, _) = rest.split_once("<!-- agent-instructions:end -->").unwrap();
+    assert!(
+        PAGES[0].1.contains(&format!("```md\n{instructions}```")),
+        "command-line.md's For coding agents quotes another text"
+    );
 }

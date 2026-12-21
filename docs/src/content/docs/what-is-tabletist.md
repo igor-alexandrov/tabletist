@@ -67,8 +67,9 @@ Hyprland first), macOS and Windows.
   Export a table or a result to a file in those formats or JSON Lines.
   Exports run in the background, several at once if you like.
   [Copy and export](/tabletist/browsing-data/#copying).
-- **Lets agents read your databases.** Claude Code, Cursor and other
-  agents ask Tabletist over MCP. They read only the connections you
+- **Lets scripts and agents read your databases.** Claude Code, Codex,
+  Cursor and shell scripts ask Tabletist with its
+  [command line](/tabletist/command-line/). They read only the connections you
   allow, never get the connection's password, and are kept from what is
   in the tables you hide and the values of the columns you mask. You can
   read a log of their calls.

@@ -497,9 +497,9 @@ With the search open, the matches replace the start lists:
 
 | Keys | Do |
 | --- | --- |
-| `y` | Copy the command that connects an agent |
-| `o` | Turn the agent server on, while it is off |
-| `s` | Settings › Agents, while the server is off or no agent is here |
+| `y` | Copy the command that tries the command line on this connection |
+| `o` | Turn programmatic access on, while it is off |
+| `s` | Settings › Agents, while access is off or no agent is here |
 | `e` | Allow agents on this connection, while their access is off |
 | `j` / `k` | Move among the agents' sessions: those here, then those elsewhere |
 | `S` | Stop the selected session, wherever it works |
@@ -722,8 +722,8 @@ stopped a run, `t` runs it again without one. Times read "45s", "1m" and
 | `h` `l` | Change the option; on the AI assistant pane's model row, the model before or after. On the language row: System, English, Português (Brasil), then Русский; System is there only where Tabletist has a translation of the system's language, and `R` puts it back either way |
 | Space | Toggle the option |
 | Ctrl+H, Ctrl+L | The pane before or after: General, Appearance, Editor, Keyboard, AI assistant, Agents, Updates |
-| Enter | On the Agents pane: show the Agents tab, Connections or the log, from the status, access or log row. On the Editor pane's keep row: show the History tab. On the AI assistant pane's api key row, where the keyring keeps the key: open a line to paste or type the key on; there Enter saves it and Esc leaves it, and the pane's letters are letters of the key |
-| `y` | On the Agents pane: copy the command that connects Claude Code. On the Updates pane, where your package manager, Homebrew or cargo updates Tabletist: copy its command |
+| Enter | On the Agents pane: show the Agents tab, Connections or the log, from the status, access or log row; test the command line from its row, and open the migration guide from the legacy row. On the Editor pane's keep row: show the History tab. On the AI assistant pane's api key row, where the keyring keeps the key: open a line to paste or type the key on; there Enter saves it and Esc leaves it, and the pane's letters are letters of the key |
+| `y` | On the Agents pane: copy the agent instructions. On the Updates pane, where your package manager, Homebrew or cargo updates Tabletist: copy its command |
 | `t` | On the AI assistant pane: test the API key |
 | `x` | On the AI assistant pane: forget the key the keyring keeps |
 | `c` | On the Updates pane: check for a newer version now |
@@ -732,7 +732,7 @@ stopped a run, `t` runs it again without one. Times read "45s", "1m" and
 | `U` | On the Updates pane: download and install the version offered; once it is ready, restart into it; with work open, restart when it is done, or, pressed again, don't; after a download or an install that failed, download it again |
 | Ctrl+C | On the Updates pane: cancel the download |
 | Ctrl+E | Open `settings.toml` in your editor |
-| `R` | Reset the option; on the AI assistant pane's model row, back to the provider's default. The agent server's switch is left as it is |
+| `R` | Reset the option; on the AI assistant pane's model row, back to the provider's default. The programmatic access switch is left as it is |
 | `D`, `n` | On the Editor pane, once keep is set to don't keep: delete the history kept, or keep it |
 | Esc | Close |
 

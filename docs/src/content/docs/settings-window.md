@@ -41,7 +41,7 @@ now.
 :::
 
 **Reset all…** asks first, and says how many rows it resets. It leaves
-**Language**, **Interface** and **Let agents use Tabletist** as they are,
+**Language**, **Interface** and **Allow programmatic access** as they are,
 as each pane's Reset to defaults does, and **Keep query history** too:
 brought down, it would delete saved queries. The question says so when
 one of them differs, and each keeps its own reset button. Each row it resets stays listed with its Undo. An edit
@@ -159,12 +159,16 @@ A test is one request to `https://api.anthropic.com/v1/models`, which
 sends the key and nothing of your databases.
 
 A sixth pane, **Agents**, sets what the `[mcp]` keys
-hold, and shows how to connect an agent:
-[Agents](/tabletist/agents/) is the guide.
+hold (their name is from before the command line, and stays). Its
+**Command line** section shows the commands an agent runs, with **Copy
+agent instructions** and **Test command line**, which runs `tabletist
+doctor` and says what it found; **Legacy integrations** has the
+[migration guide](/tabletist/mcp-migration/) for agents set up with MCP.
+[Agents](/tabletist/agents/#connect-an-agent) is the guide.
 
 | Option | Choices | Default |
 | --- | --- | --- |
-| **Let agents use Tabletist** | On or off. Off ends every agent's session | Off |
+| **Allow programmatic access** | On or off. Off ends every session of the command line and of agents | Off |
 | **Keep the activity log** | 7, 30, 90 or 365 days | 30 days |
 | **Notify when an agent connects** | On or off | On |
 
