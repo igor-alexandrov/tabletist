@@ -3103,10 +3103,17 @@ impl App {
                 if dialog.cli_test == crate::model::CliTest::Testing {
                     return;
                 }
+                let asked = self.next_id();
+                let on = self.agents_on();
+                let Some(Dialog::Settings(dialog)) = &mut self.dialog else {
+                    return;
+                };
                 dialog.cli_test = crate::model::CliTest::Testing;
+                dialog.cli_test_asked = asked;
                 self.backend.send(Command::Agents(AgentsCommand::TestCli {
                     endpoint: Some(self.dirs.agents_dir()),
-                    on: self.agents_on(),
+                    on,
+                    asked,
                 }));
             }
             Action::ShowAgentsFromSettings(view) => {
@@ -5974,11 +5981,12 @@ impl App {
                 AgentsEvent::Reviewed => self.reviewed(),
                 // For the Settings window that asked, while it waits, and of
                 // the switch as it is now.
-                AgentsEvent::CliTested { tested, on } => {
-                    let now = self.agents_on();
+                // Only the answer of the test awaited: one asked before
+                // access changed, or before another, is dropped.
+                AgentsEvent::CliTested { tested, asked } => {
                     if let Some(Dialog::Settings(dialog)) = &mut self.dialog
                         && dialog.cli_test == crate::model::CliTest::Testing
-                        && on == now
+                        && dialog.cli_test_asked == asked
                     {
                         dialog.cli_test = crate::model::CliTest::Tested(tested);
                     }

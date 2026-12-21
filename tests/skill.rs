@@ -92,6 +92,23 @@ fn commands() -> Vec<String> {
     commands_in(SKILL)
 }
 
+/// `command` split at its here-document's `<<`, where it has one: not
+/// one inside quotes, as SQL's shift is.
+fn here_document(command: &str) -> Option<(&str, &str)> {
+    let mut quote = None;
+    for (at, c) in command.char_indices() {
+        match (quote, c) {
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(open), _) if c == open => quote = None,
+            (None, '<') if command[at..].starts_with("<<") => {
+                return Some((&command[..at], &command[at + 2..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Each `tabletist` command in `text`'s `sh` blocks.
 fn commands_in(text: &str) -> Vec<String> {
     let mut commands = Vec::new();
@@ -126,7 +143,7 @@ fn commands_in(text: &str) -> Vec<String> {
         }
         let mut command = pending.trim().to_owned();
         pending.clear();
-        if let Some((before, after)) = command.split_once("<<") {
+        if let Some((before, after)) = here_document(&command) {
             let end = after
                 .trim()
                 .trim_start_matches('-')
@@ -157,6 +174,21 @@ fn a_here_document_is_left_out_and_what_follows_it_is_read() {
         commands_in(text),
         [
             "tabletist query Bookshop --stdin --format json",
+            "tabletist describe Bookshop orders"
+        ]
+    );
+}
+
+#[test]
+fn a_shift_in_quoted_sql_is_no_here_document() {
+    let text = "```sh\n\
+                printf '%s\\n' 'SELECT 1 << 2' | tabletist query Bookshop --stdin\n\
+                tabletist describe Bookshop orders\n\
+                ```\n";
+    assert_eq!(
+        commands_in(text),
+        [
+            "tabletist query Bookshop --stdin",
             "tabletist describe Bookshop orders"
         ]
     );

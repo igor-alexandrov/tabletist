@@ -282,8 +282,12 @@ pub enum AgentsCommand {
     Stop,
     /// Runs the command line's doctor as an agent would, asking the app
     /// at `endpoint` where it is given; `on` is whether the app's switch
-    /// is. Answered with [`AgentsEvent::CliTested`].
-    TestCli { endpoint: Option<PathBuf>, on: bool },
+    /// is. Answered with [`AgentsEvent::CliTested`], which carries `asked`.
+    TestCli {
+        endpoint: Option<PathBuf>,
+        on: bool,
+        asked: u64,
+    },
 }
 
 /// What the backend tells of the server.
@@ -311,10 +315,10 @@ pub enum AgentsEvent {
     },
     /// The person clicked Review on a notification.
     Reviewed,
-    /// What Test command line found, with the switch as it was asked.
+    /// What the [`AgentsCommand::TestCli`] that `asked` found.
     CliTested {
         tested: CliTested,
-        on: bool,
+        asked: u64,
     },
 }
 
@@ -402,7 +406,11 @@ impl Agents {
                 #[cfg(not(target_os = "linux"))]
                 let _ = (summary, body);
             }
-            AgentsCommand::TestCli { endpoint, on } => {
+            AgentsCommand::TestCli {
+                endpoint,
+                on,
+                asked,
+            } => {
                 let outbox = outbox.clone();
                 tokio::spawn(async move {
                     // Looks at the disk, the first time.
@@ -413,7 +421,10 @@ impl Agents {
                         Ok(program) => test_cli::test(program, endpoint, on).await,
                         Err(_) => CliTested::NotFound,
                     };
-                    outbox.emit(super::Event::Agents(AgentsEvent::CliTested { tested, on }));
+                    outbox.emit(super::Event::Agents(AgentsEvent::CliTested {
+                        tested,
+                        asked,
+                    }));
                 });
             }
             AgentsCommand::StopSession(id) => {

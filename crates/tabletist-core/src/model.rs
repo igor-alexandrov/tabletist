@@ -4607,6 +4607,8 @@ pub struct SettingsDialog {
     pub update_question: Option<String>,
     /// What Settings › Agents' Test command line found, or that it runs.
     pub cli_test: CliTest,
+    /// The id of the last test asked: only its answer is shown.
+    pub cli_test_asked: u64,
     /// The option quick open opened the window at: the sheet draws its row
     /// on the selection's ground while its pane shows.
     pub asked: Option<crate::settings::OptionId>,

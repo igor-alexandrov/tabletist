@@ -135,8 +135,31 @@ pub fn access_enabled(settings: &Path) -> Option<bool> {
 pub async fn examine(places: &Places) -> Report {
     let access_enabled = access_enabled(&places.settings);
     let policy_allows = crate::managed::Managed::load(places.managed.as_deref()).server_allowed();
-    let asked = super::ask(&places.endpoint, &Request::Status).await;
-    let app = match asked {
+    let app = app_of(super::ask(&places.endpoint, &Request::Status).await);
+    let status = status(access_enabled, policy_allows, &app);
+    let mut report = Report {
+        schema_version: SCHEMA_VERSION,
+        status,
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+        executable: std::env::current_exe()
+            .ok()
+            .map(|path| path.display().to_string()),
+        protocol: wire::PROTOCOL,
+        revision: wire::REVISION,
+        access_enabled,
+        policy_allows,
+        app,
+        actions: Vec::new(),
+    };
+    report.actions = actions(&report);
+    report
+}
+
+/// What the report says of the app, from what asking it for its status
+/// came to.
+fn app_of(asked: Outcome) -> App {
+    match asked {
         Outcome::Answered(response) => match *response {
             Response::Status {
                 version,
@@ -160,8 +183,10 @@ pub async fn examine(places: &Places) -> Report {
                 problem: Some("transport".to_owned()),
             },
         },
+        // A version that does not fit is said after the app proved its key:
+        // it was reached. Any other failure comes before that.
         Outcome::Failed(Failed { code, .. }) => App {
-            reached: false,
+            reached: matches!(code.as_str(), "app_too_old" | "app_too_new"),
             version: None,
             connections: None,
             problem: Some(code),
@@ -172,25 +197,7 @@ pub async fn examine(places: &Places) -> Report {
             connections: None,
             problem: Some("cancelled".to_owned()),
         },
-    };
-    let status = status(access_enabled, policy_allows, &app);
-    let mut report = Report {
-        schema_version: SCHEMA_VERSION,
-        status,
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
-        executable: std::env::current_exe()
-            .ok()
-            .map(|path| path.display().to_string()),
-        protocol: wire::PROTOCOL,
-        revision: wire::REVISION,
-        access_enabled,
-        policy_allows,
-        app,
-        actions: Vec::new(),
-    };
-    report.actions = actions(&report);
-    report
+    }
 }
 
 /// What the findings come to.
@@ -428,6 +435,22 @@ mod tests {
         .unwrap();
         let report = examine(&places).await;
         assert_eq!(report.status, Status::PolicyOff);
+    }
+
+    #[test]
+    fn an_app_of_another_version_was_reached_and_is_incompatible() {
+        for code in ["app_too_old", "app_too_new"] {
+            let app = app_of(Outcome::Failed(Failed::new(code, "")));
+            assert!(app.reached, "{code}");
+            assert_eq!(status(Some(true), true, &app), Status::Incompatible);
+        }
+        // Not proven, or not there: not reached.
+        for code in ["not_running", "not_proven", "no_answer"] {
+            assert!(
+                !app_of(Outcome::Failed(Failed::new(code, ""))).reached,
+                "{code}"
+            );
+        }
     }
 
     #[test]
