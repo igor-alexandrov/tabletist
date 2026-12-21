@@ -22,14 +22,14 @@ pub const COPIED_COMMAND: Msgid = msgid("Copied the command");
 /// the command line knows it by: `tabletist tables "Bookshop · dev"`.
 pub fn command_for(connection: &str) -> Option<String> {
     let word = &crate::endpoint::command_line_ready()?.word;
-    let connection =
-        crate::endpoint::shell_argument(connection).unwrap_or_else(|| "<connection>".to_owned());
-    // A name that starts with `-` comes after `--`, so it is not an option.
-    let past_options = if connection.starts_with('-') {
-        "-- "
-    } else {
-        ""
+    // A name that starts with `-` comes after `--`, so it is not an option:
+    // the name as the program gets it, past the shell's quotes.
+    let quoted = crate::endpoint::shell_argument(connection);
+    let past_options = match &quoted {
+        Some(_) if connection.starts_with('-') => "-- ",
+        _ => "",
     };
+    let connection = quoted.unwrap_or_else(|| "<connection>".to_owned());
     Some(format!("{word} tables {past_options}{connection}"))
 }
 

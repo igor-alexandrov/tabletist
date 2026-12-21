@@ -3138,14 +3138,10 @@ impl App {
             }
             Action::ResetChangedRow(row) => self.reset_changed_row(row),
             Action::UndoChangedRow(row) => self.undo_changed_row(row),
+            // A switch that changes access forgets what Test command line
+            // found, through `forget_cli_test`; one that changes nothing
+            // keeps it.
             Action::SetOption(value) => {
-                // What Test command line found, or will find, is of the
-                // switch as it was: a test still running is not waited for.
-                if let (crate::settings::OptionValue::AgentsOn(_), Some(Dialog::Settings(dialog))) =
-                    (&value, &mut self.dialog)
-                {
-                    dialog.cli_test = crate::model::CliTest::Untested;
-                }
                 self.set_option(value);
             }
             Action::ShowHistoryFromSettings => {

@@ -433,6 +433,16 @@ fn the_backend_answer_reaches_only_a_settings_window_that_waits() {
         cli_test(&harness),
         crate::model::CliTest::Tested(CliTested::AccessOff)
     );
+    // So does the switch set to what it already is.
+    harness
+        .app
+        .apply(Action::SetOption(crate::settings::OptionValue::AgentsOn(
+            false,
+        )));
+    assert_eq!(
+        cli_test(&harness),
+        crate::model::CliTest::Tested(CliTested::AccessOff)
+    );
     // One that turns access off forgets what was found, and a test still
     // running. (One that turns it on is held until the person answers.)
     let off_in_the_file = |harness: &mut Harness| {

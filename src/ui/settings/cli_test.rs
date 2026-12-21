@@ -182,7 +182,9 @@ pub(super) fn quoted(name: &str) -> String {
 /// comes after `--`, past the options, so it is not read as one.
 pub(super) fn commands(word: &str, example: Option<&str>) -> String {
     let connection = example.map_or_else(|| "<connection>".to_owned(), quoted);
-    match connection.starts_with('-') {
+    // The name as the program gets it, past the shell's quotes.
+    let dashed = example.is_some_and(|name| name.starts_with('-')) && connection != "<connection>";
+    match dashed {
         true => format!(
             "{word} connections\n{word} describe -- {connection} <table>\n\
              {word} query --stdin -- {connection}"
@@ -221,13 +223,23 @@ mod tests {
         assert!(shown.lines().all(|line| line.starts_with(path)), "{shown}");
         assert!(shown.contains("query <connection> --stdin"));
         assert_eq!(quoted("Bookshop"), "Bookshop");
-        // A name read as an option otherwise comes after `--`.
+        // A name read as an option otherwise comes after `--`, quoted or not.
         let shown = commands("tabletist", Some("-Production"));
         assert_eq!(
             shown.lines().skip(1).collect::<Vec<_>>(),
             [
                 "tabletist describe -- -Production <table>",
                 "tabletist query --stdin -- -Production"
+            ]
+        );
+        let name = quoted("-Production · dev");
+        assert_ne!(name, "-Production · dev");
+        let shown = commands("tabletist", Some("-Production · dev"));
+        assert_eq!(
+            shown.lines().skip(1).collect::<Vec<_>>(),
+            [
+                format!("tabletist describe -- {name} <table>"),
+                format!("tabletist query --stdin -- {name}")
             ]
         );
         match cfg!(windows) {

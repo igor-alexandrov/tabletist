@@ -739,6 +739,9 @@ fn a_connection_named_like_an_option_is_taken_past_the_options() {
         &["tables", "--", "-Production"][..],
         &["describe", "--", "-Production", "orders"],
         &["query", "--stdin", "--", "-Production"],
+        &["tables", "--", "-Production · dev"],
+        &["describe", "--", "-Production · dev", "orders"],
+        &["query", "--stdin", "--", "-Production · dev"],
     ] {
         let output = tabletist()
             .args(&args[..1])
@@ -754,6 +757,78 @@ fn a_connection_named_like_an_option_is_taken_past_the_options() {
             "{args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+}
+
+/// An output that refuses what is written (a full disk) is said on
+/// stderr, and the command fails (1): help and doctor alike.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_output_that_cannot_be_written_is_said_and_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    for (args, says) in [
+        (&["help"][..], "could not write the help"),
+        (&["help", "--json"], "could not write the help"),
+        (
+            &["doctor", "--format", "json"],
+            "could not write the report",
+        ),
+        (&["doctor"], "could not write the report"),
+    ] {
+        let output = tabletist()
+            .args(args)
+            .args(if args[0] == "doctor" {
+                vec![
+                    std::ffi::OsString::from("--endpoint"),
+                    dir.path().join("run").into(),
+                ]
+            } else {
+                Vec::new()
+            })
+            .env("HOME", dir.path())
+            .env("XDG_CONFIG_HOME", dir.path().join("config"))
+            .stdout(
+                std::fs::File::options()
+                    .write(true)
+                    .open("/dev/full")
+                    .unwrap(),
+            )
+            .output()
+            .expect("run tabletist");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains(says), "{args:?}: {stderr}");
+    }
+}
+
+/// A reader that goes away is no failure: help ends as it would have, and
+/// doctor with the status of what it found (here, the app closed: 3).
+#[test]
+fn a_reader_that_went_away_is_no_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    for (args, code) in [
+        (&["help", "--json"][..], 0),
+        (&["help"], 0),
+        (&["doctor", "--format", "json"], 3),
+    ] {
+        let mut command = tabletist();
+        command.args(args);
+        if args[0] == "doctor" {
+            command.arg("--endpoint").arg(dir.path().join("run"));
+        }
+        let mut child = command
+            .env("HOME", dir.path())
+            .env("XDG_CONFIG_HOME", dir.path().join("config"))
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("run tabletist");
+        // Closed before the program writes, as a pager that quit is.
+        drop(child.stdout.take());
+        let output = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {stderr}");
+        assert!(!stderr.contains("could not write"), "{args:?}: {stderr}");
     }
 }
 

@@ -2847,6 +2847,12 @@ fn a_name_read_as_an_option_comes_after_the_options() {
     crate::endpoint::command_line();
     let command = crate::ui::agents::command_for("-Production").unwrap();
     assert!(command.ends_with(" tables -- -Production"), "{command}");
+    let name = crate::endpoint::shell_argument("-Production · dev").unwrap();
+    let command = crate::ui::agents::command_for("-Production · dev").unwrap();
+    assert!(
+        command.ends_with(&format!(" tables -- {name}")),
+        "{command}"
+    );
     let command = crate::ui::agents::command_for("Production").unwrap();
     assert!(command.ends_with(" tables Production"), "{command}");
 }
