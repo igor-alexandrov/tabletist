@@ -2620,8 +2620,10 @@ mod tests {
             // The messages have nothing to list yet either.
             show_pane(&mut harness, tab, ResultPane::Messages);
             assert!(harness.has(&hint), "{}", look.name);
-            // What later versions add is absent, not disabled.
-            for name in ["Explain", "History", "Copy", "Export"] {
+            // What later versions add is absent, not disabled. (The
+            // toolbar's Explain button, on this SQLite fixture, is not
+            // the results'.)
+            for name in ["History", "Copy", "Export"] {
                 assert!(!harness.has(name), "{name} in {}", look.name);
             }
             let reads = if look.terminal {

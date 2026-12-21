@@ -15,7 +15,7 @@ mod text;
 use crate::{ColumnMeta, Value};
 
 pub use duck::{FILES, FILES_READ, ROW_GROUPS_SCANNED, ROW_GROUPS_TO_SCAN, ROWS_SCANNED};
-pub use explain::{Explain, explained, is_explain};
+pub use explain::{Explain, acts_when_prepared, analyzes, explained, is_explain};
 pub use mariadb::{
     FILTERED, HAVING, INDEX_CONDITION, KEPT, POSSIBLE_KEYS, ROWS_EXAMINED, ROWS_READ,
 };

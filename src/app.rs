@@ -8750,20 +8750,21 @@ impl App {
     }
 
     /// Explains the statement at the editor's caret as `how` asks, or in
-    /// the mode picked last. Only on PostgreSQL, whose plans the plan view
-    /// reads, and only what Run would send now: a connected session, no
-    /// read-write run in flight, no question open. Explain analyze runs
-    /// it read-only whatever the tab's switch says. PostgreSQL refuses a
-    /// write there (SQLSTATE 25006), and the app asks before running it
-    /// again (`explain_refused`). Plain Explain never runs it. Neither takes a row
-    /// limit; both keep the tab's timeout.
+    /// the mode picked last. Only where the plan view reads the engine's
+    /// plans: PostgreSQL, MySQL, MariaDB, DuckDB and SQLite. SQLite has
+    /// one mode, Explain: asking it for Explain analyze says so in the
+    /// status line and sends nothing. Only what Run would send now: a
+    /// connected session, no read-write run in flight, no question open.
+    /// Explain analyze runs it read-only whatever the tab's switch says.
+    /// PostgreSQL refuses a write there (SQLSTATE 25006), and the app asks
+    /// before running it again (`explain_refused`). Plain Explain never
+    /// runs it. Neither takes a row limit; both keep the tab's timeout.
     fn explain_statement(
         &mut self,
         tab: ConnTabId,
         id: TabId,
         how: Option<tabletist_db::plan::Explain>,
     ) {
-        let how = how.unwrap_or(self.explain);
         let Some(workspace) = self.workspace(tab) else {
             return;
         };
@@ -8778,6 +8779,28 @@ impl App {
             return;
         };
         if sql.is_writing() {
+            return;
+        }
+        // One mode where there is no Explain analyze: Explain.
+        let analyzes = tabletist_db::plan::analyzes(engine);
+        let how = match how {
+            Some(how) => how,
+            None if analyzes => self.explain,
+            None => tabletist_db::plan::Explain::Estimate,
+        };
+        if how == tabletist_db::plan::Explain::Analyze && !analyzes {
+            let said = match engine {
+                tabletist_db::plan::Engine::Sqlite => {
+                    crate::i18n::gettext(self.locale, "SQLite has no Explain analyze")
+                }
+                // Never here: PostgreSQL, MySQL, MariaDB and DuckDB analyze.
+                // A new engine decides its own words.
+                tabletist_db::plan::Engine::Postgres
+                | tabletist_db::plan::Engine::MySql
+                | tabletist_db::plan::Engine::MariaDb
+                | tabletist_db::plan::Engine::DuckDb => return,
+            };
+            self.said = Some(said.into_owned());
             return;
         }
         // The statement at the caret, as Run picks it: a selection and the
@@ -8796,6 +8819,23 @@ impl App {
                 self.locale,
                 "This statement is already an EXPLAIN: run it with Run",
             );
+            self.said = Some(said.into_owned());
+            return;
+        }
+        // SQLite sets a PRAGMA as it prepares it, explained or not.
+        if tabletist_db::plan::acts_when_prepared(engine, &statement.text) {
+            let said = match engine {
+                tabletist_db::plan::Engine::Sqlite => crate::i18n::gettext(
+                    self.locale,
+                    "SQLite has no plan for a PRAGMA: run it with Run",
+                ),
+                // Never here: no other engine acts on what it prepares.
+                // A new one that does decides its own words.
+                tabletist_db::plan::Engine::Postgres
+                | tabletist_db::plan::Engine::MySql
+                | tabletist_db::plan::Engine::MariaDb
+                | tabletist_db::plan::Engine::DuckDb => return,
+            };
             self.said = Some(said.into_owned());
             return;
         }
@@ -8937,9 +8977,10 @@ impl App {
     }
 
     /// Opens the Explain button's menu over the editor, its keys on the
-    /// mode in use. Not while another dialog is open, nor off PostgreSQL,
-    /// nor while the editor's read-write run is in flight: a pick would
-    /// run nothing then.
+    /// mode in use. Not while another dialog is open, nor where the
+    /// button has one mode and no menu (SQLite's), nor while the
+    /// editor's read-write run is in flight: a pick would run nothing
+    /// then.
     fn open_explain_menu(&mut self, tab: ConnTabId, id: TabId) {
         if self.dialog.is_some() {
             return;
@@ -8951,6 +8992,11 @@ impl App {
         let Some(workspace) = self
             .workspace_mut(tab)
             .filter(|workspace| workspace.explains())
+            .filter(|workspace| {
+                workspace
+                    .plan_engine()
+                    .is_some_and(tabletist_db::plan::analyzes)
+            })
         else {
             return;
         };
@@ -17124,10 +17170,10 @@ masked = ["orders.email"]
     }
 
     #[test]
-    fn explain_sends_nothing_off_postgres_or_for_an_explain() {
+    fn explain_sends_nothing_where_no_plan_is_read_or_for_an_explain() {
         let mut harness = Harness::new();
-        // The fixture connection is SQLite.
         let (tab, id) = new_sql(&mut harness);
+        harness.app.workspace_mut(tab).unwrap().driver = tabletist_db::Driver::BigQuery;
         type_sql(&mut harness, tab, id, "SELECT 1", 0);
         let sent = harness.app.backend.sent.len();
         explain(&mut harness, tab, id, None);

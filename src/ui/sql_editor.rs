@@ -388,9 +388,10 @@ struct Bar<'a> {
     mode: RunMode,
     /// Whether the switch changes that, or why the editor cannot write.
     writes: Result<(), NoWrites>,
-    /// The Explain button's face, where the editor has one (PostgreSQL),
-    /// as the look writes it.
-    explain: Option<&'a str>,
+    /// The Explain button, where the editor has one (PostgreSQL and
+    /// SQLite): its face as the look writes it, whether it has the menu,
+    /// and what the face says under the pointer.
+    explain: Option<(&'a str, bool, &'a str)>,
     locale: Locale,
     look: &'a Look,
     palette: &'a Palette,
@@ -435,7 +436,32 @@ fn toolbar(
         full: timeout_text(secs, false, &look, locale),
         short: timeout_text(secs, true, &look, locale),
     };
+    // SQLite's button has one mode, Explain, and no menu.
+    let menu = workspace
+        .plan_engine()
+        .is_some_and(tabletist_db::plan::analyzes);
+    let explain = if menu {
+        explain
+    } else {
+        tabletist_db::plan::Explain::Estimate
+    };
     let explain_face = look.label(&explain_button::name(explain).say(locale));
+    // Each engine's own words, so that a new one decides its own.
+    let explain_hover = match workspace.plan_engine() {
+        Some(tabletist_db::plan::Engine::Sqlite) => {
+            // Translators: the hover text of SQLite's Explain button.
+            gettext(locale, "SQLite's query plan: nothing runs")
+        }
+        // PostgreSQL's, MySQL's, MariaDB's and DuckDB's; a session whose
+        // plans are not read has no button.
+        Some(
+            tabletist_db::plan::Engine::Postgres
+            | tabletist_db::plan::Engine::MySql
+            | tabletist_db::plan::Engine::MariaDb
+            | tabletist_db::plan::Engine::DuckDb,
+        )
+        | None => gettext(locale, "Explain the statement at the cursor"),
+    };
     let bar = Bar {
         tab,
         id,
@@ -456,7 +482,9 @@ fn toolbar(
         asks: crate::app::ask::offered(settings, workspace),
         mode,
         writes,
-        explain: workspace.explains().then_some(explain_face.as_str()),
+        explain: workspace
+            .explains()
+            .then_some((explain_face.as_str(), menu, &*explain_hover)),
         locale,
         look: &look,
         palette: &palette,
@@ -962,11 +990,14 @@ fn mac_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Action>
     // The Explain button, after Run all: its key goes with the others'.
     let explain_key = crate::ui::keys::written(ui.ctx(), look, Command::Explain);
     let explain_split = |keys: bool| {
-        bar.explain.map(|face| explain_button::Split {
-            face,
-            key: keys.then_some(&explain_key),
-            disabled: None,
-        })
+        bar.explain
+            .map(|(face, menu, hover)| explain_button::Split {
+                face,
+                menu,
+                hover,
+                key: keys.then_some(&explain_key),
+                disabled: None,
+            })
     };
     let explain_widths = [false, true].map(|keys| {
         explain_split(keys).map_or(0.0, |split| 8.0 + explain_button::width(ui, &split, look))
@@ -974,38 +1005,45 @@ fn mac_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Action>
     let room = right - left;
     // The divider before Format: a rule 20 tall with 4 at its sides.
     let divider = 4.0 + 1.0 + 4.0;
-    let needs = |shape: usize, switch: bool, keys: bool, format: bool, asks: bool| {
-        let [run, all, format_width] = widths[usize::from(keys)];
-        let format = if format {
-            8.0 + divider + 8.0 + format_width
-        } else {
-            0.0
+    let needs =
+        |(shape, switch, keys, format, asks, explains): (usize, bool, bool, bool, bool, bool)| {
+            let [run, all, format_width] = widths[usize::from(keys)];
+            let format = if format {
+                8.0 + divider + 8.0 + format_width
+            } else {
+                0.0
+            };
+            let asks = if asks && bar.asks {
+                8.0 + ask_widths[usize::from(keys)]
+            } else {
+                0.0
+            };
+            let switch = if switch { note_width + 8.0 } else { 0.0 };
+            let between = if shapes[shape].chevron { 16.0 } else { 8.0 };
+            let menus = menu_sizes[shape].iter().sum::<f32>();
+            let explains = if explains {
+                explain_widths[usize::from(keys)]
+            } else {
+                0.0
+            };
+            run + 8.0 + all + explains + asks + format + between + switch + menus + 8.0
         };
-        let asks = if asks && bar.asks {
-            8.0 + ask_widths[usize::from(keys)]
-        } else {
-            0.0
-        };
-        let switch = if switch { note_width + 8.0 } else { 0.0 };
-        let between = if shapes[shape].chevron { 16.0 } else { 8.0 };
-        let menus = menu_sizes[shape].iter().sum::<f32>();
-        let explains = explain_widths[usize::from(keys)];
-        run + 8.0 + all + explains + asks + format + between + switch + menus + 8.0
-    };
+    // The Explain button goes last before the menus would: its key
+    // explains too, and the menus alone set the limit and the timeout.
     let fit = [
-        (0, true, true, true, true),
-        (0, true, false, true, true),
-        (0, false, false, true, true),
-        (0, false, false, false, true),
-        (0, false, false, false, false),
-        (1, false, false, false, false),
-        (2, false, false, false, false),
+        (0, true, true, true, true, true),
+        (0, true, false, true, true, true),
+        (0, false, false, true, true, true),
+        (0, false, false, false, true, true),
+        (0, false, false, false, false, true),
+        (1, false, false, false, false, true),
+        (2, false, false, false, false, true),
+        (2, false, false, false, false, false),
     ]
     .into_iter()
-    .find(|(shape, switch, keys, format, asks)| {
-        needs(*shape, *switch, *keys, *format, *asks) <= room
-    });
-    let keys = fit.is_some_and(|(_, _, keys, _, _)| keys);
+    .find(|fit| needs(*fit) <= room);
+    let keys = fit.is_some_and(|(_, _, keys, ..)| keys);
+    let explains = fit.is_some_and(|(.., explains)| explains);
     // Where each piece sits, then the pieces from left to right: the Tab
     // key and screen readers meet them in the order they are made.
     let [run, all, format] = buttons(keys);
@@ -1016,13 +1054,13 @@ fn mac_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Action>
     run_button(ui, run, run_place, false, bar, actions);
     run_button(ui, all, all_place, true, bar, actions);
     let mut after = all_place.right();
-    if let Some(split) = explain_split(keys) {
+    if let Some(split) = explain_split(keys).filter(|_| explains) {
         let width = explain_widths[usize::from(keys)] - 8.0;
         let explain_place = place(after + 8.0, width);
         explain_pressed(ui, explain_place, &split, bar, actions);
         after = explain_place.right();
     }
-    let Some((shape, switched, _, formats, asks)) = fit else {
+    let Some((shape, switched, _, formats, asks, _)) = fit else {
         return;
     };
     // Ask, after the buttons that run and before the divider.
@@ -1137,38 +1175,49 @@ fn terminal_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Ac
     // The Explain button, rightmost after `run all`.
     let explain_key = crate::ui::keys::written(ui.ctx(), look, Command::Explain);
     let explain_split = |keys: bool| {
-        bar.explain.map(|face| explain_button::Split {
-            face,
-            key: keys.then_some(&explain_key),
-            disabled: None,
-        })
+        bar.explain
+            .map(|(face, menu, hover)| explain_button::Split {
+                face,
+                menu,
+                hover,
+                key: keys.then_some(&explain_key),
+                disabled: None,
+            })
     };
     let explain_widths = [false, true].map(|keys| {
         explain_split(keys).map_or(0.0, |split| 14.0 + explain_button::width(ui, &split, look))
     });
     let room = right - left;
-    let needs = |shape: usize, keys: bool, note: bool, title: bool| {
-        let buttons: f32 =
-            run_widths[usize::from(keys)].iter().sum::<f32>() + explain_widths[usize::from(keys)];
+    let needs = |(shape, keys, note, title, explains): (usize, bool, bool, bool, bool)| {
+        let explains = if explains {
+            explain_widths[usize::from(keys)]
+        } else {
+            0.0
+        };
+        let buttons: f32 = run_widths[usize::from(keys)].iter().sum::<f32>() + explains;
         let title = if title { title_width + 14.0 } else { 0.0 };
         let note = if note { note_width + dot } else { 0.0 };
         title + note + menu_sizes[shape].iter().sum::<f32>() + dot + 14.0 + buttons + 14.0
     };
+    // The Explain button goes last before the menus would: its key
+    // explains too.
     let fit = [
-        (0, true, true, true),
-        (0, false, true, true),
-        (0, false, false, true),
-        (0, false, false, false),
-        (1, false, false, false),
+        (0, true, true, true, true),
+        (0, false, true, true, true),
+        (0, false, false, true, true),
+        (0, false, false, false, true),
+        (1, false, false, false, true),
+        (1, false, false, false, false),
     ]
     .into_iter()
-    .find(|(shape, keys, note, title)| needs(*shape, *keys, *note, *title) <= room);
+    .find(|fit| needs(*fit) <= room);
     let keys = fit.is_some_and(|(_, keys, ..)| keys);
+    let explains = fit.is_some_and(|(.., explains)| explains);
     // The run buttons' places, from the right; they are made after the
     // menus, so the Tab key and screen readers meet the bar from left to
     // right.
     let mut x = right;
-    let explain_place = explain_split(keys).map(|split| {
+    let explain_place = explain_split(keys).filter(|_| explains).map(|split| {
         let width = explain_widths[usize::from(keys)] - 14.0;
         let place = Rect::from_min_size(pos2(x - width, center - 13.0), vec2(width, 26.0));
         x -= width + 14.0;
@@ -1179,7 +1228,7 @@ fn terminal_toolbar(ui: &mut Ui, rect: Rect, bar: &Bar<'_>, actions: &mut Vec<Ac
         *place = Rect::from_min_size(pos2(x - width, center - 13.0), vec2(width, 26.0));
         x -= width + 14.0;
     }
-    if let Some((shape, _, noted, title)) = fit {
+    if let Some((shape, _, noted, title, _)) = fit {
         let dot_text = || Text::one(look, role, " · ", palette.dim);
         let mut x = left;
         if title {

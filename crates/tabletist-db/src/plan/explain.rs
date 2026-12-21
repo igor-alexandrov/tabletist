@@ -1,8 +1,9 @@
 //! The statement the Explain button sends: the one at the caret, wrapped
 //! in PostgreSQL's `EXPLAIN`, MySQL's `EXPLAIN FORMAT=TREE` / `EXPLAIN
 //! ANALYZE`, MariaDB's `EXPLAIN FORMAT=JSON` / `ANALYZE FORMAT=JSON` or
-//! DuckDB's `EXPLAIN (FORMAT JSON)`, and where an error the server places
-//! in what was sent falls in the statement the editor holds.
+//! DuckDB's `EXPLAIN (FORMAT JSON)` or SQLite's `EXPLAIN QUERY PLAN`, and
+//! where an error the server places in what was sent falls in the
+//! statement the editor holds.
 
 use super::Engine;
 use crate::Dialect;
@@ -26,7 +27,8 @@ impl Explain {
     /// spec's Decision 7). MySQL's estimates are `FORMAT=TREE`, the tree
     /// its `EXPLAIN ANALYZE` writes. MariaDB's text `EXPLAIN` is a table,
     /// so both of its are JSON. DuckDB's are JSON too: its text is a
-    /// drawing of boxes, and its Raw board shows the JSON (#477).
+    /// drawing of boxes, and its Raw board shows the JSON (#477). SQLite
+    /// has its query plan alone, and no Explain analyze.
     pub fn prefix(self, engine: Engine) -> Option<&'static str> {
         match (engine, self) {
             (Engine::Postgres, Self::Analyze) => Some("EXPLAIN (ANALYZE, BUFFERS) "),
@@ -37,7 +39,8 @@ impl Explain {
             (Engine::MariaDb, Self::Estimate) => Some("EXPLAIN FORMAT=JSON "),
             (Engine::DuckDb, Self::Analyze) => Some("EXPLAIN (ANALYZE, FORMAT JSON) "),
             (Engine::DuckDb, Self::Estimate) => Some("EXPLAIN (FORMAT JSON) "),
-            (Engine::Sqlite, _) => None,
+            (Engine::Sqlite, Self::Estimate) => Some("EXPLAIN QUERY PLAN "),
+            (Engine::Sqlite, Self::Analyze) => None,
         }
     }
 
@@ -50,6 +53,13 @@ impl Explain {
             .checked_sub(before)
             .filter(|position| *position >= 1)
     }
+}
+
+/// Whether the Explain button has Explain analyze for `engine`, and so
+/// two modes and a menu of them: PostgreSQL's, MySQL's, MariaDB's and
+/// DuckDB's. SQLite's button has one mode, Explain.
+pub fn analyzes(engine: Engine) -> bool {
+    Explain::Analyze.prefix(engine).is_some()
 }
 
 /// `statement` wrapped as `how` asks, for `engine`: the text sent, with
@@ -88,6 +98,20 @@ pub fn is_explain(engine: Engine, dialect: Dialect, text: &str) -> bool {
     }
 }
 
+/// Whether `engine` acts on `text` while it prepares it, so that even
+/// explained it changes the session: SQLite sets a `PRAGMA` such as
+/// `cache_size`, `page_size` or `foreign_keys` then, and a rollback does
+/// not undo it. By its first word, as [`is_explain`]: a courtesy that
+/// keeps Explain's "nothing runs", never a protection.
+pub fn acts_when_prepared(engine: Engine, text: &str) -> bool {
+    match engine {
+        Engine::Sqlite => words(Dialect::Sqlite, text)
+            .first()
+            .is_some_and(|word| word == "PRAGMA"),
+        Engine::Postgres | Engine::MySql | Engine::MariaDb | Engine::DuckDb => false,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -115,11 +139,33 @@ mod tests {
     }
 
     #[test]
-    fn sqlite_is_not_explained_yet() {
-        let statement = at("SELECT 1", 0);
-        for how in [Explain::Analyze, Explain::Estimate] {
-            assert_eq!(explained(Engine::Sqlite, &statement, how), None);
+    fn sqlite_s_pragma_acts_when_prepared() {
+        for text in ["PRAGMA cache_size = 1234", "pragma main.foreign_keys = ON"] {
+            assert!(acts_when_prepared(Engine::Sqlite, text), "{text}");
         }
+        for text in ["SELECT 1", "SELECT * FROM pragma_table_info('books')"] {
+            assert!(!acts_when_prepared(Engine::Sqlite, text), "{text}");
+        }
+        assert!(!acts_when_prepared(Engine::Postgres, "PRAGMA x"));
+        assert!(!acts_when_prepared(Engine::MySql, "PRAGMA x"));
+    }
+
+    #[test]
+    fn sqlite_is_asked_for_its_query_plan_and_never_analyzed() {
+        let all = statements(Dialect::Sqlite, "SELECT 1;\nSELECT title FROM books;");
+        let statement = statement_at(&all, 12).cloned().unwrap();
+        let sent = explained(Engine::Sqlite, &statement, Explain::Estimate).unwrap();
+        assert_eq!(sent.text, "EXPLAIN QUERY PLAN SELECT title FROM books");
+        assert_eq!(sent.range, statement.range);
+        assert_eq!(
+            explained(Engine::Sqlite, &statement, Explain::Analyze),
+            None
+        );
+        assert!(analyzes(Engine::Postgres));
+        assert!(analyzes(Engine::MySql));
+        assert!(analyzes(Engine::MariaDb));
+        assert!(analyzes(Engine::DuckDb));
+        assert!(!analyzes(Engine::Sqlite));
     }
 
     #[test]

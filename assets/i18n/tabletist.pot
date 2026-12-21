@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-21 08:12-0500\n"
+"POT-Creation-Date: 2026-12-21 10:15-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2774,7 +2774,15 @@ msgid "It can use the connections you allow agents. Review shows what it does."
 msgstr ""
 
 #: src/app.rs
+msgid "SQLite has no Explain analyze"
+msgstr ""
+
+#: src/app.rs
 msgid "This statement is already an EXPLAIN: run it with Run"
+msgstr ""
+
+#: src/app.rs
+msgid "SQLite has no plan for a PRAGMA: run it with Run"
 msgstr ""
 
 #: src/app.rs
@@ -6789,10 +6797,6 @@ msgstr ""
 
 #: src/ui/explain_button.rs
 msgid "Explain mode"
-msgstr ""
-
-#: src/ui/explain_button.rs
-msgid "Explain the statement at the cursor"
 msgstr ""
 
 #: src/ui/explain_button.rs
@@ -12535,6 +12539,15 @@ msgstr ""
 
 #: src/ui/sql_editor.rs
 msgid "No timeout"
+msgstr ""
+
+#. Translators: the hover text of SQLite's Explain button.
+#: src/ui/sql_editor.rs
+msgid "SQLite's query plan: nothing runs"
+msgstr ""
+
+#: src/ui/sql_editor.rs
+msgid "Explain the statement at the cursor"
 msgstr ""
 
 #: src/ui/sql_editor.rs

@@ -2,7 +2,8 @@
 //!
 //! macOS and Windows: one bordered button, 32 high, its face the mode
 //! picked last with its key (`Explain analyze ⌘E`), a rule, and ▾. The
-//! terminal: `explain analyze ctrl+e` and ▾ in a 1 pt border.
+//! terminal: `explain analyze ctrl+e` and ▾ in a 1 pt border. Where the
+//! engine has one mode (SQLite's Explain), the face alone, with no ▾.
 //!
 //! The menu hangs under the ▾. It is a dialog with keys of its own, as
 //! Copy as is: macOS's rows say what each mode does on a line under its
@@ -57,6 +58,10 @@ pub enum Pressed {
 pub struct Split<'a> {
     /// The face's words, as the look writes them.
     pub face: &'a str,
+    /// Whether it has the ▾ and its menu: not with one mode.
+    pub menu: bool,
+    /// What the face says under the pointer.
+    pub hover: &'a str,
     /// The face's key (⌘E, `ctrl+e`), where the toolbar has room for it.
     pub key: Option<&'a Written>,
     /// Why the face cannot be pressed (a read-write run is in flight).
@@ -85,7 +90,12 @@ pub fn width(ui: &Ui, split: &Split<'_>, look: &Look) -> f32 {
         (12.0, 10.0)
     };
     let face = measure(widgets::body(look), split.face);
-    (1.0 + left + face + key + right + 1.0 + chevron_width(ui, look) + 1.0).ceil()
+    let chevron = if split.menu {
+        1.0 + chevron_width(ui, look)
+    } else {
+        0.0
+    };
+    (1.0 + left + face + key + right + chevron + 1.0).ceil()
 }
 
 /// Draws the split button in `rect`, and says which half was pressed.
@@ -99,12 +109,17 @@ pub fn show(
     palette: &Palette,
     locale: Locale,
 ) -> Option<Pressed> {
-    let chevron = Rect::from_min_max(
-        pos2(rect.right() - chevron_width(ui, look) - 1.0, rect.top()),
-        rect.max,
-    );
+    // With one mode the face takes it all, and the ▾'s place is nothing.
+    let chevron_left = if split.menu {
+        rect.right() - chevron_width(ui, look) - 1.0
+    } else {
+        rect.right()
+    };
+    let chevron = Rect::from_min_max(pos2(chevron_left, rect.top()), rect.max);
     let face = Rect::from_min_max(rect.min, pos2(chevron.left(), rect.bottom()));
-    keep_anchor(ui.ctx(), chevron);
+    if split.menu {
+        keep_anchor(ui.ctx(), chevron);
+    }
     // The ▾ with the face: a mode picked while neither can run would run
     // nothing, and change the face for later.
     let enabled = split.disabled.is_none();
@@ -114,10 +129,13 @@ pub fn show(
         Sense::hover()
     };
     let face_response = ui.interact(face, Id::unique(("explain-face", tab.0, id.0)), sense);
-    let chevron_response = ui.interact(chevron, Id::unique(("explain-menu", tab.0, id.0)), sense);
     face_response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, split.face));
-    let mode_name = look.label(&gettext(locale, "Explain mode"));
-    chevron_response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &mode_name));
+    let chevron_response = split.menu.then(|| {
+        let response = ui.interact(chevron, Id::unique(("explain-menu", tab.0, id.0)), sense);
+        let mode_name = look.label(&gettext(locale, "Explain mode"));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &mode_name));
+        response
+    });
     let painter = ui.painter();
     let corner: u8 = if look.terminal { 3 } else { 8 };
     let border = if look.terminal {
@@ -127,7 +145,12 @@ pub fn show(
     };
     let hover = |response: &Response| response.hovered() && !look.terminal;
     painter.rect_filled(rect, corner, palette.window);
-    for (half, response) in [(face, &face_response), (chevron, &chevron_response)] {
+    let halves = std::iter::once((face, &face_response)).chain(
+        chevron_response
+            .as_ref()
+            .map(|response| (chevron, response)),
+    );
+    for (half, response) in halves {
         if hover(response) {
             painter.rect_filled(half, corner, palette.panel);
         }
@@ -138,12 +161,14 @@ pub fn show(
         Stroke::new(widgets::hairline(ui), border),
         StrokeKind::Inside,
     );
-    widgets::vline(
-        ui,
-        chevron.left() + 0.5,
-        egui::Rangef::new(rect.top() + 1.0, rect.bottom() - 1.0),
-        border,
-    );
+    if split.menu {
+        widgets::vline(
+            ui,
+            chevron.left() + 0.5,
+            egui::Rangef::new(rect.top() + 1.0, rect.bottom() - 1.0),
+            border,
+        );
+    }
     let center = rect.center().y;
     let ink = match (enabled, look.terminal) {
         (false, _) => palette.dim,
@@ -164,7 +189,7 @@ pub fn show(
         let key_text = Text::one(look, widgets::secondary(look), key.as_str(), key_ink);
         widgets::paint_text(ui, x, center, key_text);
     }
-    if look.terminal {
+    if split.menu && look.terminal {
         let glyph_ink = if enabled {
             palette.secondary
         } else {
@@ -172,7 +197,7 @@ pub fn show(
         };
         let glyph = Text::one(look, TextRole::OBody, "▾", glyph_ink);
         widgets::paint_text(ui, chevron.left() + 7.0, center, glyph);
-    } else {
+    } else if split.menu {
         Icon::ChevronDown.image(palette.dim, 10.0).paint_at(
             ui,
             Rect::from_center_size(chevron.center(), vec2(10.0, 10.0)),
@@ -180,19 +205,13 @@ pub fn show(
     }
     let radius = if look.terminal { 0 } else { corner };
     focus::hint(ui, &face_response, face, focus::Ring::Outer { radius });
-    focus::hint(
-        ui,
-        &chevron_response,
-        chevron,
-        focus::Ring::Outer { radius },
-    );
-    let face_response = match split.disabled {
-        Some(reason) => face_response.on_hover_text(reason),
-        None => face_response.on_hover_text(gettext(locale, "Explain the statement at the cursor")),
-    };
+    if let Some(chevron_response) = &chevron_response {
+        focus::hint(ui, chevron_response, chevron, focus::Ring::Outer { radius });
+    }
+    let face_response = face_response.on_hover_text(split.disabled.unwrap_or(split.hover));
     if face_response.clicked() {
         Some(Pressed::Face)
-    } else if chevron_response.clicked() {
+    } else if chevron_response.is_some_and(|response| response.clicked()) {
         Some(Pressed::Menu)
     } else {
         None
