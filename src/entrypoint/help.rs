@@ -94,8 +94,7 @@ pub fn main(command: Option<&str>, json: bool) -> ExitCode {
             None => program_json(&cli),
             Some(_) => command_json(&found),
         };
-        println!("{document}");
-        return ExitCode::SUCCESS;
+        return shown(&format!("{document}\n"));
     }
     let shown = match command {
         None => cli.render_long_help(),
@@ -104,8 +103,25 @@ pub fn main(command: Option<&str>, json: bool) -> ExitCode {
             .bin_name(format!("tabletist {name}"))
             .render_long_help(),
     };
-    print!("{shown}");
-    ExitCode::SUCCESS
+    self::shown(&shown.to_string())
+}
+
+/// Writes `text` on stdout: a reader that went away is no failure, any
+/// other is said on stderr, as the other commands say it.
+fn shown(text: &str) -> ExitCode {
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    match stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(error) => crate::cli::failed(
+            crate::cli::Format::Table,
+            &crate::cli::Failed::new("internal", format!("could not write the help: {error}")),
+        ),
+    }
 }
 
 /// The whole program's help as JSON: its exit codes, then each command's.

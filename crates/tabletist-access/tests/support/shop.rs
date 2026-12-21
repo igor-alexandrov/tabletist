@@ -44,6 +44,7 @@ struct Inner {
     /// The reads that were begun at the database, and those that were
     /// awaited to their end.
     reads_begun: AtomicUsize,
+    opened: AtomicUsize,
     columns_listed: AtomicUsize,
     reads_ended: AtomicUsize,
 }
@@ -70,6 +71,7 @@ impl Shop {
                 comments: Mutex::default(),
                 database_times_out: AtomicBool::new(true),
                 reads_begun: AtomicUsize::new(0),
+                opened: AtomicUsize::new(0),
                 columns_listed: AtomicUsize::new(0),
                 reads_ended: AtomicUsize::new(0),
             }),
@@ -183,6 +185,11 @@ impl Shop {
         self.inner.columns_listed.load(Ordering::SeqCst)
     }
 
+    /// How many sessions were opened on the shop's database.
+    pub fn opened(&self) -> usize {
+        self.inner.opened.load(Ordering::SeqCst)
+    }
+
     pub fn reads_begun(&self) -> usize {
         self.inner.reads_begun.load(Ordering::SeqCst)
     }
@@ -201,6 +208,7 @@ impl Gateway for Shop {
     }
 
     async fn open(&self, id: &str, stop: &CancellationToken) -> Result<ShopSession, Failure> {
+        self.inner.opened.fetch_add(1, Ordering::SeqCst);
         let kept = {
             let connections = self.inner.connections.lock().unwrap();
             connections

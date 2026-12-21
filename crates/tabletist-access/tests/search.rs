@@ -346,6 +346,8 @@ async fn a_status_asks_no_database_and_is_not_logged() {
         }
     );
     assert!(entries(&log).await.is_empty());
+    // No database opened, so nothing read of one.
+    assert_eq!(shop.opened(), 0);
     assert_eq!(shop.reads_begun(), 0);
 }
 
@@ -420,4 +422,20 @@ async fn a_view_over_a_dropped_table_does_not_stop_a_search() {
     // The view is still a name to find; its columns are not to be had.
     let found = searched(&shop, asked("stale")).await.unwrap();
     assert_eq!(names(&found), ["main.stale_names (view)"]);
+}
+
+#[tokio::test]
+async fn spaces_around_a_pattern_are_part_of_it() {
+    let shop = Shop::new();
+    shop.change(r#"CREATE TABLE "gift order" (id INTEGER); CREATE TABLE ordered (id INTEGER);"#);
+    let found = searched(
+        &shop,
+        Asked {
+            kind: Some(Kind::Table),
+            ..asked(" order")
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(names(&found), ["main.gift order (table)"]);
 }

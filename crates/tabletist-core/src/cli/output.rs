@@ -405,8 +405,9 @@ fn found_out(
     let mut caveats = Vec::new();
     if found.truncated {
         caveats.push(
-            "More matched than the limit: narrow the pattern, name a --schema, or raise \
-             --limit."
+            "There may be more matches than these: more matched than --limit, or a schema \
+             had more names than one listing reads. Narrow the pattern, name a --schema, \
+             or raise --limit."
                 .to_owned(),
         );
     }

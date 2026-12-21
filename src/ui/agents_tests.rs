@@ -2839,3 +2839,14 @@ fn the_held_bar_writes_a_braced_connection_name_as_it_is() {
     harness.settle();
     assert!(harness.has(&said));
 }
+
+/// A connection whose name starts with `-` is named past `--`, so the
+/// command does not read it as an option.
+#[test]
+fn a_name_read_as_an_option_comes_after_the_options() {
+    crate::endpoint::command_line();
+    let command = crate::ui::agents::command_for("-Production").unwrap();
+    assert!(command.ends_with(" tables -- -Production"), "{command}");
+    let command = crate::ui::agents::command_for("Production").unwrap();
+    assert!(command.ends_with(" tables Production"), "{command}");
+}

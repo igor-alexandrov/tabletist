@@ -6856,6 +6856,7 @@ impl App {
     /// Tells the backend what agents may use, and starts or stops the
     /// server, after what agents may do changed.
     fn agents_changed(&mut self, was_on: bool) {
+        self.forget_cli_test(was_on);
         if !self.serves_agents {
             return;
         }
@@ -6864,6 +6865,17 @@ impl App {
             (false, true) => self.start_agents(),
             (true, false) => self.backend.send(Command::Agents(AgentsCommand::Stop)),
             _ => {}
+        }
+    }
+
+    /// Forgets what Test command line found, or is finding, where access
+    /// is no longer as it was, `was_on`, however it changed: the switch,
+    /// the settings file, or an answer to what was held.
+    fn forget_cli_test(&mut self, was_on: bool) {
+        if was_on != self.agents_on()
+            && let Some(Dialog::Settings(dialog)) = &mut self.dialog
+        {
+            dialog.cli_test = crate::model::CliTest::Untested;
         }
     }
 
@@ -7233,6 +7245,7 @@ impl App {
             self.notice = Some(crate::managed::AGENTS_NOT_ALLOWED.into());
         }
         self.check_agents();
+        self.forget_cli_test(was_on);
         if self.serves_agents {
             match (was_on, self.agents_on()) {
                 (false, true) => self.start_agents(),

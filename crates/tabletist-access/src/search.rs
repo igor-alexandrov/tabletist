@@ -153,7 +153,9 @@ pub async fn search<G: Gateway>(
             ),
         ));
     }
-    let pattern = asked.pattern.trim().to_lowercase();
+    // As it is, spaces and all: the pattern is literal. Only one of nothing
+    // but spaces is refused, as empty.
+    let pattern = asked.pattern.to_lowercase();
     let wants = |kind: Kind| asked.kind.is_none_or(|asked| asked == kind);
     let columns_wanted = wants(Kind::Column);
     let found = discover(gateway, stop, listed, async |session, hidden| {

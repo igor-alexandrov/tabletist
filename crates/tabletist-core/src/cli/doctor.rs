@@ -324,10 +324,17 @@ pub fn main(format: Format, places: Places) -> ExitCode {
         Format::Table | Format::Csv => text(&report),
     };
     let mut stdout = std::io::stdout().lock();
-    // A reader that went away is no failure.
-    let _ = writeln!(stdout, "{written}");
-    let _ = stdout.flush();
-    ExitCode::from(report.status.exit_code())
+    match writeln!(stdout, "{written}").and_then(|()| stdout.flush()) {
+        Ok(()) => ExitCode::from(report.status.exit_code()),
+        // A reader that went away is no failure.
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+            ExitCode::from(report.status.exit_code())
+        }
+        Err(error) => super::failed(
+            format,
+            &Failed::new("internal", format!("could not write the report: {error}")),
+        ),
+    }
 }
 
 #[cfg(test)]

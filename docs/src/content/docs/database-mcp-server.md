@@ -48,7 +48,8 @@ choose **All connections** and look for `list_connections`,
 Set **Returns** to **Off** and ask it to list connections again.
 The sample should disappear.
 
-The same exercise works with no MCP server: ask an agent that runs
+Set **Returns** back to **Read**. The same exercise works with no MCP
+server: ask an agent that runs
 shell commands to use `tabletist connections`, `tabletist describe` and
 `tabletist query`, or run them yourself, with the connection's name as
 `tabletist connections` lists it:

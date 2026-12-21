@@ -24,7 +24,13 @@ pub fn command_for(connection: &str) -> Option<String> {
     let word = &crate::endpoint::command_line_ready()?.word;
     let connection =
         crate::endpoint::shell_argument(connection).unwrap_or_else(|| "<connection>".to_owned());
-    Some(format!("{word} tables {connection}"))
+    // A name that starts with `-` comes after `--`, so it is not an option.
+    let past_options = if connection.starts_with('-') {
+        "-- "
+    } else {
+        ""
+    };
+    Some(format!("{word} tables {past_options}{connection}"))
 }
 
 /// Puts the command that tries the command line on `connection` on the
@@ -2303,6 +2309,13 @@ fn log_detail(entry: &tabletist_access::Entry, locale: crate::i18n::Locale) -> S
                     tables,
                 ));
             }
+            // Names found, not rows.
+            ("search_schema", Some(found)) => {
+                said.push(count(
+                    ngettext(locale, "{n} match", "{n} matches", found),
+                    found,
+                ));
+            }
             (_, Some(rows)) => {
                 let mut returned = count(ngettext(locale, "{n} row", "{n} rows", rows), rows);
                 if let Some(columns) = entry.columns {
@@ -2469,6 +2482,14 @@ fn ended(
                 }
                 said
             }
+            ("search_schema", Some(found)) => format!(
+                "{} · {}",
+                count(ngettext(locale, "{n} match", "{n} matches", found), found),
+                crate::i18n::numbers::millis(
+                    locale,
+                    u64::try_from(call.took.as_millis()).unwrap_or(u64::MAX)
+                )
+            ),
             (_, Some(rows)) => format!(
                 "{} · {}",
                 count(ngettext(locale, "{n} row", "{n} rows", rows), rows),
@@ -2495,6 +2516,47 @@ fn ended(
 
 #[cfg(test)]
 mod tests {
+    /// A search's summaries count the names it found, and a query's the
+    /// rows it returned.
+    #[test]
+    fn a_search_is_summed_up_in_matches_and_a_query_in_rows() {
+        let locale = crate::i18n::Locale::default();
+        let entry = |tool: &str| tabletist_access::Entry {
+            tool: tool.into(),
+            result: "ok".into(),
+            rows: Some(4),
+            took_ms: Some(7),
+            ..tabletist_access::Entry::default()
+        };
+        let said = super::log_detail(&entry("search_schema"), locale);
+        assert!(
+            said.contains("4 matches") && !said.contains("row"),
+            "{said}"
+        );
+        let said = super::log_detail(&entry("run_query"), locale);
+        assert!(said.contains("4 rows returned"), "{said}");
+        let call = |tool: &str| tabletist_access::Call {
+            at: std::time::SystemTime::UNIX_EPOCH,
+            session: String::new(),
+            agent: String::new(),
+            connection: None,
+            tool: tool.into(),
+            statement: false,
+            logged: None,
+            request: None,
+            result: "ok".into(),
+            message: None,
+            rows: Some(4),
+            columns: None,
+            took: std::time::Duration::from_millis(7),
+        };
+        let palette = super::Palette::dark();
+        let (said, _) = super::ended(&call("search_schema"), &palette, locale);
+        assert!(said.starts_with("4 matches · "), "{said}");
+        let (said, _) = super::ended(&call("run_query"), &palette, locale);
+        assert!(said.starts_with("4 rows · "), "{said}");
+    }
+
     /// Where agents cannot reach the app, nothing of them shows: no entry,
     /// and no tab.
     #[cfg(not(any(unix, windows)))]

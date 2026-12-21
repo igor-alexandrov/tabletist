@@ -133,6 +133,24 @@ impl Drop for InterruptOnDrop {
     }
 }
 
+/// Sets its flag when dropped, unless disarmed: a call whose caller went
+/// away, for work that runs statement after statement.
+struct SetOnDrop(Option<Arc<std::sync::atomic::AtomicBool>>);
+
+impl SetOnDrop {
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        if let Some(flag) = self.0.take() {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 /// Whether the session still refuses writes. The authorizer denies a
 /// script every way of turning `query_only` off; this is the check behind
 /// it, since on a writable handle nothing else would stop the script's next
@@ -1253,48 +1271,62 @@ impl Adapter for Conn {
             crate::Dialect::Sqlite.quote_ident(schema)
         );
         let schema = schema.to_owned();
-        self.run(move |connection| {
-            let relations = connection
-                .prepare(&names)
-                .and_then(|mut statement| {
-                    statement
-                        .query_map([], |row| row.get::<_, String>(0))?
-                        .collect::<std::result::Result<Vec<_>, _>>()
-                })
-                .map_err(map_error)?;
-            let mut statement = connection
-                .prepare(
-                    "SELECT name, type FROM pragma_table_xinfo(?1, ?2) \
-                     WHERE hidden <> 1 ORDER BY cid",
-                )
-                .map_err(map_error)?;
-            let mut columns = Vec::new();
-            for relation in relations {
-                let read = statement
-                    .query_map([relation.as_str(), schema.as_str()], |row| {
-                        Ok((text(row, 0)?, text(row, 1)?))
+        // SQLite forgets an interrupt that comes between two statements: a
+        // caller that went away is seen before each relation's.
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let on_drop = SetOnDrop(Some(Arc::clone(&stopped)));
+        let listed = self
+            .run(move |connection| {
+                // A name's bytes as SQLite gave them, to find its columns by:
+                // one that is not UTF-8 would find none once replaced.
+                let relations = connection
+                    .prepare(&names)
+                    .and_then(|mut statement| {
+                        statement
+                            .query_map([], |row| {
+                                Ok((row.get_ref(0)?.as_bytes()?.to_vec(), text(row, 0)?))
+                            })?
+                            .collect::<std::result::Result<Vec<_>, _>>()
                     })
-                    .and_then(|rows| rows.collect::<std::result::Result<Vec<_>, _>>());
-                let read = match read.map_err(map_error) {
-                    Ok(read) => read,
-                    // A stop is the call's, not the relation's.
-                    Err(Error::Cancelled) => return Err(Error::Cancelled),
-                    Err(_) => continue,
-                };
-                for (name, type_name) in read {
-                    if columns.len() == MAX_COLUMNS_LISTED as usize {
-                        return Ok(Some(columns));
+                    .map_err(map_error)?;
+                let mut statement = connection
+                    .prepare(
+                        "SELECT name, type FROM pragma_table_xinfo(?1, ?2) \
+                         WHERE hidden <> 1 ORDER BY cid",
+                    )
+                    .map_err(map_error)?;
+                let mut columns = Vec::new();
+                for (bytes, relation) in relations {
+                    if stopped.load(std::sync::atomic::Ordering::Relaxed) {
+                        return Err(Error::Cancelled);
                     }
-                    columns.push(ColumnEntry {
-                        table: relation.clone(),
-                        name,
-                        type_name,
-                    });
+                    let read = statement
+                        .query_map(rusqlite::params![bytes, schema], |row| {
+                            Ok((text(row, 0)?, text(row, 1)?))
+                        })
+                        .and_then(|rows| rows.collect::<std::result::Result<Vec<_>, _>>());
+                    let read = match read.map_err(map_error) {
+                        Ok(read) => read,
+                        // A stop is the call's, not the relation's.
+                        Err(Error::Cancelled) => return Err(Error::Cancelled),
+                        Err(_) => continue,
+                    };
+                    for (name, type_name) in read {
+                        if columns.len() == MAX_COLUMNS_LISTED as usize {
+                            return Ok(Some(columns));
+                        }
+                        columns.push(ColumnEntry {
+                            table: relation.clone(),
+                            name,
+                            type_name,
+                        });
+                    }
                 }
-            }
-            Ok(Some(columns))
-        })
-        .await
+                Ok(Some(columns))
+            })
+            .await;
+        on_drop.disarm();
+        listed
     }
 
     async fn describe(&self, object: &ObjectRef) -> Result<Structure> {

@@ -96,16 +96,23 @@ fn commands() -> Vec<String> {
 fn commands_in(text: &str) -> Vec<String> {
     let mut commands = Vec::new();
     let mut in_block = false;
-    let mut in_document = false;
+    // The word that ends the here-document being read, if one is.
+    let mut in_document: Option<String> = None;
     let mut pending = String::new();
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with("```") {
             in_block = line == "```sh";
-            in_document = false;
+            in_document = None;
             continue;
         }
-        if !in_block || in_document {
+        if !in_block {
+            continue;
+        }
+        if let Some(end) = &in_document {
+            if line == end {
+                in_document = None;
+            }
             continue;
         }
         let (line, continued) = match line.strip_suffix('\\') {
@@ -119,15 +126,40 @@ fn commands_in(text: &str) -> Vec<String> {
         }
         let mut command = pending.trim().to_owned();
         pending.clear();
-        if let Some((before, _)) = command.split_once("<<") {
+        if let Some((before, after)) = command.split_once("<<") {
+            let end = after
+                .trim()
+                .trim_start_matches('-')
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .trim_matches(['\'', '"']);
+            in_document = Some(end.to_owned());
             command = before.trim().to_owned();
-            in_document = true;
         }
         if let Some(command) = program_part(&command) {
             commands.push(command);
         }
     }
     commands
+}
+
+#[test]
+fn a_here_document_is_left_out_and_what_follows_it_is_read() {
+    let text = "```sh\n\
+                tabletist query Bookshop --stdin --format json <<'SQL'\n\
+                SELECT 1\n\
+                tabletist not-in-the-document\n\
+                SQL\n\
+                tabletist describe Bookshop orders\n\
+                ```\n";
+    assert_eq!(
+        commands_in(text),
+        [
+            "tabletist query Bookshop --stdin --format json",
+            "tabletist describe Bookshop orders"
+        ]
+    );
 }
 
 #[test]

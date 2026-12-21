@@ -728,6 +728,35 @@ fn help_as_json_needs_no_app() {
     assert!(String::from_utf8_lossy(&mcp.stdout).contains("Tabletist MCP is deprecated"));
 }
 
+/// A connection named with a leading `-` is read as one past `--`: the
+/// command goes on to look for the app (3), and is no usage error (2).
+#[test]
+fn a_connection_named_like_an_option_is_taken_past_the_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let statement = dir.path().join("statement.sql");
+    std::fs::write(&statement, "SELECT 1").unwrap();
+    for args in [
+        &["tables", "--", "-Production"][..],
+        &["describe", "--", "-Production", "orders"],
+        &["query", "--stdin", "--", "-Production"],
+    ] {
+        let output = tabletist()
+            .args(&args[..1])
+            .arg("--endpoint")
+            .arg(dir.path().join("run"))
+            .args(&args[1..])
+            .stdin(std::fs::File::open(&statement).unwrap())
+            .output()
+            .expect("run tabletist");
+        assert_eq!(
+            output.status.code(),
+            Some(3),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
 /// Doctor with the app closed: what to do, and exit 3, opening nothing.
 #[test]
 fn the_doctor_runs_with_the_app_closed() {

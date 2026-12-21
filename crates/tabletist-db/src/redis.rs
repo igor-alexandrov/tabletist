@@ -1090,8 +1090,9 @@ impl Adapter for Conn {
         Err(Error::Unsupported(NO_SQL))
     }
 
+    /// None: Redis has no columns to list, and nothing is sent.
     async fn list_columns(&self, _schema: &str) -> Result<Option<Vec<ColumnEntry>>> {
-        Err(Error::Unsupported(NO_SQL))
+        Ok(None)
     }
 
     async fn describe(&self, _object: &ObjectRef) -> Result<Structure> {

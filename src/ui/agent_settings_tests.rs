@@ -425,6 +425,51 @@ fn the_backend_answer_reaches_only_a_settings_window_that_waits() {
         cli_test(&harness),
         crate::model::CliTest::Tested(CliTested::AccessOff)
     );
+    // An edit of the settings file that leaves access as it is keeps it.
+    let mut settings = harness.app.settings.clone();
+    settings.mcp_log_days = settings.mcp_log_days.saturating_add(1);
+    harness.app.apply_settings(settings);
+    assert_eq!(
+        cli_test(&harness),
+        crate::model::CliTest::Tested(CliTested::AccessOff)
+    );
+    // One that turns access off forgets what was found, and a test still
+    // running. (One that turns it on is held until the person answers.)
+    let off_in_the_file = |harness: &mut Harness| {
+        let mut settings = harness.app.settings.clone();
+        settings.mcp_enabled = false;
+        harness.app.apply_settings(settings);
+    };
+    harness
+        .app
+        .apply(Action::SetOption(crate::settings::OptionValue::AgentsOn(
+            true,
+        )));
+    harness.app.apply(Action::TestCli);
+    harness
+        .app
+        .apply(Action::Backend(Event::Agents(AgentsEvent::CliTested {
+            tested: CliTested::Ready { connections: 1 },
+            on: true,
+        })));
+    assert_eq!(
+        cli_test(&harness),
+        crate::model::CliTest::Tested(CliTested::Ready { connections: 1 })
+    );
+    off_in_the_file(&mut harness);
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Untested);
+    harness
+        .app
+        .apply(Action::SetOption(crate::settings::OptionValue::AgentsOn(
+            true,
+        )));
+    harness.app.apply(Action::TestCli);
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Testing);
+    off_in_the_file(&mut harness);
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Untested);
+    // Not stuck: the next test is asked.
+    harness.app.apply(Action::TestCli);
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Testing);
 }
 
 #[test]

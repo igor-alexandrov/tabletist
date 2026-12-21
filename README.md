@@ -51,7 +51,8 @@ temporary SQLite database and leaves your saved connections alone.
   connections to share, set limits and inspect the
   [log of calls](https://igor.works/tabletist/agents/). Agents and scripts
   read them with the command line: `tabletist search Bookshop customer`,
-  `tabletist describe`, `tabletist query Bookshop --stdin --format json`,
+  `tabletist describe Bookshop orders`,
+  `tabletist query Bookshop --stdin --format json`,
   through the running app and with its read-only limits. See the
   [command line](https://igor.works/tabletist/command-line/), and the
   [skill](skills/tabletist/SKILL.md) for Claude Code and Codex. The MCP

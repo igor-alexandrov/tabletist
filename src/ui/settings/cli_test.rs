@@ -178,12 +178,20 @@ pub(super) fn quoted(name: &str) -> String {
 }
 
 /// The commands the pane shows: on `example`, the first connection open
-/// to programmatic access, or a placeholder.
+/// to programmatic access, or a placeholder. A name that starts with `-`
+/// comes after `--`, past the options, so it is not read as one.
 pub(super) fn commands(word: &str, example: Option<&str>) -> String {
     let connection = example.map_or_else(|| "<connection>".to_owned(), quoted);
-    format!(
-        "{word} connections\n{word} describe {connection} <table>\n{word} query {connection} --stdin"
-    )
+    match connection.starts_with('-') {
+        true => format!(
+            "{word} connections\n{word} describe -- {connection} <table>\n\
+             {word} query --stdin -- {connection}"
+        ),
+        false => format!(
+            "{word} connections\n{word} describe {connection} <table>\n\
+             {word} query {connection} --stdin"
+        ),
+    }
 }
 
 /// Puts the agent instructions on the clipboard, naming the program as
@@ -213,8 +221,24 @@ mod tests {
         assert!(shown.lines().all(|line| line.starts_with(path)), "{shown}");
         assert!(shown.contains("query <connection> --stdin"));
         assert_eq!(quoted("Bookshop"), "Bookshop");
+        // A name read as an option otherwise comes after `--`.
+        let shown = commands("tabletist", Some("-Production"));
+        assert_eq!(
+            shown.lines().skip(1).collect::<Vec<_>>(),
+            [
+                "tabletist describe -- -Production <table>",
+                "tabletist query --stdin -- -Production"
+            ]
+        );
         match cfg!(windows) {
-            true => assert_eq!(quoted("a \"b\""), r#""a \"b\"""#),
+            // What PowerShell, the Command Prompt or a program's reading
+            // of its arguments would change is not written at all.
+            true => {
+                assert_eq!(quoted("a \"b\""), "<connection>");
+                assert_eq!(quoted("Prod $env:USERNAME"), "<connection>");
+                assert_eq!(quoted("Sales %USERPROFILE%"), "<connection>");
+                assert_eq!(quoted("Bookshop · dev"), "\"Bookshop · dev\"");
+            }
             // Nothing in single quotes is expanded, and a quote of the name
             // ends them, is written as it is, and opens them again.
             false => {
