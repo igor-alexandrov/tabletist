@@ -104,4 +104,91 @@ alone.
 
 ## Outcome
 
-Written when the work is done.
+Done in nine commits on `claude/tabletist-mcp-deprecation-6edd41`,
+rebased on main at `114c746f`. The departures from the spec are listed
+in its "As built" section.
+
+### Architecture
+
+- `crates/tabletist-access` holds programmatic access: requests,
+  answers, checks, limits, sessions, stops, the log of calls, refusals,
+  search and the command line's wire protocol (revision 2 adds Search
+  and Status; an answer without a revision is 1).
+- `crates/tabletist-mcp` is an adapter over access: `adapter.rs`,
+  `protocol.rs` and `tools.rs`. Only `protocol.rs` names rmcp's types.
+- `tabletist-core` names `tabletist_mcp` in one line of the listener's
+  MCP arm (`backend/agents/listen.rs`), and in its own unit tests.
+- `tabletist-access/tests/interface.rs` checks that access names no
+  `rmcp`, `tabletist_mcp`, `tabletist_core` or egui;
+  `tabletist-core/tests/legacy_mcp.rs` that only the listener names
+  `tabletist_mcp`, that the command line and the endpoint name neither
+  it nor the relay, and that core does not depend on rmcp.
+  The secret-isolation tests (`tests/secrets.rs` in both crates) are
+  kept.
+
+### Remaining MCP dependencies
+
+- The `tabletist-mcp` crate, with `rmcp`.
+- The listener's MCP arm and the handshake's `Answer::Ok`.
+- `src/relay.rs` and `Sub::Mcp` (`tabletist mcp`).
+- Settings › Agents › Legacy integrations.
+- The docs pages `database-mcp-server` and `mcp-migration`, and the MCP
+  sections of `agents`.
+- Kept names (persisted, so not renamed): `[mcp]` in `settings.toml`,
+  `mcp.sock`, `mcp.key`, `mcp.lock`, `mcp.pipe`, the pipe prefix
+  `tabletist-mcp-`, and the log's `transport` value `stdio`.
+
+The spec's "Removing MCP later" is the checklist.
+
+### Verification (Linux x86_64, 2026-12-21)
+
+- `cargo fmt --all --check`: clean.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings`:
+  clean.
+- `RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --no-deps`:
+  clean.
+- `cargo test --locked --workspace --all-targets --no-fail-fast`:
+  7,054 passed, 22 ignored, 1 failed: `tabletist-db`'s
+  `redis.rs` probe, because the local Redis is Valkey, which names
+  itself so (it fails on main here too; CI's Redis passes it).
+- Database suites: MariaDB 11 (port 53307) ran the CI job's set,
+  1,199 passed in `tabletist-db` and 43 in core's `backend::agents`. PostgreSQL and MySQL 8 were not running here: their
+  tests skipped, CI runs them.
+- `assets/i18n/update.sh --check`: clean, 3,013 messages, Russian and
+  Brazilian Portuguese complete (pt-BR wants a native reader).
+- `cd docs && npm run check`: 35 pages, links valid, moved anchors
+  valid.
+- Headless UI tests run the Agents pane in all four looks (macOS,
+  Windows, Linux Classic, Omarchy). Throwaway shots of the pane were
+  looked at by eye in the macOS light and Omarchy dark looks, and are
+  not committed.
+- Not built here: Windows and macOS. The Windows `.com` lookup and the
+  quoting of paths with spaces are unit-tested on every platform.
+
+### Performance
+
+`measure_the_command_line`, release builds, 30 runs after a warm-up,
+medians (p90), Phase 1 at `7aa0ca4c` beside this branch:
+
+| Command | Phase 1 | Phase 1.5 |
+| --- | --- | --- |
+| `tabletist --version` | 1.6 ms (1.9) | 1.5 ms (1.9) |
+| `connections --format json` | 2.2 ms (2.3) | 2.2 ms (2.6) |
+| `describe books --format json` | 2.4 ms (2.6) | 2.4 ms (2.6) |
+| `query count(*) --format json` | 2.4 ms (2.7) | 2.2 ms (2.7) |
+| `query` 500 rows `--format csv` | 3.0 ms (3.2) | 3.1 ms (3.5) |
+| `mcp`: initialize + `run_query` | 2.4 ms (3.7) | 2.3 ms (2.5) |
+
+No change beyond noise. New: `help --json` 1.9 ms, `help query --json`
+1.7 ms (`--help` 1.6 ms), with no app. `doctor` with the app closed
+takes 509 ms: it waits the 500 ms every command waits for an app that
+is starting (`REACH_TIME`, unchanged from Phase 1). A search over 2,000
+SQLite tables lists columns once (`tabletist-access/tests/search.rs`).
+
+### Limitations
+
+- `--type column` is refused on Files (DuckDB) and BigQuery connections,
+  which list no columns together.
+- Test command line runs the program the app found (`PATH`, else its own
+  path); a shell with another `PATH` may find another.
+- The skill is installed by hand; nothing downloads or updates it.
