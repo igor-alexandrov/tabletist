@@ -3139,10 +3139,10 @@ impl App {
             Action::ResetChangedRow(row) => self.reset_changed_row(row),
             Action::UndoChangedRow(row) => self.undo_changed_row(row),
             Action::SetOption(value) => {
-                // What Test command line found is of the switch as it was.
+                // What Test command line found, or will find, is of the
+                // switch as it was: a test still running is not waited for.
                 if let (crate::settings::OptionValue::AgentsOn(_), Some(Dialog::Settings(dialog))) =
                     (&value, &mut self.dialog)
-                    && dialog.cli_test != crate::model::CliTest::Testing
                 {
                     dialog.cli_test = crate::model::CliTest::Untested;
                 }
@@ -5976,10 +5976,13 @@ impl App {
                 }
                 AgentsEvent::LogRead { asked, page } => self.agents_log_read(asked, page),
                 AgentsEvent::Reviewed => self.reviewed(),
-                // For the Settings window that asked, while it waits.
-                AgentsEvent::CliTested(tested) => {
+                // For the Settings window that asked, while it waits, and of
+                // the switch as it is now.
+                AgentsEvent::CliTested { tested, on } => {
+                    let now = self.agents_on();
                     if let Some(Dialog::Settings(dialog)) = &mut self.dialog
                         && dialog.cli_test == crate::model::CliTest::Testing
+                        && on == now
                     {
                         dialog.cli_test = crate::model::CliTest::Tested(tested);
                     }

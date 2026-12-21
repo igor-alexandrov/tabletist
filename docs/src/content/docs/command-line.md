@@ -177,7 +177,7 @@ tables and views only, and the answer says so.
 | Field | What it is |
 | --- | --- |
 | `matches` | Each match's `schema`, `table` and `kind` (`table`, `view`, `materialized view` or `column`); for a column its `column` and its `type`, and `masked: true` for a masked one |
-| `truncated` | Whether more matched than the limit |
+| `truncated` | Whether matches may have been left out: more matched than the limit, or a schema had more tables (10,000) or columns (100,000) than one listing reads |
 | `schemas_left_out` | Whether some schemas were not searched: name one with `--schema` |
 | `columns` | `searched`, `not_asked` (with `--type table` or `view`), or `not_supported` on an engine that lists no columns |
 
@@ -240,7 +240,7 @@ tabletist doctor
 tabletist doctor --format json
 ```
 
-`doctor` says whether the command line can work, and if not, what to do.
+`doctor` (with `--format table` or `json`) says whether the command line can work, and if not, what to do.
 It runs with Tabletist closed too. It reads Tabletist's settings, never
 writes them, asks the running app how it is, and opens no database: it
 runs no query, and makes no request to the network.

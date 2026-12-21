@@ -348,3 +348,53 @@ async fn a_status_asks_no_database_and_is_not_logged() {
     assert!(entries(&log).await.is_empty());
     assert_eq!(shop.reads_begun(), 0);
 }
+
+#[tokio::test]
+async fn generated_columns_are_found_as_a_description_lists_them() {
+    let shop = Shop::new();
+    shop.change(
+        "CREATE TABLE gift_cards (id INTEGER PRIMARY KEY, face REAL, \
+         face_with_tax REAL GENERATED ALWAYS AS (face * 1.2) STORED, \
+         face_label TEXT GENERATED ALWAYS AS ('$' || face) VIRTUAL);",
+    );
+    let found = searched(
+        &shop,
+        Asked {
+            kind: Some(Kind::Column),
+            ..asked("face_")
+        },
+    )
+    .await
+    .unwrap();
+    let mut columns: Vec<_> = found
+        .matches
+        .iter()
+        .filter_map(|found| found.column.as_deref())
+        .collect();
+    columns.sort_unstable();
+    assert_eq!(columns, ["face_label", "face_with_tax"]);
+}
+
+#[tokio::test]
+async fn a_schema_past_the_listing_bound_says_the_search_may_be_cut() {
+    let shop = Shop::new();
+    let mut sql = String::from("BEGIN;\n");
+    for table in 0..tabletist_db::MAX_LISTED {
+        sql.push_str(&format!("CREATE TABLE crate_{table:05} (id INTEGER);\n"));
+    }
+    sql.push_str("COMMIT;\n");
+    shop.change(&sql);
+    let found = searched(
+        &shop,
+        Asked {
+            kind: Some(Kind::Table),
+            ..asked("no such name")
+        },
+    )
+    .await
+    .unwrap();
+    // Nothing found among the tables listed, but the listing stopped at
+    // its bound: what it left out may have matched.
+    assert!(found.matches.is_empty());
+    assert!(found.truncated);
+}

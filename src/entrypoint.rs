@@ -144,8 +144,12 @@ pub enum Sub {
     /// Check that the command line can read through the running Tabletist, and say what to do where it cannot.
     #[command(after_help = help::DOCTOR_AFTER)]
     Doctor {
-        #[command(flatten)]
-        common: Common,
+        /// How to write the report. Default: table on a terminal, json otherwise.
+        #[arg(long, value_enum)]
+        format: Option<ReportFormat>,
+        /// The folder of the app's socket and key, for tests.
+        #[arg(long, hide = true)]
+        endpoint: Option<PathBuf>,
     },
     /// Print a shell's completion script for these commands.
     Completions {
@@ -200,6 +204,22 @@ pub enum FormatArg {
     Csv,
 }
 
+/// `doctor`'s `--format`: a report is one object, or lines for a person.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ReportFormat {
+    Table,
+    Json,
+}
+
+impl From<ReportFormat> for crate::cli::Format {
+    fn from(format: ReportFormat) -> Self {
+        match format {
+            ReportFormat::Table => Self::Table,
+            ReportFormat::Json => Self::Json,
+        }
+    }
+}
+
 impl From<FormatArg> for crate::cli::Format {
     fn from(format: FormatArg) -> Self {
         match format {
@@ -245,13 +265,13 @@ fn command(sub: Sub) -> std::process::ExitCode {
             return crate::relay::main(endpoint);
         }
         Sub::Help { command, json } => return help::main(command.as_deref(), json),
-        Sub::Doctor { common } => {
-            let format = common.format.map(Into::into).unwrap_or_else(|| {
+        Sub::Doctor { format, endpoint } => {
+            let format = format.map(Into::into).unwrap_or_else(|| {
                 use std::io::IsTerminal;
                 crate::cli::Format::default_for(std::io::stdout().is_terminal())
             });
             let mut places = crate::cli::doctor::Places::discover();
-            if let Some(endpoint) = common.endpoint {
+            if let Some(endpoint) = endpoint {
                 places.endpoint = endpoint;
             }
             return crate::cli::doctor::main(format, places);

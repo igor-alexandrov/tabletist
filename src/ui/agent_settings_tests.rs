@@ -331,7 +331,7 @@ fn test_command_line_asks_the_backend_and_says_what_it_found() {
         // Pressed again while it runs: still the one test.
         harness.app.apply(Action::TestCli);
         assert_eq!(tests_asked(&harness), 1, "{name}");
-        let found = |tested| Event::Agents(AgentsEvent::CliTested(tested));
+        let found = |tested| Event::Agents(AgentsEvent::CliTested { tested, on: true });
         harness
             .app
             .apply(Action::Backend(found(CliTested::Ready { connections: 1 })));
@@ -382,13 +382,49 @@ fn the_backend_answer_reaches_only_a_settings_window_that_waits() {
     // Nothing asked: an answer is nothing.
     harness
         .app
-        .apply(Action::Backend(Event::Agents(AgentsEvent::CliTested(
-            CliTested::NoConnections,
-        ))));
-    let Some(crate::model::Dialog::Settings(dialog)) = &harness.app.dialog else {
-        panic!("Settings is open");
+        .apply(Action::Backend(Event::Agents(AgentsEvent::CliTested {
+            tested: CliTested::NoConnections,
+            on: true,
+        })));
+    let cli_test = |harness: &Harness| match &harness.app.dialog {
+        Some(crate::model::Dialog::Settings(dialog)) => dialog.cli_test.clone(),
+        _ => panic!("Settings is open"),
     };
-    assert_eq!(dialog.cli_test, crate::model::CliTest::Untested);
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Untested);
+    // The switch turned while a test runs: the test is not waited for, and
+    // what it finds of the switch as it was is dropped.
+    harness
+        .app
+        .apply(Action::SetOption(crate::settings::OptionValue::AgentsOn(
+            true,
+        )));
+    harness.app.apply(Action::TestCli);
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Testing);
+    harness
+        .app
+        .apply(Action::SetOption(crate::settings::OptionValue::AgentsOn(
+            false,
+        )));
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Untested);
+    harness.app.apply(Action::TestCli);
+    harness
+        .app
+        .apply(Action::Backend(Event::Agents(AgentsEvent::CliTested {
+            tested: CliTested::Ready { connections: 1 },
+            on: true,
+        })));
+    assert_eq!(cli_test(&harness), crate::model::CliTest::Testing);
+    // Its own answer, of the switch as it is, lands.
+    harness
+        .app
+        .apply(Action::Backend(Event::Agents(AgentsEvent::CliTested {
+            tested: CliTested::AccessOff,
+            on: false,
+        })));
+    assert_eq!(
+        cli_test(&harness),
+        crate::model::CliTest::Tested(CliTested::AccessOff)
+    );
 }
 
 #[test]

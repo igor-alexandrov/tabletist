@@ -14,7 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 use tabletist_db::agent::system_schema;
-use tabletist_db::{Error, MAX_COLUMNS_LISTED};
+use tabletist_db::{Error, MAX_COLUMNS_LISTED, MAX_LISTED};
 
 use crate::gateway::{Gateway, Listed, Schemas, Session};
 use crate::operations::{discover, kind, type_of};
@@ -182,12 +182,18 @@ pub async fn search<G: Gateway>(
             if stop.token().is_cancelled() {
                 return Err(Error::Cancelled.into());
             }
-            let objects: Vec<_> = session
-                .objects(schema)
-                .await?
+            let listed = session.objects(schema).await?;
+            // The engine's bound on a schema's tables and views, reached,
+            // hidden ones counted: those it left out may have matched.
+            if listed.len() >= MAX_LISTED as usize {
+                truncated = true;
+            }
+            let objects: Vec<_> = listed
                 .into_iter()
                 .filter(|object| !hidden.hides(schema, &object.name))
                 .collect();
+            let searchable: std::collections::HashSet<&str> =
+                objects.iter().map(|object| object.name.as_str()).collect();
             for object in &objects {
                 let found = match object.kind {
                     tabletist_db::ObjectKind::Table => Kind::Table,
@@ -216,14 +222,15 @@ pub async fn search<G: Gateway>(
             let Some(columns) = session.columns(schema).await? else {
                 continue;
             };
-            // The engine's bound on a schema's columns, reached: what it
-            // left out may have matched.
+            // The engine's bound on a schema's columns, reached: the listing
+            // may stop inside a table, and what it left out may have matched.
+            // Which it did cannot be told, so the answer says it may be cut.
             if columns.len() >= MAX_COLUMNS_LISTED as usize {
                 truncated = true;
             }
             for column in columns {
                 // Only of the tables and views listed, and not hidden.
-                if !objects.iter().any(|object| object.name == column.table) {
+                if !searchable.contains(column.table.as_str()) {
                     continue;
                 }
                 if !holds(&column.name, &pattern) {

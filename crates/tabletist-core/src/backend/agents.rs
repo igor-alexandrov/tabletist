@@ -311,8 +311,11 @@ pub enum AgentsEvent {
     },
     /// The person clicked Review on a notification.
     Reviewed,
-    /// What Test command line found.
-    CliTested(CliTested),
+    /// What Test command line found, with the switch as it was asked.
+    CliTested {
+        tested: CliTested,
+        on: bool,
+    },
 }
 
 /// How many calls a page of the log holds.
@@ -410,7 +413,7 @@ impl Agents {
                         Ok(program) => test_cli::test(program, endpoint, on).await,
                         Err(_) => CliTested::NotFound,
                     };
-                    outbox.emit(super::Event::Agents(AgentsEvent::CliTested(tested)));
+                    outbox.emit(super::Event::Agents(AgentsEvent::CliTested { tested, on }));
                 });
             }
             AgentsCommand::StopSession(id) => {

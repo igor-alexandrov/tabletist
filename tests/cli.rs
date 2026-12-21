@@ -746,6 +746,16 @@ fn the_doctor_runs_with_the_app_closed() {
     assert_eq!(report["app"]["reached"], false);
     assert_eq!(report["status"], "access_off");
     assert!(!report["actions"].as_array().unwrap().is_empty());
+    // A report is one object or lines for a person: no CSV or JSON Lines
+    // that would be read as rows.
+    for format in ["csv", "jsonl"] {
+        let output = tabletist()
+            .args(["doctor", "--format", format])
+            .output()
+            .expect("run tabletist");
+        assert_eq!(output.status.code(), Some(2), "{format}");
+        assert!(output.stdout.is_empty(), "{format}");
+    }
 }
 
 #[test]
