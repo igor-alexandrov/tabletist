@@ -1,7 +1,8 @@
 //! The statement the Explain button sends: the one at the caret, wrapped
-//! in PostgreSQL's `EXPLAIN` or MySQL's `EXPLAIN FORMAT=TREE` / `EXPLAIN
-//! ANALYZE`, and where an error the server places in what was sent falls
-//! in the statement the editor holds.
+//! in PostgreSQL's `EXPLAIN`, MySQL's `EXPLAIN FORMAT=TREE` / `EXPLAIN
+//! ANALYZE` or DuckDB's `EXPLAIN (FORMAT JSON)`, and where an error the
+//! server places in what was sent falls in the statement the editor
+//! holds.
 
 use super::Engine;
 use crate::Dialect;
@@ -22,15 +23,19 @@ impl Explain {
     /// The words put before the statement for `engine`, or `None` where
     /// the button explains nothing. Text, never `FORMAT JSON`: Raw shows
     /// the engine's own words (the spec's Decision 7). MySQL's estimates
-    /// are `FORMAT=TREE`, the tree its `EXPLAIN ANALYZE` writes.
+    /// are `FORMAT=TREE`, the tree its `EXPLAIN ANALYZE` writes. DuckDB's
+    /// are JSON: its text is a drawing of boxes, and its Raw board shows
+    /// the JSON (#477).
     pub fn prefix(self, engine: Engine) -> Option<&'static str> {
         match (engine, self) {
             (Engine::Postgres, Self::Analyze) => Some("EXPLAIN (ANALYZE, BUFFERS) "),
             (Engine::Postgres, Self::Estimate) => Some("EXPLAIN "),
             (Engine::MySql, Self::Analyze) => Some("EXPLAIN ANALYZE "),
             (Engine::MySql, Self::Estimate) => Some("EXPLAIN FORMAT=TREE "),
-            // MariaDB's button is #476's step 2, DuckDB's #477's.
-            (Engine::Sqlite | Engine::MariaDb | Engine::DuckDb, _) => None,
+            (Engine::DuckDb, Self::Analyze) => Some("EXPLAIN (ANALYZE, FORMAT JSON) "),
+            (Engine::DuckDb, Self::Estimate) => Some("EXPLAIN (FORMAT JSON) "),
+            // MariaDB's button is #476's step 2.
+            (Engine::Sqlite | Engine::MariaDb, _) => None,
         }
     }
 
@@ -116,6 +121,30 @@ mod tests {
             Explain::Analyze.in_statement(Engine::MySql, "EXPLAIN ANALYZE ".len() + 1),
             Some(1)
         );
+    }
+
+    #[test]
+    fn duckdb_is_asked_for_its_json() {
+        let all = statements(Dialect::DuckDb, "SELECT 1;\nFROM orders SELECT count(*);");
+        let statement = statement_at(&all, 12).cloned().unwrap();
+        let estimate = explained(Engine::DuckDb, &statement, Explain::Estimate).unwrap();
+        assert_eq!(
+            estimate.text,
+            "EXPLAIN (FORMAT JSON) FROM orders SELECT count(*)"
+        );
+        assert_eq!(estimate.range, statement.range);
+        let analyze = explained(Engine::DuckDb, &statement, Explain::Analyze).unwrap();
+        assert_eq!(
+            analyze.text,
+            "EXPLAIN (ANALYZE, FORMAT JSON) FROM orders SELECT count(*)"
+        );
+        let prefix = "EXPLAIN (ANALYZE, FORMAT JSON) ".chars().count();
+        assert_eq!(
+            Explain::Analyze.in_statement(Engine::DuckDb, prefix + 1),
+            Some(1)
+        );
+        // What it sends is read as DuckDB's own EXPLAIN, not run again.
+        assert!(is_explain(Dialect::DuckDb, &analyze.text));
     }
 
     #[test]

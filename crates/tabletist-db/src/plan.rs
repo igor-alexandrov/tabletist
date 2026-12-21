@@ -71,8 +71,8 @@ impl Engine {
     pub fn rolls_back(self) -> bool {
         match self {
             Self::Postgres => true,
-            // MariaDB's question is #476's step 2; its button is off, and
-            // DuckDB's comes with #477's second step.
+            // MariaDB's question is #476's step 2; its button is off. A
+            // Files connection is never asked: its scripts only read.
             Self::MySql | Self::Sqlite | Self::MariaDb | Self::DuckDb => false,
         }
     }

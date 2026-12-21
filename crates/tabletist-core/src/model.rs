@@ -8089,7 +8089,8 @@ impl Workspace {
 
     /// Whether the SQL editors of this workspace have the Explain button:
     /// where its plans are read, and the engine has Explain's words
-    /// (PostgreSQL's and MySQL's; SQLite's is a later issue).
+    /// (PostgreSQL's, MySQL's and DuckDB's on Files; SQLite's is a later
+    /// issue).
     pub fn explains(&self) -> bool {
         self.plan_engine().is_some_and(|engine| {
             tabletist_db::plan::Explain::Estimate
