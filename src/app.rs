@@ -8772,8 +8772,8 @@ impl App {
     }
 
     /// Opens the question for the answer to `request`, when it is an
-    /// Explain analyze the server refused as a write, and no other dialog
-    /// is open (one the person opened is not taken away: the run then ends
+    /// Explain analyze the server refused as a write, off a Files
+    /// connection, and no other dialog is open (one the person opened is not taken away: the run then ends
     /// as any refused run). The attempt is forgotten, and the last result
     /// stays for Cancel to bring back. Returns whether it asked.
     fn explain_refused(
@@ -8795,6 +8795,11 @@ impl App {
         let Some(engine) = workspace.plan_engine() else {
             return false;
         };
+        // A Files connection's scripts only read: nothing to ask, and the
+        // run ends with the Files card, as after Run.
+        if workspace.sql_writes() == Err(crate::model::NoWrites::Files) {
+            return false;
+        }
         let (writes, on) = (
             workspace.sql_writes(),
             crate::model::RanOn(workspace.spec.clone()),

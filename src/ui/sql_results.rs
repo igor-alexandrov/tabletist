@@ -1755,12 +1755,16 @@ struct Blocked<'a> {
 
 /// The write a database refused in the editor's last run, when that run
 /// was read-only. In a run sent to write a read-only error (a standby, a
-/// role made read-only) is a statement's error like any other. Never after
-/// a run from the Explain button: the card sends the run again to write,
-/// and would commit an Explain analyze of a write.
+/// role made read-only) is a statement's error like any other. After a
+/// run from the Explain button only on a Files connection, whose card
+/// offers nothing: elsewhere the card sends the run again to write, and
+/// would commit an Explain analyze of a write.
 fn blocked<'a>(workspace: &'a Workspace, sql: &'a SqlTab) -> Option<Blocked<'a>> {
     use tabletist_db::sql::{StatementKind, kind};
-    let run = sql.last_run().filter(|run| run.explain.is_none())?;
+    let files = workspace.sql_writes() == Err(NoWrites::Files);
+    let run = sql
+        .last_run()
+        .filter(|run| run.explain.is_none() || files)?;
     if run.mode != ScriptMode::ReadOnly {
         return None;
     }
@@ -1791,7 +1795,11 @@ fn blocked<'a>(workspace: &'a Workspace, sql: &'a SqlTab) -> Option<Blocked<'a>>
     };
     Some(Blocked {
         error,
-        statement: run.statements.get(index),
+        // The editor's statement, not the EXPLAIN that was sent of it.
+        statement: match &run.explain {
+            Some(explained) => Some(&explained.statement),
+            None => run.statements.get(index),
+        },
         why,
         // On a session that would take it: a run is sent only to one that
         // is connected, or that connects again for it.
@@ -3383,6 +3391,85 @@ mod tests {
             harness.press(letter, Modifiers::NONE);
         } else {
             harness.click(name);
+        }
+    }
+
+    /// What DuckDB says of a write in a Files connection's read-only
+    /// transaction.
+    fn duckdb_refused() -> tabletist_db::StatementOutcome {
+        tabletist_db::StatementOutcome::Error {
+            error: tabletist_db::Error::Query {
+                code: None,
+                message: "TransactionContext Error: Cannot write to database \"memory\" - \
+                          transaction is launched in read-only mode"
+                    .into(),
+                detail: None,
+                hint: None,
+                named: Box::default(),
+            },
+            position: None,
+        }
+    }
+
+    #[test]
+    fn a_write_refused_on_files_says_where_files_are_edited_after_run_or_explain_analyze() {
+        use tabletist_db::ScriptMode;
+        let create = "CREATE TABLE t AS SELECT 1";
+        for look in Look::ALL {
+            for explain in [false, true] {
+                let name = format!("{} explain={explain}", look.name);
+                let (mut harness, tab) = editor(look, create);
+                harness.app.workspace_mut(tab).unwrap().driver = Driver::Files;
+                if explain {
+                    let key = if look.terminal {
+                        Modifiers::CTRL
+                    } else {
+                        Modifiers::COMMAND
+                    };
+                    harness.press(Key::E, key);
+                    let sent = format!("EXPLAIN (ANALYZE, FORMAT JSON) {create}");
+                    assert_eq!(
+                        sent_run(&harness),
+                        (ScriptMode::ReadOnly, vec![sent]),
+                        "{name}"
+                    );
+                } else {
+                    run(&mut harness);
+                }
+                harness.answer_sql(Ok(script_outcome(vec![duckdb_refused()])), None);
+                // No question: the run ends, and the card says why.
+                assert!(harness.app.dialog.is_none(), "{name}");
+                assert_eq!(sql(&harness, tab).pane, ResultPane::Messages, "{name}");
+                let said = |text: &str| {
+                    if look.terminal {
+                        text.to_lowercase()
+                    } else {
+                        text.to_owned()
+                    }
+                };
+                let lines = message_lines(&mut harness);
+                let at = lines
+                    .iter()
+                    .position(|line| *line == said("Files are edited in their tables"))
+                    .unwrap_or_else(|| panic!("{name}: no card in {lines:?}"));
+                // The editor's own statement, not the EXPLAIN that was sent.
+                assert_eq!(
+                    lines[at + 1],
+                    said(
+                        "A Files connection's scripts only read, so Files refused the CREATE. \
+                         Nothing changed."
+                    ),
+                    "{name}"
+                );
+                // Nothing that would write: no button on the card.
+                let tree = harness.settle();
+                for button in [
+                    "Run in a read-write transaction",
+                    "Allow writes in this tab",
+                ] {
+                    assert!(node(&tree, button, Role::Button).is_none(), "{name}");
+                }
+            }
         }
     }
 
