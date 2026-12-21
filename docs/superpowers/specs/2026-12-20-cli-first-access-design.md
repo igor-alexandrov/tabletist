@@ -412,6 +412,39 @@ stack. The Phase 1 measurement (`measure_the_command_line`) is run again
 on this branch; a search over a SQLite file of 2,000 tables of 10 columns
 is timed in `tabletist-access`'s tests.
 
+## As built: where the work departs from this design
+
+Found while building it, and kept:
+
+1. **The JSON writers stayed in `tabletist-access`** (§1). The shared
+   results' JSON is the command line's too, so `tabletist-mcp` has no
+   `json.rs`: it has `adapter.rs`, `protocol.rs` and `tools.rs`, and
+   writes what access gives it. Its tests (`tools.rs`, `sessions.rs`,
+   `stops.rs`, `log.rs`) pass with only their imports changed; the one
+   command-line test among them moved to `tabletist-access`'s
+   `tests/cli.rs`, and the shop fixture to `tests/support/shop.rs` there.
+2. **DuckDB lists no columns together** (§9). Files connections are like
+   BigQuery: `Support::column_search` is false, a search covers tables
+   and views and says `columns: "not_supported"`, and `--type column` is
+   refused `not_supported`, which exits 2 (invalid arguments), not 5.
+3. **The search answer is smaller** (§9). It is `{matches, truncated,
+   schemas_left_out, columns}`: `truncated` and `schemas_left_out` are
+   booleans, a match is `{schema, table, kind, column?, type?, masked?}`
+   with `masked` written only when true, and there is no `pattern`,
+   `schemas_searched` or `reads_masked` (a view's masked reads are
+   refused when queried, as before).
+4. **Status opens a session and is not logged** (§10, §13). Doctor's
+   `Request::Status` proves the key, as every request does, and answers
+   the app's version and how many connections the caller may use; no
+   database is opened and no call is written to the log.
+5. **Capabilities gained no search keys** (§9). The command line's
+   `capabilities` answers what it did, and MCP's `list_connections` is
+   unchanged.
+6. **The program for agents is worked out in `endpoint::command_line`**
+   (§6), off the UI thread: `tabletist` where the one on `PATH` is this
+   one, else its path quoted for a shell, `$APPIMAGE` rather than its
+   mount, and `tabletist.com` beside the windowed `tabletist.exe`.
+
 ## Removing MCP later
 
 What a later release deletes, and nothing else:
