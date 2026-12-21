@@ -1,0 +1,90 @@
+[
+    {
+        "name": "ORDER_BY",
+        "children": [
+            {
+                "name": "HASH_GROUP_BY",
+                "children": [
+                    {
+                        "name": "PROJECTION",
+                        "children": [
+                            {
+                                "name": "HASH_JOIN",
+                                "children": [
+                                    {
+                                        "name": "READ_PARQUET",
+                                        "children": [],
+                                        "extra_info": {
+                                            "Function": "READ_PARQUET",
+                                            "Projections": [
+                                                "book_id",
+                                                "quantity"
+                                            ],
+                                            "Filters": "(price > 20.00)",
+                                            "Estimated Cardinality": "240976"
+                                        }
+                                    },
+                                    {
+                                        "name": "HASH_JOIN",
+                                        "children": [
+                                            {
+                                                "name": "READ_CSV",
+                                                "children": [],
+                                                "extra_info": {
+                                                    "Function": "READ_CSV",
+                                                    "Projections": [
+                                                        "id",
+                                                        "publisher_id"
+                                                    ],
+                                                    "Estimated Cardinality": "24871"
+                                                }
+                                            },
+                                            {
+                                                "name": "READ_CSV",
+                                                "children": [],
+                                                "extra_info": {
+                                                    "Function": "READ_CSV",
+                                                    "Projections": [
+                                                        "id",
+                                                        "name"
+                                                    ],
+                                                    "Estimated Cardinality": "59"
+                                                }
+                                            }
+                                        ],
+                                        "extra_info": {
+                                            "Join Type": "INNER",
+                                            "Conditions": "publisher_id = id",
+                                            "Estimated Cardinality": "24871"
+                                        }
+                                    }
+                                ],
+                                "extra_info": {
+                                    "Join Type": "INNER",
+                                    "Conditions": "CAST(book_id AS HUGEINT) = CAST(id AS HUGEINT)",
+                                    "Estimated Cardinality": "299665"
+                                }
+                            }
+                        ],
+                        "extra_info": {
+                            "Projections": [
+                                "name",
+                                "quantity"
+                            ],
+                            "Estimated Cardinality": "299665"
+                        }
+                    }
+                ],
+                "extra_info": {
+                    "Groups": "#0",
+                    "Aggregates": "sum(#1)",
+                    "Estimated Cardinality": "59"
+                }
+            }
+        ],
+        "extra_info": {
+            "Order By": "sold DESC",
+            "Estimated Cardinality": "59"
+        }
+    }
+]

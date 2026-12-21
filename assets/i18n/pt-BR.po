@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-20 11:58-0500\n"
+"POT-Creation-Date: 2026-12-20 20:39-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -140,7 +140,7 @@ msgstr "{done} de {total} linhas"
 msgid "{file} already exists. Nothing was replaced."
 msgstr "{file} já existe. Nada foi substituído."
 
-#: crates/tabletist-core/src/export_sheet.rs
+#: crates/tabletist-core/src/export_sheet.rs src/ui/plan_view.rs
 #, rust-format
 msgid "{n} byte"
 msgid_plural "{n} bytes"
@@ -2569,7 +2569,7 @@ msgid "Environment color"
 msgstr "Cor do ambiente"
 
 #: crates/tabletist-core/src/model.rs src/ui/connect_dialog/files.rs
-#: src/ui/workspace.rs
+#: src/ui/plan_view.rs src/ui/workspace.rs
 msgid "Files"
 msgstr "Arquivos"
 
@@ -3083,7 +3083,7 @@ msgid "Export a Table…"
 msgstr "Exportar uma tabela…"
 
 #: src/menu.rs src/ui/connect_dialog/mod.rs src/ui/export.rs
-#: src/ui/structure.rs src/ui/workspace.rs
+#: src/ui/plan_view.rs src/ui/structure.rs src/ui/workspace.rs
 msgid "File"
 msgstr "Arquivo"
 
@@ -9198,6 +9198,35 @@ msgstr ""
 "filhas."
 
 #: src/ui/plan_view.rs
+msgid "Data read"
+msgstr "Dados lidos"
+
+#: src/ui/plan_view.rs
+msgid ""
+"DuckDB's plan before it runs names no file: a file is read by an operation "
+"such as Read Csv or Read Parquet, with its columns"
+msgstr ""
+"O plano do DuckDB antes da execução não nomeia arquivos: um arquivo é lido "
+"por uma operação como Read Csv ou Read Parquet, com suas colunas"
+
+#: src/ui/plan_view.rs
+msgid ""
+"DuckDB's plan before it runs names no file: a file is read by an operation "
+"such as Read Csv or Read Parquet, with its columns."
+msgstr ""
+"O plano do DuckDB antes da execução não nomeia arquivos: um arquivo é lido "
+"por uma operação como Read Csv ou Read Parquet, com suas colunas."
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN (ANALYZE, FORMAT JSON) measures"
+msgstr "EXPLAIN (ANALYZE, FORMAT JSON) mede"
+
+#: src/ui/plan_view.rs
+msgid "EXPLAIN (ANALYZE, FORMAT JSON) runs it and measures each operation."
+msgstr ""
+"EXPLAIN (ANALYZE, FORMAT JSON) executa a instrução e mede cada operação."
+
+#: src/ui/plan_view.rs
 msgid "EXPLAIN ANALYZE measures"
 msgstr "EXPLAIN ANALYZE mede"
 
@@ -9218,8 +9247,24 @@ msgid "Estimates only, nothing ran"
 msgstr "Apenas estimativas, nada foi executado"
 
 #: src/ui/plan_view.rs
+msgid ""
+"Estimates only, nothing ran · DuckDB gives no costs: nothing weighed or "
+"marked"
+msgstr ""
+"Apenas estimativas, nada foi executado · o DuckDB não dá custos: nada pesado "
+"nem marcado"
+
+#: src/ui/plan_view.rs
 msgid "Estimates only: nothing ran."
 msgstr "Apenas estimativas: nada foi executado."
+
+#: src/ui/plan_view.rs
+msgid ""
+"Estimates only: nothing ran. DuckDB gives no costs, so nothing is weighed or "
+"marked."
+msgstr ""
+"Apenas estimativas: nada foi executado. O DuckDB não dá custos, então nada é "
+"pesado nem marcado."
 
 #: src/ui/plan_view.rs
 msgid "Execution"
@@ -9288,8 +9333,23 @@ msgid "Raw"
 msgstr "Texto"
 
 #: src/ui/plan_view.rs
+msgctxt "bytes"
+msgid "Read"
+msgstr "Lidos"
+
+#: src/ui/plan_view.rs
+msgid "Row Groups"
+msgstr "Grupos de linhas"
+
+#: src/ui/plan_view.rs
 msgid "Rows (est.)"
 msgstr "Linhas (est.)"
+
+#. Translators: a line of a DuckDB plan's operation: how
+#. many rows it scanned.
+#: src/ui/plan_view.rs
+msgid "Rows Scanned"
+msgstr "Linhas varridas"
 
 #: src/ui/plan_view.rs
 msgid "Rows examined"
@@ -9325,6 +9385,11 @@ msgstr "Tempo próprio"
 #: src/ui/plan_view.rs
 msgid "Steps"
 msgstr "Passos"
+
+#: src/ui/plan_view.rs
+msgid "The plan as DuckDB wrote it, in JSON. Select to copy part of it."
+msgstr ""
+"O plano como o DuckDB o escreveu, em JSON. Selecione para copiar parte dele."
 
 #: src/ui/plan_view.rs
 msgid "The plan as MariaDB wrote it. Select to copy part of it."
@@ -9363,6 +9428,18 @@ msgstr "Tempo"
 #: src/ui/plan_view.rs
 msgid "Time (self)"
 msgstr "Tempo (próprio)"
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, every thread's time added"
+msgstr ""
+"O tempo é por operação, sem as operações filhas, somando o tempo de cada "
+"thread"
+
+#: src/ui/plan_view.rs
+msgid "Time is per operation, children excluded, every thread's time added."
+msgstr ""
+"O tempo é por operação, sem as operações filhas, somando o tempo de cada "
+"thread."
 
 #: src/ui/plan_view.rs
 msgid "Time is per operation, children excluded, loops counted"
@@ -9407,6 +9484,10 @@ msgstr ""
 #: src/ui/plan_view.rs
 msgid "Total cost"
 msgstr "Custo total"
+
+#: src/ui/plan_view.rs
+msgid "Total time"
+msgstr "Tempo total"
 
 #: src/ui/plan_view.rs
 msgid "Tree"
@@ -9528,6 +9609,13 @@ msgstr "{rows} · mantidas {percent}"
 #, rust-format
 msgid "{rows} · {percent} kept"
 msgstr "{rows} · {percent} mantidas"
+
+#. Translators: the row groups (parts of a Parquet
+#. file) a scan read, of those it had to.
+#: src/ui/plan_view.rs
+#, rust-format
+msgid "{scanned} of {all}"
+msgstr "{scanned} de {all}"
 
 #: src/ui/plan_view.rs
 #, rust-format
