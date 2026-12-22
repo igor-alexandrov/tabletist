@@ -2358,6 +2358,10 @@ mod command_line {
             // statement reading it holds a shared lock until it ends, which
             // a second connection sees as busy.
             let file = served.dir.path().join("published.db");
+            // Told once the published statement itself steps at SQLite,
+            // past reading the schema and preparing it: it then takes
+            // minutes.
+            let stepping = tabletist_db::stepping::watch(&file, &slow_sql());
             assert!(!sqlite_file_read(&file), "read before the run");
             let child = served
                 .command(&["run", PUBLISHED, "slow"])
@@ -2368,10 +2372,14 @@ mod command_line {
             // The inspect's call ends, then the run's comes and stays in
             // flight: it takes minutes.
             served.wait_for_a_run_in_flight();
+            assert!(
+                seen_within(Duration::from_secs(10), || stepping.stepped()),
+                "the statement never ran"
+            );
             // And it is reading the file, at the database.
             assert!(
-                seen_within(Duration::from_secs(10), || sqlite_file_read(&file)),
-                "the run never read the file"
+                sqlite_file_read(&file),
+                "the statement does not read the file"
             );
             let interrupted = std::process::Command::new("kill")
                 .args(["-INT", &child.id().to_string()])

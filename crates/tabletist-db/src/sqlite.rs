@@ -238,10 +238,19 @@ fn script(
     // handler (out of memory) ends it as an error, through the cleanup.
     let watching = stop.clone();
     let deadline = sent.and_then(|sent| deadline(Instant::now(), sent.timeout));
+    // A test's watch on this file, told of each call (`stepping`).
+    #[cfg(any(test, feature = "testing"))]
+    let probe = crate::stepping::probe(connection);
     let watched = connection
         .progress_handler(
             1_000,
-            Some(move || watching.is_stopped() || deadline.is_some_and(|at| Instant::now() >= at)),
+            Some(move || {
+                #[cfg(any(test, feature = "testing"))]
+                if let Some(probe) = &probe {
+                    probe.progressed();
+                }
+                watching.is_stopped() || deadline.is_some_and(|at| Instant::now() >= at)
+            }),
         )
         .map_err(map_error);
     let params = sent.map(|sent| sent.params);
@@ -564,6 +573,10 @@ fn statement(
         .into_iter()
         .map(|column| (column.name, column.decl_type))
         .collect();
+    // Prepared and bound: from here on an agent's statement steps, which a
+    // test's watch on it waits for (`stepping`).
+    #[cfg(any(test, feature = "testing"))]
+    let _stepping = params.and_then(|_| crate::stepping::arm(connection, text));
     if declared.is_empty() {
         let changed = statement.raw_execute().map_err(map_error)?;
         return Ok(StatementOutcome::Done {
@@ -3816,6 +3829,65 @@ mod tests {
             panic!("{text}: {outcome:?}");
         };
         result.outcome.clone()
+    }
+
+    /// A test's watch on an agent's statement is told once that statement
+    /// steps, and never by what SQLite reads before: another connection
+    /// changed the schema, which this session reads again, hundreds of
+    /// tables of it, while it prepares its next statement. Nor by another
+    /// statement that steps on the same file.
+    #[tokio::test]
+    async fn only_the_watched_statement_stepping_signals_its_watch() {
+        let (conn, dir) = fixture().await;
+        let file = dir.path().join("fixture.db");
+        let other = rusqlite::Connection::open(&file).unwrap();
+        let mut changed = String::from("BEGIN;");
+        for n in 0..400 {
+            changed.push_str(&format!(
+                "CREATE TABLE extra{n} (a INTEGER, b TEXT, c REAL);"
+            ));
+        }
+        changed.push_str(
+            "CREATE TABLE counted (n INTEGER); \
+             WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 20000) \
+             INSERT INTO counted SELECT x FROM c; COMMIT;",
+        );
+        other.execute_batch(&changed).unwrap();
+        drop(other);
+
+        // The schema is read again, and the statement never steps.
+        let missing = "SELECT count(*) FROM missing WHERE n >= 0";
+        let watch = crate::stepping::watch(&file, missing);
+        let outcome = past_the_check(&conn, missing).await;
+        assert!(
+            matches!(&outcome, StatementOutcome::Error { error, .. } if error.to_string().contains("no such table")),
+            "{outcome:?}"
+        );
+        assert!(
+            watch.ignored() > 0,
+            "the schema was not read while preparing"
+        );
+        assert!(!watch.stepped());
+        drop(watch);
+
+        // Another statement steps on the same file: not the watched one.
+        let counted = "SELECT count(*) AS n FROM counted WHERE n >= 0";
+        let watch = crate::stepping::watch(&file, counted);
+        let outcome = past_the_check(&conn, "SELECT count(*) AS n FROM counted WHERE n < 0").await;
+        assert!(
+            matches!(outcome, StatementOutcome::Rows { .. }),
+            "{outcome:?}"
+        );
+        assert!(watch.ignored() > 0, "the other statement never stepped");
+        assert!(!watch.stepped());
+
+        // The watched one steps.
+        let outcome = past_the_check(&conn, counted).await;
+        assert!(
+            matches!(outcome, StatementOutcome::Rows { .. }),
+            "{outcome:?}"
+        );
+        assert!(watch.stepped());
     }
 
     /// The check refuses each of these on the statement's text. Past it,

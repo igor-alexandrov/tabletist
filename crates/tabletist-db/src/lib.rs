@@ -39,6 +39,8 @@ pub mod sql;
 mod sqlite;
 mod ssh;
 pub mod ssh_config;
+#[cfg(any(test, feature = "testing"))]
+pub mod stepping;
 mod stream;
 mod tls;
 mod value;

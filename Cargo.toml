@@ -140,6 +140,8 @@ winit = { version = "0.30.13", default-features = false, features = ["macos-quit
 [dev-dependencies]
 # The test hooks and the data fixtures the interface's tests stand on.
 tabletist-core = { path = "crates/tabletist-core", features = ["testing"] }
+# Tells the command line's tests when a published query steps at SQLite.
+tabletist-db = { path = "crates/tabletist-db", features = ["testing"] }
 # The promo's runtime, which serves its scenes to the recorder
 # (src/promo/). The core builds every feature it needs already.
 tokio = { version = "1", features = ["rt"] }

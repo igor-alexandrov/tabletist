@@ -97,3 +97,11 @@ tokio-rustls = { version = "0.26", default-features = false }
 # Pause time once the silent Redis server has received the first request.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "test-util"] }
 tempfile = "3"
+
+[features]
+# For the app's tests: `stepping`, which tells a test when an agent's
+# statement on a SQLite file has started to step. The root crate's
+# dev-dependency turns it on; resolver 3 enables a dev-dependency's
+# features only for the targets that need it, so a release build never
+# has it.
+testing = []
