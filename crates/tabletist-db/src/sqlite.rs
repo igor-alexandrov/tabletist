@@ -599,6 +599,11 @@ fn bound(param: &Param) -> rusqlite::types::Value {
         Param::Int(number) => Sqlite::Integer(*number),
         Param::Float(number) => Sqlite::Real(*number),
         Param::Text(text) => Sqlite::Text(text.clone()),
+        // Text, as SQLite keeps dates; a NUMERIC column's affinity reads a
+        // decimal's text as a number.
+        Param::Decimal(text) | Param::Date(text) | Param::Timestamp(text) => {
+            Sqlite::Text(text.clone())
+        }
     }
 }
 

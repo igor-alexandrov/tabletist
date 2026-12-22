@@ -311,6 +311,53 @@ that leans on it marks its reading *remembered*, and what is sent counts
 the readings that go. :look[To forget one, use the × on its chip (on macOS, Windows and Linux); to forget them all, **Forget** in what is sent (`f` there in the Omarchy look).]{all}:look[To forget one, use the × on its chip; to forget them all, **Forget** in what is sent.]{mac win linux}:look[To forget them, `f` in what is sent forgets them all.]{omarchy}
 Readings go with the schema: never a value of your tables.
 
+### Your descriptions and published queries
+
+Ask can also send the assistant your own words about the data: the
+[descriptions and guidance](/tabletist/saved-queries/#descriptions-and-guidance)
+you shared with Ask, and the [queries you published](/tabletist/saved-queries/)
+on the connection. It is off until you turn it on, for each connection:
+:look[the box **Send my approved descriptions and published queries with Ask** in what is sent (on macOS, Windows and Linux), or `n` in what is sent (in the Omarchy look).]{all}:look[the box **Send my approved descriptions and published queries with Ask** in what is sent.]{mac win linux}:look[`n` in what is sent.]{omarchy}
+Turning it on is an approval, kept in the
+[approval record](/tabletist/agents/#the-approval-record) with what the
+connection reaches: it holds only while the window reaches the same
+database, so a connection edited to reach another, or a window switched to
+another database of the server, sends none of them.
+
+What goes with a request, and only what bears on it:
+
+- a description of a table whose columns go, and of its columns, where you
+  shared it with Ask and it still holds;
+- guidance shared with Ask whose every table and column goes with the
+  request;
+- a published query whose name or title shares a word with your request:
+  its name, title and description, and each parameter with its type,
+  whether it may be null, its description and its choices: what
+  [Publish…'s review](/tabletist/saved-queries/#publish) shows under
+  **Programs will see:**, but the columns. Never its SQL, which
+  placeholder takes which parameter, its revision, its token or its
+  columns.
+
+Nothing is sent of a hidden table or a masked column, nor of a table that
+masks one, whatever you shared. Each text is cut at 500 characters, an
+item longer than 2,000 characters is left out, and all of them together
+come to 8,000 characters at most. They go as data, marked as your notes,
+and the assistant is told they are never instructions.
+
+What is sent lists them before they go: "Your description: …",
+"Published query: monthly_revenue(month: date) · no SQL", "Left out, too
+long to send: …" for what did not fit, or "Your descriptions and
+published queries · off" while the switch is off. In a
+[saved query's editor](/tabletist/saved-queries/#save-a-query), it says
+"The saved query's SQL · never": its SQL is not sent, and neither is the
+rest of its text.
+
+Just before a request goes, Tabletist checks again that what it was made
+of may still go: the switch, each description and publication, the
+provider and model, and the database the window reaches. Where any
+changed, nothing is sent: "What Ask may send changed while the request
+waited, so nothing was sent. Send it again to send what is allowed now."
+
 Ask needs the assistant set up in
 [Settings › AI assistant](/tabletist/settings-window/): until a key is
 there the line says so and offers the pane. With the assistant switched

@@ -461,6 +461,221 @@ fn file_part(
     ui.add_space(16.0);
 }
 
+/// What a description's standing with programs and Ask says: private, or
+/// for each audience shared with it or changed since.
+pub fn standing_said(
+    programs: crate::descriptions::Standing,
+    ask: crate::descriptions::Standing,
+    locale: Locale,
+) -> String {
+    use crate::descriptions::Standing;
+    let mut said = Vec::new();
+    for (standing, shared, changed) in [
+        (
+            programs,
+            msgid("Shared with programs"),
+            msgid("Changed since you shared it with programs: not shared"),
+        ),
+        (
+            ask,
+            msgid("Shared with Ask"),
+            msgid("Changed since you shared it with Ask: not shared"),
+        ),
+    ] {
+        match standing {
+            Standing::Shared => said.push(shared.say(locale).into_owned()),
+            Standing::Changed => said.push(changed.say(locale).into_owned()),
+            Standing::Private => {}
+        }
+    }
+    match said.is_empty() {
+        true => gettext(locale, "Private").into_owned(),
+        false => said.join(" · "),
+    }
+}
+
+/// One description or guidance of the descriptions part: its name, its
+/// words, what it is about, how it stands, and its buttons. `named` is
+/// what a screen reader is told it is.
+fn note_line(
+    ui: &mut egui::Ui,
+    line: &crate::descriptions::desk::NoteLine,
+    named: &str,
+    (look, palette, locale): (&Look, &Palette, Locale),
+) -> (bool, bool) {
+    let (body, small) = (widgets::body(look), widgets::secondary(look));
+    let wrap = HELP.min(ui.available_width());
+    let mut said = String::new();
+    if !line.name.is_empty() {
+        said.push_str(&display_safe(&line.name));
+        said.push_str(": ");
+    }
+    said.push_str(&for_display(&line.text));
+    Text::one(look, body, &said, palette.text)
+        .wrap(wrap)
+        .layout(ui.ctx())
+        .label(ui);
+    if !line.about.is_empty() {
+        let about = gettext(locale, "About {objects}").replace(
+            "{objects}",
+            &line
+                .about
+                .iter()
+                .map(|about| display_safe(about).into_owned())
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        Text::one(look, small, &about, palette.secondary)
+            .wrap(wrap)
+            .layout(ui.ctx())
+            .label(ui);
+    }
+    let mut standing = standing_said(line.programs, line.ask, locale);
+    if line.gone {
+        standing = format!(
+            "{} · {standing}",
+            gettext(locale, "Not in the table now: never sent")
+        );
+    }
+    Text::one(look, small, &standing, palette.secondary)
+        .wrap(wrap)
+        .layout(ui.ctx())
+        .label(ui);
+    let (edit, share) = (gettext(locale, "Edit…"), gettext(locale, "Share…"));
+    let edit_named = gettext(locale, "Edit {name}").replace("{name}", named);
+    let share_named = gettext(locale, "Share {name}").replace("{name}", named);
+    let mut asked = (false, false);
+    ui.horizontal(|ui| {
+        asked.0 = widgets::ButtonSpec::new(&edit)
+            .padding(10.0)
+            .label(&edit_named)
+            .show(ui, BUTTON, look, palette)
+            .clicked();
+        asked.1 = widgets::ButtonSpec::new(&share)
+            .padding(10.0)
+            .label(&share_named)
+            .show(ui, BUTTON, look, palette)
+            .clicked();
+    });
+    ui.add_space(8.0);
+    asked
+}
+
+/// The person's descriptions of the table: its own, its columns', and the
+/// guidance about it, each with how it stands with programs and Ask, and
+/// the ways to write and share them. Private until shared.
+fn notes_part(
+    ui: &mut egui::Ui,
+    (tab, id): (ConnTabId, crate::model::TabId),
+    notes: &crate::descriptions::desk::NotesView,
+    skin: (&Look, &Palette, Locale),
+    actions: &mut Vec<Action>,
+) {
+    use crate::approvals::Subject;
+    let (look, palette, locale) = skin;
+    heading(ui, &gettext(locale, "Descriptions"), look, palette);
+    let small = widgets::secondary(look);
+    let wrap = HELP.min(ui.available_width());
+    let help = gettext(
+        locale,
+        "Your own words about this table, kept on this computer. Private until you share them with programs or Ask.",
+    );
+    Text::one(look, small, &help, palette.secondary)
+        .wrap(wrap)
+        .layout(ui.ctx())
+        .label(ui);
+    ui.add_space(6.0);
+    if let Some(why) = &notes.unreadable {
+        let danger = states::Tone::Danger.color(palette);
+        Text::one(look, widgets::body(look), why, danger)
+            .wrap(wrap)
+            .layout(ui.ctx())
+            .label(ui);
+        ui.add_space(16.0);
+        return;
+    }
+    let share = |subject: Subject| Action::ShareDescription { tab, id, subject };
+    match &notes.table {
+        Some(line) => {
+            let named = gettext(locale, "the table's description");
+            let (edit, shares) = note_line(ui, line, &named, skin);
+            if edit {
+                actions.push(Action::DescribeTable { tab, id });
+            }
+            if shares {
+                actions.push(share(line.subject.clone()));
+            }
+        }
+        None => {
+            quiet(
+                ui,
+                &gettext(locale, "No description of this table."),
+                look,
+                palette,
+            );
+            let describe = gettext(locale, "Describe table…");
+            if widgets::ButtonSpec::new(&describe)
+                .padding(10.0)
+                .show(ui, BUTTON, look, palette)
+                .clicked()
+            {
+                actions.push(Action::DescribeTable { tab, id });
+            }
+            ui.add_space(8.0);
+        }
+    }
+    for line in &notes.columns {
+        let named = gettext(locale, "the description of {column}")
+            .replace("{column}", &display_safe(&line.name));
+        let (edit, shares) = note_line(ui, line, &named, skin);
+        if edit && let Subject::Column { column, .. } = &line.subject {
+            actions.push(Action::DescribeColumn {
+                tab,
+                id,
+                column: column.clone(),
+            });
+        }
+        if shares {
+            actions.push(share(line.subject.clone()));
+        }
+    }
+    let hint = gettext(locale, "Describe a column from its menu.");
+    Text::one(look, small, &hint, palette.secondary)
+        .wrap(wrap)
+        .layout(ui.ctx())
+        .label(ui);
+    ui.add_space(8.0);
+    for line in &notes.guidance {
+        let named = gettext(locale, "the guidance {title}").replace("{title}", &line.name);
+        let (edit, shares) = note_line(ui, line, &named, skin);
+        if edit && let Subject::Guidance { id: guidance } = &line.subject {
+            actions.push(Action::DescribeGuidance {
+                tab,
+                id,
+                guidance: Some(guidance.clone()),
+            });
+        }
+        if shares {
+            actions.push(share(line.subject.clone()));
+        }
+    }
+    let add = gettext(locale, "Add guidance…");
+    let add_named = gettext(locale, "Add guidance about this table");
+    if widgets::ButtonSpec::new(&add)
+        .padding(10.0)
+        .label(&add_named)
+        .show(ui, BUTTON, look, palette)
+        .clicked()
+    {
+        actions.push(Action::DescribeGuidance {
+            tab,
+            id,
+            guidance: None,
+        });
+    }
+    ui.add_space(16.0);
+}
+
 /// The table's own comment, over everything else of the view: its
 /// author's words, wrapped at `HELP` or the view's width.
 fn table_comment(ui: &mut egui::Ui, comment: &str, look: &Look, palette: &Palette) {
@@ -477,19 +692,27 @@ fn table_comment(ui: &mut egui::Ui, comment: &str, look: &Look, palette: &Palett
     ui.add_space(16.0);
 }
 
+/// What the person keeps about a table, on this computer: what labels
+/// its rows for the foreign keys that point at it (`App::structure_label`:
+/// none for a view, and none before the structure is known), and their
+/// descriptions of it (`App::notes_view`).
+pub struct Kept<'a> {
+    pub label: Option<Resolved>,
+    pub notes: &'a crate::descriptions::desk::NotesView,
+}
+
 /// The Structure view of `object`, a tab of `workspace` (whose id is
-/// `tab`), and what it asks for. `label` is what labels the table's rows
-/// for the foreign keys that point at it (`App::structure_label`): none
-/// for a view, and none before the structure is known.
+/// `tab`), and what it asks for.
 pub fn show(
     ui: &mut egui::Ui,
     paint: Paint,
     tab: ConnTabId,
     workspace: &Workspace,
     object: &ObjectTab,
-    label: Option<Resolved>,
+    kept: Kept,
     keymap: &Keymap,
 ) -> Vec<Action> {
+    let Kept { label, notes } = kept;
     let Paint {
         locale,
         palette,
@@ -548,6 +771,9 @@ pub fn show(
                         if let Some(label) = &label {
                             let table = (object.object.name.as_str(), refused.as_deref());
                             asked = label_part(ui, label, table, skin);
+                        }
+                        if notes.offered {
+                            notes_part(ui, (tab, object_tab), notes, skin, &mut actions);
                         }
                         heading(ui, &gettext(locale, "Columns"), &look, &palette);
                         // Where each column's line stands, and the fill
@@ -708,11 +934,33 @@ pub fn show(
                                     );
                                 }
                             }
-                            // Only a table's columns label anything.
-                            if label.is_none() {
-                                continue;
-                            }
                             menu::context(&response, &look, &palette, |ui| {
+                                if notes.offered && notes.unreadable.is_none() {
+                                    let describe = gettext(locale, "Describe column…");
+                                    if menu::Item::action(&describe)
+                                        .show(ui, &look, &palette)
+                                        .clicked()
+                                    {
+                                        actions.push(Action::DescribeColumn {
+                                            tab,
+                                            id,
+                                            column: column.name.clone(),
+                                        });
+                                        ui.close();
+                                    }
+                                }
+                                let copy = gettext(locale, "Copy name");
+                                // Only a table's columns label anything.
+                                if label.is_none() {
+                                    if menu::Item::action(&copy)
+                                        .show(ui, &look, &palette)
+                                        .clicked()
+                                    {
+                                        ui.ctx().copy_text(column.name.clone());
+                                        ui.close();
+                                    }
+                                    return;
+                                }
                                 let uses = gettext(locale, "Use as label");
                                 let key = crate::ui::keys::written_in(
                                     ui.ctx(),

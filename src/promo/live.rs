@@ -440,6 +440,8 @@ impl Live {
             | Command::Agents(_)
             | Command::Updates(_)
             | Command::Assistant(_)
+            | Command::Stored(_)
+            | Command::Library(_)
             | Command::History(
                 HistoryCommand::Clear { .. }
                 | HistoryCommand::Trim { .. }

@@ -87,16 +87,20 @@ pub async fn greet(
     client: Option<endpoint::Client>,
     reach_time: Duration,
 ) -> Result<(Stream, endpoint::Answer), Unreached> {
-    greet_telling(dir, client, reach_time)
+    // An MCP agent, and the relay that serves it, are Read-only sessions.
+    greet_telling(dir, client, None, reach_time)
         .await
         .map_err(|not| not.why)
 }
 
 /// [`greet`], and whether the app proved its key before a failure.
+/// `revision` is the command line's (`wire::REVISION`) where it says one:
+/// a session of revision 3 or more is told of published queries.
 #[cfg(any(unix, windows))]
 pub async fn greet_telling(
     dir: &Path,
     client: Option<endpoint::Client>,
+    revision: Option<u32>,
     reach_time: Duration,
 ) -> Result<(Stream, endpoint::Answer), NotGreeted> {
     use tokio::io::AsyncWriteExt;
@@ -152,6 +156,7 @@ pub async fn greet_telling(
             .ok()
             .map(|cwd| cwd.to_string_lossy().into_owned()),
         client,
+        revision,
     };
     stream
         .write_all(&endpoint::line_of(&reply))
@@ -238,6 +243,51 @@ pub(crate) mod testing {
             let _ = endpoint::read_line(&mut stream, endpoint::MAX_LINE).await;
         })
     }
+
+    /// An app at the endpoint in `dir` that greets a command line as an
+    /// app of `revision` does. It ends with the revision the command line
+    /// said in its reply, and whether it then sent a request.
+    #[cfg(unix)]
+    pub(crate) async fn app_of_revision(
+        dir: &Path,
+        revision: u32,
+    ) -> tokio::task::JoinHandle<(Option<u32>, bool)> {
+        use tokio::io::AsyncWriteExt;
+        std::fs::create_dir_all(dir).unwrap();
+        let key = endpoint::new_key();
+        std::fs::write(dir.join(endpoint::KEY), &key).unwrap();
+        let listener = tokio::net::UnixListener::bind(dir.join(endpoint::SOCKET)).unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let hello = endpoint::read_line(&mut stream, endpoint::MAX_LINE)
+                .await
+                .unwrap()
+                .unwrap();
+            let hello: endpoint::Hello = serde_json::from_slice(&hello).unwrap();
+            let prove = endpoint::Answer::Prove {
+                proof: endpoint::prove(&key, Side::App, &hello.challenge),
+                challenge: endpoint::new_nonce(),
+            };
+            stream.write_all(&endpoint::line_of(&prove)).await.unwrap();
+            let reply = endpoint::read_line(&mut stream, endpoint::MAX_LINE)
+                .await
+                .unwrap()
+                .unwrap();
+            let reply: serde_json::Value = serde_json::from_slice(&reply).unwrap();
+            let said = reply["revision"].as_u64().map(|said| said as u32);
+            let cli = endpoint::Answer::Cli {
+                protocol: tabletist_access::wire::PROTOCOL,
+                revision,
+            };
+            stream.write_all(&endpoint::line_of(&cli)).await.unwrap();
+            let sent = tokio::time::timeout(
+                Duration::from_millis(500),
+                endpoint::read_line(&mut stream, endpoint::MAX_LINE),
+            )
+            .await;
+            (said, matches!(sent, Ok(Ok(Some(_)))))
+        })
+    }
 }
 
 #[cfg(test)]
@@ -260,10 +310,15 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let at = dir.path().join("run");
             let app = testing::app_that_hangs_up(&at, proves).await;
-            let not = greet_telling(&at, Some(endpoint::Client::Cli), Duration::from_secs(2))
-                .await
-                .err()
-                .unwrap();
+            let not = greet_telling(
+                &at,
+                Some(endpoint::Client::Cli),
+                Some(tabletist_access::wire::REVISION),
+                Duration::from_secs(2),
+            )
+            .await
+            .err()
+            .unwrap();
             assert_eq!(
                 not,
                 NotGreeted {

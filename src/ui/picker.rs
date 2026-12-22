@@ -264,7 +264,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         &mut under,
         paint,
         app.notice.as_deref(),
-        &app.agents_held,
+        &app.held_shown(),
         &app.connections.connections,
     );
     app.actions.extend(noticed);
@@ -1712,6 +1712,7 @@ fn agents_part(
     menu::heading(ui, &gettext(locale, "Agents"), look, palette);
     for (level, word) in [
         (AgentAccess::Off, msgid("Off")),
+        (AgentAccess::Published, msgid("Published queries")),
         (AgentAccess::Read, msgid("Read")),
     ] {
         let text = word.say(locale);
@@ -1748,6 +1749,7 @@ fn agents_part(
 fn agents_level(access: crate::connections::AgentAccess, locale: crate::i18n::Locale) -> String {
     match access {
         crate::connections::AgentAccess::Off => gettext(locale, "Off"),
+        crate::connections::AgentAccess::Published => gettext(locale, "Published queries"),
         crate::connections::AgentAccess::Read => gettext(locale, "Read"),
     }
     .into_owned()
@@ -2035,7 +2037,9 @@ fn mac_row(
         let level = agents_level(access, locale);
         let color = match access {
             crate::connections::AgentAccess::Off => palette.dim,
-            crate::connections::AgentAccess::Read => palette.text,
+            crate::connections::AgentAccess::Published | crate::connections::AgentAccess::Read => {
+                palette.text
+            }
         };
         let word = gettext(locale, "Agents");
         widgets::paint_label(
@@ -2295,7 +2299,8 @@ fn terminal_row(
             ),
             match access {
                 crate::connections::AgentAccess::Off => palette.dim,
-                crate::connections::AgentAccess::Read => palette.text,
+                crate::connections::AgentAccess::Published
+                | crate::connections::AgentAccess::Read => palette.text,
             },
         ),
         None => (String::new(), palette.dim),

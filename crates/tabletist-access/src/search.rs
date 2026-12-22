@@ -55,6 +55,12 @@ pub struct Asked {
     /// than [`MAX_LIMIT`].
     #[serde(default)]
     pub limit: Option<u32>,
+    /// Looks in the person's descriptions shared with programs, instead of
+    /// in names: a command line of revision 3 only, on a Read connection.
+    /// Left out of the request where false, so that a search of names is
+    /// the line it always was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub descriptions: bool,
 }
 
 /// One thing a search found.
@@ -128,6 +134,11 @@ impl Asked {
         }
     }
 }
+
+/// The most described tables one search of descriptions reads. Which are
+/// read does not depend on what is looked for, so neither does whether
+/// some were left out.
+pub const MAX_DESCRIBED_TABLES: usize = crate::operations::MAX_TABLES;
 
 /// Whether `name` holds `pattern`, already lower case, without case.
 fn holds(name: &str, pattern: &str) -> bool {
@@ -264,6 +275,134 @@ pub async fn search<G: Gateway>(
             matches,
             truncated,
             schemas_left_out,
+            columns,
+        }))
+    })
+    .await?;
+    found.map_err(|schema| Refused::unknown_schema(&schema))
+}
+
+/// Finds `asked`'s pattern in the person's descriptions of `notes` that
+/// may be told now, as `describe` would tell them ([`crate::operations`]'s
+/// `noted`): a match is a table, view or column whose description holds
+/// it, read from the catalog now with its shape, hidden tables and masks.
+///
+/// The tables read are the first [`MAX_DESCRIBED_TABLES`] described ones
+/// that are in the schemas looked in and not hidden, in the order they
+/// were shared, whatever is looked for: what was left out, and so whether
+/// the answer says `truncated`, depends on no one's words. A description
+/// that may not be told now (stale, masked, or of a table that masks or
+/// reads a masked column) is not looked in, and changes nothing of the
+/// answer. Guidance is not searched: `describe --guidance` lists it whole.
+pub async fn search_described<G: Gateway>(
+    gateway: &G,
+    stop: &Stop,
+    listed: &Listed,
+    asked: &Asked,
+    notes: &crate::notes::Notes,
+) -> Result<Found, Refused> {
+    let limit = asked.checked()?;
+    let pattern = asked.pattern.to_lowercase();
+    let wants = |kind: Kind| asked.kind.is_none_or(|asked| asked == kind);
+    let found = discover(gateway, stop, listed, async |session, hidden| {
+        let Schemas { names, home } = session.schemas().await?;
+        if let Some(schema) = &asked.schema
+            && !names.contains(schema)
+        {
+            return Ok(Err(schema.clone()));
+        }
+        let looked_in = |schema: &str| match &asked.schema {
+            Some(asked) => asked == schema,
+            None => {
+                names.iter().any(|name| name == schema) && !system_schema(listed.dialect, schema)
+            }
+        };
+        let candidates: Vec<&crate::notes::TableNote> = notes
+            .tables
+            .iter()
+            .filter(|note| looked_in(&note.schema) && !hidden.hides(&note.schema, &note.table))
+            .collect();
+        let mut truncated = candidates.len() > MAX_DESCRIBED_TABLES;
+        let mut listings: std::collections::HashMap<String, Vec<tabletist_db::ObjectInfo>> =
+            std::collections::HashMap::new();
+        let mut matches = Vec::new();
+        'tables: for note in candidates.into_iter().take(MAX_DESCRIBED_TABLES) {
+            if stop.token().is_cancelled() {
+                return Err(Error::Cancelled.into());
+            }
+            if !listings.contains_key(&note.schema) {
+                listings.insert(note.schema.clone(), session.objects(&note.schema).await?);
+            }
+            let Some(object_kind) = listings[&note.schema]
+                .iter()
+                .find(|object| object.name == note.table)
+                .map(|object| object.kind)
+            else {
+                continue;
+            };
+            let object = tabletist_db::ObjectRef::new(&note.schema, &note.table);
+            let structure = session.describe(&object).await?;
+            let foreign = home.as_deref() != Some(note.schema.as_str());
+            let mut table =
+                crate::operations::table(&object, object_kind, foreign, &structure, hidden);
+            crate::operations::noted(&mut table, note, &structure, hidden);
+            let found = match object_kind {
+                tabletist_db::ObjectKind::Table => Kind::Table,
+                tabletist_db::ObjectKind::View | tabletist_db::ObjectKind::MaterializedView => {
+                    Kind::View
+                }
+            };
+            let table_holds = table
+                .description
+                .as_deref()
+                .is_some_and(|text| holds(text, &pattern));
+            if wants(found) && table_holds {
+                if matches.len() == limit {
+                    truncated = true;
+                    break 'tables;
+                }
+                matches.push(Match {
+                    schema: note.schema.clone(),
+                    table: note.table.clone(),
+                    kind: kind(object_kind).to_owned(),
+                    column: None,
+                    type_name: None,
+                    masked: false,
+                });
+            }
+            if !wants(Kind::Column) {
+                continue;
+            }
+            for column in &table.columns {
+                let column_holds = column
+                    .description
+                    .as_deref()
+                    .is_some_and(|text| holds(text, &pattern));
+                if !column_holds {
+                    continue;
+                }
+                if matches.len() == limit {
+                    truncated = true;
+                    break 'tables;
+                }
+                matches.push(Match {
+                    schema: note.schema.clone(),
+                    table: note.table.clone(),
+                    kind: "column".to_owned(),
+                    column: Some(column.name.clone()),
+                    type_name: Some(column.type_name.clone()),
+                    masked: false,
+                });
+            }
+        }
+        let columns = match wants(Kind::Column) {
+            true => Columns::Searched,
+            false => Columns::NotAsked,
+        };
+        Ok(Ok(Found {
+            matches,
+            truncated,
+            schemas_left_out: false,
             columns,
         }))
     })

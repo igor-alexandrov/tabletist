@@ -60,7 +60,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
         ui,
         super::Paint::of(app),
         app.notice.as_deref(),
-        &app.agents_held,
+        &app.held_shown(),
         &app.connections.connections,
     );
     app.actions.extend(asked);
@@ -218,6 +218,8 @@ fn sidebar(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
         show_system: app.settings.show_system_schemas,
         agents: app.agents_here(tab),
         quick_open: matches!(app.dialog, Some(crate::model::Dialog::QuickOpen(_))),
+        // The connection's saved queries, under its tree.
+        queries: app.query_rows(tab),
     };
     if let Some(workspace) = crate::app::workspace_in_mut(&mut app.tabs, tab) {
         let asked = super::sidebar::show(ui, paint, tab, workspace, &app.keymap, around);
@@ -272,6 +274,51 @@ fn agents_tab(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
     let Some(asked) = agents_asked(app, tab) else {
         return;
     };
+    // The connection's publications, and what holds them.
+    let published = app.publication_lines(tab);
+    if !published.is_empty() {
+        let super::Paint {
+            locale,
+            palette,
+            look,
+        } = paint;
+        egui::Panel::bottom(egui::Id::unique(("agents-publications", tab.0)))
+            .resizable(false)
+            .show_separator_line(true)
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
+            .show(ui, |ui| {
+                let heading = crate::i18n::gettext(locale, "Published queries");
+                super::widgets::section_label(&heading, &look, &palette)
+                    .layout(ui.ctx())
+                    .label(ui);
+                let unpublish = crate::i18n::gettext(locale, "Unpublish");
+                for (query, line) in &published {
+                    ui.horizontal(|ui| {
+                        crate::typography::Text::one(
+                            &look,
+                            super::widgets::body(&look),
+                            line,
+                            palette.text,
+                        )
+                        .layout(ui.ctx())
+                        .label(ui);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let button = super::widgets::button(ui, &unpublish, &look);
+                            // Each button is named for its query, for a
+                            // screen reader and for the tests.
+                            let named = format!("{unpublish} {line}");
+                            button.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, &named)
+                            });
+                            if button.clicked() {
+                                app.actions
+                                    .push(Action::UnpublishPublication(query.clone()));
+                            }
+                        });
+                    });
+                }
+            });
+    }
     if let Some(workspace) = app.workspace(tab) {
         let asked = super::agents::show(
             ui,
@@ -330,6 +377,11 @@ fn sql_editor(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId, sql_tab: TabId) 
     let context = super::ask::context_of(ui.ctx(), tab, sql_tab, |kept| {
         app.ask_context(tab, sql_tab, kept)
     });
+    // A saved query's bar, over its editor.
+    if let Some(status) = app.query_status(tab, sql_tab) {
+        let asked = super::queries::query_bar(ui, paint, (tab, sql_tab), &status);
+        app.actions.extend(asked);
+    }
     if let Some(workspace) = crate::app::workspace_in_mut(&mut app.tabs, tab) {
         let asked = super::sql_editor::show(
             ui,
@@ -512,7 +564,19 @@ fn structure(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId, object_tab: TabId
         return;
     };
     let label = app.structure_label(tab, object_tab);
-    let asked = super::structure::show(ui, paint, tab, workspace, object, label, &app.keymap);
+    let notes = app.notes_view(tab, object_tab);
+    let asked = super::structure::show(
+        ui,
+        paint,
+        tab,
+        workspace,
+        object,
+        super::structure::Kept {
+            label,
+            notes: &notes,
+        },
+        &app.keymap,
+    );
     app.actions.extend(asked);
 }
 

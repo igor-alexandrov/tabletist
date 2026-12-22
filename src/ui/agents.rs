@@ -114,6 +114,7 @@ pub fn show(
     let runs_as = environment.named(crate::env::Platform::Native);
     let access = look.label(&match allowed {
         Some(crate::connections::AgentAccess::Read) => gettext(locale, "Read"),
+        Some(crate::connections::AgentAccess::Published) => gettext(locale, "Published queries"),
         Some(crate::connections::AgentAccess::Off) | None => gettext(locale, "Off"),
     });
     // Which view shows, and the log's page: borrowed, as it may be long.

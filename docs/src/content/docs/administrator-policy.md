@@ -60,7 +60,7 @@ access_max = "off"
 | `rules[].name` | Text | Required |
 | `rules[].match` | `driver`, `host`, `port`, `database`, `path`, each optional, at least one | Required |
 | `rules[].read_only` | `true`: your own sessions on the connection are read-only | As the connection's box says |
-| `rules[].access_max` | `"off"`, `"read"` | No ceiling |
+| `rules[].access_max` | `"off"`, `"published"`, `"read"`. `"published"` lowers Read to [Published queries](/tabletist/agents/#access-levels): programs run only the queries the person published there | No ceiling |
 | `rules[].rows_max` | 1 to 5000 | No ceiling |
 | `rules[].timeout_max_secs` | 1 to 60 | No ceiling |
 | `rules[].hidden` | Tables agents may not read, named as in `connections.toml`: `customers`, or `sales.customers` | Nothing hidden |

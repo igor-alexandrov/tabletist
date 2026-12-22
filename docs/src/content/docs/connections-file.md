@@ -209,7 +209,8 @@ optionally `port` and `user`, `auth` (`password`, `key-file` or `agent`),
 and with `key-file` the `key` to use.
 
 What agents may do on a connection is its `[connections.agents]` table:
-`access` (`off` or `read`), `rows`, the most rows of an answer (1 to 5000),
+`access` (`off`, `published` or `read`: see
+[access levels](/tabletist/agents/#access-levels)), `rows`, the most rows of an answer (1 to 5000),
 and `timeout_secs`, how long a statement may run (1 to 60). Without the
 table, or a key of it, a connection is `off`, with 500 rows and 10 seconds.
 
@@ -254,7 +255,10 @@ If a column that `masked` names is renamed or dropped, agents may not use
 the connection at all until you take it out of the list or put the right
 one in.
 
-A file with a Redis connection says `version = 12`. Otherwise, a file in
+A file in which a connection's `access` is `published` says `version =
+13`: an older Tabletist refuses it rather than read that level as another.
+Otherwise, a file with a Redis connection says `version = 12`, and
+otherwise a file in
 which a connection masks a column says `version = 6`, one in
 which a connection hides a table and masks none says `version = 5`, one
 in which a connection has the table and neither hides nor masks says
@@ -283,9 +287,14 @@ it at the same time is masked at once. A change that
 lets agents do less applies at once.
 
 Turning agents on in Tabletist itself, with **Turn on** in a connection's
-Agents tab or the switch in **Settings › Agents**, is never held. Tabletist keeps what it showed you in
-`agents_shown.json`. Without that file, the first time a version with this
-check starts, whatever you turned on by hand is held once.
+Agents tab or the switch in **Settings › Agents**, is never held. What you
+approved is kept in the [approval record](/tabletist/agents/#the-approval-record),
+checked against the system keyring: a raise written in this file, a
+target changed (its host, database, file, user, SSH host or password's
+source), or larger limits, are held until you keep them in **Review
+programmatic access**. Tabletist still writes `agents_shown.json` from
+the record, for an older version to read; this version decides nothing
+by it.
 
 Edit the file while Tabletist is closed. Tabletist writes the whole file
 again when you change a connection, so a comment you add is not kept.

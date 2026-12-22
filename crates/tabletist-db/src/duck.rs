@@ -1026,6 +1026,21 @@ fn bound(param: &Param) -> duckdb::types::Value {
         Param::Int(number) => duckdb::types::Value::BigInt(*number),
         Param::Float(number) => duckdb::types::Value::Double(*number),
         Param::Text(text) => duckdb::types::Value::Text(text.clone()),
+        // The check refuses a decimal on DuckDB; should one come, it goes
+        // as text, which DuckDB reads exactly or refuses.
+        Param::Decimal(text) => duckdb::types::Value::Text(text.clone()),
+        Param::Date(text) => match crate::agent::values::days_since_epoch(text)
+            .and_then(|days| i32::try_from(days).ok())
+        {
+            Some(days) => duckdb::types::Value::Date32(days),
+            None => duckdb::types::Value::Text(text.clone()),
+        },
+        Param::Timestamp(text) => match crate::agent::values::micros_since_epoch(text) {
+            Some(micros) => {
+                duckdb::types::Value::Timestamp(duckdb::types::TimeUnit::Microsecond, micros)
+            }
+            None => duckdb::types::Value::Text(text.clone()),
+        },
     }
 }
 

@@ -32,6 +32,7 @@ use crate::{Dialect, sql};
 
 mod hidden;
 mod run;
+pub mod values;
 pub(crate) mod views;
 
 pub(crate) use hidden::column_references;
@@ -66,6 +67,13 @@ pub enum Param {
     Int(i64),
     Float(f64),
     Text(String),
+    /// A decimal in [`values::decimal`]'s form, sent as text so that no
+    /// digit is lost.
+    Decimal(String),
+    /// A date in [`values::date`]'s form.
+    Date(String),
+    /// A date and time without a zone, in [`values::timestamp`]'s form.
+    Timestamp(String),
 }
 
 /// Without the value: what an agent sends is not logged.
@@ -77,6 +85,9 @@ impl fmt::Debug for Param {
             Self::Int(_) => "Int(..)",
             Self::Float(_) => "Float(..)",
             Self::Text(_) => "Text(..)",
+            Self::Decimal(_) => "Decimal(..)",
+            Self::Date(_) => "Date(..)",
+            Self::Timestamp(_) => "Timestamp(..)",
         })
     }
 }
@@ -254,6 +265,12 @@ pub enum ParamFault {
     Nul(usize),
     /// The parameter at this 1-based position is not a finite number.
     NotFinite(usize),
+    /// The parameter at this 1-based position is a decimal, date or
+    /// timestamp not written in its one form.
+    NotCanonical(usize),
+    /// The parameter at this 1-based position is of a type this kind of
+    /// database is not sent: a decimal on DuckDB.
+    Unsupported(usize),
 }
 
 impl Refusal {
@@ -341,6 +358,14 @@ impl fmt::Display for Refusal {
             Self::InvalidParams(ParamFault::NotFinite(position)) => {
                 write!(f, "Parameter {position} is not a finite number.")
             }
+            Self::InvalidParams(ParamFault::NotCanonical(position)) => write!(
+                f,
+                "Parameter {position} is not a decimal, date or timestamp as Tabletist writes one."
+            ),
+            Self::InvalidParams(ParamFault::Unsupported(position)) => write!(
+                f,
+                "Parameter {position} is a decimal, which this kind of database is not sent yet."
+            ),
             Self::TableHidden {
                 name,
                 through: None,
@@ -508,13 +533,55 @@ pub fn check_read(dialect: Dialect, sql: &str, params: &[Param]) -> Result<Read,
         return Err(Refusal::NotAllowed(what));
     }
     let text = statement.text.as_str();
-    let explains = on_a_deep_stack(|| read_parsed(dialect, text, params))??;
+    let explains = on_a_deep_stack(|| read_parsed(dialect, text, Some(params)))??.explains;
     Ok(Read {
         dialect,
         text: text.to_owned(),
         params: params.to_vec(),
         explains,
     })
+}
+
+/// What [`placeholders`] says of a statement: how many values it takes,
+/// and whether it is an `EXPLAIN`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placeholders {
+    /// The values a run sends: the highest `$n` on PostgreSQL, the count of
+    /// `?` elsewhere.
+    pub count: usize,
+    pub explains: bool,
+}
+
+/// Checks `sql` as [`check_read`] does, refusing what it refuses, but
+/// without values: says how many the statement takes. A saved query is
+/// checked so before its parameters are known, and [`check_read`] checks it
+/// again with them each time it runs.
+///
+/// It blocks until a thread of its own has parsed the statement, as
+/// [`check_read`] does.
+pub fn placeholders(dialect: Dialect, sql: &str) -> Result<Placeholders, Refusal> {
+    if sql.len() > MAX_SQL_BYTES {
+        return Err(Refusal::TooLarge(Large::Statement));
+    }
+    if sql.contains('\0') {
+        return Err(Refusal::NotParsed);
+    }
+    let statements = sql::statements(dialect, sql);
+    let [statement] = statements.as_slice() else {
+        return Err(Refusal::TooManyStatements);
+    };
+    if let Some(what) = sql::refusal(dialect, &statement.text) {
+        return Err(Refusal::NotAllowed(what));
+    }
+    let text = statement.text.as_str();
+    let found = on_a_deep_stack(|| read_parsed(dialect, text, None))??;
+    // `$18446744073709551615` is one placeholder and a count no statement
+    // may be sent: refused before anyone allocates for it. (A read sent
+    // with values is refused for its count by `params_match`, as before.)
+    if found.count > MAX_PARAMS {
+        return Err(Refusal::TooLarge(Large::Params));
+    }
+    Ok(found)
 }
 
 /// Why a read of an agent's may not run on an engine of `dialect` with
@@ -549,9 +616,14 @@ pub(crate) fn on_a_deep_stack<T: Send>(check: impl FnOnce() -> T + Send) -> Resu
     })
 }
 
-/// Parses `text` and checks it. Says whether it is an `EXPLAIN`. The tree
-/// is built and dropped here, on the deep stack.
-fn read_parsed(dialect: Dialect, text: &str, params: &[Param]) -> Result<bool, Refusal> {
+/// Parses `text` and checks it, with `params` where they are known. Says
+/// whether it is an `EXPLAIN`, and how many values it takes. The tree is
+/// built and dropped here, on the deep stack.
+fn read_parsed(
+    dialect: Dialect,
+    text: &str,
+    params: Option<&[Param]>,
+) -> Result<Placeholders, Refusal> {
     let parser: &dyn sqlparser::dialect::Dialect = match dialect {
         Dialect::Postgres => &PostgreSqlDialect {},
         Dialect::MySql => &MySqlDialect {},
@@ -613,8 +685,12 @@ fn read_parsed(dialect: Dialect, text: &str, params: &[Param]) -> Result<bool, R
     // The second reading, by the tokenizer written to agree with each
     // database on where a string, a comment and a dollar quote end.
     words_read(dialect, &own_words(dialect, text))?;
-    params_match(dialect, &placeholders, params)?;
-    Ok(explains)
+    let count = expected(dialect, &placeholders)?;
+    if let Some(params) = params {
+        params_match(count, params)?;
+        sendable(dialect, params)?;
+    }
+    Ok(Placeholders { count, explains })
 }
 
 /// Refuses a MySQL statement with an optimizer hint, in either reading of
@@ -1077,12 +1153,28 @@ fn named_placeholder(dialect: Dialect, sign: char, next: Option<&Token>) -> Opti
     named.then(|| format!("{sign}{}", name.value))
 }
 
+/// Whether a database of `dialect` is sent each of `params`: DuckDB has
+/// no binding of an exact decimal yet, so one is refused rather than sent
+/// as something that may round.
+fn sendable(dialect: Dialect, params: &[Param]) -> Result<(), Refusal> {
+    let refuses_decimals = match dialect {
+        Dialect::DuckDb => true,
+        Dialect::Postgres | Dialect::MySql | Dialect::Sqlite | Dialect::BigQuery => false,
+    };
+    match params
+        .iter()
+        .position(|param| refuses_decimals && matches!(param, Param::Decimal(_)))
+    {
+        Some(index) => Err(Refusal::InvalidParams(ParamFault::Unsupported(index + 1))),
+        None => Ok(()),
+    }
+}
+
 /// Checks the placeholders a statement holds against the values sent.
-fn params_match(
-    dialect: Dialect,
-    placeholders: &[String],
-    params: &[Param],
-) -> Result<(), Refusal> {
+/// How many values the placeholders `placeholders`, as written, take: the
+/// highest `$n` on PostgreSQL, where `$1` may stand twice; one for each `?`
+/// elsewhere. A placeholder of another form is refused.
+fn expected(dialect: Dialect, placeholders: &[String]) -> Result<usize, Refusal> {
     let mut expected = 0;
     for written in placeholders {
         let position = match dialect {
@@ -1103,6 +1195,12 @@ fn params_match(
         };
         expected = expected.max(position);
     }
+    Ok(expected)
+}
+
+/// Whether `params` fill `expected` placeholders, each a value a driver
+/// can send.
+fn params_match(expected: usize, params: &[Param]) -> Result<(), Refusal> {
     if expected != params.len() {
         return Err(Refusal::InvalidParams(ParamFault::Count {
             expected,
@@ -1113,7 +1211,24 @@ fn params_match(
         let fault = match param {
             Param::Text(text) if text.contains('\0') => ParamFault::Nul(index + 1),
             Param::Float(number) if !number.is_finite() => ParamFault::NotFinite(index + 1),
-            Param::Null | Param::Bool(_) | Param::Int(_) | Param::Float(_) | Param::Text(_) => {
+            // The access crate wrote these; the check trusts none of it.
+            Param::Decimal(text) if values::decimal(text).as_deref() != Some(text) => {
+                ParamFault::NotCanonical(index + 1)
+            }
+            Param::Date(text) if values::date(text).as_deref() != Some(text) => {
+                ParamFault::NotCanonical(index + 1)
+            }
+            Param::Timestamp(text) if values::timestamp(text).as_deref() != Some(text) => {
+                ParamFault::NotCanonical(index + 1)
+            }
+            Param::Null
+            | Param::Bool(_)
+            | Param::Int(_)
+            | Param::Float(_)
+            | Param::Text(_)
+            | Param::Decimal(_)
+            | Param::Date(_)
+            | Param::Timestamp(_) => {
                 continue;
             }
         };
@@ -2345,3 +2460,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod placeholder_tests;

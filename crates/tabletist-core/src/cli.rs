@@ -121,11 +121,14 @@ pub fn exit_code(code: &str) -> u8 {
         "invalid_arguments" | "invalid_params" | "too_large" | "not_supported" => exit::USAGE,
         "not_running" | "not_proven" | "endpoint_busy" | "no_answer" | "app_too_old"
         | "app_too_new" => exit::UNAVAILABLE,
-        "unknown_connection" | "unknown_schema" | "unknown_table" => exit::UNKNOWN,
+        "unknown_connection" | "unknown_schema" | "unknown_table" | "unknown_query" => {
+            exit::UNKNOWN
+        }
+        "query_changed" | "operations_only" => exit::REFUSED,
         "query_failed" => exit::QUERY_FAILED,
         "timeout" => exit::TIMEOUT,
         "cancelled" | "server_stopped" => exit::CANCELLED,
-        "connection_unavailable" | "busy" => exit::CONNECTION,
+        "connection_unavailable" | "busy" | "operations_paused" => exit::CONNECTION,
         // The check's own codes (`not_read_only`, `table_hidden`,
         // `masked_column_used`, …), and any it comes to have.
         _ => exit::REFUSED,
@@ -141,6 +144,97 @@ pub struct Invocation {
     /// The folder of the app's endpoint, for tests: the app's own
     /// (`AppDirs::agents_dir`) without it.
     pub endpoint: Option<PathBuf>,
+    /// For a run: the revision and the publication the caller was shown.
+    pub pins: Pins,
+}
+
+/// What `tabletist run` pins: the run is refused `query_changed` where
+/// the publication in force is not the one given.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Pins {
+    pub revision: Option<u64>,
+    pub publication: Option<String>,
+}
+
+/// Where a run's values come from: one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ValuesFrom {
+    /// `--param NAME=VALUE`, each.
+    Params(Vec<String>),
+    /// `--params-json`.
+    Json(String),
+    /// `--params-stdin`.
+    Stdin,
+}
+
+/// The values of a run, read before anything is asked. Never a value in a
+/// refusal: a parameter's name at most, and only where it is one a query
+/// could have.
+pub fn values(from: ValuesFrom, stdin: &mut dyn std::io::Read) -> Result<wire::Values, Failed> {
+    use std::io::Read;
+    use tabletist_access::contract::{MAX_PARAMETERS, MAX_VALUES_BYTES, valid_name};
+    let invalid = |message: &str| Failed::new("invalid_params", message);
+    let unread = |why: wire::ValuesUnread| invalid(why.message());
+    match from {
+        ValuesFrom::Params(given) => {
+            if given.len() > MAX_PARAMETERS {
+                return Err(unread(wire::ValuesUnread::TooMany));
+            }
+            if given.iter().map(String::len).sum::<usize>() > MAX_VALUES_BYTES {
+                return Err(unread(wire::ValuesUnread::TooLarge));
+            }
+            let mut values = std::collections::BTreeMap::new();
+            for one in given {
+                let Some((name, value)) = one.split_once('=') else {
+                    return Err(invalid("--param takes NAME=VALUE."));
+                };
+                if !valid_name(name) {
+                    return Err(invalid(
+                        "--param takes NAME=VALUE, and NAME is a parameter's name, as \
+                         `tabletist queries` lists it.",
+                    ));
+                }
+                let given = wire::Given::Text(value.to_owned());
+                if values.insert(name.to_owned(), given).is_some() {
+                    return Err(invalid(&format!("--param gives {name} twice.")));
+                }
+            }
+            Ok(wire::Values(values))
+        }
+        ValuesFrom::Json(text) => wire::read_values(text.as_bytes()).map_err(unread),
+        ValuesFrom::Stdin => {
+            let mut bytes = Vec::new();
+            stdin
+                .take(MAX_VALUES_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| invalid("The values could not be read from stdin."))?;
+            wire::read_values(&bytes).map_err(unread)
+        }
+    }
+}
+
+/// Why the publication in force is not the one `pins` names, if it is
+/// not: the current revision is said, never anything of what changed.
+fn unpinned(pins: &Pins, now: &tabletist_access::published::QueryInfo) -> Option<Failed> {
+    let revision = pins
+        .revision
+        .is_some_and(|revision| revision != now.revision);
+    let publication = pins
+        .publication
+        .as_ref()
+        .is_some_and(|publication| *publication != now.publication);
+    (revision || publication).then(|| {
+        Failed::new(
+            "query_changed",
+            format!(
+                "{} is published as revision {} ({}) now, not the one you gave. Inspect it \
+                 again with `tabletist queries`, then run it.",
+                output::plain(&now.name),
+                now.revision,
+                output::plain(&now.publication),
+            ),
+        )
+    })
 }
 
 /// Why a command has no answer to write.
@@ -255,6 +349,7 @@ pub fn main(invocation: Invocation) -> ExitCode {
         .unwrap_or_else(|| Format::default_for(std::io::stdout().is_terminal()));
     let dir = invocation
         .endpoint
+        .clone()
         .unwrap_or_else(|| crate::paths::AppDirs::discover().agents_dir());
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -268,7 +363,7 @@ pub fn main(invocation: Invocation) -> ExitCode {
     };
     let code = runtime.block_on(async {
         let outcome = tokio::select! {
-            outcome = ask(&dir, &invocation.request) => outcome,
+            outcome = asked(&dir, &invocation) => outcome,
             // Whatever the request had got to is let go: the app reads the
             // end of the connection as the end of the call, and has the
             // database stop the statement.
@@ -390,15 +485,41 @@ fn unreached(unreached: Unreached) -> Failed {
 /// The revision of the protocol (`wire::REVISION`) that first had
 /// `request`: an app of an older one is not asked it.
 fn needs(request: &Request) -> u32 {
-    match request {
-        Request::Connections
-        | Request::Capabilities { .. }
-        | Request::Schemas { .. }
-        | Request::Tables { .. }
-        | Request::Describe { .. }
-        | Request::Query { .. } => 1,
-        Request::Search { .. } | Request::Status => 2,
+    request.revision()
+}
+
+/// Asks what `invocation` asks. A run is pinned first: `inspect` names
+/// the publication in force, which is checked against the caller's pins
+/// and is the only one the run may run. The service refuses the run where
+/// another is in force by then.
+async fn asked(dir: &Path, invocation: &Invocation) -> Outcome {
+    let Request::Run(run) = &invocation.request else {
+        return ask(dir, &invocation.request).await;
+    };
+    let inspect = Request::Inspect(wire::InspectAsked {
+        connection: run.connection.clone(),
+        query: run.query.clone(),
+    });
+    let now = match ask(dir, &inspect).await {
+        Outcome::Answered(response) => match *response {
+            Response::Inspected { query } => query,
+            refused @ Response::Refused { .. } => return Outcome::Answered(Box::new(refused)),
+            _ => {
+                return Outcome::Broke(Failed::new(
+                    "transport",
+                    "Tabletist's answer was not the query's. Run the tabletist that came with \
+                     the app.",
+                ));
+            }
+        },
+        other => return other,
+    };
+    if let Some(failed) = unpinned(&invocation.pins, &now) {
+        return Outcome::Failed(failed);
     }
+    let mut run = run.clone();
+    run.publication = now.publication;
+    ask(dir, &Request::Run(run)).await
 }
 
 /// Reaches the app, asks `request`, and reads the answer.
@@ -408,6 +529,8 @@ async fn ask(dir: &Path, request: &Request) -> Outcome {
     let (stream, answer) = match crate::endpoint::reach::greet_telling(
         dir,
         Some(crate::endpoint::Client::Cli),
+        // Published queries are told to a session of revision 3.
+        Some(wire::REVISION),
         REACH_TIME,
     )
     .await
@@ -509,6 +632,164 @@ mod tests {
         assert!(named.contains("in Tabletist"));
     }
 
+    fn param_values(given: &[&str]) -> Result<wire::Values, Failed> {
+        let given = given.iter().map(|one| (*one).to_owned()).collect();
+        values(ValuesFrom::Params(given), &mut std::io::empty())
+    }
+
+    #[test]
+    fn a_param_is_its_name_and_its_text_and_says_no_value_back() {
+        let read = param_values(&["month=2026-12-01", "note=a=b", "empty="]).unwrap();
+        let text = |name: &str| match &read.0[name] {
+            wire::Given::Text(text) => text.clone(),
+            wire::Given::Json(_) => panic!("{name}"),
+        };
+        assert_eq!(text("month"), "2026-12-01");
+        // Split at the first `=`: the rest is the value's.
+        assert_eq!(text("note"), "a=b");
+        assert_eq!(text("empty"), "");
+        let secret = "s3cret-customer-42";
+        for (given, code) in [
+            (vec![secret.to_owned()], "invalid_params"),
+            (vec![format!("={secret}")], "invalid_params"),
+            (vec![format!("Bad Name={secret}")], "invalid_params"),
+            (
+                vec![format!("month={secret}"), format!("month={secret}")],
+                "invalid_params",
+            ),
+        ] {
+            let given: Vec<&str> = given.iter().map(String::as_str).collect();
+            let failed = param_values(&given).unwrap_err();
+            assert_eq!(failed.code, code);
+            assert!(!failed.message.contains(secret), "{}", failed.message);
+        }
+        assert_eq!(
+            param_values(&["month=1", "month=2"]).unwrap_err().message,
+            "--param gives month twice."
+        );
+        let many: Vec<String> = (0..=tabletist_access::contract::MAX_PARAMETERS)
+            .map(|n| format!("p{n}=1"))
+            .collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(param_values(&many).unwrap_err().code, "invalid_params");
+    }
+
+    #[test]
+    fn json_values_are_one_object_read_strictly_from_an_argument_or_stdin() {
+        let json = |text: &str| values(ValuesFrom::Json(text.into()), &mut std::io::empty());
+        let read =
+            json(r#"{"month":"2026-12-01","n":9007199254740993,"note":null,"ok":true}"#).unwrap();
+        assert_eq!(read.0.len(), 4);
+        assert!(matches!(
+            &read.0["n"],
+            wire::Given::Json(value) if value.as_i64() == Some(9_007_199_254_740_993)
+        ));
+        let secret = "s3cret-customer-42";
+        for text in [
+            format!(r#"{{"month":"{secret}","month":"{secret}"}}"#),
+            format!(r#"["{secret}"]"#),
+            format!(r#"{{"month":["{secret}"]}}"#),
+            format!(r#"{{"month":{{"text":"{secret}"}}}}"#),
+            format!("{{\"month\": \"{secret}"),
+            "{}".to_owned() + &" ".repeat(tabletist_access::contract::MAX_VALUES_BYTES),
+        ] {
+            let failed = json(&text).unwrap_err();
+            assert_eq!(failed.code, "invalid_params", "{text:.40}");
+            assert!(!failed.message.contains(secret));
+        }
+        let mut stdin = std::io::Cursor::new(br#"{"month":"2026-12-01"}"#.to_vec());
+        let read = values(ValuesFrom::Stdin, &mut stdin).unwrap();
+        assert_eq!(read.0.len(), 1);
+        // More than a run's values may be: not read on.
+        let mut endless = std::io::repeat(b' ');
+        let failed = values(ValuesFrom::Stdin, &mut endless).unwrap_err();
+        assert_eq!(failed.message, wire::ValuesUnread::TooLarge.message());
+    }
+
+    #[test]
+    fn a_pin_that_is_not_the_publication_in_force_says_the_one_that_is() {
+        let now = tabletist_access::published::QueryInfo {
+            name: "monthly_revenue".into(),
+            title: String::new(),
+            description: String::new(),
+            revision: 3,
+            publication: "pub_new".into(),
+            parameters: Vec::new(),
+            columns: Vec::new(),
+            rows: None,
+            timeout_ms: None,
+        };
+        assert_eq!(unpinned(&Pins::default(), &now), None);
+        let pins = |revision, publication: Option<&str>| Pins {
+            revision,
+            publication: publication.map(str::to_owned),
+        };
+        assert_eq!(unpinned(&pins(Some(3), Some("pub_new")), &now), None);
+        for stale in [
+            pins(Some(2), None),
+            pins(None, Some("pub_old")),
+            pins(Some(3), Some("pub_old")),
+        ] {
+            let failed = unpinned(&stale, &now).unwrap();
+            assert_eq!(failed.code, "query_changed");
+            assert!(
+                failed.message.contains("revision 3 (pub_new)"),
+                "{}",
+                failed.message
+            );
+        }
+    }
+
+    /// A command line greets as revision 3, and asks an app of revision 2
+    /// nothing of published queries: `app_too_old`, before a request is
+    /// sent. Asked what that app knows, it asks it as before.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_app_of_revision_two_is_asked_no_published_query() {
+        for (request, refused) in [
+            (
+                Request::Run(wire::RunAsked {
+                    connection: "Bookshop · dev".into(),
+                    query: "monthly_revenue".into(),
+                    publication: String::new(),
+                    values: wire::Values::default(),
+                    asked: tabletist_access::Asked::default(),
+                }),
+                true,
+            ),
+            (
+                Request::Queries(wire::QueriesAsked {
+                    connection: "Bookshop · dev".into(),
+                }),
+                true,
+            ),
+            (Request::Connections, false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path().join("run");
+            let app = crate::endpoint::reach::testing::app_of_revision(&at, 2).await;
+            let invocation = Invocation {
+                request,
+                format: Some(Format::Json),
+                endpoint: Some(at.clone()),
+                pins: Pins::default(),
+            };
+            let outcome = asked(&at, &invocation).await;
+            let (said, sent) = app.await.unwrap();
+            assert_eq!(said, Some(wire::REVISION));
+            match refused {
+                true => {
+                    assert!(
+                        matches!(&outcome, Outcome::Broke(failed) if failed.code == "app_too_old"),
+                        "{outcome:?}"
+                    );
+                    assert!(!sent);
+                }
+                false => assert!(sent, "{outcome:?}"),
+            }
+        }
+    }
+
     /// An app of the first revision is asked what it knows, and never a
     /// search or a status, which it would refuse as a request it cannot
     /// read.
@@ -534,6 +815,13 @@ mod tests {
             2
         );
         assert_eq!(needs(&Request::Status), 2);
+        // A published query is asked of an app of revision 3 only: an
+        // older one is `app_too_old` before anything is sent.
+        let inspect = Request::Inspect(wire::InspectAsked {
+            connection: "Bookshop".into(),
+            query: "monthly_revenue".into(),
+        });
+        assert_eq!(needs(&inspect), 3);
         const { assert!(wire::REVISION >= 2) };
     }
 
@@ -564,6 +852,10 @@ mod tests {
             ("connection_unavailable", 9),
             ("busy", 9),
             ("not_supported", 2),
+            ("unknown_query", 4),
+            ("query_changed", 5),
+            ("operations_only", 5),
+            ("operations_paused", 9),
         ];
         for (code, exit) in cases {
             assert_eq!(exit_code(code), exit, "{code}");
@@ -740,7 +1032,9 @@ mod tests {
             fn policy(&mut self, connections: Vec<crate::backend::Agentable>) {
                 self.backend.send(Command::Agents(AgentsCommand::Policy {
                     connections,
+                    offered: Vec::new(),
                     host_keys: tabletist_db::HostKeys::default(),
+                    notes: crate::backend::NotesById::new(),
                 }));
             }
 
@@ -883,7 +1177,7 @@ mod tests {
         fn the_command_line_reads_what_an_agent_may_and_nothing_more() {
             let app = App::start(shop);
             // Only the connections open to agents, by the names MCP has.
-            let Response::Connections { connections } = app.ask(Request::Connections) else {
+            let Response::Connections { connections, .. } = app.ask(Request::Connections) else {
                 panic!()
             };
             let names: Vec<&str> = connections.iter().map(|info| info.name.as_str()).collect();
@@ -1094,7 +1388,7 @@ mod tests {
                     .replace("run_query", "tabletist query")
             );
             // The same connections, the same entries.
-            let Response::Connections { connections } = app.ask(Request::Connections) else {
+            let Response::Connections { connections, .. } = app.ask(Request::Connections) else {
                 panic!()
             };
             let listed = app.mcp("list_connections", json!({}));

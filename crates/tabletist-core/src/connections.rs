@@ -15,6 +15,7 @@ use crate::paths::AppDirs;
 pub(crate) mod file;
 pub mod groups;
 pub mod join;
+pub mod target;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ConnectionId(pub String);
@@ -51,7 +52,12 @@ pub enum AgentAccess {
     /// Agents do not see the connection at all.
     #[default]
     Off,
-    /// Agents may read it, in read-only transactions.
+    /// Programs may list, inspect and run the queries the person published
+    /// on it, and nothing else: no statement of their own, no schema.
+    /// Command lines of protocol revision 3 only; MCP never sees it.
+    Published,
+    /// Agents may read it, in read-only transactions, and run its
+    /// published queries.
     Read,
 }
 
@@ -60,7 +66,33 @@ impl AgentAccess {
     pub fn key(self) -> &'static str {
         match self {
             Self::Off => "off",
+            Self::Published => "published",
             Self::Read => "read",
+        }
+    }
+
+    /// Whether this lets programs do more than `other`. The ordering is
+    /// kept here, beside [`crate::approvals`] and [`crate::managed`]:
+    /// elsewhere a level is matched, never compared
+    /// (`tests/agent_access.rs`).
+    pub fn above(self, other: Self) -> bool {
+        self > other
+    }
+
+    /// Whether agents get the connection's SQL, schemas and discovery:
+    /// Read only, never Published.
+    pub fn reads(self) -> bool {
+        match self {
+            Self::Read => true,
+            Self::Off | Self::Published => false,
+        }
+    }
+
+    /// Whether programs may run its published queries: Published and Read.
+    pub fn offers(self) -> bool {
+        match self {
+            Self::Published | Self::Read => true,
+            Self::Off => false,
         }
     }
 }

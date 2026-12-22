@@ -1134,7 +1134,9 @@ pub(super) fn bound(params: &[Param]) -> Params {
         Param::Bool(flag) => MySql::Int(i64::from(*flag)),
         Param::Int(number) => MySql::Int(*number),
         Param::Float(number) => MySql::Double(*number),
-        Param::Text(text) => MySql::Bytes(text.as_bytes().to_vec()),
+        Param::Text(text) | Param::Decimal(text) | Param::Date(text) | Param::Timestamp(text) => {
+            MySql::Bytes(text.as_bytes().to_vec())
+        }
     };
     Params::Positional(params.iter().map(value).collect())
 }

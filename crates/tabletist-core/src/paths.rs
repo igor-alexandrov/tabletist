@@ -248,6 +248,25 @@ impl AppDirs {
         self.state.join("agents_shown.json")
     }
 
+    /// Each connection's query library: the person's drafts, which
+    /// authorize nothing (`queries`). A setting, synced with the
+    /// connections it belongs to.
+    pub fn queries_file(&self) -> PathBuf {
+        self.config.join("queries.json")
+    }
+
+    /// The person's descriptions of each connection's tables and columns,
+    /// which authorize nothing either.
+    pub fn descriptions_file(&self) -> PathBuf {
+        self.config.join("descriptions.json")
+    }
+
+    /// What the person approved for programs (`approvals`): of this
+    /// computer, and checked against the OS keyring before it is used.
+    pub fn approvals_file(&self) -> PathBuf {
+        self.state.join("approvals.json")
+    }
+
     /// Where DuckDB keeps the readers it installs for Files connections
     /// (Excel's): the app's, not DuckDB's own `~/.duckdb`.
     pub fn duckdb_extensions_dir(&self) -> PathBuf {
@@ -346,6 +365,18 @@ mod tests {
         assert_eq!(
             dirs.agents_shown_file(),
             PathBuf::from("/root/state/agents_shown.json")
+        );
+        assert_eq!(
+            dirs.queries_file(),
+            PathBuf::from("/root/config/queries.json")
+        );
+        assert_eq!(
+            dirs.descriptions_file(),
+            PathBuf::from("/root/config/descriptions.json")
+        );
+        assert_eq!(
+            dirs.approvals_file(),
+            PathBuf::from("/root/state/approvals.json")
         );
         // Without a runtime directory, with the state.
         assert_eq!(dirs.agents_dir(), PathBuf::from("/root/state"));

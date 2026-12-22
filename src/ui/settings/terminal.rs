@@ -987,7 +987,12 @@ fn agent_rows(
     text(ui, 1, 0, actions);
 
     heading(ui, msgid("Command line"), 12.0, skin);
-    command_box(ui, server.example.as_deref(), skin, locale);
+    let example = server.example.as_ref();
+    let example = (
+        example.map(|(name, _)| name.as_str()),
+        example.is_some_and(|(_, published)| *published),
+    );
+    command_box(ui, example, skin, locale);
     text(ui, 2, 2, actions);
     text(ui, 3, 1, actions);
 
@@ -1132,11 +1137,16 @@ fn access_text(ui: &Ui, skin: &Skin) -> (Text, Text) {
 
 /// The commands to run, boxed, a line at a time, with the key that copies
 /// the agent instructions at the box's right.
-fn command_box(ui: &mut Ui, example: Option<&str>, skin: &Skin, locale: Locale) {
+fn command_box(
+    ui: &mut Ui,
+    (example, published): (Option<&str>, bool),
+    skin: &Skin,
+    locale: Locale,
+) {
     let Skin { look, palette, .. } = *skin;
     let role = TextRole::OBody;
     let line = role.row_height(ui.ctx(), look.faces);
-    let shown = super::cli_test::commands(super::cli_test::word(ui.ctx()), example);
+    let shown = super::cli_test::commands(super::cli_test::word(ui.ctx()), example, published);
     let lines = shown.lines().count().max(1) as f32;
     let (rect, _) = ui.allocate_exact_size(
         vec2(ui.available_width(), lines * line + 22.0),

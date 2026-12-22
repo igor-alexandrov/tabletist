@@ -13,10 +13,11 @@ use tabletist_db::agent::Sources;
 use tabletist_db::{Connection, Dialect, Error, ObjectKind, ObjectRef, Structure};
 use tokio::sync::oneshot;
 
-use super::assistant::{KeyFrom, Source, TestFailed, logged};
+use super::assistant::{AssistantEvent, KeyFrom, Source, TestFailed, logged};
 use super::{Event, Outbox, RequestId, Running, SessionId, lock};
 use crate::assistant::ask::{self, Answer, AskFailed, Asked};
 use crate::assistant::context::MAX_TABLES;
+use crate::assistant::knowledge::{self, Knowledge};
 use crate::assistant::payload::{self, Sent, Server, Table};
 use crate::assistant::provider::Failed;
 use crate::secrets::Keyring;
@@ -61,6 +62,15 @@ pub struct AskJob {
     pub log_days: u32,
     /// The connection's id and its name, as a log row names it.
     pub connection: (String, String),
+    /// What the verified record lets Ask send of the person's words on
+    /// this connection: `None` where its Ask switch is off. Checked
+    /// against the catalog as the request reads it
+    /// ([`crate::assistant::knowledge::said`]).
+    pub knowledge: Option<Knowledge>,
+    /// Whether the request waits, once its key is read, for the window to
+    /// say that what it sends is still what may be sent
+    /// ([`AssistantEvent::Sending`]). The window's requests always do.
+    pub confirm: bool,
 }
 
 impl std::fmt::Debug for AskJob {
@@ -82,6 +92,8 @@ impl std::fmt::Debug for AskJob {
             .field("text_bytes", &self.text.len())
             .field("log", &self.log.is_some())
             .field("connection", &self.connection.0)
+            .field("knowledge", &self.knowledge)
+            .field("confirm", &self.confirm)
             .finish_non_exhaustive()
     }
 }
@@ -135,6 +147,12 @@ pub enum AskFailure {
     Refused(String),
     /// The provider did not answer with a statement.
     Ask(AskFailed),
+    /// What the request would send was no longer what may be sent when
+    /// it was about to go: the assistant was turned off, the connection's
+    /// Ask switch, a description, a publication, the target or what is
+    /// hidden changed, or the window no longer waits for it. Nothing was
+    /// sent.
+    Changed,
     /// A Cancel stopped it. A request already sent is not taken back, and
     /// its answer is dropped.
     Cancelled,
@@ -158,7 +176,9 @@ fn said(failure: &AskFailure) -> String {
         AskFailure::Key(failed) => format!("Key({})", logged(failed)),
         AskFailure::Schema(_) => "Schema (details left out)".into(),
         AskFailure::Refused(_) => "Refused (details left out)".into(),
-        AskFailure::Ask(_) | AskFailure::Cancelled => format!("{failure:?}"),
+        AskFailure::Ask(_) | AskFailure::Changed | AskFailure::Cancelled => {
+            format!("{failure:?}")
+        }
     }
 }
 
@@ -169,6 +189,8 @@ pub(super) struct Asks {
     keyring: Keyring,
     /// Dropping a request's sender stops waiting for its answer.
     waiting: Arc<Mutex<Waiting>>,
+    /// The requests that wait for the window's word before they are sent.
+    confirming: Arc<Mutex<HashMap<RequestId, oneshot::Sender<bool>>>>,
     /// The agents' log, once a request has been written to it, and its
     /// file.
     log: Arc<Mutex<Option<(PathBuf, Log)>>>,
@@ -181,6 +203,7 @@ impl Asks {
         Self {
             keyring,
             waiting: Arc::default(),
+            confirming: Arc::default(),
             log: Arc::default(),
         }
     }
@@ -202,6 +225,7 @@ impl Asks {
     /// its answer is no longer waited for.
     pub(super) fn stop(&self, session: SessionId, request: RequestId) {
         lock(&self.waiting).remove(&(session, request));
+        lock(&self.confirming).remove(&request);
     }
 
     /// `session` closed: none of its requests is waited for any longer,
@@ -218,9 +242,26 @@ impl Asks {
         stopped
     }
 
+    /// Notes that `request` waits for the window's word: what comes back
+    /// resolves with it, or with an error once nobody can give it.
+    fn confirming(&self, request: RequestId) -> oneshot::Receiver<bool> {
+        let (word, said) = oneshot::channel();
+        lock(&self.confirming).insert(request, word);
+        said
+    }
+
+    /// The window's word on `request`: `go` where what it sends may still
+    /// be sent. A word for a request that no longer waits is dropped.
+    pub(super) fn confirm(&self, request: RequestId, go: bool) {
+        if let Some(word) = lock(&self.confirming).remove(&request) {
+            let _ = word.send(go);
+        }
+    }
+
     /// The wait for `request` is over. Whether it ended unstopped: its
     /// answer is told only then.
     fn end(&self, session: SessionId, request: RequestId) -> bool {
+        lock(&self.confirming).remove(&request);
         lock(&self.waiting).remove(&(session, request)).is_some()
     }
 }
@@ -308,6 +349,10 @@ impl Row {
                     .collect::<Vec<_>>()
             );
             params["names"] = serde_json::json!(answered.sent.names);
+            // How many of the person's words went: never the words.
+            if !answered.sent.knowledge.is_empty() {
+                params["knowledge"] = serde_json::json!(answered.sent.knowledge.len());
+            }
             if answered.answer.question.is_some() {
                 params["question"] = serde_json::json!(true);
             }
@@ -366,6 +411,7 @@ fn code(failure: &AskFailure) -> Option<String> {
         AskFailure::Cancelled | AskFailure::Refused(_) => return None,
         AskFailure::Key(_) => "key",
         AskFailure::Schema(_) => "schema",
+        AskFailure::Changed => "changed",
         AskFailure::Ask(AskFailed::Declined) => "declined",
         AskFailure::Ask(AskFailed::CutOff) => "cut_off",
         AskFailure::Ask(AskFailed::Shape) => "shape",
@@ -517,10 +563,17 @@ async fn prepared(connection: &Connection, job: &AskJob) -> Result<(Asked, Sent)
         version: job.version.as_deref(),
         home: &job.home,
     };
-    let sent = payload::schema(&server, &job.listed, &tables, &hidden);
+    let mut sent = payload::schema(&server, &job.listed, &tables, &hidden);
+    let said = match &job.knowledge {
+        Some(knowledge) => knowledge::said(knowledge, &tables, &hidden, &job.text),
+        None => knowledge::Said::default(),
+    };
+    sent.knowledge = said.items;
+    sent.knowledge_left = said.left_out;
     let asked = Asked {
         model: job.model.clone(),
         schema: sent.text.clone(),
+        knowledge: said.text,
         dialect: told(dialect, &job.engine),
         script: job.script.clone(),
         request: job.text.clone(),
@@ -605,10 +658,28 @@ pub(super) async fn run(
     };
     let source = Source::of(job.from.clone(), &asks.keyring);
     let base = job.base.clone();
+    let confirm = job.confirm;
     let asks = asks.clone();
+    let told = outbox.clone();
     tokio::spawn(async move {
+        let deciding = asks.clone();
         let call = async move {
             let key = source.key().await.map_err(AskFailure::Key)?;
+            // The window holds the verified record, the settings and the
+            // descriptions: it says whether what was worked out from them
+            // is what they let go now, after the catalog's reads and the
+            // key's, the moment before it goes.
+            if confirm {
+                let said = deciding.confirming(request);
+                told.emit(Event::Assistant(AssistantEvent::Sending {
+                    session,
+                    request,
+                }));
+                let go = said.await.unwrap_or(false);
+                if !go {
+                    return Err(AskFailure::Changed);
+                }
+            }
             let called = tokio::task::spawn_blocking(move || {
                 let started = Instant::now();
                 let answer = ask::ask(&base, &key, &asked, ask::TIMEOUT);
@@ -742,6 +813,8 @@ mod tests {
             log: None,
             log_days: 30,
             connection: ("c1".into(), "Bookshop".into()),
+            knowledge: None,
+            confirm: false,
         }
     }
 
@@ -1162,6 +1235,8 @@ mod tests {
             script: "-- private notes".into(),
             log: Some(file.clone()),
             connection: ("c1".into(), "Bookshop".into()),
+            knowledge: None,
+            confirm: false,
             ..job(&base(&url), &["books"])
         };
         backend.send(ask(session, 2, job));
@@ -1477,6 +1552,274 @@ mod tests {
         assert!(late.is_empty(), "{late:?}");
     }
 
+    /// The books table's columns as the session describes them.
+    fn books_shape(
+        backend: &mut Backend,
+        session: SessionId,
+    ) -> Vec<tabletist_access::notes::ShapeColumn> {
+        backend.send(Command::Describe {
+            session,
+            request: RequestId(90),
+            object: table("books"),
+        });
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            if let Some(Event::Structure { result, .. }) = backend.wait(WAIT) {
+                return result
+                    .unwrap()
+                    .columns
+                    .iter()
+                    .map(|column| tabletist_access::notes::ShapeColumn {
+                        name: column.name.clone(),
+                        kind: column.type_name.clone(),
+                    })
+                    .collect();
+            }
+        }
+        panic!("books was not described");
+    }
+
+    /// The books table described for Ask with `words`, guidance on it,
+    /// and one published query about stock, with one parameter.
+    fn knowing(shape: Vec<tabletist_access::notes::ShapeColumn>, words: &str) -> Knowledge {
+        use tabletist_access::notes::{GuidanceNote, Notes, Place, Said as Words, TableNote};
+        let about = Place {
+            schema: "main".into(),
+            table: "books".into(),
+            column: None,
+            shape: shape.clone(),
+        };
+        Knowledge {
+            notes: Notes {
+                tables: vec![TableNote {
+                    schema: "main".into(),
+                    table: "books".into(),
+                    text: Some(Words {
+                        text: words.into(),
+                        shape,
+                    }),
+                    columns: Vec::new(),
+                }],
+                guidance: vec![GuidanceNote {
+                    title: "guide_title".into(),
+                    text: "guide_words".into(),
+                    about: vec![about],
+                }],
+            },
+            published: vec![knowledge::Published {
+                name: "stock_left".into(),
+                title: "Books in stock".into(),
+                description: "How many copies are left.".into(),
+                parameters: vec![tabletist_access::contract::Parameter {
+                    name: "at_least".into(),
+                    kind: tabletist_access::contract::ParamType::Integer,
+                    description: "param_words".into(),
+                    nullable: false,
+                    choices: None,
+                }],
+            }],
+        }
+    }
+
+    #[test]
+    fn a_preview_and_its_ask_send_the_same_body_with_the_persons_words() {
+        let (url, server) = serve_once(ok(&said(ONE)), Duration::ZERO);
+        let (folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        let shape = books_shape(&mut backend, session);
+        let file = folder.path().join("agents.sqlite3");
+        let job = AskJob {
+            text: "books left in stock".into(),
+            knowledge: Some(knowing(shape, "secret_words: one row per title.")),
+            log: Some(file.clone()),
+            ..job(&base(&url), &["books"])
+        };
+        backend.send(preview(session, 2, job.clone()));
+        let (_, result) = previewed(&mut backend);
+        let previewed = result.unwrap();
+        assert_eq!(previewed.sent.knowledge.len(), 3, "{:?}", previewed.sent);
+        // The notes are the first block of the person's message, whole:
+        // the description, the guidance's words and the query's name and
+        // contract; never among the instructions.
+        let shown: serde_json::Value = serde_json::from_str(&previewed.payload).unwrap();
+        let notes = shown["messages"][0]["content"][0]["text"].as_str().unwrap();
+        let data: serde_json::Value = serde_json::from_str(
+            notes
+                .strip_prefix("<notes>\n")
+                .and_then(|notes| notes.strip_suffix("\n</notes>"))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            data,
+            serde_json::json!({
+                "descriptions": [{"table": "main.books", "text": "secret_words: one row per title."}],
+                "guidance": [{"title": "guide_title", "text": "guide_words", "about": ["main.books"]}],
+                "published_queries": [{
+                    "name": "stock_left",
+                    "title": "Books in stock",
+                    "description": "How many copies are left.",
+                    "parameters": [{"name": "at_least", "type": "integer", "description": "param_words", "nullable": false}]
+                }]
+            })
+        );
+        assert_eq!(shown["system"][2]["text"], knowledge::INSTRUCTIONS);
+        assert!(!shown["system"].to_string().contains("secret_words"));
+        backend.send(ask(session, 3, job));
+        let (_, result) = answer(&mut backend);
+        let answered = result.unwrap();
+        assert_eq!(answered.sent, previewed.sent);
+        let request = server.join().unwrap();
+        let sent: serde_json::Value = serde_json::from_str(request.last().unwrap()).unwrap();
+        let shown: serde_json::Value = serde_json::from_str(&previewed.payload).unwrap();
+        // What "What is sent?" showed is the body that went, byte for
+        // byte once read.
+        assert_eq!(sent, shown);
+        // The log counts the words that went and holds none of them.
+        let rows = read_log(&file);
+        let params: serde_json::Value =
+            serde_json::from_str(rows[0].params.as_deref().unwrap()).unwrap();
+        assert_eq!(params["knowledge"], 3);
+        let row = format!("{:?}", rows[0]);
+        for words in [
+            "secret_words",
+            "stock_left",
+            "guide_",
+            "param_words",
+            "at_least",
+        ] {
+            assert!(!row.contains(words), "{row}");
+        }
+    }
+
+    #[test]
+    fn without_the_switch_nothing_of_the_persons_words_goes() {
+        let (base, _listener) = unreached();
+        let (_folder, mut backend, session) = connected();
+        let job = AskJob {
+            text: "books left in stock".into(),
+            knowledge: None,
+            ..job(&base, &["books"])
+        };
+        backend.send(preview(session, 2, job));
+        let (_, result) = previewed(&mut backend);
+        let previewed = result.unwrap();
+        assert!(previewed.sent.knowledge.is_empty());
+        let body: serde_json::Value = serde_json::from_str(&previewed.payload).unwrap();
+        assert_eq!(body["system"].as_array().unwrap().len(), 2);
+        assert!(body["messages"][0]["content"].is_string());
+    }
+
+    #[test]
+    fn a_description_of_another_shape_or_a_masked_table_stays_back() {
+        let (base, _listener) = unreached();
+        let (_folder, mut backend, session) = connected();
+        let mut shape = books_shape(&mut backend, session);
+        let first = shape[0].name.clone();
+        // Approved with one column fewer than it has now.
+        shape.pop();
+        let grown = AskJob {
+            knowledge: Some(knowing(shape.clone(), "secret_words")),
+            ..job(&base, &["books"])
+        };
+        backend.send(preview(session, 2, grown));
+        let (_, result) = previewed(&mut backend);
+        assert!(!result.unwrap().payload.contains("secret_words"));
+        // The shape it has, but a column of it masked now.
+        let shape = books_shape(&mut backend, session);
+        let masked = tabletist_db::agent::ColumnName {
+            schema: None,
+            table: "books".into(),
+            column: first,
+        };
+        let job = AskJob {
+            knowledge: Some(knowing(shape, "secret_words")),
+            sources: Sources::person(Tables::All, vec![masked]),
+            ..job(&base, &["books"])
+        };
+        backend.send(preview(session, 3, job));
+        let (_, result) = previewed(&mut backend);
+        assert!(!result.unwrap().payload.contains("secret_words"));
+    }
+
+    /// The next `Sending` an Ask asks the window's word with.
+    fn sending(backend: &mut Backend) -> RequestId {
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            for event in backend.poll() {
+                match event {
+                    Event::Assistant(AssistantEvent::Sending { request, .. }) => return request,
+                    Event::Asked { .. } => panic!("answered before it asked: {event:?}"),
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("no Sending");
+    }
+
+    #[test]
+    fn an_ask_that_confirms_goes_only_on_the_windows_word() {
+        // A no: nothing reaches the provider, and the answer says why.
+        let (base_url, listener) = unreached();
+        let (_folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        let refused = AskJob {
+            confirm: true,
+            ..job(&base_url, &["books"])
+        };
+        backend.send(ask(session, 2, refused));
+        assert_eq!(sending(&mut backend), RequestId(2));
+        backend.send(Command::Assistant(AssistantCommand::Send {
+            request: RequestId(2),
+            go: false,
+        }));
+        let (_, result) = answer(&mut backend);
+        assert_eq!(result, Err(AskFailure::Changed));
+        assert_unreached(&listener);
+        // A yes: it goes.
+        let (url, server) = serve_once(ok(&said(ONE)), Duration::ZERO);
+        let job = AskJob {
+            confirm: true,
+            ..job(&base(&url), &["books"])
+        };
+        backend.send(ask(session, 3, job));
+        assert_eq!(sending(&mut backend), RequestId(3));
+        backend.send(Command::Assistant(AssistantCommand::Send {
+            request: RequestId(3),
+            go: true,
+        }));
+        let (_, result) = answer(&mut backend);
+        assert!(result.is_ok(), "{result:?}");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn an_ask_cancelled_while_it_waits_for_the_word_sends_nothing() {
+        let (base_url, listener) = unreached();
+        let (_folder, mut backend, session) = connected();
+        keep_key(&mut backend);
+        let job = AskJob {
+            confirm: true,
+            ..job(&base_url, &["books"])
+        };
+        backend.send(ask(session, 2, job));
+        sending(&mut backend);
+        backend.send(Command::Cancel {
+            session,
+            request: RequestId(2),
+        });
+        let (_, result) = answer(&mut backend);
+        assert_eq!(result, Err(AskFailure::Cancelled));
+        // A late yes finds nothing waiting.
+        backend.send(Command::Assistant(AssistantCommand::Send {
+            request: RequestId(2),
+            go: true,
+        }));
+        assert!(answers(&mut backend, Duration::from_millis(200)).is_empty());
+        assert_unreached(&listener);
+    }
+
     #[test]
     fn a_preview_leaves_a_hidden_table_out_as_an_ask_does() {
         let (base, listener) = unreached();
@@ -1680,6 +2023,16 @@ mod tests {
                     names: 1,
                     left_out: vec![table("secret_eight")],
                     masked: vec!["secret_seven.secret_nine".into()],
+                    knowledge: vec![crate::assistant::knowledge::Item {
+                        told: crate::assistant::knowledge::Told::Guidance {
+                            title: "secret_eleven".into(),
+                        },
+                        cut: false,
+                    }],
+                    knowledge_left: vec![crate::assistant::knowledge::Told::Published {
+                        name: "secret_twelve".into(),
+                        parameters: vec![("secret_thirteen".into(), "text".into())],
+                    }],
                 },
                 took: Duration::from_millis(1_800),
             }),

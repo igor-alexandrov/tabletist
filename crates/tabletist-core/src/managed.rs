@@ -1196,6 +1196,28 @@ access_max = "off"
     }
 
     #[test]
+    fn a_published_ceiling_lowers_read_and_leaves_published_and_off() {
+        let managed = policy(
+            r#"version = 1
+[[rules]]
+name = "published"
+match = { host = "db.example.com" }
+access_max = "published"
+"#,
+        );
+        for (asked, kept) in [
+            (AgentAccess::Read, AgentAccess::Published),
+            (AgentAccess::Published, AgentAccess::Published),
+            (AgentAccess::Off, AgentAccess::Off),
+        ] {
+            let mut agents = read_agents(500, 10);
+            agents.access = asked;
+            managed.floor(&postgres("db.example.com", "x"), None, &mut agents);
+            assert_eq!(agents.access, kept, "{asked:?}");
+        }
+    }
+
+    #[test]
     fn a_rules_tables_and_columns_go_to_the_checks_and_leave_access_as_it_is() {
         let named = |name: &str| name.parse::<TableName>().unwrap();
         for (lists, tables, masked) in [

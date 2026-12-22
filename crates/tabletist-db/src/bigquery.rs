@@ -339,6 +339,9 @@ impl Conn {
                     Param::Int(number) => ("INT64", Some(number.to_string())),
                     Param::Float(number) => ("FLOAT64", Some(number.to_string())),
                     Param::Text(text) => ("STRING", Some(text.clone())),
+                    Param::Decimal(text) => ("BIGNUMERIC", Some(text.clone())),
+                    Param::Date(text) => ("DATE", Some(text.clone())),
+                    Param::Timestamp(text) => ("DATETIME", Some(text.clone())),
                 };
                 QueryParameter {
                     name: None,

@@ -155,6 +155,56 @@ pub fn write_atomic_with(
     put_atomic(path, write, true).map(|_| ())
 }
 
+/// A file's bytes, no more than `most` and one past it, so that a larger
+/// file is refused without being read whole. `None` where there is no file.
+pub fn read_bounded(path: &Path, most: usize) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read as _;
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    file.take(most as u64 + 1).read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+/// `sha256:` and the SHA-256 of `bytes` in lowercase hex: how the
+/// approvals name what they were given.
+pub fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(bytes);
+    let mut written = String::with_capacity(7 + 64);
+    written.push_str("sha256:");
+    for byte in digest {
+        written.push_str(&format!("{byte:02x}"));
+    }
+    written
+}
+
+/// Runs `work` while this process holds the lock on the file `lock`, made
+/// where it is not: another Tabletist that writes the same file waits for
+/// it. The lock is the operating system's, so it is let go when the process
+/// ends, however it ends. Advisory: a program that does not ask for it is
+/// not kept out, and what is written under it is checked another way.
+pub fn locked<T>(lock: &Path, work: impl FnOnce() -> T) -> std::io::Result<T> {
+    // A first start: the directory the lock and its file go in is made.
+    if let Some(parent) = lock.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(lock)?;
+    file.lock()?;
+    let done = work();
+    // Closing lets it go too; said, so that it goes before the answer does.
+    let _ = file.unlock();
+    Ok(done)
+}
+
 /// Writes `bytes` to `path` as [`write_atomic`] does, but only where no
 /// file is: one that is there, made a moment ago by someone else too, is
 /// left as it is. Whether it wrote. Looking for the file first and writing

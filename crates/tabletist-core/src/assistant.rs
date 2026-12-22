@@ -2,6 +2,7 @@
 
 pub mod ask;
 pub mod context;
+pub mod knowledge;
 pub mod payload;
 pub mod provider;
 pub mod readings;

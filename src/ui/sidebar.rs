@@ -212,6 +212,9 @@ pub struct Around {
     pub agents: Option<AgentsHere>,
     /// Quick open shows: the find button is lit.
     pub quick_open: bool,
+    /// The connection's saved queries, listed under the tree: none where
+    /// it has none.
+    pub queries: Vec<(String, String, crate::ui::queries::Standing)>,
 }
 
 /// Draws the sidebar of the workspace `tab`, and returns what it asks for.
@@ -234,6 +237,7 @@ pub fn show(
         show_system,
         agents,
         quick_open,
+        queries,
     } = around;
     // The keys under the tree, as the keymap writes them for the look.
     let layout = paint.layout();
@@ -482,7 +486,16 @@ pub fn show(
                 )
             });
             let footer = footer_height(terminal_hints.as_ref(), agents.is_some());
-            let body = ui.available_height() - footer;
+            // The saved queries take a strip under the tree, as tall as
+            // they are and at most a third of the sidebar: they scroll
+            // past it.
+            let listed = match queries.is_empty() {
+                true => 0.0,
+                false => (QUERIES_HEADING + QUERY_ROW * queries.len() as f32)
+                    .min((ui.available_height() - footer) / 3.0)
+                    .max(0.0),
+            };
+            let body = ui.available_height() - footer - listed;
             ui.allocate_ui(vec2(full.width(), body.max(0.0)), |ui| {
                 // The tree is one Tab stop, not one for each row: with the
                 // keyboard on it the arrows move its cursor.
@@ -554,6 +567,26 @@ pub fn show(
                         ui.add_space(8.0);
                     });
             });
+            if listed > 0.0 {
+                ui.allocate_ui(vec2(full.width(), listed), |ui| {
+                    let top = ui.cursor().top();
+                    widgets::hline(ui, full.x_range(), top, palette.outline);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("sidebar-queries-rows", tab.0))
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add_space(pad);
+                                ui.vertical(|ui| {
+                                    ui.set_max_width((full.width() - 2.0 * pad).max(0.0));
+                                    ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+                                    let asked = super::queries::section(ui, paint, tab, &queries);
+                                    actions.extend(asked);
+                                });
+                            });
+                        });
+                });
+            }
             let skin = (locale, &look, &palette);
             if let Some(laid) = &terminal_hints {
                 terminal_footer(ui, full, laid, &palette);
@@ -698,6 +731,11 @@ const AGENTS_LINE: f32 = 22.0 + 6.0;
 
 /// The room under the tree, with the Agents entry where it shows: the
 /// terminal look's hints as they wrap, or the SQL Editor button.
+/// The Queries heading's height in the sidebar, its space above included,
+/// and each query's row's.
+const QUERIES_HEADING: f32 = 30.0;
+const QUERY_ROW: f32 = 22.0;
+
 fn footer_height(terminal: Option<&TerminalHints>, agents: bool) -> f32 {
     match (terminal, agents) {
         (Some(hints), false) => hints.height(),

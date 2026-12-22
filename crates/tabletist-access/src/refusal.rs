@@ -34,6 +34,17 @@ pub mod code {
     /// Something the connection's engine cannot do, such as a search for
     /// columns where it lists none together (the command line's).
     pub const NOT_SUPPORTED: &str = "not_supported";
+    /// No published query of that name on the connection (revision 3).
+    pub const UNKNOWN_QUERY: &str = "unknown_query";
+    /// Another publication of the query is in force than the one the
+    /// caller pinned (revision 3).
+    pub const QUERY_CHANGED: &str = "query_changed";
+    /// The connection offers its published queries and nothing else
+    /// (revision 3).
+    pub const OPERATIONS_ONLY: &str = "operations_only";
+    /// The publication no longer passes the checks it was approved by,
+    /// or answers other columns than were approved (revision 3).
+    pub const OPERATIONS_PAUSED: &str = "operations_paused";
 }
 
 /// A call that was not answered.

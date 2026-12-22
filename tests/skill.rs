@@ -205,7 +205,15 @@ fn every_example_in_the_skill_parses() {
         }
     }
     // The commands it teaches are all there.
-    for taught in ["doctor", "connections", "search", "describe", "query"] {
+    for taught in [
+        "doctor",
+        "connections",
+        "queries",
+        "run",
+        "search",
+        "describe",
+        "query",
+    ] {
         assert!(
             commands
                 .iter()
@@ -231,13 +239,15 @@ fn the_agent_instructions_name_commands_that_parse() {
             .replace("<connection>", "Bookshop")
             .replace("<text>", "orders")
             .replace("<table>", "orders")
+            .replace("<query>", "monthly_revenue")
+            .replace("<token>", "pub_7Qx2mT9a")
             .replace("<json array>", "[1]");
         if let Err(error) = Cli::try_parse_from(words(&filled)) {
             panic!("{span}: {error}");
         }
         found += 1;
     }
-    assert_eq!(found, 5);
+    assert_eq!(found, 8);
 }
 
 #[test]
@@ -298,4 +308,29 @@ fn the_command_line_page_quotes_the_agent_instructions_as_they_are() {
         PAGES[0].1.contains(&format!("```md\n{instructions}```")),
         "command-line.md's For coding agents quotes another text"
     );
+}
+
+#[test]
+fn the_skill_puts_published_queries_first_and_respects_their_refusals() {
+    let (workflow, _) = SKILL.split_once("## Exit codes").unwrap();
+    // Published queries come before the connection's own SQL.
+    let queries = workflow.find("tabletist queries").unwrap();
+    let search = workflow.find("tabletist search").unwrap();
+    assert!(queries < search, "queries are taught first");
+    for taught in [
+        "capabilities.queries",
+        "--publication",
+        "--params-stdin",
+        "operations_only",
+        "query_changed",
+        "ask the person",
+    ] {
+        assert!(workflow.contains(taught), "{taught}");
+    }
+    // A query is read before it is run.
+    let read = workflow
+        .find("tabletist queries \"Bookshop · production\" monthly_revenue")
+        .unwrap();
+    let run = workflow.find("tabletist run").unwrap();
+    assert!(read < run);
 }

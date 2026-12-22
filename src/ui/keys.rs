@@ -942,6 +942,24 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             if on(input, Command::Format, Scope::SqlEditor).fresh {
                 actions.push(Action::FormatSql { tab, sql_tab });
             }
+            // The query library: a saved query's run form and review, and
+            // Save as query, which saves the open one where it is one.
+            let saved_query = app
+                .workspace(tab)
+                .and_then(|workspace| workspace.sql_tab(sql_tab))
+                .is_some_and(|sql| sql.query.is_some());
+            if on(input, Command::SaveQuery, Scope::SqlEditor).fresh && !asking {
+                actions.push(match saved_query {
+                    true => Action::SaveQuery(tab, sql_tab),
+                    false => Action::SaveQueryAs(tab, sql_tab),
+                });
+            }
+            if saved_query && on(input, Command::RunQueryForm, Scope::SqlEditor).fresh && !asking {
+                actions.push(Action::RunQueryForm(tab, sql_tab));
+            }
+            if saved_query && on(input, Command::PublishQuery, Scope::SqlEditor).fresh && !asking {
+                actions.push(Action::PublishQuery(tab, sql_tab));
+            }
             // The other mode of the editor's runs, in the looks that have
             // a chord for it: Omarchy sets the mode from its prompt.
             if on(input, Command::ToggleSqlMode, Scope::SqlEditor).fresh {
@@ -1024,6 +1042,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         }
         if in_workspace && on(input, Command::ReopenClosedTab, Scope::Global).count > 0 {
             actions.push(Action::ReopenClosedTab(active));
+        }
+        if on(input, Command::ReviewAccess, Scope::Global).count > 0 {
+            actions.push(Action::ReviewAccess);
         }
         // Where agents can reach the app: nothing of them shows elsewhere.
         if in_workspace
@@ -2089,7 +2110,7 @@ fn sent_card_shows(
     app: &App,
     tab: ConnTabId,
     sql_tab: TabId,
-) -> Option<(Option<tabletist_db::ObjectRef>, bool, bool)> {
+) -> Option<(Option<tabletist_db::ObjectRef>, bool, bool, Option<bool>)> {
     use crate::model::WhatIsSent;
     let workspace = app.workspace(tab)?;
     let ask = workspace
@@ -2101,7 +2122,8 @@ fn sent_card_shows(
         _ => return None,
     };
     let remembered = !app.readings_of(&workspace.conn_id.0).is_empty();
-    Some((ask.added.last().cloned(), remembered, settled))
+    let notes = app.ask_switch(workspace);
+    Some((ask.added.last().cloned(), remembered, settled, notes))
 }
 
 /// The keys of Omarchy's card of what is sent, read before the `ask>`
@@ -2109,7 +2131,9 @@ fn sent_card_shows(
 /// `+` lists the tables to add, and its `x` takes out `last`, the table
 /// added last (with none, `x` is the line's), and its `f` forgets the
 /// readings `remembered` for the connection (with none, `f` is the
-/// line's). Typed fresh, a key does
+/// line's), and its `n` turns the connection's Ask switch, `notes`, on or
+/// off (where the record offers none, `n` is the line's). Typed fresh, a
+/// key does
 /// its work; held, it does nothing more, though a slow frame may bring
 /// several of its repeats. Either way what it typed is the card's, not
 /// the request's. A frame that typed anything besides one of them, or
@@ -2118,7 +2142,7 @@ fn sent_card_keys(
     input: &mut egui::InputState,
     (tab, sql_tab): (ConnTabId, TabId),
     (keymap, layout): (&Keymap, Layout),
-    (last, remembered, settled): (Option<tabletist_db::ObjectRef>, bool, bool),
+    (last, remembered, settled, notes): (Option<tabletist_db::ObjectRef>, bool, bool, Option<bool>),
     actions: &mut Vec<Action>,
 ) {
     let when = crate::keymap::When::SentCard;
@@ -2141,11 +2165,13 @@ fn sent_card_keys(
         _ if !settled && fresh => None,
         Some(Command::RemoveAskTable) if last.is_none() && fresh => None,
         Some(Command::ForgetReadings) if !remembered && fresh => None,
+        Some(Command::AskNotes) if notes.is_none() && fresh => None,
         Some(
             command @ (Command::CopyAskPayload
             | Command::AddAskTable
             | Command::RemoveAskTable
-            | Command::ForgetReadings),
+            | Command::ForgetReadings
+            | Command::AskNotes),
         ) => Some(command),
         _ => None,
     };
@@ -2186,6 +2212,10 @@ fn sent_card_keys(
             table,
         },
         (Command::ForgetReadings, _) => Action::ForgetReadings { tab, phrase: None },
+        (Command::AskNotes, _) => Action::SetAskNotes {
+            tab,
+            on: notes != Some(true),
+        },
         _ => Action::CopyAskPayload { tab, sql_tab },
     });
 }

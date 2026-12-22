@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-21 10:15-0500\n"
+"POT-Creation-Date: 2026-12-21 19:34-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -148,8 +148,8 @@ msgstr[1] "{n} байта"
 msgstr[2] "{n} байт"
 
 #: crates/tabletist-core/src/export_sheet.rs crates/tabletist-core/src/i18n.rs
-#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/references.rs
-#: src/ui/sql_results.rs src/ui/workspace.rs
+#: src/ui/agents.rs src/ui/data_view.rs src/ui/history.rs src/ui/queries.rs
+#: src/ui/references.rs src/ui/sql_results.rs src/ui/workspace.rs
 #, rust-format
 msgid "{n} row"
 msgid_plural "{n} rows"
@@ -835,11 +835,11 @@ msgstr "В конец DDL"
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
 #: src/ui/data_view.rs src/ui/every_row_prompt.rs src/ui/explain_ask.rs
 #: src/ui/export.rs src/ui/export_toast.rs src/ui/history.rs
-#: src/ui/host_key_prompt.rs src/ui/password_prompt.rs src/ui/pending_bar.rs
-#: src/ui/picker.rs src/ui/redis.rs src/ui/settings/keyboard_sheet.rs
-#: src/ui/settings/sheet.rs src/ui/settings/terminal.rs
-#: src/ui/settings/updates.rs src/ui/sql_results.rs src/ui/structure.rs
-#: src/ui/workspace.rs src/ui/write_prompts.rs
+#: src/ui/host_key_prompt.rs src/ui/notes.rs src/ui/password_prompt.rs
+#: src/ui/pending_bar.rs src/ui/picker.rs src/ui/queries.rs src/ui/redis.rs
+#: src/ui/settings/keyboard_sheet.rs src/ui/settings/sheet.rs
+#: src/ui/settings/terminal.rs src/ui/settings/updates.rs src/ui/sql_results.rs
+#: src/ui/structure.rs src/ui/workspace.rs src/ui/write_prompts.rs
 msgid "Cancel"
 msgstr "Отменить"
 
@@ -1941,6 +1941,10 @@ msgid "Prompts and dialogs"
 msgstr "Запросы и диалоги"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Publish the saved query"
+msgstr "Опубликовать сохранённый запрос"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Put a copy of the yanked row above"
 msgstr "Вставить копию скопированной строки выше"
 
@@ -2039,6 +2043,11 @@ msgstr "Результаты"
 msgid "Review pending SQL"
 msgstr "Показать ожидающий SQL"
 
+#: crates/tabletist-core/src/keymap.rs src/ui/access_review.rs
+#: src/ui/settings/agents.rs
+msgid "Review programmatic access"
+msgstr "Проверить программный доступ"
+
 #: crates/tabletist-core/src/keymap.rs
 msgid "Review the export's SQL"
 msgstr "Показать SQL экспорта"
@@ -2068,6 +2077,10 @@ msgid "Run the highlighted Explain mode"
 msgstr "Выполнить выделенный режим Explain"
 
 #: crates/tabletist-core/src/keymap.rs
+msgid "Run the saved query"
+msgstr "Выполнить сохранённый запрос"
+
+#: crates/tabletist-core/src/keymap.rs
 msgid "Run the selected read again"
 msgstr "Выполнить выбранное чтение снова"
 
@@ -2083,6 +2096,10 @@ msgstr "Редактор SQL"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Save and connect"
 msgstr "Сохранить и подключиться"
+
+#: crates/tabletist-core/src/keymap.rs src/ui/queries.rs
+msgid "Save as query"
+msgstr "Сохранить как запрос"
 
 #: crates/tabletist-core/src/keymap.rs src/app/commands.rs
 msgid "Save changes"
@@ -2131,6 +2148,10 @@ msgstr "Выделить строки"
 #: crates/tabletist-core/src/keymap.rs
 msgid "Select the rows of the selection"
 msgstr "Выделить строки выделения"
+
+#: crates/tabletist-core/src/keymap.rs
+msgid "Send or stop sending your approved descriptions with Ask"
+msgstr "Отправлять или не отправлять с Ask одобренные вами описания"
 
 #: crates/tabletist-core/src/keymap.rs
 msgid "Set DEFAULT"
@@ -2878,6 +2899,56 @@ msgstr[2] "операторов"
 msgid "{agent} connected to Tabletist"
 msgstr "{agent} подключён к Tabletist"
 
+#: src/app.rs
+#, rust-format
+msgid ""
+"{names} changed again since it was shown. Look at what it asks now, then "
+"keep it."
+msgstr ""
+"{names}: изменилось снова после показа. Посмотрите, что запрашивается "
+"теперь, затем оставьте."
+
+#: src/app/approvals.rs
+msgid "Another publication is being saved. Publish again once it is."
+msgstr ""
+"Сохраняется другая публикация. Опубликуйте снова, когда она сохранится."
+
+#: src/app/approvals.rs
+msgid ""
+"Could not save the change to programmatic access. What was taken away is "
+"off; what was given is not, until it is saved."
+msgstr ""
+"Не удалось сохранить изменение программного доступа. Отнятое уже отключено; "
+"выданное не действует, пока не будет сохранено."
+
+#: src/app/approvals.rs
+msgid "Look at what programs would get, then keep it in the review."
+msgstr "Посмотрите, что получат программы, затем оставьте это в проверке."
+
+#: src/app/approvals.rs
+msgid ""
+"Programmatic access was changed by another Tabletist. Nothing is given to "
+"programs until you review it again."
+msgstr ""
+"Программный доступ изменил другой Tabletist. Программы ничего не получат, "
+"пока вы не проверите его снова."
+
+#: src/app/approvals.rs
+msgid "Publishing needs the system keyring, which did not answer at the start."
+msgstr ""
+"Для публикации нужна системная связка ключей, а она не ответила при запуске."
+
+#: src/app/approvals.rs
+msgid "That change to programmatic access could not be approved."
+msgstr "Это изменение программного доступа не удалось одобрить."
+
+#: src/app/approvals.rs
+msgid ""
+"The query changed since its preview. Nothing was published: preview it again."
+msgstr ""
+"Запрос изменился после предпросмотра. Ничего не опубликовано: просмотрите "
+"его снова."
+
 #: src/app/ask.rs
 msgid "Copied the request"
 msgstr "Запрос скопирован"
@@ -2998,6 +3069,165 @@ msgstr ""
 #, rust-format
 msgid "writes open with {key}, into a read-only tab"
 msgstr "изменяющие запросы открываются по {key}, во вкладке только для чтения"
+
+#: src/app/library.rs
+msgid "A saved query cannot be an EXPLAIN."
+msgstr "Сохранённый запрос не может быть EXPLAIN."
+
+#: src/app/library.rs
+msgid "Cancelled."
+msgstr "Отменено."
+
+#: src/app/library.rs
+msgid "Could not open the connection."
+msgstr "Не удалось открыть подключение."
+
+#: src/app/library.rs
+#, rust-format
+msgid "Give this column a name with AS: {label}"
+msgstr "Дайте этому столбцу имя через AS: {label}"
+
+#: src/app/library.rs
+#, rust-format
+msgid "No placeholder uses {names}. Point a placeholder at it, or remove it."
+msgstr ""
+"Ни один заполнитель не использует {names}. Направьте на него заполнитель или "
+"удалите его."
+
+#: src/app/library.rs
+msgid "Nothing was published."
+msgstr "Ничего не опубликовано."
+
+#: src/app/library.rs src/ui/queries.rs
+msgid "Preview it as programs first."
+msgstr "Сначала просмотрите его так, как увидят программы."
+
+#: src/app/library.rs
+msgid ""
+"Programs cannot use this connection: its policy or its target does not read."
+msgstr ""
+"Программы не могут использовать это подключение: его политика или цель не "
+"читается."
+
+#: src/app/library.rs
+#, rust-format
+msgid "Programs' runs would refuse this statement: {why}"
+msgstr "Программы не смогут выполнить этот оператор: {why}"
+
+#: src/app/library.rs
+msgid "Programs' runs would take this statement."
+msgstr "Программы смогут выполнять этот оператор."
+
+#: src/app/library.rs
+msgid "Save the query before you publish it."
+msgstr "Сохраните запрос перед публикацией."
+
+#: src/app/library.rs
+msgid "Saved."
+msgstr "Сохранено."
+
+#: src/app/library.rs
+msgid "The connection changed since the preview. Preview it again."
+msgstr "Подключение изменилось после предпросмотра. Просмотрите снова."
+
+#: src/app/library.rs
+msgid "The connection is closed."
+msgstr "Подключение закрыто."
+
+#: src/app/library.rs
+msgid "The connection is no longer saved."
+msgstr "Подключение больше не сохранено."
+
+#: src/app/library.rs
+msgid "The database refused or failed the query."
+msgstr "База данных отклонила запрос или не смогла его выполнить."
+
+#: src/app/library.rs
+msgid "The query changed since the preview. Preview it again."
+msgstr "Запрос изменился после предпросмотра. Просмотрите снова."
+
+#: src/app/library.rs
+msgid "The query changed since this form opened. Close it and open it again."
+msgstr ""
+"Запрос изменился после открытия этой формы. Закройте её и откройте снова."
+
+#: src/app/library.rs
+msgid "The query changed since this review opened. Close it and open it again."
+msgstr ""
+"Запрос изменился после открытия этой проверки. Закройте её и откройте снова."
+
+#: src/app/library.rs
+msgid "The query took longer than its time limit."
+msgstr "Запрос выполнялся дольше отведённого времени."
+
+#: src/app/library.rs
+msgid "The query was not deleted: its publication could not be withdrawn."
+msgstr "Запрос не удалён: не удалось отозвать его публикацию."
+
+#: src/app/library.rs
+msgid "The statement's placeholders changed: check the parameters, then save."
+msgstr ""
+"Заполнители оператора изменились: проверьте параметры, затем сохраните."
+
+#: src/app/library.rs
+msgid "This connection runs no SQL."
+msgstr "Это подключение не выполняет SQL."
+
+#: src/app/library.rs
+msgid "This query belongs to another connection."
+msgstr "Этот запрос относится к другому подключению."
+
+#: src/app/library.rs
+msgid ""
+"This query was saved for another database than the one its connection opens. "
+"Programs, and runs from here, use the connection's own database."
+msgstr ""
+"Этот запрос сохранён для другой базы данных, чем та, которую открывает его "
+"подключение. Программы и запуски отсюда используют базу данных самого "
+"подключения."
+
+#: src/app/library.rs
+msgid ""
+"What programs get of this connection changed since this review opened. Close "
+"it and open it again."
+msgstr ""
+"То, что программы получают от этого подключения, изменилось после открытия "
+"этой проверки. Закройте её и откройте снова."
+
+#: src/app/library.rs
+msgid ""
+"What programs may do on this connection changed since the preview. Preview "
+"it again."
+msgstr ""
+"После предпросмотра изменилось то, что программам можно делать с этим "
+"подключением. Просмотрите снова."
+
+#: src/app/library.rs
+msgid ""
+"What programs may not read of this connection cannot be kept on its engine, "
+"so programs read nothing of it."
+msgstr ""
+"То, что программам нельзя читать в этом подключении, его движок удержать не "
+"может, поэтому программы ничего из него не читают."
+
+#: src/app/library.rs
+#, rust-format
+msgid "{name} · revision {n}"
+msgstr "{name} · ревизия {n}"
+
+#: src/app/library.rs
+#, rust-format
+msgid "{name} · revision {n} · not offered: the connection is Off for programs"
+msgstr ""
+"{name} · ревизия {n} · не предлагается: для программ подключение выключено"
+
+#: src/app/notes.rs
+msgid "Guidance"
+msgstr "Подсказка"
+
+#: src/app/notes.rs
+msgid "The description is no longer there: nothing was shared."
+msgstr "Этого описания больше нет: доступ не открыт."
 
 #: src/app/quick_open.rs
 #, rust-format
@@ -3243,8 +3473,8 @@ msgid "Zoom"
 msgstr "Масштаб"
 
 #: src/ui/about.rs src/ui/connect_dialog/sheet.rs src/ui/help.rs
-#: src/ui/object_tabs.rs src/ui/redis.rs src/ui/settings/terminal.rs
-#: src/ui/workspace.rs
+#: src/ui/object_tabs.rs src/ui/queries.rs src/ui/redis.rs
+#: src/ui/settings/terminal.rs src/ui/workspace.rs
 msgid "Close"
 msgstr "Закрыть"
 
@@ -3264,6 +3494,108 @@ msgstr "Значок Tabletist"
 msgid "Version"
 msgstr "Версия"
 
+#: src/ui/access_review.rs
+#, rust-format
+msgid "Approved: {target}"
+msgstr "Одобрено: {target}"
+
+#: src/ui/access_review.rs src/ui/queries.rs
+#, rust-format
+msgid "Hidden: {tables}"
+msgstr "Скрыто: {tables}"
+
+#: src/ui/access_review.rs src/ui/mod.rs src/ui/settings/mod.rs
+#: src/ui/settings/sheet.rs
+msgid "Keep"
+msgstr "Оставить"
+
+#: src/ui/access_review.rs
+msgid "Keep all"
+msgstr "Оставить всё"
+
+#: src/ui/access_review.rs src/ui/settings/updates.rs
+msgid "Later"
+msgstr "Позже"
+
+#: src/ui/access_review.rs src/ui/queries.rs
+#, rust-format
+msgid "Masked: {columns}"
+msgstr "Маскируется: {columns}"
+
+#: src/ui/access_review.rs
+msgid "Nothing is waiting for your approval."
+msgstr "Ничего не ждёт вашего одобрения."
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "Now: {target}"
+msgstr "Сейчас: {target}"
+
+#: src/ui/access_review.rs
+msgid "Programmatic access is turned on."
+msgstr "Программный доступ включён."
+
+#: src/ui/access_review.rs src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/picker.rs src/ui/workspace.rs
+msgid "Published queries"
+msgstr "Опубликованные запросы"
+
+#: src/ui/access_review.rs src/ui/agents.rs src/ui/connect_dialog/agents.rs
+#: src/ui/picker.rs
+msgid "Read"
+msgstr "Чтение"
+
+#: src/ui/access_review.rs
+msgid ""
+"Tabletist's files give programs more than this computer approved. Until you "
+"keep it, programs get none of it."
+msgstr ""
+"Файлы Tabletist дают программам больше, чем одобрено на этом компьютере. "
+"Пока вы это не оставите, программы ничего из этого не получат."
+
+#: src/ui/access_review.rs
+msgid "Turn off"
+msgstr "Выключить"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "attaches {name}: {target}"
+msgstr "подключает {name}: {target}"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "every table but {tables}"
+msgstr "все таблицы, кроме {tables}"
+
+#: src/ui/access_review.rs
+msgid "no saved connection"
+msgstr "нет сохранённого подключения"
+
+#: src/ui/access_review.rs
+msgid "password asked each time"
+msgstr "пароль запрашивается каждый раз"
+
+#: src/ui/access_review.rs
+msgid "password from a command"
+msgstr "пароль из команды"
+
+#: src/ui/access_review.rs
+msgid "password from the keyring"
+msgstr "пароль из связки ключей"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "through SSH {host}"
+msgstr "через SSH {host}"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "{n} row, {secs} s"
+msgid_plural "{n} rows, {secs} s"
+msgstr[0] "{n} строка, {secs} с"
+msgstr[1] "{n} строки, {secs} с"
+msgstr[2] "{n} строк, {secs} с"
+
 #: src/ui/agent_access.rs src/ui/picker.rs
 #, rust-format
 msgid "Agents {level}"
@@ -3280,6 +3612,10 @@ msgstr "выкл."
 #: src/ui/agent_access.rs src/ui/settings/terminal.rs
 msgid "opens this"
 msgstr "открывает это"
+
+#: src/ui/agent_access.rs
+msgid "published queries"
+msgstr "опубликованные запросы"
 
 #: src/ui/agent_access.rs
 msgid "read"
@@ -3462,10 +3798,6 @@ msgstr "Проект"
 #: src/ui/agents.rs
 msgid "Ran as"
 msgstr "Выполнено как"
-
-#: src/ui/agents.rs src/ui/connect_dialog/agents.rs src/ui/picker.rs
-msgid "Read"
-msgstr "Чтение"
 
 #: src/ui/agents.rs
 msgid "Reading the log…"
@@ -3961,6 +4293,11 @@ msgstr "Скрыты от агентов: {tables} · не отправляют�
 
 #: src/ui/ask.rs
 #, rust-format
+msgid "Left out, too long to send: {items}"
+msgstr "Не отправлено, слишком длинное: {items}"
+
+#: src/ui/ask.rs
+#, rust-format
 msgid "Masked: {columns} · name and type only, never values"
 msgstr "Маскированные: {columns} · только имя и тип, без значений"
 
@@ -3979,6 +4316,11 @@ msgstr "Нет подходящих таблиц"
 #: src/ui/ask.rs
 msgid "Not now"
 msgstr "Не сейчас"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Published query: {items} · no SQL"
+msgstr "Опубликованный запрос: {items} · без SQL"
 
 #: src/ui/ask.rs
 msgid "Reading the schema…"
@@ -4014,6 +4356,10 @@ msgstr "Убрать {name}"
 msgid "Rows, column stats, results, credentials, host · never"
 msgstr ""
 "Строки, статистика столбцов, результаты, учётные данные, хост · никогда"
+
+#: src/ui/ask.rs
+msgid "Send my approved descriptions and published queries with Ask"
+msgstr "Отправлять с Ask мои одобренные описания и опубликованные запросы"
 
 #: src/ui/ask.rs
 msgid "Set up AI…"
@@ -4068,6 +4414,10 @@ msgid "The provider's rate limit was reached. Try again in a moment."
 msgstr "Достигнут лимит запросов у провайдера. Повторите чуть позже."
 
 #: src/ui/ask.rs
+msgid "The saved query's SQL · never"
+msgstr "SQL сохранённого запроса · никогда"
+
+#: src/ui/ask.rs
 msgid "The tables' schema could not be read."
 msgstr "Не удалось прочитать схему таблиц."
 
@@ -4078,6 +4428,28 @@ msgstr "Этот запрос отправит"
 #: src/ui/ask.rs
 msgid "This statement changes data. Accept it, then run it yourself."
 msgstr "Этот запрос меняет данные. Примите его и выполните сами."
+
+#: src/ui/ask.rs
+msgid ""
+"What Ask may send changed while the request waited, so nothing was sent. "
+"Send it again to send what is allowed now."
+msgstr ""
+"Пока запрос ждал, изменилось то, что Ask может отправить, поэтому ничего не "
+"отправлено. Отправьте его снова, чтобы отправить то, что разрешено сейчас."
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "Your description: {items}"
+msgstr "Ваше описание: {items}"
+
+#: src/ui/ask.rs
+msgid "Your descriptions and published queries · none bear on this request"
+msgstr ""
+"Ваши описания и опубликованные запросы · к этому запросу ничего не относится"
+
+#: src/ui/ask.rs
+msgid "Your descriptions and published queries · off"
+msgstr "Ваши описания и опубликованные запросы · выключено"
 
 #: src/ui/ask.rs
 msgid "Your request"
@@ -4155,6 +4527,12 @@ msgstr "продолжить"
 msgid "copy full payload"
 msgstr "скопировать весь запрос"
 
+#. Translators: marks a description or a query description cut to fit
+#. what one request sends: orders (cut).
+#: src/ui/ask.rs
+msgid "cut"
+msgstr "обрезано"
+
 #. Translators: a key hint, Esc drops the question the AI
 #. assistant asked.
 #: src/ui/ask.rs
@@ -4204,6 +4582,11 @@ msgstr "в контексте"
 
 #: src/ui/ask.rs
 #, rust-format
+msgid "left out, too long to send: {items}"
+msgstr "не отправлено, слишком длинное: {items}"
+
+#: src/ui/ask.rs
+#, rust-format
 msgid "masked: {columns} · name and type only"
 msgstr "маскированные: {columns} · только имя и тип"
 
@@ -4241,6 +4624,11 @@ msgid "open settings"
 msgstr "открыть настройки"
 
 #: src/ui/ask.rs
+#, rust-format
+msgid "published query: {items} · no sql"
+msgstr "опубликованный запрос: {items} · без sql"
+
+#: src/ui/ask.rs
 msgid "reading the schema…"
 msgstr "читаем схему…"
 
@@ -4274,9 +4662,17 @@ msgid "schema only"
 msgstr "только схема"
 
 #: src/ui/ask.rs
+msgid "send descriptions"
+msgstr "отправлять описания"
+
+#: src/ui/ask.rs
 #, rust-format
 msgid "sent: {what} · {tokens} tokens"
 msgstr "отправлено: {what} · токенов: {tokens}"
+
+#: src/ui/ask.rs
+msgid "stop sending descriptions"
+msgstr "не отправлять описания"
 
 #: src/ui/ask.rs
 msgctxt "an object's kind"
@@ -4304,6 +4700,10 @@ msgid "the pick is remembered for {connection}"
 msgstr "выбор запоминается для {connection}"
 
 #: src/ui/ask.rs
+msgid "the saved query's sql · never"
+msgstr "sql сохранённого запроса · никогда"
+
+#: src/ui/ask.rs
 msgid "this request will send"
 msgstr "этот запрос отправит"
 
@@ -4316,6 +4716,20 @@ msgstr "представление"
 #, rust-format
 msgid "writing… {esc} cancel"
 msgstr "пишет… {esc} отмена"
+
+#: src/ui/ask.rs
+#, rust-format
+msgid "your description: {items}"
+msgstr "ваше описание: {items}"
+
+#: src/ui/ask.rs
+msgid "your descriptions and published queries · none bear on this request"
+msgstr ""
+"ваши описания и опубликованные запросы · к этому запросу ничего не относится"
+
+#: src/ui/ask.rs
+msgid "your descriptions and published queries · off"
+msgstr "ваши описания и опубликованные запросы · выключено"
 
 #: src/ui/ask.rs
 msgid "your request"
@@ -4997,6 +5411,12 @@ msgstr "Выкл. · агенты не могут обратиться к это
 #: src/ui/connect_dialog/agents.rs
 msgid "Only"
 msgstr "Только"
+
+#: src/ui/connect_dialog/agents.rs
+msgid "Published queries · programs run only the queries you published"
+msgstr ""
+"Опубликованные запросы · программы выполняют только опубликованные вами "
+"запросы"
 
 #: src/ui/connect_dialog/agents.rs
 msgid "Read · agents can query the files, never change them"
@@ -5774,8 +6194,8 @@ msgstr "URL подключения"
 msgid "Default credentials when empty"
 msgstr "Учётные данные по умолчанию, если пусто"
 
-#: src/ui/connect_dialog/sheet.rs src/ui/picker.rs src/ui/row_panel.rs
-#: src/ui/settings/sheet.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/picker.rs src/ui/queries.rs
+#: src/ui/row_panel.rs src/ui/settings/sheet.rs
 msgid "Delete"
 msgstr "Удалить"
 
@@ -5799,7 +6219,7 @@ msgid "Group"
 msgstr "Группа"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/structure.rs
+#: src/ui/queries.rs src/ui/structure.rs
 msgid "Name"
 msgstr "Имя"
 
@@ -5815,7 +6235,7 @@ msgstr ""
 msgid "Open read-only"
 msgstr "Открывать только для чтения"
 
-#: src/ui/connect_dialog/sheet.rs
+#: src/ui/connect_dialog/sheet.rs src/ui/queries.rs
 msgid "Parameters"
 msgstr "Параметры"
 
@@ -5844,7 +6264,8 @@ msgid "Same as the user"
 msgstr "Тот же, что и пользователь"
 
 #: src/ui/connect_dialog/sheet.rs src/ui/connect_dialog/terminal.rs
-#: src/ui/pending_bar.rs src/ui/write_prompts.rs
+#: src/ui/notes.rs src/ui/pending_bar.rs src/ui/queries.rs
+#: src/ui/write_prompts.rs
 msgid "Save"
 msgstr "Сохранить"
 
@@ -7105,7 +7526,8 @@ msgstr "Буфер обмена: больше 10 000 строк, только в
 msgid "Column names as the first row"
 msgstr "Имена столбцов первой строкой"
 
-#: src/ui/export.rs src/ui/label_chooser.rs src/ui/structure.rs
+#: src/ui/export.rs src/ui/label_chooser.rs src/ui/queries.rs
+#: src/ui/structure.rs
 msgid "Columns"
 msgstr "Столбцы"
 
@@ -7601,7 +8023,8 @@ msgstr "Показать в Finder"
 msgid "Show in folder"
 msgstr "Показать в папке"
 
-#: src/ui/file_list.rs src/ui/settings/assistant.rs
+#: src/ui/file_list.rs src/ui/notes.rs src/ui/queries.rs
+#: src/ui/settings/assistant.rs
 msgid "Remove"
 msgstr "Убрать"
 
@@ -8484,10 +8907,6 @@ msgstr ""
 "Доступ агентов изменён вне Tabletist: {changes}. Пока вы не ответите, агенты "
 "этим не воспользуются. Оставить или вернуть как было?"
 
-#: src/ui/mod.rs src/ui/settings/mod.rs src/ui/settings/sheet.rs
-msgid "Keep"
-msgstr "Оставить"
-
 #: src/ui/mod.rs
 msgid "Put back"
 msgstr "Вернуть"
@@ -8505,6 +8924,21 @@ msgstr "агентам разрешено читать {name}"
 #: src/ui/mod.rs
 msgid "programmatic access was turned on"
 msgstr "программный доступ был включён"
+
+#: src/ui/mod.rs
+#, rust-format
+msgid "programs may run the published queries of {name}"
+msgstr "программам разрешено выполнять опубликованные запросы {name}"
+
+#: src/ui/mod.rs
+#, rust-format
+msgid "programs may take more rows or time on {name}"
+msgstr "программы могут брать больше строк или времени в {name}"
+
+#: src/ui/mod.rs
+#, rust-format
+msgid "{name} reaches another database or server"
+msgstr "{name} ведёт к другой базе данных или серверу"
 
 #: src/ui/mod.rs
 #, rust-format
@@ -8527,6 +8961,157 @@ msgstr "macOS не разрешила Tabletist открыть этот файл
 #: src/ui/not_allowed.rs
 msgid "macOS hasn't allowed Tabletist to open this folder."
 msgstr "macOS не разрешила Tabletist открыть эту папку."
+
+#: src/ui/notes.rs
+msgid ""
+"A business definition or a way to join tables. Name each table or column it "
+"is about, as schema.table or schema.table.column, one a line."
+msgstr ""
+"Бизнес-определение или способ соединять таблицы. Укажите каждую таблицу или "
+"столбец, к которым она относится, как schema.table или schema.table.column, "
+"по одному в строке."
+
+#: src/ui/notes.rs
+msgid "A column it names is not in its table. Edit it, then share it."
+msgstr ""
+"Названного в ней столбца нет в его таблице. Измените её, затем откройте "
+"доступ."
+
+#: src/ui/notes.rs
+msgid "About"
+msgstr "О чём"
+
+#: src/ui/notes.rs src/ui/structure.rs
+#, rust-format
+msgid "About {objects}"
+msgstr "О {objects}"
+
+#: src/ui/notes.rs
+msgid "Add guidance"
+msgstr "Добавить подсказку"
+
+#: src/ui/notes.rs src/ui/sql_editor.rs
+msgid "Ask"
+msgstr "Спросить"
+
+#: src/ui/notes.rs
+msgid ""
+"Changed since you shared it with Ask: not shared. Tick it to share these "
+"words."
+msgstr ""
+"Изменено после того, как вы открыли доступ «Спросить»: доступ закрыт. "
+"Отметьте, чтобы открыть доступ к этим словам."
+
+#: src/ui/notes.rs
+msgid ""
+"Changed since you shared it with programs: not shared. Tick it to share "
+"these words."
+msgstr ""
+"Изменено после того, как вы открыли доступ программам: доступ закрыт. "
+"Отметьте, чтобы открыть доступ к этим словам."
+
+#: src/ui/notes.rs
+#, rust-format
+msgid "Describe {table}"
+msgstr "Описать {table}"
+
+#: src/ui/notes.rs
+#, rust-format
+msgid "Describe {table}.{column}"
+msgstr "Описать {table}.{column}"
+
+#: src/ui/notes.rs src/ui/queries.rs
+msgid "Description"
+msgstr "Описание"
+
+#: src/ui/notes.rs
+msgid "Edit guidance"
+msgstr "Изменить подсказку"
+
+#: src/ui/notes.rs
+msgid "Exactly these words are shared:"
+msgstr "Доступ открывается ровно к этим словам:"
+
+#: src/ui/notes.rs
+msgid ""
+"Never sent: a description of a hidden table, of a masked column or of a "
+"table that masks one or reads one, or of a table or column that changed "
+"since you shared it."
+msgstr ""
+"Никогда не отправляется: описание скрытой таблицы, замаскированного столбца, "
+"таблицы, которая маскирует или читает такой столбец, а также таблицы или "
+"столбца, изменившихся после открытия доступа."
+
+#: src/ui/notes.rs
+#, rust-format
+msgid "Only while these stay as they are now: {columns}"
+msgstr "Только пока они остаются такими, как сейчас: {columns}"
+
+#: src/ui/notes.rs
+msgid ""
+"Programs cannot be given this connection, so nothing of it can be shared."
+msgstr ""
+"Это подключение нельзя дать программам, поэтому ничем из него нельзя "
+"поделиться."
+
+#: src/ui/notes.rs
+#, rust-format
+msgid ""
+"Programs get descriptions only of a connection open to them at Read. Until "
+"{connection} is, nothing is sent."
+msgstr ""
+"Программы получают описания только подключения, открытого им на уровне "
+"«Чтение». Пока {connection} не открыто так, ничего не отправляется."
+
+#: src/ui/notes.rs
+#, rust-format
+msgid "Programs, in tabletist describe on {connection}"
+msgstr "Программы, в tabletist describe для {connection}"
+
+#: src/ui/notes.rs
+msgid "Reading the columns of the tables it names…"
+msgstr "Читаются столбцы названных в ней таблиц…"
+
+#: src/ui/notes.rs
+msgid "Save sharing"
+msgstr "Сохранить доступ"
+
+#: src/ui/notes.rs src/ui/structure.rs
+#, rust-format
+msgid "Share {name}"
+msgstr "Доступ: {name}"
+
+#: src/ui/notes.rs
+msgid ""
+"This changed since you opened it. Look at it again, then save: what it shows "
+"now is what is shared."
+msgstr ""
+"Это изменилось после открытия. Посмотрите ещё раз и сохраните: доступ "
+"откроется к тому, что показано сейчас."
+
+#: src/ui/notes.rs
+msgid ""
+"This table is in another database than the one this connection opens for "
+"programs, so it cannot be shared."
+msgstr ""
+"Эта таблица в другой базе данных, чем та, которую подключение открывает "
+"программам, поэтому доступ к ней открыть нельзя."
+
+#: src/ui/notes.rs src/ui/queries.rs
+msgid "Title"
+msgstr "Заголовок"
+
+#: src/ui/notes.rs
+msgid ""
+"What it holds, in your words. Kept on this computer; private until you share "
+"it."
+msgstr ""
+"Что в ней хранится, вашими словами. Хранится на этом компьютере; закрыто, "
+"пока вы не откроете доступ."
+
+#: src/ui/notes.rs
+msgid "What programs may use is still being read. Share it in a moment."
+msgstr "То, что можно программам, ещё читается. Откройте доступ чуть позже."
 
 #: src/ui/object_tabs.rs src/ui/sidebar.rs
 msgid "New SQL editor"
@@ -9091,7 +9676,7 @@ msgstr "Дублировать"
 msgid "Editable"
 msgstr "Можно изменять"
 
-#: src/ui/picker.rs
+#: src/ui/picker.rs src/ui/structure.rs
 msgid "Edit…"
 msgstr "Изменить…"
 
@@ -9779,6 +10364,272 @@ msgstr "{scanned} из {all}"
 #, rust-format
 msgid "{times}× off"
 msgstr "ошибка в {times}×"
+
+#: src/ui/queries.rs
+msgid ""
+"A placeholder uses it. Point the placeholder at another parameter first."
+msgstr ""
+"Его использует заполнитель. Сначала направьте заполнитель на другой параметр."
+
+#: src/ui/queries.rs
+msgid "Add parameter"
+msgstr "Добавить параметр"
+
+#: src/ui/queries.rs
+msgid ""
+"Ask, where it is turned on for this connection, is given the same but the "
+"columns."
+msgstr ""
+"Ask, если он включён для этого подключения, получает то же, кроме столбцов."
+
+#: src/ui/queries.rs
+msgid "Cancel run"
+msgstr "Прервать выполнение"
+
+#: src/ui/queries.rs
+msgid "Changed since publishing"
+msgstr "Изменён после публикации"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Choices: {choices}"
+msgstr "Варианты: {choices}"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Delete {name}?"
+msgstr "Удалить {name}?"
+
+#: src/ui/queries.rs
+msgid "Delete…"
+msgstr "Удалить…"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Description of parameter {n}"
+msgstr "Описание параметра {n}"
+
+#: src/ui/queries.rs
+msgid "Details…"
+msgstr "Сведения…"
+
+#: src/ui/queries.rs
+msgid "Draft"
+msgstr "Черновик"
+
+#: src/ui/queries.rs
+msgid "Duplicate query"
+msgstr "Дублировать запрос"
+
+#: src/ui/queries.rs
+msgid "Duplicate…"
+msgstr "Дублировать…"
+
+#: src/ui/queries.rs
+msgid "Its publication is withdrawn first: programs can no longer run it."
+msgstr ""
+"Сначала публикация будет отозвана: программы больше не смогут его выполнять."
+
+#: src/ui/queries.rs
+msgid "Keep mine"
+msgstr "Оставить мой"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Name of parameter {n}"
+msgstr "Имя параметра {n}"
+
+#: src/ui/queries.rs
+msgid ""
+"No placeholder uses it: it is not saved until one does, or it is removed."
+msgstr ""
+"Ни один заполнитель его не использует: запрос не сохранится, пока "
+"заполнитель не будет направлен на него или пока параметр не будет удалён."
+
+#: src/ui/queries.rs
+msgid "Null"
+msgstr "Null"
+
+#: src/ui/queries.rs src/ui/structure.rs
+msgid "Nullable"
+msgstr "Допускает NULL"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Parameter {n}"
+msgstr "Параметр {n}"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Parameter {n} may be null"
+msgstr "Параметр {n} допускает NULL"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Placeholder {n}"
+msgstr "Заполнитель {n}"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Placeholder {n} →"
+msgstr "Заполнитель {n} →"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Placeholder {n} → {name}"
+msgstr "Заполнитель {n} → {name}"
+
+#: src/ui/queries.rs
+msgid "Placeholders"
+msgstr "Заполнители"
+
+#: src/ui/queries.rs
+msgid "Preview as programs"
+msgstr "Просмотреть как программы"
+
+#: src/ui/queries.rs
+msgid ""
+"Programs can't use this until the connection is set to Published queries or "
+"Read."
+msgstr ""
+"Программы не смогут это использовать, пока для подключения не выбрано "
+"«Опубликованные запросы» или «Чтение»."
+
+#: src/ui/queries.rs
+msgid "Programs will see:"
+msgstr "Программы увидят:"
+
+#: src/ui/queries.rs
+msgid "Programs: published queries"
+msgstr "Программы: опубликованные запросы"
+
+#: src/ui/queries.rs
+msgid "Programs: read"
+msgstr "Программы: чтение"
+
+#: src/ui/queries.rs
+msgid "Publish"
+msgstr "Опубликовать"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Publish {name}"
+msgstr "Опубликовать {name}"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Published · revision {n}"
+msgstr "Опубликован · ревизия {n}"
+
+#: src/ui/queries.rs
+msgid "Publish…"
+msgstr "Опубликовать…"
+
+#: src/ui/queries.rs
+msgid "Queries"
+msgstr "Запросы"
+
+#: src/ui/queries.rs
+msgid "Query details"
+msgstr "Сведения о запросе"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Remove parameter {n}"
+msgstr "Удалить параметр {n}"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Review changes to {name}"
+msgstr "Проверить изменения {name}"
+
+#: src/ui/queries.rs
+msgid "Review changes…"
+msgstr "Проверить изменения…"
+
+#: src/ui/queries.rs
+msgid "Run query"
+msgstr "Выполнить запрос"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Run {name}"
+msgstr "Выполнить {name}"
+
+#: src/ui/queries.rs
+msgid "Running…"
+msgstr "Выполняется…"
+
+#: src/ui/queries.rs
+msgid "Run…"
+msgstr "Выполнить…"
+
+#: src/ui/queries.rs
+msgid "Save query"
+msgstr "Сохранить запрос"
+
+#: src/ui/queries.rs
+msgid ""
+"Since you opened it, another window, a hand or a sync saved another version. "
+"Keep yours over it, or take theirs?"
+msgstr ""
+"После того как вы его открыли, другое окно, ручная правка или синхронизация "
+"сохранили другую версию. Оставить вашу поверх неё или взять их?"
+
+#: src/ui/queries.rs
+msgid ""
+"Since you opened it, it was deleted somewhere else. Keep yours as a new "
+"query, or let it go?"
+msgstr ""
+"После того как вы его открыли, его удалили в другом месте. Оставить ваш как "
+"новый запрос или отказаться?"
+
+#: src/ui/queries.rs
+msgid "Take theirs"
+msgstr "Взять их"
+
+#: src/ui/queries.rs
+msgid "The preview shows them, as programs will get them."
+msgstr "Их покажет предпросмотр: такими, какими их получат программы."
+
+#: src/ui/queries.rs
+msgid "This query was changed somewhere else"
+msgstr "Этот запрос изменили в другом месте"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "Type of parameter {n}"
+msgstr "Тип параметра {n}"
+
+#: src/ui/queries.rs src/ui/workspace.rs
+msgid "Unpublish"
+msgstr "Снять с публикации"
+
+#: src/ui/queries.rs
+msgid "Validate"
+msgstr "Проверить"
+
+#: src/ui/queries.rs
+msgid "Which parameter each placeholder takes, for you to check:"
+msgstr "Какой параметр берёт каждый заполнитель (для вашей проверки):"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "{name} ({type})"
+msgstr "{name} ({type})"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "{name} ({type}, may be null)"
+msgstr "{name} ({type}, может быть null)"
+
+#: src/ui/queries.rs
+#, rust-format
+msgid "{n} row shown, more were cut"
+msgid_plural "{n} rows shown, more were cut"
+msgstr[0] "Показана {n} строка, остальные отсечены"
+msgstr[1] "Показаны {n} строки, остальные отсечены"
+msgstr[2] "Показано {n} строк, остальные отсечены"
 
 #: src/ui/quick_open.rs
 msgid "All open connections"
@@ -12594,10 +13445,6 @@ msgid "Last successful check: {when}"
 msgstr "Последняя успешная проверка: {when}"
 
 #: src/ui/settings/updates.rs
-msgid "Later"
-msgstr "Позже"
-
-#: src/ui/settings/updates.rs
 msgid ""
 "New versions come from Tabletist's GitHub releases, signed and notarized. "
 "Nothing installs without asking."
@@ -13050,10 +13897,6 @@ msgstr "В этой вкладке ещё идёт запуск с запись�
 msgid "A run that changes data is committed when every statement succeeds."
 msgstr ""
 "Запуск, изменяющий данные, фиксируется, когда все запросы выполнены успешно."
-
-#: src/ui/sql_editor.rs
-msgid "Ask"
-msgstr "Спросить"
 
 #: src/ui/sql_editor.rs
 msgid "Ask in plain language"
@@ -13589,12 +14432,49 @@ msgstr[1] "≈ {n} строки"
 msgstr[2] "≈ {n} строк"
 
 #: src/ui/structure.rs
+msgid "Add guidance about this table"
+msgstr "Добавить подсказку об этой таблице"
+
+#: src/ui/structure.rs
+msgid "Add guidance…"
+msgstr "Добавить подсказку…"
+
+#: src/ui/structure.rs
+msgid "Changed since you shared it with Ask: not shared"
+msgstr "Изменено после открытия доступа «Спросить»: доступ закрыт"
+
+#: src/ui/structure.rs
+msgid "Changed since you shared it with programs: not shared"
+msgstr "Изменено после открытия доступа программам: доступ закрыт"
+
+#: src/ui/structure.rs
 msgid "Change…"
 msgstr "Изменить…"
 
 #: src/ui/structure.rs
 msgid "Comment"
 msgstr "Комментарий"
+
+#: src/ui/structure.rs
+msgid "Describe a column from its menu."
+msgstr "Столбец описывается из его меню."
+
+#: src/ui/structure.rs
+msgid "Describe column…"
+msgstr "Описать столбец…"
+
+#: src/ui/structure.rs
+msgid "Describe table…"
+msgstr "Описать таблицу…"
+
+#: src/ui/structure.rs
+msgid "Descriptions"
+msgstr "Описания"
+
+#: src/ui/structure.rs
+#, rust-format
+msgid "Edit {name}"
+msgstr "Изменить: {name}"
 
 #: src/ui/structure.rs
 #, rust-format
@@ -13653,6 +14533,10 @@ msgid "No column {column} in {table}"
 msgstr "В {table} нет столбца {column}"
 
 #: src/ui/structure.rs
+msgid "No description of this table."
+msgstr "У этой таблицы нет описания."
+
+#: src/ui/structure.rs
 msgid "No foreign keys"
 msgstr "Нет внешних ключей"
 
@@ -13661,8 +14545,8 @@ msgid "No indexes"
 msgstr "Нет индексов"
 
 #: src/ui/structure.rs
-msgid "Nullable"
-msgstr "Допускает NULL"
+msgid "Not in the table now: never sent"
+msgstr "Сейчас нет в таблице: не отправляется"
 
 #: src/ui/structure.rs
 msgid "On delete"
@@ -13677,12 +14561,28 @@ msgid "Path"
 msgstr "Путь"
 
 #: src/ui/structure.rs
+msgid "Private"
+msgstr "Закрыто"
+
+#: src/ui/structure.rs
 msgid "Read with"
 msgstr "Чтение с параметрами"
 
 #: src/ui/structure.rs
 msgid "References"
 msgstr "Ссылается на"
+
+#: src/ui/structure.rs
+msgid "Shared with Ask"
+msgstr "Доступно «Спросить»"
+
+#: src/ui/structure.rs
+msgid "Shared with programs"
+msgstr "Доступно программам"
+
+#: src/ui/structure.rs
+msgid "Share…"
+msgstr "Доступ…"
 
 #: src/ui/structure.rs
 msgid "Unique"
@@ -13697,6 +14597,14 @@ msgid "Use as label"
 msgstr "Использовать как подпись"
 
 #: src/ui/structure.rs
+msgid ""
+"Your own words about this table, kept on this computer. Private until you "
+"share them with programs or Ask."
+msgstr ""
+"Ваши собственные слова об этой таблице, хранятся на этом компьютере. "
+"Закрыты, пока вы не откроете доступ программам или «Спросить»."
+
+#: src/ui/structure.rs
 msgid "back to automatic"
 msgstr "вернуть автоматический выбор"
 
@@ -13707,6 +14615,20 @@ msgstr "подпись fk"
 #: src/ui/structure.rs src/ui/workspace.rs
 msgid "label"
 msgstr "подпись"
+
+#: src/ui/structure.rs
+#, rust-format
+msgid "the description of {column}"
+msgstr "описание {column}"
+
+#: src/ui/structure.rs
+#, rust-format
+msgid "the guidance {title}"
+msgstr "подсказка {title}"
+
+#: src/ui/structure.rs
+msgid "the table's description"
+msgstr "описание таблицы"
 
 #: src/ui/structure.rs
 msgid "use the column under the cursor"
