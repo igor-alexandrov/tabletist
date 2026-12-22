@@ -109,6 +109,36 @@ fn here_document(command: &str) -> Option<(&str, &str)> {
     None
 }
 
+/// `command` split at its input redirection from a file, `< file`: not
+/// one inside quotes, as SQL's comparison is.
+fn from_file(command: &str) -> Option<(&str, &str)> {
+    let mut quote = None;
+    for (at, c) in command.char_indices() {
+        match (quote, c) {
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(open), _) if c == open => quote = None,
+            (None, '<') => return Some((&command[..at], &command[at + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
+#[test]
+fn values_read_from_a_file_are_left_out() {
+    let text = "```sh\n\
+                tabletist run Bookshop q --params-stdin < month.json\n\
+                tabletist query Bookshop \"SELECT 1 < 2\"\n\
+                ```\n";
+    assert_eq!(
+        commands_in(text),
+        [
+            "tabletist run Bookshop q --params-stdin",
+            "tabletist query Bookshop \"SELECT 1 < 2\""
+        ]
+    );
+}
+
 /// Each `tabletist` command in `text`'s `sh` blocks.
 fn commands_in(text: &str) -> Vec<String> {
     let mut commands = Vec::new();
@@ -152,6 +182,11 @@ fn commands_in(text: &str) -> Vec<String> {
                 .unwrap_or_default()
                 .trim_matches(['\'', '"']);
             in_document = Some(end.to_owned());
+            command = before.trim().to_owned();
+        }
+        // Values read from a file, `< month.json`: the shell's, not the
+        // program's.
+        if let Some((before, _)) = from_file(&command) {
             command = before.trim().to_owned();
         }
         if let Some(command) = program_part(&command) {

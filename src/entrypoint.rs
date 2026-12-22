@@ -183,7 +183,7 @@ pub enum Sub {
         /// Read the values as one JSON object from standard input.
         #[arg(long)]
         params_stdin: bool,
-        /// Run only if this is the query's revision now.
+        /// Run only if this is the query's revision now; only with --publication.
         #[arg(long, value_name = "N")]
         revision: Option<u64>,
         /// Run only if this is the query's publication now.
@@ -330,14 +330,41 @@ pub fn parse(arguments: &[std::ffi::OsString]) -> Cli {
     std::process::exit(i32::from(crate::cli::exit::USAGE));
 }
 
-/// Whether `arguments` ask for `tabletist run`: its name is the first
-/// word that is no option.
+/// Whether `arguments` may ask for `tabletist run`: its name is the
+/// first word that is neither an option nor the value of one
+/// (`--demo-shot shot.png run …`). Past an option clap does not know,
+/// whose value it cannot tell, any later `run` counts: a value is never
+/// said for a `run` that was not one.
 fn runs(arguments: &[std::ffi::OsString]) -> bool {
-    arguments
-        .iter()
-        .skip(1)
-        .find(|argument| !argument.to_string_lossy().starts_with('-'))
-        .is_some_and(|argument| *argument == "run")
+    let command = Cli::command();
+    let takes_value = |name: &str| {
+        command
+            .get_arguments()
+            .find(|argument| {
+                argument.get_long() == Some(name) || name.chars().eq(argument.get_short())
+            })
+            .map(|argument| argument.get_action().takes_values())
+    };
+    let mut words = arguments.iter().skip(1).map(|word| word.to_string_lossy());
+    while let Some(word) = words.next() {
+        if word == "--" {
+            return words.next().is_some_and(|word| word == "run");
+        }
+        let Some(option) = word.strip_prefix("--").or_else(|| word.strip_prefix('-')) else {
+            return word == "run";
+        };
+        if option.contains('=') {
+            continue;
+        }
+        match takes_value(option) {
+            Some(true) => {
+                words.next();
+            }
+            Some(false) => {}
+            None => return words.any(|word| word == "run"),
+        }
+    }
+    false
 }
 
 /// What `run` says of arguments clap refused: the kind of mistake alone.
@@ -434,6 +461,16 @@ fn command(sub: Sub) -> std::process::ExitCode {
                 use std::io::IsTerminal;
                 crate::cli::Format::default_for(std::io::stdout().is_terminal())
             });
+            // Before anything is read or asked.
+            let pins = match (crate::cli::Pins {
+                revision,
+                publication,
+            })
+            .checked()
+            {
+                Ok(pins) => pins,
+                Err(failed) => return crate::cli::failed(format, &failed),
+            };
             // clap lets one of the three through, or none: no values.
             let from = match (params_json, params_stdin) {
                 (Some(json), _) => crate::cli::ValuesFrom::Json(json),
@@ -456,10 +493,7 @@ fn command(sub: Sub) -> std::process::ExitCode {
                 },
             });
             let mut invocation = invocation(request, common);
-            invocation.pins = crate::cli::Pins {
-                revision,
-                publication,
-            };
+            invocation.pins = pins;
             invocation
         }
         Sub::Capabilities { connection, common } => {
@@ -981,8 +1015,10 @@ impl eframe::App for Window {
         // And them for the copy that starts, where the quit installs an
         // update.
         self.app.save_relaunch();
-        // Connections and known hosts saved just before quitting still land.
-        self.app.backend.flush(std::time::Duration::from_secs(5));
+        // Connections and known hosts saved just before quitting still land,
+        // and the library, descriptions and approvals being written, with
+        // what approvals waited behind them.
+        self.app.flush_at_exit(std::time::Duration::from_secs(5));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1075,6 +1111,38 @@ fn without_agents_words(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_is_found_past_options_and_their_values() {
+        let runs = |words: &[&str]| {
+            let arguments: Vec<std::ffi::OsString> = std::iter::once("tabletist")
+                .chain(words.iter().copied())
+                .map(Into::into)
+                .collect();
+            super::runs(&arguments)
+        };
+        assert!(runs(&["run", "Shop", "q"]));
+        // The value of an option before it is not the command.
+        assert!(runs(&[
+            "--demo-shot",
+            "shot.png",
+            "run",
+            "Shop",
+            "q",
+            "m=x"
+        ]));
+        assert!(runs(&["--demo", "--demo-size", "800x600", "run", "Shop"]));
+        assert!(runs(&["--demo-shot=shot.png", "--verbose", "run", "Shop"]));
+        assert!(runs(&["--", "run", "Shop"]));
+        // An option clap does not know: a later `run` counts.
+        assert!(runs(&["--bogus", "x", "run", "Shop", "m=x"]));
+        assert!(runs(&["-z", "run"]));
+        // Not a run: another command, or `run` as an option's value.
+        assert!(!runs(&["tables", "run"]));
+        assert!(!runs(&["--demo-shot", "run", "tables", "Shop"]));
+        assert!(!runs(&["--verbose"]));
+        assert!(!runs(&[]));
+    }
 
     #[test]
     fn the_console_program_opens_the_window_from_the_program_beside_it() {

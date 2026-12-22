@@ -26,8 +26,10 @@ need none.
 - `query_changed` means the published query is not the one you read. Read
   it again with `queries`, check its parameters, and only then run it.
 - Never ask for, look for or use a database password, a connection URL, a
-  key or a token. Never read Tabletist's own settings, connection or
-  credential files, or its keyring entries.
+  key, or a token that signs in anywhere. A publication token
+  (`pub_…`) that `queries` gives is no credential: pass it to `run` with
+  `--publication`, as below. Never read Tabletist's own settings,
+  connection or credential files, or its keyring entries.
 - Never change Tabletist's settings, a connection's access, or an
   administrator's policy, and never ask the person to loosen one for you
   unless they asked you to help with that.
@@ -72,15 +74,27 @@ need none.
 
    Read the one you pick before you run it: its parameters, their types and
    the columns it answers. Then run it with its values as JSON on standard
-   input, pinned to the publication you read (its `publication` token):
+   input, pinned to the publication you read (its `publication` token).
+   Give them in a here-document, never on a command line (`echo '{…}' |`
+   puts them in the process list):
 
    ```sh
    tabletist queries "Bookshop · production" monthly_revenue --format json
-   echo '{"month": "2026-12-01"}' | tabletist run "Bookshop · production" monthly_revenue --publication pub_7Qx2mT9a --params-stdin --format json
+   tabletist run "Bookshop · production" monthly_revenue --publication pub_7Qx2mT9a --params-stdin --format json <<'JSON'
+   {"month": "2026-12-01"}
+   JSON
    ```
 
+   Give a `decimal` as a JSON string (`"170.92"`), never a number. One
+   its database would lose significant digits of is refused
+   `invalid_params`: say so rather than drop digits. On SQLite a decimal
+   is compared as a binary floating-point number, so an equality with a
+   sum may miss: say so where a total matters.
+
    A run of any other publication is refused `query_changed` (exit 5):
-   read the query again. Where a connection's `access` is `published`, you
+   read the query again. Pin it by its token: `--revision` is taken only
+   beside `--publication`, and alone is refused `invalid_arguments` (exit
+   2), because a revision number can come to name another publication. Where a connection's `access` is `published`, you
    may run only these queries, never a statement of your own: a refusal
    `operations_only` says so. Do not look for another way; ask the person.
    The answer's `query` names the revision that ran.

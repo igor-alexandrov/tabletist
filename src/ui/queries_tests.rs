@@ -223,6 +223,51 @@ fn a_save_over_a_change_made_elsewhere_asks_keep_mine_or_take_theirs() {
     assert_eq!(on_disk.queries[0].sql, "SELECT title, author FROM books");
 }
 
+/// A conflict found while another dialog is open waits for it: the form
+/// the person types in keeps what they typed, and the conflict is asked
+/// once it is closed, against the library as it is then.
+#[test]
+fn a_conflict_found_behind_another_dialog_waits_for_it() {
+    let (mut harness, tab, editor) = editor_with(Look::macos(), "SELECT title FROM books");
+    save_as(&mut harness, tab, editor, "titles");
+    let mine = draft(&harness, tab, editor);
+    let path = harness.app.dirs.queries_file();
+    let mut library = crate::queries::load(&path).unwrap();
+    library.queries[0].sql = "SELECT title, price FROM books".into();
+    crate::util::write_atomic(&path, &library.write().unwrap()).unwrap();
+    harness
+        .app
+        .workspace_mut(tab)
+        .unwrap()
+        .sql_tab_mut(editor)
+        .unwrap()
+        .text = "SELECT title, author FROM books".into();
+    // A form opens, and the person types in it, as the save goes.
+    harness.app.apply(Action::QueryDetails(tab, editor));
+    harness.settle();
+    type_into(&mut harness, "Title", "Typed while it saved");
+    harness.app.apply(Action::SaveQuery(tab, editor));
+    harness.settle();
+    harness.settle();
+    let form = details_form(&harness);
+    assert_eq!(form.title, "Typed while it saved");
+    assert!(!harness.has("Keep mine"));
+    // Closed: the conflict is asked, theirs as the library has it.
+    harness.click("Cancel");
+    harness.settle();
+    match &harness.app.dialog {
+        Some(Dialog::QueryConflict(conflict)) => {
+            assert_eq!(conflict.mine.id, mine.id);
+            assert_eq!(
+                conflict.theirs.as_ref().map(|theirs| theirs.sql.as_str()),
+                Some("SELECT title, price FROM books")
+            );
+        }
+        other => panic!("no conflict asked: {other:?}"),
+    }
+    assert!(harness.has("Keep mine") && harness.has("Take theirs"));
+}
+
 #[test]
 fn the_run_form_reads_typed_values_and_runs_on_the_librarys_own_session() {
     for look in looks() {
@@ -301,7 +346,12 @@ fn the_run_form_reads_typed_values_and_runs_on_the_librarys_own_session() {
         };
         form.values[0].null = true;
         harness.click("Run query");
-        assert_eq!(last_run(&harness).1, [Param::Null], "{name}");
+        // A null of its parameter's type: a date's.
+        assert_eq!(
+            last_run(&harness).1,
+            [Param::NullOf(tabletist_db::agent::Typed::Date)],
+            "{name}"
+        );
     }
 }
 
@@ -511,6 +561,37 @@ fn a_draft_changed_after_its_preview_publishes_nothing() {
             .unwrap()
             .contains("The query changed since its preview")
     );
+}
+
+#[test]
+fn an_attachment_programs_reach_that_changed_after_the_preview_publishes_nothing() {
+    let (mut harness, tab, editor) = editor_with(Look::macos(), "SELECT title FROM books");
+    save_as(&mut harness, tab, editor, "titles");
+    previewed(&mut harness, tab, editor, &["title"]);
+    // When the review opened and the preview ran, programs reached an
+    // attachment; they no longer do. The target, guards and limits of the
+    // connection itself are as they were.
+    let Some(Dialog::PublishQuery(review)) = &mut harness.app.dialog else {
+        panic!()
+    };
+    review.shown.attached = vec!["warehouse".into()];
+    review.receipt.as_mut().unwrap().attached = vec!["warehouse".into()];
+    harness.app.apply(Action::Publish);
+    let Some(Dialog::PublishQuery(review)) = &harness.app.dialog else {
+        panic!()
+    };
+    assert_eq!(
+        review.problem.as_deref(),
+        Some("The connection changed since the preview. Preview it again.")
+    );
+    assert!(harness.app.approvals.record.operations.is_empty());
+    // Reviewed and previewed again, it publishes what programs reach now.
+    harness.app.apply(Action::CloseDialog);
+    previewed(&mut harness, tab, editor, &["title"]);
+    harness.click("Publish");
+    let operations = &harness.app.approvals.record.operations;
+    assert_eq!(operations.len(), 1);
+    assert!(operations[0].attached.is_empty());
 }
 
 #[test]
@@ -851,6 +932,29 @@ fn details_form(harness: &Harness) -> &crate::queries::desk::QueryDetails {
 
 const MONTHLY: &str = "SELECT count(*) AS orders, round(sum(total), 2) AS revenue FROM orders \
                        WHERE placed_at >= ? AND placed_at < date(?, '+1 month')";
+
+/// A parameter's type menu offers decimal where the engine compares one
+/// exactly, and not on a Files connection, whose DuckDB is never sent one.
+#[test]
+fn the_type_menu_offers_decimal_except_on_files() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, tab, editor) = editor_with(look, "SELECT id FROM orders WHERE total = ?");
+        harness.app.apply(Action::SaveQueryAs(tab, editor));
+        harness.settle();
+        harness.click_as("Type of parameter 1", egui::accesskit::Role::ComboBox);
+        assert!(harness.has("Type of parameter 1 decimal"), "{name}");
+        assert!(harness.has("Type of parameter 1 integer"), "{name}");
+        // The menu, open, is drawn again on Files.
+        match &mut harness.app.dialog {
+            Some(Dialog::QueryDetails(form)) => form.dialect = tabletist_db::Dialect::DuckDb,
+            other => panic!("no details form: {other:?}"),
+        }
+        harness.settle();
+        assert!(harness.has("Type of parameter 1 integer"), "{name}");
+        assert!(!harness.has("Type of parameter 1 decimal"), "{name}");
+    }
+}
 
 /// One month given once, named by both of the statement's placeholders:
 /// made, split in two and merged again with the form's own controls,
@@ -1355,4 +1459,390 @@ fn an_unused_parameter_is_named_in_the_windows_language() {
             "Ни один заполнитель не использует param1. Направьте на него заполнитель или удалите его."
         )
     );
+}
+
+/// Many publications scroll in their own list: the Agents tab's state over
+/// them keeps its room, and the last one can be reached and unpublished.
+#[test]
+fn many_publications_scroll_and_leave_the_agents_tab_its_room() {
+    for look in looks() {
+        let (mut harness, tab, editor) = editor_with(look, "SELECT count(*) AS orders FROM orders");
+        save_as(&mut harness, tab, editor, "order_count");
+        previewed(&mut harness, tab, editor, &["orders"]);
+        harness.click("Publish");
+        let first = harness.app.approvals.record.operations[0].clone();
+        for n in 2..=40u64 {
+            let mut more = first.clone();
+            more.query = format!("{}-{n}", first.query);
+            more.publication = format!("{}-{n}", first.publication);
+            more.name = format!("query_{n}");
+            more.revision = n;
+            harness.app.approvals.record.operations.push(more);
+        }
+        harness.app.apply(Action::ShowAgents(tab));
+        let tree = harness.settle();
+        let screen = harness.ctx.content_rect();
+        // The state of the tab is still there, on screen.
+        let state = crate::testing::labels(&tree)
+            .into_iter()
+            .any(|label| label == "Programmatic access is off");
+        assert!(state, "{}", look.name);
+        let at = harness.painted_rect("Programmatic access is off").unwrap();
+        let heading = harness
+            .painted_rect(
+                "order_count · revision 1 · not offered: the connection is Off for programs",
+            )
+            .unwrap();
+        assert!(screen.contains_rect(at), "{} {at:?}", look.name);
+        // The list takes at most about a third of the window, under the
+        // state.
+        assert!(
+            heading.top() > at.bottom(),
+            "{} {heading:?} {at:?}",
+            look.name
+        );
+        assert!(
+            heading.top() > screen.height() * 0.5,
+            "{} {heading:?}",
+            look.name
+        );
+        // The last is past the list's bottom until scrolled to.
+        let last = "query_40 · revision 40 · not offered: the connection is Off for programs";
+        let shown = harness.painted_rect(last);
+        assert!(
+            shown.is_none_or(|rect| !screen.contains_rect(rect)),
+            "{}",
+            look.name
+        );
+        let over = harness
+            .painted_rect("query_2 · revision 2 · not offered: the connection is Off for programs")
+            .unwrap()
+            .center();
+        for _ in 0..40 {
+            harness.wheel_at(over, -400.0);
+            if harness
+                .painted_rect(last)
+                .is_some_and(|rect| screen.contains_rect(rect))
+            {
+                break;
+            }
+        }
+        harness.click(&format!("Unpublish {last}"));
+        harness.settle();
+        assert_eq!(
+            harness.app.approvals.record.operations.len(),
+            39,
+            "{}",
+            look.name
+        );
+    }
+}
+
+/// Gives the app the stored-file answers held back with `anchor`.
+fn answer_held(harness: &mut Harness, anchor: &mut crate::approvals::store::MemoryAnchor) {
+    for event in harness.app.backend.answer_stored(anchor) {
+        harness.app.apply(Action::Backend(event));
+    }
+    harness.settle();
+}
+
+fn editor_text(harness: &Harness, tab: ConnTabId, editor: TabId) -> String {
+    harness
+        .app
+        .workspace(tab)
+        .unwrap()
+        .sql_tab(editor)
+        .unwrap()
+        .text
+        .clone()
+}
+
+/// Save as query of one statement of a script saves that statement, and
+/// opens it in an editor of its own: the script is never written over.
+/// Nor is an editor changed while the save was on its way.
+#[test]
+fn save_as_never_writes_over_a_script_or_an_edit_made_meanwhile() {
+    for look in looks() {
+        let name = look.name;
+        let script = "SELECT 1 AS one;\nSELECT title FROM books";
+        let (mut harness, tab, editor) = editor_with(look, script);
+        harness
+            .app
+            .workspace_mut(tab)
+            .unwrap()
+            .sql_tab_mut(editor)
+            .unwrap()
+            .cursor = script.len();
+        save_as(&mut harness, tab, editor, "titles");
+        assert_eq!(editor_text(&harness, tab, editor), script, "{name}");
+        assert!(harness.app.editor_draft(tab, editor).is_none(), "{name}");
+        let opened = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        assert_ne!(opened, editor, "{name}");
+        assert_eq!(
+            editor_text(&harness, tab, opened),
+            "SELECT title FROM books"
+        );
+        assert_eq!(draft(&harness, tab, opened).name, "titles", "{name}");
+        // The whole editor saved, but changed before the answer: the
+        // change stays, and the saved query opens beside it.
+        let (mut harness, tab, editor) = editor_with(look, "SELECT title FROM books");
+        harness.app.apply(Action::SaveQueryAs(tab, editor));
+        let Some(Dialog::QueryDetails(form)) = &mut harness.app.dialog else {
+            panic!("{name}")
+        };
+        form.name = "titles".into();
+        let mut anchor = harness.app.backend.anchor.take().unwrap();
+        harness.click("Save query");
+        harness
+            .app
+            .workspace_mut(tab)
+            .unwrap()
+            .sql_tab_mut(editor)
+            .unwrap()
+            .text = "SELECT title, price FROM books".into();
+        answer_held(&mut harness, &mut anchor);
+        assert_eq!(
+            editor_text(&harness, tab, editor),
+            "SELECT title, price FROM books",
+            "{name}"
+        );
+        assert!(harness.app.editor_draft(tab, editor).is_none(), "{name}");
+        let opened = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        assert_ne!(opened, editor, "{name}");
+        assert_eq!(draft(&harness, tab, opened).sql, "SELECT title FROM books");
+    }
+}
+
+/// A details form's answers go to that form only: the save of one closed
+/// meanwhile, or its placeholders read late, never close or fill another.
+#[test]
+fn a_details_forms_late_answers_never_reach_the_form_opened_since() {
+    let (mut harness, tab, editor) = editor_with(Look::macos(), "SELECT title FROM books");
+    harness.app.apply(Action::NewSqlTab(tab));
+    let other = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+    harness
+        .app
+        .workspace_mut(tab)
+        .unwrap()
+        .sql_tab_mut(other)
+        .unwrap()
+        .text = "SELECT 1 AS one".into();
+    // A save sent, the form closed, another opened and half typed.
+    harness.app.apply(Action::SaveQueryAs(tab, editor));
+    let Some(Dialog::QueryDetails(form)) = &mut harness.app.dialog else {
+        panic!()
+    };
+    form.name = "titles".into();
+    let anchor = harness.app.backend.anchor.take().unwrap();
+    harness.click("Save query");
+    harness.app.apply(Action::CloseDialog);
+    harness.app.backend.anchor = Some(anchor);
+    harness.app.apply(Action::SaveQueryAs(tab, other));
+    let Some(Dialog::QueryDetails(form)) = &mut harness.app.dialog else {
+        panic!()
+    };
+    form.name = "ones_half".into();
+    let mut anchor = harness.app.backend.anchor.take().unwrap();
+    answer_held(&mut harness, &mut anchor);
+    let Some(Dialog::QueryDetails(form)) = &harness.app.dialog else {
+        panic!("closed by another's save: {:?}", harness.app.dialog)
+    };
+    assert_eq!(form.name, "ones_half");
+    assert_eq!(form.message, None);
+    assert_eq!(draft(&harness, tab, editor).name, "titles");
+    // Placeholders read for a form closed since: not this one's.
+    harness.app.apply(Action::CloseDialog);
+    harness
+        .app
+        .workspace_mut(tab)
+        .unwrap()
+        .sql_tab_mut(other)
+        .unwrap()
+        .text = "SELECT title FROM books WHERE price < ? AND price > ?".into();
+    harness.app.apply(Action::SaveQueryAs(tab, other));
+    harness.app.apply(Action::CloseDialog);
+    harness.app.backend.anchor = Some(anchor);
+    harness
+        .app
+        .workspace_mut(tab)
+        .unwrap()
+        .sql_tab_mut(other)
+        .unwrap()
+        .text = "SELECT 2 AS two".into();
+    harness.app.apply(Action::SaveQueryAs(tab, other));
+    let Some(Dialog::QueryDetails(form)) = &harness.app.dialog else {
+        panic!()
+    };
+    assert!(form.params.is_empty());
+    let mut anchor = harness.app.backend.anchor.take().unwrap();
+    // The answer held for the first one now comes: none for this form.
+    answer_held(&mut harness, &mut anchor);
+    let Some(Dialog::QueryDetails(form)) = &harness.app.dialog else {
+        panic!()
+    };
+    assert!(form.params.is_empty(), "{:?}", form.params);
+}
+
+/// What is saved is the statement that was checked: changed while the
+/// check was on its way, nothing is saved; changed while the save was on
+/// its way, the bar does not call the editor saved.
+#[test]
+fn a_save_takes_the_checked_statement_and_says_when_the_editor_moved_on() {
+    let (mut harness, tab, editor) = editor_with(Look::macos(), "SELECT title FROM books");
+    save_as(&mut harness, tab, editor, "titles");
+    let set = |harness: &mut Harness, text: &str| {
+        harness
+            .app
+            .workspace_mut(tab)
+            .unwrap()
+            .sql_tab_mut(editor)
+            .unwrap()
+            .text = text.into();
+    };
+    // Changed while the check is on its way: nothing saved.
+    set(&mut harness, "SELECT title, price FROM books");
+    let mut anchor = harness.app.backend.anchor.take().unwrap();
+    harness.click("Save");
+    set(&mut harness, "SELECT title FROM books WHERE price < ?");
+    answer_held(&mut harness, &mut anchor);
+    let on_disk = crate::queries::load(&harness.app.dirs.queries_file()).unwrap();
+    assert_eq!(on_disk.queries[0].sql, "SELECT title FROM books");
+    assert!(
+        bar_said(&harness, tab, editor).contains("Nothing was saved"),
+        "{}",
+        bar_said(&harness, tab, editor)
+    );
+    // Checked, then changed while the save is on its way: saved as it
+    // was, and said so.
+    set(&mut harness, "SELECT title, price FROM books");
+    harness.click("Save");
+    // The check's answer sends the save, held too.
+    answer_held(&mut harness, &mut anchor);
+    set(&mut harness, "SELECT title, author FROM books");
+    answer_held(&mut harness, &mut anchor);
+    let on_disk = crate::queries::load(&harness.app.dirs.queries_file()).unwrap();
+    assert_eq!(on_disk.queries[0].sql, "SELECT title, price FROM books");
+    let said = bar_said(&harness, tab, editor);
+    assert!(said.contains("not saved yet"), "{said}");
+    assert_eq!(
+        editor_text(&harness, tab, editor),
+        "SELECT title, author FROM books"
+    );
+}
+
+/// A delete refused because another saved the entry meanwhile asks again
+/// as a delete: Delete it deletes it as it is now, Keep theirs keeps it.
+#[test]
+fn a_delete_over_a_change_made_elsewhere_stays_a_delete() {
+    for keep in [false, true] {
+        let (mut harness, tab, editor) = editor_with(Look::macos(), "SELECT title FROM books");
+        save_as(&mut harness, tab, editor, "titles");
+        let path = harness.app.dirs.queries_file();
+        let mut library = crate::queries::load(&path).unwrap();
+        library.queries[0].sql = "SELECT title, price FROM books".into();
+        crate::util::write_atomic(&path, &library.write().unwrap()).unwrap();
+        harness.app.apply(Action::DeleteQuery(tab, editor));
+        harness.click("Delete");
+        let Some(Dialog::QueryConflict(conflict)) = &harness.app.dialog else {
+            panic!("{:?}", harness.app.dialog)
+        };
+        assert!(conflict.deleting);
+        assert!(harness.has("Delete it") && harness.has("Keep theirs"));
+        assert!(!harness.has("Keep mine"));
+        match keep {
+            false => {
+                harness.click("Delete it");
+                assert!(crate::queries::load(&path).unwrap().queries.is_empty());
+                assert!(harness.app.editor_draft(tab, editor).is_none());
+            }
+            true => {
+                harness.click("Keep theirs");
+                let on_disk = crate::queries::load(&path).unwrap();
+                assert_eq!(on_disk.queries[0].sql, "SELECT title, price FROM books");
+                assert_eq!(
+                    editor_text(&harness, tab, editor),
+                    "SELECT title, price FROM books"
+                );
+            }
+        }
+    }
+}
+
+/// A Boolean's value is `false` from the moment the run form opens, as
+/// its box shows it, before any frame draws it.
+#[test]
+fn a_booleans_value_is_false_before_the_form_is_drawn() {
+    let (mut harness, tab, editor) = editor_with(
+        Look::macos(),
+        "SELECT title FROM books WHERE ? OR price > 0",
+    );
+    save_as(&mut harness, tab, editor, "flagged");
+    let mut query = draft(&harness, tab, editor);
+    query.parameters[0].kind = ParamType::Boolean;
+    let link = harness
+        .app
+        .workspace_mut(tab)
+        .unwrap()
+        .sql_tab_mut(editor)
+        .unwrap()
+        .query
+        .as_mut()
+        .unwrap();
+    link.base = query;
+    harness.app.apply(Action::RunQueryForm(tab, editor));
+    let Some(Dialog::RunQuery(form)) = &harness.app.dialog else {
+        panic!()
+    };
+    assert_eq!(form.values[0].text, "false");
+    harness.app.apply(Action::RunQuery);
+    assert_eq!(last_run(&harness).1, [Param::Bool(false)]);
+}
+
+/// Closing the run form or the publish review, by Cancel, Escape or
+/// another dialog in its place, cancels the run it started.
+#[test]
+fn closing_a_run_or_a_preview_cancels_it() {
+    let cancelled = |harness: &Harness, request: u64| {
+        harness.app.backend.sent.iter().any(|sent| {
+            matches!(sent, Command::Library(LibraryCommand::Cancel { request: asked }) if *asked == request)
+        })
+    };
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, tab, editor) = editor_with(look, "SELECT title FROM books");
+        save_as(&mut harness, tab, editor, "titles");
+        // The run form, by Escape.
+        harness.click("Run…");
+        harness.click("Run query");
+        let (request, _, _) = last_run(&harness);
+        assert!(!cancelled(&harness, request), "{name}");
+        harness.press(Key::Escape, Modifiers::NONE);
+        harness.settle();
+        assert!(harness.app.dialog.is_none(), "{name}");
+        assert!(cancelled(&harness, request), "{name}");
+        // Its late answer changes nothing.
+        ran(&mut harness, request, Ok(answer(&["title"], vec![])));
+        assert!(harness.app.dialog.is_none(), "{name}");
+        // The preview, by Cancel.
+        harness.app.apply(Action::PublishQuery(tab, editor));
+        harness.settle();
+        harness.click("Preview as programs");
+        let (request, _, _) = last_run(&harness);
+        harness.click("Cancel");
+        assert!(cancelled(&harness, request), "{name}");
+        // The run form, replaced by another dialog.
+        harness.click("Run…");
+        harness.click("Run query");
+        let (request, _, _) = last_run(&harness);
+        harness.app.apply(Action::DeleteQuery(tab, editor));
+        assert!(cancelled(&harness, request), "{name}");
+        // A run that answered is not cancelled after.
+        harness.app.apply(Action::CloseDialog);
+        harness.click("Run…");
+        harness.click("Run query");
+        let (request, _, _) = last_run(&harness);
+        ran(&mut harness, request, Ok(answer(&["title"], vec![])));
+        harness.app.apply(Action::CloseDialog);
+        assert!(!cancelled(&harness, request), "{name}");
+    }
 }

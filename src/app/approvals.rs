@@ -48,6 +48,11 @@ pub struct State {
     withdrawn: Vec<Edit>,
     /// The write under way carries a publication.
     pub publishing: bool,
+    /// A read left the anchor unknown: no read is started again for what
+    /// waits until the person approves something (or the files take
+    /// something more away), so a keyring that does not answer is not
+    /// asked again in a loop.
+    paused: bool,
     /// Each held connection as it was when its change was first held, and
     /// what it asked then: what the bar and the review show, and all that
     /// Keep approves. A change after that is not kept until it is shown.
@@ -85,6 +90,7 @@ impl Default for State {
             asking: Vec::new(),
             withdrawn: Vec::new(),
             publishing: false,
+            paused: false,
             pins: std::collections::HashMap::new(),
             publishes: std::collections::VecDeque::new(),
             after: Vec::new(),
@@ -94,6 +100,20 @@ impl Default for State {
 
 /// What programs get now: whether the service runs, and the connections.
 pub(crate) type Served = (bool, super::programs::Programs);
+
+impl State {
+    /// Whether `edit` is already the latest intent on its way for what it
+    /// is about: queued last, or sent last with nothing queued after it.
+    fn intended(&self, edit: &Edit) -> bool {
+        let touches = edit.touches();
+        self.sending
+            .iter()
+            .chain(&self.queued)
+            .rev()
+            .find(|pending| pending.touches() == touches)
+            == Some(edit)
+    }
+}
 
 /// Whether `a` and `b` are the same kind of change of the same thing, to
 /// whatever value.
@@ -131,7 +151,17 @@ impl App {
             )
             .into_owned(),
         );
-        self.dialog = Some(crate::model::Dialog::AccessReview);
+        // A prompt about pending changes keeps its place until answered.
+        if !matches!(
+            self.dialog,
+            Some(
+                crate::model::Dialog::Leave(_)
+                    | crate::model::Dialog::ConfirmWrite(_)
+                    | crate::model::Dialog::Conflict(_)
+            )
+        ) {
+            self.dialog = Some(crate::model::Dialog::AccessReview);
+        }
     }
 
     /// Reads the record and its anchor. At the start, before anything is
@@ -238,7 +268,8 @@ impl App {
         // A read that leaves the anchor unknown (the keyring did not
         // answer) cannot carry what waits: it is given up, said, and never
         // read for again in a loop.
-        if self.approvals.seen.is_none() && !self.approvals.session_only {
+        self.approvals.paused = self.approvals.seen.is_none() && !self.approvals.session_only;
+        if self.approvals.paused {
             self.give_up_waiting(crate::i18n::msgid(
                 "Could not save the change to programmatic access. What was taken away is off; what was given is not, until it is saved.",
             ));
@@ -278,6 +309,24 @@ impl App {
         let published = std::mem::take(&mut self.approvals.publishing);
         self.publish_answered(published, approved.lasted);
         let sent = std::mem::take(&mut self.approvals.sending);
+        // What a write that lasted carried is in what it wrote, in the
+        // order it was made: a withdrawal it carried is not laid over it
+        // again, or a grant sent after it would be undone in memory alone.
+        // A failed write carried nothing, so every withdrawal holds.
+        // A withdrawal still queued after it, a later intent, holds until
+        // its own write.
+        if approved.failure.is_none() {
+            let state = &mut self.approvals;
+            state.withdrawn.retain(|edit| {
+                let touches = edit.touches();
+                !sent.iter().any(|sent| sent.touches() == touches)
+            });
+            for edit in state.queued.iter().filter(|edit| edit.lowers()) {
+                if !state.withdrawn.contains(edit) {
+                    state.withdrawn.push(edit.clone());
+                }
+            }
+        }
         self.approvals.record = approved.in_force.lowered(&self.approvals.withdrawn);
         self.approvals.seen = approved.seen;
         self.approvals.asking.clear();
@@ -288,7 +337,6 @@ impl App {
         self.approvals.after = waiting;
         match approved.failure {
             None => {
-                self.approvals.withdrawn.retain(|edit| !sent.contains(edit));
                 // What lasted is the record the next start verifies.
                 self.approvals.why = None;
                 self.mirror_record(true);
@@ -335,16 +383,17 @@ impl App {
     /// no keyring, at once and for this session).
     pub(crate) fn approve(&mut self, edits: Vec<Edit>, said: Vec<Raised>) {
         // What is on its way already is not asked again: the files' checks
-        // find the same lowering until its write answers.
+        // find the same lowering until its write answers. Only the latest
+        // intent for a subject counts: off, on, off sends the last off.
         let state = &self.approvals;
-        let fresh = edits
-            .iter()
-            .any(|edit| !state.queued.contains(edit) && !state.sending.contains(edit));
+        let fresh = edits.iter().any(|edit| !state.intended(edit));
         if !fresh && said.is_empty() {
             return;
         }
         let before = self.served();
         let state = &mut self.approvals;
+        // Something new to write: one read may be tried again for it.
+        state.paused = false;
         state.record = state.record.lowered(&edits);
         let session_only = state.session_only;
         if session_only {
@@ -359,7 +408,7 @@ impl App {
                 if edit.lowers() && !state.withdrawn.contains(&edit) {
                     state.withdrawn.push(edit.clone());
                 }
-                if !state.queued.contains(&edit) && !state.sending.contains(&edit) {
+                if !state.intended(&edit) {
                     state.queued.push(edit);
                 }
             }
@@ -373,6 +422,30 @@ impl App {
         }
     }
 
+    /// At quit: waits for the writes under way, takes their answers, and
+    /// so sends and waits for what was queued behind them, all within
+    /// `budget`. What the person kept just before quitting then lasts.
+    pub(crate) fn flush_at_exit(&mut self, budget: std::time::Duration) {
+        let deadline = std::time::Instant::now() + budget;
+        loop {
+            self.backend
+                .flush(deadline.saturating_duration_since(std::time::Instant::now()));
+            let mut answered = false;
+            // What else the backend says is of no use once quitting.
+            for event in self.backend.poll() {
+                if let crate::backend::Event::Stored(event) = event {
+                    self.apply_stored(event);
+                    answered = true;
+                }
+            }
+            // Each round takes an answer to a write sent before it, so the
+            // rounds end with the queue, or the budget.
+            if !answered || std::time::Instant::now() >= deadline {
+                return;
+            }
+        }
+    }
+
     /// Sends what is queued, where no read or write is under way.
     fn send_queued(&mut self) {
         let state = &mut self.approvals;
@@ -381,7 +454,11 @@ impl App {
             return;
         }
         if state.seen.is_none() {
-            self.read_approvals();
+            // After a read that found no anchor, only a new approval reads
+            // again; what waits (what takes away) stays queued and in force.
+            if !state.paused {
+                self.read_approvals();
+            }
             return;
         }
         let asked = self.next_id();
@@ -413,6 +490,24 @@ impl App {
         };
         self.backend.send(Command::Stored(command));
         self.take_answered();
+    }
+
+    /// The record as it will be once what is being written and what is
+    /// queued lasts: what the files lower is worked out against it, so a
+    /// lowering written after the person's own grant, still on its way,
+    /// starts from that grant and does not put back what it replaced.
+    /// Should the write fail, the files are checked again against the
+    /// record as it is.
+    pub(crate) fn pending_record(&self) -> Record {
+        let state = &self.approvals;
+        if state.sending.is_empty() && state.queued.is_empty() {
+            return state.record.clone();
+        }
+        let edits: Vec<Edit> = state.sending.iter().chain(&state.queued).cloned().collect();
+        state
+            .record
+            .apply(&edits, crate::app::history::now_ms())
+            .unwrap_or_else(|_| state.record.clone())
     }
 
     /// What the held-changes bar says: what is held, less what the person
@@ -528,6 +623,7 @@ impl App {
             return;
         }
         self.approvals.publishes.push_back((edits, Box::new(draft)));
+        self.approvals.paused = false;
         self.send_queued();
     }
 

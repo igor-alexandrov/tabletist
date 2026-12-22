@@ -1183,7 +1183,9 @@ impl App {
     fn ask_target(&self, workspace: &Workspace) -> Option<crate::connections::target::Target> {
         let saved = self.connections.get(&workspace.conn_id)?;
         let now = self.approval_now(saved).target?;
-        (self.workspace_target(workspace)? == now).then_some(now)
+        // An attachment no saved connection backs may still be live in the
+        // session: nothing is approved or sent for it.
+        (now.resolved() && self.workspace_target(workspace)? == now).then_some(now)
     }
 
     /// `workspace`'s Ask switch, which sends the person's approved

@@ -347,16 +347,25 @@ in JSON, and only for a parameter that may be null: `--param note=null`
 is the text `null`. A date is `YYYY-MM-DD` and a timestamp
 `YYYY-MM-DD HH:MM:SS`, with no zone. A value that is not of its type is
 refused before anything runs, `invalid_params`, naming the parameter and
-never its value.
+never its value. So is a decimal that would lose significant digits: on
+SQLite, which keeps it as a 64-bit integer or a binary double, one whose
+digits no double reads back as; on MySQL and MariaDB one with more
+digits than its placeholder's `CAST(? AS DECIMAL(p,s))`
+([how a value reaches the database](/tabletist/saved-queries/#how-a-value-reaches-the-database)).
 
 Values given on the command line, with `--param` or `--params-json`, can
 be seen by other programs in the process list and are kept in the
 shell's history. Values from a script or an agent, and any you would not
-show, go on standard input:
+show, go on standard input, from a file or from a program whose own
+command line does not hold them:
 
 ```sh
-echo '{"month": "2026-12-01"}' | tabletist run "Bookshop · dev" monthly_revenue --params-stdin --revision 3
+tabletist run "Bookshop · dev" monthly_revenue --params-stdin --publication pub_7Qx2mT9a < month.json
 ```
+
+`echo '{…}' | tabletist run …` keeps nothing out: the values are on
+`echo`'s command line, in the shell's history and, under `sh -c '…'`,
+in the process list.
 
 ### Pin what you read
 
@@ -366,7 +375,15 @@ the one you read, pin it:
 
 - `--publication pub_…`, the token `queries` gave: only that approval
   runs. A query published again, even with the same SQL, has another.
-- `--revision 3`: only while revision 3 is the one in force.
+- `--revision 3`, beside `--publication`: only while revision 3 is the
+  one in force, too.
+
+`--revision` alone is refused, `invalid_arguments` (exit 2), before
+anything is read or run. Revisions are counted in Tabletist's approvals
+file: where that file is lost or an older copy is put back, the numbers
+start again from an older one, and a number you kept can come to name
+another publication, with other SQL. The token never names two. Run
+with no pin, `run` takes what is in force, as `queries` shows it.
 
 Otherwise the command is refused `query_changed` (exit 5), and says the
 revision now in force. Read the query again, then run it:

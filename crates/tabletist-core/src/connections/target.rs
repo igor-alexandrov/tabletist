@@ -55,6 +55,20 @@ pub struct Target {
     pub attach: Vec<Attached>,
 }
 
+impl Target {
+    /// Whether every attachment, however deep, names a saved connection:
+    /// where one does not, what a session that still holds it reaches is
+    /// not what the target says, and nothing is approved or sent for it.
+    pub fn resolved(&self) -> bool {
+        self.attach.iter().all(|attached| {
+            attached
+                .target
+                .as_ref()
+                .is_some_and(|inner| inner.resolved())
+        })
+    }
+}
+
 /// An attachment and what it reaches. `None` where no saved connection
 /// has its id: should one appear, the target is another.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +95,11 @@ pub enum TargetError {
     NotUtf8,
     /// A part that could not be written as data.
     Unwritable,
+    /// A SQLite file named by a relative path: the file it opens depends
+    /// on the directory Tabletist runs in, so an approval of it could
+    /// cover another file than the one reviewed. Refused, never resolved.
+    /// (A path rooted without a drive, on Windows, is bound to the drive.)
+    Relative,
 }
 
 /// `saved`'s target, its attachments followed among `all`.
@@ -131,6 +150,21 @@ fn target_within(
             .map(|text| Some(text.to_owned()))
             .ok_or(TargetError::NotUtf8),
     };
+    // Without a root (`shop.db`, `../shop.db`, or on Windows `C:shop.db`)
+    // the file depends on the folder Tabletist runs in: refused. Rooted
+    // without a drive (`\shop.db` on Windows) it depends on the drive
+    // Tabletist runs on: the target names that drive, so an approval is
+    // bound to it, and a start on another drive is another target, held.
+    // Tabletist never changes its folder while it runs, so the file the
+    // opener reaches is the one the target names when it is checked.
+    let sqlite_path = match sqlite_path {
+        None => None,
+        Some(file) if !file.has_root() => return Err(TargetError::Relative),
+        Some(file) if !file.is_absolute() => {
+            Some(std::path::absolute(file).map_err(|_| TargetError::Relative)?)
+        }
+        Some(file) => Some(file.clone()),
+    };
     path.push(saved.id.0.clone());
     let mut attached = Vec::with_capacity(attach.len());
     for each in attach {
@@ -160,7 +194,7 @@ fn target_within(
         port: *port,
         user: user.clone(),
         database: database.clone(),
-        sqlite_path: path_text(sqlite_path)?,
+        sqlite_path: path_text(&sqlite_path)?,
         bigquery_key: path_text(bigquery_key)?,
         tls: data(tls)?,
         ca_file: path_text(ca_file)?,
@@ -172,6 +206,21 @@ fn target_within(
         ssh_secret: saved.ssh_secret,
         attach: attached,
     })
+}
+
+/// `spec` as programs open it: a SQLite path rooted without a drive (on
+/// Windows) bound to the drive Tabletist runs on, as [`target`] names it,
+/// so the file opened is the file approved. Anything else as it is.
+pub fn bound(spec: &ConnectSpec) -> ConnectSpec {
+    let mut bound = spec.clone();
+    if let Some(file) = &spec.sqlite_path
+        && file.has_root()
+        && !file.is_absolute()
+        && let Ok(absolute) = std::path::absolute(file)
+    {
+        bound.sqlite_path = Some(absolute);
+    }
+    bound
 }
 
 /// Serialize behind a reference, without making the function generic over

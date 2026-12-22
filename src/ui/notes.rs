@@ -206,9 +206,21 @@ fn blocked_said(blocked: Blocked, locale: crate::i18n::Locale) -> String {
             locale,
             "A column it names is not in its table. Edit it, then share it.",
         ),
+        Blocked::Unattached => gettext(
+            locale,
+            "A connection this one attaches is no longer saved. Attach it again or remove it, then share.",
+        ),
+        Blocked::Reopen => gettext(
+            locale,
+            "This connection changed since this tab opened it. Close the tab and open the connection again, then share.",
+        ),
     }
     .into_owned()
 }
+
+/// The share form's height but its words': the title, the buttons and the
+/// modal's margins.
+const SHARE_CHROME: f32 = 180.0;
 
 /// The form that shares a description: the exact words, where each box
 /// sends them, and what holds them back.
@@ -235,112 +247,120 @@ pub fn share(ctx: &egui::Context, paint: Paint, form: &mut ShareForm) -> Vec<Act
             palette.text,
             &look,
         );
-        ui.add_space(8.0);
-        if form.changed {
-            Text::one(
-                &look,
-                widgets::body(&look),
-                &gettext(
-                    locale,
-                    "This changed since you opened it. Look at it again, then save: what it shows now is what is shared.",
-                ),
-                palette.danger,
-            )
-            .wrap(ui.available_width())
-            .layout(ui.ctx())
-            .label(ui);
-            ui.add_space(6.0);
-        }
-        words(
-            ui,
-            &paint,
-            &gettext(locale, "Exactly these words are shared:"),
-            true,
-        );
-        if !form.words.title.is_empty() {
-            words(ui, &paint, &form.words.title, false);
-        }
-        words(ui, &paint, &form.words.text, false);
-        if !form.words.about.is_empty() {
-            let about = form
-                .words
-                .about
-                .iter()
-                .map(|about| display_safe(&about.written()).into_owned())
-                .collect::<Vec<_>>()
-                .join(", ");
-            words(
-                ui,
-                &paint,
-                &gettext(locale, "About {objects}").replace("{objects}", &about),
-                true,
-            );
-        }
-        if let Some(shape) = &form.shape {
-            words(
-                ui,
-                &paint,
-                &gettext(locale, "Only while these stay as they are now: {columns}")
-                    .replace("{columns}", &shape_said(shape)),
-                true,
-            );
-        }
-        ui.add_space(8.0);
-        let connection = display_safe(&form.connection_name).into_owned();
-        let programs = gettext(locale, "Programs, in tabletist describe on {connection}")
-            .replace("{connection}", &connection);
-        widgets::checkbox(ui, &mut form.programs, &programs, &look, &palette);
-        widgets::checkbox(ui, &mut form.ask, &gettext(locale, "Ask"), &look, &palette);
-        ui.add_space(6.0);
-        let mut notes = Vec::new();
-        for (audience, name) in [(Audience::Programs, "programs"), (Audience::Ask, "Ask")] {
-            if form.standing(audience) == Standing::Changed {
-                notes.push(
-                    match name {
-                        "programs" => gettext(
+        // Long words scroll: the buttons under them stay on screen.
+        let most = (ui.ctx().content_rect().height() - SHARE_CHROME).max(96.0);
+        egui::ScrollArea::vertical()
+            .id_salt("share-description-words")
+            .max_height(most)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.add_space(8.0);
+                if form.changed {
+                    Text::one(
+                        &look,
+                        widgets::body(&look),
+                        &gettext(
                             locale,
-                            "Changed since you shared it with programs: not shared. Tick it to share these words.",
+                            "This changed since you opened it. Look at it again, then save: what it shows now is what is shared.",
                         ),
-                        _ => gettext(
-                            locale,
-                            "Changed since you shared it with Ask: not shared. Tick it to share these words.",
-                        ),
+                        palette.danger,
+                    )
+                    .wrap(ui.available_width())
+                    .layout(ui.ctx())
+                    .label(ui);
+                    ui.add_space(6.0);
+                }
+                words(
+                    ui,
+                    &paint,
+                    &gettext(locale, "Exactly these words are shared:"),
+                    true,
+                );
+                if !form.words.title.is_empty() {
+                    words(ui, &paint, &form.words.title, false);
+                }
+                words(ui, &paint, &form.words.text, false);
+                if !form.words.about.is_empty() {
+                    let about = form
+                        .words
+                        .about
+                        .iter()
+                        .map(|about| display_safe(&about.written()).into_owned())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    words(
+                        ui,
+                        &paint,
+                        &gettext(locale, "About {objects}").replace("{objects}", &about),
+                        true,
+                    );
+                }
+                if let Some(shape) = &form.shape {
+                    words(
+                        ui,
+                        &paint,
+                        &gettext(locale, "Only while these stay as they are now: {columns}")
+                            .replace("{columns}", &shape_said(shape)),
+                        true,
+                    );
+                }
+                ui.add_space(8.0);
+                let connection = display_safe(&form.connection_name).into_owned();
+                let programs = gettext(locale, "Programs, in tabletist describe on {connection}")
+                    .replace("{connection}", &connection);
+                widgets::checkbox(ui, &mut form.programs, &programs, &look, &palette);
+                widgets::checkbox(ui, &mut form.ask, &gettext(locale, "Ask"), &look, &palette);
+                ui.add_space(6.0);
+                let mut notes = Vec::new();
+                for (audience, name) in [(Audience::Programs, "programs"), (Audience::Ask, "Ask")] {
+                    if form.standing(audience) == Standing::Changed {
+                        notes.push(
+                            match name {
+                                "programs" => gettext(
+                                    locale,
+                                    "Changed since you shared it with programs: not shared. Tick it to share these words.",
+                                ),
+                                _ => gettext(
+                                    locale,
+                                    "Changed since you shared it with Ask: not shared. Tick it to share these words.",
+                                ),
+                            }
+                            .into_owned(),
+                        );
                     }
+                }
+                if !form.read {
+                    notes.push(
+                        gettext(
+                            locale,
+                            "Programs get descriptions only of a connection open to them at Read. Until {connection} is, nothing is sent.",
+                        )
+                        .replace("{connection}", &connection),
+                    );
+                }
+                notes.push(
+                    gettext(
+                        locale,
+                        "Never sent: a description of a hidden table, of a masked column or of a table that masks one or reads one, or of a table or column that changed since you shared it.",
+                    )
                     .into_owned(),
                 );
-            }
-        }
-        if !form.read {
-            notes.push(
-                gettext(
-                    locale,
-                    "Programs get descriptions only of a connection open to them at Read. Until {connection} is, nothing is sent.",
-                )
-                .replace("{connection}", &connection),
-            );
-        }
-        notes.push(
-            gettext(
-                locale,
-                "Never sent: a description of a hidden table, of a masked column or of a table that masks one or reads one, or of a table or column that changed since you shared it.",
-            )
-            .into_owned(),
-        );
-        for note in &notes {
-            words(ui, &paint, note, true);
-        }
-        if let Some(blocked) = form.blocked {
-            ui.add_space(6.0);
-            Text::one(
-                &look,
-                widgets::body(&look),
-                &blocked_said(blocked, locale),
-                palette.danger,
-            )
-            .wrap(ui.available_width())
-            .layout(ui.ctx())
-            .label(ui);
-        }
+                for note in &notes {
+                    words(ui, &paint, note, true);
+                }
+                if let Some(blocked) = form.blocked {
+                    ui.add_space(6.0);
+                    Text::one(
+                        &look,
+                        widgets::body(&look),
+                        &blocked_said(blocked, locale),
+                        palette.danger,
+                    )
+                    .wrap(ui.available_width())
+                    .layout(ui.ctx())
+                    .label(ui);
+                }
+            });
         ui.add_space(12.0);
         let (cancel, save) = (gettext(locale, "Cancel"), gettext(locale, "Save sharing"));
         match button_row(

@@ -218,3 +218,53 @@ fn a_path_that_is_not_utf8_is_refused_not_rewritten() {
     lake.spec.files = Some(Source::Folder(odd));
     assert_eq!(target(&lake, &[]), Err(TargetError::Unwritable));
 }
+
+#[test]
+fn a_sqlite_file_named_by_a_relative_path_has_no_target() {
+    for relative in ["shop.db", "./shop.db", "../data/shop.db"] {
+        let mut saved = fixture_connection();
+        saved.spec = ConnectSpec::sqlite(relative);
+        assert_eq!(
+            target(&saved, &[]),
+            Err(TargetError::Relative),
+            "{relative}"
+        );
+    }
+    // As a `sqlite:` URL writes it, too.
+    let mut saved = fixture_connection();
+    saved.spec = ConnectSpec::from_url("sqlite:relative.db").unwrap().0;
+    assert_eq!(target(&saved, &[]), Err(TargetError::Relative));
+    // Attached to a Files connection, the whole target is refused.
+    let mut shop = fixture_connection();
+    shop.spec = ConnectSpec::sqlite("shop.db");
+    let lake = files(&[&shop]);
+    assert_eq!(
+        target(&lake, &[shop.clone(), lake.clone()]),
+        Err(TargetError::Relative)
+    );
+    // A full path is a target.
+    shop.spec = ConnectSpec::sqlite("/data/shop.db");
+    assert!(target(&shop, &[]).is_ok());
+}
+
+#[test]
+fn a_rooted_path_is_a_target_bound_to_the_file_programs_open() {
+    let mut saved = fixture_connection();
+    saved.spec = ConnectSpec::sqlite("/data/shop.db");
+    let named = target(&saved, &[]).unwrap().sqlite_path.unwrap();
+    let opened = bound(&saved.spec).sqlite_path.unwrap();
+    // What the target names is what programs open, and it is absolute.
+    assert_eq!(std::path::PathBuf::from(&named), opened);
+    assert!(opened.is_absolute(), "{}", opened.display());
+    #[cfg(windows)]
+    {
+        // `\data\shop.db` names the drive Tabletist runs on.
+        let drive = std::path::absolute("\\").unwrap();
+        assert!(named.starts_with(&*drive.to_string_lossy()), "{named}");
+        // `C:shop.db` has no root: refused.
+        saved.spec = ConnectSpec::sqlite("C:shop.db");
+        assert_eq!(target(&saved, &[]), Err(TargetError::Relative));
+    }
+    #[cfg(unix)]
+    assert_eq!(named, "/data/shop.db");
+}

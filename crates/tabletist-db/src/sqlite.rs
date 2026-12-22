@@ -538,8 +538,13 @@ fn statement(
             return Err(count_mismatch(counted, params.len()));
         }
         for (index, param) in params.iter().enumerate() {
+            let Some(value) = bound(param) else {
+                return Err(Error::Agent(crate::agent::Refusal::InvalidParams(
+                    crate::agent::ParamFault::Inexact(index + 1),
+                )));
+            };
             statement
-                .raw_bind_parameter(index + 1, bound(param))
+                .raw_bind_parameter(index + 1, value)
                 .map_err(map_error)?;
         }
     }
@@ -590,21 +595,28 @@ fn statement(
 
 /// An agent's value as SQLite binds it. Text stays text, whatever it
 /// reads as: a filter's value is typed into a box, and an agent's comes
-/// with its type.
-fn bound(param: &Param) -> rusqlite::types::Value {
+/// with its type. A decimal is a number, an integer or the double whose
+/// shortest writing is its digits ([`crate::agent::values::sqlite_number`]):
+/// bound as text, an aggregate or an expression (which have no affinity)
+/// would compare it as text, after every number. One that would lose a
+/// significant digit is refused by the check; `None` should it come all
+/// the same.
+fn bound(param: &Param) -> Option<rusqlite::types::Value> {
+    use crate::agent::values::{SqliteNumber, sqlite_number};
     use rusqlite::types::Value as Sqlite;
-    match param {
-        Param::Null => Sqlite::Null,
+    Some(match param {
+        Param::Null | Param::NullOf(_) => Sqlite::Null,
         Param::Bool(flag) => Sqlite::Integer(i64::from(*flag)),
         Param::Int(number) => Sqlite::Integer(*number),
         Param::Float(number) => Sqlite::Real(*number),
         Param::Text(text) => Sqlite::Text(text.clone()),
-        // Text, as SQLite keeps dates; a NUMERIC column's affinity reads a
-        // decimal's text as a number.
-        Param::Decimal(text) | Param::Date(text) | Param::Timestamp(text) => {
-            Sqlite::Text(text.clone())
-        }
-    }
+        Param::Decimal(text) => match sqlite_number(text)? {
+            SqliteNumber::Integer(number) => Sqlite::Integer(number),
+            SqliteNumber::Real(number) => Sqlite::Real(number),
+        },
+        // Text, as SQLite keeps dates.
+        Param::Date(text) | Param::Timestamp(text) => Sqlite::Text(text.clone()),
+    })
 }
 
 fn to_sqlite(value: &Value) -> rusqlite::types::Value {
@@ -3752,12 +3764,32 @@ mod tests {
     #[test]
     fn an_agents_value_is_bound_as_its_own_type() {
         use rusqlite::types::Value as Sqlite;
-        assert_eq!(bound(&Param::Null), Sqlite::Null);
-        assert_eq!(bound(&Param::Bool(true)), Sqlite::Integer(1));
-        assert_eq!(bound(&Param::Int(-7)), Sqlite::Integer(-7));
-        assert_eq!(bound(&Param::Float(1.5)), Sqlite::Real(1.5));
+        let bound = |param: Param| bound(&param).unwrap();
+        assert_eq!(bound(Param::Null), Sqlite::Null);
+        assert_eq!(
+            bound(Param::NullOf(crate::agent::Typed::Decimal)),
+            Sqlite::Null
+        );
+        assert_eq!(bound(Param::Bool(true)), Sqlite::Integer(1));
+        assert_eq!(bound(Param::Int(-7)), Sqlite::Integer(-7));
+        assert_eq!(bound(Param::Float(1.5)), Sqlite::Real(1.5));
         // Not the number a filter's typed text would become.
-        assert_eq!(bound(&Param::Text("5".into())), Sqlite::Text("5".into()));
+        assert_eq!(bound(Param::Text("5".into())), Sqlite::Text("5".into()));
+        // A decimal is a number, exact: a whole one an integer, every
+        // digit; a fraction the double whose digits it is.
+        let decimal = |text: &str| bound(Param::Decimal(text.into()));
+        assert_eq!(
+            decimal("9007199254740993"),
+            Sqlite::Integer(9_007_199_254_740_993)
+        );
+        assert_eq!(decimal("100.00"), Sqlite::Integer(100));
+        assert_eq!(decimal("73.72"), Sqlite::Real(73.72));
+        assert_eq!(decimal("-0.1"), Sqlite::Real(-0.1));
+        // One it would round is never bound, as text or as a number.
+        assert_eq!(
+            super::bound(&Param::Decimal("0.12345678901234567890".into())),
+            None
+        );
     }
 
     use crate::agent::Refusal;

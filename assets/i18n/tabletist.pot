@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-21 19:34-0500\n"
+"POT-Creation-Date: 2026-12-21 23:06-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3025,11 +3025,23 @@ msgid "{name} · revision {n}"
 msgstr ""
 
 #: src/app/library.rs
+msgid ""
+"Saved as it was when you pressed Save. What you changed since is not saved "
+"yet."
+msgstr ""
+
+#: src/app/library.rs
 msgid "Saved."
 msgstr ""
 
 #: src/app/library.rs
 msgid "Programs' runs would take this statement."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"The statement changed while it was being saved. Nothing was saved: save it "
+"again."
 msgstr ""
 
 #: src/app/library.rs
@@ -3130,6 +3142,25 @@ msgstr ""
 msgid ""
 "What programs may not read of this connection cannot be kept on its engine, "
 "so programs read nothing of it."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"This connection asks for its password each time, and a saved query runs on a "
+"session of its own, which has none. Keep its password in the keyring to run "
+"it here."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"The keyring has no password for this connection. Save its password again, "
+"then run it."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"The system keyring did not give this connection's password: it may be "
+"locked. Unlock it, then run the query again."
 msgstr ""
 
 #: src/app/library.rs
@@ -3422,8 +3453,9 @@ msgid "Font licenses"
 msgstr ""
 
 #: src/ui/access_review.rs
-#, rust-format
-msgid "through SSH {host}"
+msgid ""
+"a file named by a relative path, which programs are never given: give its "
+"full path"
 msgstr ""
 
 #: src/ui/access_review.rs
@@ -3445,6 +3477,40 @@ msgstr ""
 #: src/ui/access_review.rs
 #, rust-format
 msgid "attaches {name}: {target}"
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "through SSH {host}"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "SSH key file from the SSH config"
+msgstr ""
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "SSH key file {path}"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "SSH agent"
+msgstr ""
+
+#: src/ui/access_review.rs src/ui/connect_dialog/mod.rs src/ui/picker.rs
+msgid "SSH password"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "SSH secret from the keyring"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "SSH secret asked each time"
+msgstr ""
+
+#: src/ui/access_review.rs
+msgid "SSH secret from a command"
 msgstr ""
 
 #: src/ui/access_review.rs
@@ -3632,6 +3698,14 @@ msgstr ""
 #: src/ui/agents.rs
 #, rust-format
 msgid "No agents connected to {connection}"
+msgstr ""
+
+#: src/ui/agents.rs
+#, rust-format
+msgid ""
+"Scripts and coding agents run the queries you published on this database "
+"with the tabletist command line, and nothing else. Try this in a terminal, "
+"then ask your agent about {name}."
 msgstr ""
 
 #: src/ui/agents.rs
@@ -5558,10 +5632,6 @@ msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Choose a CA certificate"
-msgstr ""
-
-#: src/ui/connect_dialog/mod.rs src/ui/picker.rs
-msgid "SSH password"
 msgstr ""
 
 #: src/ui/connect_dialog/mod.rs
@@ -8702,6 +8772,18 @@ msgstr ""
 msgid "A column it names is not in its table. Edit it, then share it."
 msgstr ""
 
+#: src/ui/notes.rs
+msgid ""
+"A connection this one attaches is no longer saved. Attach it again or remove "
+"it, then share."
+msgstr ""
+
+#: src/ui/notes.rs
+msgid ""
+"This connection changed since this tab opened it. Close the tab and open the "
+"connection again, then share."
+msgstr ""
+
 #: src/ui/notes.rs src/ui/structure.rs
 #, rust-format
 msgid "Share {name}"
@@ -10131,6 +10213,12 @@ msgstr ""
 #: src/ui/queries.rs
 msgid ""
 "Since you opened it, another window, a hand or a sync saved another version. "
+"Delete it as it is now, or keep theirs?"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid ""
+"Since you opened it, another window, a hand or a sync saved another version. "
 "Keep yours over it, or take theirs?"
 msgstr ""
 
@@ -10138,6 +10226,14 @@ msgstr ""
 msgid ""
 "Since you opened it, it was deleted somewhere else. Keep yours as a new "
 "query, or let it go?"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Keep theirs"
+msgstr ""
+
+#: src/ui/queries.rs
+msgid "Delete it"
 msgstr ""
 
 #: src/ui/queries.rs
@@ -11011,8 +11107,8 @@ msgstr ""
 
 #: src/ui/settings/agents.rs
 msgid ""
-"Every connection has an Agents section: Off or Read, with limits on rows and "
-"time. New connections start Off."
+"Every connection has an Agents section: Off, Published queries or Read, with "
+"limits on rows and time. New connections start Off."
 msgstr ""
 
 #: src/ui/settings/agents.rs

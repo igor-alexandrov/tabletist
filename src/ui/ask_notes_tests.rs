@@ -695,3 +695,42 @@ fn an_editor_linked_to_a_saved_query_while_its_request_waits_stops_it() {
     assert!(linked);
     assert!(!still(&mut harness, tab, request));
 }
+
+#[test]
+fn an_attachment_no_saved_connection_backs_turns_on_nothing_and_shares_nothing() {
+    for look in looks() {
+        let (mut harness, tab, _) = described(look, false, false);
+        // The connection it attaches was deleted; the session still holds
+        // it, as a Files session would.
+        let gone = vec![tabletist_db::files::Attach {
+            connection: "conn-deleted".into(),
+            name: "warehouse".into(),
+        }];
+        harness.app.connections.connections[0].spec.attach = gone.clone();
+        harness.app.workspace_mut(tab).unwrap().spec.attach = gone;
+        assert_eq!(switch_of(&harness, tab), None, "no switch to turn");
+        switch(&mut harness, tab, true);
+        assert!(harness.app.approvals.record.ask.is_empty());
+        let workspace = harness.app.workspace(tab).unwrap();
+        assert!(harness.app.ask_knowledge(workspace).is_none());
+        // Nor can its words be shared with Ask or programs.
+        let object = object_tab(&harness, tab);
+        harness.app.workspace_mut(tab).unwrap().active_tab = Some(object);
+        harness.settle();
+        harness.click("Share the table's description");
+        let Some(Dialog::ShareDescription(form)) = &mut harness.app.dialog else {
+            panic!("{:?}", harness.app.dialog);
+        };
+        form.ask = true;
+        form.programs = true;
+        harness.click("Save sharing");
+        let Some(Dialog::ShareDescription(form)) = &harness.app.dialog else {
+            panic!("{:?}", harness.app.dialog);
+        };
+        assert_eq!(
+            form.blocked,
+            Some(crate::descriptions::desk::Blocked::Unattached)
+        );
+        assert!(harness.app.approvals.record.descriptions.is_empty());
+    }
+}

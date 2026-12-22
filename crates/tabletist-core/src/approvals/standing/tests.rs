@@ -184,3 +184,74 @@ fn the_mirror_shows_what_the_record_approves() {
         Tables::Only(vec![])
     );
 }
+
+#[test]
+fn a_lower_level_and_lower_limits_saved_together_both_stay_lowered() {
+    let saved = shop();
+    let record = approved(&saved);
+    let mut narrowed = saved.clone();
+    narrowed.agents.access = AgentAccess::Published;
+    narrowed.agents.rows = 10;
+    let (raised, edits) = compare(&record, true, &[narrowed.clone()], &now);
+    assert!(raised.is_empty());
+    let lowered = record.apply(&edits, 2).unwrap();
+    let granted = &lowered.connections[&saved.id.0];
+    assert_eq!(granted.level, Level::Published);
+    assert_eq!(granted.limits.rows, 10);
+    // Read asked for again is a raise, held.
+    let (raised, _) = compare(&lowered, true, std::slice::from_ref(&saved), &now);
+    assert!(raised.contains(&Raised::Access {
+        id: saved.id.clone(),
+        to: AgentAccess::Read
+    }));
+}
+
+#[test]
+fn a_lower_limit_is_taken_while_the_other_is_raised() {
+    let saved = shop();
+    let record = approved(&saved);
+    let approved_ms = record.connections[&saved.id.0].limits.timeout_ms;
+    let mut mixed = saved.clone();
+    mixed.agents.rows = 10;
+    mixed.agents.timeout_secs = saved.agents.timeout_secs * 2;
+    let (raised, edits) = compare(&record, true, &[mixed.clone()], &now);
+    assert_eq!(
+        raised,
+        vec![Raised::Limits {
+            id: saved.id.clone(),
+            rows: 10,
+            timeout_secs: mixed.agents.timeout_secs,
+        }]
+    );
+    let lowered = record.apply(&edits, 2).unwrap();
+    let granted = &lowered.connections[&saved.id.0];
+    assert_eq!(granted.limits.rows, 10);
+    assert_eq!(granted.limits.timeout_ms, approved_ms);
+    // Going back to the rows once approved is now a raise, held.
+    let (raised, _) = compare(&lowered, true, std::slice::from_ref(&saved), &now);
+    assert_eq!(
+        raised,
+        vec![Raised::Limits {
+            id: saved.id.clone(),
+            rows: saved.agents.rows,
+            timeout_secs: saved.agents.timeout_secs,
+        }]
+    );
+}
+
+#[test]
+fn a_level_lowered_alone_is_one_lower_and_no_grant() {
+    let saved = shop();
+    let record = approved(&saved);
+    let mut published = saved.clone();
+    published.agents.access = AgentAccess::Published;
+    let (raised, edits) = compare(&record, true, &[published], &now);
+    assert!(raised.is_empty());
+    assert_eq!(
+        edits,
+        vec![Edit::Lower {
+            connection: saved.id.0.clone(),
+            level: Level::Published,
+        }]
+    );
+}

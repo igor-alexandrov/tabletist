@@ -383,3 +383,29 @@ fn a_query_is_checked_against_its_own_statement() {
     plan.sql = "EXPLAIN SELECT * FROM orders WHERE placed_at >= $1".into();
     assert_eq!(plan.check_statement(dollar), Err(Invalid::Explains));
 }
+
+#[test]
+fn a_decimal_is_saved_only_where_its_engine_compares_it_exactly() {
+    use tabletist_db::Dialect;
+    let mut priced = monthly();
+    priced.parameters[0].kind = ParamType::Decimal;
+    priced.slots = vec![0];
+    // MySQL and MariaDB: only cast to a DECIMAL of its precision and scale.
+    priced.sql = "SELECT id FROM orders WHERE total = ?".into();
+    let said = match priced.check_statement(Dialect::MySql) {
+        Err(Invalid::Statement(said)) => said,
+        other => panic!("{other:?}"),
+    };
+    assert!(said.contains("CAST(? AS DECIMAL(p,s))"), "{said}");
+    priced.sql = "SELECT id FROM orders WHERE total = CAST(? AS DECIMAL(10,2))".into();
+    assert_eq!(priced.check_statement(Dialect::MySql), Ok(()));
+    // SQLite, PostgreSQL and BigQuery read it as a number of their own.
+    priced.sql = "SELECT id FROM orders WHERE total = ?".into();
+    assert_eq!(priced.check_statement(Dialect::Sqlite), Ok(()));
+    // Files: never a decimal.
+    let files = priced.check_statement(Dialect::DuckDb);
+    assert!(matches!(files, Err(Invalid::Statement(_))), "{files:?}");
+    // Another type there needs no cast.
+    priced.parameters[0].kind = ParamType::Text;
+    assert_eq!(priced.check_statement(Dialect::MySql), Ok(()));
+}

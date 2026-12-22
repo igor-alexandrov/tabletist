@@ -278,7 +278,10 @@ fn offered_out(
                     info.environment.clone().unwrap_or_default(),
                 ),
                 ("access".into(), "published".into()),
-                ("queries".into(), "yes".into()),
+                (
+                    "queries".into(),
+                    yes(info.capabilities.queries == Some(true)).into(),
+                ),
                 ("query".into(), "no".into()),
                 ("rows".into(), info.rows.to_string()),
                 (
@@ -441,9 +444,26 @@ fn inspected_out(
             for column in &query.columns {
                 facts.push((format!("column {}", column.name), column.kind.clone()));
             }
-            facts_out(&facts, format, style, out)
+            match format {
+                // Every word of it: a description or a choice cut short
+                // would hide what a run takes.
+                Format::Table => facts_whole(&facts, out),
+                _ => facts_out(&facts, format, style, out),
+            }
         }
     }
+}
+
+/// Key and value lines with each value whole, however long: the keys in
+/// a column of their own, each value on its key's line.
+fn facts_whole(facts: &[(String, String)], out: &mut dyn Write) -> io::Result<()> {
+    let keys: Vec<String> = facts.iter().map(|(key, _)| plain(key)).collect();
+    let widest = keys.iter().map(|key| key.width()).max().unwrap_or(0);
+    for (key, (_, value)) in keys.iter().zip(facts) {
+        let pad = " ".repeat(widest - key.width());
+        writeln!(out, "{key}{pad}  {}", plain(value))?;
+    }
+    Ok(())
 }
 
 /// Which publication ran, in words: `monthly_revenue, revision 3
@@ -866,10 +886,12 @@ fn guidance_out(
             }
         }
         Format::Table => {
-            if guidance.is_empty() {
+            // None shared, which a cut answer cannot say: some was.
+            if guidance.is_empty() && !cut {
                 writeln!(
                     out,
-                    "No guidance about {} is shared with programs. In Tabletist, describe how                      its data fits together in a table's Structure, and share it.",
+                    "No guidance about {} is shared with programs. In Tabletist, describe how \
+                     its data fits together in a table's Structure, and share it.",
                     plain(connection)
                 )?;
             }
@@ -915,6 +937,20 @@ fn column_json(column: &tabletist_access::ColumnDescription) -> Json {
     Json::Object(entry)
 }
 
+/// Where descriptions were left out of `table`, said beside a CSV or
+/// JSON lines answer, whose rows have no room for it: a column without
+/// one is then not known to have none.
+fn descriptions_cut_note(table: &TableDescription, notes: &mut dyn Write) -> io::Result<()> {
+    match table.descriptions_cut {
+        true => writeln!(
+            notes,
+            "tabletist: Some descriptions were left out: they are more than one answer gives. \
+             A column without one may have one."
+        ),
+        false => Ok(()),
+    }
+}
+
 fn described_out(
     table: &TableDescription,
     format: Format,
@@ -924,10 +960,13 @@ fn described_out(
 ) -> io::Result<()> {
     match format {
         Format::Json => document(out, &described_json(table)),
-        Format::Jsonl => table
-            .columns
-            .iter()
-            .try_for_each(|column| line(out, &column_json(column))),
+        Format::Jsonl => {
+            table
+                .columns
+                .iter()
+                .try_for_each(|column| line(out, &column_json(column)))?;
+            descriptions_cut_note(table, notes)
+        }
         Format::Csv => {
             // A `description` column only where a column has one: the
             // columns of an answer without are the ones they always were.
@@ -986,7 +1025,7 @@ fn described_out(
                     count(cut, "default or comment was", "defaults or comments were")
                 )?;
             }
-            Ok(())
+            descriptions_cut_note(table, notes)
         }
         Format::Table => {
             writeln!(
@@ -1825,6 +1864,98 @@ mod tests {
             out.starts_with("public.ord\\u{1b}[2Jers (table)\n"),
             "{out:?}"
         );
+    }
+
+    #[test]
+    fn a_description_whose_descriptions_were_cut_says_so_beside_csv_and_json_lines() {
+        let mut table = orders();
+        table.descriptions_cut = true;
+        let described = Response::Described { table };
+        for format in [Format::Csv, Format::Jsonl] {
+            let (_, notes) = written(&described, format);
+            assert!(
+                notes.contains("Some descriptions were left out"),
+                "{format:?}: {notes}"
+            );
+        }
+        let (_, notes) = written(&Response::Described { table: orders() }, Format::Jsonl);
+        assert!(notes.is_empty(), "{notes}");
+    }
+
+    #[test]
+    fn guidance_cut_to_nothing_is_not_said_to_be_none() {
+        let asked = |cut: bool| Response::Guidance {
+            connection: "Shop".into(),
+            guidance: Vec::new(),
+            cut,
+        };
+        let (out, _) = written(&asked(true), Format::Table);
+        assert!(!out.contains("No guidance"), "{out}");
+        assert!(out.contains("Some guidance was left out"), "{out}");
+        let (out, _) = written(&asked(false), Format::Table);
+        assert!(
+            out.contains("No guidance about Shop is shared with programs. In Tabletist, describe how its data"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_query_inspected_as_a_table_keeps_every_word() {
+        let long = "word ".repeat(40);
+        let query = QueryInfo {
+            name: "monthly_revenue".into(),
+            title: "Orders and revenue".into(),
+            description: format!("{long}end of the description"),
+            revision: 2,
+            publication: format!("pub_{:0>32}", "ab"),
+            parameters: vec![tabletist_access::contract::Parameter {
+                name: "status".into(),
+                kind: tabletist_access::contract::ParamType::Text,
+                nullable: false,
+                description: format!("{long}end of the parameter"),
+                choices: Some((0..20).map(|n| format!("choice{n}")).collect()),
+            }],
+            columns: Vec::new(),
+            rows: Some(500),
+            timeout_ms: Some(30_000),
+        };
+        let (out, _) = written(&Response::Inspected { query }, Format::Table);
+        assert!(out.contains("end of the description"), "{out}");
+        assert!(out.contains("choice19. word"), "{out}");
+        assert!(out.contains("end of the parameter"), "{out}");
+        assert!(!out.contains('…'), "{out}");
+    }
+
+    #[test]
+    fn a_published_connection_says_queries_only_while_it_has_one() {
+        let info = |queries: Option<bool>| PublishedInfo {
+            name: "Shop".into(),
+            engine: "SQLite".into(),
+            environment: None,
+            access: "published".into(),
+            capabilities: Capabilities {
+                list_schemas: false,
+                list_tables: false,
+                describe_tables: false,
+                query: false,
+                parameters: false,
+                explain: false,
+                write: false,
+                queries,
+            },
+            rows: 500,
+            timeout_ms: 30_000,
+        };
+        for (queries, said) in [(Some(true), "queries,yes"), (None, "queries,no")] {
+            let offered = Response::Offered {
+                connection: info(queries),
+            };
+            let (out, _) = written(&offered, Format::Csv);
+            assert!(out.contains(said), "{out}");
+            assert!(out.contains("access,published"), "{out}");
+            let (json, _) = written(&offered, Format::Json);
+            assert_eq!(json.contains("\"queries\""), queries.is_some(), "{json}");
+        }
     }
 
     #[test]

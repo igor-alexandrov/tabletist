@@ -78,7 +78,15 @@ pub enum RunFailure {
     Explains,
     /// What programs may not read cannot be kept on this engine.
     Unguarded,
-    /// The connection did not open.
+    /// The connection asks for its password (or its SSH one) each time:
+    /// a session of its own has none.
+    AsksPassword,
+    /// The keyring holds no password for the connection.
+    NoKeyringPassword,
+    /// The keyring did not give the password: locked, or not answering.
+    KeyringUnavailable,
+    /// The connection did not open, for another reason (said in the log,
+    /// never here: it may name a host or a user).
     NotOpened,
     Cancelled,
     TimedOut,
@@ -138,16 +146,24 @@ impl Sessions {
         stop
     }
 
+    /// Stops `request`, and sends its database a cancel again and again
+    /// until it ends: PostgreSQL drops a cancel that reaches it before the
+    /// statement starts, which would then run to its timeout.
     fn cancel(&self, request: u64) {
-        let found = lock(&self.running).get(&request).cloned();
-        if let Some((stop, cancel)) = found {
-            stop.stop();
-            if let Some(cancel) = cancel {
-                tokio::spawn(async move {
+        let Some((stop, _)) = lock(&self.running).get(&request).cloned() else {
+            return;
+        };
+        stop.stop();
+        let running = Arc::clone(&self.running);
+        let alive = move || lock(&running).get(&request).map(|stops| stops.1.clone());
+        tokio::spawn(keep_cancelling(
+            alive,
+            |cancel: Option<CancelHandle>| async move {
+                if let Some(cancel) = cancel {
                     let _ = cancel.cancel().await;
-                });
-            }
-        }
+                }
+            },
+        ));
     }
 
     #[cfg(test)]
@@ -196,7 +212,15 @@ impl Sessions {
             }
         };
         let connection = tokio::select! {
-            opened = opening => opened.map_err(|_| RunFailure::NotOpened)?,
+            opened = opening => opened.map_err(|failure| match failure {
+                super::agents::OpenFailure::AsksPassword => RunFailure::AsksPassword,
+                super::agents::OpenFailure::NoKeyringPassword => RunFailure::NoKeyringPassword,
+                super::agents::OpenFailure::Keyring(_) => RunFailure::KeyringUnavailable,
+                super::agents::OpenFailure::Other(why) => {
+                    log::warn!("a library run could not open its connection: {why}");
+                    RunFailure::NotOpened
+                }
+            })?,
             () = stopped => return Err(RunFailure::Cancelled),
         };
         if let Some(running) = lock(&self.running).get_mut(&request) {
@@ -222,6 +246,30 @@ impl Sessions {
             }
             Err(_) => Err(RunFailure::Failed),
         }
+    }
+}
+
+/// The most cancels one stop sends. The run ends by its own time limit
+/// before that, at the latest; this only keeps a run that never ends from
+/// keeping a task.
+const MAX_CANCELS: u32 = 64;
+
+/// Sends `send` what `alive` gives, while it gives anything (the run still
+/// runs), each time after a longer pause, up to [`MAX_CANCELS`].
+async fn keep_cancelling<C, A, S, F>(alive: A, send: S)
+where
+    A: Fn() -> Option<C>,
+    S: Fn(C) -> F,
+    F: std::future::Future<Output = ()>,
+{
+    let mut pause = super::CANCEL_AGAIN;
+    for _ in 0..MAX_CANCELS {
+        let Some(cancel) = alive() else {
+            return;
+        };
+        send(cancel).await;
+        tokio::time::sleep(pause).await;
+        pause = (pause * 2).min(super::CANCEL_AGAIN_MAX);
     }
 }
 
@@ -387,6 +435,80 @@ mod tests {
         let sessions = Sessions::default();
         let ran = sessions.run(8, hidden, &Keyring::memory()).await;
         assert_eq!(ran.unwrap_err(), RunFailure::Unguarded);
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_did_not_open_says_why_in_safe_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Sessions::default();
+        let keyring = Keyring::memory();
+        let mut asks = shop(dir.path());
+        asks.password = PasswordMode::Ask;
+        let ran = sessions
+            .run(9, run(asks, "SELECT 1 AS one", Vec::new()), &keyring)
+            .await;
+        assert_eq!(ran.unwrap_err(), RunFailure::AsksPassword);
+        let mut kept = shop(dir.path());
+        kept.password = PasswordMode::Keyring;
+        let ran = sessions
+            .run(10, run(kept, "SELECT 1 AS one", Vec::new()), &keyring)
+            .await;
+        assert_eq!(ran.unwrap_err(), RunFailure::NoKeyringPassword);
+        // Anything else: the general words, the reason only in the log.
+        let mut gone = shop(dir.path());
+        gone.spec = ConnectSpec::sqlite(dir.path().join("missing.db"));
+        let ran = sessions
+            .run(11, run(gone, "SELECT 1 AS one", Vec::new()), &keyring)
+            .await;
+        assert_eq!(ran.unwrap_err(), RunFailure::NotOpened);
+    }
+
+    #[test]
+    fn a_cancel_is_sent_again_until_the_run_ends_and_then_stops() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let sent = Arc::new(std::sync::atomic::AtomicU32::new(0));
+            let (still, count) = (Arc::clone(&alive), Arc::clone(&sent));
+            let task = tokio::spawn(keep_cancelling(
+                move || {
+                    still
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                        .then_some(())
+                },
+                move |()| {
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    async {}
+                },
+            ));
+            // A first cancel lost before the statement started: more follow.
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            let before = sent.load(std::sync::atomic::Ordering::SeqCst);
+            assert!(before >= 2, "{before}");
+            // The run ends: no more, and the task ends.
+            alive.store(false, std::sync::atomic::Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            assert!(task.is_finished());
+            assert!(sent.load(std::sync::atomic::Ordering::SeqCst) <= before + 1);
+        });
+        // A run that never ends: the cancels stop at their bound.
+        runtime.block_on(async {
+            let sent = Arc::new(std::sync::atomic::AtomicU32::new(0));
+            let count = Arc::clone(&sent);
+            keep_cancelling(
+                || Some(()),
+                move |()| {
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    async {}
+                },
+            )
+            .await;
+            assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), MAX_CANCELS);
+        });
     }
 
     #[test]

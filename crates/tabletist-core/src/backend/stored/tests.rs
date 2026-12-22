@@ -236,3 +236,29 @@ fn a_save_that_holds_the_librarys_lock_is_waited_for_before_the_draft_is_compare
     }
     assert!(!approvals.exists());
 }
+
+#[test]
+fn a_flush_sent_after_a_library_save_waits_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let queries = dir.path().join("queries.json");
+    let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
+    let query = Query::new("conn-shop", "top_books", "SELECT title FROM books");
+    backend.send(Command::Stored(StoredCommand::ChangeLibrary {
+        asked: 1,
+        path: queries.clone(),
+        change: Change::save(query, None),
+        now_ms: 5,
+        reserved: Reserved::default(),
+        dialect: Some(tabletist_db::Dialect::Postgres),
+    }));
+    // As quitting does: once the flush answers, the save is on disk and
+    // its answer was sent.
+    backend.flush(Duration::from_secs(20));
+    assert!(queries.exists());
+    assert!(
+        backend
+            .poll()
+            .into_iter()
+            .any(|event| matches!(event, Event::Stored(StoredEvent::LibraryChanged { .. })))
+    );
+}

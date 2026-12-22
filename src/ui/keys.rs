@@ -4059,7 +4059,11 @@ fn letters(
             // The Agents tab's own letters, by the state it shows.
             (Some(Command::CopyAgentCommand), _) if agents_shows(app, tab, false) => {
                 let connection = app.agents_name(tab).unwrap_or_default();
-                crate::ui::agents::copy_command(ctx, &connection, app.locale);
+                let allowed = app
+                    .workspace(tab)
+                    .and_then(|workspace| app.connections.get(&workspace.conn_id))
+                    .map(|saved| app.agents_access(saved));
+                crate::ui::agents::copy_command(ctx, &connection, allowed, app.locale);
             }
             (Some(Command::TurnAgentsOn), _) if agents_shows(app, tab, true) => {
                 actions.push(Action::TurnAgentsOn);

@@ -35,8 +35,8 @@ pub struct Row {
 }
 
 /// What it reaches, in words: the driver, the host or file, the database,
-/// the user and the SSH host. Never a password.
-pub fn reaches(saved: &SavedConnection) -> String {
+/// the user and the SSH route. Never a password.
+pub fn reaches(locale: crate::i18n::Locale, saved: &SavedConnection) -> String {
     let spec = &saved.spec;
     let mut parts = vec![format!("{:?}", spec.driver)];
     match &spec.sqlite_path {
@@ -50,10 +50,12 @@ pub fn reaches(saved: &SavedConnection) -> String {
     if !spec.user.is_empty() {
         parts.push(spec.user.clone());
     }
-    if let Some(ssh) = &spec.ssh
-        && !ssh.host.is_empty()
+    if let Some(ssh) = spec
+        .ssh
+        .as_ref()
+        .and_then(|ssh| serde_json::to_value(ssh).ok())
     {
-        parts.push(format!("SSH {}", ssh.host));
+        parts.extend(ssh_words(locale, &ssh, saved.ssh_secret));
     }
     parts.join(" · ")
 }
@@ -87,10 +89,20 @@ pub fn rows(
         });
         let (hidden, masked) = guard_lists(locale, &guard);
         let masked = masked.join(", ");
-        let target = crate::connections::target::target(saved, all).ok();
-        let now = target
-            .as_ref()
-            .map_or_else(|| reaches(saved), |target| target_words(locale, target));
+        let found = crate::connections::target::target(saved, all);
+        let relative = found == Err(crate::connections::target::TargetError::Relative);
+        let target = found.ok();
+        let mut now = target.as_ref().map_or_else(
+            || reaches(locale, saved),
+            |target| target_words(locale, target),
+        );
+        if relative {
+            now.push_str(" · ");
+            now.push_str(&gettext(
+                locale,
+                "a file named by a relative path, which programs are never given: give its full path",
+            ));
+        }
         let approved = record
             .connections
             .get(&id.0)
@@ -139,14 +151,8 @@ pub fn target_words(
     if !target.user.is_empty() {
         parts.push(target.user.clone());
     }
-    if let Some(host) = target
-        .ssh
-        .as_ref()
-        .and_then(|ssh| ssh.get("host"))
-        .and_then(serde_json::Value::as_str)
-        .filter(|host| !host.is_empty())
-    {
-        parts.push(gettext(locale, "through SSH {host}").replace("{host}", host));
+    if let Some(ssh) = &target.ssh {
+        parts.extend(ssh_words(locale, ssh, target.ssh_secret));
     }
     let password = match target.password {
         crate::connections::PasswordMode::None => None,
@@ -171,6 +177,63 @@ pub fn target_words(
         );
     }
     parts.join(" · ")
+}
+
+/// The SSH route in words: user, host and port, how it signs in (a key
+/// file by its path, never its contents) and where its password or
+/// passphrase comes from. Each part that tells one route from another is
+/// here, so two routes that differ never read the same.
+fn ssh_words(
+    locale: crate::i18n::Locale,
+    ssh: &serde_json::Value,
+    secret: crate::connections::PasswordMode,
+) -> Vec<String> {
+    let field = |name: &str| ssh.get(name).and_then(serde_json::Value::as_str);
+    let mut route = String::new();
+    if let Some(user) = field("user").filter(|user| !user.is_empty()) {
+        route.push_str(user);
+        route.push('@');
+    }
+    route.push_str(field("host").unwrap_or_default());
+    if let Some(port) = ssh.get("port").and_then(serde_json::Value::as_u64) {
+        route.push_str(&format!(":{port}"));
+    }
+    let mut parts = vec![gettext(locale, "through SSH {host}").replace("{host}", &route)];
+    let auth = ssh.get("auth");
+    let method = auth
+        .and_then(|auth| auth.get("method"))
+        .and_then(serde_json::Value::as_str);
+    match method {
+        Some("key-file") => {
+            let path = auth
+                .and_then(|auth| auth.get("path"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            parts.push(match path.is_empty() {
+                true => gettext(locale, "SSH key file from the SSH config").into_owned(),
+                false => gettext(locale, "SSH key file {path}").replace("{path}", path),
+            });
+        }
+        Some("agent") => parts.push(gettext(locale, "SSH agent").into_owned()),
+        Some("password") => parts.push(gettext(locale, "SSH password").into_owned()),
+        // A method written by a later version: shown as written.
+        Some(other) => parts.push(other.to_owned()),
+        None => {}
+    }
+    let secret = match secret {
+        crate::connections::PasswordMode::None => None,
+        crate::connections::PasswordMode::Keyring => {
+            Some(gettext(locale, "SSH secret from the keyring"))
+        }
+        crate::connections::PasswordMode::Ask => {
+            Some(gettext(locale, "SSH secret asked each time"))
+        }
+        crate::connections::PasswordMode::Command => {
+            Some(gettext(locale, "SSH secret from a command"))
+        }
+    };
+    parts.extend(secret.map(std::borrow::Cow::into_owned));
+    parts
 }
 
 /// What `guard` hides, in words, and the columns it masks.

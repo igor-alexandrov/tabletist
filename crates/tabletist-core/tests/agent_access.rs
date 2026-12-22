@@ -43,6 +43,152 @@ fn compares(line: &str) -> bool {
     (named && (equal || ordered)) || (level && ordered)
 }
 
+/// How far each line moves the depth of braces, and whether it opens
+/// one: what is in a string, a character or a comment is not counted. The
+/// state carries from line to line, so a string or a comment over many
+/// lines is read as one.
+fn braces(text: &str) -> Vec<(i64, bool)> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum In {
+        Code,
+        Block(u32),
+        Text,
+        Raw(usize),
+    }
+    let mut state = In::Code;
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        let chars: Vec<char> = line.chars().collect();
+        let (mut delta, mut opened) = (0i64, false);
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            let next = chars.get(i + 1).copied();
+            match state {
+                In::Block(depth) => {
+                    if c == '*' && next == Some('/') {
+                        state = if depth == 1 {
+                            In::Code
+                        } else {
+                            In::Block(depth - 1)
+                        };
+                        i += 1;
+                    } else if c == '/' && next == Some('*') {
+                        state = In::Block(depth + 1);
+                        i += 1;
+                    }
+                }
+                In::Text => {
+                    if c == '\\' {
+                        i += 1;
+                    } else if c == '"' {
+                        state = In::Code;
+                    }
+                }
+                In::Raw(hashes) => {
+                    if c == '"'
+                        && chars[i + 1..]
+                            .iter()
+                            .take(hashes)
+                            .filter(|h| **h == '#')
+                            .count()
+                            == hashes
+                    {
+                        state = In::Code;
+                        i += hashes;
+                    }
+                }
+                In::Code => match c {
+                    '/' if next == Some('/') => break,
+                    '/' if next == Some('*') => {
+                        state = In::Block(1);
+                        i += 1;
+                    }
+                    '"' => state = In::Text,
+                    'r' if next == Some('#') || next == Some('"') => {
+                        let hashes = chars[i + 1..].iter().take_while(|h| **h == '#').count();
+                        if chars.get(i + 1 + hashes) == Some(&'"')
+                            && (i == 0 || !chars[i - 1].is_alphanumeric() && chars[i - 1] != '_')
+                        {
+                            state = In::Raw(hashes);
+                            i += 1 + hashes;
+                        }
+                    }
+                    // A character, `'{'` or `'\''`; a lifetime has no
+                    // closing quote two or three on.
+                    '\'' => {
+                        if next == Some('\\') {
+                            if let Some(end) = chars[i + 2..].iter().position(|q| *q == '\'') {
+                                i += 2 + end;
+                            }
+                        } else if chars.get(i + 2) == Some(&'\'') {
+                            i += 2;
+                        }
+                    }
+                    '{' => {
+                        delta += 1;
+                        opened = true;
+                    }
+                    '}' => delta -= 1,
+                    _ => {}
+                },
+            }
+            i += 1;
+        }
+        // A plain string goes on to the next line; a line comment does not.
+        lines.push((delta, opened));
+    }
+    lines
+}
+
+/// Whether an attribute line makes the item under it a test's.
+fn test_attribute(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("#[test]")
+        || line.starts_with("#[cfg(test)]")
+        || line.starts_with("#[tokio::test")
+}
+
+/// The lines of `text` that are not of a test item, numbered from 1: an
+/// item under `#[cfg(test)]` or `#[test]` is left out whole, a `mod
+/// name;` line or a braced item to its closing brace, and nothing after
+/// it. Any line endings.
+fn production(text: &str) -> Vec<(usize, &str)> {
+    let depths = braces(text);
+    let mut kept = Vec::new();
+    let mut attributed = false;
+    // Inside a test item: its depth, and whether its brace opened yet.
+    let mut skipping: Option<(i64, bool)> = None;
+    for ((index, line), (delta, opens)) in text.lines().enumerate().zip(depths) {
+        if let Some((depth, opened)) = skipping.as_mut() {
+            *depth += delta;
+            *opened |= opens;
+            if (*opened && *depth <= 0) || (!*opened && line.trim_end().ends_with(';')) {
+                skipping = None;
+            }
+            continue;
+        }
+        if test_attribute(line) {
+            attributed = true;
+            continue;
+        }
+        if attributed {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with("#[") || trimmed.starts_with("//") {
+                continue;
+            }
+            attributed = false;
+            let ends = (opens && delta <= 0) || (!opens && trimmed.ends_with(';'));
+            if !ends {
+                skipping = Some((delta, opens));
+            }
+            continue;
+        }
+        kept.push((index + 1, line));
+    }
+    kept
+}
+
 #[test]
 fn no_level_is_compared_outside_the_ordering_rules() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -65,15 +211,71 @@ fn no_level_is_compared_outside_the_ordering_rules() {
             continue;
         }
         let text = std::fs::read_to_string(&file).unwrap();
-        // What follows a file's tests module is its tests.
-        let code = text.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
-        for (number, line) in code.lines().enumerate() {
+        // The same lines kept whether the checkout ends lines in LF or CRLF.
+        let lf = text.replace("\r\n", "\n");
+        let numbers = |text: &str| -> Vec<usize> {
+            production(text)
+                .into_iter()
+                .map(|(number, _)| number)
+                .collect()
+        };
+        assert_eq!(
+            numbers(&lf),
+            numbers(&lf.replace('\n', "\r\n")),
+            "{relative}"
+        );
+        for (number, line) in production(&text) {
             if compares(line) {
-                found.push(format!("{relative}:{}: {}", number + 1, line.trim()));
+                found.push(format!("{relative}:{number}: {}", line.trim()));
             }
         }
     }
     assert!(found.is_empty(), "levels compared:\n{}", found.join("\n"));
+}
+
+/// A file with an external tests module first, an inline one, a test
+/// function, and production code after each, as Windows checks it out
+/// (CRLF) and as Unix does (LF).
+const MIXED: &str = r#"#[cfg(test)]
+mod keyboard_tests;
+
+fn production_one(access: AgentAccess) -> bool {
+    access == AgentAccess::Read
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn inside() {
+        assert!(saved.agents.access == AgentAccess::Read);
+        let text = "}}}";
+        let brace = '}';
+        /* } */
+    }
+}
+
+fn production_two(saved: &Saved) -> bool {
+    saved.agents.access > in_force
+}
+
+#[test]
+fn a_test_function() {
+    assert!(matches!(access, AgentAccess::Off));
+}
+
+fn production_three() -> bool { matches!(access, AgentAccess::Off) }
+"#;
+
+#[test]
+fn the_scan_skips_test_items_and_nothing_else_whatever_the_line_endings() {
+    for text in [MIXED.to_owned(), MIXED.replace('\n', "\r\n")] {
+        let found: Vec<usize> = production(&text)
+            .into_iter()
+            .filter(|(_, line)| compares(line))
+            .map(|(number, _)| number)
+            .collect();
+        assert_eq!(found, [5, 20, 28], "{:?}", text.contains('\r'));
+    }
 }
 
 #[test]

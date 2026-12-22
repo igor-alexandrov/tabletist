@@ -39,14 +39,25 @@ pub struct State {
     /// A save refused as a conflict, waiting for the library to be read
     /// again to show theirs.
     conflict: Option<QueryConflict>,
+    /// Conflicts read while another dialog was open, oldest first: each
+    /// is asked once nothing else is ([`App::ask_waiting_conflict`]), and
+    /// never over the dialog or form the person is in.
+    waiting: Vec<QueryConflict>,
+    /// The run or preview under way, by its request: cancelled once no
+    /// dialog waits for it (closed, or replaced by another).
+    running: Option<u64>,
 }
 
 /// A check sent for the query open in `editor`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Check {
     tab: ConnTabId,
     editor: TabId,
     kind: CheckKind,
+    /// The details form it fills, by its id: none other.
+    form: Option<u64>,
+    /// For a save: the draft that was checked, which is what is saved.
+    draft: Option<Box<Query>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,10 +79,12 @@ enum Pending {
         editor: TabId,
     },
     /// A new query from Save as or Duplicate, to open in an editor:
-    /// `editor` where it was saved from one.
+    /// `editor` where it was saved from one; `form` the details form that
+    /// sent it.
     Create {
         tab: ConnTabId,
         editor: Option<TabId>,
+        form: u64,
     },
     Delete {
         tab: ConnTabId,
@@ -84,6 +97,7 @@ enum Pending {
         tab: ConnTabId,
         editor: TabId,
         draft: Box<Query>,
+        form: u64,
     },
 }
 
@@ -203,11 +217,34 @@ impl App {
         }
         self.library.asked = None;
         self.library.read = Some(result.map_err(|error| error.to_string()));
-        if let Some(mut conflict) = self.library.conflict.take() {
+        if let Some(conflict) = self.library.conflict.take() {
+            self.library.waiting.push(conflict);
+            self.ask_waiting_conflict();
+        }
+    }
+
+    /// Asks the oldest conflict that waits, once no dialog is open and the
+    /// window is not closing: against the library as it is then, on an
+    /// editor that is still there. A form the person fills in, a
+    /// question or a close prompt stays as it is until it is answered.
+    pub(crate) fn ask_waiting_conflict(&mut self) {
+        while self.dialog.is_none() && !self.closing && !self.library.waiting.is_empty() {
+            let mut conflict = self.library.waiting.remove(0);
+            let open = self
+                .workspace(conflict.tab)
+                .is_some_and(|workspace| workspace.sql_tab(conflict.editor).is_some());
+            if !open {
+                continue;
+            }
             conflict.theirs = self
                 .library()
                 .and_then(|library| library.get(&conflict.mine.id))
                 .cloned();
+            // A delete of what is gone already: nothing to ask.
+            if conflict.deleting && conflict.theirs.is_none() {
+                self.unlink_editor(conflict.tab, conflict.editor);
+                continue;
+            }
             self.dialog = Some(Dialog::QueryConflict(Box::new(conflict)));
         }
     }
@@ -225,49 +262,39 @@ impl App {
                 self.library.read = Some(Ok(library));
                 match (pending, saved) {
                     (Pending::Save { tab, editor }, Some(saved)) => {
-                        self.link_editor(
-                            tab,
-                            editor,
-                            saved,
-                            Some(crate::i18n::gettext(self.locale, "Saved.").into_owned()),
-                        );
+                        self.link_saved(tab, editor, saved);
                     }
-                    (Pending::Create { tab, editor }, Some(saved)) => {
-                        let editor = match editor {
+                    (Pending::Create { tab, editor, form }, Some(saved)) => {
+                        // Saved from an editor that still holds just this
+                        // statement: that editor holds it. Otherwise (a
+                        // selection or one statement of many, or edited
+                        // since) a new editor does, and the script is left
+                        // as it is.
+                        let holds = editor.filter(|editor| {
+                            self.workspace(tab)
+                                .and_then(|workspace| workspace.sql_tab(*editor))
+                                .is_some_and(|sql| sql.text == saved.sql)
+                        });
+                        let editor = match holds {
                             Some(editor) => Some(editor),
-                            None => self.new_editor(tab),
+                            None => self.new_editor(tab).inspect(|editor| {
+                                self.set_editor_text(tab, *editor, &saved.sql);
+                            }),
                         };
                         if let Some(editor) = editor {
-                            self.set_editor_text(tab, editor, &saved.sql);
-                            self.link_editor(
-                                tab,
-                                editor,
-                                saved,
-                                Some(crate::i18n::gettext(self.locale, "Saved.").into_owned()),
-                            );
+                            self.link_saved(tab, editor, saved);
                         }
-                        if matches!(self.dialog, Some(Dialog::QueryDetails(_))) {
-                            self.dialog = None;
-                        }
+                        self.close_details(form);
                     }
-                    (Pending::Delete { tab, editor }, _) => {
-                        if let Some(sql) = self
-                            .workspace_mut(tab)
-                            .and_then(|workspace| workspace.sql_tab_mut(editor))
-                        {
-                            sql.query = None;
-                        }
-                    }
-                    (Pending::Details { tab, editor, .. }, Some(saved)) => {
-                        self.link_editor(
-                            tab,
-                            editor,
-                            saved,
-                            Some(crate::i18n::gettext(self.locale, "Saved.").into_owned()),
-                        );
-                        if matches!(self.dialog, Some(Dialog::QueryDetails(_))) {
-                            self.dialog = None;
-                        }
+                    (Pending::Delete { tab, editor }, _) => self.unlink_editor(tab, editor),
+                    (
+                        Pending::Details {
+                            tab, editor, form, ..
+                        },
+                        Some(saved),
+                    ) => {
+                        self.link_saved(tab, editor, saved);
+                        self.close_details(form);
                     }
                     (
                         Pending::Save { .. } | Pending::Create { .. } | Pending::Details { .. },
@@ -277,22 +304,29 @@ impl App {
             }
             Err(StoreError::Refused(Refused::Conflict)) => {
                 // Mine is what was sent: the tab's draft, or the form's.
+                let deleting = matches!(pending, Pending::Delete { .. });
                 let mine = match pending {
                     Pending::Save { tab, editor } | Pending::Delete { tab, editor } => self
                         .editor_draft(tab, editor)
                         .map(|mine| (tab, editor, mine)),
-                    Pending::Details { tab, editor, draft } => Some((tab, editor, *draft)),
+                    Pending::Details {
+                        tab,
+                        editor,
+                        draft,
+                        form,
+                    } => {
+                        self.close_details(form);
+                        Some((tab, editor, *draft))
+                    }
                     Pending::Create { .. } => None,
                 };
                 if let Some((tab, editor, mine)) = mine {
-                    if matches!(self.dialog, Some(Dialog::QueryDetails(_))) {
-                        self.dialog = None;
-                    }
                     let conflict = QueryConflict {
                         tab,
                         editor,
                         mine,
                         theirs: None,
+                        deleting,
                     };
                     self.library.conflict = Some(conflict);
                     self.read_library();
@@ -304,12 +338,52 @@ impl App {
                     Pending::Save { tab, editor } | Pending::Delete { tab, editor } => {
                         self.say_on_editor(tab, editor, said);
                     }
-                    Pending::Create { .. } | Pending::Details { .. } => match &mut self.dialog {
-                        Some(Dialog::QueryDetails(details)) => details.message = Some(said),
-                        _ => self.notice = Some(said),
-                    },
+                    Pending::Create { form, .. } | Pending::Details { form, .. } => {
+                        match &mut self.dialog {
+                            Some(Dialog::QueryDetails(details)) if details.form == form => {
+                                details.message = Some(said);
+                            }
+                            _ => self.notice = Some(said),
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    /// Links `editor` to `saved`, and says so: "Saved." where the editor
+    /// holds what was saved; where it was edited while the save was on its
+    /// way, that what is shown is not saved yet.
+    fn link_saved(&mut self, tab: ConnTabId, editor: TabId, saved: Query) {
+        let shown = self
+            .workspace(tab)
+            .and_then(|workspace| workspace.sql_tab(editor))
+            .map(|sql| sql.text == saved.sql);
+        let said = match shown {
+            Some(false) => crate::i18n::gettext(
+                self.locale,
+                "Saved as it was when you pressed Save. What you changed since is not saved yet.",
+            ),
+            _ => crate::i18n::gettext(self.locale, "Saved."),
+        };
+        self.link_editor(tab, editor, saved, Some(said.into_owned()));
+    }
+
+    /// The editor holds no saved query any more.
+    fn unlink_editor(&mut self, tab: ConnTabId, editor: TabId) {
+        if let Some(sql) = self
+            .workspace_mut(tab)
+            .and_then(|workspace| workspace.sql_tab_mut(editor))
+        {
+            sql.query = None;
+        }
+    }
+
+    /// Closes the details form `form`, where it is the one open: another
+    /// form opened since keeps what was typed in it.
+    fn close_details(&mut self, form: u64) {
+        if matches!(&self.dialog, Some(Dialog::QueryDetails(open)) if open.form == form) {
+            self.dialog = None;
         }
     }
 
@@ -337,11 +411,16 @@ impl App {
             return;
         };
         if check.kind == CheckKind::Save {
-            return self.save_inspected(check.tab, check.editor, result);
+            return self.save_inspected(check, result);
         }
+        // Only the form it was asked for: one closed and another opened
+        // since keeps its own parameters.
         let Some(Dialog::QueryDetails(details)) = &mut self.dialog else {
             return;
         };
+        if Some(details.form) != check.form {
+            return;
+        }
         match result {
             Ok((params, slots)) => {
                 details.params = params.iter().map(ParamRow::of).collect();
@@ -484,10 +563,14 @@ impl App {
                     .map_or_else(|| sql.text.clone(), |statement| statement.text.clone())
             }
         };
+        let connection = workspace.conn_id.clone();
+        let database = database_of(&workspace.spec);
+        let form = self.next_id();
         let details = QueryDetails {
+            form,
             tab,
-            connection: workspace.conn_id.clone(),
-            database: database_of(&workspace.spec),
+            connection,
+            database,
             dialect,
             purpose: DetailsFor::SaveAs {
                 tab: editor,
@@ -501,22 +584,20 @@ impl App {
             message: None,
         };
         self.dialog = Some(Dialog::QueryDetails(Box::new(details)));
-        self.inspect(tab, editor, text, dialect, CheckKind::Details);
+        let check = Check {
+            tab,
+            editor,
+            kind: CheckKind::Details,
+            form: Some(form),
+            draft: None,
+        };
+        self.inspect(check, text, dialect);
     }
 
     /// Has the backend make the parameters from the placeholders.
-    fn inspect(
-        &mut self,
-        tab: ConnTabId,
-        editor: TabId,
-        sql: String,
-        dialect: tabletist_db::Dialect,
-        kind: CheckKind,
-    ) {
+    fn inspect(&mut self, check: Check, sql: String, dialect: tabletist_db::Dialect) {
         let asked = self.next_id();
-        self.library
-            .checks
-            .insert(asked, Check { tab, editor, kind });
+        self.library.checks.insert(asked, check);
         self.backend.send(Command::Stored(StoredCommand::Inspect {
             asked,
             sql,
@@ -558,7 +639,15 @@ impl App {
         else {
             return;
         };
-        self.inspect(tab, editor, draft.sql, dialect, CheckKind::Save);
+        let sql = draft.sql.clone();
+        let check = Check {
+            tab,
+            editor,
+            kind: CheckKind::Save,
+            form: None,
+            draft: Some(Box::new(draft)),
+        };
+        self.inspect(check, sql, dialect);
     }
 
     /// A save's look at the placeholders: where they still match the
@@ -567,13 +656,23 @@ impl App {
     /// its Save saves the statement with them.
     fn save_inspected(
         &mut self,
-        tab: ConnTabId,
-        editor: TabId,
+        check: Check,
         found: Result<(Vec<tabletist_access::contract::Parameter>, Vec<usize>), String>,
     ) {
-        let Some(draft) = self.editor_draft(tab, editor) else {
+        let (tab, editor) = (check.tab, check.editor);
+        let Some(draft) = check.draft.map(|draft| *draft) else {
             return;
         };
+        // What is saved is what was checked: an edit made while the check
+        // was on its way is not saved under a check of another statement.
+        if self.editor_draft(tab, editor).as_ref() != Some(&draft) {
+            let said = crate::i18n::gettext(
+                self.locale,
+                "The statement changed while it was being saved. Nothing was saved: save it again.",
+            )
+            .into_owned();
+            return self.say_on_editor(tab, editor, said);
+        }
         let (params, slots) = match found {
             Ok(found) => found,
             Err(why) => return self.say_on_editor(tab, editor, why),
@@ -618,10 +717,14 @@ impl App {
             return;
         };
         let asked = self.next_id();
-        let kind = CheckKind::Validate;
-        self.library
-            .checks
-            .insert(asked, Check { tab, editor, kind });
+        let check = Check {
+            tab,
+            editor,
+            kind: CheckKind::Validate,
+            form: None,
+            draft: None,
+        };
+        self.library.checks.insert(asked, check);
         self.backend.send(Command::Stored(StoredCommand::Validate {
             asked,
             query: Box::new(draft),
@@ -635,12 +738,17 @@ impl App {
         else {
             return;
         };
-        let Some(workspace) = self.workspace(tab) else {
+        let Some(connection) = self
+            .workspace(tab)
+            .map(|workspace| workspace.conn_id.clone())
+        else {
             return;
         };
+        let form = self.next_id();
         let details = QueryDetails {
+            form,
             tab,
-            connection: workspace.conn_id.clone(),
+            connection,
             database: draft.database.clone(),
             dialect,
             purpose: DetailsFor::Edit { tab: editor },
@@ -660,7 +768,9 @@ impl App {
             return;
         };
         let name = format!("{}_copy", draft.name);
+        let form = self.next_id();
         let details = QueryDetails {
+            form,
             tab,
             connection: crate::connections::ConnectionId(draft.connection.clone()),
             database: draft.database.clone(),
@@ -714,7 +824,7 @@ impl App {
             }
             return;
         }
-        let tab = details.tab;
+        let (tab, form) = (details.tab, details.form);
         match &details.purpose {
             DetailsFor::SaveAs { tab: editor, sql } => {
                 let mut query = Query::new(&details.connection.0, &name, sql);
@@ -725,6 +835,7 @@ impl App {
                     Pending::Create {
                         tab,
                         editor: Some(*editor),
+                        form,
                     },
                     tab,
                 );
@@ -735,7 +846,11 @@ impl App {
                 fill(&mut query, &details);
                 self.change_library(
                     Change::save(query, None),
-                    Pending::Create { tab, editor: None },
+                    Pending::Create {
+                        tab,
+                        editor: None,
+                        form,
+                    },
                     tab,
                 );
             }
@@ -764,6 +879,7 @@ impl App {
                         tab,
                         editor,
                         draft: Box::new(draft),
+                        form,
                     },
                     tab,
                 );
@@ -785,7 +901,7 @@ impl App {
             .publication_of(&draft.id)
             .filter(|publication| !desk::changed_since(&draft, publication))
             .map(|publication| publication.revision);
-        let values = vec![FieldValue::default(); draft.parameters.len()];
+        let values = FieldValue::fresh(&draft.parameters);
         let form = RunForm {
             tab,
             connection: crate::connections::ConnectionId(draft.connection.clone()),
@@ -927,10 +1043,30 @@ impl App {
             open.problem = None;
             open.running = Running::Asked(request);
         }
+        self.library.running = Some(request);
         self.backend.send(Command::Library(LibraryCommand::Run {
             request,
             run: Box::new(run),
         }));
+    }
+
+    /// Cancels the run or preview under way once no dialog waits for it:
+    /// its form closed (Cancel, Escape) or another dialog took its place.
+    /// Nothing on screen could stop it after.
+    pub(crate) fn stop_orphaned_run(&mut self) {
+        let Some(request) = self.library.running else {
+            return;
+        };
+        let waited = match &self.dialog {
+            Some(Dialog::RunQuery(form)) => form.running == Running::Asked(request),
+            Some(Dialog::PublishQuery(review)) => review.running == Running::Asked(request),
+            _ => false,
+        };
+        if !waited {
+            self.library.running = None;
+            self.backend
+                .send(Command::Library(LibraryCommand::Cancel { request }));
+        }
     }
 
     fn cancel_query_run(&mut self) {
@@ -953,6 +1089,9 @@ impl App {
     pub(crate) fn library_ran(&mut self, event: LibraryEvent) {
         let locale = self.locale;
         let LibraryEvent::Ran { request, result } = event;
+        if self.library.running == Some(request) {
+            self.library.running = None;
+        }
         let shown = result
             .map(|answer| shown_of(&answer))
             .map_err(|failure| failure_said(locale, &failure));
@@ -1057,6 +1196,12 @@ impl App {
         let QueryDelete {
             tab, editor, query, ..
         } = *asked;
+        self.delete_entry(tab, editor, query);
+    }
+
+    /// Deletes `query`, the entry as the editor's link or a conflict
+    /// found it: its publication withdrawn first.
+    fn delete_entry(&mut self, tab: ConnTabId, editor: TabId, query: Query) {
         // Withdrawn first: a publication never outlives its query, and the
         // query is deleted only once the withdrawal lasted.
         if self.approvals.record.publication_of(&query.id).is_some() {
@@ -1114,9 +1259,16 @@ impl App {
             editor,
             mine,
             theirs,
+            deleting,
         } = *conflict;
         match answer {
             QueryConflictAnswer::Cancel => {}
+            // A delete asked again over the entry as it is now; theirs
+            // kept, the editor shows it.
+            QueryConflictAnswer::KeepMine if deleting => match theirs {
+                Some(theirs) => self.delete_entry(tab, editor, theirs),
+                None => self.unlink_editor(tab, editor),
+            },
             QueryConflictAnswer::KeepMine => {
                 if let Some(theirs) = &theirs {
                     self.link_editor(tab, editor, theirs.clone(), None);
@@ -1195,7 +1347,7 @@ impl App {
             tab,
             editor,
             connection,
-            values: vec![FieldValue::default(); draft.parameters.len()],
+            values: FieldValue::fresh(&draft.parameters),
             published: self
                 .approvals
                 .record
@@ -1235,7 +1387,11 @@ impl App {
         let limits = &effective.agentable.limits;
         Some(Receipt {
             query: query.clone(),
-            target: now.target?,
+            // An attachment no saved connection backs is never published
+            // over: what the session reaches is not what the target says.
+            target: now
+                .target
+                .filter(crate::connections::target::Target::resolved)?,
             guards: Guards::of(&effective.agentable.sources)?,
             limits: crate::approvals::Limits {
                 rows: limits.rows,
@@ -1333,6 +1489,7 @@ impl App {
             open.pending = Some(Box::new(receipt));
             open.running = Running::Asked(request);
         }
+        self.library.running = Some(request);
         self.backend.send(Command::Library(LibraryCommand::Run {
             request,
             run: Box::new(run),
@@ -1368,16 +1525,28 @@ impl App {
             Some(Dialog::PublishQuery(open)) => Some((*open.shown).clone()),
             _ => None,
         };
-        let changed = if draft.as_ref() != Some(&receipt.query)
-            || entry.as_ref() != Some(&receipt.query)
-        {
+        let unguarded = || {
+            let sources = receipt.guards.sources()?;
+            let dialect = self.dialect_of(tab)?;
+            tabletist_db::agent::unguarded(dialect, &sources).map(|_| ())
+        };
+        let changed = if let Err(why) = self.place_of(tab, &receipt.query) {
+            Some(why)
+        } else if unguarded().is_some() {
+            Some(failure_msgid(&RunFailure::Unguarded))
+        } else if draft.as_ref() != Some(&receipt.query) || entry.as_ref() != Some(&receipt.query) {
             Some(crate::i18n::msgid(
                 "The query changed since the preview. Preview it again.",
             ))
         } else if now
             .as_ref()
-            .map(|now| (&now.target, &now.guards, now.limits))
-            != Some((&receipt.target, &receipt.guards, receipt.limits))
+            .map(|now| (&now.target, &now.guards, now.limits, &now.attached))
+            != Some((
+                &receipt.target,
+                &receipt.guards,
+                receipt.limits,
+                &receipt.attached,
+            ))
         {
             Some(crate::i18n::msgid(
                 "The connection changed since the preview. Preview it again.",
@@ -1516,6 +1685,15 @@ fn failure_msgid(failure: &RunFailure) -> Msgid {
         RunFailure::Explains => msgid("A saved query cannot be an EXPLAIN."),
         RunFailure::Unguarded => msgid(
             "What programs may not read of this connection cannot be kept on its engine, so programs read nothing of it.",
+        ),
+        RunFailure::AsksPassword => msgid(
+            "This connection asks for its password each time, and a saved query runs on a session of its own, which has none. Keep its password in the keyring to run it here.",
+        ),
+        RunFailure::NoKeyringPassword => msgid(
+            "The keyring has no password for this connection. Save its password again, then run it.",
+        ),
+        RunFailure::KeyringUnavailable => msgid(
+            "The system keyring did not give this connection's password: it may be locked. Unlock it, then run the query again.",
         ),
         RunFailure::NotOpened => msgid("Could not open the connection."),
         RunFailure::Cancelled => msgid("Cancelled."),

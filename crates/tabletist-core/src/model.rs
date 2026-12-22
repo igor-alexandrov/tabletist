@@ -4223,6 +4223,9 @@ pub struct QueryConflict {
     pub mine: crate::queries::Query,
     /// The entry on disk now; `None` where it was deleted.
     pub theirs: Option<crate::queries::Query>,
+    /// What was refused was a delete: Keep mine deletes the entry as it
+    /// is now, Take theirs keeps it.
+    pub deleting: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

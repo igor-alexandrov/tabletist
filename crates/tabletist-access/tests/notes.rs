@@ -685,3 +685,42 @@ async fn what_changes_on_each_try_is_never_told() {
         (None, None)
     );
 }
+
+/// A search of descriptions that could not look in every described table
+/// says it may be cut, whatever it looks for: a table past the bound of
+/// its schema's listing, or words left out of an answer's budget.
+#[tokio::test]
+async fn a_search_of_descriptions_that_could_not_look_everywhere_says_it_may_be_cut() {
+    // `orders` past the listing's bound: tables listed before it fill it.
+    let shop = shared_shop().await;
+    let mut sql = String::from("BEGIN;\n");
+    for table in 0..tabletist_db::MAX_LISTED {
+        sql.push_str(&format!("CREATE TABLE aa_{table:05} (id INTEGER);\n"));
+    }
+    sql.push_str("COMMIT;\n");
+    shop.change(&sql);
+    for pattern in ["vat", "zzz-none"] {
+        let past = found(ask(&shop, &search_descriptions(pattern), REVISION).await);
+        assert!(past.matches.is_empty(), "{pattern}");
+        assert!(past.truncated, "{pattern}");
+    }
+    // Words left out of the budget: the cut column's words are not looked
+    // in, and the answer says so.
+    let shop = Shop::new();
+    let mut orders = orders_notes(&shop, "main").await;
+    orders.columns[0].text = format!("{}VAT", "\u{1}".repeat(50_000));
+    shop.note(
+        SHOP,
+        Notes {
+            tables: vec![orders],
+            guidance: Vec::new(),
+        },
+    );
+    for pattern in ["vat", "zzz-none"] {
+        let cut = found(ask(&shop, &search_descriptions(pattern), REVISION).await);
+        assert!(cut.truncated, "{pattern}");
+    }
+    // Neither: not cut.
+    let shop = shared_shop().await;
+    assert!(!found(ask(&shop, &search_descriptions("zzz-none"), REVISION).await).truncated);
+}

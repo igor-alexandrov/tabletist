@@ -260,10 +260,9 @@ fn keep_approves_what_was_shown_and_never_a_target_changed_since() {
     app.apply(Action::KeepAgentChanges(app.agents_held.clone()));
     let granted = &app.approvals.record.connections[&id.0];
     assert_ne!(Some(&granted.target), shown.as_ref());
-    assert_eq!(
-        granted.target.sqlite_path.as_deref(),
-        Some("/data/elsewhere.sqlite3")
-    );
+    // Bound to the drive on Windows, as programs open it.
+    let elsewhere = std::path::absolute("/data/elsewhere.sqlite3").unwrap();
+    assert_eq!(granted.target.sqlite_path.as_deref(), elsewhere.to_str());
 }
 
 #[cfg(any(unix, windows))]
@@ -319,4 +318,224 @@ fn a_keyring_that_stops_answering_is_not_read_again_in_a_loop() {
     );
     assert!(!app.agents_on());
     assert!(app.notice.is_some());
+}
+
+/// How many reads of the record the window has sent and not had answered.
+fn reads_sent(app: &App) -> usize {
+    app.backend
+        .sent
+        .iter()
+        .filter(|command| {
+            matches!(
+                command,
+                Command::Stored(crate::backend::StoredCommand::ReadApprovals { .. })
+            )
+        })
+        .count()
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn a_lowering_that_waits_on_a_silent_keyring_is_not_read_for_again_in_a_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut anchor = MemoryAnchor::default();
+    let mut app = app_on(dir.path(), anchor.clone());
+    let id = shop(&mut app);
+    app.apply(Action::KeepAgentChanges(app.agents_held.clone()));
+    assert!(app.agents_on());
+    // The keyring stops answering, and a write leaves the anchor unknown.
+    app.backend.anchor = None;
+    anchor
+        .refuses
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut saved = app.connections.get(&id).unwrap().clone();
+    saved.agents.rows = 10;
+    app.connections.upsert(saved.clone());
+    app.check_agents();
+    assert_eq!(answer_late(&mut app, &mut anchor), 0);
+    // A lowering comes while the anchor is unknown: one read for it.
+    saved.agents.access = AgentAccess::Off;
+    app.connections.upsert(saved.clone());
+    app.check_agents();
+    assert_eq!(reads_sent(&app), 1);
+    let mut read = 0;
+    for _ in 0..6 {
+        read += answer_late(&mut app, &mut anchor);
+    }
+    assert_eq!(read, 1, "read again in a loop");
+    assert_eq!(reads_sent(&app), 0);
+    // What was taken away holds, though it is not written.
+    assert!(
+        app.approvals
+            .record
+            .connections
+            .get(&id.0)
+            .is_none_or(|granted| granted.level == crate::approvals::Level::Off)
+    );
+    assert!(
+        app.approvals
+            .queued
+            .iter()
+            .any(crate::approvals::Edit::lowers)
+    );
+    // The files asking the same again starts nothing.
+    app.check_agents();
+    assert_eq!(reads_sent(&app), 0);
+    // The person's next approval reads once more, and the keyring back
+    // writes what waited.
+    anchor
+        .refuses
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    app.approve(vec![crate::approvals::Edit::Server(false)], Vec::new());
+    assert_eq!(reads_sent(&app), 1);
+    for _ in 0..4 {
+        answer_late(&mut app, &mut anchor);
+    }
+    assert!(app.approvals.queued.is_empty());
+    assert!(app.approvals.withdrawn.is_empty());
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn a_withdrawal_and_a_grant_written_together_leave_the_grant_in_force() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut anchor = MemoryAnchor::default();
+    let mut app = app_on(dir.path(), anchor.clone());
+    let id = shop(&mut app);
+    app.apply(Action::KeepAgentChanges(app.agents_held.clone()));
+    assert!(app.approvals.record.server);
+    // A write is under way, its reply late.
+    app.backend.anchor = None;
+    let mut saved = app.connections.get(&id).unwrap().clone();
+    saved.agents.rows = 10;
+    app.connections.upsert(saved);
+    app.check_agents();
+    assert!(!app.approvals.sending.is_empty());
+    // Meanwhile the server is turned off, then on again and kept.
+    app.settings.mcp_enabled = false;
+    app.check_agents();
+    app.settings.mcp_enabled = true;
+    app.check_agents();
+    app.apply(Action::KeepAgentChanges(vec![Raised::Server]));
+    assert_eq!(
+        app.approvals.queued,
+        [
+            crate::approvals::Edit::Server(false),
+            crate::approvals::Edit::Server(true)
+        ]
+    );
+    for _ in 0..3 {
+        answer_late(&mut app, &mut anchor);
+    }
+    assert!(app.approvals.record.server, "on in the record written");
+    assert!(app.approvals.withdrawn.is_empty());
+    assert!(app.agents_on());
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn quitting_waits_for_a_write_and_sends_what_was_queued_behind_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let backend = crate::backend::Backend::start_with(
+        crate::backend::Waker::default(),
+        crate::secrets::Keyring::memory(),
+    );
+    let mut app = App::new(
+        AppDirs::at(dir.path()),
+        crate::settings::Settings::default().into(),
+        backend,
+    );
+    let wait = std::time::Duration::from_secs(20);
+    // The start's read answered.
+    app.flush_at_exit(wait);
+    assert!(app.approvals.loaded);
+    let id = shop(&mut app);
+    app.apply(Action::KeepAgentChanges(app.agents_held.clone()));
+    // A grant is being written, and the person turns the server off:
+    // that waits behind it. Then the window quits.
+    assert!(app.approvals.asked.is_some());
+    app.approve(vec![crate::approvals::Edit::Server(false)], Vec::new());
+    assert_eq!(
+        app.approvals.queued,
+        [crate::approvals::Edit::Server(false)]
+    );
+    app.flush_at_exit(wait);
+    assert!(app.approvals.asked.is_none(), "nothing left under way");
+    assert!(app.approvals.queued.is_empty());
+    assert!(app.approvals.sending.is_empty());
+    assert!(app.approvals.withdrawn.is_empty(), "the server off lasted");
+    assert!(!app.approvals.record.server);
+    assert_eq!(
+        app.approvals.record.connections[&id.0].level,
+        crate::approvals::Level::Read
+    );
+}
+
+/// The window with the Shop kept and the server on, its replies late from
+/// here on.
+fn on_with_late_replies(dir: &std::path::Path) -> (App, MemoryAnchor) {
+    let anchor = MemoryAnchor::default();
+    let mut app = app_on(dir, anchor.clone());
+    shop(&mut app);
+    app.apply(Action::KeepAgentChanges(app.agents_held.clone()));
+    assert!(app.approvals.record.server);
+    app.backend.anchor = None;
+    (app, anchor)
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn off_on_off_before_the_first_reply_ends_off_and_never_comes_back_on() {
+    use crate::approvals::Edit;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, mut anchor) = on_with_late_replies(dir.path());
+    for on in [false, true, false] {
+        app.approve(vec![Edit::Server(on)], Vec::new());
+        assert!(!app.approvals.record.server, "off holds at once");
+    }
+    for _ in 0..4 {
+        answer_late(&mut app, &mut anchor);
+        assert!(!app.approvals.record.server, "a revocation came back");
+    }
+    assert!(app.approvals.queued.is_empty() && app.approvals.sending.is_empty());
+    assert!(app.approvals.withdrawn.is_empty());
+    assert!(!app.approvals.record.server);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn on_off_on_before_the_first_reply_ends_on_and_is_off_until_then() {
+    use crate::approvals::Edit;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, mut anchor) = on_with_late_replies(dir.path());
+    app.approve(vec![Edit::Server(false)], Vec::new());
+    answer_late(&mut app, &mut anchor);
+    assert!(!app.approvals.record.server);
+    for on in [true, false, true] {
+        app.approve(vec![Edit::Server(on)], Vec::new());
+    }
+    // Off was asked after the first on: off until the last on lasts.
+    answer_late(&mut app, &mut anchor);
+    assert!(!app.approvals.record.server);
+    for _ in 0..3 {
+        answer_late(&mut app, &mut anchor);
+    }
+    assert!(app.approvals.queued.is_empty() && app.approvals.sending.is_empty());
+    assert!(app.approvals.withdrawn.is_empty());
+    assert!(app.approvals.record.server);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn the_same_lowering_asked_again_is_queued_once() {
+    use crate::approvals::Edit;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _anchor) = on_with_late_replies(dir.path());
+    app.approve(vec![Edit::Server(false)], Vec::new());
+    let sent = app.backend.sent.len();
+    for _ in 0..5 {
+        app.approve(vec![Edit::Server(false)], Vec::new());
+    }
+    assert!(app.approvals.queued.is_empty());
+    assert_eq!(app.backend.sent.len(), sent, "nothing more sent");
 }

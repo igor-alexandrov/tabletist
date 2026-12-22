@@ -160,14 +160,16 @@ async fn operations<G: Gateway>(
                 connection.capabilities.queries = gateway
                     .offered()
                     .iter()
-                    .any(|offered| offered.listed.name == connection.name)
+                    .any(|offered| {
+                        offered.listed.name == connection.name && !offered.operations.is_empty()
+                    })
                     .then_some(true);
             }
             let published: Vec<PublishedInfo> = gateway
                 .offered()
                 .iter()
                 .filter(|offered| offered.level == Level::Published)
-                .map(|offered| PublishedInfo::of(&offered.listed))
+                .map(PublishedInfo::of)
                 .collect();
             note.rows = Some((connections.len() + published.len()) as u64);
             Ok(Response::Connections {
@@ -178,7 +180,7 @@ async fn operations<G: Gateway>(
         (Request::Capabilities { .. }, Some(offered)) => {
             note.connection = Some((offered.listed.id.clone(), offered.listed.name.clone()));
             Ok(Response::Offered {
-                connection: PublishedInfo::of(&offered.listed),
+                connection: PublishedInfo::of(&offered),
             })
         }
         (Request::Capabilities { connection }, None) => {
@@ -190,7 +192,9 @@ async fn operations<G: Gateway>(
                     info.capabilities.queries = gateway
                         .offered()
                         .iter()
-                        .any(|offered| offered.listed.name == *connection)
+                        .any(|offered| {
+                            offered.listed.name == *connection && !offered.operations.is_empty()
+                        })
                         .then_some(true);
                     Response::Capabilities { connection: info }
                 }

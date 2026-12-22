@@ -1453,15 +1453,16 @@ mod command_line {
             ]);
             assert!(output.status.success());
         });
-        timed("tabletist run --params-stdin --revision 3", &mut || {
+        let token = published::monthly("read").publication;
+        timed("tabletist run --params-stdin --publication", &mut || {
             let mut child = published
                 .command(&[
                     "run",
                     published::READ,
                     "monthly_revenue",
                     "--params-stdin",
-                    "--revision",
-                    "3",
+                    "--publication",
+                    &token,
                     "--format",
                     "json",
                 ])
@@ -2017,7 +2018,12 @@ mod command_line {
             let row = &ran["rows"][0];
             assert_eq!(row[0], quoted);
             assert_eq!(row[1].to_string(), big);
-            assert!(row[2] == "12.30" || row[2] == "12.3", "{row}");
+            // SQLite has no exact decimal: one a double holds as written
+            // is sent as that number, and comes back as one.
+            assert!(
+                row[2] == "12.30" || row[2] == "12.3" || row[2] == 12.3,
+                "{row}"
+            );
             assert_eq!(row[3], "2026-02-28");
             // From stdin, with null where the parameter may be null.
             let mut child = served
@@ -2140,6 +2146,32 @@ mod command_line {
                 vec!["run", PUBLISHED, "typed", "--limit", "0"],
                 vec!["run", PUBLISHED, "typed", "--timeout", "0"],
                 vec!["run", PUBLISHED, "typed", "--sql", "SELECT 1"],
+                // Options before `run`, one with a value of its own.
+                vec![
+                    "--demo-shot",
+                    "shot.png",
+                    "run",
+                    PUBLISHED,
+                    "typed",
+                    "month=s3cret-customer-42",
+                ],
+                vec![
+                    "--verbose",
+                    "--demo",
+                    "--demo-size",
+                    "800x600",
+                    "run",
+                    PUBLISHED,
+                    "typed",
+                    "s3cret-customer-42",
+                ],
+                vec![
+                    "--no-such-option",
+                    "x",
+                    "run",
+                    PUBLISHED,
+                    "s3cret-customer-42",
+                ],
             ] {
                 let output = served.run(&arguments);
                 let (exit, _) = failed(&output);
@@ -2226,21 +2258,21 @@ mod command_line {
         fn a_pin_that_is_not_the_publication_in_force_runs_nothing() {
             let served = served();
             let token = monthly("published").publication;
-            for (flag, value) in [
-                ("--revision", "2"),
-                ("--publication", "pub_00000000000000000000000000000000"),
+            for pins in [
+                vec!["--revision", "2", "--publication", token.as_str()],
+                vec!["--publication", "pub_00000000000000000000000000000000"],
             ] {
-                let output = served.run(&[
+                let mut arguments = vec![
                     "run",
                     PUBLISHED,
                     "monthly_revenue",
                     "--param",
                     "month=2026-12-01",
-                    flag,
-                    value,
-                ]);
+                ];
+                arguments.extend(pins.iter().copied());
+                let output = served.run(&arguments);
                 let (exit, error) = failed(&output);
-                assert_eq!(exit, Some(5), "{flag}");
+                assert_eq!(exit, Some(5), "{pins:?}");
                 assert_eq!(error["error"]["code"], "query_changed");
                 assert!(
                     error["error"]["message"]
@@ -2261,6 +2293,22 @@ mod command_line {
                 &token,
             ]);
             assert!(pinned.status.success());
+            // A revision alone pins nothing it can keep: refused before
+            // anything is asked, whatever the number.
+            for revision in ["3", "2"] {
+                let output = served.run(&[
+                    "run",
+                    PUBLISHED,
+                    "monthly_revenue",
+                    "--param",
+                    "month=2026-12-01",
+                    "--revision",
+                    revision,
+                ]);
+                let (exit, error) = failed(&output);
+                assert_eq!(exit, Some(2), "{revision}");
+                assert_eq!(error["error"]["code"], "invalid_arguments");
+            }
             // Columns that are not the approved ones: paused, in safe words.
             let output = served.run(&["run", PUBLISHED, "paused"]);
             assert_eq!(code(&output), (Some(9), "operations_paused".into()));

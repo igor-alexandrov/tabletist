@@ -27,8 +27,8 @@ pub struct State {
     /// (then every change is refused until it reads).
     pub read: Option<Result<Descriptions, String>>,
     asked: Option<u64>,
-    /// The changes sent, by their request.
-    changes: HashMap<u64, ()>,
+    /// The changes sent, by their request, each with the form that sent it.
+    changes: HashMap<u64, u64>,
 }
 
 /// The columns of `columns` as a shape: each name and type.
@@ -96,24 +96,25 @@ impl App {
         asked: u64,
         result: Result<Descriptions, StoreError>,
     ) {
-        if self.notes.changes.remove(&asked).is_none() {
+        let Some(form) = self.notes.changes.remove(&asked) else {
             return;
-        }
+        };
+        // Its own form only: one opened since keeps what is typed in it.
+        let own = matches!(&self.dialog, Some(Dialog::Describe(open)) if open.form == form);
         match result {
             Ok(file) => {
                 let before = self.served();
                 self.notes.read = Some(Ok(file));
                 self.served_changed(before);
-                if matches!(self.dialog, Some(Dialog::Describe(_))) {
+                if own {
                     self.dialog = None;
                 }
             }
             Err(error) => {
                 let said = error.to_string();
-                if let Some(Dialog::Describe(form)) = &mut self.dialog {
-                    form.message = Some(said);
-                } else {
-                    self.notice = Some(said);
+                match &mut self.dialog {
+                    Some(Dialog::Describe(open)) if own => open.message = Some(said),
+                    _ => self.notice = Some(said),
                 }
                 // Another's edit came first: what the file has now is read,
                 // and shown when the form is opened again.
@@ -126,7 +127,7 @@ impl App {
 
     /// Sends `change`, refused at once where the file did not read: a file
     /// that does not read is never written over.
-    fn change_descriptions(&mut self, change: Change) {
+    fn change_descriptions(&mut self, change: Change, form: u64) {
         if let Some(Err(why)) = &self.notes.read {
             let said = why.clone();
             match &mut self.dialog {
@@ -136,7 +137,7 @@ impl App {
             return;
         }
         let asked = self.next_id();
-        self.notes.changes.insert(asked, ());
+        self.notes.changes.insert(asked, form);
         self.backend
             .send(Command::Stored(StoredCommand::ChangeDescriptions {
                 asked,
@@ -376,7 +377,9 @@ impl App {
             ),
         };
         let text = text.unwrap_or_default();
+        let form = self.next_id();
         self.dialog = Some(Dialog::Describe(Box::new(DescribeForm {
+            form,
             tab,
             connection,
             table: key.table.clone(),
@@ -449,7 +452,8 @@ impl App {
                 }
             }
         };
-        self.change_descriptions(change);
+        let form = form.form;
+        self.change_descriptions(change, form);
     }
 
     /// The share form of `subject`, as the file has its words now.
@@ -548,12 +552,19 @@ impl App {
             Subject::Table { key } | Subject::Column { key, .. } => Some(key.database.as_str()),
             Subject::Guidance { .. } => form.words.database.as_deref(),
         };
+        // The shapes are the window's: read from what it reaches, which
+        // must be what the approval names.
+        let reached = self
+            .workspace(tab)
+            .and_then(|workspace| self.workspace_target(workspace));
         form.blocked = match (&shape, &form.target) {
             _ if !self.approvals.loaded => Some(Blocked::NotRead),
             (_, None) => Some(Blocked::NoTarget),
+            (_, Some(target)) if !target.resolved() => Some(Blocked::Unattached),
             (_, Some(target)) if database != Some(target.database.as_str()) => {
                 Some(Blocked::OtherDatabase)
             }
+            (_, Some(target)) if reached.as_ref() != Some(target) => Some(Blocked::Reopen),
             (Err(true), _) => Some(Blocked::Waiting),
             (Err(false), _) => Some(Blocked::NotFound),
             (Ok(_), Some(_)) => None,

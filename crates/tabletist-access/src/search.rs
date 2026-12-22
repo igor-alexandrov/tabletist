@@ -333,11 +333,17 @@ pub async fn search_described<G: Gateway>(
             if !listings.contains_key(&note.schema) {
                 listings.insert(note.schema.clone(), session.objects(&note.schema).await?);
             }
-            let Some(object_kind) = listings[&note.schema]
+            let listing = &listings[&note.schema];
+            let Some(object_kind) = listing
                 .iter()
                 .find(|object| object.name == note.table)
                 .map(|object| object.kind)
             else {
+                // Not in a listing the engine cut at its bound: it may be
+                // past it, and the answer is not all there is.
+                if listing.len() >= MAX_LISTED as usize {
+                    truncated = true;
+                }
                 continue;
             };
             let object = tabletist_db::ObjectRef::new(&note.schema, &note.table);
@@ -346,6 +352,10 @@ pub async fn search_described<G: Gateway>(
             let mut table =
                 crate::operations::table(&object, object_kind, foreign, &structure, hidden);
             crate::operations::noted(&mut table, note, &structure, hidden);
+            // Words left out of the budget may have held the pattern.
+            if table.descriptions_cut {
+                truncated = true;
+            }
             let found = match object_kind {
                 tabletist_db::ObjectKind::Table => Kind::Table,
                 tabletist_db::ObjectKind::View | tabletist_db::ObjectKind::MaterializedView => {

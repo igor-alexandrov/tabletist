@@ -156,6 +156,26 @@ pub struct Pins {
     pub publication: Option<String>,
 }
 
+impl Pins {
+    /// The pins as given, where they pin anything they say: a revision
+    /// only beside its publication token. A revision's number is counted
+    /// in the approvals file, which a lost or restored record counts again
+    /// from an older number, so the same number can come to name another
+    /// publication, with other SQL; the token never names two. No pin at
+    /// all runs what is in force, as `tabletist queries` shows it.
+    pub fn checked(self) -> Result<Self, Failed> {
+        match (&self.revision, &self.publication) {
+            (Some(_), None) => Err(Failed::new(
+                "invalid_arguments",
+                "--revision needs --publication: a revision number alone may name another \
+                 publication after the approvals are lost or restored. Pin the publication \
+                 token `tabletist queries` gives, with or without its revision.",
+            )),
+            _ => Ok(self),
+        }
+    }
+}
+
 /// Where a run's values come from: one of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValuesFrom {
@@ -737,6 +757,26 @@ mod tests {
                 "{}",
                 failed.message
             );
+        }
+    }
+
+    #[test]
+    fn a_revision_pins_a_run_only_beside_its_publication_token() {
+        let pins = |revision, publication: Option<&str>| Pins {
+            revision,
+            publication: publication.map(str::to_owned),
+        };
+        let alone = pins(Some(3), None).checked().unwrap_err();
+        assert_eq!(alone.code, "invalid_arguments");
+        assert_eq!(exit_code(&alone.code), exit::USAGE);
+        assert!(alone.message.contains("--publication"), "{}", alone.message);
+        assert!(!alone.message.contains("  "), "{}", alone.message);
+        for fine in [
+            pins(None, None),
+            pins(None, Some("pub_new")),
+            pins(Some(3), Some("pub_new")),
+        ] {
+            assert_eq!(fine.clone().checked(), Ok(fine));
         }
     }
 

@@ -1187,6 +1187,7 @@ impl App {
     pub fn apply(&mut self, action: Action) {
         self.apply_action(action);
         self.stop_stale_check();
+        self.stop_orphaned_run();
         self.follow_assistant_pane();
         self.follow_suggestions();
     }
@@ -6780,8 +6781,15 @@ impl App {
         // What was approved, as the checks below and what is served read it.
         self.agents_shown = crate::agents_shown::Shown::of_record(&self.approvals.record);
         let enabled = self.settings.mcp_enabled;
-        let (raised, lowered) = crate::approvals::standing::compare(
+        let (raised, _) = crate::approvals::standing::compare(
             &self.approvals.record,
+            enabled,
+            &self.connections.connections,
+            &|saved| self.approval_now(saved),
+        );
+        // What the files lower, against the record with what is on its way.
+        let (_, lowered) = crate::approvals::standing::compare(
+            &self.pending_record(),
             enabled,
             &self.connections.connections,
             &|saved| self.approval_now(saved),
@@ -8430,7 +8438,7 @@ impl App {
         let Some(mut saved) = self.connections.get(conn).cloned() else {
             return;
         };
-        let raise = access > self.agents_access(&saved);
+        let raise = access.above(self.agents_access(&saved));
         let raised = vec![crate::agents_shown::Raised::Access {
             id: conn.clone(),
             to: access,
@@ -10884,6 +10892,8 @@ impl App {
         // Before anything is drawn: a close request that pending changes
         // hold back is asked about in this frame.
         self.hold_close(ui.ctx());
+        // A conflict read while another dialog was open, once none is.
+        self.ask_waiting_conflict();
         // Before anything is drawn: a look the settings chose.
         self.switch_look(ui.ctx());
         // Before anything names a key: the keymap its labels are read from,
@@ -28978,6 +28988,30 @@ masked = ["orders.email"]
                 Some((at(2, 1), EditorPlace::Panel, false))
             );
             assert_eq!(object(&harness, tab, id).edits.cells.len(), 1);
+        }
+
+        #[test]
+        fn reviewing_access_waits_for_a_prompt_about_the_changes() {
+            let mut harness = Harness::new();
+            let (tab, id) = harness.editable();
+            type_into(&mut harness, tab, id, at(1, 1), "bob@example.com");
+            harness.app.apply(Action::CloseTab { tab, id });
+            assert!(leave_prompt(&harness).is_some());
+            harness.app.apply(Action::ReviewAccess);
+            assert!(
+                leave_prompt(&harness).is_some(),
+                "the prompt keeps its place"
+            );
+            // Nor does Keep in the bar, for a change it cannot keep whole.
+            harness.app.apply(Action::KeepAgentChangesFromBar(vec![
+                crate::agents_shown::Raised::Target {
+                    id: crate::connections::ConnectionId("conn-shop".into()),
+                },
+            ]));
+            assert!(
+                leave_prompt(&harness).is_some(),
+                "the prompt keeps its place"
+            );
         }
 
         #[test]

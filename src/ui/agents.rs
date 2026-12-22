@@ -19,8 +19,13 @@ use crate::ui::{Paint, states, widgets};
 pub const COPIED_COMMAND: Msgid = msgid("Copied the command");
 
 /// The command that tries the command line on `connection`, by the name
-/// the command line knows it by: `tabletist tables "Bookshop · dev"`.
-pub fn command_for(connection: &str) -> Option<String> {
+/// the command line knows it by, for what it allows: `tabletist tables
+/// "Bookshop · dev"` where it reads, `tabletist queries "Bookshop · dev"`
+/// where only its published queries run (it lists no tables).
+pub fn command_for(
+    connection: &str,
+    allowed: Option<crate::connections::AgentAccess>,
+) -> Option<String> {
     let word = &crate::endpoint::command_line_ready()?.word;
     // A name that starts with `-` comes after `--`, so it is not an option:
     // the name as the program gets it, past the shell's quotes.
@@ -30,14 +35,24 @@ pub fn command_for(connection: &str) -> Option<String> {
         _ => "",
     };
     let connection = quoted.unwrap_or_else(|| "<connection>".to_owned());
-    Some(format!("{word} tables {past_options}{connection}"))
+    let command = match allowed {
+        Some(crate::connections::AgentAccess::Published) => "queries",
+        Some(crate::connections::AgentAccess::Read | crate::connections::AgentAccess::Off)
+        | None => "tables",
+    };
+    Some(format!("{word} {command} {past_options}{connection}"))
 }
 
 /// Puts the command that tries the command line on `connection` on the
 /// clipboard, and says so. Nothing while it is still being worked out,
 /// which takes a moment once, as the app starts.
-pub fn copy_command(ctx: &egui::Context, connection: &str, locale: crate::i18n::Locale) {
-    if let Some(command) = command_for(connection) {
+pub fn copy_command(
+    ctx: &egui::Context,
+    connection: &str,
+    allowed: Option<crate::connections::AgentAccess>,
+    locale: crate::i18n::Locale,
+) {
+    if let Some(command) = command_for(connection, allowed) {
         ctx.copy_text(command);
         crate::ui::toast::say(ctx, &COPIED_COMMAND.say(locale));
     }
@@ -384,7 +399,7 @@ pub fn show(
                         .show(ui, |ui| {
                             let rect = ui.max_rect();
                             let keys = (&copy_key, &log_key, &settings_key);
-                            let said = (&connection[..], &name[..], &access[..]);
+                            let said = (&connection[..], &name[..], &access[..], allowed);
                             let style = (&look, &palette, locale);
                             match none_connected(ui, rect, said, keys, style) {
                                 Some(NoneAsk::Log) => {
@@ -399,7 +414,7 @@ pub fn show(
                 AgentsHere::NoneConnected => {
                     let name = workspace.name.clone();
                     let keys = (&copy_key, &log_key, &settings_key);
-                    let said = (&connection[..], &name[..], &access[..]);
+                    let said = (&connection[..], &name[..], &access[..], allowed);
                     match none_connected(ui, rect, said, keys, (&look, &palette, locale)) {
                         Some(NoneAsk::Log) => {
                             let view = AgentsView::Log;
@@ -488,7 +503,12 @@ fn status_bar(
 fn none_connected(
     ui: &mut egui::Ui,
     rect: Rect,
-    (connection, name, access): (&str, &str, &str),
+    (connection, name, access, allowed): (
+        &str,
+        &str,
+        &str,
+        Option<crate::connections::AgentAccess>,
+    ),
     (copy_key, log_key, settings_key): (
         &crate::keymap::Written,
         &crate::keymap::Written,
@@ -512,10 +532,16 @@ fn none_connected(
     };
     let title =
         gettext(locale, "No agents connected to {connection}").replace("{connection}", connection);
-    let text = gettext(
-        locale,
-        "Scripts and coding agents read this database with the tabletist command line. Try this in a terminal, then ask your agent about {name}.",
-    )
+    let text = match allowed {
+        Some(crate::connections::AgentAccess::Published) => gettext(
+            locale,
+            "Scripts and coding agents run the queries you published on this database with the tabletist command line, and nothing else. Try this in a terminal, then ask your agent about {name}.",
+        ),
+        _ => gettext(
+            locale,
+            "Scripts and coding agents read this database with the tabletist command line. Try this in a terminal, then ask your agent about {name}.",
+        ),
+    }
     .replace("{name}", name);
     let title_laid = lay(states::title_role(look), &title, palette.text);
     let text_laid = lay(widgets::body(look), &text, palette.secondary);
@@ -528,7 +554,7 @@ fn none_connected(
     let mono = TextRole::pick(look, TextRole::GridCell, TextRole::OBody);
     // Worked out off the UI thread as the app starts: a moment's "…" until
     // then, and a frame asked for to show it.
-    let command = command_for(connection).unwrap_or_else(|| {
+    let command = command_for(connection, allowed).unwrap_or_else(|| {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
         "…".to_owned()
@@ -602,7 +628,7 @@ fn none_connected(
     widgets::announce(ui, boxed, &command);
     let at = Rect::from_min_size(pos2(boxed.right() + 8.0, y), vec2(copy_width, height));
     if copy.show_at(ui, at, look, palette).clicked() {
-        copy_command(ui.ctx(), connection, locale);
+        copy_command(ui.ctx(), connection, allowed, locale);
     }
     y += height + 18.0;
     let facts_left = left(facts.width());

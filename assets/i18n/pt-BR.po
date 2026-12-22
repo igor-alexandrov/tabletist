@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-21 19:34-0500\n"
+"POT-Creation-Date: 2026-12-21 23:06-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3122,6 +3122,14 @@ msgid "Save the query before you publish it."
 msgstr "Salve a consulta antes de publicá-la."
 
 #: src/app/library.rs
+msgid ""
+"Saved as it was when you pressed Save. What you changed since is not saved "
+"yet."
+msgstr ""
+"Salvo como estava quando você clicou em Salvar. O que você mudou depois "
+"ainda não foi salvo."
+
+#: src/app/library.rs
 msgid "Saved."
 msgstr "Salvo."
 
@@ -3140,6 +3148,14 @@ msgstr "A conexão não está mais salva."
 #: src/app/library.rs
 msgid "The database refused or failed the query."
 msgstr "O banco de dados recusou a consulta ou falhou ao executá-la."
+
+#: src/app/library.rs
+msgid ""
+"The keyring has no password for this connection. Save its password again, "
+"then run it."
+msgstr ""
+"O chaveiro não tem senha para esta conexão. Salve a senha de novo e depois "
+"execute a consulta."
 
 #: src/app/library.rs
 msgid "The query changed since the preview. Preview it again."
@@ -3164,9 +3180,32 @@ msgstr ""
 "A consulta não foi excluída: não foi possível retirar a publicação dela."
 
 #: src/app/library.rs
+msgid ""
+"The statement changed while it was being saved. Nothing was saved: save it "
+"again."
+msgstr "A instrução mudou enquanto era salva. Nada foi salvo: salve-a de novo."
+
+#: src/app/library.rs
 msgid "The statement's placeholders changed: check the parameters, then save."
 msgstr ""
 "Os marcadores da instrução mudaram: confira os parâmetros e depois salve."
+
+#: src/app/library.rs
+msgid ""
+"The system keyring did not give this connection's password: it may be "
+"locked. Unlock it, then run the query again."
+msgstr ""
+"O chaveiro do sistema não forneceu a senha desta conexão: ele pode estar "
+"bloqueado. Desbloqueie-o e execute a consulta de novo."
+
+#: src/app/library.rs
+msgid ""
+"This connection asks for its password each time, and a saved query runs on a "
+"session of its own, which has none. Keep its password in the keyring to run "
+"it here."
+msgstr ""
+"Esta conexão pede a senha a cada vez, e uma consulta salva roda numa sessão "
+"própria, que não tem senha. Guarde a senha no chaveiro para executá-la aqui."
 
 #: src/app/library.rs
 msgid "This connection runs no SQL."
@@ -3546,6 +3585,35 @@ msgid "Read"
 msgstr "Leitura"
 
 #: src/ui/access_review.rs
+msgid "SSH agent"
+msgstr "agente SSH"
+
+#: src/ui/access_review.rs
+msgid "SSH key file from the SSH config"
+msgstr "arquivo de chave SSH da configuração SSH"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "SSH key file {path}"
+msgstr "arquivo de chave SSH {path}"
+
+#: src/ui/access_review.rs src/ui/connect_dialog/mod.rs src/ui/picker.rs
+msgid "SSH password"
+msgstr "Senha SSH"
+
+#: src/ui/access_review.rs
+msgid "SSH secret asked each time"
+msgstr "segredo SSH pedido a cada vez"
+
+#: src/ui/access_review.rs
+msgid "SSH secret from a command"
+msgstr "segredo SSH de um comando"
+
+#: src/ui/access_review.rs
+msgid "SSH secret from the keyring"
+msgstr "segredo SSH do chaveiro"
+
+#: src/ui/access_review.rs
 msgid ""
 "Tabletist's files give programs more than this computer approved. Until you "
 "keep it, programs get none of it."
@@ -3556,6 +3624,14 @@ msgstr ""
 #: src/ui/access_review.rs
 msgid "Turn off"
 msgstr "Desligar"
+
+#: src/ui/access_review.rs
+msgid ""
+"a file named by a relative path, which programs are never given: give its "
+"full path"
+msgstr ""
+"um arquivo indicado por um caminho relativo, que nunca é dado a programas: "
+"informe o caminho completo"
 
 #: src/ui/access_review.rs
 #, rust-format
@@ -3835,6 +3911,17 @@ msgstr ""
 "Scripts e agentes de programação leem este banco de dados com a linha de "
 "comando tabletist. Experimente isto num terminal e depois pergunte ao seu "
 "agente sobre {name}."
+
+#: src/ui/agents.rs
+#, rust-format
+msgid ""
+"Scripts and coding agents run the queries you published on this database "
+"with the tabletist command line, and nothing else. Try this in a terminal, "
+"then ask your agent about {name}."
+msgstr ""
+"Scripts e agentes de programação executam neste banco de dados, com a linha "
+"de comando tabletist, só as consultas que você publicou. Experimente isto "
+"num terminal e depois pergunte ao seu agente sobre {name}."
 
 #: src/ui/agents.rs
 msgid "Search requests…"
@@ -5721,10 +5808,6 @@ msgstr "Obrigatório"
 #: src/ui/connect_dialog/mod.rs
 msgid "Run before each connect. What it prints is the password."
 msgstr "Executado antes de cada conexão. O que ele imprime é a senha."
-
-#: src/ui/connect_dialog/mod.rs src/ui/picker.rs
-msgid "SSH password"
-msgstr "Senha SSH"
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Saved in the keychain"
@@ -8902,6 +8985,14 @@ msgstr ""
 "compartilhe."
 
 #: src/ui/notes.rs
+msgid ""
+"A connection this one attaches is no longer saved. Attach it again or remove "
+"it, then share."
+msgstr ""
+"Uma conexão que esta anexa não está mais salva. Anexe-a de novo ou remova-a "
+"e depois compartilhe."
+
+#: src/ui/notes.rs
 msgid "About"
 msgstr "Sobre"
 
@@ -9012,6 +9103,14 @@ msgid ""
 msgstr ""
 "Isto mudou desde que você abriu. Veja de novo e salve: o que é mostrado "
 "agora é o que será compartilhado."
+
+#: src/ui/notes.rs
+msgid ""
+"This connection changed since this tab opened it. Close the tab and open the "
+"connection again, then share."
+msgstr ""
+"Esta conexão mudou desde que esta aba a abriu. Feche a aba e abra a conexão "
+"de novo, depois compartilhe."
 
 #: src/ui/notes.rs
 msgid ""
@@ -10285,6 +10384,10 @@ msgid "Choices: {choices}"
 msgstr "Opções: {choices}"
 
 #: src/ui/queries.rs
+msgid "Delete it"
+msgstr "Excluir"
+
+#: src/ui/queries.rs
 #, rust-format
 msgid "Delete {name}?"
 msgstr "Excluir {name}?"
@@ -10322,6 +10425,10 @@ msgstr ""
 #: src/ui/queries.rs
 msgid "Keep mine"
 msgstr "Manter a minha"
+
+#: src/ui/queries.rs
+msgid "Keep theirs"
+msgstr "Ficar com a deles"
 
 #: src/ui/queries.rs
 #, rust-format
@@ -10456,6 +10563,14 @@ msgstr "Executar…"
 #: src/ui/queries.rs
 msgid "Save query"
 msgstr "Salvar consulta"
+
+#: src/ui/queries.rs
+msgid ""
+"Since you opened it, another window, a hand or a sync saved another version. "
+"Delete it as it is now, or keep theirs?"
+msgstr ""
+"Desde que você a abriu, outra janela, uma edição manual ou uma sincronização "
+"salvou outra versão. Excluí-la como está agora ou ficar com a deles?"
 
 #: src/ui/queries.rs
 msgid ""
@@ -11358,11 +11473,12 @@ msgstr "Copiar instruções para agentes"
 
 #: src/ui/settings/agents.rs
 msgid ""
-"Every connection has an Agents section: Off or Read, with limits on rows and "
-"time. New connections start Off."
+"Every connection has an Agents section: Off, Published queries or Read, with "
+"limits on rows and time. New connections start Off."
 msgstr ""
-"Toda conexão tem uma seção Agentes: Desativado ou Leitura, com limites de "
-"linhas e de tempo. Novas conexões começam em Desativado."
+"Toda conexão tem uma seção Agentes: Desativado, Consultas publicadas ou "
+"Leitura, com limites de linhas e de tempo. Novas conexões começam em "
+"Desativado."
 
 #: src/ui/settings/agents.rs
 msgid "How it stays safe"

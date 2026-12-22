@@ -574,6 +574,26 @@ impl<G: Gateway> Service<G> {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Notes the connection a command-line call names where it is offered
+    /// for its published queries only, which [`Service::call`] knows of
+    /// none of: a session of revision 3 uses it, and a run that takes
+    /// seconds is there the while. An MCP session and an older command
+    /// line are never told of one.
+    fn published_named(&self, live: &Live, connection: Option<&str>) {
+        let gateway = &self.inner.gateway;
+        let Some(name) = connection else { return };
+        if gateway
+            .connections()
+            .iter()
+            .any(|listed| listed.name == name)
+        {
+            return;
+        }
+        if let Some(offered) = crate::published::published_only(gateway, name) {
+            live.called(SystemTime::now(), Some(&offered.listed.id));
+        }
+    }
+
     /// Counts a call of `live`'s in, and notes the connection it names.
     async fn begin<'a>(&self, live: &'a Live, connection: Option<&str>) -> Begun<'a> {
         let arrived = SystemTime::now();
@@ -673,6 +693,9 @@ impl<G: Gateway> Service<G> {
     ) -> wire::Response {
         let size =
             |response: &wire::Response| serde_json::to_vec(response).map_or(0, |line| line.len());
+        if revision >= wire::OPERATIONS_REVISION {
+            self.published_named(live, request.connection());
+        }
         let called = self
             .call(
                 live,

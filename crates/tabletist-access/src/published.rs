@@ -40,13 +40,17 @@ pub struct PublishedInfo {
     pub environment: Option<String>,
     /// Always `published`.
     pub access: String,
+    /// `queries` only while it offers a publication: one whose last was
+    /// withdrawn offers nothing, and says so, as a Read connection does.
+    /// Its access stays `published`.
     pub capabilities: Capabilities,
     pub rows: u32,
     pub timeout_ms: u64,
 }
 
 impl PublishedInfo {
-    pub fn of(listed: &Listed) -> Self {
+    pub fn of(offered: &Offered) -> Self {
+        let listed = &offered.listed;
         Self {
             name: listed.name.clone(),
             engine: listed.dialect.agent_support().engine.to_owned(),
@@ -60,7 +64,7 @@ impl PublishedInfo {
                 parameters: false,
                 explain: false,
                 write: false,
-                queries: Some(true),
+                queries: (!offered.operations.is_empty()).then_some(true),
             },
             rows: listed.limits.rows,
             timeout_ms: millis(listed.limits),
@@ -252,7 +256,9 @@ pub async fn run<G: Gateway>(
     let read = tokio::task::spawn_blocking(move || agent::check_read(dialect, &sql, &params))
         .await
         .map_err(|_| paused(&approved.name))?
-        .map_err(|_| paused(&approved.name))?;
+        .map_err(|refusal| {
+            rounded(&refusal, &approved).unwrap_or_else(|| paused(&approved.name))
+        })?;
     let session = gateway
         .open_operation(&listed.id, &approved.publication, stop.token())
         .await;
@@ -447,6 +453,40 @@ fn changed(current: &Approved) -> Refused {
             current.name, current.revision
         ),
     )
+}
+
+/// A value its engine would round, said by its parameter's name, never
+/// its value: SQLite's numbers, or the DECIMAL a MySQL placeholder casts it
+/// to. `None` for any other refusal.
+fn rounded(refusal: &agent::Refusal, approved: &Approved) -> Option<Refused> {
+    use agent::{ParamFault, Refusal};
+    let name = |position: usize| {
+        approved
+            .slots
+            .get(position.checked_sub(1)?)
+            .and_then(|slot| approved.parameters.get(*slot))
+            .map(|parameter| parameter.name.clone())
+    };
+    let message = match refusal {
+        Refusal::InvalidParams(ParamFault::Inexact(position)) => format!(
+            "Parameter {} is a decimal SQLite would lose significant digits of: SQLite has no \
+             decimal type, and keeps a number as a 64-bit integer or a binary floating-point \
+             double. Give fewer significant digits, or whole minor units (cents) as an integer.",
+            name(*position)?
+        ),
+        Refusal::InvalidParams(ParamFault::DecimalDoesNotFit {
+            position,
+            precision,
+            scale,
+        }) => format!(
+            "Parameter {} has more digits than DECIMAL({precision},{scale}) holds, which would \
+             round it: at most {} before the point and {scale} after it.",
+            name(*position)?,
+            precision - scale
+        ),
+        _ => return None,
+    };
+    Some(Refused::new(code::INVALID_PARAMS, message))
 }
 
 fn paused(name: &str) -> Refused {

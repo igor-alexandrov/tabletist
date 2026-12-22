@@ -1130,7 +1130,7 @@ pub(super) fn bound(params: &[Param]) -> Params {
         return Params::Empty;
     }
     let value = |param: &Param| match param {
-        Param::Null => MySql::NULL,
+        Param::Null | Param::NullOf(_) => MySql::NULL,
         Param::Bool(flag) => MySql::Int(i64::from(*flag)),
         Param::Int(number) => MySql::Int(*number),
         Param::Float(number) => MySql::Double(*number),

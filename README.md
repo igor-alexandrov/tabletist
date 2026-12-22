@@ -65,7 +65,10 @@ temporary SQLite database and leaves your saved connections alone.
   and never see its SQL. A connection can allow its
   [published queries](https://igor.works/tabletist/saved-queries/) and
   nothing else. Tabletist keeps what you approved checked against the
-  system keyring, so a program that edits its files gets nothing more.
+  system keyring, so a program that edits its files but cannot reach
+  that keyring gets nothing more. A program running with all your rights
+  can; [what it protects against](https://igor.works/tabletist/agents/#what-it-protects-against)
+  says where the line is.
 
 If Tabletist makes your work easier, **star it on GitHub** to help other
 developers find it.

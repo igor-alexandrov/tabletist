@@ -1745,7 +1745,7 @@ fn agents_part(
     }
 }
 
-/// What agents may do, in a word: Off or Read.
+/// What agents may do, in a word: Off, Published queries or Read.
 fn agents_level(access: crate::connections::AgentAccess, locale: crate::i18n::Locale) -> String {
     match access {
         crate::connections::AgentAccess::Off => gettext(locale, "Off"),

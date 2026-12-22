@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-21 19:34-0500\n"
+"POT-Creation-Date: 2026-12-21 23:06-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3123,6 +3123,14 @@ msgid "Save the query before you publish it."
 msgstr "Сохраните запрос перед публикацией."
 
 #: src/app/library.rs
+msgid ""
+"Saved as it was when you pressed Save. What you changed since is not saved "
+"yet."
+msgstr ""
+"Сохранено в том виде, каким было при нажатии «Сохранить». Изменённое после "
+"этого ещё не сохранено."
+
+#: src/app/library.rs
 msgid "Saved."
 msgstr "Сохранено."
 
@@ -3141,6 +3149,14 @@ msgstr "Подключение больше не сохранено."
 #: src/app/library.rs
 msgid "The database refused or failed the query."
 msgstr "База данных отклонила запрос или не смогла его выполнить."
+
+#: src/app/library.rs
+msgid ""
+"The keyring has no password for this connection. Save its password again, "
+"then run it."
+msgstr ""
+"В связке ключей нет пароля для этого подключения. Сохраните пароль снова, "
+"затем запустите запрос."
 
 #: src/app/library.rs
 msgid "The query changed since the preview. Preview it again."
@@ -3165,9 +3181,34 @@ msgid "The query was not deleted: its publication could not be withdrawn."
 msgstr "Запрос не удалён: не удалось отозвать его публикацию."
 
 #: src/app/library.rs
+msgid ""
+"The statement changed while it was being saved. Nothing was saved: save it "
+"again."
+msgstr ""
+"Запрос изменился, пока сохранялся. Ничего не сохранено: сохраните его снова."
+
+#: src/app/library.rs
 msgid "The statement's placeholders changed: check the parameters, then save."
 msgstr ""
 "Заполнители оператора изменились: проверьте параметры, затем сохраните."
+
+#: src/app/library.rs
+msgid ""
+"The system keyring did not give this connection's password: it may be "
+"locked. Unlock it, then run the query again."
+msgstr ""
+"Системная связка ключей не выдала пароль этого подключения: возможно, она "
+"заблокирована. Разблокируйте её, затем запустите запрос снова."
+
+#: src/app/library.rs
+msgid ""
+"This connection asks for its password each time, and a saved query runs on a "
+"session of its own, which has none. Keep its password in the keyring to run "
+"it here."
+msgstr ""
+"Это подключение каждый раз спрашивает пароль, а сохранённый запрос "
+"выполняется в отдельном сеансе, у которого пароля нет. Храните пароль в "
+"связке ключей, чтобы запускать запрос здесь."
 
 #: src/app/library.rs
 msgid "This connection runs no SQL."
@@ -3546,6 +3587,35 @@ msgid "Read"
 msgstr "Чтение"
 
 #: src/ui/access_review.rs
+msgid "SSH agent"
+msgstr "агент SSH"
+
+#: src/ui/access_review.rs
+msgid "SSH key file from the SSH config"
+msgstr "файл ключа SSH из конфигурации SSH"
+
+#: src/ui/access_review.rs
+#, rust-format
+msgid "SSH key file {path}"
+msgstr "файл ключа SSH {path}"
+
+#: src/ui/access_review.rs src/ui/connect_dialog/mod.rs src/ui/picker.rs
+msgid "SSH password"
+msgstr "пароль SSH"
+
+#: src/ui/access_review.rs
+msgid "SSH secret asked each time"
+msgstr "секрет SSH запрашивается каждый раз"
+
+#: src/ui/access_review.rs
+msgid "SSH secret from a command"
+msgstr "секрет SSH из команды"
+
+#: src/ui/access_review.rs
+msgid "SSH secret from the keyring"
+msgstr "секрет SSH из связки ключей"
+
+#: src/ui/access_review.rs
 msgid ""
 "Tabletist's files give programs more than this computer approved. Until you "
 "keep it, programs get none of it."
@@ -3556,6 +3626,14 @@ msgstr ""
 #: src/ui/access_review.rs
 msgid "Turn off"
 msgstr "Выключить"
+
+#: src/ui/access_review.rs
+msgid ""
+"a file named by a relative path, which programs are never given: give its "
+"full path"
+msgstr ""
+"файл указан относительным путём, а такие программам не даются: укажите "
+"полный путь"
 
 #: src/ui/access_review.rs
 #, rust-format
@@ -3838,6 +3916,17 @@ msgstr ""
 "Скрипты и агенты для программирования читают эту базу через командную строку "
 "tabletist. Попробуйте эту команду в терминале, а потом спросите агента о "
 "{name}."
+
+#: src/ui/agents.rs
+#, rust-format
+msgid ""
+"Scripts and coding agents run the queries you published on this database "
+"with the tabletist command line, and nothing else. Try this in a terminal, "
+"then ask your agent about {name}."
+msgstr ""
+"Скрипты и агенты для программирования выполняют через командную строку "
+"tabletist только опубликованные вами запросы к этой базе. Попробуйте эту "
+"команду в терминале, а потом спросите агента о {name}."
 
 #: src/ui/agents.rs
 msgid "Search requests…"
@@ -5758,10 +5847,6 @@ msgstr "Обязательно"
 msgid "Run before each connect. What it prints is the password."
 msgstr ""
 "Запускается перед каждым подключением. То, что она выводит, и есть пароль."
-
-#: src/ui/connect_dialog/mod.rs src/ui/picker.rs
-msgid "SSH password"
-msgstr "пароль SSH"
 
 #: src/ui/connect_dialog/mod.rs
 msgid "Saved in the keychain"
@@ -8978,6 +9063,14 @@ msgstr ""
 "доступ."
 
 #: src/ui/notes.rs
+msgid ""
+"A connection this one attaches is no longer saved. Attach it again or remove "
+"it, then share."
+msgstr ""
+"Подключение, которое присоединяет это, больше не сохранено. Присоедините его "
+"снова или уберите, затем поделитесь."
+
+#: src/ui/notes.rs
 msgid "About"
 msgstr "О чём"
 
@@ -9088,6 +9181,14 @@ msgid ""
 msgstr ""
 "Это изменилось после открытия. Посмотрите ещё раз и сохраните: доступ "
 "откроется к тому, что показано сейчас."
+
+#: src/ui/notes.rs
+msgid ""
+"This connection changed since this tab opened it. Close the tab and open the "
+"connection again, then share."
+msgstr ""
+"Это подключение изменилось после того, как эта вкладка его открыла. Закройте "
+"вкладку и откройте подключение снова, затем поделитесь."
 
 #: src/ui/notes.rs
 msgid ""
@@ -10396,6 +10497,10 @@ msgid "Choices: {choices}"
 msgstr "Варианты: {choices}"
 
 #: src/ui/queries.rs
+msgid "Delete it"
+msgstr "Удалить"
+
+#: src/ui/queries.rs
 #, rust-format
 msgid "Delete {name}?"
 msgstr "Удалить {name}?"
@@ -10433,6 +10538,10 @@ msgstr ""
 #: src/ui/queries.rs
 msgid "Keep mine"
 msgstr "Оставить мой"
+
+#: src/ui/queries.rs
+msgid "Keep theirs"
+msgstr "Оставить их"
 
 #: src/ui/queries.rs
 #, rust-format
@@ -10567,6 +10676,14 @@ msgstr "Выполнить…"
 #: src/ui/queries.rs
 msgid "Save query"
 msgstr "Сохранить запрос"
+
+#: src/ui/queries.rs
+msgid ""
+"Since you opened it, another window, a hand or a sync saved another version. "
+"Delete it as it is now, or keep theirs?"
+msgstr ""
+"После того как вы его открыли, другое окно, ручная правка или синхронизация "
+"сохранили другую версию. Удалить его в нынешнем виде или оставить их версию?"
 
 #: src/ui/queries.rs
 msgid ""
@@ -11504,11 +11621,12 @@ msgstr "Скопировать инструкции для агента"
 
 #: src/ui/settings/agents.rs
 msgid ""
-"Every connection has an Agents section: Off or Read, with limits on rows and "
-"time. New connections start Off."
+"Every connection has an Agents section: Off, Published queries or Read, with "
+"limits on rows and time. New connections start Off."
 msgstr ""
-"У каждого подключения есть раздел «Агенты»: «Выкл.» или «Чтение», с "
-"ограничениями по строкам и времени. Новые подключения начинают с «Выкл.»."
+"У каждого подключения есть раздел «Агенты»: «Выкл.», «Опубликованные "
+"запросы» или «Чтение», с ограничениями по строкам и времени. Новые "
+"подключения начинают с «Выкл.»."
 
 #: src/ui/settings/agents.rs
 msgid "How it stays safe"

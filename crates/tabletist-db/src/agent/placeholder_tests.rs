@@ -297,3 +297,197 @@ fn typed_values_are_checked_again_and_kept_from_duckdb_where_unsupported() {
         "Decimal(..)"
     );
 }
+
+/// On MySQL and MariaDB a decimal is sent only to a placeholder cast to a
+/// DECIMAL that holds it: MariaDB compares a DECIMAL with a string as two
+/// doubles. Before any value, a saved query's decimal slots are checked
+/// for the cast.
+#[test]
+fn a_mysql_decimal_goes_only_to_a_decimal_cast_that_holds_it() {
+    let decimal = |text: &str| Param::Decimal(text.into());
+    let cast = "SELECT id FROM orders WHERE total = CAST(? AS DECIMAL(30,10)) AND id > ?";
+    let digits = "12345678901234567890.0123456789";
+    assert!(check_read(Dialect::MySql, cast, &[decimal(digits), Param::Int(0)]).is_ok());
+    // The other spellings, any case, comments and spaces between.
+    for written in [
+        "SELECT CAST( ? AS decimal ( 30 , 10 ) )",
+        "SELECT cast(/* amount */ ? AS NUMERIC(30,10))",
+        "SELECT CAST(? AS DEC(30,10))",
+        "SELECT CAST(? AS FIXED(30,10))",
+    ] {
+        assert!(
+            check_read(Dialect::MySql, written, &[decimal(digits)]).is_ok(),
+            "{written}"
+        );
+    }
+    // Bare, cast without a scale, to another type, or under a function: not
+    // compared exactly, refused, the value named by its place only.
+    for written in [
+        "SELECT id FROM orders WHERE total = ?",
+        "SELECT CAST(? AS DECIMAL)",
+        "SELECT CAST(? AS DECIMAL(30))",
+        "SELECT CAST(? AS CHAR)",
+        "SELECT CAST(? AS DOUBLE)",
+        "SELECT CAST(? + 0 AS DECIMAL(30,10))",
+        "SELECT CAST(? AS DECIMAL(66,10))",
+        "SELECT CAST(? AS DECIMAL(40,31))",
+        "SELECT CAST(? AS DECIMAL(5,6))",
+    ] {
+        let refused = check_read(Dialect::MySql, written, &[decimal(digits)]);
+        assert_eq!(
+            refused,
+            Err(Refusal::InvalidParams(ParamFault::DecimalNotCast(1))),
+            "{written}"
+        );
+    }
+    // A quoted name is no cast: refused all the same.
+    assert!(
+        check_read(
+            Dialect::MySql,
+            "SELECT `CAST`(? AS DECIMAL(30,10))",
+            &[decimal(digits)]
+        )
+        .is_err()
+    );
+    // A cast that would round or clip it: refused, never rounded.
+    for (value, precision, scale) in [
+        ("12345678901234567890.01234567891", 30, 10),
+        ("123456789012345678901", 30, 10),
+    ] {
+        assert_eq!(
+            check_read(Dialect::MySql, cast, &[decimal(value), Param::Int(0)]),
+            Err(Refusal::InvalidParams(ParamFault::DecimalDoesNotFit {
+                position: 1,
+                precision,
+                scale
+            }))
+        );
+    }
+    let said = Refusal::InvalidParams(ParamFault::DecimalNotCast(2)).to_string();
+    assert!(said.contains("CAST(? AS DECIMAL(p,s))"), "{said}");
+    // The second placeholder only is cast: a decimal there, not first.
+    let second = "SELECT ? AS id, CAST(? AS DECIMAL(10,2)) AS total";
+    assert!(check_read(Dialect::MySql, second, &[Param::Int(1), decimal("176.25")]).is_ok());
+    assert_eq!(
+        check_read(Dialect::MySql, second, &[decimal("1"), decimal("176.25")]),
+        Err(Refusal::InvalidParams(ParamFault::DecimalNotCast(1)))
+    );
+    // Other types and other engines are as they were.
+    assert!(check_read(Dialect::MySql, "SELECT ?", &[Param::Text("1.5".into())]).is_ok());
+    assert!(check_read(Dialect::Postgres, "SELECT $1", &[decimal(digits)]).is_ok());
+    // A null decimal needs the cast as a value does; another null does not.
+    assert_eq!(
+        check_read(Dialect::MySql, "SELECT ?", &[Param::NullOf(Typed::Decimal)]),
+        Err(Refusal::InvalidParams(ParamFault::DecimalNotCast(1)))
+    );
+    assert!(check_read(Dialect::MySql, "SELECT ?", &[Param::NullOf(Typed::Date)]).is_ok());
+    // Before any value: the slots a saved query's decimals fill.
+    assert!(
+        analysed(Dialect::MySql, second)
+            .and_then(|found| found.typed(&[false, true]))
+            .is_ok()
+    );
+    assert_eq!(
+        analysed(Dialect::MySql, second).and_then(|found| found.typed(&[true, false])),
+        Err(Refusal::InvalidParams(ParamFault::DecimalNotCast(1)))
+    );
+    assert_eq!(
+        analysed(Dialect::DuckDb, "SELECT ?").and_then(|found| found.typed(&[true])),
+        Err(Refusal::InvalidParams(ParamFault::Unsupported(1)))
+    );
+    for dialect in [Dialect::Postgres, Dialect::Sqlite, Dialect::BigQuery] {
+        let one = match dialect {
+            Dialect::Postgres => "SELECT $1",
+            _ => "SELECT ?",
+        };
+        assert!(
+            analysed(dialect, one)
+                .and_then(|found| found.typed(&[true]))
+                .is_ok(),
+            "{dialect:?}"
+        );
+    }
+    // What `placeholders` refuses, this refuses.
+    assert_eq!(
+        analysed(Dialect::MySql, "DELETE FROM orders").and_then(|found| found.typed(&[])),
+        placeholders(Dialect::MySql, "DELETE FROM orders").map(|_| ())
+    );
+}
+
+/// On SQLite a decimal is sent as the number it is, where SQLite holds
+/// it exactly, and refused where SQLite would round it.
+#[test]
+fn an_sqlite_decimal_is_sent_only_where_sqlite_keeps_every_digit() {
+    let sql = "SELECT total FROM orders WHERE total > ?";
+    for held in ["73.72", "9007199254740993", "100", "-0.05"] {
+        assert!(
+            check_read(Dialect::Sqlite, sql, &[Param::Decimal(held.into())]).is_ok(),
+            "{held}"
+        );
+    }
+    for rounded in ["12345678901234567890.0123456789", "0.12345678901234567890"] {
+        assert_eq!(
+            check_read(Dialect::Sqlite, sql, &[Param::Decimal(rounded.into())]),
+            Err(Refusal::InvalidParams(ParamFault::Inexact(1))),
+            "{rounded}"
+        );
+    }
+    let said = Refusal::InvalidParams(ParamFault::Inexact(1)).to_string();
+    assert!(
+        said.contains("SQLite would lose significant digits"),
+        "{said}"
+    );
+}
+
+/// DuckDB is never sent a decimal, nor a null typed as one, before any
+/// preview or run: an untyped null and a null of another type go.
+#[test]
+fn a_typed_decimal_null_is_refused_on_duckdb_and_sent_elsewhere() {
+    let null = Param::NullOf(Typed::Decimal);
+    let refused = check_read(Dialect::DuckDb, "SELECT ?", std::slice::from_ref(&null));
+    assert!(
+        matches!(
+            refused,
+            Err(Refusal::InvalidParams(ParamFault::Unsupported(1)))
+        ),
+        "{refused:?}"
+    );
+    for sent in [
+        Param::Null,
+        Param::NullOf(Typed::Text),
+        Param::NullOf(Typed::Int),
+    ] {
+        assert!(check_read(Dialect::DuckDb, "SELECT ?", &[sent]).is_ok());
+    }
+    for dialect in [Dialect::Postgres, Dialect::Sqlite, Dialect::BigQuery] {
+        let one = match dialect {
+            Dialect::Postgres => "SELECT $1",
+            Dialect::Sqlite | Dialect::BigQuery | Dialect::MySql | Dialect::DuckDb => "SELECT ?",
+        };
+        assert!(
+            check_read(dialect, one, std::slice::from_ref(&null)).is_ok(),
+            "{dialect:?}"
+        );
+    }
+}
+
+/// One parse gives the count and each placeholder's cast: the saved
+/// query's types are checked against it with no second.
+#[test]
+fn the_analysis_carries_each_placeholders_cast() {
+    let analysis = analysed(
+        Dialect::MySql,
+        "SELECT id FROM orders WHERE total = CAST(? AS DECIMAL(10,2)) AND id = ?",
+    )
+    .unwrap();
+    assert_eq!(analysis.placeholders.count, 2);
+    assert_eq!(
+        placeholders(Dialect::MySql, "SELECT ?, ?").unwrap().count,
+        2
+    );
+    assert!(analysis.typed(&[true, false]).is_ok());
+    assert_eq!(
+        analysis.typed(&[false, true]),
+        Err(Refusal::InvalidParams(ParamFault::DecimalNotCast(2)))
+    );
+}

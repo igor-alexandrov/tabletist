@@ -84,6 +84,9 @@ pub fn compare(
             continue;
         }
         let mut changed = granted.clone();
+        // The grant keeps the level the files ask for where it is lower,
+        // so that it cannot write back a level the `Lower` above took away.
+        changed.level = asked.min(granted.level);
         // What the person's settings hide and mask, taken where it guards
         // more; where it guards less it is held, and stays as approved.
         let person = Guard::of(&Source {
@@ -102,10 +105,18 @@ pub fn compare(
                 rows: saved.agents.rows,
                 timeout_secs: saved.agents.timeout_secs,
             });
-        } else if now.limits != granted.limits {
-            changed.limits = now.limits;
         }
-        if changed != *granted {
+        // Each limit that is lower is taken at once, even where the other
+        // one is raised and held: a later return to the approved value is
+        // then a raise, and is held too.
+        changed.limits = Limits {
+            rows: now.limits.rows.min(granted.limits.rows),
+            timeout_ms: now.limits.timeout_ms.min(granted.limits.timeout_ms),
+        };
+        // A level lowered alone is the `Lower` above: a grant is written
+        // only where the guards or limits change too, and then it carries
+        // the lowered level, so neither edit undoes the other.
+        if changed.guards != granted.guards || changed.limits != granted.limits {
             edits.push(Edit::Grant {
                 connection: id.clone(),
                 granted: Box::new(changed),

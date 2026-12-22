@@ -794,3 +794,156 @@ async fn status_counts_a_published_connection_from_revision_three_only() {
         );
     }
 }
+
+/// A Read connection says it runs published queries only while it has
+/// one: with none it is told as it always was.
+#[tokio::test]
+async fn a_read_connection_offers_queries_only_while_it_has_a_publication() {
+    let shop = Shop::new();
+    shop.unlist(SHOP);
+    let monthly = monthly(&shop).await;
+    for (operations, queries) in [(Vec::new(), None), (vec![monthly], Some(true))] {
+        shop.offer(SHOP, &shop.bookshop(), Level::Read, operations);
+        let Ok(Response::Connections { connections, .. }) =
+            ask(&shop, &Request::Connections, 3).await
+        else {
+            panic!()
+        };
+        let entry = connections.iter().find(|c| c.name == SHOP).unwrap();
+        assert_eq!(entry.capabilities.queries, queries, "connections");
+        let capabilities = Request::Capabilities {
+            connection: SHOP.into(),
+        };
+        let Ok(Response::Capabilities { connection }) = ask(&shop, &capabilities, 3).await else {
+            panic!()
+        };
+        assert_eq!(connection.capabilities.queries, queries, "capabilities");
+    }
+}
+
+/// A command-line session that runs a published query works on its
+/// connection from the moment the call comes: a long run shows where it
+/// is, though the connection is offered for its published queries only.
+#[tokio::test]
+async fn a_session_running_a_published_query_shows_its_connection_the_while() {
+    let (shop, _) = offering(Level::Published).await;
+    let slow = shop::slow(6);
+    let mut long = approved("long", "ab", 1, &slow, Vec::new(), Vec::new(), Vec::new());
+    long.limits.timeout = Duration::from_millis(1_500);
+    shop.publications(SHOP, vec![long.clone()]);
+    shop.without_the_databases_timeout();
+    let id = tabletist_access::published::published_only(&shop, SHOP)
+        .unwrap()
+        .listed
+        .id;
+    let (server, _log) = service(&shop);
+    let token = &long.publication;
+    let request =
+        format!(r#"{{"op":"run","connection":"{SHOP}","query":"long","publication":"{token}"}}"#);
+    let running = tokio::spawn({
+        let server = server.clone();
+        async move { line(&server, request.as_bytes(), 3).await }
+    });
+    while shop.reads_begun() == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let sessions = server.open_sessions();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].connections, [id]);
+    running.await.unwrap();
+}
+
+/// A decimal on SQLite runs as the number it is, in an aggregate too, and
+/// one SQLite would round is refused by its parameter's name, never its
+/// value, and nothing runs.
+#[tokio::test]
+async fn a_decimal_runs_as_its_number_on_sqlite_or_is_refused_unrounded() {
+    let (shop, _) = offering(Level::Published).await;
+    let amount = Parameter {
+        name: "amount".into(),
+        kind: ParamType::Decimal,
+        description: String::new(),
+        nullable: false,
+        choices: None,
+    };
+    let sql = "SELECT customer_id FROM orders GROUP BY customer_id \
+               HAVING sum(total) > ? ORDER BY customer_id";
+    let columns = columns_of(&shop, sql, vec![Param::Decimal("100".into())]).await;
+    let over = approved("over", "ac", 1, sql, vec![amount], vec![0], columns);
+    shop.publications(SHOP, vec![over.clone()]);
+    let run = |value: &str| {
+        Request::Run(RunAsked {
+            connection: SHOP.into(),
+            query: "over".into(),
+            publication: over.publication.clone(),
+            values: Values([("amount".to_owned(), Given::Text(value.into()))].into()),
+            asked: Asked::default(),
+        })
+    };
+    let Ok(Response::Ran { rows, .. }) = ask(&shop, &run("100"), 3).await else {
+        panic!()
+    };
+    assert!(!rows.rows.is_empty(), "customers who spent over 100");
+    let begun = shop.reads_begun();
+    let digits = "12345678901234567890.0123456789";
+    let said = refused(ask(&shop, &run(digits), 3).await);
+    assert_eq!(said.code, code::INVALID_PARAMS, "{}", said.message);
+    assert!(said.message.contains("amount"), "{}", said.message);
+    assert!(!said.message.contains(digits), "{}", said.message);
+    assert_eq!(shop.reads_begun(), begun, "nothing ran for it");
+}
+
+/// A connection that offers only its published queries says `queries`
+/// only while it has one: with none, then one, then none again, it stays
+/// `published`, offers nothing else, and tells nothing of its schema.
+#[tokio::test]
+async fn a_published_connection_offers_queries_only_while_it_has_a_publication() {
+    let shop = Shop::new();
+    shop.unlist(SHOP);
+    let monthly = monthly(&shop).await;
+    for (operations, queries) in [
+        (Vec::new(), None),
+        (vec![monthly], Some(true)),
+        (Vec::new(), None),
+    ] {
+        shop.offer(SHOP, &shop.bookshop(), Level::Published, operations);
+        let Ok(Response::Connections {
+            connections,
+            published,
+        }) = ask(&shop, &Request::Connections, 3).await
+        else {
+            panic!()
+        };
+        assert!(connections.iter().all(|c| c.name != SHOP));
+        let entry = published.iter().find(|c| c.name == SHOP).unwrap();
+        let capabilities = Request::Capabilities {
+            connection: SHOP.into(),
+        };
+        let Ok(Response::Offered { connection }) = ask(&shop, &capabilities, 3).await else {
+            panic!()
+        };
+        for (info, said) in [(entry, "connections"), (&connection, "capabilities")] {
+            assert_eq!(info.access, "published", "{said}");
+            assert_eq!(info.capabilities.queries, queries, "{said}");
+            let can = &info.capabilities;
+            assert!(
+                !(can.list_schemas
+                    || can.list_tables
+                    || can.describe_tables
+                    || can.query
+                    || can.parameters
+                    || can.explain
+                    || can.write),
+                "{said}"
+            );
+        }
+        // Its schema stays its own, with a publication or without.
+        let schemas = Request::Schemas {
+            connection: SHOP.into(),
+        };
+        assert_eq!(
+            refused(ask(&shop, &schemas, 3).await).code,
+            code::OPERATIONS_ONLY
+        );
+    }
+}

@@ -1,8 +1,8 @@
 //! The connection editor's Agents part: what agents may do on the
-//! connection (Off or Read), the tables they may not read, the columns
-//! whose values they get masked, how many rows an answer holds, and how
-//! long a statement may run. The boards' rows but the third level, which
-//! comes with writes. A Files connection keeps no hidden tables and no
+//! connection (Off, Published queries or Read), the tables they may not
+//! read, the columns whose values they get masked, how many rows an
+//! answer holds, and how long a statement may run. The boards' rows but
+//! the third level, which comes with writes. A Files connection keeps no hidden tables and no
 //! masked columns: its part has the access, the rows and the timeout.
 
 use egui::{Align, CornerRadius, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2};

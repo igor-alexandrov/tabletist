@@ -43,6 +43,79 @@ pub fn decimal(text: &str) -> Option<String> {
     Some(canonical)
 }
 
+/// A decimal in [`decimal`]'s form as SQLite is sent it, without losing a
+/// significant digit: a 64-bit integer, exact, or else the binary double
+/// whose shortest decimal writing is the decimal's own digits. A double is
+/// a binary approximation: `176.25` and `1e20` are held exactly, but
+/// `73.72` and `0.1` are the nearest binary fractions, which only read back
+/// as those digits. SQLite compares and adds them as doubles, so a sum of
+/// amounts may differ from its written total in its last bits. `None` for
+/// one whose digits no double reads back as: SQLite has no decimal type,
+/// and a NUMERIC column keeps a number as one of these two.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SqliteNumber {
+    Integer(i64),
+    Real(f64),
+}
+
+/// The decimal `canonical` as SQLite is sent it, where no significant
+/// digit is lost ([`SqliteNumber`]).
+pub fn sqlite_number(canonical: &str) -> Option<SqliteNumber> {
+    let (whole, fraction) = canonical.split_once('.').unwrap_or((canonical, ""));
+    // A whole number, its fraction zeros or none: an integer, where it
+    // fits one.
+    if fraction.bytes().all(|byte| byte == b'0')
+        && let Ok(integer) = whole.parse::<i64>()
+    {
+        return Some(SqliteNumber::Integer(integer));
+    }
+    let real = canonical
+        .parse::<f64>()
+        .ok()
+        .filter(|real| real.is_finite())?;
+    // Rust writes a double in its shortest form that reads back as it, with
+    // no exponent: the same digits mean nothing was rounded.
+    (trimmed(&real.to_string()) == trimmed(canonical)).then_some(SqliteNumber::Real(real))
+}
+
+/// A decimal's digits without the zeros that end its fraction, nor a point
+/// left with nothing after it, nor the minus of a zero.
+fn trimmed(text: &str) -> String {
+    let (negative, unsigned) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let unsigned = match unsigned.split_once('.') {
+        Some((whole, fraction)) => match fraction.trim_end_matches('0') {
+            "" => whole.to_owned(),
+            fraction => format!("{whole}.{fraction}"),
+        },
+        None => unsigned.to_owned(),
+    };
+    let unsigned = match unsigned.trim_start_matches('0') {
+        "" => "0".to_owned(),
+        rest if rest.starts_with('.') => format!("0{rest}"),
+        rest => rest.to_owned(),
+    };
+    match negative && unsigned != "0" {
+        true => format!("-{unsigned}"),
+        false => unsigned,
+    }
+}
+
+/// Whether a decimal in [`decimal`]'s form is held by `DECIMAL(precision,
+/// scale)` as it is: at most `precision - scale` digits before the point,
+/// and at most `scale` after it but for zeros that end it. A cast to one
+/// that does not hold it would round it, or clip it to its largest value.
+pub fn fits(canonical: &str, precision: u32, scale: u32) -> bool {
+    let unsigned = canonical.strip_prefix('-').unwrap_or(canonical);
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let whole = whole.trim_start_matches('0').len();
+    let fraction = fraction.trim_end_matches('0').len();
+    let (precision, scale) = (precision as usize, scale as usize);
+    scale <= precision && whole <= precision - scale && fraction <= scale
+}
+
 /// `YYYY-MM-DD`, a day the calendar has, from year 1 to 9999.
 pub fn date(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
@@ -145,6 +218,61 @@ pub fn micros_since_epoch(canonical: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_decimal_is_an_sqlite_number_only_where_it_keeps_every_digit() {
+        use SqliteNumber::{Integer, Real};
+        for (text, held) in [
+            ("0", Some(Integer(0))),
+            ("100", Some(Integer(100))),
+            ("100.000", Some(Integer(100))),
+            ("-42", Some(Integer(-42))),
+            ("9223372036854775807", Some(Integer(i64::MAX))),
+            ("-9223372036854775808", Some(Integer(i64::MIN))),
+            // Two neighbours past what a double tells apart: each itself.
+            ("9007199254740992", Some(Integer(9_007_199_254_740_992))),
+            ("9007199254740993", Some(Integer(9_007_199_254_740_993))),
+            // Common amounts: the double whose shortest writing they are.
+            ("73.72", Some(Real(73.72))),
+            ("19.99", Some(Real(19.99))),
+            ("0.1", Some(Real(0.1))),
+            ("-0.05", Some(Real(-0.05))),
+            ("176.250", Some(Real(176.25))),
+            ("123456789012.345", Some(Real(123_456_789_012.345))),
+            // A whole number past an integer that a double writes as it is.
+            ("100000000000000000000", Some(Real(1e20))),
+            // Rounded either way: refused.
+            ("9223372036854775808", None),
+            ("12345678901234567890.0123456789", None),
+            ("0.12345678901234567890", None),
+            ("9007199254740993.5", None),
+        ] {
+            assert_eq!(sqlite_number(text), held, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_decimal_fits_a_decimal_type_only_without_rounding() {
+        for (text, precision, scale, fits_it) in [
+            ("12345678901234567890.0123456789", 30, 10, true),
+            ("12345678901234567890.01234567891", 30, 10, false),
+            ("123456789012345678901.0123456789", 30, 10, false),
+            ("176.25", 10, 2, true),
+            ("176.250", 10, 2, true),
+            ("176.255", 10, 2, false),
+            ("-99999999.99", 10, 2, true),
+            ("100000000", 10, 2, false),
+            ("0.5", 1, 0, false),
+            ("7", 1, 0, true),
+            ("0", 5, 5, true),
+        ] {
+            assert_eq!(
+                fits(text, precision, scale),
+                fits_it,
+                "{text} {precision},{scale}"
+            );
+        }
+    }
 
     #[test]
     fn days_and_micros_count_from_the_epoch() {

@@ -1021,7 +1021,7 @@ fn read_only<T>(
 /// A value an agent sent, as DuckDB binds it.
 fn bound(param: &Param) -> duckdb::types::Value {
     match param {
-        Param::Null => duckdb::types::Value::Null,
+        Param::Null | Param::NullOf(_) => duckdb::types::Value::Null,
         Param::Bool(flag) => duckdb::types::Value::Boolean(*flag),
         Param::Int(number) => duckdb::types::Value::BigInt(*number),
         Param::Float(number) => duckdb::types::Value::Double(*number),

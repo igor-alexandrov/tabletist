@@ -398,7 +398,8 @@ pub enum Command {
         /// The names the line offers.
         keep: crate::source_names::Keep,
     },
-    /// Signals `done` once every save sent before it is on disk.
+    /// Signals `done` once every save sent before it is on disk, and every
+    /// library, description and approval command sent before it is done.
     Flush {
         done: mpsc::Sender<()>,
     },
@@ -1303,7 +1304,7 @@ impl Backend {
         let (done, flushed) = mpsc::channel();
         self.send(Command::Flush { done });
         if flushed.recv_timeout(timeout).is_err() {
-            log::error!("state files were still being saved at exit");
+            log::error!("state files or stored changes were still being saved at exit");
         }
     }
 
@@ -1639,6 +1640,10 @@ struct Ready {
 #[derive(Clone, Default)]
 struct Saves {
     pending: Arc<Mutex<HashMap<PathBuf, Option<StateFile>>>>,
+    /// The library, description and approval commands still running
+    /// (`stored::handle`): a flush waits for them too, so quitting right
+    /// after a save or an approval keeps it.
+    stored: Arc<std::sync::atomic::AtomicUsize>,
     /// Woken whenever a writer finishes.
     idle: Arc<tokio::sync::Notify>,
     settings_written: Written,
@@ -1705,17 +1710,39 @@ impl Saves {
         self.idle.notify_waiters();
     }
 
-    /// Resolves once no file is being written.
+    /// Counts a stored command as running until the guard drops.
+    fn running(&self) -> StoredRunning {
+        self.stored
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        StoredRunning(self.clone())
+    }
+
+    /// Resolves once no file is being written and no stored command runs.
     async fn flushed(self) {
         loop {
             // Registered before the check, so a writer finishing in between
             // still wakes it.
             let idle = self.idle.notified();
-            if lock(&self.pending).is_empty() {
+            if lock(&self.pending).is_empty()
+                && self.stored.load(std::sync::atomic::Ordering::SeqCst) == 0
+            {
                 return;
             }
             idle.await;
         }
+    }
+}
+
+/// A stored command running: counted by [`Saves::flushed`] until dropped,
+/// on its end or its panic.
+struct StoredRunning(Saves);
+
+impl Drop for StoredRunning {
+    fn drop(&mut self) {
+        self.0
+            .stored
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        self.0.idle.notify_waiters();
     }
 }
 
@@ -3056,7 +3083,9 @@ impl Worker {
             Command::Assistant(command) => {
                 assistant::handle(command, &self.keyring, &self.asks, &self.outbox);
             }
-            Command::Stored(command) => stored::handle(command, &self.keyring, &self.outbox),
+            Command::Stored(command) => {
+                stored::handle(command, &self.keyring, &self.saves, &self.outbox);
+            }
             Command::Library(command) => {
                 library::handle(command, &self.library, &self.keyring, &self.outbox);
             }
@@ -6056,6 +6085,19 @@ mod tests {
             assert_eq!(sent_at(&sent, start), [0]);
             assert!(lock(&running).skip.contains(&RequestId(3)));
         });
+    }
+
+    #[tokio::test]
+    async fn a_flush_waits_for_a_stored_command_still_running() {
+        let saves = Saves::default();
+        let running = saves.running();
+        let flushed = tokio::spawn(saves.clone().flushed());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!flushed.is_finished(), "flushed with a command running");
+        drop(running);
+        tokio::time::timeout(WAIT, flushed).await.unwrap().unwrap();
+        // Nothing running: at once.
+        tokio::time::timeout(WAIT, saves.flushed()).await.unwrap();
     }
 
     #[tokio::test]

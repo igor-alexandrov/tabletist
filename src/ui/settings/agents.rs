@@ -425,7 +425,7 @@ fn access(ui: &mut Ui, skin: &Skin, actions: &mut Vec<Action>) {
     let said = Text::one(
         look,
         TextRole::Secondary,
-        &skin.say(msgid("Every connection has an Agents section: Off or Read, with limits on rows and time. New connections start Off.")),
+        &skin.say(msgid("Every connection has an Agents section: Off, Published queries or Read, with limits on rows and time. New connections start Off.")),
         palette.dim,
     )
     .wrap(words)

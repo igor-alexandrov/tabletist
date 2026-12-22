@@ -178,6 +178,9 @@ pub fn refit(
 /// The form that saves a query, or edits what is not its SQL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryDetails {
+    /// This form's own id, never another's: an answer sent for a form is
+    /// taken only while that form is the one open.
+    pub form: u64,
     pub tab: crate::model::ConnTabId,
     pub connection: ConnectionId,
     pub database: Option<String>,
@@ -250,6 +253,21 @@ pub struct FieldValue {
 }
 
 impl FieldValue {
+    /// The form's values as it opens: empty, but a Boolean's, which is
+    /// unticked, `false`, as its box shows it.
+    pub fn fresh(parameters: &[tabletist_access::contract::Parameter]) -> Vec<Self> {
+        parameters
+            .iter()
+            .map(|parameter| Self {
+                text: match parameter.kind {
+                    tabletist_access::contract::ParamType::Boolean => "false".into(),
+                    _ => String::new(),
+                },
+                null: false,
+            })
+            .collect()
+    }
+
     pub fn given(&self) -> Given {
         match self.null {
             true => Given::Json(serde_json::Value::Null),
@@ -421,6 +439,7 @@ mod tests {
 
     fn form(dialect: Dialect, params: &[&str], slots: &[usize]) -> QueryDetails {
         QueryDetails {
+            form: 1,
             tab: crate::model::ConnTabId(1),
             connection: ConnectionId("conn".into()),
             database: None,

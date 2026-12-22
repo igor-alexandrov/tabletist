@@ -1396,6 +1396,34 @@ and a semantic model of the data.
       will see:** holds what `QueryInfo` gives, and a line says Ask is
       given the same but the columns. The pages say the same
       (`the_placeholder_mapping_stands_beside_the_sql_not_under_what_programs_see`).
+41. PR #500 review, round A (grants, target identity, durability):
+    - `tabletist run --revision N` alone is refused `invalid_arguments`
+      (exit 2) before anything is read or asked; `--revision` is taken
+      only beside `--publication`. Revision counters live in the
+      approvals file, which a lost or restored record counts again from
+      an older number, so a number could name another publication with
+      other SQL. The token is the pin; a run with no pin still takes
+      what `inspect` names in force
+      (`a_revision_pins_a_run_only_beside_its_publication_token`,
+      `a_pin_that_is_not_the_publication_in_force_runs_nothing`).
+    - A SQLite file named by a relative path has no target
+      (`TargetError::Relative`): never approved, and a grant made before
+      is held. The review says to give its full path.
+    - A save that lowers the level and a limit together keeps both
+      lowered, and each lower limit is taken even where the other is
+      raised and held.
+    - The review shows the whole SSH route: user, host, port, how it
+      signs in (a key file by its path) and where its secret comes from.
+    - Sharing a description and Ask refuse a target with an attachment
+      no saved connection backs, and sharing refuses while the tab
+      reached the connection as it was before a change (its shapes are
+      of the old target). Publish compares the attachments programs
+      reach, the query's place and the dialect's guards again.
+    - A read that leaves the anchor unknown stops automatic rereads
+      until the next approval; a withdrawal a lasting write carried is
+      not laid over that write again. A flush waits for library,
+      description and approval commands still running, and quitting
+      sends what approvals waited behind them.
 
 ## As built: coverage of the gates
 

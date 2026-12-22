@@ -29,7 +29,10 @@ it:
 - its **parameters**, made from the statement's placeholders.
 
 The query opens in a SQL editor of its own, with a bar over it: its name,
-where it stands, and its buttons. The editor and its keys are the
+where it stands, and its buttons. Where the editor held only that
+statement, it is that editor. Where it held more, a script, or you changed
+it while the save was on its way, the query opens in a new editor and the
+script stays as it was. The editor and its keys are the
 ordinary editor's, and the editor's text is the query's SQL.
 :look[In this tab Cmd/Ctrl+Shift+S saves it (Ctrl+Alt+S in the Omarchy look).]{all}:look[In this tab :key[Mod+Shift+S] saves it.]{mac win linux}:look[In this tab :key[Ctrl+Alt+S] saves it.]{omarchy}
 
@@ -46,7 +49,7 @@ query is not what was published.
 | **Run…** | The typed form, to run it with values: [below](#run-a-saved-query) |
 | **Publish…**, **Review changes…** | The review before programs may run it: [below](#publish) |
 | **Duplicate…** | A copy under another name |
-| **Delete…** | Deletes it, once you answer, and withdraws its publication first |
+| **Delete…** | Deletes it, once you answer, and withdraws its publication first. Where another version was saved since you opened it, Tabletist asks again: **Delete it** as it is now, or **Keep theirs** |
 | **Unpublish** | Withdraws the publication: programs can no longer run it |
 
 A query is kept for the database it was written on. One saved while the
@@ -96,7 +99,7 @@ value is checked against it before anything runs:
 | --- | --- | --- |
 | `text` | Any text without a NUL, at most 10,000 characters | May have **choices**: the values it may take, and no others |
 | `integer` | A whole number within 64 bits: `42`, or `"42"` | |
-| `decimal` | A string of digits with an optional point: `"170.92"`, at most 38 digits | A JSON number is refused, since it may have lost digits already. Not offered on Files connections in this version |
+| `decimal` | A string of digits with an optional point: `"170.92"`, at most 38 digits | A JSON number is refused, since it may have lost digits already. Compared exactly, or refused: see [below](#how-a-value-reaches-the-database). Not offered on Files connections in this version |
 | `boolean` | `true` or `false` | |
 | `date` | A real date, `YYYY-MM-DD`: `2026-12-01` | `2026-02-30` is refused |
 | `timestamp` | `YYYY-MM-DD HH:MM[:SS[.ffffff]]`, or with a `T`, and no zone | A zone is refused |
@@ -113,13 +116,35 @@ A `text` parameter's choices are set in
 Each value is checked in its type's one form first. Then:
 
 - on **PostgreSQL** every value is sent as that text, and on **MySQL**,
-  **MariaDB** and **SQLite** every value but an `integer` or a
-  `boolean`, which go as numbers. The database reads it as the type the
+  **MariaDB** and **SQLite** every value but an `integer`, a `boolean`
+  or an SQLite `decimal`, which go as numbers. The database reads it as the type the
   statement gives it: the column it is compared with, or a cast. Where nothing gives it
   one, as in `SELECT $1`, cast it: `$1::date` on PostgreSQL,
   `CAST(? AS DATE)` on MySQL and MariaDB, `date(?)` on SQLite. SQLite
   compares dates as text, so a date column it stores as `YYYY-MM-DD`
   text compares as dates do;
+- on **MySQL** and **MariaDB** a `decimal`'s placeholder is written
+  `CAST(? AS DECIMAL(p,s))`, with the precision and scale it is compared
+  at: `WHERE total = CAST(? AS DECIMAL(10,2))`. MariaDB compares a
+  `DECIMAL` with text as two floating-point numbers, so
+  `12345678901234567890.0123456789` would find
+  `12345678901234567890.0123456788` too. A query with a bare `?` for a
+  decimal is not saved, and a value with more digits than the cast
+  holds is refused, `invalid_params`, never rounded;
+- on **SQLite**, which has no decimal type, a `decimal` is sent as a
+  number: an `INTEGER` when it is whole and within 64 bits
+  (`9007199254740993` stays itself), and otherwise a `REAL`, a binary
+  floating-point number. A `REAL` is sent only where its shortest
+  decimal writing is the value's own digits: `176.25` is held exactly,
+  while `73.72` becomes the nearest binary fraction, which reads back as
+  `73.72` but is not exactly it. One whose significant digits no double
+  keeps, such as `12345678901234567890.01`, is refused, `invalid_params`,
+  before anything runs. SQLite compares and adds these values as
+  floating-point numbers, in a column, a `HAVING sum(total) > ?` or a
+  `total * 2 > ?` alike, so a comparison with a sum of amounts can miss
+  by its last bits: `sum(total) = ?` may find nothing. For money compared
+  or added exactly, keep whole minor units (cents) in an `INTEGER`
+  column and pass them as an `integer`;
 - on **Files** (DuckDB) a `date` and a `timestamp` are sent as DuckDB's
   own types, and a `decimal` is not offered;
 - on **BigQuery** a `date`, `timestamp` and `decimal` are sent as
@@ -141,7 +166,10 @@ job is billed as any query is. Either way the statement is checked as a
 program's is, as one that reads, and it keeps to the editor's row limit
 and statement timeout (30 seconds where none is set).
 A connection whose password is asked each time cannot run saved queries
-yet: save its password, or give it a password command.
+yet: save its password, or give it a password command. Where the keyring
+has no password for it, or is locked, the form says so.
+Closing the form, by **Cancel** or Escape, stops a run under way, as
+closing the publish review stops its preview.
 
 Values are never kept. The [History tab](/tabletist/sql-editor/#history)
 notes the run as `-- query monthly_revenue (draft)`, or
@@ -240,13 +268,19 @@ come back as `170.92000000000002`.
 The same query on PostgreSQL is
 `WHERE placed_at >= $1::date AND placed_at < $1::date + interval '1 month'`,
 and on MySQL and MariaDB `WHERE placed_at >= ? AND placed_at < ? + INTERVAL 1 MONTH`.
-Published as revision 3, a program finds it and runs it:
+Published as revision 3, a program finds it, reads its publication token,
+and runs that publication and no other:
 
 ```sh
 tabletist queries "Bookshop · dev"
 tabletist queries "Bookshop · dev" monthly_revenue --format json
-echo '{"month": "2026-12-01"}' | tabletist run "Bookshop · dev" monthly_revenue --params-stdin --revision 3 --format json
+tabletist run "Bookshop · dev" monthly_revenue --params-stdin --publication pub_7Qx2mT9a --format json < month.json
 ```
+
+A run pins a publication by its token, never by its revision number
+alone: `--revision` is taken only beside `--publication`. Revision
+numbers are counted in the approvals file, so a lost or restored file
+can count them again from an older number.
 
 For `2026-12-01` it answers 2 orders and a revenue of `170.92`.
 [Published queries](/tabletist/command-line/#published-queries) has the
@@ -298,6 +332,10 @@ it reads.
 - One statement that reads: no write, no `EXPLAIN`, no several statements.
 - No named placeholders, no zoned timestamps, no arrays.
 - A `decimal` parameter cannot be published on a Files connection yet.
+- On SQLite a `decimal` is a 64-bit integer or a binary double, never an
+  exact decimal: one that would lose significant digits is refused, and
+  sums compare as floating point. On MySQL and MariaDB it needs its
+  `CAST(? AS DECIMAL(p,s))`.
 - A parameter's choices are set in `queries.json`, not in Details….
 - Shell completion does not complete query names.
 - A change to `queries.json` made outside Tabletist is found at the next

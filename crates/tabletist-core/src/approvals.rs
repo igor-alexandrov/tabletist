@@ -422,7 +422,45 @@ pub enum Edit {
     },
 }
 
+/// What an edit is about: two edits of one subject are two intents for
+/// it, the later one the one that holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Touches {
+    Server,
+    /// A connection's grant: granted, lowered or forgotten.
+    Connection(String),
+    /// A query's publication.
+    Query(String),
+    /// A connection's Ask switch.
+    Ask(String),
+    /// A description's sharing with one audience.
+    Shared(String, Subject, Audience),
+}
+
 impl Edit {
+    /// What it is about.
+    pub fn touches(&self) -> Touches {
+        match self {
+            Self::Server(_) => Touches::Server,
+            Self::Grant { connection, .. }
+            | Self::Lower { connection, .. }
+            | Self::Forget { connection } => Touches::Connection(connection.clone()),
+            Self::Publish(publish) => Touches::Query(publish.query.clone()),
+            Self::Unpublish { query } => Touches::Query(query.clone()),
+            Self::Ask { connection, .. } => Touches::Ask(connection.clone()),
+            Self::Share(shared) => Touches::Shared(
+                shared.connection.clone(),
+                shared.subject.clone(),
+                shared.audience,
+            ),
+            Self::Unshare {
+                connection,
+                subject,
+                audience,
+            } => Touches::Shared(connection.clone(), subject.clone(), *audience),
+        }
+    }
+
     /// Whether it only takes away: in force at once, whether or not it
     /// reaches the disk.
     pub fn lowers(&self) -> bool {

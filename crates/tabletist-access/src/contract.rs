@@ -280,7 +280,9 @@ impl Given {
 /// as the placeholder's type, with every digit.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Bound {
-    Null,
+    /// A null of the parameter's type: a database that types its values
+    /// (BigQuery) is sent a null of that type.
+    Null(tabletist_db::agent::Typed),
     Bool(bool),
     Int(i64),
     Text(String),
@@ -293,7 +295,7 @@ pub enum Bound {
 impl fmt::Debug for Bound {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Null => "Null",
+            Self::Null(_) => "Null",
             Self::Bool(_) => "Bool(..)",
             Self::Int(_) => "Int(..)",
             Self::Text(_) => "Text(..)",
@@ -310,7 +312,7 @@ impl Bound {
     pub fn param(self) -> tabletist_db::agent::Param {
         use tabletist_db::agent::Param;
         match self {
-            Self::Null => Param::Null,
+            Self::Null(typed) => Param::NullOf(typed),
             Self::Bool(value) => Param::Bool(value),
             Self::Int(value) => Param::Int(value),
             Self::Text(value) => Param::Text(value),
@@ -408,9 +410,20 @@ pub fn read_value(parameter: &Parameter, given: &Given) -> Result<Bound, Problem
         name: name.clone(),
         kind: parameter.kind.key().to_owned(),
     };
+    use tabletist_db::agent::Typed;
+    // A type this version cannot read takes no value, null neither.
+    let typed = match &parameter.kind {
+        ParamType::Unknown(_) => return Err(Problem::UnknownType(name.clone())),
+        ParamType::Text => Typed::Text,
+        ParamType::Integer => Typed::Int,
+        ParamType::Decimal => Typed::Decimal,
+        ParamType::Boolean => Typed::Bool,
+        ParamType::Date => Typed::Date,
+        ParamType::Timestamp => Typed::Timestamp,
+    };
     if let Given::Json(Json::Null) = given {
         return match parameter.nullable {
-            true => Ok(Bound::Null),
+            true => Ok(Bound::Null(typed)),
             false => Err(Problem::Null(name.clone())),
         };
     }

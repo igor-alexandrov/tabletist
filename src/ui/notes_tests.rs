@@ -302,14 +302,24 @@ fn a_share_form_whose_words_changed_shares_the_new_ones_only_once_looked_at() {
 }
 
 #[test]
-fn a_share_form_whose_connection_moved_shares_only_once_looked_at_again() {
-    let (mut harness, _, _) = sharing_open(Look::macos());
-    let before = open_form(&harness).target.clone();
-    harness.app.connections.connections[0].spec =
-        tabletist_db::ConnectSpec::sqlite("/tmp/elsewhere.db");
-    saved_twice(&mut harness);
-    let shared = &harness.app.approvals.record.descriptions[0];
-    assert_ne!(Some(&shared.target), before.as_ref());
+fn a_share_form_whose_connection_moved_shares_nothing_until_the_tab_reads_it_again() {
+    for look in [Look::macos(), Look::omarchy()] {
+        let (mut harness, _, _) = sharing_open(look);
+        // The saved connection now reaches another file; the tab read its
+        // shape from the old one.
+        harness.app.connections.connections[0].spec =
+            tabletist_db::ConnectSpec::sqlite("/tmp/elsewhere.db");
+        harness.click("Save sharing");
+        harness.click("Save sharing");
+        assert_eq!(
+            open_form(&harness).blocked,
+            Some(crate::descriptions::desk::Blocked::Reopen)
+        );
+        assert!(harness.app.approvals.record.descriptions.is_empty());
+        assert!(harness.has(
+            "This connection changed since this tab opened it. Close the tab and open the connection again, then share."
+        ));
+    }
 }
 
 #[test]
@@ -342,4 +352,73 @@ fn a_table_read_again_marks_an_open_share_form_changed_at_once() {
         open_form(&harness).shape.as_ref().unwrap()[0].columns.len(),
         3
     );
+}
+
+/// A save's answer goes to the form that sent it: one closed and another
+/// opened meanwhile stays open with what is typed in it, and says nothing
+/// of the other's save.
+#[test]
+fn a_description_saved_late_leaves_the_form_opened_since_alone() {
+    for look in [Look::macos(), Look::omarchy()] {
+        let (mut harness, tab, id) = publishers_in(look);
+        // Answers held until the test gives them.
+        let mut anchor = harness.app.backend.anchor.take().unwrap();
+        harness.click("Describe table…");
+        let Some(Dialog::Describe(form)) = &mut harness.app.dialog else {
+            panic!("{:?}", harness.app.dialog);
+        };
+        form.text = "Who prints the books.".into();
+        harness.click("Save");
+        // Still open while the save is on its way; closed, and another
+        // opened.
+        harness.app.apply(Action::CloseDialog);
+        harness.app.apply(Action::DescribeColumn {
+            tab,
+            id,
+            column: "name".into(),
+        });
+        let Some(Dialog::Describe(form)) = &mut harness.app.dialog else {
+            panic!("{:?}", harness.app.dialog);
+        };
+        form.text = "The imprint, half typed".into();
+        for event in harness.app.backend.answer_stored(&mut anchor) {
+            harness.app.apply(Action::Backend(event));
+        }
+        harness.settle();
+        let Some(Dialog::Describe(form)) = &harness.app.dialog else {
+            panic!("{} closed: {:?}", look.name, harness.app.dialog);
+        };
+        assert_eq!(form.text, "The imprint, half typed", "{}", look.name);
+        assert_eq!(form.message, None, "{}", look.name);
+        // The first one was saved all the same.
+        harness.app.backend.anchor = Some(anchor);
+        harness.app.apply(Action::CloseDialog);
+        assert!(harness.has("Who prints the books."), "{}", look.name);
+    }
+}
+
+/// Long words scroll in the share form: its buttons stay on screen.
+#[test]
+fn the_share_form_keeps_its_buttons_on_screen_under_long_words() {
+    for look in [Look::macos(), Look::omarchy()] {
+        let (mut harness, _, _) = publishers_in(look);
+        harness.click("Describe table…");
+        // Within the 2,000 characters a description may have, and taller
+        // than the window.
+        let long = (1..=60)
+            .map(|n| format!("Line {n}."))
+            .collect::<Vec<_>>()
+            .join("\n");
+        write(&mut harness, &long);
+        harness.click("Share the table's description");
+        let tree = harness.settle();
+        let screen = harness.ctx.content_rect();
+        for button in ["Save sharing", "Cancel"] {
+            let at = crate::testing::bounds(&tree, button, Role::Button)
+                .unwrap_or_else(|| panic!("{} {button}", look.name));
+            assert!(screen.contains_rect(at), "{} {button} {at:?}", look.name);
+        }
+        share(&mut harness, true, false);
+        assert_eq!(shared(&harness, Audience::Programs), 1, "{}", look.name);
+    }
 }

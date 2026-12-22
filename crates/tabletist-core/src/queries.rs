@@ -140,13 +140,30 @@ impl Query {
     /// own ([`tabletist_db::agent::placeholders`]).
     pub fn check_statement(&self, dialect: tabletist_db::Dialect) -> Result<(), Invalid> {
         self.check()?;
-        let found = tabletist_db::agent::placeholders(dialect, &self.sql)
+        // Parsed once: its count, and the casts its types are checked
+        // against below.
+        let analysis = tabletist_db::agent::analysed(dialect, &self.sql)
             .map_err(|refusal| Invalid::Statement(refusal.to_string()))?;
+        let found = analysis.placeholders;
         if found.explains {
             return Err(Invalid::Explains);
         }
         contract::check_contract(&self.parameters, &self.slots, found.count)
-            .map_err(|fault| Invalid::Contract(fault.to_string()))
+            .map_err(|fault| Invalid::Contract(fault.to_string()))?;
+        // A decimal's placeholders as its engine needs them: cast to a
+        // DECIMAL on MySQL and MariaDB, none on Files.
+        let decimals: Vec<bool> = self
+            .slots
+            .iter()
+            .map(|slot| {
+                self.parameters
+                    .get(*slot)
+                    .is_some_and(|parameter| parameter.kind == contract::ParamType::Decimal)
+            })
+            .collect();
+        analysis
+            .typed(&decimals)
+            .map_err(|refusal| Invalid::Statement(refusal.to_string()))
     }
 }
 

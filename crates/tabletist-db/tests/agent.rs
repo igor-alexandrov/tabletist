@@ -10,8 +10,8 @@
 use std::time::{Duration, Instant};
 
 use tabletist_db::agent::{
-    self, Answer, By, ColumnName, Limits, MaskedUse, Param, Refusal, Source, Sources, TableName,
-    Tables,
+    self, Answer, By, ColumnName, Limits, MaskedUse, Param, ParamFault, Refusal, Source, Sources,
+    TableName, Tables,
 };
 use tabletist_db::{
     Access, ConnectSpec, Connection, Dialect, Error, HostKeys, ScriptMode, Secrets,
@@ -1010,7 +1010,9 @@ fn written(dialect: Dialect) -> Written {
                       WHERE placed_at >= ? AND placed_at < ? + INTERVAL 1 MONTH",
             month_slots: 2,
             exact_sums: true,
-            priced: "SELECT id FROM orders WHERE total = ?",
+            // A decimal's placeholder is cast to the DECIMAL it is compared
+            // at: MariaDB compares a DECIMAL with a string as doubles.
+            priced: "SELECT id FROM orders WHERE total = CAST(? AS DECIMAL(10,2))",
             placed: "SELECT id FROM orders WHERE placed_at = ?",
             named: "SELECT count(*) FROM customers WHERE name = ?",
             a_date: "SELECT CAST(? AS DATE) + INTERVAL 1 DAY = DATE '2026-12-02'",
@@ -1129,11 +1131,149 @@ async fn a_published_query_binds_its_typed_values(connection: &Connection, on: &
     the_bookshop_is_stocked(connection, on).await;
 }
 
+/// What a decimal parameter finds is what its every digit says: two
+/// neighbours a double cannot tell apart, above the integers a double
+/// holds and past them, are two values on every engine; on SQLite, which
+/// has no exact decimal, a value it would round is refused, and the rest
+/// compare as numbers in aggregates and expressions too, as literals do.
+async fn a_decimal_is_compared_exactly_or_refused(connection: &Connection, on: &str) {
+    let dialect = sql_dialect(connection);
+    let decimal = |text: &str| vec![Param::Decimal(text.into())];
+    let one = |rows: Vec<Vec<Value>>| -> String {
+        assert_eq!(rows.len(), 1, "{on}");
+        said(&rows[0][0])
+    };
+    // Each of a pair compared with the first: only it is equal.
+    let pairs: [(&str, &str, &str); 2] = match dialect {
+        Dialect::Postgres => [
+            (
+                "SELECT ('12345678901234567890.0123456788'::numeric = $1)::int",
+                "12345678901234567890.0123456788",
+                "12345678901234567890.0123456789",
+            ),
+            (
+                "SELECT (9007199254740993::numeric = $1)::int",
+                "9007199254740993",
+                "9007199254740992",
+            ),
+        ],
+        Dialect::MySql => [
+            (
+                "SELECT CAST('12345678901234567890.0123456788' AS DECIMAL(30,10)) \
+                 = CAST(? AS DECIMAL(30,10))",
+                "12345678901234567890.0123456788",
+                "12345678901234567890.0123456789",
+            ),
+            (
+                "SELECT CAST('9007199254740993' AS DECIMAL(20,0)) = CAST(? AS DECIMAL(20,0))",
+                "9007199254740993",
+                "9007199254740992",
+            ),
+        ],
+        Dialect::Sqlite => [
+            (
+                "SELECT 9007199254740993 = ?",
+                "9007199254740993",
+                "9007199254740992",
+            ),
+            (
+                "SELECT 9007199254740992.0 + 0 < ?",
+                "9007199254740993",
+                "9007199254740992",
+            ),
+        ],
+        Dialect::BigQuery | Dialect::DuckDb => unreachable!("{dialect:?}"),
+    };
+    for (sql, equal, neighbour) in pairs {
+        let equal = one(read(connection, sql, &decimal(equal), on).await);
+        let neighbour = one(read(connection, sql, &decimal(neighbour), on).await);
+        assert!(
+            matches!(equal.as_str(), "1" | "true") && matches!(neighbour.as_str(), "0" | "false"),
+            "{on}: {sql}: {equal} / {neighbour}"
+        );
+    }
+    match dialect {
+        Dialect::MySql => {
+            // A decimal whose placeholder is not cast: refused, not
+            // compared as a double.
+            let bare = agent::check_read(
+                dialect,
+                "SELECT count(*) FROM orders WHERE total = ?",
+                &decimal("176.25"),
+            );
+            assert_eq!(
+                bare,
+                Err(Refusal::InvalidParams(ParamFault::DecimalNotCast(1))),
+                "{on}"
+            );
+            // Nor one the cast would round.
+            let rounded = agent::check_read(dialect, written(dialect).priced, &decimal("176.255"));
+            assert_eq!(
+                rounded,
+                Err(Refusal::InvalidParams(ParamFault::DecimalDoesNotFit {
+                    position: 1,
+                    precision: 10,
+                    scale: 2
+                })),
+                "{on}"
+            );
+        }
+        Dialect::Sqlite => {
+            // An aggregate and an expression have no affinity: the value is
+            // compared as the number it is, as a literal is.
+            for (with_param, with_literal, value) in [
+                (
+                    "SELECT customer_id FROM orders GROUP BY customer_id \
+                     HAVING sum(total) > ? ORDER BY customer_id",
+                    "SELECT customer_id FROM orders GROUP BY customer_id \
+                     HAVING sum(total) > 100 ORDER BY customer_id",
+                    "100",
+                ),
+                (
+                    "SELECT id FROM orders WHERE total * 2 > ? ORDER BY id",
+                    "SELECT id FROM orders WHERE total * 2 > 300.5 ORDER BY id",
+                    "300.5",
+                ),
+                (
+                    "SELECT id FROM orders WHERE total + 0 = ? ORDER BY id",
+                    "SELECT id FROM orders WHERE total + 0 = 176.25 ORDER BY id",
+                    "176.25",
+                ),
+                (
+                    "SELECT id FROM orders WHERE total = ? ORDER BY id",
+                    "SELECT id FROM orders WHERE total = 94.19 ORDER BY id",
+                    "94.190",
+                ),
+            ] {
+                let by_param = read(connection, with_param, &decimal(value), on).await;
+                let by_literal = read(connection, with_literal, &[], on).await;
+                assert!(!by_literal.is_empty(), "{on}: {with_literal}");
+                assert_eq!(by_param, by_literal, "{on}: {with_param}");
+            }
+            // A decimal SQLite would round: refused, never sent rounded.
+            for rounded in ["12345678901234567890.0123456789", "0.12345678901234567890"] {
+                let refused = agent::check_read(
+                    dialect,
+                    "SELECT count(*) FROM orders WHERE total = ?",
+                    &decimal(rounded),
+                );
+                assert_eq!(
+                    refused,
+                    Err(Refusal::InvalidParams(ParamFault::Inexact(1))),
+                    "{on}"
+                );
+            }
+        }
+        Dialect::Postgres | Dialect::BigQuery | Dialect::DuckDb => {}
+    }
+}
+
 /// What every engine is asked.
 async fn an_agent_reads_the_bookshop(connection: &Connection, on: &str) {
     a_read_answers_its_rows(connection, on).await;
     values_are_bound_to_their_placeholders(connection, on).await;
     a_published_query_binds_its_typed_values(connection, on).await;
+    a_decimal_is_compared_exactly_or_refused(connection, on).await;
     a_read_that_takes_too_long_is_ended_by_the_database(connection, on).await;
     a_read_that_is_stopped_or_fails_says_so(connection, on).await;
     a_read_checked_for_another_database_is_not_run(connection, on).await;

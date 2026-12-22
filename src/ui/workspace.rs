@@ -292,31 +292,47 @@ fn agents_tab(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
                     .layout(ui.ctx())
                     .label(ui);
                 let unpublish = crate::i18n::gettext(locale, "Unpublish");
-                for (query, line) in &published {
-                    ui.horizontal(|ui| {
-                        crate::typography::Text::one(
-                            &look,
-                            super::widgets::body(&look),
-                            line,
-                            palette.text,
-                        )
-                        .layout(ui.ctx())
-                        .label(ui);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let button = super::widgets::button(ui, &unpublish, &look);
-                            // Each button is named for its query, for a
-                            // screen reader and for the tests.
-                            let named = format!("{unpublish} {line}");
-                            button.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::Button, true, &named)
+                // Many publications scroll in at most a third of the tab:
+                // the Agents state over them keeps its room.
+                let most = (ui.ctx().content_rect().height() / 3.0).max(80.0);
+                egui::ScrollArea::vertical()
+                    .id_salt(("agents-publications-list", tab.0))
+                    .max_height(most)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for (query, line) in &published {
+                            ui.horizontal(|ui| {
+                                crate::typography::Text::one(
+                                    &look,
+                                    super::widgets::body(&look),
+                                    line,
+                                    palette.text,
+                                )
+                                .layout(ui.ctx())
+                                .label(ui);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let button = super::widgets::button(ui, &unpublish, &look);
+                                        // Each button is named for its query, for a
+                                        // screen reader and for the tests.
+                                        let named = format!("{unpublish} {line}");
+                                        button.widget_info(|| {
+                                            egui::WidgetInfo::labeled(
+                                                egui::Role::Button,
+                                                true,
+                                                &named,
+                                            )
+                                        });
+                                        if button.clicked() {
+                                            app.actions
+                                                .push(Action::UnpublishPublication(query.clone()));
+                                        }
+                                    },
+                                );
                             });
-                            if button.clicked() {
-                                app.actions
-                                    .push(Action::UnpublishPublication(query.clone()));
-                            }
-                        });
+                        }
                     });
-                }
             });
     }
     if let Some(workspace) = app.workspace(tab) {

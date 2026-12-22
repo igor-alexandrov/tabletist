@@ -697,3 +697,27 @@ fn the_settings_footer_keeps_close_in_the_narrowest_window() {
         .map(|(_, rect)| *rect);
     assert!(close.is_some_and(|rect| rect.right() <= 720.0), "{close:?}");
 }
+
+/// Settings › Agents names every level a connection may be set to,
+/// Published queries among them.
+#[test]
+fn the_agents_pane_names_every_level_of_a_connection() {
+    let mut shown = 0;
+    for look in looks() {
+        let mut harness = Harness::new();
+        harness.set_look(look);
+        on_the_pane(&mut harness, 0);
+        let tree = harness.settle();
+        for label in crate::testing::labels(&tree) {
+            if label.starts_with("Every connection has an Agents section") {
+                assert!(
+                    label.contains("Off, Published queries or Read"),
+                    "{}: {label}",
+                    look.name
+                );
+                shown += 1;
+            }
+        }
+    }
+    assert!(shown > 0, "said in no look");
+}

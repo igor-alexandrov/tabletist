@@ -293,6 +293,14 @@ fn param_card(
     // any one no placeholder names, as when the statement lost them all.
     let used = form.slots.contains(&index);
     let removable = form.remappable() || !used;
+    // A Files connection takes no decimal: DuckDB is never sent one.
+    let decimals = match form.dialect {
+        tabletist_db::Dialect::DuckDb => false,
+        tabletist_db::Dialect::Postgres
+        | tabletist_db::Dialect::MySql
+        | tabletist_db::Dialect::Sqlite
+        | tabletist_db::Dialect::BigQuery => true,
+    };
     let number = (index + 1).to_string();
     let row = &mut form.params[index];
     let (line, radius) = match look.terminal {
@@ -343,6 +351,9 @@ fn param_card(
                 let menu = crate::ui::menu::Dropdown::new(("query-param-type", index), &kind, 120.0)
                     .show(ui, &look, &palette, |ui| {
                         for each in TYPES {
+                            if each == ParamType::Decimal && !decimals {
+                                continue;
+                            }
                             let key = each.key();
                             let entry_name = format!("{type_name} {key}");
                             let picked = crate::ui::menu::Item::choice(key, row.kind == each)
@@ -565,9 +576,6 @@ fn value_fields(ui: &mut Ui, paint: Paint, parameters: &[Parameter], values: &mu
                     let mut on = value.text == "true";
                     if widgets::checkbox(ui, &mut on, &parameter.name, &look, &palette).changed() {
                         value.text = on.to_string();
-                    }
-                    if value.text.is_empty() {
-                        value.text = "false".into();
                     }
                 }
                 ParamType::Text
@@ -969,6 +977,10 @@ pub fn conflict(ctx: &egui::Context, paint: Paint, conflict: &QueryConflict) -> 
         widgets::label(ui, widgets::dialog_title(&look), &title, palette.text, &look);
         ui.add_space(8.0);
         let said = match conflict.theirs {
+            Some(_) if conflict.deleting => gettext(
+                locale,
+                "Since you opened it, another window, a hand or a sync saved another version. Delete it as it is now, or keep theirs?",
+            ),
             Some(_) => gettext(
                 locale,
                 "Since you opened it, another window, a hand or a sync saved another version. Keep yours over it, or take theirs?",
@@ -983,11 +995,18 @@ pub fn conflict(ctx: &egui::Context, paint: Paint, conflict: &QueryConflict) -> 
             .layout(ui.ctx())
             .label(ui);
         ui.add_space(12.0);
-        let (cancel, theirs, mine) = (
-            gettext(locale, "Cancel"),
-            gettext(locale, "Take theirs"),
-            gettext(locale, "Keep mine"),
-        );
+        let (cancel, theirs, mine) = match conflict.deleting {
+            true => (
+                gettext(locale, "Cancel"),
+                gettext(locale, "Keep theirs"),
+                gettext(locale, "Delete it"),
+            ),
+            false => (
+                gettext(locale, "Cancel"),
+                gettext(locale, "Take theirs"),
+                gettext(locale, "Keep mine"),
+            ),
+        };
         let buttons = vec![
             ButtonSpec::new(&cancel),
             ButtonSpec::new(&theirs),

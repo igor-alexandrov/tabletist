@@ -211,3 +211,88 @@ fn a_long_name_wraps_and_the_buttons_stay_in_a_small_window() {
         }
     }
 }
+
+/// A Postgres connection reached through SSH.
+fn tunnelled() -> crate::connections::SavedConnection {
+    let mut saved = crate::testing::fixture_connection();
+    saved.spec = tabletist_db::ConnectSpec {
+        driver: tabletist_db::Driver::Postgres,
+        host: "db.internal".into(),
+        port: 5432,
+        user: "reader".into(),
+        database: "bookshop".into(),
+        ssh: Some(tabletist_db::SshSpec {
+            host: "bastion.example.com".into(),
+            port: Some(22),
+            user: "deploy".into(),
+            auth: tabletist_db::SshAuth::KeyFile {
+                path: "/home/me/.ssh/id_shop".into(),
+            },
+        }),
+        ..tabletist_db::ConnectSpec::default()
+    };
+    saved
+}
+
+#[test]
+fn an_ssh_route_that_changed_but_its_host_reads_otherwise_in_the_review() {
+    use crate::connections::target::target;
+    use crate::ui::access_review::target_words;
+    let locale = crate::i18n::Locale::English;
+    let words = |saved: &crate::connections::SavedConnection| {
+        target_words(locale, &target(saved, &[]).unwrap())
+    };
+    let approved = tunnelled();
+    let shown = words(&approved);
+    assert!(shown.contains("deploy@bastion.example.com:22"), "{shown}");
+    assert!(shown.contains("/home/me/.ssh/id_shop"), "{shown}");
+    let changes: [fn(&mut tabletist_db::SshSpec); 4] = [
+        |ssh| ssh.port = Some(2222),
+        |ssh| ssh.user = "root".into(),
+        |ssh| {
+            ssh.auth = tabletist_db::SshAuth::KeyFile {
+                path: "/home/me/.ssh/other".into(),
+            }
+        },
+        |ssh| ssh.auth = tabletist_db::SshAuth::Agent,
+    ];
+    for change in changes {
+        let mut moved = approved.clone();
+        change(moved.spec.ssh.as_mut().unwrap());
+        assert_ne!(target(&moved, &[]), target(&approved, &[]));
+        assert_ne!(words(&moved), shown, "the review must show what changed");
+    }
+    // Where the passphrase comes from, too; never the secret itself.
+    let mut asked = approved.clone();
+    asked.ssh_secret = crate::connections::PasswordMode::Ask;
+    assert_ne!(words(&asked), shown);
+}
+
+#[test]
+fn a_sqlite_file_named_by_a_relative_path_is_held_and_says_why() {
+    let mut saved = crate::testing::fixture_connection();
+    saved.spec = tabletist_db::ConnectSpec::sqlite("shop.db");
+    saved.agents.access = AgentAccess::Read;
+    let held = [crate::agents_shown::Raised::Access {
+        id: saved.id.clone(),
+        to: AgentAccess::Read,
+    }];
+    let rows = crate::ui::access_review::rows(
+        &held,
+        std::slice::from_ref(&saved),
+        &crate::approvals::Record::empty(),
+        crate::i18n::Locale::English,
+    );
+    assert!(rows[0].reaches.contains("shop.db"), "{}", rows[0].reaches);
+    assert!(
+        rows[0].reaches.contains("relative path"),
+        "{}",
+        rows[0].reaches
+    );
+    // Keep gives it nothing: no target, no grant.
+    let mut harness = Harness::new();
+    harness.app.connections.upsert(saved.clone());
+    harness.app.settings.mcp_enabled = true;
+    harness.app.check_agents();
+    assert!(harness.app.grants_for(&held).is_empty());
+}

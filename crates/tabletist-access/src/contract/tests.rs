@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use tabletist_db::agent::Typed;
 
 fn parameter(name: &str, kind: ParamType) -> Parameter {
     Parameter {
@@ -221,7 +222,21 @@ fn null_only_from_json_and_only_where_it_may_be() {
     email.nullable = true;
     assert_eq!(
         read_value(&email, &Given::Json(Json::Null)),
-        Ok(Bound::Null)
+        Ok(Bound::Null(Typed::Text))
+    );
+    // A null keeps its parameter's type, which BigQuery is sent.
+    let mut amount = parameter("amount", ParamType::Decimal);
+    amount.nullable = true;
+    assert_eq!(
+        read_value(&amount, &Given::Json(Json::Null)).map(Bound::param),
+        Ok(tabletist_db::agent::Param::NullOf(Typed::Decimal))
+    );
+    // A type this version cannot read takes no null either.
+    let mut money = parameter("money", ParamType::Unknown("money".into()));
+    money.nullable = true;
+    assert_eq!(
+        read_value(&money, &Given::Json(Json::Null)),
+        Err(Problem::UnknownType("money".into()))
     );
     // The word is a word.
     assert_eq!(
@@ -276,7 +291,11 @@ fn bind_fills_the_slots_in_order_and_names_no_value() {
                 ("email", Given::Json(Json::Null))
             ])
         ),
-        Ok(vec![Bound::Int(3), Bound::Null, Bound::Null])
+        Ok(vec![
+            Bound::Int(3),
+            Bound::Null(Typed::Text),
+            Bound::Null(Typed::Text)
+        ])
     );
     assert_eq!(
         bind(&params, &slots, &given(&[("customer_id", text("3"))])),

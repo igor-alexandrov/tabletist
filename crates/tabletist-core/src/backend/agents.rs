@@ -170,7 +170,7 @@ pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
             id: saved.id.clone(),
             name,
             environment: saved.environment.named(Platform::Native),
-            spec: saved.spec.clone(),
+            spec: crate::connections::target::bound(&saved.spec),
             password: saved.password,
             ssh_secret: saved.ssh_secret,
             password_command: saved.password_command.clone(),
@@ -983,6 +983,8 @@ struct Checked {
     dialect: tabletist_db::Dialect,
     sql: String,
     slots: usize,
+    /// For each slot, whether its parameter is a decimal.
+    decimals: Vec<bool>,
 }
 
 impl Checked {
@@ -991,21 +993,44 @@ impl Checked {
             dialect: approved.dialect,
             sql: approved.sql.clone(),
             slots: approved.slots.len(),
+            decimals: approved
+                .slots
+                .iter()
+                .map(|slot| {
+                    approved.parameters.get(*slot).is_some_and(|parameter| {
+                        parameter.kind == tabletist_access::contract::ParamType::Decimal
+                    })
+                })
+                .collect(),
         }
     }
 
     /// Whether the statement still passes what it was published on: one
-    /// placeholder for each slot, no `EXPLAIN`, and a read as programs'
-    /// runs check it. A run checks it again with its values.
+    /// placeholder for each slot, no `EXPLAIN`, a decimal's placeholder
+    /// as its engine needs it, and a read as programs' runs check it. A
+    /// run checks it again with its values.
     fn passes(&self) -> bool {
-        let Ok(found) = tabletist_db::agent::placeholders(self.dialect, &self.sql) else {
+        let Ok(analysis) = tabletist_db::agent::analysed(self.dialect, &self.sql) else {
             return false;
         };
+        let found = analysis.placeholders;
         let values = vec![tabletist_db::agent::Param::Null; self.slots];
         !found.explains
             && found.count == self.slots
+            && analysis.typed(&self.decimals).is_ok()
             && tabletist_db::agent::check_read(self.dialect, &self.sql, &values).is_ok()
     }
+}
+
+/// Whether a session opened as `was` opens as `now` does: every part of
+/// them but the limits, which no connection is opened with (each read is
+/// given its own).
+fn opens_alike(was: &Agentable, now: &Agentable) -> bool {
+    let was = Agentable {
+        limits: now.limits,
+        ..was.clone()
+    };
+    was == *now
 }
 
 /// A call that holds a connection's session.
@@ -1352,12 +1377,18 @@ impl AppGateway {
             armed: true,
         };
         // Changed since it was opened, or opened before every session was
-        // closed: opened again as it is now.
-        if open
-            .as_ref()
-            .is_some_and(|open| open.opened_for != agentable || open.epoch != self.inner.epoch())
-        {
-            *open = None;
+        // closed: opened again as it is now. Limits alone open nothing
+        // again: each read is given its own, and the session is kept as
+        // what it now serves.
+        match open.as_mut() {
+            Some(kept)
+                if opens_alike(&kept.opened_for, &agentable)
+                    && kept.epoch == self.inner.epoch() =>
+            {
+                kept.opened_for = agentable.clone();
+            }
+            Some(_) => *open = None,
+            None => {}
         }
         if open.is_none() {
             // Read before the connect: a close of every session while it
@@ -1447,7 +1478,30 @@ async fn opened(
 ) -> Result<Connection, Failure> {
     open_read_only(keyring, agentable, host_keys)
         .await
-        .map_err(|why| unavailable(&why))
+        .map_err(|why| unavailable(&why.to_string()))
+}
+
+/// Why a read-only session did not open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenFailure {
+    /// Its password, or its SSH one, is asked for each time.
+    AsksPassword,
+    /// The keyring holds no password for it.
+    NoKeyringPassword,
+    /// The keyring did not answer, or refused: its words.
+    Keyring(String),
+    /// Anything else, in words that may name a host or a user.
+    Other(String),
+}
+
+impl std::fmt::Display for OpenFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AsksPassword => f.write_str("its password is asked for each time"),
+            Self::NoKeyringPassword => f.write_str("the keyring has no password for it"),
+            Self::Keyring(why) | Self::Other(why) => f.write_str(why),
+        }
+    }
 }
 
 /// Opens `agentable` read-only with its secrets read quietly from the
@@ -1458,14 +1512,15 @@ pub(super) async fn open_read_only(
     keyring: &Keyring,
     agentable: &Agentable,
     host_keys: &HostKeys,
-) -> Result<Connection, String> {
+) -> Result<Connection, OpenFailure> {
+    let other = |error: &dyn std::fmt::Display| OpenFailure::Other(error.to_string());
     // A Files connection keeps no secret of its own: those of the saved
     // connections its agents' session attaches, quietly as the rest.
     match agentable.spec.driver {
         Driver::Files => {
             let attaching = super::attach::attaching_quietly(agentable.attach.clone(), keyring)
                 .await
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| other(&error))?;
             return Connection::connect_files(
                 &agentable.spec,
                 &attaching,
@@ -1474,7 +1529,7 @@ pub(super) async fn open_read_only(
                 None,
             )
             .await
-            .map_err(|error| error.to_string());
+            .map_err(|error| other(&error));
         }
         // Never an agent's: `agentable` leaves Redis out.
         Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => {}
@@ -1498,13 +1553,13 @@ pub(super) async fn open_read_only(
     for (kind, mode, account) in needed {
         match mode {
             PasswordMode::None => {}
-            PasswordMode::Ask => return Err("its password is asked for each time".to_owned()),
+            PasswordMode::Ask => return Err(OpenFailure::AsksPassword),
             // Never a prompt to unlock the keyring: one that came up because
             // an agent asked could fish for the person's password.
             PasswordMode::Keyring => match keyring.read_quietly(&account).wait().await {
                 Ok(Some(secret)) => *kind.slot(&mut secrets) = Some(secret),
-                Ok(None) => return Err("the keyring has no password for it".to_owned()),
-                Err(error) => return Err(error.to_string()),
+                Ok(None) => return Err(OpenFailure::NoKeyringPassword),
+                Err(error) => return Err(OpenFailure::Keyring(error.to_string())),
             },
             // Run for each session an agent's call opens, so one opened
             // after the token expired gets a new one. Why it failed goes to
@@ -1513,14 +1568,14 @@ pub(super) async fn open_read_only(
             PasswordMode::Command => {
                 match crate::password_command::run(&agentable.password_command).await {
                     Ok(secret) => *kind.slot(&mut secrets) = Some(secret),
-                    Err(failure) => return Err(failure.reason()),
+                    Err(failure) => return Err(OpenFailure::Other(failure.reason())),
                 }
             }
         }
     }
     Connection::connect_with(&agentable.spec, &secrets, host_keys, Access::ReadOnly)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| other(&error))
 }
 
 /// A call's place among those a policy can end ([`Inner::holding`]),
@@ -3581,6 +3636,63 @@ mod operation_tests {
         }
     }
 
+    /// Two publications on one connection that differ in their limits
+    /// alone, and a read of the connection with its own: one session
+    /// serves them all, and its password command runs once.
+    #[tokio::test]
+    async fn runs_that_differ_in_their_limits_alone_share_one_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = dir.path().join("runs");
+        let mut ours = shop(dir.path(), "shop", "bookshop.db");
+        ours.password = PasswordMode::Command;
+        ours.password_command = vec![
+            "sh".into(),
+            "-c".into(),
+            format!("echo run >> '{}'; echo t0ken", runs.display()),
+        ];
+        let wide = approved("shop", TOKEN, "q1", "monthly_revenue");
+        let mut narrow = approved("shop", "f6", "q2", "top_customers");
+        narrow.limits = Limits {
+            rows: 5,
+            timeout: Duration::from_secs(5),
+        };
+        let mut read = offering_of(&ours, &[]).agentable;
+        read.limits = Limits {
+            rows: 50,
+            timeout: Duration::from_secs(20),
+        };
+        let gateway = AppGateway::new(Keyring::memory());
+        gateway.set_policies(
+            vec![read],
+            vec![offering_of(&ours, &[wide.clone(), narrow.clone()])],
+            HostKeys::default(),
+        );
+        let stop = CancellationToken::new();
+        for publication in [&wide, &narrow, &wide, &narrow] {
+            let session = gateway
+                .open_operation("shop", &publication.publication, &stop)
+                .await
+                .unwrap();
+            drop(session);
+            drop(gateway.open("shop", &stop).await.unwrap());
+        }
+        assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\n");
+        // Anything else that opens it changed: opened again.
+        ours.password_command[2] = format!("echo again >> '{}'; echo t0ken", runs.display());
+        gateway.set_policies(
+            Vec::new(),
+            vec![offering_of(&ours, std::slice::from_ref(&wide))],
+            HostKeys::default(),
+        );
+        drop(
+            gateway
+                .open_operation("shop", &wide.publication, &stop)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\nagain\n");
+    }
+
     #[tokio::test]
     async fn a_run_goes_on_where_nothing_of_its_publication_changed() {
         let dir = tempfile::tempdir().unwrap();
@@ -3646,6 +3758,31 @@ mod operation_tests {
             statement("e5", "EXPLAIN SELECT 1", Vec::new()),
             statement("f6", "SELECT title FROM books WHERE id = ?", vec![0]),
         ];
+        // On MySQL and MariaDB a decimal's placeholder is cast to the
+        // DECIMAL it is compared at: one published bare is paused.
+        let priced = |token: &str, sql: &str| {
+            let mut approved = statement(token, sql, vec![0]);
+            approved.dialect = Dialect::MySql;
+            approved.parameters = vec![tabletist_access::contract::Parameter {
+                name: "total".into(),
+                kind: tabletist_access::contract::ParamType::Decimal,
+                description: String::new(),
+                nullable: false,
+                choices: None,
+            }];
+            approved
+        };
+        let operations = [
+            operations.to_vec(),
+            vec![
+                priced("g7", "SELECT id FROM orders WHERE total = ?"),
+                priced(
+                    "h8",
+                    "SELECT id FROM orders WHERE total = CAST(? AS DECIMAL(10,2))",
+                ),
+            ],
+        ]
+        .concat();
         let gateway = AppGateway::new(Keyring::memory());
         gateway.set_policies(
             Vec::new(),
@@ -3659,7 +3796,7 @@ mod operation_tests {
                 .map(|approved| approved.name.clone())
                 .collect()
         };
-        assert_eq!(names(&gateway), ["a1", "f6"]);
+        assert_eq!(names(&gateway), ["a1", "f6", "h8"]);
         assert_eq!(lock(&gateway.inner.checked).len(), operations.len());
         // The same token with another statement is checked again, never
         // taken for the one that passed.

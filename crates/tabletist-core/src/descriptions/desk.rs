@@ -25,6 +25,9 @@ pub enum Describing {
 /// connection, or a guidance about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DescribeForm {
+    /// This form's own id: a save's answer is taken only by the form
+    /// that sent it.
+    pub form: u64,
     pub tab: ConnTabId,
     pub connection: String,
     pub key: Key,
@@ -56,6 +59,13 @@ pub enum Blocked {
     Waiting,
     /// An object a guidance names is not found.
     NotFound,
+    /// A connection it attaches is no longer saved: what the window
+    /// reaches is not what an approval would name.
+    Unattached,
+    /// The window reached the connection as it was before a change: the
+    /// shapes it read are of another target. Opened again, it reads them
+    /// for this one.
+    Reopen,
 }
 
 /// The form that shares a description: its exact words, where it goes,

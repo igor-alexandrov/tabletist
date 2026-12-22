@@ -436,19 +436,26 @@ be written then, and is never given back by a later start.
 
 **Review programmatic access** lists what Tabletist's files give programs
 that you have not approved: each connection with its level, its target in
-words (engine, host or file, database, user, SSH host), its hidden tables,
+words (engine, host or file, database, user, the SSH route with its user,
+port and key file's path, and where each password comes from), its hidden tables,
 masked columns and limits, and its publications; and the switch. Keep one,
 **Keep all**, or **Turn off**. It opens by itself at a start that finds
 something waiting for it, and from **Settings › Agents**:look[ (Cmd+Option+Shift+A on macOS, Ctrl+Alt+Shift+A on Windows and Linux, `:review` in the Omarchy look)]{all}:look[ (:key[Mod+Alt+Shift+A])]{mac win linux}:look[ (`:review`)]{omarchy}.
 
 A connection's grants are held, and programs get none of them, where:
 
-- its target changed: the host, port, database, file, user, SSH host,
-  where its password comes from, or a connection it attaches;
+- its target changed: the host, port, database, file, user, the SSH
+  host, port, user or key file, where a password comes from, or a
+  connection it attaches;
 - it hides fewer tables or masks fewer columns than you approved;
-- its limits are larger than you approved: the approved ones are used
-  until you keep the change;
-- a file raises its level, or turns access on.
+- a file turns access on for a connection you have not approved.
+
+Where a file asks for a higher level or larger limits than you approved,
+programs get the approved level and limits until you keep the change.
+
+A SQLite file named by a relative path, such as `shop.db`, is never
+given to programs: which file it opens depends on the folder Tabletist
+started in. Give its full path, then keep it.
 
 ### After upgrading
 

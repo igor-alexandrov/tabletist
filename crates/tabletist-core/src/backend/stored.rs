@@ -112,8 +112,16 @@ pub enum StoredEvent {
     },
 }
 
-pub fn handle(command: StoredCommand, keyring: &Keyring, outbox: &super::Outbox) {
+pub fn handle(
+    command: StoredCommand,
+    keyring: &Keyring,
+    saves: &super::Saves,
+    outbox: &super::Outbox,
+) {
     let outbox = outbox.clone();
+    // Counted from here, before the task starts, so a flush sent next
+    // waits for it.
+    let running = saves.running();
     let mut anchor = KeyringAnchor {
         keyring: keyring.clone(),
         account: match &command {
@@ -130,6 +138,7 @@ pub fn handle(command: StoredCommand, keyring: &Keyring, outbox: &super::Outbox)
         runtime: tokio::runtime::Handle::current(),
     };
     tokio::task::spawn_blocking(move || {
+        let _running = running;
         let event = answer(command, &mut anchor);
         outbox.emit(super::Event::Stored(event));
     });

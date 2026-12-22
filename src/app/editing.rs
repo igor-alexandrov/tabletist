@@ -77,6 +77,7 @@ pub(super) fn dropped_under_a_prompt(action: &Action) -> bool {
             | Action::ToggleRowPanel(_)
             | Action::NewConnection
             | Action::EditConnection(_)
+            | Action::ReviewAccess
             // These two take the dialog before they look at its kind.
             | Action::CancelPassword
             | Action::TrustHostKey
