@@ -1,0 +1,418 @@
+//! Review programmatic access: what the files give programs that this
+//! computer has not approved, each connection with its level, what it
+//! reaches in words, what it hides and masks, and its limits. Keep one,
+//! Keep all, or Turn off, which writes the files back. Shown at the start
+//! where the record did not verify and anything is held, and from
+//! Settings › Agents.
+
+use egui::{Id, Key, Modifiers};
+
+use crate::agents_shown::Raised;
+use crate::connections::{AgentAccess, ConnectionId, SavedConnection};
+use crate::i18n::gettext;
+use crate::model::Action;
+use crate::typography::Text;
+use crate::ui::widgets::{self, ButtonSpec};
+use crate::ui::write_prompts::{Skin, button_row, fitted};
+use crate::ui::{Paint, agents_held_said};
+
+/// What the review lists of one connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub id: ConnectionId,
+    /// As programs name it: "Bookshop · dev".
+    pub name: String,
+    /// The changes held for it.
+    pub held: Vec<Raised>,
+    /// What it reaches, in words.
+    pub reaches: String,
+    /// What it reached when this computer approved it, in words, where
+    /// that is another target.
+    pub approved: Option<String>,
+    pub hidden: String,
+    pub masked: String,
+    pub limits: String,
+}
+
+/// What it reaches, in words: the driver, the host or file, the database,
+/// the user and the SSH route. Never a password.
+pub fn reaches(locale: crate::i18n::Locale, saved: &SavedConnection) -> String {
+    let spec = &saved.spec;
+    let mut parts = vec![spec.driver.label().to_owned()];
+    match &spec.sqlite_path {
+        Some(path) => parts.push(path.display().to_string()),
+        None if !spec.host.is_empty() => parts.push(format!("{}:{}", spec.host, spec.port)),
+        None => {}
+    }
+    if !spec.database.is_empty() {
+        parts.push(spec.database.clone());
+    }
+    if !spec.user.is_empty() {
+        parts.push(spec.user.clone());
+    }
+    if let Some(ssh) = spec
+        .ssh
+        .as_ref()
+        .and_then(|ssh| serde_json::to_value(ssh).ok())
+    {
+        parts.extend(ssh_words(locale, &ssh, saved.ssh_secret));
+    }
+    parts.join(" · ")
+}
+
+/// The rows of `held`, by connection, in the order they are held.
+pub fn rows(
+    held: &[Raised],
+    saved: &[SavedConnection],
+    record: &crate::approvals::Record,
+    locale: crate::i18n::Locale,
+) -> Vec<Row> {
+    let all = saved;
+    let names = crate::backend::agent_names(saved);
+    let mut rows: Vec<Row> = Vec::new();
+    for raise in held {
+        let Some(id) = raise.connection() else {
+            continue;
+        };
+        if let Some(row) = rows.iter_mut().find(|row| row.id == *id) {
+            row.held.push(raise.clone());
+            continue;
+        }
+        let Some((saved, name)) = saved.iter().zip(&names).find(|(saved, _)| saved.id == *id)
+        else {
+            continue;
+        };
+        let agents = &saved.agents;
+        let guard = crate::approvals::Guard::of(&tabletist_db::agent::Source {
+            tables: agents.tables.clone(),
+            masked: agents.masked.clone(),
+        });
+        let (hidden, masked) = guard_lists(locale, &guard);
+        let masked = masked.join(", ");
+        let found = crate::connections::target::target(saved, all);
+        let relative = found == Err(crate::connections::target::TargetError::Relative);
+        let target = found.ok();
+        let mut now = target.as_ref().map_or_else(
+            || reaches(locale, saved),
+            |target| target_words(locale, target),
+        );
+        if relative {
+            now.push_str(" · ");
+            now.push_str(&gettext(
+                locale,
+                "a file named by a relative path, which programs are never given: give its full path",
+            ));
+        }
+        let approved = record
+            .connections
+            .get(&id.0)
+            .filter(|granted| Some(&granted.target) != target.as_ref())
+            .map(|granted| target_words(locale, &granted.target));
+        rows.push(Row {
+            id: id.clone(),
+            name: name.clone(),
+            held: vec![raise.clone()],
+            reaches: now,
+            approved,
+            hidden,
+            masked,
+            limits: limits(locale, u64::from(agents.rows), agents.timeout_secs.into()),
+        });
+    }
+    rows
+}
+
+/// What `target` reaches, in words: the driver, the file, folder or
+/// host, the database, the user, the SSH route, where the password comes
+/// from, and what a Files connection attaches. Never a secret.
+pub fn target_words(
+    locale: crate::i18n::Locale,
+    target: &crate::connections::target::Target,
+) -> String {
+    let text = |json: &serde_json::Value| match json {
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    // The engine's own name, as `reaches` gives it: one the record holds
+    // that this version does not know is shown as it is written.
+    let driver = serde_json::from_value::<tabletist_db::Driver>(target.driver.clone())
+        .map_or_else(|_| text(&target.driver), |driver| driver.label().to_owned());
+    let mut parts = vec![driver];
+    match (&target.sqlite_path, &target.files) {
+        (Some(path), _) => parts.push(path.clone()),
+        (None, Some(files)) => parts.push(text(files)),
+        (None, None) if !target.host.is_empty() => {
+            parts.push(format!("{}:{}", target.host, target.port));
+        }
+        (None, None) => {}
+    }
+    if let Some(key) = &target.bigquery_key {
+        parts.push(key.clone());
+    }
+    if !target.database.is_empty() {
+        parts.push(target.database.clone());
+    }
+    if !target.user.is_empty() {
+        parts.push(target.user.clone());
+    }
+    if let Some(ssh) = &target.ssh {
+        parts.extend(ssh_words(locale, ssh, target.ssh_secret));
+    }
+    let password = match target.password {
+        crate::connections::PasswordMode::None => None,
+        crate::connections::PasswordMode::Keyring => {
+            Some(gettext(locale, "password from the keyring"))
+        }
+        crate::connections::PasswordMode::Ask => Some(gettext(locale, "password asked each time")),
+        crate::connections::PasswordMode::Command => {
+            Some(gettext(locale, "password from a command"))
+        }
+    };
+    parts.extend(password.map(std::borrow::Cow::into_owned));
+    for attached in &target.attach {
+        let reached = match &attached.target {
+            Some(inner) => target_words(locale, inner),
+            None => gettext(locale, "no saved connection").into_owned(),
+        };
+        parts.push(
+            gettext(locale, "attaches {name}: {target}")
+                .replace("{name}", &attached.name)
+                .replace("{target}", &reached),
+        );
+    }
+    parts.join(" · ")
+}
+
+/// The SSH route in words: user, host and port, how it signs in (a key
+/// file by its path, never its contents) and where its password or
+/// passphrase comes from. Each part that tells one route from another is
+/// here, so two routes that differ never read the same.
+fn ssh_words(
+    locale: crate::i18n::Locale,
+    ssh: &serde_json::Value,
+    secret: crate::connections::PasswordMode,
+) -> Vec<String> {
+    let field = |name: &str| ssh.get(name).and_then(serde_json::Value::as_str);
+    let mut route = String::new();
+    if let Some(user) = field("user").filter(|user| !user.is_empty()) {
+        route.push_str(user);
+        route.push('@');
+    }
+    route.push_str(field("host").unwrap_or_default());
+    if let Some(port) = ssh.get("port").and_then(serde_json::Value::as_u64) {
+        route.push_str(&format!(":{port}"));
+    }
+    let mut parts = vec![gettext(locale, "through SSH {host}").replace("{host}", &route)];
+    let auth = ssh.get("auth");
+    let method = auth
+        .and_then(|auth| auth.get("method"))
+        .and_then(serde_json::Value::as_str);
+    match method {
+        Some("key-file") => {
+            let path = auth
+                .and_then(|auth| auth.get("path"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            parts.push(match path.is_empty() {
+                true => gettext(locale, "SSH key file from the SSH config").into_owned(),
+                false => gettext(locale, "SSH key file {path}").replace("{path}", path),
+            });
+        }
+        Some("agent") => parts.push(gettext(locale, "SSH agent").into_owned()),
+        Some("password") => parts.push(gettext(locale, "SSH password").into_owned()),
+        // A method written by a later version: shown as written.
+        Some(other) => parts.push(other.to_owned()),
+        None => {}
+    }
+    let secret = match secret {
+        crate::connections::PasswordMode::None => None,
+        crate::connections::PasswordMode::Keyring => {
+            Some(gettext(locale, "SSH secret from the keyring"))
+        }
+        crate::connections::PasswordMode::Ask => {
+            Some(gettext(locale, "SSH secret asked each time"))
+        }
+        crate::connections::PasswordMode::Command => {
+            Some(gettext(locale, "SSH secret from a command"))
+        }
+    };
+    parts.extend(secret.map(std::borrow::Cow::into_owned));
+    parts
+}
+
+/// What `guard` hides, in words, and the columns it masks.
+pub fn guard_lists(
+    locale: crate::i18n::Locale,
+    guard: &crate::approvals::Guard,
+) -> (String, Vec<String>) {
+    let list = guard.list.join(", ");
+    let hidden = match guard.tables.as_str() {
+        "all_except" if !list.is_empty() => list,
+        "only" => gettext(locale, "every table but {tables}").replace("{tables}", &list),
+        _ => String::new(),
+    };
+    (hidden, guard.masked.clone())
+}
+
+/// At most `rows` rows and `secs` seconds, in words.
+pub fn limits(locale: crate::i18n::Locale, rows: u64, secs: u64) -> String {
+    crate::i18n::ngettext(locale, "{n} row, {secs} s", "{n} rows, {secs} s", rows)
+        .replace("{n}", &crate::i18n::number(locale, rows))
+        .replace("{secs}", &crate::i18n::number(locale, secs))
+}
+
+/// What a row's Keep button takes of its width, with its gap.
+const KEEP_ROOM: f32 = 96.0;
+
+/// Shows the review over the window.
+pub fn show(
+    ctx: &egui::Context,
+    paint: Paint,
+    held: &[Raised],
+    saved: &[SavedConnection],
+    record: &crate::approvals::Record,
+) -> Vec<Action> {
+    let Paint {
+        locale,
+        palette,
+        look,
+    } = paint;
+    let skin = Skin {
+        look: &look,
+        palette: &palette,
+        locale,
+    };
+    let mut actions = Vec::new();
+    let rows = rows(held, saved, record, locale);
+    let server = held.contains(&Raised::Server);
+    let modal = widgets::modal(Id::unique("access-review"), &look, &palette).show(ctx, |ui| {
+        ui.set_width(fitted(ui.ctx(), 560.0));
+        let title = gettext(locale, "Review programmatic access");
+        widgets::label(ui, widgets::dialog_title(&look), &title, palette.text, &look);
+        ui.add_space(8.0);
+        let width = ui.available_width();
+        let lead = if held.is_empty() {
+            gettext(locale, "Nothing is waiting for your approval.")
+        } else {
+            gettext(
+                locale,
+                "Tabletist's files give programs more than this computer approved. Until you keep it, programs get none of it.",
+            )
+        };
+        Text::one(&look, widgets::body(&look), &lead, palette.secondary)
+            .wrap(width)
+            .layout(ui.ctx())
+            .label(ui);
+        ui.add_space(12.0);
+        if server {
+            let said = gettext(locale, "Programmatic access is turned on.");
+            Text::one(&look, widgets::body(&look), &said, palette.text)
+                .wrap(width)
+                .layout(ui.ctx())
+                .label(ui);
+            ui.add_space(8.0);
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("access-review-rows")
+            // The rows scroll within the window less the title, the lead
+            // and the buttons: each keeps its whole words in view.
+            .max_height((ui.ctx().content_rect().height() - 280.0).max(96.0))
+            .show(ui, |ui| {
+                for row in &rows {
+                    ui.horizontal(|ui| {
+                        let level = row.held.iter().find_map(|raise| match raise {
+                            Raised::Access { to, .. } => Some(*to),
+                            _ => None,
+                        });
+                        let name = match level {
+                            Some(AgentAccess::Read) => format!(
+                                "{} · {}",
+                                row.name,
+                                gettext(locale, "Read")
+                            ),
+                            Some(AgentAccess::Published) => format!(
+                                "{} · {}",
+                                row.name,
+                                gettext(locale, "Published queries")
+                            ),
+                            _ => row.name.clone(),
+                        };
+                        // The name wraps beside Keep: never cut.
+                        let keep = gettext(locale, "Keep");
+                        let room = (ui.available_width() - KEEP_ROOM).max(80.0);
+                        Text::one(&look, widgets::body(&look), &name, palette.text)
+                            .wrap(room)
+                            .layout(ui.ctx())
+                            .label(ui);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if widgets::button(ui, &keep, &look).clicked() {
+                                actions.push(Action::KeepAgentChanges(row.held.clone()));
+                            }
+                        });
+                    });
+                    let small = widgets::secondary(&look);
+                    let mut lines = match &row.approved {
+                        Some(approved) => vec![
+                            gettext(locale, "Approved: {target}").replace("{target}", approved),
+                            gettext(locale, "Now: {target}").replace("{target}", &row.reaches),
+                        ],
+                        None => vec![row.reaches.clone()],
+                    };
+                    if !row.hidden.is_empty() {
+                        lines.push(
+                            gettext(locale, "Hidden: {tables}").replace("{tables}", &row.hidden),
+                        );
+                    }
+                    if !row.masked.is_empty() {
+                        lines.push(
+                            gettext(locale, "Masked: {columns}")
+                                .replace("{columns}", &row.masked),
+                        );
+                    }
+                    lines.push(row.limits.clone());
+                    if let Some(said) = agents_held_said(locale, &row.held, saved) {
+                        lines.push(said);
+                    }
+                    for line in lines {
+                        Text::one(&look, small, &line, palette.secondary)
+                            .wrap(ui.available_width())
+                            .layout(ui.ctx())
+                            .label(ui);
+                    }
+                    ui.add_space(10.0);
+                }
+            });
+        ui.add_space(12.0);
+        let (later, off, all) = (
+            gettext(locale, "Later"),
+            gettext(locale, "Turn off"),
+            gettext(locale, "Keep all"),
+        );
+        let buttons = if held.is_empty() {
+            vec![ButtonSpec::new(&later).primary()]
+        } else {
+            vec![
+                ButtonSpec::new(&later),
+                ButtonSpec::new(&off),
+                ButtonSpec::new(&all).primary(),
+            ]
+        };
+        match button_row(ui, buttons, skin).1 {
+            Some(0) => actions.push(Action::CloseDialog),
+            Some(1) => {
+                actions.push(Action::PutBackAgentChanges(held.to_vec()));
+                actions.push(Action::CloseDialog);
+            }
+            Some(_) => {
+                actions.push(Action::KeepAgentChanges(held.to_vec()));
+                actions.push(Action::CloseDialog);
+            }
+            None => {}
+        }
+    });
+    if modal.is_top_modal && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+    {
+        actions.push(Action::CloseDialog);
+    }
+    actions
+}

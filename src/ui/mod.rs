@@ -4,9 +4,12 @@
 //! their own state (`password_prompt`, `filter_bar`).
 
 pub mod about;
+pub mod access_review;
 pub mod agent_access;
 pub mod agents;
 pub mod ask;
+pub mod notes;
+pub mod queries;
 // Where agents can reach the app: elsewhere nothing of them shows, which
 // the last test of `agents` holds.
 #[cfg(test)]
@@ -14,10 +17,14 @@ pub mod ask;
 mod agents_tests;
 // Settings › Agents, which is listed where agents can reach the app.
 #[cfg(test)]
+mod access_review_tests;
+#[cfg(test)]
 #[cfg(any(unix, windows))]
 mod agent_settings_tests;
 #[cfg(test)]
 mod appearance_settings_tests;
+#[cfg(test)]
+mod ask_notes_tests;
 #[cfg(test)]
 mod ask_tests;
 #[cfg(test)]
@@ -153,6 +160,8 @@ pub mod not_allowed;
 #[cfg(test)]
 mod not_allowed_tests;
 #[cfg(test)]
+mod notes_tests;
+#[cfg(test)]
 mod null_block_tests;
 pub mod object_tabs;
 pub mod pane_hints;
@@ -172,6 +181,8 @@ pub mod plan_view;
 mod plan_view_tests;
 #[cfg(test)]
 mod preview_settings_tests;
+#[cfg(test)]
+mod queries_tests;
 pub mod quick_open;
 #[cfg(test)]
 mod quick_open_tests;
@@ -382,6 +393,46 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.actions.extend(asked);
     } else {
         about::fold(ui.ctx());
+    }
+    if let Some(Dialog::QueryDetails(form)) = &mut app.dialog {
+        let asked = queries::details(&ui.ctx().clone(), paint, form);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::RunQuery(form)) = &mut app.dialog {
+        let asked = queries::run_form(&ui.ctx().clone(), paint, form);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::PublishQuery(review)) = &mut app.dialog {
+        let asked = queries::publish_review(&ui.ctx().clone(), paint, review);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::QueryConflict(conflict)) = &app.dialog {
+        let asked = queries::conflict(&ui.ctx().clone(), paint, conflict);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::DeleteQuery(asked)) = &app.dialog {
+        let asked = queries::delete(&ui.ctx().clone(), paint, asked);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::Describe(form)) = &mut app.dialog {
+        let asked = notes::describe(&ui.ctx().clone(), paint, form);
+        app.actions.extend(asked);
+    }
+    if let Some(Dialog::ShareDescription(form)) = &mut app.dialog {
+        let asked = notes::share(&ui.ctx().clone(), paint, form);
+        app.actions.extend(asked);
+    }
+    if matches!(app.dialog, Some(Dialog::AccessReview)) {
+        let held = app.held_shown();
+        let pinned = app.review_connections();
+        let asked = access_review::show(
+            &ui.ctx().clone(),
+            paint,
+            &held,
+            &pinned,
+            &app.approvals.record,
+        );
+        app.actions.extend(asked);
     }
     settings::show(app, &ui.ctx().clone());
     if let Some(Dialog::Leave(prompt)) = &app.dialog {
@@ -595,7 +646,7 @@ fn agents_held(
                     .label(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if widgets::button(ui, &keep, &look).clicked() {
-                        actions.push(Action::KeepAgentChanges(held.clone()));
+                        actions.push(Action::KeepAgentChangesFromBar(held.clone()));
                     }
                     if widgets::button(ui, &back, &look).clicked() {
                         actions.push(Action::PutBackAgentChanges(held.clone()));
@@ -632,13 +683,33 @@ pub fn agents_held_said(
             Raised::Server => {
                 crate::i18n::gettext(locale, "programmatic access was turned on").into_owned()
             }
-            Raised::Access { id, .. } => {
+            Raised::Access { id, to } => {
                 let name = called(id);
-                crate::i18n::gettext(locale, "agents may read {name}").replace("{name}", &name)
+                let words = match to {
+                    crate::connections::AgentAccess::Published => crate::i18n::gettext(
+                        locale,
+                        "programs may run the published queries of {name}",
+                    ),
+                    crate::connections::AgentAccess::Read
+                    | crate::connections::AgentAccess::Off => {
+                        crate::i18n::gettext(locale, "agents may read {name}")
+                    }
+                };
+                words.replace("{name}", &name)
             }
             Raised::Tables { id, .. } | Raised::Masked { id, .. } => {
                 let name = called(id);
                 crate::i18n::gettext(locale, "agents may read more of {name}")
+                    .replace("{name}", &name)
+            }
+            Raised::Target { id } => {
+                let name = called(id);
+                crate::i18n::gettext(locale, "{name} reaches another database or server")
+                    .replace("{name}", &name)
+            }
+            Raised::Limits { id, .. } => {
+                let name = called(id);
+                crate::i18n::gettext(locale, "programs may take more rows or time on {name}")
                     .replace("{name}", &name)
             }
         })

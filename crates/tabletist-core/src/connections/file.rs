@@ -31,11 +31,17 @@ use crate::util::toml_string;
 /// connections a Files connection attaches (`[[connections.attach]]`), 11
 /// a password a command prints (`password = "command"`,
 /// `password_command`), and 12 Redis connections (`[connections.redis]`).
+/// 13 the level that offers programs only the published queries
+/// (`access = "published"`), which an older Tabletist would read as no
+/// level it knows and refuse the file for, as it should.
 /// A file is written as the oldest that holds what it has: a Tabletist
 /// that does not know a key refuses only a file it would lose it from, and
 /// one that would read agents' tables as all of them, or a masked column's
 /// values as they are, never reads the file.
-pub(super) const VERSION: u32 = 12;
+pub(super) const VERSION: u32 = 13;
+
+/// The version that has Redis connections and no Published level.
+const REDIS_VERSION: u32 = 12;
 
 /// The version that has a password command and no Redis connection.
 const COMMAND_VERSION: u32 = 11;
@@ -1027,8 +1033,13 @@ pub(super) fn write(connections: &[SavedConnection]) -> std::io::Result<String> 
             false
         }
     });
+    let published = connections.iter().any(|saved| match saved.agents.access {
+        AgentAccess::Published => true,
+        AgentAccess::Off | AgentAccess::Read => false,
+    });
     let version = [
-        (redis, VERSION),
+        (published, VERSION),
+        (redis, REDIS_VERSION),
         (commands, COMMAND_VERSION),
         (attaches, ATTACH_VERSION),
         (groups, GROUPS_VERSION),
@@ -1649,8 +1660,8 @@ auth = "key-file"
         let said = |text: &str| read(text).unwrap_err().to_string();
         assert!(said("").contains("missing field `version`"), "{}", said(""));
         assert_eq!(
-            said("version = 13\n"),
-            "it is version 13 of the file, written by a newer Tabletist; this one reads version 12"
+            said("version = 14\n"),
+            "it is version 14 of the file, written by a newer Tabletist; this one reads version 13"
         );
         assert_eq!(
             said("version = 2\n"),
@@ -1667,6 +1678,21 @@ auth = "key-file"
             ..Agents::default()
         };
         connections
+    }
+
+    #[test]
+    fn a_connection_of_published_queries_is_written_as_version_thirteen() {
+        let connections = with_agents(AgentAccess::Published, 500, 10);
+        let text = write(&connections).unwrap();
+        assert!(text.contains("\nversion = 13\n"), "{text}");
+        assert!(text.contains("access       = \"published\""), "{text}");
+        assert_eq!(read(&text).unwrap().connections, connections);
+        // Without a Published connection the file stays one an older
+        // Tabletist reads; with one, an older Tabletist refuses it whole
+        // (version 13 is newer than it reads), never taking it for Read.
+        let read_only = with_agents(AgentAccess::Read, 500, 10);
+        let text = write(&read_only).unwrap();
+        assert!(!text.contains("\nversion = 13\n"), "{text}");
     }
 
     #[test]

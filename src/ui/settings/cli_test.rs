@@ -178,18 +178,31 @@ pub(super) fn quoted(name: &str) -> String {
 }
 
 /// The commands the pane shows: on `example`, the first connection open
-/// to programmatic access, or a placeholder. A name that starts with `-`
-/// comes after `--`, past the options, so it is not read as one.
-pub(super) fn commands(word: &str, example: Option<&str>) -> String {
+/// to programmatic access, or a placeholder. Where that connection offers
+/// its published queries alone (`published`), they are what it shows: the
+/// list, one query's parameters, and a run with its values on standard
+/// input. A name that starts with `-` comes after `--`, past the options,
+/// so it is not read as one.
+pub(super) fn commands(word: &str, example: Option<&str>, published: bool) -> String {
     let connection = example.map_or_else(|| "<connection>".to_owned(), quoted);
     // The name as the program gets it, past the shell's quotes.
     let dashed = example.is_some_and(|name| name.starts_with('-')) && connection != "<connection>";
-    match dashed {
-        true => format!(
+    match (published, dashed) {
+        (true, true) => format!(
+            "{word} connections\n{word} queries -- {connection}\n\
+             {word} queries -- {connection} <query>\n\
+             {word} run --params-stdin -- {connection} <query>"
+        ),
+        (true, false) => format!(
+            "{word} connections\n{word} queries {connection}\n\
+             {word} queries {connection} <query>\n\
+             {word} run {connection} <query> --params-stdin"
+        ),
+        (false, true) => format!(
             "{word} connections\n{word} describe -- {connection} <table>\n\
              {word} query --stdin -- {connection}"
         ),
-        false => format!(
+        (false, false) => format!(
             "{word} connections\n{word} describe {connection} <table>\n\
              {word} query {connection} --stdin"
         ),
@@ -212,19 +225,19 @@ mod tests {
 
     #[test]
     fn the_commands_quote_the_connection_and_name_the_program() {
-        let shown = commands("tabletist", Some("Bookshop · production"));
+        let shown = commands("tabletist", Some("Bookshop · production"), false);
         let expected = match cfg!(windows) {
             true => "tabletist describe \"Bookshop · production\" <table>",
             false => "tabletist describe 'Bookshop · production' <table>",
         };
         assert_eq!(shown.lines().nth(1), Some(expected));
         let path = "'/opt/My Apps/tabletist'";
-        let shown = commands(path, None);
+        let shown = commands(path, None, false);
         assert!(shown.lines().all(|line| line.starts_with(path)), "{shown}");
         assert!(shown.contains("query <connection> --stdin"));
         assert_eq!(quoted("Bookshop"), "Bookshop");
         // A name read as an option otherwise comes after `--`, quoted or not.
-        let shown = commands("tabletist", Some("-Production"));
+        let shown = commands("tabletist", Some("-Production"), false);
         assert_eq!(
             shown.lines().skip(1).collect::<Vec<_>>(),
             [
@@ -234,7 +247,7 @@ mod tests {
         );
         let name = quoted("-Production · dev");
         assert_ne!(name, "-Production · dev");
-        let shown = commands("tabletist", Some("-Production · dev"));
+        let shown = commands("tabletist", Some("-Production · dev"), false);
         assert_eq!(
             shown.lines().skip(1).collect::<Vec<_>>(),
             [
@@ -258,6 +271,46 @@ mod tests {
                 assert_eq!(quoted("a`id`b!"), "'a`id`b!'");
                 assert_eq!(quoted("Ada's"), r#"'Ada'\''s'"#);
             }
+        }
+    }
+
+    #[test]
+    fn a_connection_open_for_its_published_queries_alone_shows_them() {
+        let shown = commands("tabletist", Some("Bookshop"), true);
+        assert_eq!(
+            shown.lines().collect::<Vec<_>>(),
+            [
+                "tabletist connections",
+                "tabletist queries Bookshop",
+                "tabletist queries Bookshop <query>",
+                "tabletist run Bookshop <query> --params-stdin",
+            ]
+        );
+        // No statement of one's own is offered there.
+        assert!(!shown.contains("query Bookshop --stdin"), "{shown}");
+        let shown = commands("tabletist", Some("-Production"), true);
+        assert_eq!(
+            shown.lines().skip(1).collect::<Vec<_>>(),
+            [
+                "tabletist queries -- -Production",
+                "tabletist queries -- -Production <query>",
+                "tabletist run --params-stdin -- -Production <query>",
+            ]
+        );
+        // Each parses as the program reads it.
+        for line in commands("tabletist", Some("Bookshop"), true).lines() {
+            let words: Vec<&str> = line
+                .split_whitespace()
+                .map(|word| {
+                    if word == "<query>" {
+                        "monthly_revenue"
+                    } else {
+                        word
+                    }
+                })
+                .collect();
+            use clap::Parser as _;
+            crate::entrypoint::Cli::try_parse_from(words).unwrap();
         }
     }
 

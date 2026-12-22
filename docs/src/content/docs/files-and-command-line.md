@@ -21,6 +21,8 @@ An administrator's policy, `managed.toml`, is in a third place of its own:
 | `settings.toml` | Settings | The options in [The settings file](/tabletist/settings-file/) |
 | `connections.toml` | Settings | Your saved connections. It never holds a password |
 | `known_hosts.json` | Settings | The SSH host keys you trusted |
+| `queries.json` | Settings | Your [saved queries](/tabletist/saved-queries/), by saved connection: each one's name, title, description, SQL and parameters. Never a value, a result, a password or a host. It approves nothing. Saved under `queries.json.lock`, so two Tabletists take turns, and a save over a version changed since is a conflict you answer |
+| `descriptions.json` | Settings | Your descriptions of tables and columns, and your guidance, by saved connection. It shares nothing by itself |
 | `themes/` | Settings | Palette files |
 | `last_used.json` | State | When each saved connection last connected |
 | `table_lists.json` | State | How each saved connection lists its tables, where you switched it in the sidebar |
@@ -36,7 +38,8 @@ An administrator's policy, `managed.toml`, is in a third place of its own:
 | `duckdb-extensions/` | State | The readers DuckDB installs for Files connections the first time one needs them: Excel's |
 | `agents.sqlite3` | State | Every call made from the command line or by agents: the tool, the statement and its values, and how it ended. Never a row |
 | `history.sqlite3` | State | The query history, by saved connection: each statement run from the SQL editor, a grid's save (its whole transaction, with the values you typed written in), a filter or sort you set, and the `SELECT` an export ran, with when, how long, its rows and how it ended, and a filter's table, filter and sort. An agent's run is kept as its call's place in `agents.sqlite3`, its tool, rows, time and result, never what it sent, its name included: the History tab reads that from `agents.sqlite3`. Never a result's rows. Kept to `editor.history.keep` per connection, and written on its own: a statement never waits for it |
-| `agents_shown.json` | State | What agents may do as Tabletist last showed it: whether programmatic access is on, and each connection's access, hidden tables and masked columns |
+| `approvals.json` | State | What you approved for programs and Ask: programmatic access's switch, each connection's level with its target, hidden tables, masked columns and limits, each publication with its SQL, each description shared, and Ask's switch for each connection. Checked against an entry in the system keyring before anything is served; see [the approval record](/tabletist/agents/#the-approval-record). Written under `approvals.lock` |
+| `agents_shown.json` | State | What agents may do, written from the approval record for an older Tabletist to read. This version decides nothing by it |
 | `updates.json` | State | What the checks for updates found: when the last one that worked ran, the newest version seen, that release's page and notes while it is newer than this version, and when the Omarchy status line last told of it |
 | `release-notes-<version>.md` | State | A release's notes, written for `$PAGER` when `n` shows them in the Omarchy look |
 | `relaunch.json` | State | Each window's SQL editors (their number, text, mode and place among the tabs) and the tab in front, written as Restart now hands an update to its installer, and again as Tabletist quits for it, for the new version to reopen. That version deletes it once read, and so does Tabletist where the installer does not start or gives up |

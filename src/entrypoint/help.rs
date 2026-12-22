@@ -33,13 +33,38 @@ new integrations. Existing MCP integrations continue to work.";
 pub const SEARCH_EXAMPLES: &str = "Examples:
   tabletist search \"Bookshop · production\" customer
   tabletist search \"Bookshop · production\" email --type column --format json
-  tabletist search \"Bookshop · production\" order --schema sales --limit 20";
+  tabletist search \"Bookshop · production\" order --schema sales --limit 20
+  tabletist search \"Bookshop · production\" revenue --descriptions --format json";
+
+pub const DESCRIBE_EXAMPLES: &str = "Examples:
+  tabletist describe \"Bookshop · production\" orders
+  tabletist describe \"Bookshop · production\" sales.orders --format json
+  tabletist describe \"Bookshop · production\" --guidance --format json";
 
 pub const QUERY_EXAMPLES: &str = "Examples:
   tabletist query Bookshop 'SELECT count(*) FROM orders'
   tabletist query Bookshop 'SELECT * FROM orders WHERE id = $1' --params '[42]'
   tabletist query Bookshop --file report.sql --format csv
   echo 'SELECT 1' | tabletist query Bookshop --stdin";
+
+pub const QUERIES_EXAMPLES: &str = "Examples:
+  tabletist queries \"Bookshop · dev\"
+  tabletist queries \"Bookshop · dev\" monthly_revenue --format json";
+
+pub const RUN_EXAMPLES: &str = "It inspects the query first, and runs the publication it is \
+told: with --publication, only if that is the one in force. To run exactly what you read, pin \
+the publication token `tabletist queries` gave. --revision checks the number too, and only \
+beside --publication: a number alone can come to name another publication after the \
+approvals are lost or restored. A --param value is text, read as \
+its parameter's type; JSON gives each value its own type, and null only there. A decimal is a \
+JSON string, refused where its engine would lose significant digits of it. Values keep out of the process list and the shell's history with --params-stdin, \
+read from a file or from a program whose own command line does not hold them: `echo` with \
+the values in it keeps nothing out.
+
+Examples:
+  tabletist run \"Bookshop · dev\" monthly_revenue --param month=2026-12-01
+  tabletist run \"Bookshop · dev\" monthly_revenue --params-json '{\"month\": \"2026-12-01\"}' --format json
+  tabletist run \"Bookshop · dev\" monthly_revenue --params-stdin --publication pub_7Qx2mT9a < month.json";
 
 pub const DOCTOR_AFTER: &str = "It opens no database and reads no password: it reads the \
 settings and asks the running Tabletist how many connections you may use. Exit codes: 0 \

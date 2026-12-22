@@ -16,7 +16,7 @@ use crate::model::{
 };
 
 /// Milliseconds of Unix time now.
-pub(super) fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();

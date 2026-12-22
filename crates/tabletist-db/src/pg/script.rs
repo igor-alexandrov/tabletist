@@ -286,12 +286,16 @@ impl ToSql for Param {
         out: &mut BytesMut,
     ) -> std::result::Result<IsNull, Box<dyn std::error::Error + Sync + Send>> {
         let text = match self {
-            Self::Null => return Ok(IsNull::Yes),
+            Self::Null | Self::NullOf(_) => return Ok(IsNull::Yes),
             Self::Bool(true) => "true".to_owned(),
             Self::Bool(false) => "false".to_owned(),
             Self::Int(number) => number.to_string(),
             Self::Float(number) => number.to_string(),
-            Self::Text(text) => text.clone(),
+            // Sent in text format: the server reads each as the
+            // placeholder's type, every digit kept.
+            Self::Text(text) | Self::Decimal(text) | Self::Date(text) | Self::Timestamp(text) => {
+                text.clone()
+            }
         };
         out.extend_from_slice(text.as_bytes());
         Ok(IsNull::No)

@@ -245,6 +245,13 @@ fn said(phase: &AskPhase, locale: Locale) -> Option<Said> {
             AskFailure::Schema(words) | AskFailure::Refused(words) => {
                 (msgid("The tables' schema could not be read."), Some(words))
             }
+            AskFailure::Changed => (
+                msgid(
+                    "What Ask may send changed while the request waited, so nothing was sent. \
+                     Send it again to send what is allowed now.",
+                ),
+                None,
+            ),
             // A cancelled request gives the line back to type.
             AskFailure::Cancelled => return None,
         },
@@ -275,6 +282,9 @@ struct Skin<'a> {
 pub struct Remembered<'a> {
     pub readings: &'a [Reading],
     pub connection: &'a str,
+    /// The connection's Ask switch, which sends the person's approved
+    /// descriptions and published queries: `None` where it is not offered.
+    pub notes: Option<bool>,
 }
 
 impl Remembered<'_> {
@@ -1177,7 +1187,7 @@ impl Sending<'_> {
         let request = !self.ask.line.trim().is_empty();
         // The script as it went when the request was prepared: one
         // formatted since is not what Copy gives.
-        what_goes(previewed, request, to.script, (home, &self.ask.added), skin)
+        what_goes(previewed, request, to, (home, &self.ask.added), skin)
     }
 }
 
@@ -1334,6 +1344,18 @@ fn popover(
             text.wrap(ui.available_width()).layout(ui.ctx()).label(ui);
         });
     }
+    // The connection's switch, an approval of its own: what it changes
+    // shows here once it takes.
+    if let Some(on) = skin.remembered.notes {
+        let mut checked = on;
+        let words = skin.say(msgid(
+            "Send my approved descriptions and published queries with Ask",
+        ));
+        if widgets::checkbox(ui, &mut checked, &words, look, palette).changed() {
+            let tab = skin.tab;
+            actions.push(Action::SetAskNotes { tab, on: checked });
+        }
+    }
     ui.horizontal(|ui| {
         let copy = skin.say(msgid("Copy full payload"));
         let link = ButtonSpec::new(&copy)
@@ -1419,10 +1441,11 @@ fn listed(names: impl Iterator<Item = (String, Option<String>)>) -> Vec<(bool, S
 fn what_goes(
     previewed: &Previewed,
     request: bool,
-    script: Option<usize>,
+    to: &SentTo,
     (home, added): (&str, &[tabletist_db::ObjectRef]),
     skin: &Skin<'_>,
 ) -> Vec<Goes> {
+    let script = to.script;
     let (locale, terminal) = (skin.locale, skin.look.terminal);
     let say = |classic: Msgid, lower: Msgid| skin.say(if terminal { lower } else { classic });
     let number = |count: usize| crate::i18n::number(locale, count);
@@ -1457,6 +1480,16 @@ fn what_goes(
             ),
         };
         rows.push(Goes::plain(true, words.replace("{n}", &number(lines))));
+    }
+    // A saved query's editor: its SQL is the library's.
+    if to.saved_query {
+        rows.push(Goes::plain(
+            false,
+            say(
+                msgid("The saved query's SQL · never"),
+                msgid("the saved query's sql · never"),
+            ),
+        ));
     }
     if !sent.tables.is_empty() {
         // Translators: how many of a table's columns go, for a table the
@@ -1519,6 +1552,12 @@ fn what_goes(
             ..Goes::plain(true, words.replace("{n}", &number(remembered)))
         });
     }
+    rows.extend(knowledge_rows(
+        sent,
+        to.allowed.knowledge.is_some(),
+        &name,
+        skin,
+    ));
     if !sent.left_out.is_empty() {
         let tables = sent.left_out.iter().map(|object| (name(object), None));
         // Translators: {tables} is a list of tables hidden from agents.
@@ -1556,6 +1595,124 @@ fn what_goes(
             msgid("rows, column stats, results, credentials, host · never"),
         ),
     ));
+    rows
+}
+
+/// The rows of "What is sent?" for the person's words: with the switch
+/// `on` as the request was prepared, each description and published query
+/// that goes, marked where its words were cut, and how many were left out
+/// past the limit; with it off, that none go.
+fn knowledge_rows(
+    sent: &crate::assistant::payload::Sent,
+    on: bool,
+    name: &dyn Fn(&tabletist_db::ObjectRef) -> String,
+    skin: &Skin<'_>,
+) -> Vec<Goes> {
+    use crate::assistant::knowledge::Told;
+    let terminal = skin.look.terminal;
+    let say = |classic: Msgid, lower: Msgid| skin.say(if terminal { lower } else { classic });
+    if !on {
+        return vec![Goes::plain(
+            false,
+            say(
+                msgid("Your descriptions and published queries · off"),
+                msgid("your descriptions and published queries · off"),
+            ),
+        )];
+    }
+    // Translators: marks a description or a query description cut to fit
+    // what one request sends: orders (cut).
+    let cut = say(msgid("cut"), msgid("cut"));
+    let named = |told: &Told| match told {
+        Told::Table { schema, table } => name(&tabletist_db::ObjectRef::new(schema, table)),
+        Told::Column {
+            schema,
+            table,
+            column,
+        } => format!(
+            "{}.{}",
+            name(&tabletist_db::ObjectRef::new(schema, table)),
+            crate::format::display_safe(column)
+        ),
+        Told::Guidance { title } => crate::format::display_safe(title).into_owned(),
+        // Its contract as it goes: each parameter's name and type.
+        Told::Published { name, parameters } if parameters.is_empty() => {
+            crate::format::display_safe(name).into_owned()
+        }
+        Told::Published { name, parameters } => {
+            let parameters: Vec<String> = parameters
+                .iter()
+                .map(|(parameter, kind)| format!("{parameter}: {kind}"))
+                .collect();
+            let name = crate::format::display_safe(name);
+            format!("{name}({})", parameters.join(", "))
+        }
+    };
+    let item = |told: &Told, was_cut: bool| (named(told), was_cut.then(|| cut.clone()));
+    let published = |told: &Told| matches!(told, Told::Published { .. });
+    let described = sent
+        .knowledge
+        .iter()
+        .filter(|kept| !published(&kept.told))
+        .map(|kept| item(&kept.told, kept.cut));
+    let queries = sent
+        .knowledge
+        .iter()
+        .filter(|kept| published(&kept.told))
+        .map(|kept| item(&kept.told, kept.cut));
+    let mut rows = Vec::new();
+    let described: Vec<_> = described.collect();
+    if !described.is_empty() {
+        // Translators: {items} is a list of the tables, columns and
+        // guidance whose descriptions the person approved for Ask.
+        let words = say(
+            msgid("Your description: {items}"),
+            msgid("your description: {items}"),
+        );
+        rows.push(Goes {
+            goes: true,
+            words: spliced(&words, "{items}", listed(described.into_iter())),
+            forget: false,
+        });
+    }
+    let queries: Vec<_> = queries.collect();
+    if !queries.is_empty() {
+        // Translators: {items} is a list of published queries' names. Their
+        // SQL never goes.
+        let words = say(
+            msgid("Published query: {items} · no SQL"),
+            msgid("published query: {items} · no sql"),
+        );
+        rows.push(Goes {
+            goes: true,
+            words: spliced(&words, "{items}", listed(queries.into_iter())),
+            forget: false,
+        });
+    }
+    if !sent.knowledge_left.is_empty() {
+        // Translators: {items} lists the descriptions and published
+        // queries that did not go whole, too long for what one request
+        // sends; nothing of them goes.
+        let words = say(
+            msgid("Left out, too long to send: {items}"),
+            msgid("left out, too long to send: {items}"),
+        );
+        let left = sent.knowledge_left.iter().map(|told| (named(told), None));
+        rows.push(Goes {
+            goes: false,
+            words: spliced(&words, "{items}", listed(left)),
+            forget: false,
+        });
+    }
+    if sent.knowledge.is_empty() && sent.knowledge_left.is_empty() {
+        rows.push(Goes::plain(
+            false,
+            say(
+                msgid("Your descriptions and published queries · none bear on this request"),
+                msgid("your descriptions and published queries · none bear on this request"),
+            ),
+        ));
+    }
     rows
 }
 
@@ -2436,6 +2593,14 @@ fn terminal_sent_card(ctx: &egui::Context, sending: &Sending<'_>, skin: &Skin<'_
                     key(Command::ForgetReadings).to_string(),
                     skin.say(msgid("forget readings")),
                 ));
+            }
+            // The connection's Ask switch.
+            if let Some(on) = skin.remembered.notes {
+                let words = match on {
+                    true => msgid("stop sending descriptions"),
+                    false => msgid("send descriptions"),
+                };
+                keys.push((key(Command::AskNotes).to_string(), skin.say(words)));
             }
             lines
         }

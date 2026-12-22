@@ -109,6 +109,36 @@ fn here_document(command: &str) -> Option<(&str, &str)> {
     None
 }
 
+/// `command` split at its input redirection from a file, `< file`: not
+/// one inside quotes, as SQL's comparison is.
+fn from_file(command: &str) -> Option<(&str, &str)> {
+    let mut quote = None;
+    for (at, c) in command.char_indices() {
+        match (quote, c) {
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(open), _) if c == open => quote = None,
+            (None, '<') => return Some((&command[..at], &command[at + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
+#[test]
+fn values_read_from_a_file_are_left_out() {
+    let text = "```sh\n\
+                tabletist run Bookshop q --params-stdin < month.json\n\
+                tabletist query Bookshop \"SELECT 1 < 2\"\n\
+                ```\n";
+    assert_eq!(
+        commands_in(text),
+        [
+            "tabletist run Bookshop q --params-stdin",
+            "tabletist query Bookshop \"SELECT 1 < 2\""
+        ]
+    );
+}
+
 /// Each `tabletist` command in `text`'s `sh` blocks.
 fn commands_in(text: &str) -> Vec<String> {
     let mut commands = Vec::new();
@@ -152,6 +182,11 @@ fn commands_in(text: &str) -> Vec<String> {
                 .unwrap_or_default()
                 .trim_matches(['\'', '"']);
             in_document = Some(end.to_owned());
+            command = before.trim().to_owned();
+        }
+        // Values read from a file, `< month.json`: the shell's, not the
+        // program's.
+        if let Some((before, _)) = from_file(&command) {
             command = before.trim().to_owned();
         }
         if let Some(command) = program_part(&command) {
@@ -205,7 +240,15 @@ fn every_example_in_the_skill_parses() {
         }
     }
     // The commands it teaches are all there.
-    for taught in ["doctor", "connections", "search", "describe", "query"] {
+    for taught in [
+        "doctor",
+        "connections",
+        "queries",
+        "run",
+        "search",
+        "describe",
+        "query",
+    ] {
         assert!(
             commands
                 .iter()
@@ -231,13 +274,15 @@ fn the_agent_instructions_name_commands_that_parse() {
             .replace("<connection>", "Bookshop")
             .replace("<text>", "orders")
             .replace("<table>", "orders")
+            .replace("<query>", "monthly_revenue")
+            .replace("<token>", "pub_7Qx2mT9a")
             .replace("<json array>", "[1]");
         if let Err(error) = Cli::try_parse_from(words(&filled)) {
             panic!("{span}: {error}");
         }
         found += 1;
     }
-    assert_eq!(found, 5);
+    assert_eq!(found, 8);
 }
 
 #[test]
@@ -298,4 +343,29 @@ fn the_command_line_page_quotes_the_agent_instructions_as_they_are() {
         PAGES[0].1.contains(&format!("```md\n{instructions}```")),
         "command-line.md's For coding agents quotes another text"
     );
+}
+
+#[test]
+fn the_skill_puts_published_queries_first_and_respects_their_refusals() {
+    let (workflow, _) = SKILL.split_once("## Exit codes").unwrap();
+    // Published queries come before the connection's own SQL.
+    let queries = workflow.find("tabletist queries").unwrap();
+    let search = workflow.find("tabletist search").unwrap();
+    assert!(queries < search, "queries are taught first");
+    for taught in [
+        "capabilities.queries",
+        "--publication",
+        "--params-stdin",
+        "operations_only",
+        "query_changed",
+        "ask the person",
+    ] {
+        assert!(workflow.contains(taught), "{taught}");
+    }
+    // A query is read before it is run.
+    let read = workflow
+        .find("tabletist queries \"Bookshop · production\" monthly_revenue")
+        .unwrap();
+    let run = workflow.find("tabletist run").unwrap();
+    assert!(read < run);
 }

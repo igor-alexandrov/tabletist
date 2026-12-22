@@ -10,10 +10,13 @@ use tabletist_db::agent::{Refusal, Source, Sources};
 use tabletist_db::{ObjectKind, ObjectRef};
 
 use super::App;
+use crate::approvals::{Audience, Edit};
 use crate::assistant::ask::Answer;
 use crate::assistant::context;
+use crate::assistant::knowledge::{Allowed, Knowledge, Provider, Published};
 use crate::backend::{
-    AskAnswered, AskFailure, AskJob, Command, Previewed, RequestId, SessionId, TestFailed,
+    AskAnswered, AskFailure, AskJob, AssistantCommand, Command, Previewed, RequestId, SessionId,
+    TestFailed,
 };
 use crate::i18n::gettext;
 use crate::json_part::Engine;
@@ -50,6 +53,16 @@ fn version_of(named: &str, engine: &str) -> Option<String> {
 /// key, quick open's command and the field all ask this.
 pub(crate) fn offered(settings: &Settings, workspace: &Workspace) -> bool {
     settings.ai_enabled && workspace.driver.dialect().is_some()
+}
+
+/// What of `sql`'s script goes with a request, and names its tables: all
+/// of it, but in a saved query's editor, whose SQL is the library's and
+/// never goes.
+fn script_of(sql: &SqlTab) -> &str {
+    match sql.query {
+        Some(_) => "",
+        None => &sql.text,
+    }
 }
 
 /// What the tree has listed on a connection, as a request reads it.
@@ -203,6 +216,10 @@ pub struct Context {
     /// The tables and views "+ table" lists: every one known that no
     /// setting hides by its name.
     pub offered: Vec<(ObjectRef, ObjectKind)>,
+    /// The connection's Ask switch, which sends the person's approved
+    /// descriptions and published queries: `None` where the verified
+    /// record could not be read, and the switch is not offered.
+    pub notes: Option<bool>,
 }
 
 #[cfg(test)]
@@ -251,6 +268,7 @@ impl Context {
             // masked column alone too.
             exact: !sources.guards_anything(),
             offered: offered.cloned().collect(),
+            notes: None,
         }
     }
 }
@@ -267,6 +285,7 @@ pub(crate) struct ContextOf {
     /// schemas, names and kinds.
     tree: (usize, u64),
     sources: Sources,
+    notes: Option<bool>,
 }
 
 impl ContextOf {
@@ -301,6 +320,7 @@ impl ContextOf {
             home: home_of(workspace),
             tree: (count, tree),
             sources,
+            notes: None,
         }
     }
 }
@@ -681,6 +701,7 @@ impl App {
                 }
             }
             Action::ShowWhatIsSent { tab, sql_tab } => self.show_what_is_sent(tab, sql_tab),
+            Action::SetAskNotes { tab, on } => self.set_ask_notes(tab, on),
             Action::CloseWhatIsSent { tab, sql_tab } => self.close_what_is_sent(tab, sql_tab),
             Action::CopyAskPayload { tab, sql_tab } => self.copy_ask_payload(tab, sql_tab),
             Action::MoveChoice { tab, sql_tab, back } => self.move_choice(tab, sql_tab, back),
@@ -851,7 +872,7 @@ impl App {
         if !sends {
             return;
         }
-        let (session, job) = match self.ask_job(tab, id) {
+        let (session, job, allowed) = match self.ask_job(tab, id) {
             Ok(prepared) => prepared,
             Err(Some(refused)) => {
                 // No body stays shown beside the refusal.
@@ -865,6 +886,9 @@ impl App {
         };
         // What it would send no longer shows once it is sent.
         self.close_what_is_sent(tab, id);
+        if let Some(ask) = self.sql_tab_mut(tab, id).and_then(|sql| sql.ask.as_mut()) {
+            ask.allowed = Some(Box::new(allowed));
+        }
         let request = RequestId(self.next_id());
         self.backend.send(Command::Ask {
             session,
@@ -905,12 +929,13 @@ impl App {
     /// has no SQL, or its session takes no commands yet (a connect again
     /// that asks for a secret first). `Err(Some(_))` where it is refused
     /// because what agents are kept from cannot be known: fail closed,
-    /// without a session woken.
+    /// without a session woken. With the job, what it was worked out
+    /// under: the job is made of it, so the two never differ.
     fn ask_job(
         &mut self,
         tab: ConnTabId,
         id: TabId,
-    ) -> Result<(SessionId, AskJob), Option<AskFailure>> {
+    ) -> Result<(SessionId, AskJob, Allowed), Option<AskFailure>> {
         let workspace = self.workspace(tab).ok_or(None)?;
         // Nothing of it without SQL (Redis).
         if workspace.driver.dialect().is_none() {
@@ -922,13 +947,13 @@ impl App {
         }
         // Fail closed: the backend refuses a policy that was not read as
         // well, and here the person is told without a session woken.
-        let sources = match self.ask_sources(workspace) {
-            Some(sources) if !sources.policy_unread => sources,
+        match self.ask_sources(workspace) {
+            Some(sources) if !sources.policy_unread => {}
             _ => {
                 let refused = Refusal::PolicyNeedsFixing.to_string();
                 return Err(Some(AskFailure::Refused(refused)));
             }
-        };
+        }
         self.wake(tab);
         // The session is read after the wake, which replaces it.
         let workspace = self.workspace(tab).ok_or(None)?;
@@ -937,34 +962,39 @@ impl App {
         }
         let sql = workspace.sql_tab(id).ok_or(None)?;
         let ask = sql.ask.as_ref().ok_or(None)?;
+        // What may go now, from the session woken: the job is made of it.
+        let allowed = self.ask_allowed(workspace, sql).ok_or(None)?;
+        let sources = allowed.sources.clone();
         let line = &ask.line;
         let named = workspace.server_version.value.as_deref();
         let engine = engine_name(Engine::of(workspace.driver, named));
         let listed = Listed::of(workspace);
-        let tables = listed.chosen(&ask.added, line, &sql.text, &sources);
+        // A saved query's editor holds its SQL: none of it goes, nor do
+        // the tables it names.
+        let script = script_of(sql);
+        let tables = listed.chosen(&ask.added, line, script, &sources);
         let (home, listed) = (listed.home.clone(), listed.names());
         let job = AskJob {
-            base: self.assistant_url.clone(),
-            from: self.key_from(),
-            model: self
-                .settings
-                .ai_model
-                .clone()
-                .unwrap_or_else(|| crate::assistant::DEFAULT_MODEL.to_owned()),
+            base: allowed.provider.base.clone(),
+            from: allowed.provider.from.clone(),
+            model: allowed.provider.model.clone(),
             engine: engine.to_owned(),
             version: named.and_then(|named| version_of(named, engine)),
             home,
             listed,
             tables,
             sources,
-            script: sql.text.clone(),
+            script: script.to_owned(),
             text: line.clone(),
             readings: self.readings_of(&workspace.conn_id.0).to_vec(),
             log: Some(self.dirs.agents_log_file()),
             log_days: self.managed.log_days(self.settings.mcp_log_days),
             connection: (workspace.conn_id.0.clone(), workspace.name.clone()),
+            knowledge: allowed.knowledge.clone(),
+            // It goes only once the window finds it still what may go.
+            confirm: true,
         };
-        Ok((workspace.session, job))
+        Ok((workspace.session, job, allowed))
     }
 
     /// "What is sent?" for the open field's line as it stands: the
@@ -985,7 +1015,7 @@ impl App {
         if waiting {
             return;
         }
-        let (session, job) = match self.ask_job(tab, id) {
+        let (session, job, allowed) = match self.ask_job(tab, id) {
             Ok(prepared) => prepared,
             Err(Some(refused)) => {
                 self.close_what_is_sent(tab, id);
@@ -1006,6 +1036,8 @@ impl App {
             model: job.model.clone(),
             home: job.home.clone(),
             script: (!job.script.is_empty()).then(|| job.script.lines().count()),
+            saved_query: allowed.linked.is_some(),
+            allowed,
         };
         let request = RequestId(self.next_id());
         self.backend.send(Command::Preview {
@@ -1103,6 +1135,237 @@ impl App {
         }
     }
 
+    /// What `workspace`'s session reaches now: its connection's target,
+    /// with the database, the way in and the attachments the session
+    /// opened with, which a switch of database or an edit of the saved
+    /// connection since leaves apart from the saved one's. `None` where
+    /// the connection is no longer saved or programs get none of it.
+    pub(crate) fn workspace_target(
+        &self,
+        workspace: &Workspace,
+    ) -> Option<crate::connections::target::Target> {
+        let saved = self.connections.get(&workspace.conn_id)?;
+        saved.spec.driver.agent_support()?;
+        let mut live = saved.clone();
+        live.spec = workspace.spec.clone();
+        live.password = workspace.password_mode;
+        live.ssh_secret = workspace.ssh_mode;
+        live.password_command = workspace.password_command.clone();
+        // Each attachment as the session attached it.
+        let mut all = self.connections.connections.clone();
+        for to in &workspace.attached {
+            let named = workspace
+                .spec
+                .attach
+                .iter()
+                .find(|each| each.name == to.name)
+                .map(|each| each.connection.clone());
+            match &to.saved {
+                Some(attached) => {
+                    if let Some(other) = all.iter_mut().find(|other| other.id == attached.id) {
+                        other.spec = attached.spec.clone();
+                        other.password = attached.password;
+                        other.ssh_secret = attached.ssh_secret;
+                        other.password_command = attached.password_command.clone();
+                    }
+                }
+                None => all.retain(|other| Some(&other.id.0) != named.as_ref()),
+            }
+        }
+        crate::connections::target::target(&live, &all).ok()
+    }
+
+    /// The target Ask's switch is about on `workspace`: its connection's,
+    /// as the saved connection reaches it now, where the window reaches
+    /// that one. `None` where it reaches another (another database of the
+    /// server, a host edited since it connected) or none: there nothing
+    /// of the person's notes goes, whatever the switch says elsewhere.
+    fn ask_target(&self, workspace: &Workspace) -> Option<crate::connections::target::Target> {
+        let saved = self.connections.get(&workspace.conn_id)?;
+        let now = self.approval_now(saved).target?;
+        // An attachment no saved connection backs may still be live in the
+        // session: nothing is approved or sent for it.
+        (now.resolved() && self.workspace_target(workspace)? == now).then_some(now)
+    }
+
+    /// `workspace`'s Ask switch, which sends the person's approved
+    /// descriptions and published queries with a request: an approval of
+    /// its own, apart from the assistant's switch, for the target it was
+    /// turned on for. `None` where it cannot be turned here: the verified
+    /// record could not be read, or the window reaches another target
+    /// than its saved connection's.
+    pub(crate) fn ask_switch(&self, workspace: &Workspace) -> Option<bool> {
+        if !self.approvals.loaded {
+            return None;
+        }
+        let target = self.ask_target(workspace)?;
+        let on = self.approvals.record.ask.get(&workspace.conn_id.0);
+        Some(on == Some(&target))
+    }
+
+    /// Turns the Ask switch of `tab`'s connection on, for the target it
+    /// reaches, or off: an approval. Off is in force at once; on once it
+    /// is written. "What is sent?", where it shows, is worked out again as
+    /// it takes.
+    fn set_ask_notes(&mut self, tab: ConnTabId, on: bool) {
+        let Some(workspace) = self.workspace(tab) else {
+            return;
+        };
+        // Nothing to switch where it cannot be turned here.
+        if self.ask_switch(workspace).is_none_or(|now| now == on) {
+            return;
+        }
+        let Some(target) = self.ask_target(workspace) else {
+            return;
+        };
+        let edit = Edit::Ask {
+            connection: workspace.conn_id.0.clone(),
+            target: on.then(|| Box::new(target)),
+        };
+        self.approve(vec![edit], Vec::new());
+    }
+
+    /// What the verified record lets Ask send of the person's words on
+    /// `workspace`: the descriptions shared with Ask, as the file has them
+    /// now on the target the window reaches, and the publications in
+    /// force there, by their names, words and parameters. `None` where
+    /// its Ask switch is off for that target, or the window reaches
+    /// another. The catalog is checked as the request is prepared.
+    pub(crate) fn ask_knowledge(&self, workspace: &Workspace) -> Option<Knowledge> {
+        if self.ask_switch(workspace) != Some(true) {
+            return None;
+        }
+        let target = self.ask_target(workspace)?;
+        let id = &workspace.conn_id;
+        let notes = crate::descriptions::notes_shared(
+            &self.approvals.record,
+            self.descriptions(),
+            &id.0,
+            Some(&target),
+            Audience::Ask,
+        );
+        // In force on the target as the saved connection reaches it, the
+        // one the window reaches: published and not withdrawn since, for
+        // its dialect, its guards and its attachments, whatever programs
+        // may do of the connection.
+        let published = self
+            .effective(id)
+            .map(|effective| self.operations_on(&effective.agentable))
+            .unwrap_or_default()
+            .iter()
+            .map(|operation| Published::of(&operation.approved))
+            .collect();
+        Some(Knowledge { notes, published })
+    }
+
+    /// Where a request goes now: the provider's address, the model and
+    /// where the key is read.
+    fn ask_provider(&self) -> Provider {
+        Provider {
+            base: self.assistant_url.clone(),
+            model: self
+                .settings
+                .ai_model
+                .clone()
+                .unwrap_or_else(|| crate::assistant::DEFAULT_MODEL.to_owned()),
+            from: self.key_from(),
+        }
+    }
+
+    /// What a request from the editor `sql` on `workspace` would be
+    /// worked out under now: the assistant on, what agents are kept from
+    /// read, the person's words the record lets go, where it goes, the
+    /// session and what it reaches, and the saved query the editor holds.
+    /// `None` where nothing may go.
+    pub(crate) fn ask_allowed(&self, workspace: &Workspace, sql: &SqlTab) -> Option<Allowed> {
+        if !offered(&self.settings, workspace) {
+            return None;
+        }
+        let sources = self
+            .ask_sources(workspace)
+            .filter(|sources| !sources.policy_unread)?;
+        Some(Allowed {
+            sources,
+            knowledge: self.ask_knowledge(workspace),
+            provider: self.ask_provider(),
+            session: workspace.session,
+            target: self.workspace_target(workspace),
+            linked: sql.query.as_ref().map(|link| link.base.id.clone()),
+        })
+    }
+
+    /// The backend asks whether `request` may go now: it may where a
+    /// field still waits for it, and what the request was worked out
+    /// under is what may go now: the settings, the provider, the verified
+    /// record, the descriptions, the window's session and what it
+    /// reaches, and the editor's saved query. Anything else is a no, and
+    /// nothing goes.
+    pub(super) fn confirm_ask(&mut self, request: RequestId) {
+        let waits = |ask: &Ask| matches!(ask.phase, AskPhase::Waiting { request: waited, .. } if waited == request);
+        let found = self.open_connections().find_map(|(_, workspace)| {
+            workspace.tabs.iter().find_map(|open| match open {
+                crate::model::Tab::Sql(sql) => sql
+                    .ask
+                    .as_ref()
+                    .filter(|ask| waits(ask))
+                    .map(|ask| (workspace, sql, ask.allowed.clone())),
+                _ => None,
+            })
+        });
+        let go = match found {
+            Some((workspace, sql, Some(allowed))) => {
+                self.ask_allowed(workspace, sql).as_ref() == Some(&*allowed)
+            }
+            Some((_, _, None)) | None => false,
+        };
+        self.backend
+            .send(Command::Assistant(AssistantCommand::Send { request, go }));
+    }
+
+    /// "What is sent?" shows what a request would send: where what it was
+    /// worked out under changed (the assistant, the provider, the Ask
+    /// switch, a description, a publication, the target, what is hidden,
+    /// the session, the editor's saved query), it is worked out again, so
+    /// that it never shows what would not go; where nothing may go, it
+    /// closes. Each frame, for the ones that show.
+    pub(crate) fn refresh_what_is_sent(&mut self) {
+        let shown: Vec<(ConnTabId, TabId, Box<Allowed>)> = self
+            .open_connections()
+            .flat_map(|(tab, workspace)| {
+                workspace.tabs.iter().filter_map(move |open| match open {
+                    crate::model::Tab::Sql(sql) => {
+                        let ask = sql.ask.as_ref()?;
+                        if matches!(ask.phase, AskPhase::Waiting { .. }) {
+                            return None;
+                        }
+                        match &ask.sent {
+                            Some(WhatIsSent::Reading { to, .. } | WhatIsSent::Shown { to, .. }) => {
+                                Some((tab, sql.id, Box::new(to.allowed.clone())))
+                            }
+                            Some(WhatIsSent::Failed(_)) | None => None,
+                        }
+                    }
+                    _ => None,
+                })
+            })
+            .collect();
+        for (tab, id, was) in shown {
+            let Some(workspace) = self.workspace(tab) else {
+                continue;
+            };
+            let Some(sql) = workspace.sql_tab(id) else {
+                continue;
+            };
+            match self.ask_allowed(workspace, sql) {
+                // Nothing may go now (the assistant turned off, the
+                // rules unread): nothing shows as if it would.
+                None => self.close_what_is_sent(tab, id),
+                Some(now) if now != *was => self.show_what_is_sent(tab, id),
+                Some(_) => {}
+            }
+        }
+    }
+
     /// What agents are kept from on `workspace`'s connection, which the
     /// assistant is kept from too: the person's settings, as agents have
     /// them now, and each rule of the administrator's that matches. A
@@ -1150,12 +1413,15 @@ impl App {
         if sources.policy_unread {
             return None;
         }
-        let of = ContextOf::new(workspace, sources, &ask.added, &ask.line, &sql.text);
+        let script = script_of(sql);
+        let mut of = ContextOf::new(workspace, sources, &ask.added, &ask.line, script);
+        of.notes = self.ask_switch(workspace);
         if let Some(kept) = kept.filter(|kept| kept.0 == of) {
             return Some(kept);
         }
         let listed = Listed::of(workspace);
-        let context = Context::of(&listed, &of.sources, &ask.added, &ask.line, &sql.text);
+        let mut context = Context::of(&listed, &of.sources, &ask.added, &ask.line, script);
+        context.notes = of.notes;
         Some(std::sync::Arc::new((of, context)))
     }
 
@@ -3011,12 +3277,22 @@ mod tests {
     }
 
     /// Where the editor's request goes, as it is prepared on the fixture:
-    /// the default model, SQLite's `main`, and no script.
-    fn prepared_for() -> crate::model::SentTo {
+    /// the default model, SQLite's `main`, and no script, under what the
+    /// window would work it out under now.
+    fn prepared_for(harness: &Harness, tab: ConnTabId, id: TabId) -> crate::model::SentTo {
+        let workspace = harness.app.workspace(tab).unwrap();
+        let allowed = harness
+            .app
+            .ask_allowed(workspace, workspace.sql_tab(id).unwrap())
+            .unwrap();
+        assert_eq!(allowed.provider.model, crate::assistant::DEFAULT_MODEL);
+        assert_eq!(allowed.session, workspace.session);
         crate::model::SentTo {
             model: crate::assistant::DEFAULT_MODEL.into(),
             home: "main".into(),
             script: None,
+            allowed,
+            saved_query: false,
         }
     }
 
@@ -3111,7 +3387,7 @@ mod tests {
         // Its one line of script.
         let to = crate::model::SentTo {
             script: Some(1),
-            ..prepared_for()
+            ..prepared_for(&harness, tab, id)
         };
         assert_eq!(
             sent_of(&harness, tab, id),
@@ -3149,7 +3425,7 @@ mod tests {
                 "{:?}",
                 WhatIsSent::Shown {
                     previewed: previewed("{\"secret\": 1}"),
-                    to: prepared_for()
+                    to: prepared_for(&harness, tab, id)
                 }
             ),
             "Shown"
@@ -3189,7 +3465,7 @@ mod tests {
             sent_of(&harness, tab, id),
             Some(&WhatIsSent::Reading {
                 request,
-                to: prepared_for()
+                to: prepared_for(&harness, tab, id)
             })
         );
     }
@@ -3361,7 +3637,7 @@ mod tests {
             sent_of(&harness, tab, id),
             Some(&WhatIsSent::Reading {
                 request: second,
-                to: prepared_for()
+                to: prepared_for(&harness, tab, id)
             })
         );
         // Nor does another request's answer land.
@@ -3370,7 +3646,7 @@ mod tests {
             sent_of(&harness, tab, id),
             Some(&WhatIsSent::Reading {
                 request: second,
-                to: prepared_for()
+                to: prepared_for(&harness, tab, id)
             })
         );
         came(&mut harness, second, Ok(previewed("second")));
@@ -3378,7 +3654,7 @@ mod tests {
             sent_of(&harness, tab, id),
             Some(&WhatIsSent::Shown {
                 previewed: previewed("second"),
-                to: prepared_for()
+                to: prepared_for(&harness, tab, id)
             })
         );
         // A late answer of the first one again changes nothing.
@@ -3387,7 +3663,7 @@ mod tests {
             sent_of(&harness, tab, id),
             Some(&WhatIsSent::Shown {
                 previewed: previewed("second"),
-                to: prepared_for()
+                to: prepared_for(&harness, tab, id)
             })
         );
     }

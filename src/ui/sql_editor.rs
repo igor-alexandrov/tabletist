@@ -110,6 +110,7 @@ pub fn show(
     let remembered = super::ask::Remembered {
         readings,
         connection: &connection,
+        notes: context.and_then(|context| context.notes),
     };
     let band = splitter_height(&look);
     let shared = room.height() - band;

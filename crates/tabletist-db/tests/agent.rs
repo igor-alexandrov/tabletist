@@ -10,8 +10,8 @@
 use std::time::{Duration, Instant};
 
 use tabletist_db::agent::{
-    self, Answer, By, ColumnName, Limits, MaskedUse, Param, Refusal, Source, Sources, TableName,
-    Tables,
+    self, Answer, By, ColumnName, Limits, MaskedUse, Param, ParamFault, Refusal, Source, Sources,
+    TableName, Tables,
 };
 use tabletist_db::{
     Access, ConnectSpec, Connection, Dialect, Error, HostKeys, ScriptMode, Secrets,
@@ -937,10 +937,343 @@ async fn a_rule_hides_and_masks_beside_the_person(connection: &Connection, on: &
     the_bookshop_is_stocked(connection, on).await;
 }
 
+/// A value as the database gave it, in words: a decimal is the text the
+/// server wrote where it writes one, and a float where SQLite sums.
+fn said(value: &Value) -> String {
+    match value {
+        Value::Null => "NULL".into(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Int(number) => number.to_string(),
+        Value::Float(number) => number.to_string(),
+        Value::Text(text) => text.to_string(),
+        Value::Bytes(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// What a server's comparison answered: PostgreSQL's boolean, or the 1
+/// or 0 MySQL and SQLite answer.
+fn truth(value: &Value, on: &str) -> bool {
+    match value {
+        Value::Bool(flag) => *flag,
+        Value::Int(1) => true,
+        Value::Int(0) => false,
+        Value::Null | Value::Int(_) | Value::Float(_) | Value::Text(_) | Value::Bytes(_) => {
+            panic!("{on}: not a comparison's answer: {value:?}")
+        }
+    }
+}
+
+/// The Bookshop example's statements in one engine's own SQL.
+struct Written {
+    /// `monthly_revenue`, and how many values its one month fills.
+    monthly: &'static str,
+    month_slots: usize,
+    /// Whether a sum of decimals answers every digit (not SQLite's float).
+    exact_sums: bool,
+    /// The orders of a total, a time, and a customer's name.
+    priced: &'static str,
+    placed: &'static str,
+    named: &'static str,
+    /// Whether the server reads the value as a date, a timestamp: the day
+    /// after 2026-12-01, the hour after 2026-12-04 10:36.
+    a_date: &'static str,
+    a_timestamp: &'static str,
+    /// A decimal and an integer as the server's own text of them, where
+    /// the server keeps a decimal's digits (`None` on SQLite, whose
+    /// NUMERIC is a float).
+    a_decimal: Option<&'static str>,
+    an_integer: &'static str,
+    /// The orders counted where the value is null.
+    if_null: &'static str,
+}
+
+/// The statements for `dialect`: each placeholder is the dialect's own,
+/// and a value's type is what the server reads it as there.
+fn written(dialect: Dialect) -> Written {
+    match dialect {
+        Dialect::Postgres => Written {
+            monthly: "SELECT count(*) AS orders, sum(total) AS revenue FROM orders \
+                      WHERE placed_at >= $1::date AND placed_at < $1::date + interval '1 month'",
+            month_slots: 1,
+            exact_sums: true,
+            priced: "SELECT id FROM orders WHERE total = $1",
+            placed: "SELECT id FROM orders WHERE placed_at = $1",
+            named: "SELECT count(*) FROM customers WHERE name = $1",
+            a_date: "SELECT $1::date + 1 = '2026-12-02'::date",
+            a_timestamp: "SELECT $1::timestamp + interval '1 hour' = '2026-12-04 11:36:00'::timestamp",
+            a_decimal: Some("SELECT $1::numeric::text"),
+            an_integer: "SELECT $1::bigint::text",
+            if_null: "SELECT count(*) FROM orders WHERE $1::date IS NULL",
+        },
+        Dialect::MySql => Written {
+            monthly: "SELECT count(*) AS orders, sum(total) AS revenue FROM orders \
+                      WHERE placed_at >= ? AND placed_at < ? + INTERVAL 1 MONTH",
+            month_slots: 2,
+            exact_sums: true,
+            // A decimal's placeholder is cast to the DECIMAL it is compared
+            // at: MariaDB compares a DECIMAL with a string as doubles.
+            priced: "SELECT id FROM orders WHERE total = CAST(? AS DECIMAL(10,2))",
+            placed: "SELECT id FROM orders WHERE placed_at = ?",
+            named: "SELECT count(*) FROM customers WHERE name = ?",
+            a_date: "SELECT CAST(? AS DATE) + INTERVAL 1 DAY = DATE '2026-12-02'",
+            a_timestamp: "SELECT CAST(? AS DATETIME) + INTERVAL 1 HOUR = TIMESTAMP '2026-12-04 11:36:00'",
+            a_decimal: Some("SELECT CAST(CAST(? AS DECIMAL(30,10)) AS CHAR)"),
+            an_integer: "SELECT CAST(? AS CHAR)",
+            if_null: "SELECT count(*) FROM orders WHERE ? IS NULL",
+        },
+        Dialect::Sqlite => Written {
+            monthly: "SELECT count(*) AS orders, sum(total) AS revenue FROM orders \
+                      WHERE placed_at >= ? AND placed_at < date(?, '+1 month')",
+            month_slots: 2,
+            exact_sums: false,
+            priced: "SELECT id FROM orders WHERE total = ?",
+            placed: "SELECT id FROM orders WHERE placed_at = ?",
+            named: "SELECT count(*) FROM customers WHERE name = ?",
+            a_date: "SELECT date(?, '+1 day') = '2026-12-02'",
+            a_timestamp: "SELECT datetime(?, '+1 hour') = '2026-12-04 11:36:00'",
+            a_decimal: None,
+            an_integer: "SELECT CAST(? AS TEXT)",
+            if_null: "SELECT count(*) FROM orders WHERE ? IS NULL",
+        },
+        Dialect::BigQuery | Dialect::DuckDb => {
+            panic!("the Bookshop example runs on PostgreSQL, MySQL and SQLite, not {dialect:?}")
+        }
+    }
+}
+
+/// The published Bookshop example (the spec's "The Bookshop example, as
+/// tests run it"): `monthly_revenue` in each engine's own SQL, its one
+/// `date` value in both places; then each type a parameter has, bound as
+/// it is and read by the server as its type: an exact decimal, a date, a
+/// timestamp, null, the largest integer, and text that would be SQL if it
+/// were written into the statement. Nothing is written.
+async fn a_published_query_binds_its_typed_values(connection: &Connection, on: &str) {
+    let written = written(sql_dialect(connection));
+    let month = |day: &str| vec![Param::Date(day.into()); written.month_slots];
+    for (day, orders, revenue) in [
+        ("2026-12-01", "2", Some(170.92)),
+        ("2025-02-01", "1", Some(176.25)),
+        ("2026-11-01", "0", None),
+    ] {
+        let rows = read(connection, written.monthly, &month(day), on).await;
+        assert_eq!(rows.len(), 1, "{on}: {day}");
+        assert_eq!(said(&rows[0][0]), orders, "{on}: {day}");
+        match (revenue, written.exact_sums) {
+            (None, _) => assert_eq!(rows[0][1], Value::Null, "{on}: {day}"),
+            // PostgreSQL and MySQL answer a decimal's every digit.
+            (Some(revenue), true) => {
+                assert_eq!(said(&rows[0][1]), format!("{revenue:.2}"), "{on}: {day}");
+            }
+            (Some(revenue), false) => {
+                let Value::Float(summed) = rows[0][1] else {
+                    panic!("{on}: {day}: {:?}", rows[0][1]);
+                };
+                assert!((summed - revenue).abs() < 1e-9, "{on}: {day}: {summed}");
+            }
+        }
+    }
+    let one = |rows: Vec<Vec<Value>>| -> Value {
+        assert_eq!(rows.len(), 1, "{on}");
+        rows[0][0].clone()
+    };
+    // A decimal and a timestamp, each found as the database holds it.
+    let priced = read(
+        connection,
+        written.priced,
+        &[Param::Decimal("176.25".into())],
+        on,
+    )
+    .await;
+    assert_eq!(priced, [[Value::Int(1)]], "{on}");
+    let at = Param::Timestamp("2026-12-04 10:36:00".into());
+    let placed = read(connection, written.placed, std::slice::from_ref(&at), on).await;
+    assert_eq!(placed, [[Value::Int(12)]], "{on}");
+    // The server reads each as its type: a day after, an hour after.
+    let day = read(
+        connection,
+        written.a_date,
+        &[Param::Date("2026-12-01".into())],
+        on,
+    )
+    .await;
+    assert!(truth(&one(day), on), "{on}: a date");
+    let hour = read(connection, written.a_timestamp, &[at], on).await;
+    assert!(truth(&one(hour), on), "{on}: a timestamp");
+    // Every digit of a decimal, where the server keeps them.
+    if let Some(a_decimal) = written.a_decimal {
+        let digits = "12345678901234567890.0123456789";
+        let kept = read(connection, a_decimal, &[Param::Decimal(digits.into())], on).await;
+        assert_eq!(said(&one(kept)), digits, "{on}");
+    }
+    // The largest integer and one past what a float holds, each whole.
+    for number in [i64::MAX, 9_007_199_254_740_993, i64::MIN] {
+        let kept = read(connection, written.an_integer, &[Param::Int(number)], on).await;
+        assert_eq!(said(&one(kept)), number.to_string(), "{on}");
+    }
+    // Null is null, not a text: every order counts.
+    let all = one(read(connection, "SELECT count(*) FROM orders", &[], on).await);
+    let null = one(read(connection, written.if_null, &[Param::Null], on).await);
+    assert_eq!(null, all, "{on}");
+    let date = one(read(
+        connection,
+        written.if_null,
+        &[Param::Date("2026-12-01".into())],
+        on,
+    )
+    .await);
+    assert_eq!(date, Value::Int(0), "{on}");
+    // A quote, a statement and a comment in a value find nothing, run
+    // nothing and write nothing.
+    for name in ["O'Brien; --", "x'); DELETE FROM orders; --", "' OR '1'='1"] {
+        let found = read(connection, written.named, &[Param::Text(name.into())], on).await;
+        assert_eq!(found, [[Value::Int(0)]], "{on}: {name}");
+    }
+    the_bookshop_is_stocked(connection, on).await;
+}
+
+/// What a decimal parameter finds is what its every digit says: two
+/// neighbours a double cannot tell apart, above the integers a double
+/// holds and past them, are two values on every engine; on SQLite, which
+/// has no exact decimal, a value it would round is refused, and the rest
+/// compare as numbers in aggregates and expressions too, as literals do.
+async fn a_decimal_is_compared_exactly_or_refused(connection: &Connection, on: &str) {
+    let dialect = sql_dialect(connection);
+    let decimal = |text: &str| vec![Param::Decimal(text.into())];
+    let one = |rows: Vec<Vec<Value>>| -> String {
+        assert_eq!(rows.len(), 1, "{on}");
+        said(&rows[0][0])
+    };
+    // Each of a pair compared with the first: only it is equal.
+    let pairs: [(&str, &str, &str); 2] = match dialect {
+        Dialect::Postgres => [
+            (
+                "SELECT ('12345678901234567890.0123456788'::numeric = $1)::int",
+                "12345678901234567890.0123456788",
+                "12345678901234567890.0123456789",
+            ),
+            (
+                "SELECT (9007199254740993::numeric = $1)::int",
+                "9007199254740993",
+                "9007199254740992",
+            ),
+        ],
+        Dialect::MySql => [
+            (
+                "SELECT CAST('12345678901234567890.0123456788' AS DECIMAL(30,10)) \
+                 = CAST(? AS DECIMAL(30,10))",
+                "12345678901234567890.0123456788",
+                "12345678901234567890.0123456789",
+            ),
+            (
+                "SELECT CAST('9007199254740993' AS DECIMAL(20,0)) = CAST(? AS DECIMAL(20,0))",
+                "9007199254740993",
+                "9007199254740992",
+            ),
+        ],
+        Dialect::Sqlite => [
+            (
+                "SELECT 9007199254740993 = ?",
+                "9007199254740993",
+                "9007199254740992",
+            ),
+            (
+                "SELECT 9007199254740992.0 + 0 < ?",
+                "9007199254740993",
+                "9007199254740992",
+            ),
+        ],
+        Dialect::BigQuery | Dialect::DuckDb => unreachable!("{dialect:?}"),
+    };
+    for (sql, equal, neighbour) in pairs {
+        let equal = one(read(connection, sql, &decimal(equal), on).await);
+        let neighbour = one(read(connection, sql, &decimal(neighbour), on).await);
+        assert!(
+            matches!(equal.as_str(), "1" | "true") && matches!(neighbour.as_str(), "0" | "false"),
+            "{on}: {sql}: {equal} / {neighbour}"
+        );
+    }
+    match dialect {
+        Dialect::MySql => {
+            // A decimal whose placeholder is not cast: refused, not
+            // compared as a double.
+            let bare = agent::check_read(
+                dialect,
+                "SELECT count(*) FROM orders WHERE total = ?",
+                &decimal("176.25"),
+            );
+            assert_eq!(
+                bare,
+                Err(Refusal::InvalidParams(ParamFault::DecimalNotCast(1))),
+                "{on}"
+            );
+            // Nor one the cast would round.
+            let rounded = agent::check_read(dialect, written(dialect).priced, &decimal("176.255"));
+            assert_eq!(
+                rounded,
+                Err(Refusal::InvalidParams(ParamFault::DecimalDoesNotFit {
+                    position: 1,
+                    precision: 10,
+                    scale: 2
+                })),
+                "{on}"
+            );
+        }
+        Dialect::Sqlite => {
+            // An aggregate and an expression have no affinity: the value is
+            // compared as the number it is, as a literal is.
+            for (with_param, with_literal, value) in [
+                (
+                    "SELECT customer_id FROM orders GROUP BY customer_id \
+                     HAVING sum(total) > ? ORDER BY customer_id",
+                    "SELECT customer_id FROM orders GROUP BY customer_id \
+                     HAVING sum(total) > 100 ORDER BY customer_id",
+                    "100",
+                ),
+                (
+                    "SELECT id FROM orders WHERE total * 2 > ? ORDER BY id",
+                    "SELECT id FROM orders WHERE total * 2 > 300.5 ORDER BY id",
+                    "300.5",
+                ),
+                (
+                    "SELECT id FROM orders WHERE total + 0 = ? ORDER BY id",
+                    "SELECT id FROM orders WHERE total + 0 = 176.25 ORDER BY id",
+                    "176.25",
+                ),
+                (
+                    "SELECT id FROM orders WHERE total = ? ORDER BY id",
+                    "SELECT id FROM orders WHERE total = 94.19 ORDER BY id",
+                    "94.190",
+                ),
+            ] {
+                let by_param = read(connection, with_param, &decimal(value), on).await;
+                let by_literal = read(connection, with_literal, &[], on).await;
+                assert!(!by_literal.is_empty(), "{on}: {with_literal}");
+                assert_eq!(by_param, by_literal, "{on}: {with_param}");
+            }
+            // A decimal SQLite would round: refused, never sent rounded.
+            for rounded in ["12345678901234567890.0123456789", "0.12345678901234567890"] {
+                let refused = agent::check_read(
+                    dialect,
+                    "SELECT count(*) FROM orders WHERE total = ?",
+                    &decimal(rounded),
+                );
+                assert_eq!(
+                    refused,
+                    Err(Refusal::InvalidParams(ParamFault::Inexact(1))),
+                    "{on}"
+                );
+            }
+        }
+        Dialect::Postgres | Dialect::BigQuery | Dialect::DuckDb => {}
+    }
+}
+
 /// What every engine is asked.
 async fn an_agent_reads_the_bookshop(connection: &Connection, on: &str) {
     a_read_answers_its_rows(connection, on).await;
     values_are_bound_to_their_placeholders(connection, on).await;
+    a_published_query_binds_its_typed_values(connection, on).await;
+    a_decimal_is_compared_exactly_or_refused(connection, on).await;
     a_read_that_takes_too_long_is_ended_by_the_database(connection, on).await;
     a_read_that_is_stopped_or_fails_says_so(connection, on).await;
     a_read_checked_for_another_database_is_not_run(connection, on).await;

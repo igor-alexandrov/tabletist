@@ -278,6 +278,7 @@ impl App {
                     Err(said) => self.assistant.phase = Phase::Keyring(said),
                 }
             }
+            AssistantEvent::Sending { request, .. } => self.confirm_ask(request),
             AssistantEvent::Tested { asked, result } => {
                 if self.assistant.phase != (Phase::Testing { asked }) {
                     return;
@@ -350,6 +351,7 @@ mod tests {
             AssistantCommand::Look { asked, .. }
             | AssistantCommand::Keep { asked, .. }
             | AssistantCommand::Test { asked, .. } => *asked,
+            AssistantCommand::Send { .. } => panic!("an Ask's word, not the key's"),
         }
     }
 

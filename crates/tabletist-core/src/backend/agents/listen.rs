@@ -443,7 +443,10 @@ async fn greet<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         // The deprecated protocol, through its adapter: the one place the
         // app names MCP's crate, which a later release removes.
         endpoint::Client::Mcp => Box::pin(tabletist_mcp::serve(server, stream, origin)).await,
-        endpoint::Client::Cli => Box::pin(server.serve_cli(stream, origin)).await,
+        endpoint::Client::Cli => {
+            let revision = reply.revision.unwrap_or(1);
+            Box::pin(server.serve_cli_at(stream, origin, revision)).await;
+        }
     }
     drop(held);
 }
@@ -532,6 +535,7 @@ mod tests {
             proof: endpoint::prove(key, Side::Relay, &theirs),
             cwd: Some("/home/ada/src/bookshop".into()),
             client: None,
+            revision: None,
         };
         stream.write_all(&endpoint::line_of(&reply)).await.unwrap();
         let last = answer(&mut stream).await;

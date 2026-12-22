@@ -2267,7 +2267,7 @@ fn the_what_is_sent_key_works_from_the_field_only() {
             ask.sent,
             Some(crate::model::WhatIsSent::Reading {
                 request,
-                to: prepared_for()
+                to: prepared_for(&harness, tab, id)
             }),
             "terminal: {terminal}"
         );
@@ -2362,7 +2362,7 @@ fn the_context_line_offers_what_is_sent() {
         ask.sent,
         Some(crate::model::WhatIsSent::Reading {
             request,
-            to: prepared_for()
+            to: prepared_for(&harness, tab, id)
         })
     );
     assert!(says(&mut harness, "Reading the schema…"));
@@ -2619,15 +2619,25 @@ fn a_click_outside_closes_what_is_sent() {
 }
 
 #[test]
-fn what_is_sent_names_the_model_its_request_was_prepared_for() {
+fn what_is_sent_names_the_model_and_is_worked_out_again_for_another() {
     let (mut harness, _, _) = editor(Look::macos(), Driver::Sqlite, SCRIPT);
     let request = what_is_sent_of(&mut harness, "covers");
-    // Settings change while the session works it out: what shows is
-    // what the request was prepared with.
-    harness.app.settings.ai_model = Some("claude-other".into());
     previewed_as(&mut harness, request, Ok(board_previewed()));
     assert!(says(&mut harness, "Anthropic · claude-opus-5-5"));
-    assert!(!says(&mut harness, "Anthropic · claude-other"));
+    // Another model chosen while it shows: what shows is never a body
+    // for the one before. It is asked for again, for the new one.
+    let before = harness.app.backend.sent.len();
+    harness.app.settings.ai_model = Some("claude-other".into());
+    harness.settle();
+    let [again] = previews_since(&harness, before)[..] else {
+        panic!("not worked out again");
+    };
+    assert!(!says(&mut harness, "Anthropic · claude-opus-5-5"));
+    // The first one's answer, late, does not land.
+    previewed_as(&mut harness, request, Ok(board_previewed()));
+    assert!(!says(&mut harness, "Anthropic · claude-opus-5-5"));
+    previewed_as(&mut harness, again, Ok(board_previewed()));
+    assert!(says(&mut harness, "Anthropic · claude-other"));
 }
 
 #[test]
@@ -2709,12 +2719,20 @@ fn a_y_pasted_beside_goes_to_the_line_whole() {
 }
 
 /// Where the editor's request goes, as it is prepared on the fixture:
-/// the default model, and SQLite's `main`.
-fn prepared_for() -> crate::model::SentTo {
+/// the default model, and SQLite's `main`, under what the window would
+/// work it out under now.
+fn prepared_for(harness: &Harness, tab: ConnTabId, id: TabId) -> crate::model::SentTo {
+    let workspace = harness.app.workspace(tab).unwrap();
+    let allowed = harness
+        .app
+        .ask_allowed(workspace, workspace.sql_tab(id).unwrap())
+        .unwrap();
     crate::model::SentTo {
         model: crate::assistant::DEFAULT_MODEL.into(),
         home: "main".into(),
         script: Some(1),
+        allowed,
+        saved_query: false,
     }
 }
 

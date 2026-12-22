@@ -20,6 +20,7 @@ use tabletist_db::{Error, ObjectInfo, ObjectKind, ObjectRef, Structure};
 
 use crate::answer::{self, MAX_ANSWER_BYTES, MAX_CELL_CHARS, Rows};
 use crate::gateway::{Failure, Gateway, Listed, Schemas, Session};
+use crate::notes::{Notes, TableNote};
 use crate::refusal::{Refused, code};
 use crate::service::Note;
 use crate::stop::{Stop, Why};
@@ -41,6 +42,10 @@ pub struct Capabilities {
     pub parameters: bool,
     pub explain: bool,
     pub write: bool,
+    /// Whether published queries may run on it: said to a session of
+    /// revision 3 only, never to MCP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queries: Option<bool>,
 }
 
 impl Capabilities {
@@ -60,6 +65,7 @@ impl Capabilities {
             parameters: query,
             explain: query && support.explain,
             write: false,
+            queries: None,
         }
     }
 }
@@ -267,6 +273,10 @@ pub struct ColumnDescription {
     pub default: Option<Text>,
     pub values: Option<Vec<String>>,
     pub comment: Option<Text>,
+    /// The person's description of it, shared with programs: told to a
+    /// command line of revision 3 only ([`crate::notes`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 /// A foreign key of a table, to a table that is not hidden.
@@ -312,6 +322,14 @@ pub struct TableDescription {
     pub referenced_by: Vec<ReferencedBy>,
     /// Its indexes but the primary key's.
     pub indexes: Vec<Index>,
+    /// The person's description of it, shared with programs: told to a
+    /// command line of revision 3 only ([`crate::notes`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Some descriptions were left out: they were more than
+    /// [`MAX_NOTES_BYTES`] together, as JSON writes them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub descriptions_cut: bool,
 }
 
 impl TableDescription {
@@ -607,6 +625,20 @@ pub async fn describe<G: Gateway>(
     listed: &Listed,
     asked: &[String],
     tool: &str,
+    fits: impl FnMut(&TableDescription) -> bool + Send,
+) -> Result<Vec<(String, Described)>, Refused> {
+    describe_noted(gateway, stop, listed, asked, tool, None, fits).await
+}
+
+/// [`describe`], with the person's descriptions of `notes` given where
+/// each passes its checks now (`noted`).
+pub async fn describe_noted<G: Gateway>(
+    gateway: &G,
+    stop: &Stop,
+    listed: &Listed,
+    asked: &[String],
+    tool: &str,
+    notes: Option<&Notes>,
     mut fits: impl FnMut(&TableDescription) -> bool + Send,
 ) -> Result<Vec<(String, Described)>, Refused> {
     if asked.len() > MAX_TABLES {
@@ -657,7 +689,10 @@ pub async fn describe<G: Gateway>(
             }
             let structure = session.describe(&object).await?;
             let foreign = home.as_deref() != Some(object.schema.as_str());
-            let table = table(&object, object_kind, foreign, &structure, hidden);
+            let mut table = table(&object, object_kind, foreign, &structure, hidden);
+            if let Some(note) = notes.and_then(|notes| notes.of(&object.schema, &object.name)) {
+                noted(&mut table, note, &structure, hidden);
+            }
             if fits(&table) {
                 described.push((name.clone(), Described::Table(Box::new(table))));
             } else {
@@ -672,6 +707,113 @@ pub async fn describe<G: Gateway>(
 
 /// The most tables one call describes.
 pub const MAX_TABLES: usize = 20;
+
+/// A business definition or a join the person shared with programs, as a
+/// caller is told it: its objects as `schema.table` or
+/// `schema.table.column`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuidanceInfo {
+    pub title: String,
+    pub text: String,
+    pub about: Vec<String>,
+}
+
+/// The most pieces of guidance one answer gives.
+pub const MAX_GUIDANCE: usize = 100;
+
+/// The guidance of `notes` that may be told now: each whose every object
+/// is found in the catalog, is not hidden, masks nothing and reads nothing
+/// masked, and has the shape it had when the guidance was shared (a
+/// column, its type). At most [`MAX_TABLES`] tables are read for one
+/// answer and [`MAX_GUIDANCE`] pieces told: guidance past those is left
+/// out, and the answer says so (`true`).
+pub async fn guidance<G: Gateway>(
+    gateway: &G,
+    stop: &Stop,
+    listed: &Listed,
+    notes: &Notes,
+) -> Result<(Vec<GuidanceInfo>, bool), Refused> {
+    discover(gateway, stop, listed, async |session, hidden| {
+        let Schemas { names, .. } = session.schemas().await?;
+        let mut listings: HashMap<String, Vec<ObjectInfo>> = HashMap::new();
+        // Each table read once: its structure where its notes may be told.
+        let mut read: HashMap<(String, String), Option<Structure>> = HashMap::new();
+        let (mut told, mut cut) = (Vec::new(), false);
+        'guidance: for guide in &notes.guidance {
+            if told.len() >= MAX_GUIDANCE {
+                cut = true;
+                break;
+            }
+            if guide.about.is_empty() {
+                continue;
+            }
+            for place in &guide.about {
+                let key = (place.schema.clone(), place.table.clone());
+                if !read.contains_key(&key) {
+                    if read.len() >= MAX_TABLES {
+                        cut = true;
+                        continue 'guidance;
+                    }
+                    if stop.token().is_cancelled() {
+                        return Err(Error::Cancelled.into());
+                    }
+                    let mut structure = None;
+                    if names.contains(&place.schema) {
+                        if !listings.contains_key(&place.schema) {
+                            let objects = session.objects(&place.schema).await?;
+                            listings.insert(place.schema.clone(), objects);
+                        }
+                        let found = listings[&place.schema]
+                            .iter()
+                            .any(|object| object.name == place.table);
+                        if found && !hidden.hides(&place.schema, &place.table) {
+                            let object = ObjectRef::new(&place.schema, &place.table);
+                            let described = session.describe(&object).await?;
+                            if notes_may_be_told(&place.schema, &place.table, &described, hidden) {
+                                structure = Some(described);
+                            }
+                        }
+                    }
+                    read.insert(key.clone(), structure);
+                }
+                let Some(structure) = &read[&key] else {
+                    continue 'guidance;
+                };
+                let holds = match &place.column {
+                    Some(column) => {
+                        let now = structure
+                            .columns
+                            .iter()
+                            .filter(|now| now.name == *column)
+                            .map(|now| (now.name.as_str(), now.type_name.as_str()));
+                        crate::notes::same_shape(&place.shape, now.collect::<Vec<_>>().into_iter())
+                    }
+                    None => crate::notes::same_shape(
+                        &place.shape,
+                        structure
+                            .columns
+                            .iter()
+                            .map(|now| (now.name.as_str(), now.type_name.as_str())),
+                    ),
+                };
+                if !holds {
+                    continue 'guidance;
+                }
+            }
+            told.push(GuidanceInfo {
+                title: guide.title.clone(),
+                text: guide.text.clone(),
+                about: guide
+                    .about
+                    .iter()
+                    .map(crate::notes::Place::written)
+                    .collect(),
+            });
+        }
+        Ok((told, cut))
+    })
+    .await
+}
 
 /// The most bytes of a name a caller asks for: more than any of the three
 /// databases lets a table be called by, bar SQLite, which has no limit.
@@ -773,6 +915,7 @@ pub(crate) fn table(
                     false => column.allowed_values.clone(),
                 },
                 comment: shown(column.comment.as_deref()),
+                description: None,
             }
         })
         .collect();
@@ -823,7 +966,82 @@ pub(crate) fn table(
         foreign_keys,
         referenced_by,
         indexes,
+        description: None,
+        descriptions_cut: false,
     }
+}
+
+/// The most bytes of the person's descriptions one table's answer gives,
+/// each counted as JSON writes it (its quotes and escapes too): any more
+/// are left out, and the answer says so.
+pub const MAX_NOTES_BYTES: usize = 256 * 1024;
+
+/// Whether the person's descriptions of `schema`.`name` may be told now:
+/// it is not hidden, masks no column, reads no masked one, and none of
+/// `structure`'s columns is masked. A table that masks a column could give
+/// one of its values as an example in its words, as its comment could.
+pub fn notes_may_be_told(schema: &str, name: &str, structure: &Structure, hidden: &Hidden) -> bool {
+    !hidden.hides(schema, name)
+        && hidden.masks_table(Some(schema), name).is_none()
+        && hidden.reads_masked(schema, name).is_none()
+        && !structure
+            .columns
+            .iter()
+            .any(|column| hidden.masks(Some(schema), name, &column.name).is_some())
+}
+
+/// Gives `table` the person's descriptions of `note` that hold now: none
+/// where its table may not have them told ([`notes_may_be_told`]); the
+/// table's own where its columns are, name for name and type for type, the
+/// ones it was shared with; a column's where the column is there with the
+/// type it was shared with. Each as the catalog reads now, not as anything
+/// the person's files say.
+pub(crate) fn noted(
+    table: &mut TableDescription,
+    note: &TableNote,
+    structure: &Structure,
+    hidden: &Hidden,
+) {
+    if !notes_may_be_told(&table.schema, &table.name, structure, hidden) {
+        return;
+    }
+    let mut room = MAX_NOTES_BYTES;
+    let mut take = |text: &str, cut: &mut bool| {
+        let bytes = serde_json::to_string(text).map_or(usize::MAX, |written| written.len());
+        match bytes <= room {
+            true => {
+                room -= bytes;
+                Some(text.to_owned())
+            }
+            false => {
+                *cut = true;
+                None
+            }
+        }
+    };
+    let mut cut = false;
+    if let Some(said) = &note.text {
+        let now = structure
+            .columns
+            .iter()
+            .map(|column| (column.name.as_str(), column.type_name.as_str()));
+        if crate::notes::same_shape(&said.shape, now) {
+            table.description = take(&said.text, &mut cut);
+        }
+    }
+    for column in &mut table.columns {
+        let shared = note
+            .columns
+            .iter()
+            .find(|shared| shared.name == column.name);
+        let now = structure.columns.iter().find(|now| now.name == column.name);
+        if let (Some(shared), Some(now)) = (shared, now)
+            && shared.kind == now.type_name
+        {
+            column.description = take(&shared.text, &mut cut);
+        }
+    }
+    table.descriptions_cut = cut;
 }
 
 /// Runs one statement that reads on `listed`, with `params`, within the
@@ -1051,6 +1269,7 @@ mod tests {
             parameters: true,
             explain: true,
             write: false,
+            queries: None,
         };
         for dialect in [Dialect::Postgres, Dialect::MySql, Dialect::Sqlite] {
             assert_eq!(Capabilities::of(&listed(dialect, Sources::default())), all);

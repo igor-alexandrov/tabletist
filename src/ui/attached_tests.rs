@@ -62,6 +62,11 @@ fn bookshop(harness: &mut Harness) -> ConnectionId {
     for saved in [dev, production, staging, files] {
         harness.app.connections.upsert(saved);
     }
+    // What the files give programs is approved, as the person would in
+    // the review: nothing is served that is not.
+    harness.app.check_agents();
+    let held = harness.app.agents_held.clone();
+    harness.app.apply(Action::KeepAgentChanges(held));
     id
 }
 

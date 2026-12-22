@@ -64,6 +64,75 @@ pub struct Agentable {
     pub attach: Vec<AttachTo>,
 }
 
+/// A connection programs may run published queries on, as the app gives
+/// it to the gateway: at Published or Read, as it is served now, with the
+/// publications in force on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Offering {
+    /// What opens it for programs, with what they may not read and every
+    /// attachment they reach.
+    pub agentable: Agentable,
+    pub level: tabletist_access::Level,
+    pub operations: Vec<Operation>,
+}
+
+/// One publication in force.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Operation {
+    pub approved: tabletist_access::Approved,
+    /// The names of the attachments its preview ran with: a run attaches
+    /// these, of those reached now, and never one more.
+    pub attached: Vec<String>,
+}
+
+impl Offering {
+    /// What a run of `publication` opens: the connection with only the
+    /// attachments the publication was approved with, within its limits.
+    /// `None` where it is not offered here.
+    pub fn for_operation(&self, publication: &str) -> Option<Agentable> {
+        let operation = self
+            .operations
+            .iter()
+            .find(|operation| operation.approved.publication == publication)?;
+        let mut agentable = self.agentable.clone();
+        agentable
+            .attach
+            .retain(|to| operation.attached.contains(&to.name));
+        agentable.limits = Limits {
+            rows: agentable.limits.rows.min(operation.approved.limits.rows),
+            timeout: agentable
+                .limits
+                .timeout
+                .min(operation.approved.limits.timeout),
+        };
+        Some(agentable)
+    }
+}
+
+/// The connections of `saved` that programs may run published queries
+/// on: Published and Read, in its order, called as [`agentable`] calls
+/// them. Their sources are the person's: the caller adds the
+/// administrator's.
+pub fn offering(saved: &[SavedConnection]) -> Vec<Agentable> {
+    let names = agent_names(saved);
+    let mut forced: Vec<SavedConnection> = saved.to_vec();
+    for each in &mut forced {
+        each.agents.access = match each.agents.access.offers() {
+            true => AgentAccess::Read,
+            false => AgentAccess::Off,
+        };
+    }
+    let mut offered = agentable(&forced);
+    // The names of all of `saved`, as programs call them: forcing a level
+    // changes none.
+    for each in &mut offered {
+        if let Some(at) = saved.iter().position(|saved| saved.id == each.id) {
+            each.name = names[at].clone();
+        }
+    }
+    offered
+}
+
 /// Why agents don't reach a saved connection a Files connection
 /// attaches: its agents' session is opened without it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,10 +159,10 @@ pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
     saved
         .iter()
         .zip(agent_names(saved))
-        .filter(|(saved, _)| match saved.agents.access {
-            AgentAccess::Off => false,
-            AgentAccess::Read => true,
-        })
+        // Read only: a connection that offers programs its published
+        // queries and no more is never served for SQL or discovery
+        // ([`offering`] lists it).
+        .filter(|(saved, _)| saved.agents.access.reads())
         // Agents get no Redis connection in this version, whatever its
         // table says: one is never opened for them (it has no SQL).
         .filter(|(saved, _)| saved.spec.driver.agent_support().is_some())
@@ -101,7 +170,7 @@ pub fn agentable(saved: &[SavedConnection]) -> Vec<Agentable> {
             id: saved.id.clone(),
             name,
             environment: saved.environment.named(Platform::Native),
-            spec: saved.spec.clone(),
+            spec: crate::connections::target::bound(&saved.spec),
             password: saved.password,
             ssh_secret: saved.ssh_secret,
             password_command: saved.password_command.clone(),
@@ -162,11 +231,23 @@ pub fn reaching(
 /// attaches: an agent reads no more of a connection through a Files
 /// connection than it could directly, the administrator's caps included.
 pub fn reach_attachments(connections: &mut [Agentable], saved: &[SavedConnection]) {
+    let reachable = connections.to_vec();
+    reach_attachments_within(connections, &reachable, saved);
+}
+
+/// [`reach_attachments`] for `connections` that attach of `reachable`
+/// only: those programs may read whole ([`agentable`], Read), never one
+/// that is Published, which [`reaching`] calls Off.
+pub fn reach_attachments_within(
+    connections: &mut [Agentable],
+    reachable: &[Agentable],
+    saved: &[SavedConnection],
+) {
     let reached: Vec<(Vec<AttachTo>, Limits)> = connections
         .iter()
         .map(|files| match files.spec.driver {
             Driver::Files => {
-                let attach: Vec<AttachTo> = reaching(&files.spec.attach, connections, saved)
+                let attach: Vec<AttachTo> = reaching(&files.spec.attach, reachable, saved)
                     .into_iter()
                     .filter_map(|(_, reached)| reached.ok())
                     .collect();
@@ -174,7 +255,7 @@ pub fn reach_attachments(connections: &mut [Agentable], saved: &[SavedConnection
                     .iter()
                     .filter_map(|to| {
                         let id = &to.saved.as_ref()?.id;
-                        connections.iter().find(|each| each.id == *id)
+                        reachable.iter().find(|each| each.id == *id)
                     })
                     .fold(files.limits, |least, each| Limits {
                         rows: least.rows.min(each.limits.rows),
@@ -248,7 +329,12 @@ pub enum AgentsCommand {
     /// trusts. Sent whenever either changes. Kept while the server is off.
     Policy {
         connections: Vec<Agentable>,
+        /// What programs may run published queries on ([`Offering`]).
+        offered: Vec<Offering>,
         host_keys: HostKeys,
+        /// The person's descriptions shared with programs, by the id of a
+        /// connection among `connections` ([`tabletist_access::notes`]).
+        notes: NotesById,
     },
     /// Starts the server, with its log at `log`, which keeps calls for
     /// `log_days` days, listening in `endpoint` for `tabletist mcp`
@@ -382,8 +468,12 @@ impl Agents {
         match command {
             AgentsCommand::Policy {
                 connections,
+                offered,
                 host_keys,
-            } => self.gateway.set_policy(connections, host_keys),
+                notes,
+            } => self
+                .gateway
+                .set_policies_noted(connections, offered, host_keys, notes),
             AgentsCommand::LogDays(days) => {
                 self.log_days
                     .store(days, std::sync::atomic::Ordering::SeqCst);
@@ -877,9 +967,77 @@ struct Inner {
     /// is closed when its call lets it go.
     epoch: std::sync::atomic::AtomicU64,
     /// The calls that hold a connection's session now, by what each opened
-    /// it as: cancelled when the policy takes the connection away or
+    /// it as, and the publication it runs where it runs one: cancelled
+    /// when the policy takes the connection or the publication away or
     /// changes it, so that a revoked call does not run on.
-    holding: Mutex<HashMap<ConnectionId, (Agentable, CancellationToken)>>,
+    holding: Mutex<HashMap<ConnectionId, Holding>>,
+    /// Each offered publication's statement, by its token, and whether it
+    /// passed the checks it is offered on: parsed once, off the app's
+    /// interface, and again only where the statement differs.
+    checked: Mutex<HashMap<String, (Checked, bool)>>,
+}
+
+/// What a publication's checks read: its statement as it is offered.
+#[derive(Debug, Clone, PartialEq)]
+struct Checked {
+    dialect: tabletist_db::Dialect,
+    sql: String,
+    slots: usize,
+    /// For each slot, whether its parameter is a decimal.
+    decimals: Vec<bool>,
+}
+
+impl Checked {
+    fn of(approved: &tabletist_access::Approved) -> Self {
+        Self {
+            dialect: approved.dialect,
+            sql: approved.sql.clone(),
+            slots: approved.slots.len(),
+            decimals: approved
+                .slots
+                .iter()
+                .map(|slot| {
+                    approved.parameters.get(*slot).is_some_and(|parameter| {
+                        parameter.kind == tabletist_access::contract::ParamType::Decimal
+                    })
+                })
+                .collect(),
+        }
+    }
+
+    /// Whether the statement still passes what it was published on: one
+    /// placeholder for each slot, no `EXPLAIN`, a decimal's placeholder
+    /// as its engine needs it, and a read as programs' runs check it. A
+    /// run checks it again with its values.
+    fn passes(&self) -> bool {
+        let Ok(analysis) = tabletist_db::agent::analysed(self.dialect, &self.sql) else {
+            return false;
+        };
+        let found = analysis.placeholders;
+        let values = vec![tabletist_db::agent::Param::Null; self.slots];
+        !found.explains
+            && found.count == self.slots
+            && analysis.typed(&self.decimals).is_ok()
+            && tabletist_db::agent::check_read(self.dialect, &self.sql, &values).is_ok()
+    }
+}
+
+/// Whether a session opened as `was` opens as `now` does: every part of
+/// them but the limits, which no connection is opened with (each read is
+/// given its own).
+fn opens_alike(was: &Agentable, now: &Agentable) -> bool {
+    let was = Agentable {
+        limits: now.limits,
+        ..was.clone()
+    };
+    was == *now
+}
+
+/// A call that holds a connection's session.
+struct Holding {
+    opened_for: Agentable,
+    publication: Option<String>,
+    revoked: CancellationToken,
 }
 
 impl Inner {
@@ -891,18 +1049,55 @@ impl Inner {
     /// the next call: the connection is still that, and nothing closed
     /// every session since.
     fn keeps(&self, opened_for: &Agentable, epoch: u64) -> bool {
-        epoch == self.epoch()
-            && lock(&self.policy)
-                .connections
-                .iter()
-                .any(|agentable| agentable == opened_for)
+        epoch == self.epoch() && lock(&self.policy).serves(opened_for)
     }
 }
 
 #[derive(Default)]
 struct Policy {
     connections: Vec<Agentable>,
+    offered: Vec<Offering>,
     host_keys: HostKeys,
+    notes: NotesById,
+}
+
+/// The person's descriptions shared with programs, by connection id.
+pub type NotesById =
+    std::collections::BTreeMap<String, std::sync::Arc<tabletist_access::notes::Notes>>;
+
+impl Policy {
+    /// What a call opens on `id`: the connection as it is served, or
+    /// where it runs `publication`, the connection as that run opens it.
+    fn opens(&self, id: &str, publication: Option<&str>) -> Option<Agentable> {
+        match publication {
+            None => self
+                .connections
+                .iter()
+                .find(|agentable| agentable.id.0 == id)
+                .cloned(),
+            Some(publication) => self
+                .offered
+                .iter()
+                .find(|offering| offering.agentable.id.0 == id)?
+                .for_operation(publication),
+        }
+    }
+
+    /// Whether a session opened as `opened_for` is still one a call may
+    /// be given.
+    fn serves(&self, opened_for: &Agentable) -> bool {
+        self.connections
+            .iter()
+            .any(|agentable| agentable == opened_for)
+            || self.offered.iter().any(|offering| {
+                offering.operations.iter().any(|operation| {
+                    offering
+                        .for_operation(&operation.approved.publication)
+                        .as_ref()
+                        == Some(opened_for)
+                })
+            })
+    }
 }
 
 /// A connection's session, open.
@@ -925,25 +1120,83 @@ impl AppGateway {
                 turns: Mutex::default(),
                 epoch: std::sync::atomic::AtomicU64::new(0),
                 holding: Mutex::default(),
+                checked: Mutex::default(),
             }),
         }
+    }
+
+    /// `offered` with each operation whose statement does not pass its
+    /// checks left out. Parsed here, on the backend's worker, once for each
+    /// token's statement.
+    fn checked(&self, mut offered: Vec<Offering>) -> Vec<Offering> {
+        let mut was = std::mem::take(&mut *lock(&self.inner.checked));
+        let mut now = HashMap::new();
+        for offering in &mut offered {
+            offering.operations.retain(|operation| {
+                let token = &operation.approved.publication;
+                let checked = Checked::of(&operation.approved);
+                let passes = match was.remove(token) {
+                    Some((before, passes)) if before == checked => passes,
+                    _ => checked.passes(),
+                };
+                now.insert(token.clone(), (checked, passes));
+                passes
+            });
+        }
+        *lock(&self.inner.checked) = now;
+        offered
     }
 
     /// The connections agents may use from now on. One that is not among
     /// them any more, or not as it was, is closed now if no call holds it,
     /// else once its call is over.
     pub fn set_policy(&self, connections: Vec<Agentable>, host_keys: HostKeys) {
+        self.set_policies(connections, Vec::new(), host_keys);
+    }
+
+    /// [`AppGateway::set_policy`], with what programs may run published
+    /// queries on. A call that runs a publication no longer offered, or
+    /// not as it was, is ended as one on a revoked connection is.
+    pub fn set_policies(
+        &self,
+        connections: Vec<Agentable>,
+        offered: Vec<Offering>,
+        host_keys: HostKeys,
+    ) {
+        self.set_policies_noted(connections, offered, host_keys, NotesById::new());
+    }
+
+    /// [`Self::set_policies`], with the descriptions shared with programs.
+    /// Changing them alone ends no call: they authorize nothing.
+    pub fn set_policies_noted(
+        &self,
+        connections: Vec<Agentable>,
+        offered: Vec<Offering>,
+        host_keys: HostKeys,
+        notes: NotesById,
+    ) {
+        let offered = self.checked(offered);
+        // Each policy's notes are values of their own, whatever the caller
+        // shares between two: a call that read the ones before tells
+        // nothing of them once these are served ([`Gateway::notes`]).
+        let notes = notes
+            .into_iter()
+            .map(|(id, notes)| (id, Arc::new((*notes).clone())))
+            .collect();
         *lock(&self.inner.policy) = Policy {
             connections,
+            offered,
             host_keys,
+            notes,
         };
         self.close_free(|open| !self.inner.keeps(&open.opened_for, open.epoch));
         // A call on a connection agents may not use any more, or not as it
         // was, is ended: what it reads was revoked.
         let policy = lock(&self.inner.policy);
-        for (opened_for, revoked) in lock(&self.inner.holding).values() {
-            if !policy.connections.iter().any(|now| now == opened_for) {
-                revoked.cancel();
+        for (id, holding) in lock(&self.inner.holding).iter() {
+            let now = policy.opens(&id.0, holding.publication.as_deref());
+            if now.as_ref() != Some(&holding.opened_for) {
+                holding.revoked.cancel();
             }
         }
     }
@@ -974,15 +1227,19 @@ impl AppGateway {
     pub fn close_idle(&self, idle: Duration) {
         self.close_free(|open| open.used.elapsed() >= idle);
     }
+}
 
-    fn find(&self, id: &str) -> Option<(Agentable, HostKeys)> {
-        let policy = lock(&self.inner.policy);
-        policy
-            .connections
-            .iter()
-            .find(|agentable| agentable.id.0 == id)
-            .map(|agentable| (agentable.clone(), policy.host_keys.clone()))
-    }
+/// What an agent knows of `agentable`. A connection with no SQL (Redis)
+/// is never an agent's: this version gives agents none of its keys.
+fn listed_of(agentable: &Agentable) -> Option<Listed> {
+    Some(Listed {
+        id: agentable.id.0.clone(),
+        name: agentable.name.clone(),
+        environment: agentable.environment.clone(),
+        dialect: agentable.spec.driver.dialect()?,
+        limits: agentable.limits,
+        sources: agentable.sources.clone(),
+    })
 }
 
 impl Gateway for AppGateway {
@@ -992,23 +1249,82 @@ impl Gateway for AppGateway {
         lock(&self.inner.policy)
             .connections
             .iter()
-            // A connection with no SQL (Redis) is never an agent's: this
-            // version gives agents none of its keys.
-            .filter_map(|agentable| {
-                Some(Listed {
-                    id: agentable.id.0.clone(),
-                    name: agentable.name.clone(),
-                    environment: agentable.environment.clone(),
-                    dialect: agentable.spec.driver.dialect()?,
-                    limits: agentable.limits,
-                    sources: agentable.sources.clone(),
+            .filter_map(listed_of)
+            .collect()
+    }
+
+    async fn open(&self, id: &str, stop: &CancellationToken) -> Result<AppSession, Failure> {
+        self.open_as(id, None, stop).await
+    }
+
+    /// Only a connection served for reading has any: one that offers only
+    /// its published queries, or none, is told none, whatever was given.
+    /// Read with `listed` under one lock: a policy that changed its
+    /// sources, limits or name in the meantime gives none.
+    fn notes(&self, listed: &Listed) -> Option<std::sync::Arc<tabletist_access::notes::Notes>> {
+        let policy = lock(&self.inner.policy);
+        let served = policy
+            .connections
+            .iter()
+            .find(|agentable| agentable.id.0 == listed.id)
+            .and_then(listed_of);
+        if served.as_ref() != Some(listed) {
+            return None;
+        }
+        policy.notes.get(&listed.id).cloned()
+    }
+
+    fn offered(&self) -> Vec<tabletist_access::Offered> {
+        let policy = lock(&self.inner.policy);
+        policy
+            .offered
+            .iter()
+            .filter_map(|offering| {
+                let agentable = &offering.agentable;
+                Some(tabletist_access::Offered {
+                    listed: Listed {
+                        id: agentable.id.0.clone(),
+                        name: agentable.name.clone(),
+                        environment: agentable.environment.clone(),
+                        dialect: agentable.spec.driver.dialect()?,
+                        limits: agentable.limits,
+                        sources: agentable.sources.clone(),
+                    },
+                    level: offering.level,
+                    operations: offering
+                        .operations
+                        .iter()
+                        .map(|operation| operation.approved.clone())
+                        .collect(),
                 })
             })
             .collect()
     }
 
-    async fn open(&self, id: &str, stop: &CancellationToken) -> Result<AppSession, Failure> {
-        let (agentable, _) = self.find(id).ok_or(Failure::Unavailable)?;
+    async fn open_operation(
+        &self,
+        id: &str,
+        publication: &str,
+        stop: &CancellationToken,
+    ) -> Result<AppSession, Failure> {
+        self.open_as(id, Some(publication), stop).await
+    }
+}
+
+impl AppGateway {
+    /// A call's session on `id`: as it is served, or for a run of
+    /// `publication` as that run opens it. Found again under the policy's
+    /// lock once the call has its turn, and held among those a policy can
+    /// end.
+    async fn open_as(
+        &self,
+        id: &str,
+        publication: Option<&str>,
+        stop: &CancellationToken,
+    ) -> Result<AppSession, Failure> {
+        let agentable = lock(&self.inner.policy)
+            .opens(id, publication)
+            .ok_or(Failure::Unavailable)?;
         let turn = Arc::clone(
             lock(&self.inner.turns)
                 .entry(agentable.id.clone())
@@ -1027,16 +1343,25 @@ impl Gateway for AppGateway {
         // under the policy's lock, then the calls' (as `set_policy` takes
         // them), so that no change can come between them and end nothing.
         let revoked = CancellationToken::new();
+        let asked = agentable;
         let found = {
             let policy = lock(&self.inner.policy);
             let found = policy
-                .connections
-                .iter()
-                .find(|agentable| agentable.id.0 == id)
-                .map(|agentable| (agentable.clone(), policy.host_keys.clone()));
+                .opens(id, publication)
+                // A run of a publication runs it as it was when the call
+                // came, or not at all: anything that changed while it
+                // waited is reauthorized by a call of its own.
+                .filter(|now| publication.is_none() || *now == asked)
+                .map(|agentable| (agentable, policy.host_keys.clone()));
             if let Some((agentable, _)) = &found {
-                lock(&self.inner.holding)
-                    .insert(agentable.id.clone(), (agentable.clone(), revoked.clone()));
+                lock(&self.inner.holding).insert(
+                    agentable.id.clone(),
+                    Holding {
+                        opened_for: agentable.clone(),
+                        publication: publication.map(str::to_owned),
+                        revoked: revoked.clone(),
+                    },
+                );
             }
             found
         };
@@ -1052,12 +1377,18 @@ impl Gateway for AppGateway {
             armed: true,
         };
         // Changed since it was opened, or opened before every session was
-        // closed: opened again as it is now.
-        if open
-            .as_ref()
-            .is_some_and(|open| open.opened_for != agentable || open.epoch != self.inner.epoch())
-        {
-            *open = None;
+        // closed: opened again as it is now. Limits alone open nothing
+        // again: each read is given its own, and the session is kept as
+        // what it now serves.
+        match open.as_mut() {
+            Some(kept)
+                if opens_alike(&kept.opened_for, &agentable)
+                    && kept.epoch == self.inner.epoch() =>
+            {
+                kept.opened_for = agentable.clone();
+            }
+            Some(_) => *open = None,
+            None => {}
         }
         if open.is_none() {
             // Read before the connect: a close of every session while it
@@ -1071,7 +1402,8 @@ impl Gateway for AppGateway {
                 connection = connect(&self.inner.keyring, &agentable, &host_keys) => connection?,
             };
             // Turned Off or changed while it opened: not used as it was.
-            if revoked.is_cancelled() || self.find(id).is_none_or(|(now, _)| now != agentable) {
+            let now = lock(&self.inner.policy).opens(id, publication);
+            if revoked.is_cancelled() || now.as_ref() != Some(&agentable) {
                 return Err(Failure::Unavailable);
             }
             *open = Some(Open {
@@ -1144,13 +1476,51 @@ async fn opened(
     agentable: &Agentable,
     host_keys: &HostKeys,
 ) -> Result<Connection, Failure> {
+    open_read_only(keyring, agentable, host_keys)
+        .await
+        .map_err(|why| unavailable(&why.to_string()))
+}
+
+/// Why a read-only session did not open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenFailure {
+    /// Its password, or its SSH one, is asked for each time.
+    AsksPassword,
+    /// The keyring holds no password for it.
+    NoKeyringPassword,
+    /// The keyring did not answer, or refused: its words.
+    Keyring(String),
+    /// Anything else, in words that may name a host or a user.
+    Other(String),
+}
+
+impl std::fmt::Display for OpenFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AsksPassword => f.write_str("its password is asked for each time"),
+            Self::NoKeyringPassword => f.write_str("the keyring has no password for it"),
+            Self::Keyring(why) | Self::Other(why) => f.write_str(why),
+        }
+    }
+}
+
+/// Opens `agentable` read-only with its secrets read quietly from the
+/// keyring, never a prompt: a program's session, and the library's
+/// ([`super::library`]). Why it did not open, in words that may name a
+/// host or a user: for the log, or for the person.
+pub(super) async fn open_read_only(
+    keyring: &Keyring,
+    agentable: &Agentable,
+    host_keys: &HostKeys,
+) -> Result<Connection, OpenFailure> {
+    let other = |error: &dyn std::fmt::Display| OpenFailure::Other(error.to_string());
     // A Files connection keeps no secret of its own: those of the saved
     // connections its agents' session attaches, quietly as the rest.
     match agentable.spec.driver {
         Driver::Files => {
             let attaching = super::attach::attaching_quietly(agentable.attach.clone(), keyring)
                 .await
-                .map_err(|error| unavailable(&error.to_string()))?;
+                .map_err(|error| other(&error))?;
             return Connection::connect_files(
                 &agentable.spec,
                 &attaching,
@@ -1159,7 +1529,7 @@ async fn opened(
                 None,
             )
             .await
-            .map_err(|error| unavailable(&error.to_string()));
+            .map_err(|error| other(&error));
         }
         // Never an agent's: `agentable` leaves Redis out.
         Driver::Sqlite | Driver::Postgres | Driver::MySql | Driver::BigQuery | Driver::Redis => {}
@@ -1183,13 +1553,13 @@ async fn opened(
     for (kind, mode, account) in needed {
         match mode {
             PasswordMode::None => {}
-            PasswordMode::Ask => return Err(unavailable("its password is asked for each time")),
+            PasswordMode::Ask => return Err(OpenFailure::AsksPassword),
             // Never a prompt to unlock the keyring: one that came up because
             // an agent asked could fish for the person's password.
             PasswordMode::Keyring => match keyring.read_quietly(&account).wait().await {
                 Ok(Some(secret)) => *kind.slot(&mut secrets) = Some(secret),
-                Ok(None) => return Err(unavailable("the keyring has no password for it")),
-                Err(error) => return Err(unavailable(&error.to_string())),
+                Ok(None) => return Err(OpenFailure::NoKeyringPassword),
+                Err(error) => return Err(OpenFailure::Keyring(error.to_string())),
             },
             // Run for each session an agent's call opens, so one opened
             // after the token expired gets a new one. Why it failed goes to
@@ -1198,14 +1568,14 @@ async fn opened(
             PasswordMode::Command => {
                 match crate::password_command::run(&agentable.password_command).await {
                     Ok(secret) => *kind.slot(&mut secrets) = Some(secret),
-                    Err(failure) => return Err(unavailable(&failure.reason())),
+                    Err(failure) => return Err(OpenFailure::Other(failure.reason())),
                 }
             }
         }
     }
     Connection::connect_with(&agentable.spec, &secrets, host_keys, Access::ReadOnly)
         .await
-        .map_err(|error| unavailable(&error.to_string()))
+        .map_err(|error| other(&error))
 }
 
 /// A call's place among those a policy can end ([`Inner::holding`]),
@@ -1426,6 +1796,63 @@ mod tests {
         let gateway = AppGateway::new(Keyring::memory());
         gateway.set_policy(agentable(&[connection]), HostKeys::default());
         gateway
+    }
+
+    /// Descriptions are given for a connection served for reading only:
+    /// one that is not, whatever notes the app handed over, has none.
+    #[test]
+    fn notes_are_given_only_for_a_connection_served_for_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = ConnectSpec::sqlite(bookshop(dir.path(), "shop.db"));
+        let shop = saved("shop", "Shop", Environment::Dev, spec);
+        let notes = Arc::new(tabletist_access::notes::Notes {
+            tables: Vec::new(),
+            guidance: vec![tabletist_access::notes::GuidanceNote {
+                title: "Revenue".into(),
+                text: "The sum of orders.total.".into(),
+                about: Vec::new(),
+            }],
+        });
+        let by_id: NotesById = [
+            ("shop".to_owned(), notes.clone()),
+            ("other".to_owned(), notes),
+        ]
+        .into();
+        let gateway = AppGateway::new(Keyring::memory());
+        gateway.set_policies_noted(
+            agentable(std::slice::from_ref(&shop)),
+            Vec::new(),
+            HostKeys::default(),
+            by_id.clone(),
+        );
+        let listed = gateway.connections().pop().unwrap();
+        let given = gateway.notes(&listed).unwrap();
+        let mut other = listed.clone();
+        other.id = "other".into();
+        assert!(gateway.notes(&other).is_none());
+        // The same policy again is a new value: what was read before it
+        // is not the value served now.
+        gateway.set_policies_noted(
+            agentable(std::slice::from_ref(&shop)),
+            Vec::new(),
+            HostKeys::default(),
+            by_id.clone(),
+        );
+        assert!(!Arc::ptr_eq(&given, &gateway.notes(&listed).unwrap()));
+        // A connection served otherwise (a column masked since): none for
+        // what the caller read before.
+        let mut masked = shop.clone();
+        masked.agents.masked = vec!["orders.email".parse().unwrap()];
+        gateway.set_policies_noted(
+            agentable(std::slice::from_ref(&masked)),
+            Vec::new(),
+            HostKeys::default(),
+            by_id.clone(),
+        );
+        assert!(gateway.notes(&listed).is_none());
+        // No longer read: none, though the app still hands them over.
+        gateway.set_policies_noted(Vec::new(), Vec::new(), HostKeys::default(), by_id);
+        assert!(gateway.notes(&listed).is_none());
     }
 
     async fn read(session: &AppSession, dialect: Dialect, sql: &str) -> Result<Answer, Failure> {
@@ -2844,6 +3271,66 @@ mod tests {
     }
 
     #[test]
+    fn a_published_attachment_is_left_out_on_every_engine_it_could_be() {
+        let server = |driver: Driver, database: &str| ConnectSpec {
+            driver,
+            host: "db.bookshop.test".into(),
+            user: "reader".into(),
+            database: database.into(),
+            ..ConnectSpec::default()
+        };
+        let mut each = vec![
+            saved(
+                "pg",
+                "Bookshop",
+                Environment::Dev,
+                server(Driver::Postgres, "bookshop"),
+            ),
+            saved(
+                "my",
+                "Bookshop",
+                Environment::Staging,
+                server(Driver::MySql, "bookshop"),
+            ),
+            saved(
+                "lite",
+                "Bookshop",
+                Environment::Production,
+                ConnectSpec::sqlite("/tmp/bookshop.db"),
+            ),
+        ];
+        for saved in &mut each {
+            saved.agents.access = AgentAccess::Published;
+        }
+        let mut spec = ConnectSpec::files(tabletist_db::files::Source::Folder(
+            "/data/bookshop-exports".into(),
+        ));
+        spec.attach = ["pg", "my", "lite"]
+            .map(|id| Attach {
+                connection: id.into(),
+                name: id.into(),
+            })
+            .to_vec();
+        each.push(saved("files", "Bookshop exports", Environment::Local, spec));
+        let readable = agentable(&each);
+        let files = readable.iter().find(|one| one.id.0 == "files").unwrap();
+        let reached: Vec<(String, Result<String, LeftOut>)> =
+            reaching(&files.spec.attach, &readable, &each)
+                .into_iter()
+                .map(|(name, reached)| (name, reached.map(|to| to.name)))
+                .collect();
+        for (name, reached) in &reached {
+            assert_eq!(reached, &Err(LeftOut::Off), "{name}");
+        }
+        assert_eq!(reached.len(), 3);
+        // And as the app works the policy out: nothing attached.
+        let mut connections = readable.clone();
+        reach_attachments_within(&mut connections, &readable, &each);
+        let files = connections.iter().find(|one| one.id.0 == "files").unwrap();
+        assert!(files.attach.is_empty());
+    }
+
+    #[test]
     fn a_files_session_reads_under_the_least_caps_of_what_it_attaches() {
         let saved = attaching_four();
         let mut connections = agentable(&saved);
@@ -2941,5 +3428,564 @@ mod tests {
             matches!(&refused, Err(Failure::Database(error)) if error.to_string().contains("archive")),
             "{refused:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod operation_tests {
+    use std::path::Path;
+
+    use tabletist_db::Dialect;
+    use tabletist_db::agent::check_read;
+
+    use super::*;
+    use crate::connections::Agents as AgentSettings;
+    use crate::env::Environment;
+
+    fn shop(dir: &Path, id: &str, file: &str) -> SavedConnection {
+        let path = dir.join(file);
+        if !path.exists() {
+            tabletist_db::fixtures::write_sqlite_bookshop(&path).unwrap();
+        }
+        SavedConnection {
+            id: ConnectionId(id.into()),
+            name: id.into(),
+            group: None,
+            environment: Environment::Dev,
+            read_only: Some(false),
+            password: PasswordMode::None,
+            ssh_secret: PasswordMode::None,
+            password_command: Vec::new(),
+            spec: ConnectSpec::sqlite(path),
+            agents: AgentSettings {
+                access: AgentAccess::Published,
+                ..AgentSettings::default()
+            },
+        }
+    }
+
+    fn approved(
+        connection: &str,
+        token: &str,
+        query: &str,
+        name: &str,
+    ) -> tabletist_access::Approved {
+        tabletist_access::Approved {
+            publication: format!("pub_{token:0>32}"),
+            query: query.into(),
+            connection: connection.into(),
+            revision: 1,
+            name: name.into(),
+            title: String::new(),
+            description: String::new(),
+            parameters: Vec::new(),
+            slots: Vec::new(),
+            sql: slow(),
+            dialect: Dialect::Sqlite,
+            columns: Vec::new(),
+            limits: Limits {
+                rows: 500,
+                timeout: Duration::from_secs(60),
+            },
+        }
+    }
+
+    /// `saved` offered at Published, with `operations` in force.
+    fn offering_of(saved: &SavedConnection, operations: &[tabletist_access::Approved]) -> Offering {
+        Offering {
+            agentable: offering(std::slice::from_ref(saved)).remove(0),
+            level: tabletist_access::Level::Published,
+            operations: operations
+                .iter()
+                .map(|approved| Operation {
+                    approved: approved.clone(),
+                    attached: Vec::new(),
+                })
+                .collect(),
+        }
+    }
+
+    /// A statement that takes minutes.
+    fn slow() -> String {
+        let tables: Vec<String> = (1..=6).map(|n| format!("order_items t{n}")).collect();
+        let sum: Vec<String> = (1..=6).map(|n| format!("t{n}.quantity")).collect();
+        format!(
+            "SELECT count(*) FROM {} WHERE {} < 0",
+            tables.join(", "),
+            sum.join(" + ")
+        )
+    }
+
+    const TOKEN: &str = "a1";
+
+    /// Each way a publication can stop being the one a call runs, as the
+    /// policy the app then sends.
+    fn changes(dir: &Path) -> Vec<(&'static str, Vec<Agentable>, Vec<Offering>)> {
+        let ours = shop(dir, "shop", "bookshop.db");
+        let first = approved("shop", TOKEN, "q1", "monthly_revenue");
+        let mut again = first.clone();
+        again.publication = format!("pub_{:0>32}", "b2");
+        again.revision = 2;
+        let mut remade = approved("shop", "c3", "q2", "monthly_revenue");
+        remade.revision = 3;
+        let mut renamed = again.clone();
+        renamed.publication = format!("pub_{:0>32}", "d4");
+        renamed.name = "revenue_by_month".into();
+        let other = shop(dir, "other", "other.db");
+        let moved = approved("other", "e5", "q1", "monthly_revenue");
+        let mut retargeted = ours.clone();
+        retargeted.spec = ConnectSpec::sqlite(dir.join("elsewhere.db"));
+        let _ = shop(dir, "elsewhere", "elsewhere.db");
+        let mut loosened = offering_of(&ours, std::slice::from_ref(&first));
+        loosened.agentable.sources.person.tables =
+            tabletist_db::agent::Tables::AllExcept(vec!["customers".parse().unwrap()]);
+        let guarded = loosened.clone();
+        loosened.agentable.sources = Sources::default();
+        vec![
+            ("unpublished", Vec::new(), vec![offering_of(&ours, &[])]),
+            (
+                "republished",
+                Vec::new(),
+                vec![offering_of(&ours, &[again])],
+            ),
+            (
+                "deleted and made again",
+                Vec::new(),
+                vec![offering_of(&ours, &[remade])],
+            ),
+            ("renamed", Vec::new(), vec![offering_of(&ours, &[renamed])]),
+            (
+                "its name moved to another connection",
+                Vec::new(),
+                vec![offering_of(&ours, &[]), offering_of(&other, &[moved])],
+            ),
+            (
+                "retargeted",
+                Vec::new(),
+                vec![offering_of(&retargeted, std::slice::from_ref(&first))],
+            ),
+            ("guards loosened", Vec::new(), vec![loosened]),
+            ("guards changed", Vec::new(), vec![guarded]),
+            ("level lowered to Off", Vec::new(), Vec::new()),
+            ("server off", Vec::new(), Vec::new()),
+        ]
+    }
+
+    /// A gateway offering `monthly_revenue` on the shop, guarded as
+    /// `guarded` says.
+    fn gateway(dir: &Path, guarded: bool) -> AppGateway {
+        let ours = shop(dir, "shop", "bookshop.db");
+        let mut offered = offering_of(&ours, &[approved("shop", TOKEN, "q1", "monthly_revenue")]);
+        if guarded {
+            offered.agentable.sources.person.tables =
+                tabletist_db::agent::Tables::AllExcept(vec!["customers".parse().unwrap()]);
+        }
+        let gateway = AppGateway::new(Keyring::memory());
+        gateway.set_policies(Vec::new(), vec![offered], HostKeys::default());
+        gateway
+    }
+
+    fn token() -> String {
+        format!("pub_{TOKEN:0>32}")
+    }
+
+    #[tokio::test]
+    async fn a_run_that_waits_for_its_turn_runs_nothing_that_was_taken_away() {
+        let dir = tempfile::tempdir().unwrap();
+        for (change, connections, offered) in changes(dir.path()) {
+            let gateway = gateway(dir.path(), change == "guards loosened");
+            let stop = CancellationToken::new();
+            let holding = gateway
+                .open_operation("shop", &token(), &stop)
+                .await
+                .unwrap();
+            let token = token();
+            let (waited, ()) = tokio::join!(gateway.open_operation("shop", &token, &stop), async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                gateway.set_policies(connections, offered, HostKeys::default());
+                drop(holding);
+            });
+            assert!(matches!(waited, Err(Failure::Unavailable)), "{change}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_under_way_is_ended_when_its_publication_is_taken_away() {
+        let dir = tempfile::tempdir().unwrap();
+        for (change, connections, offered) in changes(dir.path()) {
+            let gateway = gateway(dir.path(), change == "guards loosened");
+            let stop = CancellationToken::new();
+            let session = gateway
+                .open_operation("shop", &token(), &stop)
+                .await
+                .unwrap();
+            let read = check_read(Dialect::Sqlite, &slow(), &[]).unwrap();
+            let limits = Limits {
+                rows: 500,
+                timeout: Duration::from_secs(60),
+            };
+            let none = Sources::default();
+            let (answer, ()) = tokio::join!(session.read(&read, limits, &none), async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                gateway.set_policies(connections, offered, HostKeys::default());
+            });
+            assert!(
+                matches!(answer, Err(Failure::Database(Error::Cancelled))),
+                "{change}: {answer:?}"
+            );
+        }
+    }
+
+    /// A keyring that counts its reads: each is a session opened, with no
+    /// shell or command, so on every platform.
+    struct Counted(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl crate::secrets::SecretStore for Counted {
+        fn read(&mut self, _account: &str) -> Result<Option<String>, crate::secrets::SecretError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Some("t0ken".into()))
+        }
+
+        fn write(&mut self, _: &str, _: &str) -> Result<(), crate::secrets::SecretError> {
+            Ok(())
+        }
+
+        fn delete(&mut self, _: &str) -> Result<(), crate::secrets::SecretError> {
+            Ok(())
+        }
+    }
+
+    /// Two publications on one connection that differ in their limits
+    /// alone, and a read of the connection with its own: one session
+    /// serves them all, and its password is read once.
+    #[tokio::test]
+    async fn runs_that_differ_in_their_limits_alone_share_one_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let opened = || reads.load(std::sync::atomic::Ordering::SeqCst);
+        let mut ours = shop(dir.path(), "shop", "bookshop.db");
+        ours.password = PasswordMode::Keyring;
+        let wide = approved("shop", TOKEN, "q1", "monthly_revenue");
+        let mut narrow = approved("shop", "f6", "q2", "top_customers");
+        narrow.limits = Limits {
+            rows: 5,
+            timeout: Duration::from_secs(5),
+        };
+        let mut read = offering_of(&ours, &[]).agentable;
+        read.limits = Limits {
+            rows: 50,
+            timeout: Duration::from_secs(20),
+        };
+        let gateway = AppGateway::new(Keyring::start(Counted(Arc::clone(&reads))));
+        gateway.set_policies(
+            vec![read],
+            vec![offering_of(&ours, &[wide.clone(), narrow.clone()])],
+            HostKeys::default(),
+        );
+        let stop = CancellationToken::new();
+        for publication in [&wide, &narrow, &wide, &narrow] {
+            let session = gateway
+                .open_operation("shop", &publication.publication, &stop)
+                .await
+                .unwrap();
+            drop(session);
+            drop(gateway.open("shop", &stop).await.unwrap());
+        }
+        assert_eq!(opened(), 1);
+        // Anything else that opens it changed: opened again.
+        ours.password_command = vec!["unused".into()];
+        gateway.set_policies(
+            Vec::new(),
+            vec![offering_of(&ours, std::slice::from_ref(&wide))],
+            HostKeys::default(),
+        );
+        drop(
+            gateway
+                .open_operation("shop", &wide.publication, &stop)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(opened(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_run_goes_on_where_nothing_of_its_publication_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = gateway(dir.path(), false);
+        let ours = shop(dir.path(), "shop", "bookshop.db");
+        let first = approved("shop", TOKEN, "q1", "monthly_revenue");
+        let stop = CancellationToken::new();
+        let session = gateway
+            .open_operation("shop", &token(), &stop)
+            .await
+            .unwrap();
+        // Another publication on the connection comes and goes: this one is
+        // as it was, and its call is not ended.
+        let other = approved("shop", "f6", "q9", "other_query");
+        gateway.set_policies(
+            Vec::new(),
+            vec![offering_of(&ours, &[first.clone(), other])],
+            HostKeys::default(),
+        );
+        let read = check_read(Dialect::Sqlite, "SELECT count(*) FROM books", &[]).unwrap();
+        let limits = Limits {
+            rows: 500,
+            timeout: Duration::from_secs(10),
+        };
+        assert!(
+            session
+                .read(&read, limits, &Sources::default())
+                .await
+                .is_ok()
+        );
+        // A publication is never opened on another connection's turn.
+        drop(session);
+        assert!(matches!(
+            gateway.open_operation("other", &token(), &stop).await,
+            Err(Failure::Unavailable)
+        ));
+        // The service's SQL half knows nothing of a Published connection.
+        assert!(gateway.connections().is_empty());
+        assert!(matches!(
+            gateway.open("shop", &stop).await,
+            Err(Failure::Unavailable)
+        ));
+        assert_eq!(gateway.offered()[0].operations.len(), 2);
+    }
+
+    #[test]
+    fn a_statement_that_fails_its_checks_is_not_offered_and_is_parsed_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let ours = shop(dir.path(), "shop", "bookshop.db");
+        let statement = |token: &str, sql: &str, slots: Vec<usize>| {
+            let mut approved = approved("shop", token, token, token);
+            approved.sql = sql.into();
+            approved.slots = slots;
+            approved
+        };
+        let reads = statement("a1", "SELECT count(*) FROM orders", Vec::new());
+        let operations = [
+            reads.clone(),
+            statement("b2", "DELETE FROM orders", Vec::new()),
+            // A slot the statement does not have, and one it has unsaid.
+            statement("c3", "SELECT title FROM books", vec![0]),
+            statement("d4", "SELECT title FROM books WHERE id = ?", Vec::new()),
+            statement("e5", "EXPLAIN SELECT 1", Vec::new()),
+            statement("f6", "SELECT title FROM books WHERE id = ?", vec![0]),
+        ];
+        // On MySQL and MariaDB a decimal's placeholder is cast to the
+        // DECIMAL it is compared at: one published bare is paused.
+        let priced = |token: &str, sql: &str| {
+            let mut approved = statement(token, sql, vec![0]);
+            approved.dialect = Dialect::MySql;
+            approved.parameters = vec![tabletist_access::contract::Parameter {
+                name: "total".into(),
+                kind: tabletist_access::contract::ParamType::Decimal,
+                description: String::new(),
+                nullable: false,
+                choices: None,
+            }];
+            approved
+        };
+        let operations = [
+            operations.to_vec(),
+            vec![
+                priced("g7", "SELECT id FROM orders WHERE total = ?"),
+                priced(
+                    "h8",
+                    "SELECT id FROM orders WHERE total = CAST(? AS DECIMAL(10,2))",
+                ),
+            ],
+        ]
+        .concat();
+        let gateway = AppGateway::new(Keyring::memory());
+        gateway.set_policies(
+            Vec::new(),
+            vec![offering_of(&ours, &operations)],
+            HostKeys::default(),
+        );
+        let names = |gateway: &AppGateway| -> Vec<String> {
+            gateway.offered()[0]
+                .operations
+                .iter()
+                .map(|approved| approved.name.clone())
+                .collect()
+        };
+        assert_eq!(names(&gateway), ["a1", "f6", "h8"]);
+        assert_eq!(lock(&gateway.inner.checked).len(), operations.len());
+        // The same token with another statement is checked again, never
+        // taken for the one that passed.
+        let mut swapped = reads;
+        swapped.sql = "DELETE FROM orders".into();
+        gateway.set_policies(
+            Vec::new(),
+            vec![offering_of(&ours, &[swapped])],
+            HostKeys::default(),
+        );
+        assert!(names(&gateway).is_empty());
+        // What is no longer offered is forgotten.
+        assert_eq!(lock(&gateway.inner.checked).len(), 1);
+    }
+
+    /// Sends `request` to a command-line session of revision 3 of
+    /// `server`, and reads its answer.
+    async fn line(
+        server: &tabletist_access::Service<AppGateway>,
+        request: &tabletist_access::wire::Request,
+    ) -> serde_json::Value {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut ours, theirs) = tokio::io::duplex(1 << 20);
+        let served = tokio::spawn({
+            let server = server.clone();
+            async move {
+                let origin = tabletist_access::Origin {
+                    transport: tabletist_access::Transport::Cli,
+                    project: None,
+                };
+                server.serve_cli_at(theirs, origin, 3).await;
+            }
+        });
+        let mut sent = serde_json::to_vec(request).unwrap();
+        sent.push(b'\n');
+        ours.write_all(&sent).await.unwrap();
+        let mut answer = Vec::new();
+        ours.read_to_end(&mut answer).await.unwrap();
+        served.await.unwrap();
+        serde_json::from_slice(&answer).unwrap()
+    }
+
+    /// A Files connection agents may read attaches a SQLite Bookshop
+    /// agents may read and one that offers only its published queries:
+    /// through the service and the app's gateway, the second is never in
+    /// the Files session, and is reached only by its own publication.
+    #[tokio::test]
+    async fn a_files_connection_never_attaches_one_that_offers_only_published_queries() {
+        use tabletist_access::wire::{Request, RunAsked};
+        let dir = tempfile::tempdir().unwrap();
+        let exports = dir.path().join("exports");
+        std::fs::create_dir(&exports).unwrap();
+        tabletist_db::fixtures::write_bookshop_files(&exports).unwrap();
+        let mut readable_shop = shop(dir.path(), "shop", "shop.sqlite3");
+        readable_shop.agents.access = AgentAccess::Read;
+        let published = shop(dir.path(), "published", "published.sqlite3");
+        let mut spec = ConnectSpec::files(tabletist_db::files::Source::Folder(exports));
+        spec.attach = vec![
+            Attach {
+                connection: "shop".into(),
+                name: "shop".into(),
+            },
+            Attach {
+                connection: "published".into(),
+                name: "published".into(),
+            },
+        ];
+        let mut files = shop(dir.path(), "files", "unused.sqlite3");
+        files.spec = spec;
+        files.agents.access = AgentAccess::Read;
+        let shown = [readable_shop, published.clone(), files];
+        // As the app works the policy out (`App::programs`).
+        let mut readable = agentable(&shown);
+        let reachable = readable.clone();
+        reach_attachments_within(&mut readable, &reachable, &shown);
+        let mut counted = approved("published", "a1", "q1", "book_count");
+        counted.sql = "SELECT count(*) AS n FROM books".into();
+        // An expression: SQLite names no type, so the name is compared.
+        counted.columns = vec![tabletist_access::ApprovedColumn {
+            name: "n".into(),
+            kind: "integer".into(),
+        }];
+        let gateway = AppGateway::new(Keyring::memory());
+        gateway.set_policies(
+            readable.clone(),
+            vec![offering_of(&published, std::slice::from_ref(&counted))],
+            HostKeys::default(),
+        );
+        let attached: Vec<&str> = readable
+            .iter()
+            .find(|each| each.id.0 == "files")
+            .unwrap()
+            .attach
+            .iter()
+            .map(|to| to.name.as_str())
+            .collect();
+        assert_eq!(attached, ["shop"]);
+        // The names programs call them by.
+        let name_of = |id: &str| -> String {
+            offering(&shown)
+                .into_iter()
+                .find(|each| each.id.0 == id)
+                .unwrap()
+                .name
+        };
+        let (files, published) = (name_of("files"), name_of("published"));
+        let log = Log::open(&dir.path().join("agents.sqlite3")).unwrap().log;
+        let server = tabletist_access::Service::new(gateway, log, "0.0.0-test");
+        let schemas = line(
+            &server,
+            &Request::Schemas {
+                connection: files.clone(),
+            },
+        )
+        .await;
+        assert_eq!(
+            schemas["schemas"]["names"],
+            serde_json::json!(["main", "bookshop", "shop"]),
+            "{schemas}"
+        );
+        let query = |sql: &str| Request::Query {
+            connection: files.clone(),
+            sql: sql.into(),
+            params: Vec::new(),
+            asked: tabletist_access::Asked::default(),
+        };
+        let joined = line(&server, &query("SELECT count(*) AS n FROM shop.books")).await;
+        assert_eq!(joined["answer"], "rows", "{joined}");
+        // Named as the Files connection would attach it: not there.
+        let through = line(&server, &query("SELECT count(*) AS n FROM published.books")).await;
+        assert_eq!(through["answer"], "refused", "{through}");
+        // Nor by its own name, for SQL.
+        let direct = line(
+            &server,
+            &Request::Query {
+                connection: published.clone(),
+                sql: "SELECT count(*) FROM books".into(),
+                params: Vec::new(),
+                asked: tabletist_access::Asked::default(),
+            },
+        )
+        .await;
+        assert_eq!(direct["code"], "operations_only", "{direct}");
+        // Its publication runs.
+        let ran = line(
+            &server,
+            &Request::Run(RunAsked {
+                connection: published.clone(),
+                query: "book_count".into(),
+                publication: counted.publication.clone(),
+                values: tabletist_access::wire::Values::default(),
+                asked: tabletist_access::Asked::default(),
+            }),
+        )
+        .await;
+        assert_eq!(ran["answer"], "ran", "{ran}");
+    }
+
+    #[test]
+    fn published_is_never_served_for_sql_and_offered_with_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut each = Vec::new();
+        for (id, access) in [
+            ("off", AgentAccess::Off),
+            ("published", AgentAccess::Published),
+            ("read", AgentAccess::Read),
+        ] {
+            let mut saved = shop(dir.path(), id, "bookshop.db");
+            saved.agents.access = access;
+            each.push(saved);
+        }
+        let served: Vec<String> = agentable(&each).into_iter().map(|a| a.id.0).collect();
+        assert_eq!(served, ["read"]);
+        let offered: Vec<String> = offering(&each).into_iter().map(|a| a.id.0).collect();
+        assert_eq!(offered, ["published", "read"]);
     }
 }

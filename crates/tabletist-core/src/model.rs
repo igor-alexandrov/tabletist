@@ -1072,6 +1072,83 @@ pub enum Action {
     /// Keep what was changed outside the app and lets agents do more: what
     /// the bar said, and only what is still held of it.
     KeepAgentChanges(Vec<crate::agents_shown::Raised>),
+    /// Keep in the held-changes bar: kept at once where the bar says all
+    /// of it, otherwise the detailed review opens to be kept there.
+    KeepAgentChangesFromBar(Vec<crate::agents_shown::Raised>),
+    /// Open Review programmatic access.
+    ReviewAccess,
+    /// Save as query from the editor `id` of `tab`.
+    SaveQueryAs(ConnTabId, TabId),
+    /// Open the library query `query` of `tab`'s connection in an editor.
+    OpenQuery(ConnTabId, String),
+    /// Save the query open in the editor `id` of `tab`.
+    SaveQuery(ConnTabId, TabId),
+    /// Check the query open in the editor as programs' runs check it.
+    ValidateQuery(ConnTabId, TabId),
+    /// Edit the name, words and parameters of the query in the editor.
+    QueryDetails(ConnTabId, TabId),
+    /// Take the details form as it stands.
+    SubmitQueryDetails,
+    /// Add a parameter to the details form, named by no placeholder yet.
+    AddQueryParam,
+    /// Take out the details form's parameter at this index, where no
+    /// placeholder names it.
+    RemoveQueryParam(usize),
+    /// Open the run form of the query in the editor.
+    RunQueryForm(ConnTabId, TabId),
+    /// Run the run form's query with its values.
+    RunQuery,
+    /// Stop the form's run.
+    CancelQueryRun,
+    /// Duplicate the query in the editor.
+    DuplicateQuery(ConnTabId, TabId),
+    /// Ask to delete the query in the editor.
+    DeleteQuery(ConnTabId, TabId),
+    /// Delete it, as asked.
+    ConfirmDeleteQuery,
+    /// Open the publish review of the query in the editor.
+    PublishQuery(ConnTabId, TabId),
+    /// Run the review's preview as programs.
+    PreviewAsPrograms,
+    /// Publish with the preview's receipt.
+    Publish,
+    /// Withdraw the query's publication.
+    Unpublish(ConnTabId, TabId),
+    /// Withdraw the publication of the saved query with this id, from the
+    /// record of approvals alone: what a draft that was removed or broken
+    /// outside the app no longer leads to.
+    UnpublishPublication(String),
+    /// The answer to a save's conflict.
+    AnswerQueryConflict(QueryConflictAnswer),
+    /// Describe the table of the object tab `id` of `tab`.
+    DescribeTable {
+        tab: ConnTabId,
+        id: TabId,
+    },
+    /// Describe a column of it.
+    DescribeColumn {
+        tab: ConnTabId,
+        id: TabId,
+        column: String,
+    },
+    /// Add guidance about it (`guidance` `None`), or edit one.
+    DescribeGuidance {
+        tab: ConnTabId,
+        id: TabId,
+        guidance: Option<String>,
+    },
+    /// Save the description form as it stands.
+    SubmitDescribe,
+    /// Remove what the description form edits.
+    RemoveDescribed,
+    /// Open the share form of a description of the table of `id`.
+    ShareDescription {
+        tab: ConnTabId,
+        id: TabId,
+        subject: crate::approvals::Subject,
+    },
+    /// Take the share form's boxes as they stand.
+    SubmitShare,
     /// Put back what was changed outside the app: the narrower setting, in
     /// the files. What the bar said, as Keep.
     PutBackAgentChanges(Vec<crate::agents_shown::Raised>),
@@ -1149,6 +1226,13 @@ pub enum Action {
     ShowWhatIsSent {
         tab: ConnTabId,
         sql_tab: TabId,
+    },
+    /// Turn the Ask switch of `tab`'s connection on or off: with it on,
+    /// a request sends the person's approved descriptions and published
+    /// queries that bear on it. An approval of its own.
+    SetAskNotes {
+        tab: ConnTabId,
+        on: bool,
     },
     /// Close "What is sent?".
     CloseWhatIsSent {
@@ -3980,6 +4064,23 @@ pub enum Dialog {
     Help(HelpSearch),
     /// The app's name, version and where it lives.
     About,
+    /// Review programmatic access: what the files give programs that is
+    /// not approved, to keep or turn off.
+    AccessReview,
+    /// Save as query, or a saved query's name, words and parameters.
+    QueryDetails(Box<crate::queries::desk::QueryDetails>),
+    /// A saved query's run form.
+    RunQuery(Box<crate::queries::desk::RunForm>),
+    /// Publish a saved query: the review and its preview.
+    PublishQuery(Box<crate::queries::desk::PublishReview>),
+    /// A save found the entry changed on disk: keep mine or take theirs.
+    QueryConflict(Box<QueryConflict>),
+    /// Delete a saved query, which withdraws its publication: asked.
+    DeleteQuery(Box<QueryDelete>),
+    /// Edit a description of a table or a column, or a guidance.
+    Describe(Box<crate::descriptions::desk::DescribeForm>),
+    /// Share a description with programs or Ask, or stop sharing it.
+    ShareDescription(Box<crate::descriptions::desk::ShareForm>),
     /// The Settings window.
     Settings(Box<SettingsDialog>),
     /// Pending changes are about to be dropped: save, discard or stay.
@@ -4111,6 +4212,44 @@ impl ExplainMenu {
         tabletist_db::plan::Explain::Analyze,
         tabletist_db::plan::Explain::Estimate,
     ];
+}
+
+/// A save of a library query that found the entry changed on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryConflict {
+    pub tab: ConnTabId,
+    pub editor: TabId,
+    /// The draft the save carried.
+    pub mine: crate::queries::Query,
+    /// The entry on disk now; `None` where it was deleted.
+    pub theirs: Option<crate::queries::Query>,
+    /// What was refused was a delete: Keep mine deletes the entry as it
+    /// is now, Take theirs keeps it.
+    pub deleting: bool,
+    /// Why the library did not read again to show theirs: then `theirs`
+    /// is unknown, not gone, and the only answers are Try again and
+    /// Cancel.
+    pub unread: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueryConflictAnswer {
+    KeepMine,
+    TakeTheirs,
+    Cancel,
+    /// Read the library again, where it did not read: the conflict waits
+    /// for the answer.
+    Retry,
+}
+
+/// The question before a library query is deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryDelete {
+    pub tab: ConnTabId,
+    pub editor: TabId,
+    pub query: crate::queries::Query,
+    /// Whether it has a publication, which is withdrawn first.
+    pub published: bool,
 }
 
 /// The terminal look's box of what agents may do on a saved connection.
@@ -6645,7 +6784,7 @@ impl AgentsState {
         }
         match access {
             None | Some(AgentAccess::Off) => AgentsHere::OffHere,
-            Some(AgentAccess::Read) => {
+            Some(AgentAccess::Published | AgentAccess::Read) => {
                 let here = self.here(conn);
                 match here.first() {
                     None => AgentsHere::NoneConnected,
@@ -7244,6 +7383,9 @@ pub struct SqlTab {
     /// undo history on the next frame, and takes this. Of two changes
     /// between two frames it is the script before the first.
     pub pending_block: Option<String>,
+    /// The library query this tab edits, where it is one: its SQL is the
+    /// tab's text.
+    pub query: Option<Box<crate::queries::desk::QueryLink>>,
 }
 
 /// The Ask field of a SQL editor: what the person asks the assistant for,
@@ -7271,6 +7413,9 @@ pub struct Ask {
     /// set as it opens (as it is sent, for a field that refines a block,
     /// whose answer takes the block's place).
     pub lands: Option<Landing>,
+    /// What the request out was worked out under: it goes only where the
+    /// window finds that still so as it is about to.
+    pub allowed: Option<Box<crate::assistant::knowledge::Allowed>>,
 }
 
 /// A place in the script as it stood when a request was sent: the byte
@@ -7335,6 +7480,7 @@ impl Ask {
             picking: None,
             refines: false,
             lands: None,
+            allowed: None,
         }
     }
 }
@@ -7350,6 +7496,7 @@ impl std::fmt::Debug for Ask {
             .field("picking", &self.picking)
             .field("refines", &self.refines)
             .field("lands", &self.lands)
+            .field("allowed", &self.allowed)
             .finish()
     }
 }
@@ -7396,6 +7543,10 @@ pub struct SentTo {
     pub model: String,
     pub home: String,
     pub script: Option<usize>,
+    /// What it was worked out under: worked out again once that changes.
+    pub allowed: crate::assistant::knowledge::Allowed,
+    /// The editor is a saved query's, whose script is not sent.
+    pub saved_query: bool,
 }
 
 impl std::fmt::Debug for WhatIsSent {
@@ -7588,6 +7739,7 @@ impl SqlTab {
             ask: None,
             suggestion: None,
             pending_block: None,
+            query: None,
         }
     }
 

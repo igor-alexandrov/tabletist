@@ -238,10 +238,19 @@ fn script(
     // handler (out of memory) ends it as an error, through the cleanup.
     let watching = stop.clone();
     let deadline = sent.and_then(|sent| deadline(Instant::now(), sent.timeout));
+    // A test's watch on this file, told of each call (`stepping`).
+    #[cfg(any(test, feature = "testing"))]
+    let probe = crate::stepping::probe(connection);
     let watched = connection
         .progress_handler(
             1_000,
-            Some(move || watching.is_stopped() || deadline.is_some_and(|at| Instant::now() >= at)),
+            Some(move || {
+                #[cfg(any(test, feature = "testing"))]
+                if let Some(probe) = &probe {
+                    probe.progressed();
+                }
+                watching.is_stopped() || deadline.is_some_and(|at| Instant::now() >= at)
+            }),
         )
         .map_err(map_error);
     let params = sent.map(|sent| sent.params);
@@ -538,8 +547,13 @@ fn statement(
             return Err(count_mismatch(counted, params.len()));
         }
         for (index, param) in params.iter().enumerate() {
+            let Some(value) = bound(param) else {
+                return Err(Error::Agent(crate::agent::Refusal::InvalidParams(
+                    crate::agent::ParamFault::Inexact(index + 1),
+                )));
+            };
             statement
-                .raw_bind_parameter(index + 1, bound(param))
+                .raw_bind_parameter(index + 1, value)
                 .map_err(map_error)?;
         }
     }
@@ -559,6 +573,10 @@ fn statement(
         .into_iter()
         .map(|column| (column.name, column.decl_type))
         .collect();
+    // Prepared and bound: from here on an agent's statement steps, which a
+    // test's watch on it waits for (`stepping`).
+    #[cfg(any(test, feature = "testing"))]
+    let _stepping = params.and_then(|_| crate::stepping::arm(connection, text));
     if declared.is_empty() {
         let changed = statement.raw_execute().map_err(map_error)?;
         return Ok(StatementOutcome::Done {
@@ -590,16 +608,28 @@ fn statement(
 
 /// An agent's value as SQLite binds it. Text stays text, whatever it
 /// reads as: a filter's value is typed into a box, and an agent's comes
-/// with its type.
-fn bound(param: &Param) -> rusqlite::types::Value {
+/// with its type. A decimal is a number, an integer or the double whose
+/// shortest writing is its digits ([`crate::agent::values::sqlite_number`]):
+/// bound as text, an aggregate or an expression (which have no affinity)
+/// would compare it as text, after every number. One that would lose a
+/// significant digit is refused by the check; `None` should it come all
+/// the same.
+fn bound(param: &Param) -> Option<rusqlite::types::Value> {
+    use crate::agent::values::{SqliteNumber, sqlite_number};
     use rusqlite::types::Value as Sqlite;
-    match param {
-        Param::Null => Sqlite::Null,
+    Some(match param {
+        Param::Null | Param::NullOf(_) => Sqlite::Null,
         Param::Bool(flag) => Sqlite::Integer(i64::from(*flag)),
         Param::Int(number) => Sqlite::Integer(*number),
         Param::Float(number) => Sqlite::Real(*number),
         Param::Text(text) => Sqlite::Text(text.clone()),
-    }
+        Param::Decimal(text) => match sqlite_number(text)? {
+            SqliteNumber::Integer(number) => Sqlite::Integer(number),
+            SqliteNumber::Real(number) => Sqlite::Real(number),
+        },
+        // Text, as SQLite keeps dates.
+        Param::Date(text) | Param::Timestamp(text) => Sqlite::Text(text.clone()),
+    })
 }
 
 fn to_sqlite(value: &Value) -> rusqlite::types::Value {
@@ -3747,12 +3777,32 @@ mod tests {
     #[test]
     fn an_agents_value_is_bound_as_its_own_type() {
         use rusqlite::types::Value as Sqlite;
-        assert_eq!(bound(&Param::Null), Sqlite::Null);
-        assert_eq!(bound(&Param::Bool(true)), Sqlite::Integer(1));
-        assert_eq!(bound(&Param::Int(-7)), Sqlite::Integer(-7));
-        assert_eq!(bound(&Param::Float(1.5)), Sqlite::Real(1.5));
+        let bound = |param: Param| bound(&param).unwrap();
+        assert_eq!(bound(Param::Null), Sqlite::Null);
+        assert_eq!(
+            bound(Param::NullOf(crate::agent::Typed::Decimal)),
+            Sqlite::Null
+        );
+        assert_eq!(bound(Param::Bool(true)), Sqlite::Integer(1));
+        assert_eq!(bound(Param::Int(-7)), Sqlite::Integer(-7));
+        assert_eq!(bound(Param::Float(1.5)), Sqlite::Real(1.5));
         // Not the number a filter's typed text would become.
-        assert_eq!(bound(&Param::Text("5".into())), Sqlite::Text("5".into()));
+        assert_eq!(bound(Param::Text("5".into())), Sqlite::Text("5".into()));
+        // A decimal is a number, exact: a whole one an integer, every
+        // digit; a fraction the double whose digits it is.
+        let decimal = |text: &str| bound(Param::Decimal(text.into()));
+        assert_eq!(
+            decimal("9007199254740993"),
+            Sqlite::Integer(9_007_199_254_740_993)
+        );
+        assert_eq!(decimal("100.00"), Sqlite::Integer(100));
+        assert_eq!(decimal("73.72"), Sqlite::Real(73.72));
+        assert_eq!(decimal("-0.1"), Sqlite::Real(-0.1));
+        // One it would round is never bound, as text or as a number.
+        assert_eq!(
+            super::bound(&Param::Decimal("0.12345678901234567890".into())),
+            None
+        );
     }
 
     use crate::agent::Refusal;
@@ -3779,6 +3829,65 @@ mod tests {
             panic!("{text}: {outcome:?}");
         };
         result.outcome.clone()
+    }
+
+    /// A test's watch on an agent's statement is told once that statement
+    /// steps, and never by what SQLite reads before: another connection
+    /// changed the schema, which this session reads again, hundreds of
+    /// tables of it, while it prepares its next statement. Nor by another
+    /// statement that steps on the same file.
+    #[tokio::test]
+    async fn only_the_watched_statement_stepping_signals_its_watch() {
+        let (conn, dir) = fixture().await;
+        let file = dir.path().join("fixture.db");
+        let other = rusqlite::Connection::open(&file).unwrap();
+        let mut changed = String::from("BEGIN;");
+        for n in 0..400 {
+            changed.push_str(&format!(
+                "CREATE TABLE extra{n} (a INTEGER, b TEXT, c REAL);"
+            ));
+        }
+        changed.push_str(
+            "CREATE TABLE counted (n INTEGER); \
+             WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 20000) \
+             INSERT INTO counted SELECT x FROM c; COMMIT;",
+        );
+        other.execute_batch(&changed).unwrap();
+        drop(other);
+
+        // The schema is read again, and the statement never steps.
+        let missing = "SELECT count(*) FROM missing WHERE n >= 0";
+        let watch = crate::stepping::watch(&file, missing);
+        let outcome = past_the_check(&conn, missing).await;
+        assert!(
+            matches!(&outcome, StatementOutcome::Error { error, .. } if error.to_string().contains("no such table")),
+            "{outcome:?}"
+        );
+        assert!(
+            watch.ignored() > 0,
+            "the schema was not read while preparing"
+        );
+        assert!(!watch.stepped());
+        drop(watch);
+
+        // Another statement steps on the same file: not the watched one.
+        let counted = "SELECT count(*) AS n FROM counted WHERE n >= 0";
+        let watch = crate::stepping::watch(&file, counted);
+        let outcome = past_the_check(&conn, "SELECT count(*) AS n FROM counted WHERE n < 0").await;
+        assert!(
+            matches!(outcome, StatementOutcome::Rows { .. }),
+            "{outcome:?}"
+        );
+        assert!(watch.ignored() > 0, "the other statement never stepped");
+        assert!(!watch.stepped());
+
+        // The watched one steps.
+        let outcome = past_the_check(&conn, counted).await;
+        assert!(
+            matches!(outcome, StatementOutcome::Rows { .. }),
+            "{outcome:?}"
+        );
+        assert!(watch.stepped());
     }
 
     /// The check refuses each of these on the statement's text. Past it,

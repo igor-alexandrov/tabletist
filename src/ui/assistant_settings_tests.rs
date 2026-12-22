@@ -47,6 +47,7 @@ fn asked(harness: &Harness) -> u64 {
         AssistantCommand::Look { asked, .. }
         | AssistantCommand::Keep { asked, .. }
         | AssistantCommand::Test { asked, .. } => *asked,
+        AssistantCommand::Send { .. } => panic!("an Ask's word, not the key's"),
     }
 }
 
