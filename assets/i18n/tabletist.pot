@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-22 09:33-0500\n"
+"POT-Creation-Date: 2026-12-22 11:15-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3082,6 +3082,12 @@ msgstr ""
 
 #: src/app/library.rs
 msgid "The query was not deleted: its publication could not be withdrawn."
+msgstr ""
+
+#: src/app/library.rs
+msgid ""
+"Not deleted: the library did not read, so the version saved elsewhere could "
+"not be shown."
 msgstr ""
 
 #: src/app/library.rs

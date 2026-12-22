@@ -1600,6 +1600,14 @@ mod tests {
                 move || asked(&endpoint, &slow_query())
             });
             calling(&mut app, since);
+            // A call is noted as it comes, before it has the connection: so
+            // the slow one is seen reading the file before the next is sent,
+            // which then waits its turn behind it.
+            let file = app.file();
+            assert!(
+                crate::fixtures::seen_within(WAIT, || crate::fixtures::sqlite_file_read(&file)),
+                "the slow call never read the file"
+            );
             // Read under the rules as they are, then waits its turn.
             let since = std::time::SystemTime::now();
             let waiting = std::thread::spawn(move || {

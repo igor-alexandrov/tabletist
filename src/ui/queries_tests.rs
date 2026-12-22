@@ -1486,6 +1486,54 @@ fn an_unused_parameter_is_named_in_the_windows_language() {
     );
 }
 
+/// A publication's line too long for a narrow window wraps beside its
+/// Unpublish, which stays whole on screen, keeps its full name and is
+/// pressed.
+#[test]
+fn a_long_publication_line_never_pushes_its_unpublish_off_a_narrow_window() {
+    for look in looks() {
+        let name = look.name;
+        let mut harness = Harness::with_size(egui::vec2(560.0, 700.0));
+        harness.set_look(look);
+        let tab = harness.connect_fake();
+        harness.app.apply(Action::NewSqlTab(tab));
+        let editor = harness.app.workspace(tab).unwrap().active_tab.unwrap();
+        harness
+            .app
+            .workspace_mut(tab)
+            .unwrap()
+            .sql_tab_mut(editor)
+            .unwrap()
+            .text = "SELECT count(*) AS orders FROM orders".into();
+        harness.settle();
+        save_as(&mut harness, tab, editor, "order_count");
+        previewed(&mut harness, tab, editor, &["orders"]);
+        harness.click("Publish");
+        let long = "monthly_revenue_by_region_and_channel_for_the_finance_team_report";
+        harness.app.approvals.record.operations[0].name = long.into();
+        harness.app.apply(Action::ShowAgents(tab));
+        let tree = harness.settle();
+        let line = format!("{long} · revision 1 · not offered: the connection is Off for programs");
+        let named = format!("Unpublish {line}");
+        let screen = harness.ctx.content_rect();
+        let button = crate::testing::bounds(&tree, &named, egui::accesskit::Role::Button)
+            .unwrap_or_else(|| panic!("{name}: no {named}"));
+        assert!(
+            screen.contains_rect(button),
+            "{name}: {button:?} {screen:?}"
+        );
+        let text = harness
+            .painted_rect(&line)
+            .unwrap_or_else(|| panic!("{name}: line not painted"));
+        assert!(text.right() <= button.left(), "{name}: {text:?} {button:?}");
+        // Wrapped, not cut: more than one line high.
+        assert!(text.height() > button.height(), "{name}: {text:?}");
+        harness.click(&named);
+        harness.settle();
+        assert!(harness.app.approvals.record.operations.is_empty(), "{name}");
+    }
+}
+
 /// Many publications scroll in their own list: the Agents tab's state over
 /// them keeps its room, and the last one can be reached and unpublished.
 #[test]
@@ -2042,6 +2090,38 @@ fn a_delete_conflict_unlinks_only_where_a_read_finds_the_entry_gone() {
     }
 }
 
+/// Cancel on a delete whose library did not read again keeps the query:
+/// the entry on disk, the editor linked with its text, and the bar says
+/// it was not deleted, never that it was not saved.
+#[test]
+fn cancel_on_a_delete_whose_library_did_not_read_keeps_the_query() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, tab, editor) = editor_with(look, "SELECT title FROM books");
+        save_as(&mut harness, tab, editor, "titles");
+        let mine = draft(&harness, tab, editor);
+        let path = harness.app.dirs.queries_file();
+        let (_anchor, _good) = conflict_unread(&mut harness, tab, editor, true);
+        assert!(
+            matches!(&harness.app.dialog, Some(Dialog::QueryConflict(conflict)) if conflict.deleting && conflict.unread.is_some()),
+            "{name}: {:?}",
+            harness.app.dialog
+        );
+        harness.click("Cancel");
+        assert!(harness.app.dialog.is_none(), "{name}");
+        assert_eq!(draft(&harness, tab, editor).id, mine.id, "{name}");
+        assert_eq!(
+            editor_text(&harness, tab, editor),
+            "SELECT title FROM books",
+            "{name}"
+        );
+        let said = bar_said(&harness, tab, editor);
+        assert!(said.starts_with("Not deleted"), "{name}: {said}");
+        // Nothing was written over the file that did not read.
+        assert_eq!(std::fs::read(&path).unwrap(), b"{ not a library", "{name}");
+    }
+}
+
 /// A conflict is asked only of the editor that still holds the query
 /// refused: one opened on another query meanwhile is left as it is, and
 /// an answer that comes with no conflict open closes nothing else.
@@ -2066,11 +2146,25 @@ fn a_conflict_is_never_asked_of_an_editor_opened_on_another_query() {
         editor_text(&harness, tab, editor),
         "SELECT title, author FROM books"
     );
-    // A stale answer leaves another dialog open.
-    harness.app.apply(Action::QueryDetails(tab, editor));
-    let before = format!("{:?}", harness.app.dialog);
-    harness
-        .app
-        .apply(Action::AnswerQueryConflict(QueryConflictAnswer::Cancel));
-    assert_eq!(format!("{:?}", harness.app.dialog), before);
+    // A stale answer leaves another dialog open: About, which no editor
+    // or library state decides.
+    harness.app.apply(Action::ShowAbout);
+    assert!(
+        matches!(harness.app.dialog, Some(Dialog::About)),
+        "{:?}",
+        harness.app.dialog
+    );
+    for answer in [
+        QueryConflictAnswer::Cancel,
+        QueryConflictAnswer::KeepMine,
+        QueryConflictAnswer::TakeTheirs,
+        QueryConflictAnswer::Retry,
+    ] {
+        harness.app.apply(Action::AnswerQueryConflict(answer));
+        assert!(
+            matches!(harness.app.dialog, Some(Dialog::About)),
+            "{answer:?}: {:?}",
+            harness.app.dialog
+        );
+    }
 }

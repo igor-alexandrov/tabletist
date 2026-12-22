@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-22 09:33-0500\n"
+"POT-Creation-Date: 2026-12-22 11:15-0500\n"
 "PO-Revision-Date: 2026-11-19 16:11-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -3092,6 +3092,14 @@ msgstr "Dê um nome a esta coluna com AS: {label}"
 #, rust-format
 msgid "No placeholder uses {names}. Point a placeholder at it, or remove it."
 msgstr "Nenhum marcador usa {names}. Aponte um marcador para ele ou remova-o."
+
+#: src/app/library.rs
+msgid ""
+"Not deleted: the library did not read, so the version saved elsewhere could "
+"not be shown."
+msgstr ""
+"Não excluído: a biblioteca de consultas não pôde ser lida, então a versão "
+"salva em outro lugar não pôde ser mostrada."
 
 #: src/app/library.rs
 msgid ""

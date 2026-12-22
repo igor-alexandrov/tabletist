@@ -2352,7 +2352,13 @@ mod command_line {
         #[cfg(unix)]
         #[test]
         fn an_interrupted_run_is_stopped_at_the_database() {
+            use tabletist_core::fixtures::{seen_within, sqlite_file_read};
             let mut served = served();
+            // The file the publication reads, in rollback journal mode: a
+            // statement reading it holds a shared lock until it ends, which
+            // a second connection sees as busy.
+            let file = served.dir.path().join("published.db");
+            assert!(!sqlite_file_read(&file), "read before the run");
             let child = served
                 .command(&["run", PUBLISHED, "slow"])
                 .stdout(Stdio::piped())
@@ -2362,6 +2368,11 @@ mod command_line {
             // The inspect's call ends, then the run's comes and stays in
             // flight: it takes minutes.
             served.wait_for_a_run_in_flight();
+            // And it is reading the file, at the database.
+            assert!(
+                seen_within(Duration::from_secs(10), || sqlite_file_read(&file)),
+                "the run never read the file"
+            );
             let interrupted = std::process::Command::new("kill")
                 .args(["-INT", &child.id().to_string()])
                 .status()
@@ -2373,6 +2384,11 @@ mod command_line {
             let logged = served.logged(2);
             assert_eq!(logged[0].tool, "run_query_operation");
             assert_eq!(logged[0].result, "cancelled");
+            // Stopped at the database: nothing reads the file any more.
+            assert!(
+                seen_within(Duration::from_secs(5), || !sqlite_file_read(&file)),
+                "the statement still reads the file"
+            );
             assert!(started.elapsed() < Duration::from_secs(10));
         }
     }

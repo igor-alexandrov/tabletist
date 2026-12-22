@@ -328,21 +328,16 @@ fn publications(
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     for (query, line) in published {
+                        // The button first, at the right: the line takes
+                        // the room left of it, wrapped to it, so a long one
+                        // never pushes the button out of the window.
                         ui.horizontal(|ui| {
-                            crate::typography::Text::one(
-                                &look,
-                                super::widgets::body(&look),
-                                line,
-                                palette.text,
-                            )
-                            .layout(ui.ctx())
-                            .label(ui);
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     let button = super::widgets::button(ui, &unpublish, &look);
-                                    // Each button is named for its query, for
-                                    // a screen reader and for the tests.
+                                    // Each button is named for its query, for a
+                                    // screen reader and for the tests.
                                     let named = crate::i18n::gettext(locale, "Unpublish {query}")
                                         .replace("{query}", line);
                                     button.widget_info(|| {
@@ -351,6 +346,21 @@ fn publications(
                                     if button.clicked() {
                                         actions.push(Action::UnpublishPublication(query.clone()));
                                     }
+                                    let room = ui.available_width();
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            crate::typography::Text::one(
+                                                &look,
+                                                super::widgets::body(&look),
+                                                line,
+                                                palette.text,
+                                            )
+                                            .wrap(room)
+                                            .layout(ui.ctx())
+                                            .label(ui);
+                                        },
+                                    );
                                 },
                             );
                         });

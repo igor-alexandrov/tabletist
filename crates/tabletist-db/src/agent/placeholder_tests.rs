@@ -398,7 +398,7 @@ fn a_mysql_decimal_goes_only_to_a_decimal_cast_that_holds_it() {
     for dialect in [Dialect::Postgres, Dialect::Sqlite, Dialect::BigQuery] {
         let one = match dialect {
             Dialect::Postgres => "SELECT $1",
-            _ => "SELECT ?",
+            Dialect::Sqlite | Dialect::BigQuery | Dialect::MySql | Dialect::DuckDb => "SELECT ?",
         };
         assert!(
             analysed(dialect, one)

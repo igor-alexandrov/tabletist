@@ -1314,12 +1314,19 @@ impl App {
                     self.library.conflicts.push(conflict);
                     self.read_library();
                 }
-                // The editor keeps its text and its query, not saved.
+                // The editor keeps its text and its query, neither saved
+                // nor deleted, and says which of them did not happen.
                 _ => {
-                    let said = crate::i18n::gettext(
-                        self.locale,
-                        "Not saved: the library did not read, so the version saved elsewhere could not be shown.",
-                    )
+                    let said = match conflict.deleting {
+                        true => crate::i18n::gettext(
+                            self.locale,
+                            "Not deleted: the library did not read, so the version saved elsewhere could not be shown.",
+                        ),
+                        false => crate::i18n::gettext(
+                            self.locale,
+                            "Not saved: the library did not read, so the version saved elsewhere could not be shown.",
+                        ),
+                    }
                     .into_owned();
                     self.say_on_editor(conflict.tab, conflict.editor, said);
                 }
