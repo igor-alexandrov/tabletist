@@ -512,6 +512,31 @@ fn a_publication_is_withdrawn_from_the_agents_tab_when_its_draft_is_gone() {
     }
 }
 
+/// Each Unpublish under the Agents tab is named for its query in one
+/// translated phrase, as a translation orders it.
+#[test]
+fn an_unpublish_button_is_named_for_its_query_in_the_window_language() {
+    let (mut harness, tab, editor) =
+        editor_with(Look::macos(), "SELECT count(*) AS orders FROM orders");
+    save_as(&mut harness, tab, editor, "order_count");
+    previewed(&mut harness, tab, editor, &["orders"]);
+    harness.click("Publish");
+    harness.app.locale = crate::i18n::Locale::Russian;
+    harness.app.apply(Action::ShowAgents(tab));
+    harness.settle();
+    let line = crate::i18n::gettext(
+        crate::i18n::Locale::Russian,
+        "{name} · revision {n} · not offered: the connection is Off for programs",
+    )
+    .replace("{name}", "order_count")
+    .replace("{n}", "1");
+    let named = format!("Снять с публикации {line}");
+    assert!(harness.has(&named), "{named}");
+    harness.click(&named);
+    harness.settle();
+    assert!(harness.app.approvals.record.operations.is_empty());
+}
+
 #[test]
 fn a_draft_changed_after_its_preview_publishes_nothing() {
     let (mut harness, tab, editor) = editor_with(Look::macos(), "SELECT title FROM books");
@@ -1845,4 +1870,207 @@ fn closing_a_run_or_a_preview_cancels_it() {
         harness.app.apply(Action::CloseDialog);
         assert!(!cancelled(&harness, request), "{name}");
     }
+}
+
+/// Edits the editor's text, as typing would.
+fn type_text(harness: &mut Harness, tab: ConnTabId, editor: TabId, text: &str) {
+    harness
+        .app
+        .workspace_mut(tab)
+        .unwrap()
+        .sql_tab_mut(editor)
+        .unwrap()
+        .text = text.into();
+}
+
+/// A save refused as a conflict whose library does not read again: the
+/// stored answers are held, so the file breaks between the refusal and
+/// the read. Returns the anchor and the library's good text.
+fn conflict_unread(
+    harness: &mut Harness,
+    tab: ConnTabId,
+    editor: TabId,
+    deleting: bool,
+) -> (crate::approvals::store::MemoryAnchor, Vec<u8>) {
+    let path = harness.app.dirs.queries_file();
+    let mut library = crate::queries::load(&path).unwrap();
+    library.queries[0].sql = "SELECT title, price FROM books".into();
+    crate::util::write_atomic(&path, &library.write().unwrap()).unwrap();
+    let good = std::fs::read(&path).unwrap();
+    let mut anchor = harness.app.backend.anchor.take().unwrap();
+    match deleting {
+        true => {
+            harness.app.apply(Action::DeleteQuery(tab, editor));
+            harness.click("Delete");
+        }
+        false => {
+            type_text(harness, tab, editor, "SELECT title, author FROM books");
+            harness.click("Save");
+            // The check's answer sends the save.
+            answer_held(harness, &mut anchor);
+        }
+    }
+    // The change is refused, and the read it sends is held.
+    answer_held(harness, &mut anchor);
+    std::fs::write(&path, "{ not a library").unwrap();
+    answer_held(harness, &mut anchor);
+    (anchor, good)
+}
+
+/// A conflict whose library does not read again keeps the editor as it
+/// is, says why, and offers Try again: never Keep mine or Take theirs
+/// over a version it could not read.
+#[test]
+fn a_conflict_whose_library_does_not_read_again_keeps_the_editor_and_offers_try_again() {
+    for look in looks() {
+        let name = look.name;
+        let (mut harness, tab, editor) = editor_with(look, "SELECT title FROM books");
+        save_as(&mut harness, tab, editor, "titles");
+        let mine = draft(&harness, tab, editor);
+        let (_anchor, _good) = conflict_unread(&mut harness, tab, editor, false);
+        let Some(Dialog::QueryConflict(conflict)) = &harness.app.dialog else {
+            panic!("{name}: {:?}", harness.app.dialog)
+        };
+        assert!(conflict.unread.is_some(), "{name}");
+        assert!(conflict.theirs.is_none(), "{name}");
+        assert!(harness.has("Try again"), "{name}");
+        assert!(
+            !harness.has("Keep mine") && !harness.has("Take theirs"),
+            "{name}"
+        );
+        assert!(
+            !harness.has(
+                "Since you opened it, it was deleted somewhere else. Keep yours as a new query, or let it go?"
+            ),
+            "{name}: not read is never deleted"
+        );
+        // An answer it does not offer leaves it open.
+        harness
+            .app
+            .apply(Action::AnswerQueryConflict(QueryConflictAnswer::KeepMine));
+        assert!(
+            matches!(harness.app.dialog, Some(Dialog::QueryConflict(_))),
+            "{name}"
+        );
+        harness.click("Cancel");
+        assert!(harness.app.dialog.is_none(), "{name}");
+        // The editor keeps its text and its query, and says it is not saved.
+        assert_eq!(
+            editor_text(&harness, tab, editor),
+            "SELECT title, author FROM books",
+            "{name}"
+        );
+        assert_eq!(draft(&harness, tab, editor).id, mine.id, "{name}");
+        assert!(
+            bar_said(&harness, tab, editor).starts_with("Not saved"),
+            "{name}: {}",
+            bar_said(&harness, tab, editor)
+        );
+    }
+}
+
+/// Try again reads the library again: once it reads, the conflict is
+/// asked against theirs as the library has it.
+#[test]
+fn try_again_asks_the_conflict_once_the_library_reads() {
+    let (mut harness, tab, editor) = editor_with(Look::macos(), "SELECT title FROM books");
+    save_as(&mut harness, tab, editor, "titles");
+    let path = harness.app.dirs.queries_file();
+    let (mut anchor, good) = conflict_unread(&mut harness, tab, editor, false);
+    // Still not read: asked again as not read, and nothing more is sent.
+    harness.click("Try again");
+    answer_held(&mut harness, &mut anchor);
+    let Some(Dialog::QueryConflict(conflict)) = &harness.app.dialog else {
+        panic!("{:?}", harness.app.dialog)
+    };
+    assert!(conflict.unread.is_some());
+    assert!(harness.app.backend.answer_stored(&mut anchor).is_empty());
+    // Read: Keep mine or Take theirs, theirs as it is on disk.
+    std::fs::write(&path, &good).unwrap();
+    harness.click("Try again");
+    answer_held(&mut harness, &mut anchor);
+    let Some(Dialog::QueryConflict(conflict)) = &harness.app.dialog else {
+        panic!("{:?}", harness.app.dialog)
+    };
+    assert!(conflict.unread.is_none());
+    assert_eq!(
+        conflict.theirs.as_ref().map(|theirs| theirs.sql.as_str()),
+        Some("SELECT title, price FROM books")
+    );
+    assert!(harness.has("Keep mine") && harness.has("Take theirs"));
+    assert_eq!(
+        editor_text(&harness, tab, editor),
+        "SELECT title, author FROM books"
+    );
+}
+
+/// A delete refused as a conflict is let go of (the editor unlinked) only
+/// once a read finds the entry gone: a read that failed never unlinks,
+/// and a read that finds it asks the delete again.
+#[test]
+fn a_delete_conflict_unlinks_only_where_a_read_finds_the_entry_gone() {
+    for gone in [false, true] {
+        let (mut harness, tab, editor) = editor_with(Look::macos(), "SELECT title FROM books");
+        save_as(&mut harness, tab, editor, "titles");
+        let mine = draft(&harness, tab, editor);
+        let path = harness.app.dirs.queries_file();
+        let (mut anchor, good) = conflict_unread(&mut harness, tab, editor, true);
+        assert!(
+            matches!(&harness.app.dialog, Some(Dialog::QueryConflict(conflict)) if conflict.deleting && conflict.unread.is_some()),
+            "{:?}",
+            harness.app.dialog
+        );
+        assert_eq!(draft(&harness, tab, editor).id, mine.id, "still linked");
+        std::fs::write(&path, &good).unwrap();
+        if gone {
+            let mut library = crate::queries::load(&path).unwrap();
+            library.queries.clear();
+            crate::util::write_atomic(&path, &library.write().unwrap()).unwrap();
+        }
+        harness.click("Try again");
+        answer_held(&mut harness, &mut anchor);
+        match gone {
+            true => {
+                assert!(harness.app.dialog.is_none(), "{:?}", harness.app.dialog);
+                assert!(harness.app.editor_draft(tab, editor).is_none());
+            }
+            false => {
+                assert!(harness.has("Delete it") && harness.has("Keep theirs"));
+                assert_eq!(draft(&harness, tab, editor).id, mine.id);
+            }
+        }
+    }
+}
+
+/// A conflict is asked only of the editor that still holds the query
+/// refused: one opened on another query meanwhile is left as it is, and
+/// an answer that comes with no conflict open closes nothing else.
+#[test]
+fn a_conflict_is_never_asked_of_an_editor_opened_on_another_query() {
+    let (mut harness, tab, editor) = editor_with(Look::macos(), "SELECT title FROM books");
+    save_as(&mut harness, tab, editor, "titles");
+    let (mut anchor, good) = conflict_unread(&mut harness, tab, editor, false);
+    std::fs::write(harness.app.dirs.queries_file(), &good).unwrap();
+    harness.click("Try again");
+    // The editor is taken out of the library while the read is on its way.
+    harness
+        .app
+        .workspace_mut(tab)
+        .unwrap()
+        .sql_tab_mut(editor)
+        .unwrap()
+        .query = None;
+    answer_held(&mut harness, &mut anchor);
+    assert!(harness.app.dialog.is_none(), "{:?}", harness.app.dialog);
+    assert_eq!(
+        editor_text(&harness, tab, editor),
+        "SELECT title, author FROM books"
+    );
+    // A stale answer leaves another dialog open.
+    harness.app.apply(Action::QueryDetails(tab, editor));
+    let before = format!("{:?}", harness.app.dialog);
+    harness
+        .app
+        .apply(Action::AnswerQueryConflict(QueryConflictAnswer::Cancel));
+    assert_eq!(format!("{:?}", harness.app.dialog), before);
 }

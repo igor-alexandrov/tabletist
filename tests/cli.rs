@@ -983,6 +983,8 @@ mod command_line {
             Self { backend, dir }
         }
 
+        /// The app serving the Bookshop for reading, with no publications
+        /// and no notes.
         fn start() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let database = dir.path().join("shop.db");
@@ -1002,31 +1004,8 @@ mod command_line {
                     ..Agents::default()
                 },
             };
-            let mut backend = Backend::start_with(Waker::default(), Keyring::memory());
-            backend.send(Command::Agents(AgentsCommand::Policy {
-                offered: Vec::new(),
-                connections: agentable(&[connection]),
-                notes: Default::default(),
-                host_keys: HostKeys::default(),
-            }));
-            backend.send(Command::Agents(AgentsCommand::Start {
-                log: dir.path().join("agents.sqlite3"),
-                log_days: 30,
-                endpoint: Some(dir.path().join("run")),
-            }));
-            let deadline = Instant::now() + WAIT;
-            'started: loop {
-                for event in backend.poll() {
-                    match event {
-                        Event::Agents(AgentsEvent::Started { .. }) => break 'started,
-                        Event::Agents(AgentsEvent::Failed(why)) => panic!("{why}"),
-                        _ => {}
-                    }
-                }
-                assert!(Instant::now() < deadline, "the server did not start");
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Self { backend, dir }
+            let connections = agentable(&[connection]);
+            Self::serving(dir, connections, Vec::new(), Default::default())
         }
 
         fn endpoint(&self) -> PathBuf {

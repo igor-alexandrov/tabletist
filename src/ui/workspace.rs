@@ -277,63 +277,8 @@ fn agents_tab(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
     // The connection's publications, and what holds them.
     let published = app.publication_lines(tab);
     if !published.is_empty() {
-        let super::Paint {
-            locale,
-            palette,
-            look,
-        } = paint;
-        egui::Panel::bottom(egui::Id::unique(("agents-publications", tab.0)))
-            .resizable(false)
-            .show_separator_line(true)
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
-            .show(ui, |ui| {
-                let heading = crate::i18n::gettext(locale, "Published queries");
-                super::widgets::section_label(&heading, &look, &palette)
-                    .layout(ui.ctx())
-                    .label(ui);
-                let unpublish = crate::i18n::gettext(locale, "Unpublish");
-                // Many publications scroll in at most a third of the tab:
-                // the Agents state over them keeps its room.
-                let most = (ui.ctx().content_rect().height() / 3.0).max(80.0);
-                egui::ScrollArea::vertical()
-                    .id_salt(("agents-publications-list", tab.0))
-                    .max_height(most)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        for (query, line) in &published {
-                            ui.horizontal(|ui| {
-                                crate::typography::Text::one(
-                                    &look,
-                                    super::widgets::body(&look),
-                                    line,
-                                    palette.text,
-                                )
-                                .layout(ui.ctx())
-                                .label(ui);
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let button = super::widgets::button(ui, &unpublish, &look);
-                                        // Each button is named for its query, for a
-                                        // screen reader and for the tests.
-                                        let named = format!("{unpublish} {line}");
-                                        button.widget_info(|| {
-                                            egui::WidgetInfo::labeled(
-                                                egui::Role::Button,
-                                                true,
-                                                &named,
-                                            )
-                                        });
-                                        if button.clicked() {
-                                            app.actions
-                                                .push(Action::UnpublishPublication(query.clone()));
-                                        }
-                                    },
-                                );
-                            });
-                        }
-                    });
-            });
+        let asked = publications(ui, paint, tab, &published);
+        app.actions.extend(asked);
     }
     if let Some(workspace) = app.workspace(tab) {
         let asked = super::agents::show(
@@ -347,6 +292,72 @@ fn agents_tab(app: &mut App, ui: &mut egui::Ui, tab: ConnTabId) {
         );
         app.actions.extend(asked);
     }
+}
+
+/// The publications of `tab`'s connection, under its Agents tab: each
+/// query's line (`published`, by its query's id) with its Unpublish, and
+/// what is pressed as actions.
+fn publications(
+    ui: &mut egui::Ui,
+    paint: super::Paint,
+    tab: ConnTabId,
+    published: &[(String, String)],
+) -> Vec<Action> {
+    let super::Paint {
+        locale,
+        palette,
+        look,
+    } = paint;
+    let mut actions = Vec::new();
+    egui::Panel::bottom(egui::Id::unique(("agents-publications", tab.0)))
+        .resizable(false)
+        .show_separator_line(true)
+        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
+        .show(ui, |ui| {
+            let heading = crate::i18n::gettext(locale, "Published queries");
+            super::widgets::section_label(&heading, &look, &palette)
+                .layout(ui.ctx())
+                .label(ui);
+            let unpublish = crate::i18n::gettext(locale, "Unpublish");
+            // Many publications scroll in at most a third of the tab: the
+            // Agents state over them keeps its room.
+            let most = (ui.ctx().content_rect().height() / 3.0).max(80.0);
+            egui::ScrollArea::vertical()
+                .id_salt(("agents-publications-list", tab.0))
+                .max_height(most)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for (query, line) in published {
+                        ui.horizontal(|ui| {
+                            crate::typography::Text::one(
+                                &look,
+                                super::widgets::body(&look),
+                                line,
+                                palette.text,
+                            )
+                            .layout(ui.ctx())
+                            .label(ui);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let button = super::widgets::button(ui, &unpublish, &look);
+                                    // Each button is named for its query, for
+                                    // a screen reader and for the tests.
+                                    let named = crate::i18n::gettext(locale, "Unpublish {query}")
+                                        .replace("{query}", line);
+                                    button.widget_info(|| {
+                                        egui::WidgetInfo::labeled(egui::Role::Button, true, &named)
+                                    });
+                                    if button.clicked() {
+                                        actions.push(Action::UnpublishPublication(query.clone()));
+                                    }
+                                },
+                            );
+                        });
+                    }
+                });
+        });
+    actions
 }
 
 /// What the Agents tab of `tab` asks of the app: none where the workspace

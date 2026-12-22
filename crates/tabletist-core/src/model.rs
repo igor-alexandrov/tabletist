@@ -4226,6 +4226,10 @@ pub struct QueryConflict {
     /// What was refused was a delete: Keep mine deletes the entry as it
     /// is now, Take theirs keeps it.
     pub deleting: bool,
+    /// Why the library did not read again to show theirs: then `theirs`
+    /// is unknown, not gone, and the only answers are Try again and
+    /// Cancel.
+    pub unread: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4233,6 +4237,9 @@ pub enum QueryConflictAnswer {
     KeepMine,
     TakeTheirs,
     Cancel,
+    /// Read the library again, where it did not read: the conflict waits
+    /// for the answer.
+    Retry,
 }
 
 /// The question before a library query is deleted.

@@ -99,7 +99,7 @@ value is checked against it before anything runs:
 | --- | --- | --- |
 | `text` | Any text without a NUL, at most 10,000 characters | May have **choices**: the values it may take, and no others |
 | `integer` | A whole number within 64 bits: `42`, or `"42"` | |
-| `decimal` | A string of digits with an optional point: `"170.92"`, at most 38 digits | A JSON number is refused, since it may have lost digits already. Compared exactly, or refused: see [below](#how-a-value-reaches-the-database). Not offered on Files connections in this version |
+| `decimal` | A string of digits with an optional point: `"170.92"`, at most 38 digits | A JSON number is refused, since it may have lost digits already. How exactly it is compared depends on the engine, and some values are refused: see [how a value reaches the database](#how-a-value-reaches-the-database). Not offered on Files connections in this version |
 | `boolean` | `true` or `false` | |
 | `date` | A real date, `YYYY-MM-DD`: `2026-12-01` | `2026-02-30` is refused |
 | `timestamp` | `YYYY-MM-DD HH:MM[:SS[.ffffff]]`, or with a `T`, and no zone | A zone is refused |

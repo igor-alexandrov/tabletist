@@ -38,7 +38,7 @@ pub struct Row {
 /// the user and the SSH route. Never a password.
 pub fn reaches(locale: crate::i18n::Locale, saved: &SavedConnection) -> String {
     let spec = &saved.spec;
-    let mut parts = vec![format!("{:?}", spec.driver)];
+    let mut parts = vec![spec.driver.label().to_owned()];
     match &spec.sqlite_path {
         Some(path) => parts.push(path.display().to_string()),
         None if !spec.host.is_empty() => parts.push(format!("{}:{}", spec.host, spec.port)),
@@ -133,7 +133,11 @@ pub fn target_words(
         serde_json::Value::String(text) => text.clone(),
         other => other.to_string(),
     };
-    let mut parts = vec![text(&target.driver)];
+    // The engine's own name, as `reaches` gives it: one the record holds
+    // that this version does not know is shown as it is written.
+    let driver = serde_json::from_value::<tabletist_db::Driver>(target.driver.clone())
+        .map_or_else(|_| text(&target.driver), |driver| driver.label().to_owned());
+    let mut parts = vec![driver];
     match (&target.sqlite_path, &target.files) {
         (Some(path), _) => parts.push(path.clone()),
         (None, Some(files)) => parts.push(text(files)),

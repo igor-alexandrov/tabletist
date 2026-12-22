@@ -3636,20 +3636,35 @@ mod operation_tests {
         }
     }
 
+    /// A keyring that counts its reads: each is a session opened, with no
+    /// shell or command, so on every platform.
+    struct Counted(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl crate::secrets::SecretStore for Counted {
+        fn read(&mut self, _account: &str) -> Result<Option<String>, crate::secrets::SecretError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Some("t0ken".into()))
+        }
+
+        fn write(&mut self, _: &str, _: &str) -> Result<(), crate::secrets::SecretError> {
+            Ok(())
+        }
+
+        fn delete(&mut self, _: &str) -> Result<(), crate::secrets::SecretError> {
+            Ok(())
+        }
+    }
+
     /// Two publications on one connection that differ in their limits
     /// alone, and a read of the connection with its own: one session
-    /// serves them all, and its password command runs once.
+    /// serves them all, and its password is read once.
     #[tokio::test]
     async fn runs_that_differ_in_their_limits_alone_share_one_session() {
         let dir = tempfile::tempdir().unwrap();
-        let runs = dir.path().join("runs");
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let opened = || reads.load(std::sync::atomic::Ordering::SeqCst);
         let mut ours = shop(dir.path(), "shop", "bookshop.db");
-        ours.password = PasswordMode::Command;
-        ours.password_command = vec![
-            "sh".into(),
-            "-c".into(),
-            format!("echo run >> '{}'; echo t0ken", runs.display()),
-        ];
+        ours.password = PasswordMode::Keyring;
         let wide = approved("shop", TOKEN, "q1", "monthly_revenue");
         let mut narrow = approved("shop", "f6", "q2", "top_customers");
         narrow.limits = Limits {
@@ -3661,7 +3676,7 @@ mod operation_tests {
             rows: 50,
             timeout: Duration::from_secs(20),
         };
-        let gateway = AppGateway::new(Keyring::memory());
+        let gateway = AppGateway::new(Keyring::start(Counted(Arc::clone(&reads))));
         gateway.set_policies(
             vec![read],
             vec![offering_of(&ours, &[wide.clone(), narrow.clone()])],
@@ -3676,9 +3691,9 @@ mod operation_tests {
             drop(session);
             drop(gateway.open("shop", &stop).await.unwrap());
         }
-        assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\n");
+        assert_eq!(opened(), 1);
         // Anything else that opens it changed: opened again.
-        ours.password_command[2] = format!("echo again >> '{}'; echo t0ken", runs.display());
+        ours.password_command = vec!["unused".into()];
         gateway.set_policies(
             Vec::new(),
             vec![offering_of(&ours, std::slice::from_ref(&wide))],
@@ -3690,7 +3705,7 @@ mod operation_tests {
                 .await
                 .unwrap(),
         );
-        assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\nagain\n");
+        assert_eq!(opened(), 2);
     }
 
     #[tokio::test]

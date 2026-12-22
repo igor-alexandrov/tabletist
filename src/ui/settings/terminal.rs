@@ -1208,6 +1208,11 @@ fn note(ui: &mut Ui, skin: &Skin) {
     let Skin { look, palette, .. } = *skin;
     let role = TextRole::OBody;
     let lines = [
+        // The levels a connection may be set to, as the other looks'
+        // Access paragraph names them.
+        msgid(
+            "every connection has an agents section: off, published queries or read, with limits on rows and time; new connections start off",
+        ),
         msgid("reads run in a read-only transaction with each connection's limits"),
         msgid("no ddl, no multiple statements, no copy, no secrets sent"),
     ];

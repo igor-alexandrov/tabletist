@@ -296,3 +296,24 @@ fn a_sqlite_file_named_by_a_relative_path_is_held_and_says_why() {
     harness.app.check_agents();
     assert!(harness.app.grants_for(&held).is_empty());
 }
+
+/// Both the connection's words and its target's name the engine as people
+/// write it, never as the code spells it: `SQLite`, `PostgreSQL`.
+#[test]
+fn the_review_names_the_engine_as_people_write_it() {
+    use crate::connections::target::target;
+    use crate::ui::access_review::{reaches, target_words};
+    let locale = crate::i18n::Locale::English;
+    let mut sqlite = crate::testing::fixture_connection();
+    sqlite.spec = tabletist_db::ConnectSpec::sqlite("/data/shop.db");
+    for (saved, name) in [(sqlite, "SQLite"), (tunnelled(), "PostgreSQL")] {
+        let found = target(&saved, &[]).unwrap();
+        for words in [reaches(locale, &saved), target_words(locale, &found)] {
+            assert!(words.starts_with(&format!("{name} · ")), "{words}");
+        }
+    }
+    // One this version does not know is shown as the record writes it.
+    let mut unknown = target(&tunnelled(), &[]).unwrap();
+    unknown.driver = serde_json::json!("oracle");
+    assert!(target_words(locale, &unknown).starts_with("oracle · "));
+}

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Tabletist\n"
 "Report-Msgid-Bugs-To: https://github.com/igor-alexandrov/tabletist/issues\n"
-"POT-Creation-Date: 2026-12-21 23:06-0500\n"
+"POT-Creation-Date: 2026-12-22 09:33-0500\n"
 "PO-Revision-Date: 2026-11-17 22:38-0500\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -107,7 +107,7 @@ msgid ""
 msgstr ""
 "Сервер остановил запрос через {time} (statement_timeout на {connection})."
 
-#: crates/tabletist-core/src/export_sheet.rs src/ui/ddl.rs
+#: crates/tabletist-core/src/export_sheet.rs src/ui/ddl.rs src/ui/queries.rs
 #: src/ui/settings/updates.rs
 msgid "Try again"
 msgstr "Повторить"
@@ -3095,6 +3095,14 @@ msgstr ""
 "удалите его."
 
 #: src/app/library.rs
+msgid ""
+"Not saved: the library did not read, so the version saved elsewhere could "
+"not be shown."
+msgstr ""
+"Не сохранено: библиотека запросов не прочиталась, поэтому версию, "
+"сохранённую в другом месте, показать не удалось."
+
+#: src/app/library.rs
 msgid "Nothing was published."
 msgstr "Ничего не опубликовано."
 
@@ -3256,7 +3264,7 @@ msgstr ""
 msgid "{name} · revision {n}"
 msgstr "{name} · ревизия {n}"
 
-#: src/app/library.rs
+#: src/app/library.rs src/ui/queries_tests.rs
 #, rust-format
 msgid "{name} · revision {n} · not offered: the connection is Off for programs"
 msgstr ""
@@ -10694,6 +10702,15 @@ msgstr ""
 "сохранили другую версию. Оставить вашу поверх неё или взять их?"
 
 #: src/ui/queries.rs
+#, rust-format
+msgid ""
+"Since you opened it, it was changed somewhere else, and the library did not "
+"read again to show how: {error}"
+msgstr ""
+"После того как вы его открыли, его изменили в другом месте, а библиотека "
+"запросов не прочиталась снова, чтобы показать как: {error}"
+
+#: src/ui/queries.rs
 msgid ""
 "Since you opened it, it was deleted somewhere else. Keep yours as a new "
 "query, or let it go?"
@@ -13209,6 +13226,15 @@ msgid "end"
 msgstr "конец"
 
 #: src/ui/settings/terminal.rs
+msgid ""
+"every connection has an agents section: off, published queries or read, with "
+"limits on rows and time; new connections start off"
+msgstr ""
+"у каждого подключения есть раздел «агенты»: «выкл.», «опубликованные "
+"запросы» или «чтение», с ограничениями по строкам и времени; новые "
+"подключения начинают с «выкл.»"
+
+#: src/ui/settings/terminal.rs
 msgid "find by key"
 msgstr "поиск по клавише"
 
@@ -14990,6 +15016,11 @@ msgid ""
 "connection."
 msgstr ""
 "«Подключиться всё равно» нет. Измените режим TLS или хост в подключении."
+
+#: src/ui/workspace.rs
+#, rust-format
+msgid "Unpublish {query}"
+msgstr "Снять с публикации {query}"
 
 #: src/ui/workspace.rs
 msgid "activity"

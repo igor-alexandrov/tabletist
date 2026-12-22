@@ -976,16 +976,22 @@ pub fn conflict(ctx: &egui::Context, paint: Paint, conflict: &QueryConflict) -> 
         let title = gettext(locale, "This query was changed somewhere else");
         widgets::label(ui, widgets::dialog_title(&look), &title, palette.text, &look);
         ui.add_space(8.0);
-        let said = match conflict.theirs {
-            Some(_) if conflict.deleting => gettext(
+        let said = match (&conflict.unread, &conflict.theirs) {
+            (Some(why), _) => gettext(
+                locale,
+                "Since you opened it, it was changed somewhere else, and the library did not read again to show how: {error}",
+            )
+            .replace("{error}", why)
+            .into(),
+            (None, Some(_)) if conflict.deleting => gettext(
                 locale,
                 "Since you opened it, another window, a hand or a sync saved another version. Delete it as it is now, or keep theirs?",
             ),
-            Some(_) => gettext(
+            (None, Some(_)) => gettext(
                 locale,
                 "Since you opened it, another window, a hand or a sync saved another version. Keep yours over it, or take theirs?",
             ),
-            None => gettext(
+            (None, None) => gettext(
                 locale,
                 "Since you opened it, it was deleted somewhere else. Keep yours as a new query, or let it go?",
             ),
@@ -995,17 +1001,22 @@ pub fn conflict(ctx: &egui::Context, paint: Paint, conflict: &QueryConflict) -> 
             .layout(ui.ctx())
             .label(ui);
         ui.add_space(12.0);
-        let (cancel, theirs, mine) = match conflict.deleting {
-            true => (
-                gettext(locale, "Cancel"),
-                gettext(locale, "Keep theirs"),
-                gettext(locale, "Delete it"),
-            ),
-            false => (
-                gettext(locale, "Cancel"),
-                gettext(locale, "Take theirs"),
-                gettext(locale, "Keep mine"),
-            ),
+        let cancel = gettext(locale, "Cancel");
+        // Not read: theirs is unknown, so only Try again or Cancel.
+        if conflict.unread.is_some() {
+            let again = gettext(locale, "Try again");
+            let buttons = vec![ButtonSpec::new(&cancel), ButtonSpec::new(&again).primary()];
+            let answer = match button_row(ui, buttons, skin).1 {
+                Some(0) => Some(QueryConflictAnswer::Cancel),
+                Some(_) => Some(QueryConflictAnswer::Retry),
+                None => None,
+            };
+            actions.extend(answer.map(Action::AnswerQueryConflict));
+            return;
+        }
+        let (theirs, mine) = match conflict.deleting {
+            true => (gettext(locale, "Keep theirs"), gettext(locale, "Delete it")),
+            false => (gettext(locale, "Take theirs"), gettext(locale, "Keep mine")),
         };
         let buttons = vec![
             ButtonSpec::new(&cancel),

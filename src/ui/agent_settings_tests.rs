@@ -702,22 +702,27 @@ fn the_settings_footer_keeps_close_in_the_narrowest_window() {
 /// Published queries among them.
 #[test]
 fn the_agents_pane_names_every_level_of_a_connection() {
-    let mut shown = 0;
     for look in looks() {
         let mut harness = Harness::new();
         harness.set_look(look);
         on_the_pane(&mut harness, 0);
         let tree = harness.settle();
-        for label in crate::testing::labels(&tree) {
-            if label.starts_with("Every connection has an Agents section") {
-                assert!(
-                    label.contains("Off, Published queries or Read"),
-                    "{}: {label}",
-                    look.name
-                );
-                shown += 1;
-            }
-        }
+        // Omarchy says it in its own words, in the band under the rows.
+        let (starts, levels) = match look.terminal {
+            true => (
+                "every connection has an agents section",
+                "off, published queries or read",
+            ),
+            false => (
+                "Every connection has an Agents section",
+                "Off, Published queries or Read",
+            ),
+        };
+        let said: Vec<String> = crate::testing::labels(&tree)
+            .into_iter()
+            .filter(|label| label.starts_with(starts))
+            .collect();
+        assert_eq!(said.len(), 1, "{}: {said:?}", look.name);
+        assert!(said[0].contains(levels), "{}: {}", look.name, said[0]);
     }
-    assert!(shown > 0, "said in no look");
 }

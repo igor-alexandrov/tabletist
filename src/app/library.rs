@@ -36,9 +36,9 @@ pub struct State {
     changes: HashMap<u64, Pending>,
     /// The checks and inspections sent, by their request.
     checks: HashMap<u64, Check>,
-    /// A save refused as a conflict, waiting for the library to be read
-    /// again to show theirs.
-    conflict: Option<QueryConflict>,
+    /// Saves and deletes refused as conflicts, waiting for the read under
+    /// way to show theirs: each is asked once it answers, read or not.
+    conflicts: Vec<QueryConflict>,
     /// Conflicts read while another dialog was open, oldest first: each
     /// is asked once nothing else is ([`App::ask_waiting_conflict`]), and
     /// never over the dialog or form the person is in.
@@ -216,37 +216,66 @@ impl App {
             return;
         }
         self.library.asked = None;
-        self.library.read = Some(result.map_err(|error| error.to_string()));
-        if let Some(conflict) = self.library.conflict.take() {
+        // A read that failed says nothing of theirs: the conflicts it was
+        // for are asked as not read (Try again or Cancel), never as gone.
+        // A library read before stays as it was, since every change still
+        // compares with the file as it is when it is written.
+        let unread = match result {
+            Ok(library) => {
+                self.library.read = Some(Ok(library));
+                None
+            }
+            Err(error) => {
+                let said = error.to_string();
+                if !matches!(self.library.read, Some(Ok(_))) {
+                    self.library.read = Some(Err(said.clone()));
+                }
+                Some(said)
+            }
+        };
+        let conflicts = std::mem::take(&mut self.library.conflicts);
+        for mut conflict in conflicts {
+            conflict.theirs = None;
+            conflict.unread = unread.clone();
             self.library.waiting.push(conflict);
-            self.ask_waiting_conflict();
         }
+        self.ask_waiting_conflict();
     }
 
     /// Asks the oldest conflict that waits, once no dialog is open and the
     /// window is not closing: against the library as it is then, on an
-    /// editor that is still there. A form the person fills in, a
-    /// question or a close prompt stays as it is until it is answered.
+    /// editor that still holds the query refused. A form the person fills
+    /// in, a question or a close prompt stays as it is until it is
+    /// answered.
     pub(crate) fn ask_waiting_conflict(&mut self) {
         while self.dialog.is_none() && !self.closing && !self.library.waiting.is_empty() {
             let mut conflict = self.library.waiting.remove(0);
-            let open = self
-                .workspace(conflict.tab)
-                .is_some_and(|workspace| workspace.sql_tab(conflict.editor).is_some());
-            if !open {
+            // Closed, or opened on another query since: nothing to ask.
+            if !self.holds(conflict.tab, conflict.editor, &conflict.mine.id) {
                 continue;
             }
-            conflict.theirs = self
-                .library()
-                .and_then(|library| library.get(&conflict.mine.id))
-                .cloned();
-            // A delete of what is gone already: nothing to ask.
-            if conflict.deleting && conflict.theirs.is_none() {
-                self.unlink_editor(conflict.tab, conflict.editor);
-                continue;
+            if conflict.unread.is_none() {
+                conflict.theirs = self
+                    .library()
+                    .and_then(|library| library.get(&conflict.mine.id))
+                    .cloned();
+                // A delete of what a read found gone already: nothing to
+                // ask.
+                if conflict.deleting && conflict.theirs.is_none() {
+                    self.unlink_editor(conflict.tab, conflict.editor);
+                    continue;
+                }
             }
             self.dialog = Some(Dialog::QueryConflict(Box::new(conflict)));
         }
+    }
+
+    /// Whether `editor` is open and holds the library query `id`.
+    fn holds(&self, tab: ConnTabId, editor: TabId, id: &str) -> bool {
+        self.workspace(tab)
+            .and_then(|workspace| workspace.sql_tab(editor))
+            .and_then(|sql| sql.query.as_ref())
+            .is_some_and(|link| link.base.id == id)
     }
 
     pub(crate) fn library_changed(
@@ -327,8 +356,9 @@ impl App {
                         mine,
                         theirs: None,
                         deleting,
+                        unread: None,
                     };
-                    self.library.conflict = Some(conflict);
+                    self.library.conflicts.push(conflict);
                     self.read_library();
                 }
             }
@@ -1251,18 +1281,61 @@ impl App {
     }
 
     fn answer_query_conflict(&mut self, answer: QueryConflictAnswer) {
-        let Some(Dialog::QueryConflict(conflict)) = self.dialog.take() else {
+        // Only the conflict open now, and only an answer it offers: any
+        // other dialog, or an answer meant for another, is left as it is.
+        let offered = |conflict: &mut Dialog| match conflict {
+            Dialog::QueryConflict(conflict) => match (&conflict.unread, answer) {
+                (Some(_), QueryConflictAnswer::Retry | QueryConflictAnswer::Cancel) => true,
+                (Some(_), QueryConflictAnswer::KeepMine | QueryConflictAnswer::TakeTheirs) => false,
+                (None, QueryConflictAnswer::Retry) => false,
+                (
+                    None,
+                    QueryConflictAnswer::KeepMine
+                    | QueryConflictAnswer::TakeTheirs
+                    | QueryConflictAnswer::Cancel,
+                ) => true,
+            },
+            _ => false,
+        };
+        let Some(Dialog::QueryConflict(conflict)) = self.dialog.take_if(offered) else {
             return;
         };
+        // The editor opened on another query meanwhile, or closed: what
+        // was refused is not there to answer for.
+        if !self.holds(conflict.tab, conflict.editor, &conflict.mine.id) {
+            return;
+        }
+        if conflict.unread.is_some() {
+            match answer {
+                QueryConflictAnswer::Retry => {
+                    let mut conflict = *conflict;
+                    conflict.unread = None;
+                    conflict.theirs = None;
+                    self.library.conflicts.push(conflict);
+                    self.read_library();
+                }
+                // The editor keeps its text and its query, not saved.
+                _ => {
+                    let said = crate::i18n::gettext(
+                        self.locale,
+                        "Not saved: the library did not read, so the version saved elsewhere could not be shown.",
+                    )
+                    .into_owned();
+                    self.say_on_editor(conflict.tab, conflict.editor, said);
+                }
+            }
+            return;
+        }
         let QueryConflict {
             tab,
             editor,
             mine,
             theirs,
             deleting,
+            unread: _,
         } = *conflict;
         match answer {
-            QueryConflictAnswer::Cancel => {}
+            QueryConflictAnswer::Cancel | QueryConflictAnswer::Retry => {}
             // A delete asked again over the entry as it is now; theirs
             // kept, the editor shows it.
             QueryConflictAnswer::KeepMine if deleting => match theirs {
