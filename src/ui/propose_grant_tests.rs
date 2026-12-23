@@ -317,13 +317,22 @@ fn the_confirmation_shows_what_it_reaches_and_what_it_hides() {
     let (mut harness, id) = readable(Look::macos());
     let mut saved = harness.app.connections.get(&id).unwrap().clone();
     saved.agents.masked = vec!["customers.email".parse().unwrap()];
+    // The file as the grant binds it: its full path on this system (on
+    // Windows the fixture's `/tmp/fixture.db` is on the current drive),
+    // each `\` written `\\` as the review writes it.
+    let file = saved.spec.sqlite_path.clone().unwrap();
+    let file = std::path::absolute(&file).unwrap();
+    let file = file.to_str().unwrap().replace('\\', "\\\\");
     harness.app.connections.upsert(saved);
     asked_outside(&mut harness, &id);
     harness.app.apply(Action::ConfirmProposals(id.clone()));
     harness.settle();
     let tree = harness.settle();
     let said = crate::testing::labels(&tree).join("\n");
-    assert!(said.contains("/tmp/fixture.db"), "{said}");
+    assert!(
+        said.contains(&format!("SQLite · {file}")),
+        "{file} in {said}"
+    );
     assert!(said.contains("email"), "{said}");
 }
 
