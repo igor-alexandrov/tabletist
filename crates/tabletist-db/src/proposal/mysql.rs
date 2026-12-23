@@ -5,8 +5,11 @@
 //! proposal is refused (`metadata_not_visible`): a table's triggers show
 //! only with the `TRIGGER` privilege, and InnoDB's own lists of tables and
 //! references, which show references from tables the user cannot read,
-//! only with `PROCESS`. Names are taken only in plain letters, digits and
-//! `_`, which InnoDB lists as they are.
+//! only with `PROCESS`. On a MySQL server with partial revokes on, a
+//! global `TRIGGER` may be revoked on one database while the grant tables
+//! list it all the same: there only `TRIGGER` granted on the table's
+//! database or on the table itself counts. Names are taken only in plain
+//! letters, digits and `_`, which InnoDB lists as they are.
 
 use super::{ColumnKind, Facts, PlanColumn, Refused, Resolved, Session};
 use crate::{ObjectRef, Sql, Value};
@@ -127,6 +130,13 @@ pub(super) async fn pins(
     };
     let grantee = "CONCAT('''', SUBSTRING_INDEX(CURRENT_USER(), '@', 1), '''@''', \
                    SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''')";
+    // Whether a global grant may be revoked on one database: MySQL's
+    // partial revokes, which it will not turn off while any account has
+    // one. MariaDB has none.
+    let partial = match mariadb(session) {
+        true => "0",
+        false => "@@global.partial_revokes",
+    };
     Ok(vec![
         // 0: the table, its kind, its engine and its options.
         sql(
@@ -173,12 +183,15 @@ pub(super) async fn pins(
             both(),
         ),
         // 7: whether its triggers are visible: the TRIGGER privilege, held
-        // directly at one of the three levels.
+        // directly at one of the three levels, the global one only where
+        // no partial revoke can take it from the table's database; and
+        // whether one can.
         sql(
             &format!(
-                "SELECT CAST(COUNT(*) AS CHAR) FROM ( \
+                "SELECT CAST(COUNT(*) AS CHAR), CAST({partial} AS CHAR) FROM ( \
                  SELECT 1 AS held FROM information_schema.USER_PRIVILEGES \
                    WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
+                     AND {partial} = 0 \
                  UNION ALL SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES \
                    WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' AND TABLE_SCHEMA = ? \
                  UNION ALL SELECT 1 FROM information_schema.TABLE_PRIVILEGES \
@@ -326,9 +339,18 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
             "the table's identity and references need the PROCESS privilege",
         ));
     }
-    if text(rows(7).first().and_then(|row| row.first())).is_none_or(|count| count == "0") {
+    let visible = rows(7).first();
+    if text(visible.and_then(|row| row.first())).is_none_or(|count| count == "0") {
         return Err(Refused::MetadataNotVisible(
-            "the table's triggers need the TRIGGER privilege to be seen",
+            match text(visible.and_then(|row| row.get(1))) {
+                Some("0") => "the table's triggers need the TRIGGER privilege to be seen",
+                // Partial revokes on, or not said: a global grant may not
+                // reach the table's database.
+                _ => {
+                    "with partial revokes on, the table's triggers are seen only with TRIGGER \
+                     granted on its database or on the table"
+                }
+            },
         ));
     }
     if !rows(6).is_empty() {

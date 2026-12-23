@@ -1028,3 +1028,21 @@ anywhere but the desktop.
     through the program. The help's delete went (the Bookshop's
     `order_items` references `orders` `ON DELETE CASCADE`, so a delete
     there is `side_effects`), and its statement uses `?`, as SQLite does.
+74. **A restart serves no proposal until it listens**: a start that
+    replaces a running server revokes proposals, lets their log go and
+    closes the old sessions, under the server's lock and before the old
+    listener stops; only a start that listens serves them again, so one
+    that then fails leaves nothing to approve. A stop revokes before it
+    stops. A start that fails before it touches the running server
+    leaves it serving. What is admitted to `COMMIT` is not revoked.
+75. **MySQL's partial revokes count no global `TRIGGER`**: with
+    `partial_revokes` on, a global grant revoked on one database is
+    still listed as global while that database's triggers are hidden,
+    and no server function says a table's effective privilege. So there
+    only `TRIGGER` granted on the table or its database counts; a
+    global one is refused `metadata_not_visible`, at the preview and,
+    the pin being read again, at the commit. MySQL will not turn
+    `partial_revokes` off while any account has a partial revoke, so
+    off, a global grant reaches everything. MariaDB has no partial
+    revokes. A test of its own runs on a server started with
+    `--partial-revokes=ON` (TABLETIST_TEST_MYSQL_PARTIAL_REVOKES_URL).

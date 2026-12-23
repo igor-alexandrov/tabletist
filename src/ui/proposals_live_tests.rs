@@ -947,12 +947,23 @@ impl Server {
         let grantee = "CONCAT('''', SUBSTRING_INDEX(CURRENT_USER(), '@', 1), '''@''', \
                        SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''')";
         let schema = self.schema();
+        // A global grant counts only where MySQL's partial revokes cannot
+        // take it from one database; MariaDB has none.
+        let mariadb = self.run("SELECT VERSION()");
+        let partial = match mariadb
+            .first()
+            .and_then(|rows| rows.first())
+            .and_then(|row| row.first())
+        {
+            Some(tabletist_db::Value::Text(version)) if version.contains("MariaDB") => "0",
+            _ => "@@global.partial_revokes",
+        };
         let read = self.run(&format!(
             "SELECT CAST(COUNT(*) AS CHAR) FROM information_schema.USER_PRIVILEGES \
                WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'PROCESS';
              SELECT CAST(COUNT(*) AS CHAR) FROM ( \
                SELECT 1 AS held FROM information_schema.USER_PRIVILEGES \
-                 WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
+                 WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' AND {partial} = 0 \
                UNION ALL SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES \
                  WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
                    AND TABLE_SCHEMA = '{schema}' \

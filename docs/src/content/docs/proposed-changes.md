@@ -136,9 +136,12 @@ What the database user cannot see cannot be ruled out. On MySQL and
 MariaDB every proposal, whatever its operation, needs the user to hold
 `PROCESS`, which lists the table and every reference to it, and
 `TRIGGER` granted to the user itself (on the table, its database or
-everything; not through a role), which shows its triggers. Without
-either the proposal is refused `metadata_not_visible`, and nothing is
-kept. A Compose-style user, with `ALL` on its own database, holds
+everything; not through a role), which shows its triggers. On a MySQL
+server with partial revokes on (`partial_revokes`), a grant on
+everything may have been revoked on one database and still be listed,
+so there only `TRIGGER` granted on the table or its database counts.
+Without either the proposal is refused `metadata_not_visible`, and
+nothing is kept. A Compose-style user, with `ALL` on its own database, holds
 `TRIGGER` there but not `PROCESS`, and so proposes nothing on MySQL or
 MariaDB until it is granted `PROCESS`. On PostgreSQL an operation the user has no privilege for is
 `not_allowed`. A hidden table is `table_hidden`; a table with a masked

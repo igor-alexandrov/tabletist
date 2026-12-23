@@ -238,21 +238,45 @@ impl Server {
         }
     }
 
-    /// Whether the URL's user may see InnoDB's lists: always on
-    /// PostgreSQL.
+    /// Whether the URL's user may see InnoDB's lists, and, on a MySQL
+    /// server with partial revokes on, the database's triggers (where a
+    /// global grant does not count): always on PostgreSQL.
     async fn sees_metadata(&self, admin: &mut Admin) -> bool {
+        const GRANTEE: &str = "CONCAT('''', SUBSTRING_INDEX(CURRENT_USER(), '@', 1), '''@''', \
+                               SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''')";
         match self.kind {
             Kind::Postgres => true,
             Kind::MySql => {
-                let rows = admin
-                    .rows(
+                let process = admin
+                    .rows(&format!(
                         "SELECT COUNT(*) FROM information_schema.USER_PRIVILEGES \
-                         WHERE PRIVILEGE_TYPE = 'PROCESS' AND GRANTEE = CONCAT('''', \
-                         SUBSTRING_INDEX(CURRENT_USER(), '@', 1), '''@''', \
-                         SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''')",
-                    )
+                         WHERE PRIVILEGE_TYPE = 'PROCESS' AND GRANTEE = {GRANTEE}"
+                    ))
                     .await;
-                rows[0][0].as_deref() != Some("0")
+                if process[0][0].as_deref() == Some("0") {
+                    return false;
+                }
+                let version = admin.rows("SELECT VERSION()").await;
+                if version[0][0]
+                    .as_deref()
+                    .is_some_and(|v| v.contains("MariaDB"))
+                {
+                    return true;
+                }
+                let partial = admin
+                    .rows("SELECT CAST(@@global.partial_revokes AS CHAR)")
+                    .await;
+                if partial[0][0].as_deref() == Some("0") {
+                    return true;
+                }
+                let schema = admin
+                    .rows(&format!(
+                        "SELECT COUNT(*) FROM information_schema.SCHEMA_PRIVILEGES \
+                         WHERE PRIVILEGE_TYPE = 'TRIGGER' AND GRANTEE = {GRANTEE} \
+                         AND TABLE_SCHEMA = DATABASE()"
+                    ))
+                    .await;
+                schema[0][0].as_deref() != Some("0")
             }
         }
     }
@@ -2082,4 +2106,139 @@ async fn a_deferred_reference_refused_at_commit_is_a_failure() {
         );
         assert_eq!(people_dump(&server, &mut admin, table).await, before);
     }
+}
+
+/// MySQL with partial revokes on (`--partial-revokes=ON`): a global
+/// `TRIGGER` revoked on one database is still listed as global, while the
+/// database's triggers are hidden. A table there is refused, at the
+/// preview and at the commit, unless `TRIGGER` is granted on its database
+/// or on it. Runs only on a server of its own whose URL, its user's grants
+/// those of an administrator, is in
+/// TABLETIST_TEST_MYSQL_PARTIAL_REVOKES_URL: it turns no setting on.
+#[tokio::test]
+async fn a_trigger_privilege_revoked_on_the_database_alone_is_not_taken_for_one_held() {
+    let Some(url) = std::env::var("TABLETIST_TEST_MYSQL_PARTIAL_REVOKES_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+    else {
+        eprintln!("skipped: TABLETIST_TEST_MYSQL_PARTIAL_REVOKES_URL is not set");
+        return;
+    };
+    let server = Server {
+        kind: Kind::MySql,
+        url,
+    };
+    let mut admin = server.admin().await;
+    assert_eq!(
+        admin
+            .rows("SELECT CAST(@@global.partial_revokes AS CHAR)")
+            .await[0][0]
+            .as_deref(),
+        Some("1"),
+        "the server must run with --partial-revokes=ON"
+    );
+    let database = admin.rows("SELECT DATABASE()").await[0][0].clone().unwrap();
+    let (hidden_table, plain_table) = ("p_partial_trig", "p_partial");
+    server.table(&mut admin, hidden_table).await;
+    server.table(&mut admin, plain_table).await;
+    admin
+        .exec(&[&format!(
+            "CREATE TRIGGER p_partial_t BEFORE UPDATE ON {hidden_table} \
+             FOR EACH ROW SET NEW.n = NEW.n + 1"
+        )])
+        .await;
+    let user = "'tt_prop_partial'@'%'";
+    admin
+        .exec(&[
+            &format!("DROP USER IF EXISTS {user}"),
+            &format!("CREATE USER {user} IDENTIFIED BY 'tt_prop_partial'"),
+            &format!("GRANT SELECT, UPDATE, PROCESS, TRIGGER ON *.* TO {user}"),
+            &format!("REVOKE TRIGGER ON `{database}`.* FROM {user}"),
+        ])
+        .await;
+    let (scheme, rest) = server.url.split_once("://").unwrap();
+    let (_, host) = rest.split_once('@').unwrap();
+    let partial = format!("{scheme}://tt_prop_partial:tt_prop_partial@{host}");
+    let preview_as = async |table: &str| {
+        let conn = server.connect_at(&partial, Access::ReadOnly).await;
+        let hidden = conn
+            .agent_hidden(&Sources::person(Tables::All, Vec::new()))
+            .await
+            .unwrap();
+        preview(
+            &conn,
+            &Proposal::Changes(relabel(&server, table)),
+            &hidden,
+            &any_table,
+            BOUNDS,
+        )
+        .await
+    };
+    // What the bug read: TRIGGER listed as global, the trigger unseen.
+    let mut as_partial = server.admin_at(&partial).await;
+    let seen = as_partial
+        .rows(&format!(
+            "SELECT CAST(COUNT(*) AS CHAR) FROM information_schema.TRIGGERS \
+             WHERE EVENT_OBJECT_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = '{hidden_table}'"
+        ))
+        .await;
+    assert_eq!(seen[0][0].as_deref(), Some("0"), "the trigger is hidden");
+    let refused = Refused::MetadataNotVisible(
+        "with partial revokes on, the table's triggers are seen only with TRIGGER granted on \
+         its database or on the table",
+    );
+    assert_eq!(preview_as(hidden_table).await.err(), Some(refused.clone()));
+    assert_eq!(preview_as(plain_table).await.err(), Some(refused.clone()));
+
+    // Granted on the table: its trigger is seen, and refuses it.
+    admin
+        .exec(&[&format!(
+            "GRANT TRIGGER ON `{database}`.`{hidden_table}` TO {user}"
+        )])
+        .await;
+    assert!(matches!(
+        preview_as(hidden_table).await,
+        Err(Refused::SideEffects(_))
+    ));
+
+    // Granted on the table and taken back before the approval: the commit
+    // finds the table's pins changed and writes nothing.
+    admin
+        .exec(&[&format!(
+            "GRANT TRIGGER ON `{database}`.`{plain_table}` TO {user}"
+        )])
+        .await;
+    let plan = preview_as(plain_table).await.unwrap();
+    admin
+        .exec(&[&format!(
+            "REVOKE TRIGGER ON `{database}`.`{plain_table}` FROM {user}"
+        )])
+        .await;
+    let before = dump(&server, &mut admin, plain_table).await;
+    let conn = server.connect_at(&partial, Access::Writable).await;
+    assert_eq!(
+        apply(&conn, &plan, &|_| true, &Hooks::default()).await,
+        Applied::Stale { table: true }
+    );
+    drop(conn);
+    assert_eq!(dump(&server, &mut admin, plain_table).await, before);
+
+    // Granted on the database alone, the global grant taken back: a table
+    // without triggers is taken. (A grant on the database over a partial
+    // revoke only lifts it, and leaves the grant global: still refused.)
+    admin
+        .exec(&[
+            &format!("REVOKE TRIGGER ON *.* FROM {user}"),
+            &format!("GRANT TRIGGER ON `{database}`.* TO {user}"),
+        ])
+        .await;
+    assert!(preview_as(plain_table).await.is_ok());
+    drop(as_partial);
+    admin
+        .exec(&[
+            &format!("DROP USER {user}"),
+            &format!("DROP TABLE {hidden_table}"),
+            &format!("DROP TABLE {plain_table}"),
+        ])
+        .await;
 }
