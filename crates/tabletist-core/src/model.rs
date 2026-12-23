@@ -3968,6 +3968,13 @@ impl ConnectionForm {
                 | Driver::BigQuery
                 | Driver::Redis => self.agents_masked.clone(),
             },
+            // The form does not edit them: what the connection asked is
+            // kept, on an engine that takes proposals, and dropped on one
+            // that takes none.
+            proposals: match self.driver {
+                Driver::Postgres | Driver::MySql | Driver::Sqlite => self.agents.proposals.clone(),
+                Driver::BigQuery | Driver::Files | Driver::Redis => None,
+            },
         })
     }
 }

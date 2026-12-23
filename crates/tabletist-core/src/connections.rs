@@ -112,6 +112,12 @@ pub struct Agents {
     /// The columns whose values agents get as `•••`, and may select but
     /// not filter, join, sort or compute on.
     pub masked: Vec<tabletist_db::agent::ColumnName>,
+    /// What programs are asked to be let propose: the tables, the
+    /// operations on each and the limits. `None`, as every connection
+    /// starts, proposes nothing. The files only ask: a proposal is taken
+    /// only where the approval record grants it too
+    /// ([`crate::approvals::proposable`]).
+    pub proposals: Option<crate::proposals::Proposals>,
 }
 
 /// The most rows an agent's answer may be given: half of what the SQL
@@ -129,6 +135,7 @@ impl Default for Agents {
             timeout_secs: 10,
             tables: tabletist_db::agent::Tables::All,
             masked: Vec::new(),
+            proposals: None,
         }
     }
 }

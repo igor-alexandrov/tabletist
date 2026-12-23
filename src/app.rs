@@ -7140,6 +7140,35 @@ impl App {
         now.agents.rows = in_force.limits.rows;
         now.agents.timeout_secs =
             u32::try_from(in_force.limits.timeout_ms / 1_000).unwrap_or(u32::MAX);
+        now.agents.proposals = self.proposals_in_force(now, in_force.level, &asked);
+    }
+
+    /// What programs may propose on `now` (already within the
+    /// administrator's limits): what the files ask and an anchored record
+    /// grants, both; nothing elsewhere.
+    fn proposals_in_force(
+        &self,
+        now: &SavedConnection,
+        level: crate::approvals::Level,
+        asked: &crate::approvals::Asked,
+    ) -> Option<crate::proposals::Proposals> {
+        let home = self.dirs.home.as_deref();
+        let read_only = now.read_only() || self.managed.forces_read_only(&now.spec, home);
+        let propose_now = crate::approvals::ProposeNow {
+            authority: self.approvals.authority(),
+            level,
+            driver: now.spec.driver,
+            target: asked.target.as_ref(),
+            sources: &asked.sources,
+            environment: now.environment,
+            read_only,
+            administrator_forbids: self.managed.forbids_proposals(&now.spec, home),
+            asked: now.agents.proposals.as_ref(),
+        };
+        let record = self.approvals.loaded.then_some(&self.approvals.record);
+        crate::approvals::proposable(record, &now.id.0, &propose_now)
+            .allowed
+            .ok()
     }
 
     fn start_agents(&mut self) {

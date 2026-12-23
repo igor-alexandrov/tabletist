@@ -255,3 +255,165 @@ fn a_level_lowered_alone_is_one_lower_and_no_grant() {
         }]
     );
 }
+
+fn proposals(operations: &[crate::proposals::Operation]) -> crate::proposals::Proposals {
+    crate::proposals::Proposals {
+        tables: vec![crate::proposals::AllowedTable {
+            table: "public.orders".parse().unwrap(),
+            operations: operations.to_vec(),
+        }],
+        limits: crate::proposals::Limits::default(),
+    }
+}
+
+/// A staging connection whose files ask for proposals, Read approved and
+/// its proposals granted as asked.
+fn proposing() -> (SavedConnection, Record) {
+    use crate::proposals::Operation;
+    let mut saved = shop();
+    saved.environment = crate::env::Environment::Staging;
+    saved.read_only = Some(false);
+    saved.agents.proposals = Some(proposals(&[Operation::Update, Operation::Delete]));
+    let record = approved(&saved);
+    let granted = &record.connections[&saved.id.0];
+    let grant = crate::approvals::ProposeGrant {
+        target: granted.target.clone(),
+        guards: granted.guards.clone(),
+        environment: saved.environment,
+        writable: true,
+        proposals: proposals(&[Operation::Update, Operation::Delete]),
+        approved_ms: 0,
+    };
+    let record = record
+        .apply(
+            &[Edit::Propose {
+                connection: saved.id.0.clone(),
+                grant: Box::new(grant),
+            }],
+            2,
+        )
+        .unwrap();
+    (saved, record)
+}
+
+fn proposal_edits(edits: &[Edit]) -> Vec<&Edit> {
+    edits
+        .iter()
+        .filter(|edit| match edit {
+            Edit::Propose { .. } | Edit::Unpropose { .. } | Edit::NarrowPropose { .. } => true,
+            Edit::Server(_)
+            | Edit::Grant { .. }
+            | Edit::Lower { .. }
+            | Edit::Forget { .. }
+            | Edit::Publish(_)
+            | Edit::Unpublish { .. }
+            | Edit::Ask { .. }
+            | Edit::Share(_)
+            | Edit::Unshare { .. } => false,
+        })
+        .collect()
+}
+
+#[test]
+fn proposals_the_files_still_ask_for_stand() {
+    let (saved, record) = proposing();
+    let (raised, edits) = compare(&record, true, &[saved], &now);
+    assert!(raised.is_empty());
+    assert!(proposal_edits(&edits).is_empty(), "{edits:?}");
+}
+
+#[test]
+fn what_the_files_take_away_of_proposals_is_taken_from_the_record() {
+    use crate::proposals::Operation;
+    let (saved, record) = proposing();
+    let id = saved.id.0.clone();
+    let mut not_asked = saved.clone();
+    not_asked.agents.proposals = None;
+    let mut production = saved.clone();
+    production.environment = crate::env::Environment::Production;
+    let mut read_only = saved.clone();
+    read_only.read_only = Some(true);
+    for changed in [not_asked, production, read_only] {
+        let (_, edits) = compare(&record, true, std::slice::from_ref(&changed), &now);
+        assert_eq!(
+            proposal_edits(&edits),
+            vec![&Edit::Unpropose {
+                connection: id.clone()
+            }],
+            "{changed:?}"
+        );
+        assert!(record.lowered(&edits).proposals.is_empty());
+    }
+    let mut fewer = saved.clone();
+    fewer.agents.proposals = Some(proposals(&[Operation::Update]));
+    let (_, edits) = compare(&record, true, &[fewer], &now);
+    let lowered = record.lowered(&edits);
+    assert_eq!(
+        lowered.proposals[&id].proposals,
+        proposals(&[Operation::Update])
+    );
+    // Asking more again later is not given back by the files.
+    let (_, edits) = compare(&lowered, true, std::slice::from_ref(&saved), &now);
+    assert!(proposal_edits(&edits).is_empty());
+    // Deleted: forgotten, grant and all.
+    let (_, edits) = compare(&record, true, &[], &now);
+    assert!(record.apply(&edits, 3).unwrap().proposals.is_empty());
+}
+
+#[test]
+fn keeping_a_new_target_or_new_tables_never_keeps_proposals() {
+    let (saved, record) = proposing();
+    let id = saved.id.clone();
+    let mut moved = saved.clone();
+    moved.spec.host = "elsewhere.example.com".into();
+    let mut hides_less = saved.clone();
+    hides_less.agents.tables = Tables::All;
+    for (changed, said) in [
+        (moved, Raised::Target { id: id.clone() }),
+        (
+            hides_less,
+            Raised::Tables {
+                id: id.clone(),
+                to: Tables::All,
+            },
+        ),
+    ] {
+        let granted = grant_for(
+            &record,
+            &changed,
+            std::slice::from_ref(&said),
+            &now(&changed),
+        )
+        .unwrap();
+        let kept = record
+            .apply(
+                &[Edit::Grant {
+                    connection: id.0.clone(),
+                    granted: Box::new(granted),
+                }],
+                3,
+            )
+            .unwrap();
+        assert!(kept.proposals.is_empty(), "{said:?}");
+    }
+    // Keeping higher limits for reading, same target and guards: the
+    // proposal grant is still bound and stays as it was.
+    let mut more = saved.clone();
+    more.agents.rows = 5_000;
+    let said = Raised::Limits {
+        id: id.clone(),
+        rows: 5_000,
+        timeout_secs: 10,
+    };
+    let granted = grant_for(&record, &more, &[said], &now(&more)).unwrap();
+    let kept = record
+        .apply(
+            &[Edit::Grant {
+                connection: id.0.clone(),
+                granted: Box::new(granted),
+            }],
+            3,
+        )
+        .unwrap();
+    assert_eq!(kept.proposals, record.proposals);
+}

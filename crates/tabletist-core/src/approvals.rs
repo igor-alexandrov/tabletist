@@ -25,12 +25,22 @@ use tabletist_access::contract::{self, Parameter};
 use tabletist_db::agent::{ColumnName, Source, Sources, TableName, Tables};
 
 use crate::connections::target::Target;
+use crate::env::Environment;
+use crate::proposals::{NotProposable, Off, Proposals};
 
 pub mod standing;
 pub mod store;
 
-/// The version of the record this build writes and reads.
+/// The version of the record this build writes where it grants no
+/// proposals: byte for byte the record of the version before proposals.
 pub const VERSION: u32 = 1;
+
+/// The version of a record that grants proposals. An app that knows only
+/// [`VERSION`] refuses it as newer, takes nothing of it as approved, and
+/// holds everything: it fails closed rather than read a grant it does not
+/// know. A record is read only in the version its contents need, so a
+/// version 1 record that carries proposals is refused, not read.
+pub const PROPOSALS_VERSION: u32 = 2;
 
 /// The most bytes of the record.
 pub const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
@@ -209,6 +219,47 @@ pub struct Column {
     pub kind: String,
 }
 
+/// What the person let programs propose on one connection, and what it is
+/// bound to: the connection's grant as it was then (its target and
+/// guards, which [`Record`] keeps equal to the connection's own entry),
+/// its environment and its being writable. A grant whose connection is no
+/// longer Read, or whose entry is replaced with another target or other
+/// guards, is dropped from the record ([`Record::apply`]), never carried
+/// over: only its own confirmation ([`Edit::Propose`]) makes one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProposeGrant {
+    pub target: Target,
+    pub guards: Guards,
+    pub environment: Environment,
+    /// Always true: a read-only connection takes no proposals, and one
+    /// that became read-only since loses its grant.
+    pub writable: bool,
+    pub proposals: Proposals,
+    pub approved_ms: i64,
+}
+
+impl ProposeGrant {
+    /// Its own rules: the tables and limits, an environment that takes
+    /// proposals, a writable connection, bounded guards.
+    fn valid(&self) -> bool {
+        self.proposals.check().is_ok()
+            && self.environment.takes_proposals()
+            && self.writable
+            && self.guards.bounded()
+    }
+
+    /// Whether it is still the grant of `granted`: Read, on the same
+    /// target, with the same guards.
+    fn bound_to(&self, granted: &Granted) -> bool {
+        let read = match granted.level {
+            Level::Read => true,
+            Level::Off | Level::Published => false,
+        };
+        read && granted.target == self.target && granted.guards == self.guards
+    }
+}
+
 /// One published query: exactly what the person approved, apart from the
 /// library's draft, which may change without changing this.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -369,6 +420,10 @@ pub struct Record {
     /// Each connection's next publication revision.
     #[serde(default)]
     pub next_revision: BTreeMap<String, u64>,
+    /// What programs may propose on each connection. Left out where there
+    /// is none, so a record without proposals is written as before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub proposals: BTreeMap<String, ProposeGrant>,
 }
 
 impl Default for Record {
@@ -420,6 +475,21 @@ pub enum Edit {
         subject: Subject,
         audience: Audience,
     },
+    /// Programs may propose changes on a connection: exactly this grant,
+    /// as the person confirmed it. Refused where it is not bound to the
+    /// connection's entry as the record holds it.
+    Propose {
+        connection: String,
+        grant: Box<ProposeGrant>,
+    },
+    /// Programs may no longer propose changes on a connection.
+    Unpropose { connection: String },
+    /// What programs may propose on a connection, no more than `within`:
+    /// what both give, or nothing.
+    NarrowPropose {
+        connection: String,
+        within: Box<Proposals>,
+    },
 }
 
 /// What an edit is about: two edits of one subject are two intents for
@@ -435,6 +505,8 @@ pub enum Touches {
     Ask(String),
     /// A description's sharing with one audience.
     Shared(String, Subject, Audience),
+    /// A connection's proposal grant.
+    Proposals(String),
 }
 
 impl Edit {
@@ -458,6 +530,9 @@ impl Edit {
                 subject,
                 audience,
             } => Touches::Shared(connection.clone(), subject.clone(), *audience),
+            Self::Propose { connection, .. }
+            | Self::Unpropose { connection }
+            | Self::NarrowPropose { connection, .. } => Touches::Proposals(connection.clone()),
         }
     }
 
@@ -470,8 +545,10 @@ impl Edit {
             Self::Lower { .. }
             | Self::Forget { .. }
             | Self::Unpublish { .. }
-            | Self::Unshare { .. } => true,
-            Self::Grant { .. } | Self::Publish(_) | Self::Share(_) => false,
+            | Self::Unshare { .. }
+            | Self::Unpropose { .. }
+            | Self::NarrowPropose { .. } => true,
+            Self::Grant { .. } | Self::Publish(_) | Self::Share(_) | Self::Propose { .. } => false,
         }
     }
 }
@@ -510,6 +587,16 @@ impl Record {
             operations: Vec::new(),
             descriptions: Vec::new(),
             next_revision: BTreeMap::new(),
+            proposals: BTreeMap::new(),
+        }
+    }
+
+    /// The version its contents need: [`PROPOSALS_VERSION`] where it grants
+    /// proposals, [`VERSION`] otherwise.
+    pub fn needed_version(&self) -> u32 {
+        match self.proposals.is_empty() {
+            true => VERSION,
+            false => PROPOSALS_VERSION,
         }
     }
 
@@ -538,11 +625,13 @@ impl Record {
         }
         let versioned: Versioned =
             serde_json::from_slice(bytes).map_err(|_| Unreadable::NotRead)?;
-        if versioned.version > VERSION {
+        if versioned.version > PROPOSALS_VERSION {
             return Err(Unreadable::Newer(versioned.version));
         }
         let record: Self = serde_json::from_slice(bytes).map_err(|_| Unreadable::NotRead)?;
-        if record.version != VERSION || !record.valid() {
+        // `valid` holds the version to what the contents need: a version
+        // 1 record that carries proposals is not read as one.
+        if !record.valid() {
             return Err(Unreadable::Invalid);
         }
         Ok(record)
@@ -560,6 +649,20 @@ impl Record {
 
     /// Every rule of the record.
     fn valid(&self) -> bool {
+        if self.version != self.needed_version() {
+            return false;
+        }
+        if self.proposals.len() > MAX_CONNECTIONS
+            || !self.proposals.iter().all(|(connection, grant)| {
+                grant.valid()
+                    && self
+                        .connections
+                        .get(connection)
+                        .is_some_and(|granted| grant.bound_to(granted))
+            })
+        {
+            return false;
+        }
         if self.connections.len() > MAX_CONNECTIONS
             || self.operations.len() > MAX_PUBLICATIONS
             || self.ask.len() > MAX_CONNECTIONS
@@ -642,7 +745,9 @@ impl Record {
         let mut next = self.clone();
         for edit in edits {
             next.edit(edit, now_ms)?;
+            next.unbind();
         }
+        next.version = next.needed_version();
         match next.valid() {
             true => Ok(next),
             false => Err(EditError::TooMany),
@@ -656,8 +761,23 @@ impl Record {
         for edit in edits.iter().filter(|edit| edit.lowers()) {
             // A lowering edit adds nothing, so it cannot break a rule.
             let _ = next.edit(edit, 0);
+            next.unbind();
         }
+        next.version = next.needed_version();
         next
+    }
+
+    /// Drops each proposal grant no longer bound to its connection's entry:
+    /// the connection forgotten, lowered below Read, or given another
+    /// target or other guards. A grant is never carried over to what it was
+    /// not confirmed for, and does not come back when the entry does.
+    fn unbind(&mut self) {
+        let connections = &self.connections;
+        self.proposals.retain(|connection, grant| {
+            connections
+                .get(connection)
+                .is_some_and(|granted| grant.bound_to(granted))
+        });
     }
 
     fn edit(&mut self, edit: &Edit, now_ms: i64) -> Result<(), EditError> {
@@ -677,6 +797,7 @@ impl Record {
             }
             Edit::Forget { connection } => {
                 self.connections.remove(connection);
+                self.proposals.remove(connection);
                 self.ask.remove(connection);
                 self.operations
                     .retain(|publication| publication.connection != *connection);
@@ -720,6 +841,31 @@ impl Record {
                         && was.subject == *subject
                         && was.audience == *audience)
                 });
+            }
+            Edit::Propose { connection, grant } => {
+                let mut grant = (**grant).clone();
+                grant.approved_ms = now_ms;
+                let bound = self
+                    .connections
+                    .get(connection)
+                    .is_some_and(|granted| grant.bound_to(granted));
+                if !grant.valid() || !bound {
+                    return Err(EditError::Invalid);
+                }
+                self.proposals.insert(connection.clone(), grant);
+            }
+            Edit::Unpropose { connection } => {
+                self.proposals.remove(connection);
+            }
+            Edit::NarrowPropose { connection, within } => {
+                if let Some(grant) = self.proposals.get_mut(connection) {
+                    match grant.proposals.narrowed_to(within) {
+                        Some(narrowed) => grant.proposals = narrowed,
+                        None => {
+                            self.proposals.remove(connection);
+                        }
+                    }
+                }
             }
         }
         Ok(())
@@ -913,6 +1059,11 @@ pub enum Held {
     Limits,
     /// Nothing is approved: the record did not verify.
     Unanchored,
+    /// The files ask programs to propose more than the record grants: a
+    /// grant where there is none, another table or operation, higher
+    /// limits, or a grant for what the connection no longer is. Kept only
+    /// by its own confirmation, never by Keep.
+    Propose,
 }
 
 /// What the files ask for one connection, as the app has it now.
@@ -976,6 +1127,109 @@ pub fn in_force(record: Option<&Record>, connection: &str, asked: &Asked) -> InF
     }
 }
 
+/// Where what is approved comes from, as far as proposals are concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Authority {
+    /// A record the keyring's anchor verified, as written to the end.
+    Anchored,
+    /// No keyring: what the person kept lasts this session, in memory.
+    /// It grants no proposal.
+    SessionOnly,
+    /// Nothing verified, or not read yet.
+    Unverified,
+}
+
+/// What the files and the app say of one connection now, for proposals.
+#[derive(Debug, Clone, Copy)]
+pub struct ProposeNow<'a> {
+    pub authority: Authority,
+    /// Its level in force for programs ([`in_force`]).
+    pub level: Level,
+    pub driver: tabletist_db::Driver,
+    pub target: Option<&'a Target>,
+    pub sources: &'a Sources,
+    pub environment: Environment,
+    /// Read-only, by the person's setting, its environment's default or a
+    /// rule of the administrator's.
+    pub read_only: bool,
+    /// The administrator's policy forbids proposals here, or did not read.
+    pub administrator_forbids: bool,
+    /// What the files ask, after the administrator's limits.
+    pub asked: Option<&'a Proposals>,
+}
+
+/// What programs may propose on a connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposeInForce {
+    pub allowed: Result<Proposals, NotProposable>,
+    /// The files ask for more than is granted ([`Held::Propose`]).
+    pub held: bool,
+}
+
+/// What programs may propose on `connection`: the least of what the files
+/// ask and what a verified record grants, where the connection is Read,
+/// writable, labelled local, dev or staging, on an engine that takes
+/// proposals, and is now exactly what the grant was confirmed for.
+pub fn proposable(record: Option<&Record>, connection: &str, now: &ProposeNow) -> ProposeInForce {
+    let refused = |why: NotProposable, held: bool| ProposeInForce {
+        allowed: Err(why),
+        held,
+    };
+    match now.level {
+        Level::Off => return refused(NotProposable::Unknown, false),
+        Level::Published => return refused(NotProposable::OperationsOnly, false),
+        Level::Read => {}
+    }
+    match now.driver {
+        tabletist_db::Driver::Postgres
+        | tabletist_db::Driver::MySql
+        | tabletist_db::Driver::Sqlite => {}
+        tabletist_db::Driver::BigQuery
+        | tabletist_db::Driver::Files
+        | tabletist_db::Driver::Redis => return refused(NotProposable::NotSupported, false),
+    }
+    if now.administrator_forbids {
+        return refused(NotProposable::Off(Off::Administrator), false);
+    }
+    let Some(asked) = now.asked else {
+        return refused(NotProposable::Off(Off::NotAsked), false);
+    };
+    if !now.environment.takes_proposals() {
+        return refused(NotProposable::Off(Off::Environment), false);
+    }
+    if now.read_only {
+        return refused(NotProposable::Off(Off::ReadOnly), false);
+    }
+    let record = match (now.authority, record) {
+        (Authority::Anchored, Some(record)) => record,
+        (Authority::Anchored, None) | (Authority::SessionOnly | Authority::Unverified, _) => {
+            return refused(NotProposable::Off(Off::Unanchored), false);
+        }
+    };
+    let not_granted = refused(NotProposable::Off(Off::NotGranted), true);
+    let Some(grant) = record.proposals.get(connection) else {
+        return not_granted;
+    };
+    let bound = record
+        .connections
+        .get(connection)
+        .is_some_and(|granted| grant.bound_to(granted));
+    let same_now = now.target == Some(&grant.target)
+        && Guards::of(now.sources).as_ref() == Some(&grant.guards)
+        && now.environment == grant.environment
+        && grant.writable;
+    if !bound || !same_now {
+        return not_granted;
+    }
+    match asked.narrowed_to(&grant.proposals) {
+        Some(allowed) => ProposeInForce {
+            allowed: Ok(allowed),
+            held: !asked.within(&grant.proposals),
+        },
+        None => not_granted,
+    }
+}
+
 /// Whether the service runs: the files, the administrator and the record
 /// all say on. `Some(Held::Server)` where only the approval is missing.
 pub fn server_in_force(record: Option<&Record>, asked: bool) -> (bool, Option<Held>) {
@@ -987,5 +1241,7 @@ pub fn server_in_force(record: Option<&Record>, asked: bool) -> (bool, Option<He
     }
 }
 
+#[cfg(test)]
+mod proposal_tests;
 #[cfg(test)]
 mod tests;
