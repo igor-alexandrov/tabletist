@@ -644,7 +644,7 @@ fn halo_of(color: Color32) -> Color32 {
 /// for the controls that approve a write (spec §12 of the proposed
 /// changes). It is one of:
 /// - a click of the pointer's primary button that began and ended on it;
-/// - Space with no modifier ([`crate::ui::keys::approving_space`], fixed
+/// - Space with no modifier (`keys::approving_space`, fixed
 ///   whatever the keymap's file says), pressed anew and alone this frame,
 ///   with the keyboard on the control since a frame before: Space and Tab
 ///   in one frame, or a Space held, press nothing;
