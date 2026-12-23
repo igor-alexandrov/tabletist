@@ -337,7 +337,7 @@ pub fn show(
                     reviews: &reviews,
                     state: agents_tab.map_or(&NONE_SHOWN, |agents| &agents.proposals),
                 };
-                let asked = super::proposals::show(ui, rect, tab, &shown, (&look, &palette, locale));
+                let asked = super::proposals::show(ui, rect, tab, &shown, paint);
                 actions.extend(asked);
                 return;
             }

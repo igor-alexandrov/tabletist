@@ -38,13 +38,13 @@ pub fn show(
     rect: Rect,
     tab: ConnTabId,
     shown: &Shown<'_>,
-    (look, palette, locale): (&Look, &Palette, crate::i18n::Locale),
+    paint: crate::ui::Paint,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     let style = Style {
-        look,
-        palette,
-        locale,
+        look: &paint.look,
+        palette: &paint.palette,
+        locale: paint.locale,
     };
     match &shown.state.open {
         None => list(ui, rect, tab, shown.cards, &style, &mut actions),
