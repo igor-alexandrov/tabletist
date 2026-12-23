@@ -238,14 +238,22 @@ impl Server {
         }
     }
 
-    /// Whether the URL's user may see InnoDB's lists, and, on a MySQL
-    /// server with partial revokes on, the database's triggers (where a
-    /// global grant does not count): always on PostgreSQL.
+    /// Whether the URL's user may see what a write needs: see
+    /// [`Server::unseen`].
     async fn sees_metadata(&self, admin: &mut Admin) -> bool {
+        self.unseen(admin).await.is_none()
+    }
+
+    /// What keeps the URL's user from seeing what a write needs, as the
+    /// preview's refusal says it, where anything does: InnoDB's lists
+    /// without `PROCESS`; on a MySQL server with partial revokes on, the
+    /// database's triggers without `TRIGGER` on it (a global grant does
+    /// not count there). Nothing on PostgreSQL.
+    async fn unseen(&self, admin: &mut Admin) -> Option<&'static str> {
         const GRANTEE: &str = "CONCAT('''', SUBSTRING_INDEX(CURRENT_USER(), '@', 1), '''@''', \
                                SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''')";
         match self.kind {
-            Kind::Postgres => true,
+            Kind::Postgres => None,
             Kind::MySql => {
                 let process = admin
                     .rows(&format!(
@@ -254,20 +262,20 @@ impl Server {
                     ))
                     .await;
                 if process[0][0].as_deref() == Some("0") {
-                    return false;
+                    return Some("the table's identity and references need the PROCESS privilege");
                 }
                 let version = admin.rows("SELECT VERSION()").await;
                 if version[0][0]
                     .as_deref()
                     .is_some_and(|v| v.contains("MariaDB"))
                 {
-                    return true;
+                    return None;
                 }
                 let partial = admin
                     .rows("SELECT CAST(@@global.partial_revokes AS CHAR)")
                     .await;
                 if partial[0][0].as_deref() == Some("0") {
-                    return true;
+                    return None;
                 }
                 let schema = admin
                     .rows(&format!(
@@ -276,7 +284,10 @@ impl Server {
                          AND TABLE_SCHEMA = DATABASE()"
                     ))
                     .await;
-                schema[0][0].as_deref() != Some("0")
+                (schema[0][0].as_deref() == Some("0")).then_some(
+                    "with partial revokes on, the table's triggers are seen only with TRIGGER \
+                     granted on its database or on the table",
+                )
             }
         }
     }
@@ -364,15 +375,15 @@ async fn dump(server: &Server, admin: &mut Admin, table: &str) -> Vec<Vec<Option
 async fn ready(server: &Server, table: &str) -> Option<Admin> {
     let mut admin = server.admin().await;
     server.table(&mut admin, table).await;
-    if server.sees_metadata(&mut admin).await {
+    let Some(unseen) = server.unseen(&mut admin).await else {
         return Some(admin);
-    }
-    assert!(matches!(
-        previewed(server, &relabel(server, table)).await,
-        Err(Refused::MetadataNotVisible(_))
-    ));
+    };
+    assert_eq!(
+        previewed(server, &relabel(server, table)).await.err(),
+        Some(Refused::MetadataNotVisible(unseen))
+    );
     eprintln!(
-        "{:?}: without PROCESS, a preview says so; skipped",
+        "{:?}: the preview is refused, as it should be: {unseen}; skipped",
         server.kind
     );
     None

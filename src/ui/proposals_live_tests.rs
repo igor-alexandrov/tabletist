@@ -1079,13 +1079,15 @@ impl Server {
         self.run(&select).remove(0)
     }
 
-    /// Whether the tests' own user may see a table whole, as every
-    /// proposal on MySQL and MariaDB needs: `PROCESS`, and `TRIGGER` held
-    /// directly on the table, its database or everything. Asked of the
-    /// server's grants here, not of the app. PostgreSQL needs neither.
-    fn sees_whole(&self) -> bool {
+    /// What keeps the tests' own user from seeing a table whole, in
+    /// words, where anything does. Every proposal on MySQL and MariaDB
+    /// needs `PROCESS`, and `TRIGGER` held directly on the table, its
+    /// database or everything; on a MySQL server with partial revokes on,
+    /// a global one does not count. Asked of the server's grants here, not
+    /// of the app. PostgreSQL needs neither.
+    fn unseen(&self) -> Option<&'static str> {
         if self.postgres {
-            return true;
+            return None;
         }
         let grantee = "CONCAT('''', SUBSTRING_INDEX(CURRENT_USER(), '@', 1), '''@''', \
                        SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''')";
@@ -1112,16 +1114,25 @@ impl Server {
                    AND TABLE_SCHEMA = '{schema}' \
                UNION ALL SELECT 1 FROM information_schema.TABLE_PRIVILEGES \
                  WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
-                   AND TABLE_SCHEMA = '{schema}' AND TABLE_NAME = 'orders_e2e') AS g;"
+                   AND TABLE_SCHEMA = '{schema}' AND TABLE_NAME = 'orders_e2e') AS g;
+             SELECT CAST({partial} AS CHAR);"
         ));
-        assert_eq!(read.len(), 2, "both grants read");
-        let held = |at: usize| {
-            !matches!(
+        assert_eq!(read.len(), 3, "both grants and partial revokes read");
+        let said = |at: usize, value: &str| {
+            matches!(
                 read[at].first().and_then(|row| row.first()),
-                Some(tabletist_db::Value::Text(count)) if &**count == "0"
+                Some(tabletist_db::Value::Text(text)) if &**text == value
             )
         };
-        held(0) && held(1)
+        match (said(0, "0"), said(1, "0"), said(2, "1")) {
+            (true, _, _) => Some("holds no PROCESS"),
+            (false, true, true) => Some(
+                "holds TRIGGER only globally, which a server with partial revokes on does not \
+                 count: only TRIGGER on the table or its database does",
+            ),
+            (false, true, false) => Some("holds no direct TRIGGER"),
+            (false, false, _) => None,
+        }
     }
 
     fn drop_table(&self) {
@@ -1179,9 +1190,9 @@ fn each_server_writes_once_what_the_person_approved_and_nothing_else() {
             &serde_json::json!(["+1 555 0100", 1, 2, 10, 11]),
             "Numbers moved to the new exchange",
         );
-        if !server.sees_whole() {
-            // Without PROCESS or a direct TRIGGER the table is not seen
-            // whole: each form is refused for that, and writes nothing.
+        if let Some(unseen) = server.unseen() {
+            // Without PROCESS or a TRIGGER that counts the table is not
+            // seen whole: each form is refused for that, and writes nothing.
             let json = live.phone_of(12, "+1 555 0112");
             let json = live.propose_json(&json);
             for (code, stdout, stderr) in [said, json] {
@@ -1200,9 +1211,8 @@ fn each_server_writes_once_what_the_person_approved_and_nothing_else() {
             );
             assert_eq!(server.rows(), before, "{engine}: nothing written");
             eprintln!(
-                "skipped: approving on {engine}: the tests' user holds no PROCESS or no \
-                 direct TRIGGER, which every proposal there needs; each form was refused \
-                 metadata_not_visible and wrote nothing"
+                "skipped: approving on {engine}: the tests' user {unseen}, and every proposal \
+                 there needs both; each form was refused metadata_not_visible and wrote nothing"
             );
             drop(live);
             server.drop_table();
