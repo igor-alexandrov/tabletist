@@ -9,7 +9,9 @@ use std::time::Duration;
 use tabletist_access::Gateway;
 use tabletist_access::proposals::{By, ProposalId, Status};
 use tabletist_db::agent::{TableName, Tables};
-use tabletist_db::proposal::{Change, HookAction, Hooks, Request, Scalar, Step};
+use tabletist_db::proposal::{
+    Change, HookAction, Hooks, Proposal, Request, Scalar, SqlRequest, Step,
+};
 use tabletist_db::{ConnectSpec, HostKeys};
 
 use super::*;
@@ -96,12 +98,16 @@ fn phones_off() -> Request {
 }
 
 async fn propose(gateway: &AppGateway, request: &Request) -> Result<ProposalStatus, Refused> {
+    propose_as(gateway, &Proposal::Changes(request.clone())).await
+}
+
+async fn propose_as(gateway: &AppGateway, proposal: &Proposal) -> Result<ProposalStatus, Refused> {
     let listed = gateway.connections().pop().unwrap();
     gateway
         .propose(
             &listed,
             "Phones of closed orders",
-            request,
+            proposal,
             &program(),
             &CancellationToken::new(),
         )
@@ -822,4 +828,138 @@ async fn the_desktop_is_told_each_change_and_reviews_only_what_waits() {
         phones(&path),
         phones(&bookshop(tempfile::tempdir().unwrap().path()))
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_statement_is_shown_as_sent_and_written_row_by_row_once_approved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    let gateway = gateway(&served(&path));
+    let text = "UPDATE orders SET phone = NULL WHERE customer_id = ? AND id < ?";
+    let told = propose_as(
+        &gateway,
+        &Proposal::Sql(SqlRequest {
+            text: text.into(),
+            params: vec![Scalar::Int(8), Scalar::Int(12)],
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(told.status, "pending");
+    assert_eq!(told.impact.operation, "update");
+    assert_eq!(told.impact.rows, 2);
+    let id = id_of(&told);
+    let digest = digest_of(&gateway, &id);
+    let review = gateway.proposals().review_of(&id).unwrap();
+    // As sent, exactly, each value with the column it stands for.
+    let sql = review.sql.as_ref().unwrap();
+    assert_eq!(sql.text, text);
+    assert_eq!(
+        sql.params,
+        [
+            (tabletist_db::Value::Int(8), vec!["customer_id".to_owned()]),
+            (tabletist_db::Value::Int(12), vec!["id".to_owned()]),
+        ]
+    );
+    // What runs: keyed writes, never the statement.
+    assert!(
+        review
+            .statements
+            .iter()
+            .all(|statement| statement.text != text)
+    );
+    assert_eq!(
+        review
+            .statements
+            .iter()
+            .filter(|statement| statement.step == crate::proposals::review::Step::Write)
+            .count(),
+        2
+    );
+    gateway.approve_proposal(&id, &digest).unwrap();
+    assert_eq!(finished(&gateway, &id).await, Status::Committed);
+    let after = phones(&path);
+    assert_eq!(after[2], None);
+    assert_eq!(after[10], None);
+}
+
+/// `customers` granted `operations`, beside `orders`.
+fn customers_granted(path: &Path, operations: &[Operation]) -> Agentable {
+    let mut served = served(path);
+    let mut grant = grant(Limits::default());
+    grant.tables.push(AllowedTable {
+        table: TableName {
+            schema: Some("main".into()),
+            name: "customers".into(),
+        },
+        operations: operations.to_vec(),
+    });
+    served.proposals = Some(grant);
+    served
+}
+
+fn customers(changes: Vec<Change>) -> Proposal {
+    Proposal::Changes(Request {
+        schema: None,
+        table: "customers".into(),
+        changes,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_operation_of_a_batch_is_granted_on_its_own_and_written_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    let insert = Change::Insert {
+        values: vec![
+            ("id".into(), Scalar::Int(40)),
+            ("name".into(), Scalar::Text("Forty".into())),
+            ("email".into(), Scalar::Text("forty@example.com".into())),
+            ("phone".into(), Scalar::Null),
+        ],
+    };
+    let update = Change::Update {
+        key: vec![("id".into(), Scalar::Int(2))],
+        set: vec![("phone".into(), Scalar::Null)],
+    };
+    let batch = customers(vec![insert, update]);
+    // Updates alone granted: the insert is refused, nothing held.
+    let gateway = gateway(&customers_granted(&path, &[Operation::Update]));
+    assert_eq!(
+        propose_as(&gateway, &batch).await.unwrap_err().code,
+        code::PROPOSALS_OFF
+    );
+    let gateway = self::gateway(&customers_granted(
+        &path,
+        &[Operation::Insert, Operation::Update],
+    ));
+    let told = propose_as(&gateway, &batch).await.unwrap();
+    assert_eq!(told.impact.operation, "mixed");
+    assert_eq!(told.impact.rows, 2);
+    let id = id_of(&told);
+    let digest = digest_of(&gateway, &id);
+    let review = gateway.proposals().review_of(&id).unwrap();
+    assert_eq!(
+        review.card.operations,
+        [(Operation::Insert, 1), (Operation::Update, 1)]
+    );
+    let operations: Vec<Operation> = review.rows.iter().map(|row| row.operation).collect();
+    assert_eq!(operations, [Operation::Update, Operation::Insert]);
+    assert!(review.rows[1].before.is_none());
+    assert!(review.sql.is_none());
+    gateway.approve_proposal(&id, &digest).unwrap();
+    assert_eq!(finished(&gateway, &id).await, Status::Committed);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let name: String = connection
+        .query_row("SELECT name FROM customers WHERE id = 40", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(name, "Forty");
+    let phone: Option<String> = connection
+        .query_row("SELECT phone FROM customers WHERE id = 2", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(phone, None);
 }

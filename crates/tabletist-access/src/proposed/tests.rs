@@ -29,7 +29,13 @@ fn a_proposal_of_keyed_updates_reads_as_its_request() {
         update("orders", r#"{"id": 11}"#, r#"{"customer_id": -3}"#),
     ]))
     .unwrap();
-    let Checked::Changes { reason, request } = checked;
+    let Checked {
+        reason,
+        proposal: Proposal::Changes(request),
+    } = checked
+    else {
+        panic!("keyed changes");
+    };
     assert_eq!(reason, "Phones of closed orders");
     assert_eq!(request.schema, None);
     assert_eq!(request.table, "orders");
@@ -80,9 +86,53 @@ fn every_way_a_proposal_is_wrong_is_refused_by_its_code_and_never_repeats_it() {
         ),
         (r#"{"reason": "x", "changes": []}"#.into(), code::INVALID_ARGUMENTS),
         (r#"{"reason": "x"}"#.into(), code::INVALID_ARGUMENTS),
+        // A statement's values are JSON integers, strings or null.
         (
-            r#"{"reason": "x", "sql": "UPDATE t SET a = 1 WHERE id = 2"}"#.into(),
-            code::NOT_SUPPORTED,
+            r#"{"reason": "x", "sql": "UPDATE t SET a = ? WHERE id = ?", "params": [true, 1]}"#.into(),
+            code::INVALID_ARGUMENTS,
+        ),
+        (
+            r#"{"reason": "x", "sql": "UPDATE t SET a = ? WHERE id = ?", "params": [1.5, 1]}"#.into(),
+            code::INVALID_ARGUMENTS,
+        ),
+        (
+            r#"{"reason": "x", "sql": "UPDATE t SET a = ? WHERE id = ?", "params": [{"a": 1}, 1]}"#.into(),
+            code::INVALID_ARGUMENTS,
+        ),
+        (
+            r#"{"reason": "x", "sql": "   "}"#.into(),
+            code::INVALID_ARGUMENTS,
+        ),
+        (
+            r#"{"reason": "x", "sql": "UPDATE t SET a = ? WHERE id = ?", "params": [1, 2], "types": []}"#.into(),
+            code::INVALID_ARGUMENTS,
+        ),
+        (
+            format!(r#"{{"reason": "x", "sql": "{}"}}"#, "x".repeat(20_001)),
+            code::TOO_LARGE,
+        ),
+        (
+            format!(
+                r#"{{"reason": "x", "sql": "DELETE FROM t WHERE id = ?", "params": [{}]}}"#,
+                vec!["1"; 101].join(", ")
+            ),
+            code::TOO_LARGE,
+        ),
+        (
+            r#"{"reason": "x", "changes": [{"op": "delete", "table": "t", "key": {}}]}"#.into(),
+            code::INVALID_ARGUMENTS,
+        ),
+        (
+            r#"{"reason": "x", "changes": [{"op": "insert", "table": "t", "values": {}}]}"#.into(),
+            code::INVALID_ARGUMENTS,
+        ),
+        (
+            r#"{"reason": "x", "changes": [{"op": "delete", "table": "t", "key": {"id": 1}, "set": {"a": 1}}]}"#.into(),
+            code::INVALID_ARGUMENTS,
+        ),
+        (
+            r#"{"reason": "x", "changes": [{"op": "insert", "table": "t", "values": {"id": 1}}, {"op": "delete", "table": "u", "key": {"id": 2}}]}"#.into(),
+            code::INVALID_ARGUMENTS,
         ),
         (
             format!(
@@ -184,4 +234,70 @@ fn a_proposal_shows_counts_and_nothing_it_holds() {
     for never in ["orders", "phone", "555", "Phones", "12"] {
         assert!(!shown.contains(never), "{never}: {shown}");
     }
+}
+
+#[test]
+fn a_statement_reads_as_sent_with_its_typed_values() {
+    let checked = read(
+        r#"{"reason": "Drop phones", "sql": "UPDATE orders SET phone = $1 WHERE customer_id = $2 AND id < $3", "params": [null, 3, "7"]}"#,
+    )
+    .unwrap();
+    let Checked {
+        reason,
+        proposal: Proposal::Sql(sql),
+    } = checked
+    else {
+        panic!("a statement");
+    };
+    assert_eq!(reason, "Drop phones");
+    assert_eq!(
+        sql.text,
+        "UPDATE orders SET phone = $1 WHERE customer_id = $2 AND id < $3"
+    );
+    assert_eq!(
+        sql.params,
+        [Scalar::Null, Scalar::Int(3), Scalar::Text("7".into())]
+    );
+    // No values at all is a statement of none.
+    let checked = read(r#"{"reason": "x", "sql": "DELETE FROM t WHERE id IS NULL"}"#).unwrap();
+    assert!(matches!(checked.proposal, Proposal::Sql(sql) if sql.params.is_empty()));
+    // Counts only, never the statement or a value.
+    let printed = format!(
+        "{:?}",
+        read_proposed(br#"{"reason": "zzreason", "sql": "DELETE FROM zztable WHERE id = ?", "params": ["zzvalue"]}"#)
+            .unwrap()
+    );
+    assert!(!printed.contains("zz"), "{printed}");
+}
+
+#[test]
+fn inserts_and_deletes_read_with_updates_as_one_table_s_changes() {
+    let checked = read(
+        r#"{"reason": "x", "changes": [
+            {"op": "insert", "schema": "public", "table": "customers", "values": {"id": 9, "name": "Nine", "phone": null}},
+            {"op": "delete", "schema": "public", "table": "customers", "key": {"id": 3}},
+            {"op": "update", "schema": "public", "table": "customers", "key": {"id": 2}, "set": {"phone": "1"}}
+        ]}"#,
+    )
+    .unwrap();
+    let Proposal::Changes(request) = checked.proposal else {
+        panic!("keyed changes");
+    };
+    assert_eq!(request.schema.as_deref(), Some("public"));
+    assert_eq!(
+        request.changes[0],
+        Change::Insert {
+            values: vec![
+                ("id".into(), Scalar::Int(9)),
+                ("name".into(), Scalar::Text("Nine".into())),
+                ("phone".into(), Scalar::Null),
+            ],
+        }
+    );
+    assert_eq!(
+        request.changes[1],
+        Change::Delete {
+            key: vec![("id".into(), Scalar::Int(3))],
+        }
+    );
 }

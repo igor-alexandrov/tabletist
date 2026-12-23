@@ -1474,11 +1474,11 @@ impl Gateway for AppGateway {
         &self,
         listed: &Listed,
         reason: &str,
-        request: &tabletist_db::proposal::Request,
+        proposal: &tabletist_db::proposal::Proposal,
         by: &tabletist_access::proposals::By,
         stop: &CancellationToken,
     ) -> Result<tabletist_access::proposed::ProposalStatus, tabletist_access::Refused> {
-        self.propose_on(listed, reason, request, by, stop).await
+        self.propose_on(listed, reason, proposal, by, stop).await
     }
 
     fn proposal(
@@ -1503,7 +1503,7 @@ impl AppGateway {
         &self,
         listed: &Listed,
         reason: &str,
-        request: &tabletist_db::proposal::Request,
+        proposal: &tabletist_db::proposal::Proposal,
         by: &tabletist_access::proposals::By,
         stop: &CancellationToken,
     ) -> Result<tabletist_access::proposed::ProposalStatus, tabletist_access::Refused> {
@@ -1583,9 +1583,25 @@ impl AppGateway {
         // The guards' catalog read and the preview, within the connection's
         // own time for a statement and never past the preview's.
         let within = agentable.limits.timeout.min(PREVIEW_TIME);
-        let home = request.schema.is_none();
-        let allows = |object: &tabletist_db::ObjectRef| {
-            proposals.allows_resolved(object, home, crate::proposals::Operation::Update)
+        // The table as the statement or the changes name it: with no
+        // schema, the session's own, as the grant's anchor says.
+        let home = match proposal {
+            tabletist_db::proposal::Proposal::Changes(request) => request.schema.is_none(),
+            // One the grammar refuses is refused by the preview too.
+            tabletist_db::proposal::Proposal::Sql(sql) => conn
+                .dialect()
+                .and_then(|dialect| tabletist_db::proposal::sql::read(dialect, &sql.text).ok())
+                .is_none_or(|parsed| parsed.schema.is_none()),
+        };
+        // Each operation the proposal holds, granted on its own.
+        let allows = |object: &tabletist_db::ObjectRef,
+                      operation: tabletist_db::proposal::Operation| {
+            let operation = match operation {
+                tabletist_db::proposal::Operation::Insert => crate::proposals::Operation::Insert,
+                tabletist_db::proposal::Operation::Update => crate::proposals::Operation::Update,
+                tabletist_db::proposal::Operation::Delete => crate::proposals::Operation::Delete,
+            };
+            proposals.allows_resolved(object, home, operation)
         };
         let bounds = tabletist_db::proposal::Bounds {
             rows: proposals.limits.rows,
@@ -1597,7 +1613,7 @@ impl AppGateway {
                 .agent_hidden(&agentable.sources)
                 .await
                 .map_err(|_| unavailable())?;
-            tabletist_db::proposal::preview(&conn, request, &hidden, &allows, bounds)
+            tabletist_db::proposal::preview(&conn, proposal, &hidden, &allows, bounds)
                 .await
                 .map_err(refused_of)
         });

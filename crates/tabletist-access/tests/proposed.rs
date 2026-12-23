@@ -98,7 +98,8 @@ async fn a_proposal_line_is_read_strictly() {
             "{crafted}: {answer}"
         );
     }
-    // Read, then checked: both, or a statement, are refused by their code.
+    // Read, then checked: both are refused by their code; a statement goes
+    // on to the gateway, which takes none here.
     let both = propose(
         r#"{"reason":"x","sql":"UPDATE orders SET phone = NULL","changes":[{"op":"update","table":"orders","key":{"id":1},"set":{"phone":null}}]}"#,
     );
@@ -107,7 +108,7 @@ async fn a_proposal_line_is_read_strictly() {
         code::INVALID_ARGUMENTS
     );
     let sql = propose(r#"{"reason":"x","sql":"UPDATE orders SET phone = NULL WHERE id = 1"}"#);
-    assert_eq!(line(&server, &sql, 4).await["code"], code::NOT_SUPPORTED);
+    assert_eq!(line(&server, &sql, 4).await["code"], code::PROPOSALS_OFF);
 }
 
 #[tokio::test]

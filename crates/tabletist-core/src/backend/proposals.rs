@@ -143,6 +143,8 @@ struct Kept {
     created: SystemTime,
     expires: SystemTime,
     rows: u64,
+    /// Each operation, with its rows.
+    operations: Vec<(crate::proposals::Operation, u64)>,
     /// What the program called itself, for the person.
     by: Option<Claimed>,
 }
@@ -473,6 +475,12 @@ impl Actor {
             created,
             expires: created + Duration::from_secs(u64::from(limits.expiry_secs)),
             rows: held.plan.row_count() as u64,
+            operations: held
+                .plan
+                .counts()
+                .into_iter()
+                .map(|(operation, rows)| (operation_of(operation), rows as u64))
+                .collect(),
             by: match &held.by {
                 By::Program { agent, project, .. } => Some(Claimed {
                     agent: agent.clone(),
@@ -577,7 +585,10 @@ impl Actor {
             created_at: rfc3339(kept.created),
             expires_at: rfc3339(kept.expires),
             impact: Impact {
-                operation: "update".to_owned(),
+                operation: match kept.operations.as_slice() {
+                    [(operation, _)] => operation.key().to_owned(),
+                    _ => "mixed".to_owned(),
+                },
                 rows: kept.rows,
             },
             outcome,
@@ -1025,7 +1036,7 @@ fn card(entry: &crate::proposals::store::Entry<Held>, kept: &Kept) -> Option<Car
         connection_name: kept.connection.clone(),
         environment: kept.served.environment.clone(),
         table: kept.table.clone(),
-        operation: crate::proposals::Operation::Update,
+        operations: kept.operations.clone(),
         rows: kept.rows,
         status: entry.status,
         outcome: entry.outcome.clone(),
@@ -1036,10 +1047,37 @@ fn card(entry: &crate::proposals::store::Entry<Held>, kept: &Kept) -> Option<Car
     })
 }
 
+/// The grant's word for a plan's operation.
+fn operation_of(operation: plan::Operation) -> crate::proposals::Operation {
+    match operation {
+        plan::Operation::Insert => crate::proposals::Operation::Insert,
+        plan::Operation::Update => crate::proposals::Operation::Update,
+        plan::Operation::Delete => crate::proposals::Operation::Delete,
+    }
+}
+
 /// The person's copy of `held`'s plan.
 fn reviewed(card: Card, held: &Held) -> Review {
     let plan = &held.plan;
     let seen = plan.seen();
+    // Updated and deleted rows as read, then inserted rows, as the plan's
+    // changes run.
+    let rows: Vec<review::Row> = plan
+        .rows
+        .iter()
+        .zip(&plan.after)
+        .zip(&plan.changes)
+        .map(|((before, after), change)| review::Row {
+            operation: operation_of(change.operation()),
+            before: Some(before.clone()),
+            after: after.clone(),
+        })
+        .chain(plan.inserted.iter().map(|row| review::Row {
+            operation: crate::proposals::Operation::Insert,
+            before: None,
+            after: Some(row.clone()),
+        }))
+        .collect();
     let columns = plan
         .columns
         .iter()
@@ -1047,43 +1085,47 @@ fn reviewed(card: Card, held: &Held) -> Review {
         .map(|(at, column)| review::Column {
             name: column.name.clone(),
             key: plan.key.contains(&column.name),
-            changed: plan
-                .rows
-                .iter()
-                .zip(&plan.after)
-                .any(|(before, after)| before.get(at) != after.get(at)),
+            changed: rows.iter().any(|row| {
+                row.before.as_ref().and_then(|cells| cells.get(at))
+                    != row.after.as_ref().and_then(|cells| cells.get(at))
+            }),
         })
         .collect();
-    let rows = plan
-        .rows
-        .iter()
-        .zip(&plan.after)
-        .map(|(before, after)| review::Row {
-            before: before.clone(),
-            after: after.clone(),
-        })
-        .collect();
-    let value = |scalar: &plan::Scalar| match scalar {
-        plan::Scalar::Null => tabletist_db::Value::Null,
-        plan::Scalar::Int(number) => tabletist_db::Value::Int(*number),
-        plan::Scalar::Text(text) => tabletist_db::Value::Text(text.as_str().into()),
-    };
     let pairs = |pairs: &[(String, plan::Scalar)]| {
         pairs
             .iter()
-            .map(|(column, scalar)| (column.clone(), value(scalar)))
+            .map(|(column, scalar)| (column.clone(), scalar.value()))
             .collect()
     };
     let sent = plan
         .changes
         .iter()
         .map(|change| match change {
-            plan::Change::Update { key, set } => review::Sent {
+            plan::Change::Update { key, set } => review::Sent::Update {
                 key: pairs(key),
                 set: pairs(set),
             },
+            plan::Change::Delete { key } => review::Sent::Delete { key: pairs(key) },
+            plan::Change::Insert { values } => review::Sent::Insert {
+                values: pairs(values),
+            },
         })
         .collect();
+    let sql = match &plan.source {
+        plan::Source::Changes => None,
+        plan::Source::Sql {
+            text,
+            params,
+            columns,
+        } => Some(review::AsSent {
+            text: text.clone(),
+            params: params
+                .iter()
+                .zip(columns)
+                .map(|(value, columns)| (value.value(), columns.clone()))
+                .collect(),
+        }),
+    };
     let statements = &plan.statements;
     let of = |step: review::Step, sql: &tabletist_db::Sql| review::Statement {
         step,
@@ -1111,8 +1153,24 @@ fn reviewed(card: Card, held: &Held) -> Review {
             .iter()
             .map(|sql| of(review::Step::Check, sql)),
     );
-    ordered.push(of(review::Step::Check, &statements.size));
-    ordered.push(of(review::Step::Reread, &statements.reread));
+    ordered.extend(
+        statements
+            .size
+            .iter()
+            .map(|sql| of(review::Step::Check, sql)),
+    );
+    ordered.extend(
+        statements
+            .reread
+            .iter()
+            .map(|sql| of(review::Step::Reread, sql)),
+    );
+    ordered.extend(
+        statements
+            .absent
+            .iter()
+            .map(|sql| of(review::Step::Absent, sql)),
+    );
     ordered.extend(
         statements
             .changes
@@ -1137,6 +1195,7 @@ fn reviewed(card: Card, held: &Held) -> Review {
         columns,
         rows,
         sent,
+        sql,
         statements: ordered,
     }
 }

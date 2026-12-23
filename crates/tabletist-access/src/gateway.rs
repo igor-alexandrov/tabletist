@@ -122,7 +122,7 @@ pub trait Gateway: Send + Sync + 'static {
         std::future::ready(Err(Failure::Unavailable))
     }
 
-    /// Previews `request`, a program's proposal on the connection `listed`
+    /// Previews `proposal`, a program's proposal on the connection `listed`
     /// names, made by `by` for `reason`, and holds it for the person to
     /// approve or reject in the app. Nothing is written: no request ever
     /// writes, and no request approves. Answers where it stands
@@ -132,11 +132,11 @@ pub trait Gateway: Send + Sync + 'static {
         &self,
         listed: &Listed,
         reason: &str,
-        request: &tabletist_db::proposal::Request,
+        proposal: &tabletist_db::proposal::Proposal,
         by: &crate::proposals::By,
         stop: &CancellationToken,
     ) -> impl Future<Output = Result<crate::proposed::ProposalStatus, crate::Refused>> + Send {
-        let _ = (listed, reason, request, by, stop);
+        let _ = (listed, reason, proposal, by, stop);
         std::future::ready(Err(crate::Refused::new(
             crate::code::PROPOSALS_OFF,
             "Programs may not propose changes on this connection.",

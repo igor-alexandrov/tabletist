@@ -20,7 +20,7 @@ use tabletist_db::Value;
 
 use crate::i18n::{Msgid, gettext, msgid, ngettext};
 use crate::model::{APPROVE_ARMS_AFTER, Action, ConnTabId, ProposalsShown};
-use crate::proposals::review::{Card, Review, Step};
+use crate::proposals::review::{Card, Review, Sent, Step};
 use crate::theme::{Look, Palette};
 use crate::typography::{Text, TextRole};
 use crate::ui::{focus, states, widgets};
@@ -88,7 +88,18 @@ impl Style<'_> {
 /// How the inbox and the review name an operation.
 fn operation_words(card: &Card, style: &Style<'_>) -> String {
     let table = crate::format::review_qualified(&card.table.schema, &card.table.name);
-    match card.operation {
+    let [(operation, _)] = card.operations.as_slice() else {
+        // Inserts, updates and deletes together, in one transaction.
+        return ngettext(
+            style.locale,
+            "Change {n} row in {table}",
+            "Change {n} rows in {table}",
+            card.rows,
+        )
+        .replace("{n}", &card.rows.to_string())
+        .replace("{table}", &table);
+    };
+    match operation {
         crate::proposals::Operation::Update => ngettext(
             style.locale,
             "Update {n} row in {table}",
@@ -587,11 +598,25 @@ fn build_blocks(
         0.0,
         4.0,
     );
-    let operation = match card.operation {
-        crate::proposals::Operation::Insert => style.t(msgid("Insert")),
-        crate::proposals::Operation::Update => style.t(msgid("Update")),
-        crate::proposals::Operation::Delete => style.t(msgid("Delete")),
-    };
+    let operation = card
+        .operations
+        .iter()
+        .map(|(operation, rows)| {
+            let words = match operation {
+                crate::proposals::Operation::Insert => {
+                    ngettext(locale, "Insert {n} row", "Insert {n} rows", *rows)
+                }
+                crate::proposals::Operation::Update => {
+                    ngettext(locale, "Update {n} row", "Update {n} rows", *rows)
+                }
+                crate::proposals::Operation::Delete => {
+                    ngettext(locale, "Delete {n} row", "Delete {n} rows", *rows)
+                }
+            };
+            words.replace("{n}", &rows.to_string())
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
     push_text(
         &mut blocks,
         ctx,
@@ -667,29 +692,7 @@ fn build_blocks(
         20.0,
     );
     // As sent.
-    push_text(
-        &mut blocks,
-        ctx,
-        width,
-        heading(&style.t(msgid("As sent: a structured change"))),
-        0.0,
-        8.0,
-    );
-    for (at, sent) in review.sent.iter().enumerate() {
-        let line = Text::new(look).add(secondary, &format!("{}.  ", at + 1), palette.secondary);
-        let phrase = style.t(msgid("the row where {key}, set {changes}"));
-        let line = phrase_into(
-            line,
-            &phrase,
-            (secondary, palette.secondary),
-            &["{key}", "{changes}"],
-            |line, holder| match holder {
-                0 => pairs(line, look, palette, code, &sent.key, " = "),
-                _ => pairs(line, look, palette, code, &sent.set, " ← "),
-            },
-        );
-        push_text(&mut blocks, ctx, width, line, 0.0, 6.0);
-    }
+    as_sent(&mut blocks, ctx, width, review, style);
     blocks_gap(&mut blocks, 14.0);
     // Rows.
     let count = review.rows.len();
@@ -713,9 +716,12 @@ fn build_blocks(
         10.0,
     );
     for (at, row) in review.rows.iter().enumerate() {
-        let title = style
-            .t(msgid("Row {n}"))
-            .replace("{n}", &(at + 1).to_string());
+        let title = match row.operation {
+            crate::proposals::Operation::Update => style.t(msgid("Row {n}, updated")),
+            crate::proposals::Operation::Delete => style.t(msgid("Row {n}, deleted")),
+            crate::proposals::Operation::Insert => style.t(msgid("Row {n}, inserted")),
+        }
+        .replace("{n}", &(at + 1).to_string());
         push_text(
             &mut blocks,
             ctx,
@@ -725,20 +731,33 @@ fn build_blocks(
             4.0,
         );
         for (column_at, column) in review.columns.iter().enumerate() {
-            let before = row.before.get(column_at).unwrap_or(&Value::Null);
-            let after = row.after.get(column_at).unwrap_or(&Value::Null);
-            let differs = before != after;
+            let cell = |cells: &Option<Vec<Value>>| {
+                cells
+                    .as_ref()
+                    .and_then(|cells| cells.get(column_at))
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            };
+            let (before, after) = (cell(&row.before), cell(&row.after));
+            let (before, after) = (&before, &after);
             let mut name = crate::format::review_ident(&column.name);
             if column.key {
                 name = style.t(msgid("{column} (key)")).replace("{column}", &name);
             }
             // Changed by words as well as by colour.
-            let (phrase, color) = match differs {
-                true => (
+            let (phrase, color) = match (row.operation, before != after) {
+                (crate::proposals::Operation::Delete, _) => (
+                    style.t(msgid("{column}:  {before}  (deleted)")),
+                    palette.warning,
+                ),
+                (crate::proposals::Operation::Insert, _) => {
+                    (style.t(msgid("{column}:  {after}  (new)")), palette.warning)
+                }
+                (crate::proposals::Operation::Update, true) => (
                     style.t(msgid("{column}:  {before}  →  changes to  {after}")),
                     palette.warning,
                 ),
-                false => (
+                (crate::proposals::Operation::Update, false) => (
                     style.t(msgid("{column}:  {value}  (unchanged)")),
                     palette.dim,
                 ),
@@ -781,6 +800,7 @@ fn build_blocks(
             Step::Lock => style.t(msgid("Holds the table")),
             Step::Check => style.t(msgid("Checks the table is the one reviewed")),
             Step::Reread => style.t(msgid("Reads the rows again, to compare")),
+            Step::Absent => style.t(msgid("Finds no row with a key it inserts")),
             Step::Write => style.t(msgid("Writes a row")),
             Step::ReadBack => style.t(msgid("Reads the row back, to compare")),
         };
@@ -822,6 +842,114 @@ fn build_blocks(
         8.0,
     );
     blocks
+}
+
+/// "As sent": the statement and each of its values with the columns it
+/// stands for, or each keyed change.
+fn as_sent(
+    blocks: &mut Vec<Block>,
+    ctx: &egui::Context,
+    width: f32,
+    review: &Review,
+    style: &Style<'_>,
+) {
+    let Style { look, palette, .. } = *style;
+    let secondary = widgets::secondary(look);
+    let code = widgets::code(look);
+    let heading = |words: &str| widgets::section_label(words, look, palette);
+    if let Some(sql) = &review.sql {
+        push_text(
+            blocks,
+            ctx,
+            width,
+            heading(&style.t(msgid("As sent: one statement"))),
+            0.0,
+            8.0,
+        );
+        let intro = style.t(msgid("Exactly as the program sent it. It never runs: Tabletist reads the rows it finds and writes each by its key, below."));
+        push_text(
+            blocks,
+            ctx,
+            width,
+            Text::one(look, secondary, &intro, palette.secondary),
+            0.0,
+            6.0,
+        );
+        push_text(
+            blocks,
+            ctx,
+            width,
+            value_text(
+                look,
+                palette,
+                code,
+                &Value::Text(sql.text.as_str().into()),
+                false,
+            ),
+            16.0,
+            6.0,
+        );
+        for (at, (value, columns)) in sql.params.iter().enumerate() {
+            let phrase = style.t(msgid("Value {n}: {value}, for {columns}"));
+            let line = phrase_into(
+                Text::new(look),
+                &phrase,
+                (secondary, palette.secondary),
+                &["{n}", "{value}", "{columns}"],
+                |line, holder| match holder {
+                    0 => line.add(secondary, &(at + 1).to_string(), palette.secondary),
+                    1 => value_into(line, look, palette, code, value, true),
+                    _ => {
+                        let names: Vec<String> = columns
+                            .iter()
+                            .map(|column| crate::format::review_ident(column))
+                            .collect();
+                        line.add(code, &names.join(", "), palette.text)
+                    }
+                },
+            );
+            push_text(blocks, ctx, width, line, 16.0, 3.0);
+        }
+        return;
+    }
+    push_text(
+        blocks,
+        ctx,
+        width,
+        heading(&style.t(msgid("As sent: a structured change"))),
+        0.0,
+        8.0,
+    );
+    for (at, sent) in review.sent.iter().enumerate() {
+        let line = Text::new(look).add(secondary, &format!("{}.  ", at + 1), palette.secondary);
+        let line = match sent {
+            Sent::Update { key, set } => phrase_into(
+                line,
+                &style.t(msgid("the row where {key}, set {changes}")),
+                (secondary, palette.secondary),
+                &["{key}", "{changes}"],
+                |line, holder| match holder {
+                    0 => pairs(line, look, palette, code, key, " = "),
+                    _ => pairs(line, look, palette, code, set, " ← "),
+                },
+            ),
+            Sent::Delete { key } => phrase_into(
+                line,
+                &style.t(msgid("the row where {key}, deleted")),
+                (secondary, palette.secondary),
+                &["{key}"],
+                |line, _| pairs(line, look, palette, code, key, " = "),
+            ),
+            Sent::Insert { values } => phrase_into(
+                line,
+                &style.t(msgid("a new row: {values}")),
+                (secondary, palette.secondary),
+                &["{values}"],
+                |line, _| pairs(line, look, palette, code, values, " = "),
+            ),
+        };
+        push_text(blocks, ctx, width, line, 0.0, 6.0);
+    }
 }
 
 fn push_heading(blocks: &mut Vec<Block>, ctx: &egui::Context, width: f32, text: Text) {

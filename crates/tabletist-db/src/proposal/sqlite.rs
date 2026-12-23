@@ -197,6 +197,7 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
     }
     let table = text(rows(0).first().and_then(|row| row.get(1))).unwrap_or_default();
     let mut refuse_set = Vec::new();
+    let mut refuse_delete = None;
     for row in rows(6) {
         let to_table = text(row.get(3)).unwrap_or_default();
         let on_update = text(row.get(6)).unwrap_or_default();
@@ -204,6 +205,14 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
             on_update.to_ascii_uppercase().as_str(),
             "NO ACTION" | "RESTRICT"
         );
+        let on_delete = text(row.get(7)).unwrap_or_default();
+        let deletes = !matches!(
+            on_delete.to_ascii_uppercase().as_str(),
+            "NO ACTION" | "RESTRICT"
+        );
+        if to_table.eq_ignore_ascii_case(table) && deletes {
+            refuse_delete = Some("a reference deletes or changes other rows");
+        }
         if to_table.eq_ignore_ascii_case(table) && acts {
             // A reference names the key where it names no column.
             match text(row.get(5)) {
@@ -231,9 +240,21 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
             ));
         }
     }
+    // AUTOINCREMENT keeps the table's counter in `sqlite_sequence`, which
+    // an insert writes too.
+    let definition = text(rows(0).first().and_then(|row| row.get(4)))
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let refuse_insert = crate::sql::words(crate::Dialect::Sqlite, &definition)
+        .iter()
+        .any(|word| word.eq_ignore_ascii_case("AUTOINCREMENT"))
+        .then_some("an AUTOINCREMENT counter is written with an insert");
     Ok(Facts {
         columns,
         key,
         refuse_set,
+        refuse_delete,
+        refuse_insert,
+        refuse_operation: Vec::new(),
     })
 }

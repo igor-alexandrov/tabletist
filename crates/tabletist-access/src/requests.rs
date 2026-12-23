@@ -170,10 +170,14 @@ async fn propose<G: Gateway>(
     let listed = operations::find(gateway, &asked.connection)
         .map_err(|_| unknown_connection(&asked.connection))?;
     note.connection = Some((listed.id.clone(), listed.name.clone()));
-    let crate::proposed::Checked::Changes { reason, request } = asked.proposal.check()?;
-    note.rows = Some(request.changes.len() as u64);
+    let crate::proposed::Checked { reason, proposal } = asked.proposal.check()?;
+    // A statement's rows are counted by the preview, not here.
+    note.rows = match &proposal {
+        tabletist_db::proposal::Proposal::Changes(request) => Some(request.changes.len() as u64),
+        tabletist_db::proposal::Proposal::Sql(_) => None,
+    };
     let proposal = gateway
-        .propose(&listed, &reason, &request, by, stop.token())
+        .propose(&listed, &reason, &proposal, by, stop.token())
         .await?;
     Ok(Response::Proposal { proposal })
 }

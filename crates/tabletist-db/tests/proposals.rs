@@ -15,8 +15,8 @@ use std::time::Duration;
 use mysql_async::prelude::Queryable;
 use tabletist_db::agent::{Sources, Tables};
 use tabletist_db::proposal::{
-    Admission, Applied, Bounds, Change, Failure, HookAction, Hooks, Refused, Request, Scalar, Step,
-    apply, preview,
+    Admission, Applied, Bounds, Change, Failure, HookAction, Hooks, Operation, Proposal, Refused,
+    Request, Scalar, Step, apply, preview,
 };
 use tabletist_db::{Access, ConnectSpec, Connection, HostKeys, ObjectRef, TlsMode};
 use tokio::sync::{Notify, OnceCell};
@@ -264,7 +264,7 @@ const BOUNDS: Bounds = Bounds {
     bytes: 256 * 1024,
 };
 
-fn any_table(_: &ObjectRef) -> bool {
+fn any_table(_: &ObjectRef, _: Operation) -> bool {
     true
 }
 
@@ -303,7 +303,14 @@ async fn previewed(
         .agent_hidden(&Sources::person(Tables::All, Vec::new()))
         .await
         .unwrap();
-    preview(&conn, request, &hidden, &any_table, BOUNDS).await
+    preview(
+        &conn,
+        &Proposal::Changes(request.clone()),
+        &hidden,
+        &any_table,
+        BOUNDS,
+    )
+    .await
 }
 
 async fn applied(server: &Server, plan: &tabletist_db::proposal::ChangePlan) -> Applied {
@@ -596,7 +603,7 @@ async fn the_grant_and_the_guards_are_asked_of_the_name_the_catalog_gives() {
         let conn = server.connect(Access::ReadOnly).await;
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = Arc::clone(&asked);
-        let never = move |object: &ObjectRef| {
+        let never = move |object: &ObjectRef, _: Operation| {
             seen.lock().unwrap().push(object.clone());
             false
         };
@@ -605,9 +612,15 @@ async fn the_grant_and_the_guards_are_asked_of_the_name_the_catalog_gives() {
             .await
             .unwrap();
         assert_eq!(
-            preview(&conn, &relabel(&server, table), &hidden, &never, BOUNDS)
-                .await
-                .err(),
+            preview(
+                &conn,
+                &Proposal::Changes(relabel(&server, table)),
+                &hidden,
+                &never,
+                BOUNDS
+            )
+            .await
+            .err(),
             Some(Refused::NotAllowed(
                 "the table or the operation is not granted"
             ))
@@ -934,9 +947,15 @@ async fn a_mysql_user_who_cannot_see_triggers_or_innodb_is_told_so() {
                 .agent_hidden(&Sources::person(Tables::All, Vec::new()))
                 .await
                 .unwrap();
-            preview(&conn, &relabel(&server, table), &hidden, &any_table, BOUNDS)
-                .await
-                .err()
+            preview(
+                &conn,
+                &Proposal::Changes(relabel(&server, table)),
+                &hidden,
+                &any_table,
+                BOUNDS,
+            )
+            .await
+            .err()
         };
         assert!(
             matches!(
@@ -961,5 +980,664 @@ async fn a_mysql_user_who_cannot_see_triggers_or_innodb_is_told_so() {
             .await;
         assert_eq!(preview_as(&limited).await, None);
         admin.exec(&["DROP USER 'tt_prop_limited'@'%'"]).await;
+    }
+}
+
+// Inserts, deletes and statements as sent (batch 4).
+
+impl Admin {
+    /// Runs one statement and says whether the server took it.
+    async fn tries(&mut self, statement: &str) -> bool {
+        match self {
+            Self::Postgres(client) => client.batch_execute(statement).await.is_ok(),
+            Self::MySql(conn) => conn.query_drop(statement).await.is_ok(),
+        }
+    }
+}
+
+impl Server {
+    /// `table` made again with integer and text columns only, rows 1 to 4,
+    /// and, where `child` is given, a table referencing it with that
+    /// `ON DELETE` action and a row naming row 4.
+    async fn people(&self, admin: &mut Admin, table: &str, child: Option<&str>) {
+        let named = self.named(table);
+        let child_named = self.named(&format!("{table}_child"));
+        if self.kind == Kind::Postgres {
+            SCHEMA
+                .get_or_init(|| async {
+                    let mut own = self.admin().await;
+                    own.exec(&["CREATE SCHEMA IF NOT EXISTS proposals"]).await;
+                })
+                .await;
+        }
+        let create = match self.kind {
+            Kind::Postgres => format!(
+                "CREATE TABLE {named} (id integer PRIMARY KEY, name text NOT NULL, \
+                 email varchar(100) NOT NULL, phone text, n bigint)"
+            ),
+            Kind::MySql => format!(
+                "CREATE TABLE {named} (id INT PRIMARY KEY, name VARCHAR(100) NOT NULL, \
+                 email VARCHAR(100) NOT NULL, phone VARCHAR(100), n BIGINT) ENGINE=InnoDB"
+            ),
+        };
+        admin
+            .exec(&[
+                &self.drop_sql(&child_named),
+                &self.drop_sql(&named),
+                &create,
+                &format!(
+                    "INSERT INTO {named} VALUES \
+                     (1, 'Ada', 'ada@example.com', '+1 555 0101', 10), \
+                     (2, 'Bo', 'bo@example.com', NULL, 20), \
+                     (3, 'Chidi', 'chidi@example.com', '+1 555 0103', 30), \
+                     (4, 'Dana', 'dana@example.com', NULL, 40)"
+                ),
+            ])
+            .await;
+        if let Some(action) = child {
+            let engine = match self.kind {
+                Kind::Postgres => "",
+                Kind::MySql => " ENGINE=InnoDB",
+            };
+            admin
+                .exec(&[
+                    &format!(
+                        "CREATE TABLE {child_named} (id INT PRIMARY KEY, person_id INT, \
+                         FOREIGN KEY (person_id) REFERENCES {named} (id) ON DELETE {action}){engine}"
+                    ),
+                    &format!("INSERT INTO {child_named} VALUES (1, 4)"),
+                ])
+                .await;
+        }
+    }
+
+    /// One statement in the server's placeholders: `$n` on PostgreSQL,
+    /// each `$n` as `?` elsewhere (the values then follow the `?`).
+    fn statement(&self, text: &str, table: &str) -> String {
+        let text = text.replace("{t}", &self.target(table));
+        match self.kind {
+            Kind::Postgres => text,
+            Kind::MySql => {
+                let mut out = String::new();
+                let mut chars = text.chars().peekable();
+                while let Some(c) = chars.next() {
+                    if c == '$' {
+                        while chars.peek().is_some_and(char::is_ascii_digit) {
+                            chars.next();
+                        }
+                        out.push('?');
+                    } else {
+                        out.push(c);
+                    }
+                }
+                out
+            }
+        }
+    }
+
+    /// The table as a proposal's statement names it.
+    fn target(&self, table: &str) -> String {
+        match self.kind {
+            Kind::Postgres => format!("proposals.{table}"),
+            Kind::MySql => format!("`{table}`"),
+        }
+    }
+
+    async fn people_ready(&self, table: &str, child: Option<&str>) -> Option<Admin> {
+        let mut admin = self.admin().await;
+        self.people(&mut admin, table, child).await;
+        self.sees_metadata(&mut admin).await.then_some(admin)
+    }
+}
+
+async fn proposed(
+    server: &Server,
+    proposal: &Proposal,
+    bounds: Bounds,
+) -> Result<tabletist_db::proposal::ChangePlan, Refused> {
+    let conn = server.connect(Access::ReadOnly).await;
+    let hidden = conn
+        .agent_hidden(&Sources::person(Tables::All, Vec::new()))
+        .await
+        .unwrap();
+    preview(&conn, proposal, &hidden, &any_table, bounds).await
+}
+
+fn statement(text: String, params: Vec<Scalar>) -> Proposal {
+    Proposal::Sql(tabletist_db::proposal::SqlRequest { text, params })
+}
+
+async fn people_dump(server: &Server, admin: &mut Admin, table: &str) -> Vec<Vec<Option<String>>> {
+    admin
+        .rows(&format!(
+            "SELECT id, name, email, phone, n FROM {} ORDER BY id",
+            server.named(table)
+        ))
+        .await
+}
+
+fn ids(rows: &[Vec<Option<String>>]) -> Vec<String> {
+    rows.iter()
+        .map(|row| row[0].clone().unwrap_or_default())
+        .collect()
+}
+
+fn person(id: i64, name: &str, phone: Scalar) -> Change {
+    Change::Insert {
+        values: vec![
+            ("n".into(), Scalar::Int(id * 10)),
+            ("phone".into(), phone),
+            ("email".into(), text(&format!("{name}@example.com"))),
+            ("name".into(), text(name)),
+            ("id".into(), Scalar::Int(id)),
+        ],
+    }
+}
+
+fn gone(id: i64) -> Change {
+    Change::Delete {
+        key: vec![("id".into(), Scalar::Int(id))],
+    }
+}
+
+#[tokio::test]
+async fn one_batch_inserts_updates_and_deletes_on_every_server() {
+    for server in servers() {
+        let table = "p_batch";
+        let Some(mut admin) = server.people_ready(table, None).await else {
+            continue;
+        };
+        let proposal = Proposal::Changes(server.request(
+            table,
+            vec![
+                person(11, "eleven", Scalar::Null),
+                gone(3),
+                update(2, &[("phone", text("+1 555 0102"))]),
+                person(10, "ten", text("+1 555 0110")),
+            ],
+        ));
+        let before = people_dump(&server, &mut admin, table).await;
+        let plan = proposed(&server, &proposal, BOUNDS).await.unwrap();
+        assert_eq!(people_dump(&server, &mut admin, table).await, before);
+        assert_eq!(plan.row_count(), 4);
+        assert!(plan.statements.absent.is_some());
+        assert_eq!(
+            applied(&server, &plan).await,
+            Applied::Committed { rows: 4 },
+            "{:?}",
+            server.kind
+        );
+        let after = people_dump(&server, &mut admin, table).await;
+        assert_eq!(ids(&after), ["1", "2", "4", "10", "11"]);
+        assert_eq!(after[0], before[0]);
+        assert_eq!(after[1][3].as_deref(), Some("+1 555 0102"));
+        assert_eq!(after[1][4], before[1][4]);
+        assert_eq!(after[3][1].as_deref(), Some("ten"));
+        assert_eq!(after[3][4].as_deref(), Some("100"));
+        assert_eq!(after[4][3], None);
+        // Written once: the plan again is stale.
+        assert_eq!(
+            applied(&server, &plan).await,
+            Applied::Stale { table: false }
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_statement_writes_exactly_the_rows_its_condition_finds() {
+    for server in servers() {
+        let table = "p_where";
+        let Some(mut admin) = server.people_ready(table, None).await else {
+            continue;
+        };
+        // PostgreSQL uses $1 twice; the other servers send it twice.
+        let (text, params) = match server.kind {
+            Kind::Postgres => (
+                "UPDATE {t} SET phone = $1 WHERE (n BETWEEN $2 AND $3 OR name = $4) AND (phone IS NULL OR phone <> $1)",
+                vec![
+                    text("+1 555 0000"),
+                    Scalar::Int(15),
+                    Scalar::Int(35),
+                    text("Dana"),
+                ],
+            ),
+            Kind::MySql => (
+                "UPDATE {t} SET phone = $1 WHERE (n BETWEEN $2 AND $3 OR name = $4) AND (phone IS NULL OR phone <> $5)",
+                vec![
+                    text("+1 555 0000"),
+                    Scalar::Int(15),
+                    Scalar::Int(35),
+                    text("Dana"),
+                    text("+1 555 0000"),
+                ],
+            ),
+        };
+        let proposal = statement(server.statement(text, table), params);
+        let plan = proposed(&server, &proposal, BOUNDS).await.unwrap();
+        // 2 (n 20), 3 (n 30) and 4 (Dana): each read whole.
+        assert_eq!(plan.rows.len(), 3, "{:?}", server.kind);
+        let before = people_dump(&server, &mut admin, table).await;
+        assert_eq!(
+            applied(&server, &plan).await,
+            Applied::Committed { rows: 3 },
+            "{:?}",
+            server.kind
+        );
+        let after = people_dump(&server, &mut admin, table).await;
+        assert_eq!(after[0], before[0]);
+        for row in &after[1..] {
+            assert_eq!(row[3].as_deref(), Some("+1 555 0000"));
+        }
+        // An IN list deletes its rows, by key.
+        let proposal = statement(
+            server.statement("DELETE FROM {t} WHERE id IN ($1, $2) AND n >= $3", table),
+            vec![Scalar::Int(1), Scalar::Int(2), Scalar::Int(15)],
+        );
+        let plan = proposed(&server, &proposal, BOUNDS).await.unwrap();
+        assert_eq!(plan.rows.len(), 1);
+        assert_eq!(
+            applied(&server, &plan).await,
+            Applied::Committed { rows: 1 }
+        );
+        assert_eq!(
+            ids(&people_dump(&server, &mut admin, table).await),
+            ["1", "3", "4"]
+        );
+    }
+}
+
+#[tokio::test]
+async fn another_row_in_the_condition_since_the_preview_is_stale() {
+    for server in servers() {
+        for change in [
+            // A row comes in.
+            "UPDATE {t} SET n = 25 WHERE id = 1",
+            // Another row takes one's place: the same count.
+            "UPDATE {t} SET n = 25 WHERE id = 1; UPDATE {t} SET n = 99 WHERE id = 2",
+            // A new row.
+            "INSERT INTO {t} VALUES (9, 'Nine', 'nine@example.com', NULL, 21)",
+        ] {
+            let table = "p_moved";
+            let Some(mut admin) = server.people_ready(table, None).await else {
+                continue;
+            };
+            let proposal = statement(
+                server.statement(
+                    "UPDATE {t} SET phone = NULL WHERE n BETWEEN $1 AND $2",
+                    table,
+                ),
+                vec![Scalar::Int(15), Scalar::Int(35)],
+            );
+            let plan = proposed(&server, &proposal, BOUNDS).await.unwrap();
+            assert_eq!(plan.rows.len(), 2);
+            let statements: Vec<String> = change
+                .split("; ")
+                .map(|part| part.replace("{t}", &server.named(table)))
+                .collect();
+            let statements: Vec<&str> = statements.iter().map(String::as_str).collect();
+            admin.exec(&statements).await;
+            let before = people_dump(&server, &mut admin, table).await;
+            assert_eq!(
+                applied(&server, &plan).await,
+                Applied::Stale { table: false },
+                "{:?} {change}",
+                server.kind
+            );
+            assert_eq!(people_dump(&server, &mut admin, table).await, before);
+        }
+    }
+}
+
+#[tokio::test]
+async fn once_the_rows_are_read_under_the_lock_no_writer_moves_into_them() {
+    for server in servers() {
+        let table = "p_race";
+        let Some(mut admin) = server.people_ready(table, None).await else {
+            continue;
+        };
+        let proposal = statement(
+            server.statement("DELETE FROM {t} WHERE n > $1", table),
+            vec![Scalar::Int(25)],
+        );
+        let plan = proposed(&server, &proposal, BOUNDS).await.unwrap();
+        // An insert of a matching row, and of the key an insert names,
+        // each tried while the write holds its rows.
+        let url = server.url.clone();
+        let kind = server.kind;
+        let named = server.named(table);
+        let held = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&held);
+        let hooks = Hooks::new(move |step| {
+            let (url, named, seen) = (url.clone(), named.clone(), Arc::clone(&seen));
+            Box::pin(async move {
+                if step == Step::Reread {
+                    let racer = Server { kind, url };
+                    let mut admin = racer.admin().await;
+                    let wait = match kind {
+                        Kind::Postgres => "SET lock_timeout = '500ms'",
+                        Kind::MySql => "SET SESSION innodb_lock_wait_timeout = 1",
+                    };
+                    admin.exec(&[wait]).await;
+                    let took = admin
+                        .tries(&format!(
+                            "INSERT INTO {named} VALUES (9, 'Nine', 'nine@example.com', NULL, 99)"
+                        ))
+                        .await;
+                    seen.lock().unwrap().push(took);
+                }
+                HookAction::Go
+            })
+        });
+        let conn = server.connect(Access::Writable).await;
+        assert_eq!(
+            apply(&conn, &plan, &|_| true, &hooks).await,
+            Applied::Committed { rows: 2 },
+            "{:?}",
+            server.kind
+        );
+        assert_eq!(*held.lock().unwrap(), [false], "{:?}", server.kind);
+        assert_eq!(
+            ids(&people_dump(&server, &mut admin, table).await),
+            ["1", "2"]
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_insert_whose_key_is_taken_writes_nothing() {
+    for server in servers() {
+        let table = "p_taken";
+        let Some(mut admin) = server.people_ready(table, None).await else {
+            continue;
+        };
+        let insert = |id: i64| {
+            statement(
+                server.statement(
+                    "INSERT INTO {t} (id, name, email, phone, n) VALUES ($1, $2, $3, NULL, $4)",
+                    table,
+                ),
+                vec![
+                    Scalar::Int(id),
+                    text("New"),
+                    text("new@example.com"),
+                    Scalar::Int(1),
+                ],
+            )
+        };
+        assert_eq!(
+            proposed(&server, &insert(2), BOUNDS).await.err(),
+            Some(Refused::NotAllowed(
+                "a row of a key it inserts is there already"
+            ))
+        );
+        let plan = proposed(&server, &insert(7), BOUNDS).await.unwrap();
+        admin
+            .exec(&[&format!(
+                "INSERT INTO {} VALUES (7, 'Other', 'o@example.com', NULL, 7)",
+                server.named(table)
+            )])
+            .await;
+        let before = people_dump(&server, &mut admin, table).await;
+        assert_eq!(
+            applied(&server, &plan).await,
+            Applied::Stale { table: false }
+        );
+        assert_eq!(people_dump(&server, &mut admin, table).await, before);
+    }
+}
+
+#[tokio::test]
+async fn a_reference_decides_what_a_delete_may_do() {
+    for server in servers() {
+        // Another table's rows would change: refused before anything runs.
+        for action in ["CASCADE", "SET NULL"] {
+            let table = "p_ref";
+            if server.people_ready(table, Some(action)).await.is_none() {
+                continue;
+            }
+            assert_eq!(
+                proposed(
+                    &server,
+                    &Proposal::Changes(server.request(table, vec![gone(1)])),
+                    BOUNDS
+                )
+                .await
+                .err(),
+                Some(Refused::SideEffects(
+                    "a reference deletes or changes other rows"
+                )),
+                "{:?} {action}",
+                server.kind
+            );
+        }
+        // One that can only refuse: the row it names fails the write, which
+        // rolls back whole.
+        let table = "p_ref";
+        let Some(mut admin) = server.people_ready(table, Some("RESTRICT")).await else {
+            continue;
+        };
+        let plan = proposed(
+            &server,
+            &Proposal::Changes(server.request(table, vec![gone(1), gone(4)])),
+            BOUNDS,
+        )
+        .await
+        .unwrap();
+        let before = people_dump(&server, &mut admin, table).await;
+        assert!(
+            matches!(
+                applied(&server, &plan).await,
+                Applied::Failed(Failure::Database(_))
+            ),
+            "{:?}",
+            server.kind
+        );
+        assert_eq!(people_dump(&server, &mut admin, table).await, before);
+    }
+}
+
+#[tokio::test]
+async fn what_a_statement_may_not_do_on_a_server_is_refused() {
+    for server in servers() {
+        let table = "p_refuse";
+        let Some(mut admin) = server.people_ready(table, None).await else {
+            continue;
+        };
+        // A value used many times counts each time against the bytes,
+        // before the server is asked anything.
+        let long = "x".repeat(400);
+        let (text_of, params) = match server.kind {
+            Kind::Postgres => (
+                "UPDATE {t} SET phone = $1 WHERE name = $1 OR email = $1 OR phone = $1",
+                vec![text(&long)],
+            ),
+            Kind::MySql => (
+                "UPDATE {t} SET phone = $1 WHERE name = $2 OR email = $3 OR phone = $4",
+                vec![text(&long), text(&long), text(&long), text(&long)],
+            ),
+        };
+        let small = Bounds {
+            bytes: 1000,
+            ..BOUNDS
+        };
+        assert_eq!(
+            proposed(
+                &server,
+                &statement(server.statement(text_of, table), params),
+                small
+            )
+            .await
+            .err(),
+            Some(Refused::TooLarge),
+            "{:?}",
+            server.kind
+        );
+        // A typed NULL: compares with nothing, and is bound by the column.
+        let proposal = statement(
+            server.statement(
+                "UPDATE {t} SET phone = $1 WHERE id = $2 AND (phone IS NULL OR phone = $3)",
+                table,
+            ),
+            vec![Scalar::Null, Scalar::Int(2), Scalar::Null],
+        );
+        let plan = proposed(&server, &proposal, BOUNDS).await.unwrap();
+        assert_eq!(
+            applied(&server, &plan).await,
+            Applied::Committed { rows: 1 }
+        );
+        // The key, a column of another kind, a literal, a second statement.
+        for (text_of, params) in [
+            (
+                "UPDATE {t} SET id = $1 WHERE id = $2",
+                vec![Scalar::Int(9), Scalar::Int(1)],
+            ),
+            (
+                "UPDATE {t} SET n = $1 WHERE id = $2",
+                vec![text("x"), Scalar::Int(1)],
+            ),
+            ("UPDATE {t} SET n = 1 WHERE id = $1", vec![Scalar::Int(1)]),
+            (
+                "DELETE FROM {t} WHERE id = $1; DELETE FROM {t} WHERE id = $2",
+                vec![Scalar::Int(1), Scalar::Int(2)],
+            ),
+            (
+                "INSERT INTO {t} (id, name, email, phone) VALUES ($1, $2, $3, NULL)",
+                vec![Scalar::Int(9), text("a"), text("b")],
+            ),
+        ] {
+            assert!(
+                matches!(
+                    proposed(
+                        &server,
+                        &statement(server.statement(text_of, table), params),
+                        BOUNDS
+                    )
+                    .await,
+                    Err(Refused::NotAllowed(_))
+                ),
+                "{:?} {text_of}",
+                server.kind
+            );
+        }
+        if server.kind == Kind::Postgres {
+            // `$1` for an integer and a text column at once.
+            assert_eq!(
+                proposed(
+                    &server,
+                    &statement(
+                        server.statement("UPDATE {t} SET phone = $1 WHERE n = $1", table),
+                        vec![Scalar::Null],
+                    ),
+                    BOUNDS
+                )
+                .await
+                .err(),
+                Some(Refused::NotAllowed(
+                    "a placeholder stands for columns of different kinds"
+                ))
+            );
+            // `user` unquoted is the session's user, not a column.
+            assert!(
+                proposed(
+                    &server,
+                    &statement(
+                        server.statement("DELETE FROM {t} WHERE user = $1", table),
+                        vec![text("x")],
+                    ),
+                    BOUNDS
+                )
+                .await
+                .is_err()
+            );
+        }
+        let _ = &mut admin;
+    }
+}
+
+#[tokio::test]
+async fn an_auto_increment_table_takes_updates_but_no_insert() {
+    for server in servers() {
+        if server.kind != Kind::MySql {
+            continue;
+        }
+        let mut admin = server.admin().await;
+        if !server.sees_metadata(&mut admin).await {
+            continue;
+        }
+        admin
+            .exec(&[
+                "DROP TABLE IF EXISTS p_counted",
+                "CREATE TABLE p_counted (id INT AUTO_INCREMENT PRIMARY KEY, note VARCHAR(20)) ENGINE=InnoDB",
+                "INSERT INTO p_counted VALUES (1, 'one')",
+            ])
+            .await;
+        let insert = statement(
+            "INSERT INTO p_counted (id, note) VALUES (?, ?)".into(),
+            vec![Scalar::Int(5), text("five")],
+        );
+        assert_eq!(
+            proposed(&server, &insert, BOUNDS).await.err(),
+            Some(Refused::SideEffects(
+                "an auto-increment counter moves with an insert, and a rollback keeps it moved"
+            ))
+        );
+        let update = statement(
+            "UPDATE p_counted SET note = ? WHERE id = ?".into(),
+            vec![text("uno"), Scalar::Int(1)],
+        );
+        assert!(proposed(&server, &update, BOUNDS).await.is_ok());
+    }
+}
+
+#[tokio::test]
+async fn a_statements_rollback_and_lost_commit_on_every_server() {
+    for server in servers() {
+        let table = "p_lost";
+        let Some(mut admin) = server.people_ready(table, None).await else {
+            continue;
+        };
+        let proposal = statement(
+            server.statement(
+                "INSERT INTO {t} (id, name, email, phone, n) VALUES ($1, $2, $3, NULL, $4), ($5, $6, $7, NULL, $8)",
+                table,
+            ),
+            vec![
+                Scalar::Int(20),
+                text("Twenty"),
+                text("t@example.com"),
+                Scalar::Int(20),
+                Scalar::Int(21),
+                text("Twenty-one"),
+                text("t1@example.com"),
+                Scalar::Int(21),
+            ],
+        );
+        let plan = proposed(&server, &proposal, BOUNDS).await.unwrap();
+        let before = people_dump(&server, &mut admin, table).await;
+        let conn = server.connect(Access::Writable).await;
+        assert_eq!(
+            apply(
+                &conn,
+                &plan,
+                &|admission| admission != Admission::Commit,
+                &Hooks::default()
+            )
+            .await,
+            Applied::NotAdmitted
+        );
+        assert_eq!(people_dump(&server, &mut admin, table).await, before);
+        let conn = server.connect(Access::Writable).await;
+        let hooks = Hooks::new(|step| {
+            Box::pin(async move {
+                match step {
+                    Step::Committing => HookAction::LoseCommitAnswer,
+                    Step::Locked | Step::Reread | Step::Changed => HookAction::Go,
+                }
+            })
+        });
+        assert_eq!(
+            apply(&conn, &plan, &|_| true, &hooks).await,
+            Applied::Uncertain
+        );
     }
 }

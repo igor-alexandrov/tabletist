@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use tabletist_db::proposal::{Change, MAX_CHANGES, Request, Scalar};
+use tabletist_db::proposal::{Change, MAX_CHANGES, Proposal, Request, Scalar, SqlRequest, sql};
 
 use crate::refusal::{Refused, code};
 
@@ -43,8 +43,7 @@ pub struct ProposalAsked {
 }
 
 /// What a program proposes: keyed changes (`changes`), or one statement
-/// with its values (`sql` and `params`, which this version does not take
-/// yet). One of the two, never both.
+/// with its values (`sql` and `params`). One of the two, never both.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Proposed {
@@ -65,6 +64,7 @@ impl std::fmt::Debug for Proposed {
         f.debug_struct("Proposed")
             .field("changes", &self.changes.as_ref().map(Vec::len))
             .field("sql", &self.sql.is_some())
+            .field("params", &self.params.as_ref().map(Vec::len))
             .finish_non_exhaustive()
     }
 }
@@ -82,6 +82,20 @@ pub enum StructuredChange {
         key: serde_json::Map<String, Json>,
         set: serde_json::Map<String, Json>,
     },
+    /// The row whose primary key is `key`, taken away.
+    Delete {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema: Option<String>,
+        table: String,
+        key: serde_json::Map<String, Json>,
+    },
+    /// A row of `values`, which name every column of the table.
+    Insert {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema: Option<String>,
+        table: String,
+        values: serde_json::Map<String, Json>,
+    },
 }
 
 impl std::fmt::Debug for StructuredChange {
@@ -92,14 +106,33 @@ impl std::fmt::Debug for StructuredChange {
                 .field("key", &key.len())
                 .field("set", &set.len())
                 .finish_non_exhaustive(),
+            Self::Delete { key, .. } => f
+                .debug_struct("Delete")
+                .field("key", &key.len())
+                .finish_non_exhaustive(),
+            Self::Insert { values, .. } => f
+                .debug_struct("Insert")
+                .field("values", &values.len())
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+impl StructuredChange {
+    fn target(&self) -> (&Option<String>, &String) {
+        match self {
+            Self::Update { schema, table, .. }
+            | Self::Delete { schema, table, .. }
+            | Self::Insert { schema, table, .. } => (schema, table),
         }
     }
 }
 
 /// A proposal as checked: what the app previews.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Checked {
-    Changes { reason: String, request: Request },
+pub struct Checked {
+    pub reason: String,
+    pub proposal: Proposal,
 }
 
 fn invalid(message: &str) -> Refused {
@@ -121,8 +154,10 @@ pub fn read_proposed(bytes: &[u8]) -> Result<Proposed, Refused> {
     }
     serde_json::from_slice(bytes).map_err(|_| {
         invalid(
-            "The proposal is one JSON object: \"reason\", and \"changes\", a list of \
-             {\"op\": \"update\", \"table\", \"key\", \"set\"} with an optional \"schema\". \
+            "The proposal is one JSON object: \"reason\", and either \"changes\", a list of \
+             {\"op\": \"update\", \"table\", \"key\", \"set\"}, {\"op\": \"delete\", \"table\", \
+             \"key\"} or {\"op\": \"insert\", \"table\", \"values\"}, each with an optional \
+             \"schema\"; or \"sql\", one statement, with \"params\", a list of its values. \
              Nothing else.",
         )
     })
@@ -144,12 +179,11 @@ impl Proposed {
         }
         let changes = match (&self.changes, &self.sql, &self.params) {
             (Some(changes), None, None) => changes,
-            (None, Some(_), _) => {
-                return Err(Refused::new(
-                    code::NOT_SUPPORTED,
-                    "A proposal of a statement is not taken by this version: propose keyed \
-                     changes (\"changes\").",
-                ));
+            (None, Some(text), params) => {
+                return Ok(Checked {
+                    reason: self.reason.clone(),
+                    proposal: Proposal::Sql(statement(text, params.as_deref())?),
+                });
             }
             (Some(_), Some(_), _) | (Some(_), None, Some(_)) | (None, None, Some(_)) => {
                 return Err(invalid(
@@ -157,7 +191,7 @@ impl Proposed {
                 ));
             }
             (None, None, None) => {
-                return Err(invalid("A proposal has \"changes\"."));
+                return Err(invalid("A proposal has \"changes\" or \"sql\"."));
             }
         };
         if changes.is_empty() {
@@ -171,13 +205,14 @@ impl Proposed {
         }
         let mut named: Option<(&Option<String>, &String)> = None;
         let mut checked = Vec::with_capacity(changes.len());
+        let scalars = |object: &serde_json::Map<String, Json>| {
+            object
+                .iter()
+                .map(|(column, value)| Ok((column.clone(), scalar(value)?)))
+                .collect::<Result<Vec<_>, Refused>>()
+        };
         for change in changes {
-            let StructuredChange::Update {
-                schema,
-                table,
-                key,
-                set,
-            } = change;
+            let (schema, table) = change.target();
             if table.is_empty() || schema.as_deref() == Some("") {
                 return Err(invalid("Each change names its table."));
             }
@@ -190,34 +225,74 @@ impl Proposed {
                     ));
                 }
             }
-            if key.is_empty() || set.is_empty() {
-                return Err(invalid(
-                    "An update names its row's primary key and at least one column to set.",
-                ));
-            }
-            let scalars = |object: &serde_json::Map<String, Json>| {
-                object
-                    .iter()
-                    .map(|(column, value)| Ok((column.clone(), scalar(value)?)))
-                    .collect::<Result<Vec<_>, Refused>>()
-            };
-            checked.push(Change::Update {
-                key: scalars(key)?,
-                set: scalars(set)?,
+            checked.push(match change {
+                StructuredChange::Update { key, set, .. } => {
+                    if key.is_empty() || set.is_empty() {
+                        return Err(invalid(
+                            "An update names its row's primary key and at least one column to set.",
+                        ));
+                    }
+                    Change::Update {
+                        key: scalars(key)?,
+                        set: scalars(set)?,
+                    }
+                }
+                StructuredChange::Delete { key, .. } => {
+                    if key.is_empty() {
+                        return Err(invalid("A delete names its row's primary key."));
+                    }
+                    Change::Delete { key: scalars(key)? }
+                }
+                StructuredChange::Insert { values, .. } => {
+                    if values.is_empty() {
+                        return Err(invalid("An insert names every column of the table."));
+                    }
+                    Change::Insert {
+                        values: scalars(values)?,
+                    }
+                }
             });
         }
         let Some((schema, table)) = named else {
             return Err(invalid("A proposal has at least one change."));
         };
-        Ok(Checked::Changes {
+        Ok(Checked {
             reason: self.reason.clone(),
-            request: Request {
+            proposal: Proposal::Changes(Request {
                 schema: schema.clone(),
                 table: table.clone(),
                 changes: checked,
-            },
+            }),
         })
     }
+}
+
+/// A statement and its values as checked before the app reads them: its
+/// size and its values' JSON types. Its shape is read by the app.
+fn statement(text: &str, params: Option<&[Json]>) -> Result<SqlRequest, Refused> {
+    if text.trim().is_empty() {
+        return Err(invalid("A proposal's \"sql\" is one statement."));
+    }
+    if text.len() > sql::MAX_SQL_BYTES {
+        return Err(Refused::new(
+            code::TOO_LARGE,
+            "A proposal's statement is at most 20 kB.",
+        ));
+    }
+    if text.contains('\0') {
+        return Err(invalid("The statement holds a NUL character."));
+    }
+    let params = params.unwrap_or_default();
+    if params.len() > sql::MAX_PLACEHOLDERS {
+        return Err(Refused::new(
+            code::TOO_LARGE,
+            "A statement takes at most 100 values.",
+        ));
+    }
+    Ok(SqlRequest {
+        text: text.to_owned(),
+        params: params.iter().map(scalar).collect::<Result<_, _>>()?,
+    })
 }
 
 /// A value as a change gives it: an integer, a string without NUL, or

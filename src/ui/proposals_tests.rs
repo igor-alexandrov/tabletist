@@ -34,7 +34,7 @@ fn card(harness: &Harness, tab: ConnTabId, id: &ProposalId, status: Status) -> C
         connection_name: "Bookshop · dev".into(),
         environment: Some("dev".into()),
         table: ObjectRef::new("main", "orders"),
-        operation: Operation::Update,
+        operations: vec![(Operation::Update, 2)],
         rows: 2,
         status,
         outcome: None,
@@ -80,24 +80,27 @@ fn review(card: &Card) -> Review {
         ],
         rows: vec![
             Row {
-                before: vec![Value::Int(12), text("pending"), Value::Null],
-                after: vec![Value::Int(12), text("cancelled"), Value::Null],
+                operation: Operation::Update,
+                before: Some(vec![Value::Int(12), text("pending"), Value::Null]),
+                after: Some(vec![Value::Int(12), text("cancelled"), Value::Null]),
             },
             Row {
-                before: vec![Value::Int(13), text("pending"), text("NULL")],
-                after: vec![Value::Int(13), text("cancelled"), text("NULL")],
+                operation: Operation::Update,
+                before: Some(vec![Value::Int(13), text("pending"), text("NULL")]),
+                after: Some(vec![Value::Int(13), text("cancelled"), text("NULL")]),
             },
         ],
         sent: vec![
-            Sent {
+            Sent::Update {
                 key: vec![("id".into(), Value::Int(12))],
                 set: vec![("status".into(), text("cancelled"))],
             },
-            Sent {
+            Sent::Update {
                 key: vec![("id".into(), Value::Int(13))],
                 set: vec![("status".into(), text("cancelled"))],
             },
         ],
+        sql: None,
         statements: vec![
             Statement {
                 step: Step::Begin,

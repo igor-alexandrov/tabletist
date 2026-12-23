@@ -181,9 +181,14 @@ pub(super) fn pins(resolved: &Resolved) -> Vec<Sql> {
                    <> 'pg_catalog'",
             oid(),
         ),
-        // 8: the session may update it (for the lock and the write).
+        // 8: what the session may do to it: update (for the lock and the
+        // write), insert, delete.
         sql(
             "SELECT CAST(pg_catalog.has_table_privilege(CAST(CAST($1 AS pg_catalog.text) AS pg_catalog.oid), 'UPDATE') \
+                    AS pg_catalog.text), \
+                    CAST(pg_catalog.has_table_privilege(CAST(CAST($1 AS pg_catalog.text) AS pg_catalog.oid), 'INSERT') \
+                    AS pg_catalog.text), \
+                    CAST(pg_catalog.has_table_privilege(CAST(CAST($1 AS pg_catalog.text) AS pg_catalog.oid), 'DELETE') \
                     AS pg_catalog.text)",
             oid(),
         ),
@@ -279,6 +284,7 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
     };
     let mut key = Vec::new();
     let mut refuse_set = Vec::new();
+    let mut refuse_delete = None;
     for row in rows(4) {
         let kind = text(row.get(1)).unwrap_or_default();
         match kind {
@@ -303,6 +309,12 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
                 for column in named(text(row.get(5)).unwrap_or_default()) {
                     refuse_set.push((column, "a reference updates other rows"));
                 }
+            }
+            // One that acts when a row of this table goes: CASCADE, SET
+            // NULL or SET DEFAULT changes rows of another.
+            let on_delete = text(row.get(7)).unwrap_or_default();
+            if on_delete != "a" && on_delete != "r" {
+                refuse_delete = Some("a reference deletes or changes other rows");
             }
         }
     }
@@ -332,14 +344,34 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
             "a function, operator, type or collation of a user's in the table's definition",
         ));
     }
-    if text(rows(8).first().and_then(|row| row.first())) != Some("true") {
+    let privileges = rows(8).first();
+    let may = |at: usize| text(privileges.and_then(|row| row.get(at))) == Some("true");
+    if !may(0) {
         return Err(Refused::NotAllowed(
             "the connection's user may not update the table",
+        ));
+    }
+    let mut refuse_operation = Vec::new();
+    if !may(1) {
+        refuse_operation.push((
+            super::Operation::Insert,
+            "the connection's user may not insert into the table",
+        ));
+    }
+    if !may(2) {
+        refuse_operation.push((
+            super::Operation::Delete,
+            "the connection's user may not delete from the table",
         ));
     }
     Ok(Facts {
         columns,
         key,
         refuse_set,
+        refuse_delete,
+        // An explicit key moves no sequence, and an identity column that
+        // is always generated is refused above.
+        refuse_insert: None,
+        refuse_operation,
     })
 }

@@ -39,7 +39,7 @@ async fn guards(conn: &Connection, hidden: &[&str], masked: &[&str]) -> Hidden {
         .unwrap()
 }
 
-fn any_table(_: &ObjectRef) -> bool {
+fn any_table(_: &ObjectRef, _: Operation) -> bool {
     true
 }
 
@@ -106,7 +106,14 @@ fn other(path: &Path, sql: &str) {
 async fn previewed(path: &Path, request: &Request) -> Result<ChangePlan, Refused> {
     let conn = open(path, Access::ReadOnly).await;
     let hidden = guards(&conn, &[], &[]).await;
-    preview(&conn, request, &hidden, &any_table, BOUNDS).await
+    preview(
+        &conn,
+        &Proposal::Changes(request.clone()),
+        &hidden,
+        &any_table,
+        BOUNDS,
+    )
+    .await
 }
 
 async fn applied(path: &Path, plan: &ChangePlan) -> Applied {
@@ -126,7 +133,7 @@ async fn a_preview_writes_nothing_and_an_approval_writes_exactly_the_rows_review
     assert_eq!(plan.rows[0][0], Value::Int(11));
     assert_eq!(plan.rows[1][0], Value::Int(12));
     let phone = plan.columns.iter().position(|c| c.name == "phone").unwrap();
-    assert_eq!(plan.after[0][phone], Value::Null);
+    assert_eq!(plan.after[0].as_ref().unwrap()[phone], Value::Null);
     // Each statement binds its values: none is in its text.
     for sql in &plan.statements.changes {
         assert!(
@@ -477,15 +484,21 @@ async fn the_grant_and_the_guards_are_asked_of_the_name_the_catalog_gives() {
     let conn = open(&path, Access::ReadOnly).await;
     let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = Arc::clone(&asked);
-    let only_books = move |object: &ObjectRef| {
+    let only_books = move |object: &ObjectRef, _: Operation| {
         seen.lock().unwrap().push(object.clone());
         object.name == "books"
     };
     let hidden = guards(&conn, &[], &[]).await;
     assert_eq!(
-        preview(&conn, &phones_off(), &hidden, &only_books, BOUNDS)
-            .await
-            .err(),
+        preview(
+            &conn,
+            &Proposal::Changes((phones_off()).clone()),
+            &hidden,
+            &only_books,
+            BOUNDS
+        )
+        .await
+        .err(),
         Some(Refused::NotAllowed(
             "the table or the operation is not granted"
         ))
@@ -493,16 +506,28 @@ async fn the_grant_and_the_guards_are_asked_of_the_name_the_catalog_gives() {
     assert_eq!(*asked.lock().unwrap(), [ObjectRef::new("main", "orders")]);
     let hidden = guards(&conn, &["orders"], &[]).await;
     assert_eq!(
-        preview(&conn, &phones_off(), &hidden, &any_table, BOUNDS)
-            .await
-            .err(),
+        preview(
+            &conn,
+            &Proposal::Changes((phones_off()).clone()),
+            &hidden,
+            &any_table,
+            BOUNDS
+        )
+        .await
+        .err(),
         Some(Refused::TableHidden)
     );
     let hidden = guards(&conn, &[], &["orders.email"]).await;
     assert_eq!(
-        preview(&conn, &phones_off(), &hidden, &any_table, BOUNDS)
-            .await
-            .err(),
+        preview(
+            &conn,
+            &Proposal::Changes((phones_off()).clone()),
+            &hidden,
+            &any_table,
+            BOUNDS
+        )
+        .await
+        .err(),
         Some(Refused::NotSupported("a column of the table is masked"))
     );
 }
@@ -514,9 +539,15 @@ async fn the_bounds_are_the_grants() {
     let hidden = guards(&conn, &[], &[]).await;
     let one = Bounds { rows: 1, ..BOUNDS };
     assert_eq!(
-        preview(&conn, &phones_off(), &hidden, &any_table, one)
-            .await
-            .err(),
+        preview(
+            &conn,
+            &Proposal::Changes((phones_off()).clone()),
+            &hidden,
+            &any_table,
+            one
+        )
+        .await
+        .err(),
         Some(Refused::TooManyRows)
     );
     let small = Bounds { bytes: 4, ..BOUNDS };
@@ -525,9 +556,15 @@ async fn the_bounds_are_the_grants() {
         vec![update(11, &[("phone", Scalar::Text("+1 555 0100".into()))])],
     );
     assert_eq!(
-        preview(&conn, &long, &hidden, &any_table, small)
-            .await
-            .err(),
+        preview(
+            &conn,
+            &Proposal::Changes(long.clone()),
+            &hidden,
+            &any_table,
+            small
+        )
+        .await
+        .err(),
         Some(Refused::TooLarge)
     );
     // The preview's cells count too.
@@ -536,9 +573,15 @@ async fn the_bounds_are_the_grants() {
         ..BOUNDS
     };
     assert_eq!(
-        preview(&conn, &phones_off(), &hidden, &any_table, few)
-            .await
-            .err(),
+        preview(
+            &conn,
+            &Proposal::Changes((phones_off()).clone()),
+            &hidden,
+            &any_table,
+            few
+        )
+        .await
+        .err(),
         Some(Refused::TooLarge)
     );
 }
@@ -766,4 +809,692 @@ async fn names_and_columns_are_bounded() {
         previewed(&path, &request("orders", vec![update(12, &set)])).await,
         Err(Refused::NotAllowed("a change names too many columns"))
     ));
+}
+
+// Inserts, deletes, and one statement as sent (batch 4).
+
+fn text(value: &str) -> Scalar {
+    Scalar::Text(value.into())
+}
+
+fn delete(id: i64) -> Change {
+    Change::Delete {
+        key: vec![("id".into(), Scalar::Int(id))],
+    }
+}
+
+fn customer(id: i64, name: &str, phone: Scalar) -> Change {
+    Change::Insert {
+        values: vec![
+            ("phone".into(), phone),
+            ("id".into(), Scalar::Int(id)),
+            ("email".into(), text(&format!("{name}@example.com"))),
+            ("name".into(), text(name)),
+        ],
+    }
+}
+
+fn sql(text: &str, params: Vec<Scalar>) -> Proposal {
+    Proposal::Sql(SqlRequest {
+        text: text.into(),
+        params,
+    })
+}
+
+async fn previewed_as(
+    path: &Path,
+    proposal: &Proposal,
+    allows: &(dyn Fn(&ObjectRef, Operation) -> bool + Send + Sync),
+    bounds: Bounds,
+) -> Result<ChangePlan, Refused> {
+    let conn = open(path, Access::ReadOnly).await;
+    let hidden = guards(&conn, &[], &[]).await;
+    preview(&conn, proposal, &hidden, allows, bounds).await
+}
+
+async fn proposed(path: &Path, proposal: &Proposal) -> Result<ChangePlan, Refused> {
+    previewed_as(path, proposal, &any_table, BOUNDS).await
+}
+
+/// Two customers no order names, so either may go.
+fn two_more(path: &Path) {
+    other(
+        path,
+        "INSERT INTO customers VALUES (20, 'Twenty', 'twenty@example.com', NULL); \
+         INSERT INTO customers VALUES (21, 'Twenty-one', 'tw1@example.com', '+1 555 0121');",
+    );
+}
+
+#[tokio::test]
+async fn one_batch_inserts_updates_and_deletes_atomically() {
+    let (_dir, path) = shop();
+    two_more(&path);
+    let proposal = Proposal::Changes(request(
+        "customers",
+        vec![
+            customer(31, "thirty-one", Scalar::Null),
+            delete(21),
+            update(20, &[("phone", text("+1 555 0120"))]),
+            customer(30, "thirty", text("+1 555 0130")),
+        ],
+    ));
+    let before = dump(&path, "customers");
+    let plan = proposed(&path, &proposal).await.unwrap();
+    assert_eq!(dump(&path, "customers"), before, "a preview writes nothing");
+    assert_eq!(plan.row_count(), 4);
+    assert_eq!(
+        plan.counts(),
+        [
+            (Operation::Insert, 2),
+            (Operation::Update, 1),
+            (Operation::Delete, 1)
+        ]
+    );
+    // Rows read first, in key order; then inserts, in key order.
+    let operations: Vec<Operation> = plan.changes.iter().map(Change::operation).collect();
+    assert_eq!(
+        operations,
+        [
+            Operation::Update,
+            Operation::Delete,
+            Operation::Insert,
+            Operation::Insert
+        ]
+    );
+    assert_eq!(plan.rows.len(), 2);
+    assert!(plan.after[0].is_some());
+    assert_eq!(plan.after[1], None);
+    // An insert's values come in the table's order, whatever order sent.
+    assert_eq!(plan.inserted[0][0], Value::Int(30));
+    assert_eq!(plan.inserted[0][1], Value::Text("thirty".into()));
+    // SQLite never resolves a conflict by replacing a row.
+    for sql in &plan.statements.changes {
+        assert!(
+            sql.text.starts_with("UPDATE OR ABORT ")
+                || sql.text.starts_with("INSERT OR ABORT INTO ")
+                || sql.text.starts_with("DELETE FROM "),
+            "{}",
+            sql.text
+        );
+        assert!(!sql.text.contains("thirty") && !sql.text.contains("555"));
+    }
+    assert!(plan.statements.absent.is_some());
+    assert_eq!(applied(&path, &plan).await, Applied::Committed { rows: 4 });
+    let after = dump(&path, "customers");
+    assert!(after.iter().any(|row| row.starts_with("Integer(30)|")));
+    assert!(after.iter().any(|row| row.starts_with("Integer(31)|")));
+    assert!(!after.iter().any(|row| row.starts_with("Integer(21)|")));
+    assert_eq!(
+        phone_of(&path, "customers", 20),
+        Some(Some("+1 555 0120".into()))
+    );
+    // Everything else as it was.
+    let kept = |rows: &[String]| -> Vec<String> {
+        rows.iter()
+            .filter(|row| {
+                ![
+                    "Integer(20)|",
+                    "Integer(21)|",
+                    "Integer(30)|",
+                    "Integer(31)|",
+                ]
+                .iter()
+                .any(|key| row.starts_with(key))
+            })
+            .cloned()
+            .collect()
+    };
+    assert_eq!(kept(&after), kept(&before));
+}
+
+#[tokio::test]
+async fn a_later_failure_of_a_batch_rolls_back_its_inserts_and_deletes() {
+    let (_dir, path) = shop();
+    two_more(&path);
+    let proposal = Proposal::Changes(request(
+        "customers",
+        vec![delete(20), customer(40, "forty", Scalar::Null)],
+    ));
+    let plan = proposed(&path, &proposal).await.unwrap();
+    let before = dump(&path, "customers");
+    let conn = open(&path, Access::Writable).await;
+    // Refused before the commit: everything rolls back.
+    assert_eq!(
+        apply(
+            &conn,
+            &plan,
+            &|admission| admission != Admission::Commit,
+            &Hooks::default()
+        )
+        .await,
+        Applied::NotAdmitted
+    );
+    assert_eq!(dump(&path, "customers"), before);
+}
+
+#[tokio::test]
+async fn an_insert_whose_key_is_taken_is_refused_before_and_stale_after_the_preview() {
+    let (_dir, path) = shop();
+    let taken = Proposal::Changes(request(
+        "customers",
+        vec![customer(3, "three", Scalar::Null)],
+    ));
+    assert_eq!(
+        proposed(&path, &taken).await.err(),
+        Some(Refused::NotAllowed(
+            "a row of a key it inserts is there already"
+        ))
+    );
+    // Taken between the preview and the approval: nothing is written.
+    let free = Proposal::Changes(request(
+        "customers",
+        vec![customer(50, "fifty", Scalar::Null)],
+    ));
+    let plan = proposed(&path, &free).await.unwrap();
+    other(
+        &path,
+        "INSERT INTO customers VALUES (50, 'Other', 'other@example.com', NULL)",
+    );
+    let before = dump(&path, "customers");
+    assert_eq!(applied(&path, &plan).await, Applied::Stale { table: false });
+    assert_eq!(dump(&path, "customers"), before);
+}
+
+#[tokio::test]
+async fn once_locked_no_other_writer_lands_before_the_commit() {
+    let (_dir, path) = shop();
+    let plan = proposed(
+        &path,
+        &sql(
+            "INSERT INTO customers (id, name, email, phone) VALUES (?, ?, ?, NULL)",
+            vec![Scalar::Int(60), text("Sixty"), text("sixty@example.com")],
+        ),
+    )
+    .await
+    .unwrap();
+    let conn = open(&path, Access::Writable).await;
+    let raced = Arc::new(AtomicBool::new(false));
+    let tried = Arc::clone(&raced);
+    let racer = path.clone();
+    let hooks = Hooks::new(move |step| {
+        let tried = Arc::clone(&tried);
+        let racer = racer.clone();
+        Box::pin(async move {
+            if step == Step::Locked {
+                // Another writer tries the same key under the lock.
+                let other = rusqlite::Connection::open(&racer).unwrap();
+                let result = other.execute(
+                    "INSERT INTO customers VALUES (60, 'Racer', 'r@example.com', NULL)",
+                    [],
+                );
+                tried.store(result.is_err(), Ordering::SeqCst);
+            }
+            HookAction::Go
+        })
+    });
+    assert_eq!(
+        apply(&conn, &plan, &|_| true, &hooks).await,
+        Applied::Committed { rows: 1 }
+    );
+    assert!(raced.load(Ordering::SeqCst), "the racer was held off");
+    assert_eq!(name_of(&path, 60), Some("Sixty".to_owned()));
+}
+
+#[tokio::test]
+async fn a_statement_finds_its_rows_by_its_own_condition_and_writes_them_by_key() {
+    let (_dir, path) = shop();
+    // Orders of customer 8 with an id below 12: 3 and 11 (spec §7).
+    let proposal = sql(
+        "UPDATE orders SET phone = NULL WHERE customer_id = ? AND id < ?",
+        vec![Scalar::Int(8), Scalar::Int(12)],
+    );
+    let plan = proposed(&path, &proposal).await.unwrap();
+    let keys: Vec<&Value> = plan.rows.iter().map(|row| &row[0]).collect();
+    assert_eq!(keys, [&Value::Int(3), &Value::Int(11)]);
+    assert_eq!(
+        plan.source,
+        Source::Sql {
+            text: "UPDATE orders SET phone = NULL WHERE customer_id = ? AND id < ?".into(),
+            params: vec![Scalar::Int(8), Scalar::Int(12)],
+            columns: vec![vec!["customer_id".into()], vec!["id".into()]],
+        }
+    );
+    // The statement sent is shown, never run: each change is keyed.
+    for sql in &plan.statements.changes {
+        assert!(sql.text.ends_with("WHERE \"id\" = ?"), "{}", sql.text);
+    }
+    let reread = plan.statements.reread.as_ref().unwrap();
+    assert!(
+        reread
+            .text
+            .contains("((\"customer_id\" = ?) AND (\"id\" < ?))"),
+        "{}",
+        reread.text
+    );
+    assert_eq!(reread.params, [Value::Int(8), Value::Int(12)]);
+    let before = dump(&path, "orders");
+    assert_eq!(applied(&path, &plan).await, Applied::Committed { rows: 2 });
+    let after = dump(&path, "orders");
+    let changed: Vec<&String> = after.iter().filter(|row| !before.contains(row)).collect();
+    assert_eq!(changed.len(), 2);
+    assert!(changed.iter().all(|row| row.contains("|Null|")));
+}
+
+#[tokio::test]
+async fn ors_ranges_lists_and_negations_find_exactly_their_rows() {
+    let (_dir, path) = shop();
+    let cases: [(&str, Vec<Scalar>, Vec<i64>); 5] = [
+        (
+            "DELETE FROM order_items WHERE order_id IN (?, ?)",
+            vec![Scalar::Int(1), Scalar::Int(2)],
+            Vec::new(),
+        ),
+        (
+            "UPDATE orders SET phone = ? WHERE id BETWEEN ? AND ? OR customer_id = ?",
+            vec![text("x"), Scalar::Int(1), Scalar::Int(2), Scalar::Int(5)],
+            vec![1, 2, 4, 12],
+        ),
+        (
+            "UPDATE orders SET phone = ? WHERE NOT (id <> ?) OR (phone IS NOT NULL AND id >= ?)",
+            vec![text("x"), Scalar::Int(1), Scalar::Int(11)],
+            vec![1, 11, 12],
+        ),
+        (
+            "UPDATE orders SET phone = ? WHERE id NOT BETWEEN ? AND ? AND id NOT IN (?)",
+            vec![text("x"), Scalar::Int(2), Scalar::Int(10), Scalar::Int(1)],
+            vec![11, 12],
+        ),
+        (
+            "UPDATE customers SET phone = ? WHERE phone IS NULL AND id <= ?",
+            vec![text("x"), Scalar::Int(8)],
+            Vec::new(),
+        ),
+    ];
+    for (text, params, keys) in cases {
+        let plan = proposed(&path, &sql(text, params)).await.unwrap();
+        let found: Vec<i64> = plan
+            .rows
+            .iter()
+            .map(|row| match &row[0] {
+                Value::Int(id) => *id,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        // The database's own reading of the condition finds the same rows.
+        let table = if text.contains("order_items") {
+            "order_items"
+        } else if text.contains("customers") {
+            "customers"
+        } else {
+            "orders"
+        };
+        let condition = &text[text.find("WHERE").unwrap()..];
+        let mut skip = usize::from(text.starts_with("UPDATE"));
+        let params = plan_params(&plan, &mut skip);
+        let expected = ids_where(&path, table, condition, &params);
+        assert_eq!(found, expected, "{text}");
+        if !keys.is_empty() {
+            assert_eq!(found, keys, "{text}");
+        }
+    }
+}
+
+/// The statement's own values but the first `skip` (an update's set).
+fn plan_params(plan: &ChangePlan, skip: &mut usize) -> Vec<Scalar> {
+    let Source::Sql { params, .. } = &plan.source else {
+        panic!("a statement");
+    };
+    params[*skip..].to_vec()
+}
+
+fn ids_where(path: &Path, table: &str, condition: &str, params: &[Scalar]) -> Vec<i64> {
+    let connection = rusqlite::Connection::open(path).unwrap();
+    let mut statement = connection
+        .prepare(&format!("SELECT id FROM {table} {condition} ORDER BY id"))
+        .unwrap();
+    let params: Vec<rusqlite::types::Value> = params
+        .iter()
+        .map(|value| match value {
+            Scalar::Null => rusqlite::types::Value::Null,
+            Scalar::Int(number) => rusqlite::types::Value::Integer(*number),
+            Scalar::Text(text) => rusqlite::types::Value::Text(text.clone()),
+        })
+        .collect();
+    statement
+        .query_map(rusqlite::params_from_iter(params), |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[tokio::test]
+async fn the_same_count_of_other_rows_is_stale() {
+    for change in [
+        // One row leaves the condition and another comes in.
+        "UPDATE orders SET customer_id = 1 WHERE id = 3; UPDATE orders SET customer_id = 8 WHERE id = 1",
+        // A row comes in.
+        "UPDATE orders SET customer_id = 8 WHERE id = 1",
+        // A row leaves.
+        "UPDATE orders SET customer_id = 1 WHERE id = 3",
+    ] {
+        let (_dir, path) = shop();
+        let plan = proposed(
+            &path,
+            &sql(
+                "UPDATE orders SET phone = NULL WHERE customer_id = ?",
+                vec![Scalar::Int(8)],
+            ),
+        )
+        .await
+        .unwrap();
+        other(&path, change);
+        let before = dump(&path, "orders");
+        assert_eq!(
+            applied(&path, &plan).await,
+            Applied::Stale { table: false },
+            "{change}"
+        );
+        assert_eq!(dump(&path, "orders"), before, "{change}");
+    }
+}
+
+#[tokio::test]
+async fn a_statement_that_matches_nothing_or_too_much_is_refused() {
+    let (_dir, path) = shop();
+    assert_eq!(
+        proposed(
+            &path,
+            &sql(
+                "UPDATE orders SET phone = NULL WHERE id > ?",
+                vec![Scalar::Int(1000)]
+            )
+        )
+        .await
+        .err(),
+        Some(Refused::UnknownRow)
+    );
+    // A typed NULL compares with nothing: no row.
+    assert_eq!(
+        proposed(
+            &path,
+            &sql(
+                "UPDATE orders SET phone = NULL WHERE phone = ?",
+                vec![Scalar::Null]
+            )
+        )
+        .await
+        .err(),
+        Some(Refused::UnknownRow)
+    );
+    let few = Bounds { rows: 3, ..BOUNDS };
+    assert_eq!(
+        previewed_as(
+            &path,
+            &sql(
+                "UPDATE orders SET phone = NULL WHERE id > ?",
+                vec![Scalar::Int(0)]
+            ),
+            &any_table,
+            few
+        )
+        .await
+        .err(),
+        Some(Refused::TooManyRows)
+    );
+}
+
+#[tokio::test]
+async fn what_a_statement_may_not_do_is_refused_by_its_code() {
+    let (_dir, path) = shop();
+    let cases: [(&str, Vec<Scalar>, Refused); 10] = [
+        (
+            "DELETE FROM orders WHERE id = ?",
+            vec![Scalar::Int(1)],
+            Refused::SideEffects("a reference deletes or changes other rows"),
+        ),
+        (
+            "INSERT INTO customers (id, name, email) VALUES (?, ?, ?)",
+            vec![Scalar::Int(70), text("a"), text("b")],
+            Refused::NotAllowed("an insert names every column of the table, once"),
+        ),
+        (
+            "INSERT INTO customers (id, name, email, phone, id) VALUES (?, ?, ?, ?, ?)",
+            vec![
+                Scalar::Int(70),
+                text("a"),
+                text("b"),
+                Scalar::Null,
+                Scalar::Int(70),
+            ],
+            Refused::NotAllowed("an insert names every column of the table, once"),
+        ),
+        (
+            "UPDATE orders SET phone = '1' WHERE id = ?",
+            vec![Scalar::Int(1)],
+            Refused::NotAllowed(
+                "a value is written into the statement: send it as a placeholder's value",
+            ),
+        ),
+        (
+            "UPDATE orders SET id = ? WHERE id = ?",
+            vec![Scalar::Int(99), Scalar::Int(1)],
+            Refused::NotAllowed("a key column is not set"),
+        ),
+        (
+            "UPDATE orders SET phone = ?, phone = ? WHERE id = ?",
+            vec![text("a"), text("b"), Scalar::Int(1)],
+            Refused::NotAllowed("a column is set twice in one row"),
+        ),
+        (
+            "UPDATE orders SET phone = ? WHERE total > ?",
+            vec![text("a"), Scalar::Int(1)],
+            Refused::NotAllowed("only integer and text columns are written or compared"),
+        ),
+        (
+            "UPDATE orders SET phone = ? WHERE id = ?",
+            vec![Scalar::Int(1), Scalar::Int(1)],
+            Refused::NotAllowed(
+                "a value is not of its column's kind, or out of its range, or null where the column is not nullable",
+            ),
+        ),
+        (
+            "UPDATE orders SET phone = ? WHERE id = ?",
+            vec![text("a")],
+            Refused::NotAllowed("the statement takes as many values as are sent"),
+        ),
+        (
+            "INSERT INTO customers (id, name, email, phone) VALUES (?, ?, ?, NULL), (?, ?, ?, NULL)",
+            vec![
+                Scalar::Int(70),
+                text("a"),
+                text("b"),
+                Scalar::Int(70),
+                text("c"),
+                text("d"),
+            ],
+            Refused::NotAllowed("a row is named twice"),
+        ),
+    ];
+    for (text, params, expected) in cases {
+        assert_eq!(
+            proposed(&path, &sql(text, params)).await.err(),
+            Some(expected),
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn every_operation_is_granted_on_its_own() {
+    let (_dir, path) = shop();
+    two_more(&path);
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&asked);
+    let updates_only = move |_: &ObjectRef, operation: Operation| {
+        seen.lock().unwrap().push(operation);
+        operation == Operation::Update
+    };
+    let mixed = Proposal::Changes(request(
+        "customers",
+        vec![update(20, &[("phone", Scalar::Null)]), delete(21)],
+    ));
+    assert_eq!(
+        previewed_as(&path, &mixed, &updates_only, BOUNDS)
+            .await
+            .err(),
+        Some(Refused::NotAllowed(
+            "the table or the operation is not granted"
+        ))
+    );
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [Operation::Update, Operation::Delete]
+    );
+    let insert = sql(
+        "INSERT INTO customers (id, name, email, phone) VALUES (?, ?, ?, ?)",
+        vec![Scalar::Int(80), text("a"), text("b"), Scalar::Null],
+    );
+    assert!(
+        previewed_as(&path, &insert, &updates_only, BOUNDS)
+            .await
+            .is_err()
+    );
+    assert!(
+        previewed_as(&path, &insert, &any_table, BOUNDS)
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn a_value_used_twice_counts_twice_against_the_bytes() {
+    let (_dir, path) = shop();
+    let long = "x".repeat(600);
+    let small = Bounds {
+        bytes: 1000,
+        ..BOUNDS
+    };
+    // `?` is a value of its own each time on SQLite; the bound counts the
+    // values as the statement uses them.
+    let twice = sql(
+        "UPDATE customers SET phone = ?, name = ? WHERE id = ?",
+        vec![text(&long), text(&long), Scalar::Int(1)],
+    );
+    assert_eq!(
+        previewed_as(&path, &twice, &any_table, small).await.err(),
+        Some(Refused::TooLarge)
+    );
+}
+
+#[tokio::test]
+async fn a_counter_or_a_replacing_conflict_clause_is_never_written_by_an_insert() {
+    let (_dir, path) = shop();
+    other(
+        &path,
+        "CREATE TABLE counted (id INTEGER PRIMARY KEY AUTOINCREMENT, note TEXT); \
+         INSERT INTO counted VALUES (1, 'one'); \
+         CREATE TABLE coded (id INTEGER PRIMARY KEY, code TEXT UNIQUE ON CONFLICT REPLACE); \
+         INSERT INTO coded VALUES (1, 'a');",
+    );
+    let counted = |change: Change| Proposal::Changes(request("counted", vec![change]));
+    assert_eq!(
+        proposed(
+            &path,
+            &counted(Change::Insert {
+                values: vec![("id".into(), Scalar::Int(2)), ("note".into(), text("two"))],
+            })
+        )
+        .await
+        .err(),
+        Some(Refused::SideEffects(
+            "an AUTOINCREMENT counter is written with an insert"
+        ))
+    );
+    // Updates of such a table write no counter.
+    assert!(
+        proposed(&path, &counted(update(1, &[("note", text("uno"))])))
+            .await
+            .is_ok()
+    );
+    // `ON CONFLICT REPLACE` would delete row 1: `OR ABORT` refuses instead.
+    let plan = proposed(
+        &path,
+        &sql(
+            "INSERT INTO coded (id, code) VALUES (?, ?)",
+            vec![Scalar::Int(2), text("a")],
+        ),
+    )
+    .await
+    .unwrap();
+    let before = dump(&path, "coded");
+    assert!(matches!(
+        applied(&path, &plan).await,
+        Applied::Failed(Failure::Database(_))
+    ));
+    assert_eq!(dump(&path, "coded"), before);
+}
+
+#[tokio::test]
+async fn a_statements_commit_whose_answer_is_lost_is_uncertain() {
+    let (_dir, path) = shop();
+    two_more(&path);
+    let plan = proposed(
+        &path,
+        &sql("DELETE FROM customers WHERE id >= ?", vec![Scalar::Int(20)]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(plan.rows.len(), 2);
+    let conn = open(&path, Access::Writable).await;
+    let hooks = Hooks::new(|step| {
+        Box::pin(async move {
+            match step {
+                Step::Committing => HookAction::LoseCommitAnswer,
+                Step::Locked | Step::Reread | Step::Changed => HookAction::Go,
+            }
+        })
+    });
+    assert_eq!(
+        apply(&conn, &plan, &|_| true, &hooks).await,
+        Applied::Uncertain
+    );
+}
+
+#[tokio::test]
+async fn a_plan_prints_counts_only() {
+    let (_dir, path) = shop();
+    let plan = proposed(
+        &path,
+        &sql(
+            "UPDATE customers SET phone = ? WHERE email = ?",
+            vec![text("+1 555 SECRET"), text("ada.brandt@example.com")],
+        ),
+    )
+    .await
+    .unwrap();
+    let printed = format!("{plan:?} {:?}", plan.source);
+    for secret in ["SECRET", "ada.brandt", "customers", "phone", "UPDATE"] {
+        assert!(!printed.contains(secret), "{printed}");
+    }
+}
+
+/// A row's phone: `None` where there is no row.
+fn phone_of(path: &Path, table: &str, id: i64) -> Option<Option<String>> {
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .query_row(
+            &format!("SELECT phone FROM {table} WHERE id = ?1"),
+            [id],
+            |row| row.get(0),
+        )
+        .ok()
+}
+
+fn name_of(path: &Path, id: i64) -> Option<String> {
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .query_row("SELECT name FROM customers WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .ok()
 }

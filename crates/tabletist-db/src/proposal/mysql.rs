@@ -298,10 +298,15 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
         .zip(text(rows(0).first().and_then(|row| row.get(1))))
         .map(|(schema, name)| format!("{schema}/{name}"))
         .unwrap_or_default();
+    // An explicit key moves the counter past it, and a rollback does not
+    // put it back: no insert into such a table.
+    let refuse_insert = (!auto_increment.is_empty())
+        .then_some("an auto-increment counter moves with an insert, and a rollback keeps it moved");
     let mut refuse_set: Vec<(String, &'static str)> = auto_increment
         .into_iter()
         .map(|name| (name, "an auto-increment column moves the table's counter"))
         .collect();
+    let mut refuse_delete = None;
     for row in rows(8) {
         let to_this = text(row.get(2)).is_some_and(|name| name.eq_ignore_ascii_case(&innodb_name));
         let flags: u32 = text(row.get(3))
@@ -314,10 +319,19 @@ pub(super) fn facts(pinned: &[Vec<Vec<Value>>]) -> Result<Facts, Refused> {
         {
             refuse_set.push((column.to_owned(), "a reference updates other rows"));
         }
+        // ON DELETE CASCADE (1) or SET NULL (2): another table's rows
+        // change, whether this user can read that table or not.
+        if to_this && flags & 3 != 0 {
+            refuse_delete = Some("a reference deletes or changes other rows");
+        }
     }
     Ok(Facts {
         columns,
         key,
         refuse_set,
+        refuse_delete,
+        refuse_insert,
+        // A privilege the user lacks fails the write, which rolls back.
+        refuse_operation: Vec::new(),
     })
 }

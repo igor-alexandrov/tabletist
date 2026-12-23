@@ -37,7 +37,9 @@ pub struct Card {
     /// Its environment's word, where it has one.
     pub environment: Option<String>,
     pub table: ObjectRef,
-    pub operation: Operation,
+    /// Each operation it holds, once, with its rows, in [`Operation`]'s
+    /// order.
+    pub operations: Vec<(Operation, u64)>,
     pub rows: u64,
     pub status: Status,
     pub outcome: Option<Outcome>,
@@ -67,18 +69,37 @@ pub struct Column {
     pub changed: bool,
 }
 
-/// One row: every column before, and after the change.
+/// One row: every column before, and after the change. An inserted row
+/// has no before, a deleted one no after.
 #[derive(Clone, PartialEq)]
 pub struct Row {
-    pub before: Vec<Value>,
-    pub after: Vec<Value>,
+    pub operation: Operation,
+    pub before: Option<Vec<Value>>,
+    pub after: Option<Vec<Value>>,
 }
 
-/// One change as the program sent it.
+/// One keyed change, as the plan writes it.
 #[derive(Clone, PartialEq)]
-pub struct Sent {
-    pub key: Vec<(String, Value)>,
-    pub set: Vec<(String, Value)>,
+pub enum Sent {
+    Update {
+        key: Vec<(String, Value)>,
+        set: Vec<(String, Value)>,
+    },
+    Delete {
+        key: Vec<(String, Value)>,
+    },
+    /// Every column, in the table's order.
+    Insert {
+        values: Vec<(String, Value)>,
+    },
+}
+
+/// The statement a program sent, exactly, with each of its values and the
+/// columns that value stands for.
+#[derive(Clone, PartialEq)]
+pub struct AsSent {
+    pub text: String,
+    pub params: Vec<(Value, Vec<String>)>,
 }
 
 /// What a statement of the plan is for.
@@ -92,6 +113,8 @@ pub enum Step {
     Check,
     /// Reads the rows again, to compare.
     Reread,
+    /// Finds no row of a key it inserts.
+    Absent,
     /// Writes one row.
     Write,
     /// Reads a written row back.
@@ -127,7 +150,10 @@ pub struct Review {
     pub target: Target,
     pub columns: Vec<Column>,
     pub rows: Vec<Row>,
+    /// The keyed changes the plan writes.
     pub sent: Vec<Sent>,
+    /// The statement as the program sent it; `None` for keyed changes.
+    pub sql: Option<AsSent>,
     pub statements: Vec<Statement>,
 }
 
@@ -148,14 +174,15 @@ impl Eq for Card {}
 impl Eq for Review {}
 
 impl Review {
-    /// How many cells change, in all rows.
+    /// How many cells of updated rows change, in all rows.
     pub fn changed_cells(&self) -> usize {
         self.rows
             .iter()
-            .map(|row| {
-                row.before
+            .filter_map(|row| row.before.as_ref().zip(row.after.as_ref()))
+            .map(|(before, after)| {
+                before
                     .iter()
-                    .zip(&row.after)
+                    .zip(after)
                     .filter(|(before, after)| before != after)
                     .count()
             })
