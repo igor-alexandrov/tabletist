@@ -66,17 +66,21 @@ table. Either keyed changes:
 
 - `update`: one row by its primary key, and the columns to set;
 - `delete`: one row by its primary key;
-- `insert`: one row, every column of the table named;
+- `insert`: one row, every column of the table named, on a table whose
+  columns are all integer or text;
 
 up to 100 of them, one per key. Or one statement:
 
 | Statement | Taken |
 | --- | --- |
-| `INSERT` | `INSERT INTO t (every column) VALUES (…), (…)` |
+| `INSERT` | `INSERT INTO t (every column) VALUES (…), (…)`, on a table whose columns are all integer or text |
 | `UPDATE` | `UPDATE t SET c = v, … WHERE p`: `c` an integer or text column, not of the key |
 | `DELETE` | `DELETE FROM t WHERE p` |
-| A value `v` | A placeholder, `$1` on PostgreSQL and `?` on MySQL, MariaDB and SQLite, or `NULL` |
-| A condition `p` | `AND`, `OR`, `NOT` and parentheses over `c = v` (and `<>`, `!=`, `<`, `<=`, `>`, `>=`), `c IS [NOT] NULL`, `c [NOT] IN (v, …)` with at most 100 values, `c [NOT] BETWEEN v AND v`, where `c` is an integer or text column of the table |
+| A value `v` in `SET` or `VALUES` | A placeholder, `$1` on PostgreSQL and `?` on MySQL, MariaDB and SQLite, or `NULL` |
+| A condition `p` | `AND`, `OR`, `NOT` and parentheses over `c = ?` (and `<>`, `!=`, `<`, `<=`, `>`, `>=`), `c IS [NOT] NULL`, `c [NOT] IN (?, …)` with at most 100 values, `c [NOT] BETWEEN ? AND ?`, where `c` is an integer or text column of the table |
+
+A condition compares only with placeholders: `phone = NULL` is refused,
+and `phone IS NULL` says it.
 
 Anything else is refused `invalid_statement`, with nothing written: a
 literal value written into the statement, a function, a cast, a
@@ -113,8 +117,9 @@ A proposal changes the rows it names and nothing else. Tabletist refuses,
   shadow table; on MySQL and MariaDB a table that is not InnoDB, or is
   system-versioned;
 - a generated column, an identity column `GENERATED ALWAYS`, MySQL's `ON
-  UPDATE CURRENT_TIMESTAMP`, and `AUTO_INCREMENT` on a table proposed for
-  inserts;
+  UPDATE CURRENT_TIMESTAMP`; for an insert, MySQL's and MariaDB's
+  `AUTO_INCREMENT` and SQLite's `AUTOINCREMENT`, whose counters an insert
+  writes too;
 - a delete where another table references this one `ON DELETE CASCADE`,
   `SET NULL` or `SET DEFAULT`, and an update of a column referenced with
   an `ON UPDATE` action;
@@ -127,11 +132,17 @@ A proposal changes the rows it names and nothing else. Tabletist refuses,
   (`PRAGMA foreign_keys`), checks ignored (`PRAGMA
   ignore_check_constraints`), or `journal_mode` `OFF` or `MEMORY`.
 
-What the database user cannot see cannot be ruled out: on MySQL and
-MariaDB a delete, or an update of an indexed column, needs the `PROCESS`
-privilege to list every reference, and triggers need `TRIGGER`.
-Otherwise the proposal is refused `metadata_not_visible`. A hidden table
-is `table_hidden`; a table with a masked column takes no proposal.
+What the database user cannot see cannot be ruled out. On MySQL and
+MariaDB every proposal, whatever its operation, needs the user to hold
+`PROCESS`, which lists the table and every reference to it, and
+`TRIGGER` granted to the user itself (on the table, its database or
+everything; not through a role), which shows its triggers. Without
+either the proposal is refused `metadata_not_visible`, and nothing is
+kept. A Compose-style user, with `ALL` on its own database, holds
+`TRIGGER` there but not `PROCESS`, and so proposes nothing on MySQL or
+MariaDB until it is granted `PROCESS`. On PostgreSQL an operation the user has no privilege for is
+`not_allowed`. A hidden table is `table_hidden`; a table with a masked
+column takes no proposal.
 
 ## Review a proposal
 
@@ -174,11 +185,19 @@ Approving writes the plan you reviewed, and only that one: Tabletist
 checks its digest. A second click, another window or a repeat does
 nothing.
 
-The statement as sent never runs. Tabletist opens a session with the
-connection's login (a connection that asks for its password each time
-takes no proposal), and in one transaction:
+No session that can write is open while a proposal waits for you: the
+rows you review are read in a read-only transaction on a session of its
+own, closed once they are read.
 
-1. takes a lock no other writer of the table passes;
+The statement as sent never runs. When you approve, Tabletist opens a
+session with the connection's login (a connection that asks for its
+password each time takes no proposal), and in one transaction:
+
+1. takes its lock: on PostgreSQL the table's, which every other writer
+   of the table waits for while reads go on; on MySQL and MariaDB the
+   table's definition, then each row and range of keys as it reads
+   them, so another writer waits only where it meets those; on SQLite
+   the file's, which every other writer of the file waits for;
 2. checks the table is the one reviewed: the same table, columns, keys,
    triggers and references, on the same server and database;
 3. reads the rows again, as of now, and compares every column with what
@@ -188,16 +207,22 @@ takes no proposal), and in one transaction:
 6. commits.
 
 Any difference rolls back everything: the proposal is `stale`, and
-nothing is written. A lock wait is at most 5 seconds, a statement at most
-30, all of it at most 60. Nothing is ever tried again.
+nothing is written. A wait for a lock is at most 5 seconds; on
+PostgreSQL a statement is at most 30 seconds; the whole write, from
+taking its turn to `COMMIT`, is at most 60, past which Tabletist cancels
+it at the database and it rolls back as `timeout`. Nothing is ever tried
+again.
 
 Lowering what programs may do (turning a table or operation off, the
 connection's level down, its target, environment or read-only state
 changed, programmatic access off, the connection deleted, an
 administrator's rule) revokes every waiting proposal of it at once. One
-already being saved is checked again before each step, and before
-`COMMIT`: up to then it rolls back as `revoked`. Once `COMMIT` has been
-sent nothing stops it, and the review says it was already being saved.
+already being saved is checked again as it starts, before its first
+change and as `COMMIT` is about to be sent: up to then it rolls back as
+`revoked`, or as `expired` where its time ran out while it was saved.
+That last check, just before `COMMIT` is sent, is the point of no
+return: once it passes, nothing stops the write, and the review says it
+was already being saved.
 
 ## How it ends
 
@@ -210,11 +235,11 @@ same:
 | `executing`, `committing` | Saving…, Committing… | Approved, being saved |
 | `committed` | Saved | Written, the rows counted |
 | `rejected` | Rejected | You rejected it. Nothing written |
-| `expired` | Expired | No one approved it in time. Nothing written |
+| `expired` | Expired | Its time ran out before it was saved: not approved in time, or approved and still being written when it ran out. Nothing written |
 | `revoked` | Revoked | What programs may do changed. Nothing written |
 | `stale` | Not saved: changed since | The rows or the table differed. Rolled back, nothing written |
-| `failed` | Not saved: failed | The database refused, a lock was not had in time, or it was cancelled. Rolled back, nothing written |
-| `uncertain` | May have been saved | `COMMIT` was sent and no answer came. It may have been written. Tabletist never sends it again: read the table to know |
+| `failed` | Not saved: failed | It was cancelled, ran out of time, could not open its session or have its lock, or the database refused it. Nothing written, rolled back where a transaction had begun |
+| `uncertain` | May have been saved | It passed the check before `COMMIT`, and no answer came. It may have been written. Tabletist never sends it again: read the table to know |
 
 A stale proposal offers no way to overwrite what changed: the program
 reads the rows again and proposes anew if you still want it.
@@ -248,8 +273,17 @@ rights: such a program can use your keyring and your saved passwords
 itself ([What it protects against](/tabletist/agents/#what-it-protects-against)).
 It cannot stop the database user, or anyone else, from changing the
 table between your review and saving: Tabletist finds a change it can
-see and writes nothing. On PostgreSQL two servers can share a database's
+see and writes nothing. A row deleted and inserted again with the same
+key and every value the same reads as unchanged, and is written: it is
+the state you reviewed. On PostgreSQL two servers can share a database's
 id, so the host, port, user and database tell them apart; on MariaDB the
-server's id is the operator's to set and may repeat; on SQLite a file
-replaced at the same path, or any change to its schema, makes every
-waiting proposal of it stale.
+server's id is the operator's to set and may repeat.
+
+On SQLite the file is known by its device and inode (on Windows, its
+volume and file index), compared as Tabletist opens it and again under
+the write's lock, and any change to its schema makes every waiting
+proposal of it stale. Tabletist does not hold the file's identity open:
+a new file that comes to have the same inode at the same path reads as
+the same file, and is then compared table and rows; a file renamed or
+replaced after the last check and before `COMMIT` is committed to the
+file Tabletist has open, which SQLite refuses where it can.

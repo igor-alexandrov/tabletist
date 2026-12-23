@@ -221,6 +221,16 @@ Nothing reachable by programs.
   after reject, expiry, revocation and a connection edit; restart gives
   `unknown_proposal`. SQLite in process; servers where up.
 - [ ] **5.6** `query`, `run`, `queries`, Ask and MCP tests unchanged.
+- [x] **5.7** Review of batch 5 (departures 70 to 73): the server end to
+  end test held to the user's grants (MySQL and MariaDB need `PROCESS`
+  and a direct `TRIGGER`; without them each form is refused and the
+  approval part skipped), typed row checks; the program built by the
+  tests; the website's restrictions as built (every MySQL proposal's
+  privileges, `AUTOINCREMENT`, inserts of integer and text tables,
+  comparisons with placeholders only, each engine's lock, no writable
+  session while a proposal waits, commit admission, limits, same-state
+  rows, SQLite's file); `expired` and `failed` said as they happen;
+  every example proposal tested as written.
 - [ ] Full checks; final status with the supported SQL and engine
   matrix, defaults, evidence, commits and limitations. **Gate:** review
   of the whole diff against `750e4e59`.

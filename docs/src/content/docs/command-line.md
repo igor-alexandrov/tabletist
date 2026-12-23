@@ -424,7 +424,7 @@ approve it in Tabletist, and no command approves it.
 
 ```sh
 tabletist propose "Bookshop · dev" --json-stdin < proposal.json
-tabletist propose "Bookshop · dev" --sql-stdin --reason "Drop early phones" --params '[3, 7]' < change.sql
+tabletist propose "Bookshop · dev" --sql-stdin --reason "Drop early phones" --params '[5, 12]' < change.sql
 ```
 
 `--json-stdin` reads one JSON object from standard input: `reason`, the
@@ -443,7 +443,7 @@ statement, with `params`, its values in order:
 ```json
 {"reason": "Drop the phones of a customer's early orders",
  "sql": "UPDATE orders SET phone = NULL WHERE customer_id = ? AND id < ?",
- "params": [3, 7]}
+ "params": [5, 12]}
 ```
 
 `--sql-stdin`, or its alias `--stdin`, reads the statement alone, with
@@ -530,11 +530,11 @@ standard error that says whether anything was written:
 | `executing`, `committing` | Approved, being saved |
 | `committed` | Saved: `outcome.rows_written` rows |
 | `rejected` | You rejected it. Nothing written |
-| `expired` | No one approved it in time. Nothing written |
+| `expired` | Its time ran out before it was saved: not approved in time, or approved and still being written. Nothing written |
 | `revoked` | What programs may propose there changed. Nothing written |
 | `stale` | The rows or the table were not as reviewed (`outcome.code` `rows_changed` or `table_changed`). Rolled back, nothing written |
-| `failed` | The database refused (`database_error`, with its `database_code`), a lock was not had in time (`busy`), it ran out of time (`timeout`), it was cancelled (`cancelled`), or a row read back was not what was written (`unexpected_effect`). Rolled back, nothing written |
-| `uncertain` | `COMMIT` was sent and no answer came (`no_answer`): it may have been saved. Tabletist never sends it again, and a program should not propose it again: read the rows to know |
+| `failed` | The database refused (`database_error`, with its `database_code`), a lock was not had in time (`busy`), it ran out of time (`timeout`), it was cancelled (`cancelled`), a row read back was not what was written (`unexpected_effect`), or it could not open its session (no `outcome.code`). Nothing written, rolled back where a transaction had begun |
+| `uncertain` | It passed the check before `COMMIT` and no answer came (`no_answer`): it may have been saved. Tabletist never sends it again, and a program should not propose it again: read the rows to know |
 
 An answer names no value, row, key, SQL, table or column, and no
 database's words: only codes and counts.

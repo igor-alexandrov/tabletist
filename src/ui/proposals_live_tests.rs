@@ -1102,3 +1102,79 @@ fn each_server_writes_once_what_the_person_approved_and_nothing_else() {
         server.drop_table();
     }
 }
+
+/// The proposals the program's help, the skill and the website show, as
+/// written: each is taken on the Bookshop, waits with rows to change, and
+/// writes nothing until approved.
+#[test]
+fn the_proposals_the_help_the_skill_and_the_website_show_are_taken_as_written() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |at: &str| std::fs::read_to_string(root.join(at)).unwrap();
+    let parsed = |text: &str| serde_json::from_str::<Value>(text.trim()).ok();
+    let mut shown: Vec<(&str, Value)> = Vec::new();
+    let help = crate::entrypoint::help::PROPOSE_EXAMPLES;
+    for block in help.split("\n\n  {").skip(1) {
+        let text = format!("{{{}", block.split("\n\n").next().unwrap());
+        shown.push(("help", parsed(&text).unwrap()));
+    }
+    let skill = read("skills/tabletist/SKILL.md");
+    // Each here-document after a `tabletist propose` line; `run`'s are
+    // values, not proposals.
+    let commands = skill
+        .split("<<'JSON'\n")
+        .map(|before| before.lines().last());
+    for (block, command) in skill.split("<<'JSON'\n").skip(1).zip(commands) {
+        if command.is_some_and(|command| command.contains("tabletist propose")) {
+            let text = block.split("JSON").next().unwrap();
+            shown.push(("skill", parsed(text).unwrap()));
+        }
+    }
+    let site = read("docs/src/content/docs/command-line.md");
+    for block in site.split("```json\n").skip(1) {
+        if let Some(proposal) = parsed(block.split("```").next().unwrap())
+            && proposal.get("reason").is_some()
+        {
+            shown.push(("website", proposal));
+        }
+    }
+    let count = |from: &str| shown.iter().filter(|(at, _)| *at == from).count();
+    assert_eq!((count("help"), count("skill"), count("website")), (2, 2, 2));
+    let mut live = Live::start(&[Operation::Update], 900);
+    let file = live.file();
+    let ask = |live: &mut Live, from: &str, said: (Option<i32>, String, String)| {
+        let id = live.submitted(said);
+        let rows = live.status(id.as_str())["impact"]["rows"].as_u64();
+        assert!(rows.is_some_and(|rows| rows >= 1), "{from}: {rows:?}");
+        live.review(&id);
+        live.reject();
+        live.until(&id, Status::Rejected);
+    };
+    for (from, proposal) in &shown {
+        let said = live.propose_json(proposal);
+        ask(&mut live, from, said);
+    }
+    // The statement alone, as the help and the website send it.
+    let line = "--sql-stdin --reason \"Drop early phones\" --params '[5, 12]' < change.sql";
+    assert!(help.contains(line) && site.contains(line));
+    let statement = shown
+        .iter()
+        .find_map(|(_, proposal)| proposal["sql"].as_str())
+        .unwrap()
+        .to_owned();
+    let said = live.run(
+        &[
+            "propose",
+            "Bookshop · dev",
+            "--sql-stdin",
+            "--reason",
+            "Drop early phones",
+            "--params",
+            "[5, 12]",
+            "--format",
+            "json",
+        ],
+        &statement,
+    );
+    ask(&mut live, "the statement alone", said);
+    assert_eq!(live.file(), file, "nothing written");
+}

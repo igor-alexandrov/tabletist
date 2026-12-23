@@ -81,15 +81,16 @@ read with --json-stdin keeps them out of it. Proposals as JSON:
   {\"reason\": \"Clear the phone of closed orders\",
    \"changes\": [{\"op\": \"update\", \"table\": \"orders\",
                 \"key\": {\"id\": 12}, \"set\": {\"phone\": null}},
-               {\"op\": \"delete\", \"table\": \"orders\", \"key\": {\"id\": 13}}]}
+               {\"op\": \"update\", \"table\": \"orders\",
+                \"key\": {\"id\": 4}, \"set\": {\"phone\": null}}]}
 
   {\"reason\": \"Drop the phones of a customer's early orders\",
-   \"sql\": \"UPDATE orders SET phone = NULL WHERE customer_id = $1 AND id < $2\",
-   \"params\": [3, 7]}
+   \"sql\": \"UPDATE orders SET phone = NULL WHERE customer_id = ? AND id < ?\",
+   \"params\": [5, 12]}
 
 Examples:
   tabletist propose \"Bookshop · dev\" --json-stdin < proposal.json
-  tabletist propose \"Bookshop · dev\" --sql-stdin --reason \"Drop early phones\" --params '[3, 7]' < change.sql
+  tabletist propose \"Bookshop · dev\" --sql-stdin --reason \"Drop early phones\" --params '[5, 12]' < change.sql
   tabletist proposal prop_0123456789abcdef0123456789abcdef --format json";
 
 pub const DOCTOR_AFTER: &str = "It opens no database and reads no password: it reads the \

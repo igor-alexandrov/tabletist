@@ -69,7 +69,7 @@ have not, the answer is `proposals_off`.
    tabletist propose "Bookshop · dev" --json-stdin --format json <<'JSON'
    {"reason": "Drop the phones of a customer's early orders",
     "sql": "UPDATE orders SET phone = NULL WHERE customer_id = ? AND id < ?",
-    "params": [3, 7]}
+    "params": [5, 12]}
    JSON
    ```
 
@@ -77,9 +77,11 @@ have not, the answer is `proposals_off`.
    `--reason` and `--params`, but its values are then in the process
    list. A statement is one `INSERT … VALUES`, `UPDATE … SET … WHERE` or
    `DELETE … WHERE` on one table, every value a placeholder (`$1` on
-   PostgreSQL, `?` elsewhere) or `NULL`: no literal, function, subquery,
-   join, `LIMIT` or comment. An integer column takes a JSON integer and a
-   text column a JSON string, exactly. The statement itself never runs:
+   PostgreSQL, `?` elsewhere) or `NULL` where it is set, and only a
+   placeholder where it is compared (`phone IS NULL`, never `phone =
+   NULL`): no literal, function, subquery, join, `LIMIT` or comment. An
+   insert names every column. An integer column takes a JSON integer and
+   a text column a JSON string, exactly. The statement itself never runs:
    the rows it finds now are written one by one, by their keys, once the
    person approves.
 
@@ -100,9 +102,10 @@ have not, the answer is `proposals_off`.
    | `pending` | Waiting for the person | Nothing |
    | `executing`, `committing` | Approved, being saved | Ask again later |
    | `committed` | Saved: `outcome.rows_written` rows | Tell the person |
-   | `rejected`, `expired`, `revoked` | Nothing was written | Tell the person; do not send it again |
+   | `rejected`, `revoked` | Nothing was written | Tell the person; do not send it again |
+   | `expired` | Its time ran out before it was saved, approved or not; nothing was written | Tell the person; propose it again only if they ask |
    | `stale` | The rows changed since; nothing was written | Read them again; propose anew only if the person still wants it |
-   | `failed` | The database did not take it; nothing was written | Tell the person `outcome.code` |
+   | `failed` | Not saved (cancelled, out of time, no session or lock, or refused by the database); nothing was written | Tell the person `outcome.code`, where there is one |
    | `uncertain` | It may have been saved | Never propose it again. Ask the person to check the data |
 
    `unknown_proposal` (exit 4) means Tabletist does not know the id now:

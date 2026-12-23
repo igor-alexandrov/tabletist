@@ -18,14 +18,14 @@ approved writes are history only.
 ```
 tabletist propose "Bookshop · staging" --json-stdin <<'JSON'
 {"reason":"Customer asked us to remove the old phone number",
- "changes":[{"operation":"update","schema":"public","table":"orders",
+ "changes":[{"op":"update","schema":"public","table":"orders",
              "key":{"id":12},"set":{"phone":null}},
-            {"operation":"update","schema":"public","table":"orders",
+            {"op":"update","schema":"public","table":"orders",
              "key":{"id":11},"set":{"phone":null}}]}
 JSON
 
 tabletist propose "Bookshop · staging" --sql-stdin --reason "Drop phones of a customer's early orders" \
-    --params '[3, 7]' <<'SQL'
+    --params '[5, 12]' <<'SQL'
 UPDATE public.orders SET phone = NULL WHERE customer_id = $1 AND id < $2
 SQL
 
@@ -314,10 +314,11 @@ under the lock at execution (`stale`). No write runs to find out.
   `RESTRICT` are allowed: they can only refuse, which rolls back whole.
 - **Visibility**: what the user cannot see cannot be ruled out. MySQL and
   MariaDB show a table's triggers only with the `TRIGGER` privilege, and
-  references from tables the user has no privilege on not at all: a
-  `DELETE`, or an `UPDATE` of an indexed column, needs the references
-  enumerated from `INNODB_FOREIGN` (MySQL) or `INNODB_SYS_FOREIGN`
-  (MariaDB), which needs `PROCESS`; otherwise `metadata_not_visible`.
+  references from tables the user has no privilege on not at all: the
+  references are enumerated from `INNODB_FOREIGN` (MySQL) or
+  `INNODB_SYS_FOREIGN` (MariaDB), which needs `PROCESS`; otherwise
+  `metadata_not_visible`. As built, every proposal there needs both
+  (departure 24), whatever its operation.
   PostgreSQL's catalogs and SQLite's schema are visible to every user.
 
 **The Bookshop, as the tests run it** (the fixture's tables, in a schema
@@ -340,11 +341,11 @@ or database each test makes for itself):
 ```
 pending ─┬─► executing ─┬─► committed
          │              ├─► stale       (rolled back: rows, table, target or policy differ)
-         │              ├─► failed      (rolled back: the database refused, a timeout, a cancel)
+         │              ├─► failed      (nothing written: refused, a timeout, a cancel, no session)
          │              └─► uncertain   (admitted to commit; no answer; never retried)
          ├─► rejected   (the person)
-         ├─► expired
-         └─► revoked
+         ├─► expired    (also from executing, before commit admission)
+         └─► revoked    (also from executing, before commit admission)
 ```
 
 - **One owner**: the backend's proposals actor (`backend/proposals.rs`)
@@ -1002,3 +1003,28 @@ anywhere but the desktop.
 69. **The agent instructions name `propose` and `proposal`**, so
     **Copy agent instructions** teaches them; `capabilities` says
     nothing of proposals, and a program learns from `proposals_off`.
+70. **MySQL and MariaDB proposals need `PROCESS` and a direct
+    `TRIGGER` whatever the operation** (departure 24 as built; the
+    website once said `PROCESS` only for deletes and indexed updates).
+    A Compose-style user with `ALL` on its database lacks `PROCESS`. The
+    server end to end test asks the server's grants itself: without
+    them it holds each form refused `metadata_not_visible` with nothing
+    written, and reports the approval part skipped for that engine.
+71. **The end to end tests build the program they run** through the
+    cargo running them, once a run, so `cargo test --lib` neither misses
+    it nor runs an older one; a test binary run without cargo needs
+    `cargo build --locked -p tabletist --bin tabletist` first.
+72. **`expired` covers an approved proposal whose time ran out while it
+    was written** (the store's check at each admission), and `failed` a
+    write cancelled, out of time, or without a session or lock before
+    any transaction, as well as one the database refused. The desktop
+    says "Expired before it was saved" and "Not saved ({code}). Nothing
+    was written."; the command line's notes and the website say the
+    same. "It expired before it was approved" stays for an approval the
+    store turned down.
+73. **Every example proposal is taken as written**: the program's help,
+    the skill and the website's command line page show proposals the
+    Bookshop takes, with rows to change, and a test proposes each
+    through the program. The help's delete went (the Bookshop's
+    `order_items` references `orders` `ON DELETE CASCADE`, so a delete
+    there is `side_effects`), and its statement uses `?`, as SQLite does.

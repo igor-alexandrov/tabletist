@@ -1,6 +1,6 @@
 //! Command line, logging, and the native window.
 
-mod help;
+pub(crate) mod help;
 
 use std::path::PathBuf;
 
