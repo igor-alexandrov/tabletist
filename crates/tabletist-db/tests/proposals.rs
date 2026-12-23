@@ -128,8 +128,23 @@ impl Admin {
 static SCHEMA: OnceCell<()> = OnceCell::const_new();
 
 impl Server {
+    /// A connection as the URL's user, once the tests' schema is there:
+    /// every test reaches its tables through this, so none of them leans
+    /// on another having made the schema first.
     async fn admin(&self) -> Admin {
-        self.admin_at(&self.url).await
+        let mut admin = self.admin_at(&self.url).await;
+        match self.kind {
+            Kind::Postgres => {
+                SCHEMA
+                    .get_or_init(|| async {
+                        admin.exec(&["CREATE SCHEMA IF NOT EXISTS proposals"]).await;
+                    })
+                    .await;
+            }
+            // The URL's database is the tests' schema.
+            Kind::MySql => {}
+        }
+        admin
     }
 
     async fn admin_at(&self, url: &str) -> Admin {
@@ -182,14 +197,6 @@ impl Server {
     /// unique text (checked short on MySQL; PostgreSQL refuses a table
     /// with any check), `at` a time and `amount` a decimal, with rows 1 to 3.
     async fn table(&self, admin: &mut Admin, table: &str) {
-        if self.kind == Kind::Postgres {
-            SCHEMA
-                .get_or_init(|| async {
-                    let mut own = self.admin().await;
-                    own.exec(&["CREATE SCHEMA IF NOT EXISTS proposals"]).await;
-                })
-                .await;
-        }
         let named = self.named(table);
         let create = match self.kind {
             Kind::Postgres => format!(
@@ -1040,14 +1047,6 @@ impl Server {
     async fn people(&self, admin: &mut Admin, table: &str, child: Option<&str>) {
         let named = self.named(table);
         let child_named = self.named(&format!("{table}_child"));
-        if self.kind == Kind::Postgres {
-            SCHEMA
-                .get_or_init(|| async {
-                    let mut own = self.admin().await;
-                    own.exec(&["CREATE SCHEMA IF NOT EXISTS proposals"]).await;
-                })
-                .await;
-        }
         let create = match self.kind {
             Kind::Postgres => format!(
                 "CREATE TABLE {named} (id integer PRIMARY KEY, name text NOT NULL, \
