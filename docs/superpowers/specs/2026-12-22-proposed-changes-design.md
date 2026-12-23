@@ -86,7 +86,9 @@ A grant beside the level, never a level: Read never implies it.
   keyring anchor verifies. Without a keyring, or with an unverified
   record, proposals are off (`proposals_off`), even where the person kept
   other grants for the session.
-- **What it binds**, stored in `approvals::Granted.propose`:
+- **What it binds**, stored in the record's own `proposals` map, one
+  entry per connection beside `connections` (departure 11; the shape
+  built in batch 1 is in departure 12):
 
 ```rust
 pub struct ProposeGrant {
@@ -695,3 +697,31 @@ anywhere but the desktop.
 9. **No withdraw, wait or notes** in this phase (§11).
 10. **No status after a restart**: nothing in a writable file decides a
     status.
+11. **The proposal grant is its own map**, `Record.proposals`, not a
+    field of `Granted`: `Edit::Grant` (Keep all, Keep one, the bar, a
+    level or limit change) replaces a `Granted` whole and cannot carry a
+    proposal grant to another target or other guards. Each grant holds
+    the `target` and `guards` it was confirmed for; after every edit
+    (`apply` and `lowered`) a grant whose connection is not Read on that
+    same target with those same guards is dropped, and the record is
+    refused on read where one is not bound. A grant is never kept across
+    a change and back (A to B to A): only `Edit::Propose` makes one.
+    Lowering edits: `Unpropose` and `NarrowPropose` (what both give).
+12. **Files key shape**: `propose = [{ table = "public.orders",
+    operations = ["update"] }]` with `propose_rows`, `propose_bytes`,
+    `propose_pending` and `propose_expiry_secs` (left out: the defaults),
+    rather than `propose = true` and a separate list. A file of a version
+    before 14 that holds `propose` is refused, not read. The connection
+    dialog does not edit it yet; it keeps what the file asks.
+13. **Record version**: read only in the version its contents need: a
+    version 1 record with `proposals`, or a version 2 record without,
+    is `Invalid`; 3 and later are `Newer`.
+14. **Proposal ids** are `prop_` and the 32 hex digits of a v4 uuid (122
+    random bits), as publication tokens are, not 128 random bits.
+15. **Store time** is a `std::time::Instant` the caller passes, not
+    `tokio::time::Instant`: tests choose it without pausing a runtime,
+    and it is monotonic all the same.
+16. **Authority** in the app is `approvals::State::authority()`:
+    `Anchored` only where the record was read, verified at the start
+    (`why` none), not session-only and its anchor known now; a grant being
+    written is not in the record until its write lasts.
