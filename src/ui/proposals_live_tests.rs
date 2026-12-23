@@ -29,18 +29,54 @@ use crate::testing::{Harness, bounds, labels};
 
 const WAIT: Duration = Duration::from_secs(30);
 
-/// The `tabletist` program this test run built, beside the test's own.
+/// The `tabletist` program of this checkout, beside the test's own. It is
+/// built once a run through the cargo running the tests, so a run of the
+/// library's tests alone (`cargo test --lib`) neither misses it nor runs
+/// an older one. A test binary run without cargo takes the program there:
+/// build it first with `cargo build --locked -p tabletist --bin tabletist`.
 fn program() -> PathBuf {
+    static BUILT: std::sync::OnceLock<Result<bool, String>> = std::sync::OnceLock::new();
     let exe = std::env::current_exe().unwrap();
-    let debug = exe.parent().and_then(Path::parent).unwrap();
-    let program = debug.join(format!("tabletist{}", std::env::consts::EXE_SUFFIX));
-    assert!(
-        program.exists(),
-        "{} is not built: cargo test builds it with the tests that run it \
-         (--all-targets), or cargo build",
-        program.display()
-    );
+    let profile = exe.parent().and_then(Path::parent).unwrap();
+    let program = profile.join(format!("tabletist{}", std::env::consts::EXE_SUFFIX));
+    match BUILT.get_or_init(|| build(profile)) {
+        Ok(true) => {}
+        Ok(false) => assert!(
+            program.exists(),
+            "{} is not built, and no cargo runs this test to build it: \
+             cargo build --locked -p tabletist --bin tabletist",
+            program.display()
+        ),
+        Err(why) => panic!("the tabletist program did not build: {why}"),
+    }
     program
+}
+
+/// Builds the program into `profile` (a target directory's `debug` or
+/// `release`) through the cargo running this test: whether one runs it.
+fn build(profile: &Path) -> Result<bool, String> {
+    let Some(cargo) = std::env::var_os("CARGO") else {
+        return Ok(false);
+    };
+    let name = match profile.file_name().and_then(|name| name.to_str()) {
+        Some("debug") => "dev",
+        Some(name) => name,
+        None => return Err(format!("no profile in {}", profile.display())),
+    };
+    let target = profile
+        .parent()
+        .ok_or_else(|| format!("no target directory above {}", profile.display()))?;
+    let built = std::process::Command::new(cargo)
+        .args(["build", "--locked", "-p", "tabletist", "--bin", "tabletist"])
+        .args(["--profile", name, "--target-dir"])
+        .arg(target)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .map_err(|error| error.to_string())?;
+    match built.status.success() {
+        true => Ok(true),
+        false => Err(String::from_utf8_lossy(&built.stderr).into_owned()),
+    }
 }
 
 /// The app with programmatic access on, the Bookshop at Read, and
@@ -895,12 +931,58 @@ impl Server {
         self.run(&select).remove(0)
     }
 
+    /// Whether the tests' own user may see a table whole, as every
+    /// proposal on MySQL and MariaDB needs: `PROCESS`, and `TRIGGER` held
+    /// directly on the table, its database or everything. Asked of the
+    /// server's grants here, not of the app. PostgreSQL needs neither.
+    fn sees_whole(&self) -> bool {
+        if self.postgres {
+            return true;
+        }
+        let grantee = "CONCAT('''', SUBSTRING_INDEX(CURRENT_USER(), '@', 1), '''@''', \
+                       SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''')";
+        let schema = self.schema();
+        let read = self.run(&format!(
+            "SELECT CAST(COUNT(*) AS CHAR) FROM information_schema.USER_PRIVILEGES \
+               WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'PROCESS';
+             SELECT CAST(COUNT(*) AS CHAR) FROM ( \
+               SELECT 1 AS held FROM information_schema.USER_PRIVILEGES \
+                 WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
+               UNION ALL SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES \
+                 WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
+                   AND TABLE_SCHEMA = '{schema}' \
+               UNION ALL SELECT 1 FROM information_schema.TABLE_PRIVILEGES \
+                 WHERE GRANTEE = {grantee} AND PRIVILEGE_TYPE = 'TRIGGER' \
+                   AND TABLE_SCHEMA = '{schema}' AND TABLE_NAME = 'orders_e2e') AS g;"
+        ));
+        assert_eq!(read.len(), 2, "both grants read");
+        let held = |at: usize| {
+            !matches!(
+                read[at].first().and_then(|row| row.first()),
+                Some(tabletist_db::Value::Text(count)) if &**count == "0"
+            )
+        };
+        held(0) && held(1)
+    }
+
     fn drop_table(&self) {
         self.run(&format!(
             "DROP TABLE IF EXISTS {}.orders_e2e",
             self.schema()
         ));
     }
+}
+
+/// A row's key: the column before its phone.
+fn key(row: &[tabletist_db::Value]) -> i64 {
+    match row.len().checked_sub(2).map(|at| &row[at]) {
+        Some(tabletist_db::Value::Int(id)) => *id,
+        other => panic!("not a row of orders_e2e: {other:?}"),
+    }
+}
+
+fn ids(rows: &[Vec<tabletist_db::Value>]) -> Vec<i64> {
+    rows.iter().map(|row| key(row)).collect()
 }
 
 /// On each server set: a statement over several rows approved and
@@ -925,6 +1007,7 @@ fn each_server_writes_once_what_the_person_approved_and_nothing_else() {
             900,
         );
         let before = server.rows();
+        assert_eq!(ids(&before), (1..=12).collect::<Vec<_>>(), "{engine}");
         let statement = match server.postgres {
             true => format!(
                 "UPDATE {schema}.orders_e2e SET phone = $1 WHERE id IN ($2, $3) OR (id >= $4 AND id <= $5)"
@@ -937,6 +1020,35 @@ fn each_server_writes_once_what_the_person_approved_and_nothing_else() {
             &serde_json::json!(["+1 555 0100", 1, 2, 10, 11]),
             "Numbers moved to the new exchange",
         );
+        if !server.sees_whole() {
+            // Without PROCESS or a direct TRIGGER the table is not seen
+            // whole: each form is refused for that, and writes nothing.
+            let json = live.phone_of(12, "+1 555 0112");
+            let json = live.propose_json(&json);
+            for (code, stdout, stderr) in [said, json] {
+                assert_eq!(code, Some(5), "{engine}: {stderr}");
+                assert_eq!(
+                    error_code(&stderr),
+                    tabletist_access::code::METADATA_NOT_VISIBLE,
+                    "{engine}: {stderr}"
+                );
+                assert!(!stdout.contains("prop_"), "{engine}: {stdout}");
+            }
+            live.harness.settle();
+            assert!(
+                live.harness.app.agents.proposals.is_empty(),
+                "{engine}: nothing waits"
+            );
+            assert_eq!(server.rows(), before, "{engine}: nothing written");
+            eprintln!(
+                "skipped: approving on {engine}: the tests' user holds no PROCESS or no \
+                 direct TRIGGER, which every proposal there needs; each form was refused \
+                 metadata_not_visible and wrote nothing"
+            );
+            drop(live);
+            server.drop_table();
+            continue;
+        }
         let id = live.submitted(said);
         assert_eq!(server.rows(), before, "{engine}: nothing written before");
         live.review(&id);
@@ -952,21 +1064,22 @@ fn each_server_writes_once_what_the_person_approved_and_nothing_else() {
         assert_eq!(told["status"], "committed", "{engine}: {told}");
         assert_eq!(told["outcome"]["rows_written"], 4, "{engine}: {told}");
         let after = server.rows();
-        let phone = |row: &Vec<tabletist_db::Value>| row.last().cloned();
-        let id_of = |row: &Vec<tabletist_db::Value>| format!("{:?}", row[row.len() - 2]);
+        assert_eq!(ids(&after), ids(&before), "{engine}: every row is there");
+        let mut changed = 0;
         for (was, is) in before.iter().zip(&after) {
-            let changed = ["1", "2", "10", "11"]
-                .iter()
-                .any(|key| id_of(was).contains(&format!("({key})")));
-            match changed {
-                true => assert_eq!(
-                    phone(is),
-                    Some(tabletist_db::Value::Text("+1 555 0100".into())),
-                    "{engine}: {is:?}"
-                ),
+            match [1, 2, 10, 11].contains(&key(was)) {
+                true => {
+                    assert_eq!(
+                        is.last(),
+                        Some(&tabletist_db::Value::Text("+1 555 0100".into())),
+                        "{engine}: {is:?}"
+                    );
+                    changed += 1;
+                }
                 false => assert_eq!(was, is, "{engine}"),
             }
         }
+        assert_eq!(changed, 4, "{engine}");
         // Rejected: nothing written.
         let id = submit(&mut live, 12, "+1 555 0112");
         live.review(&id);
