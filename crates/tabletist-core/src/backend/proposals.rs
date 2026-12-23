@@ -147,6 +147,11 @@ struct Kept {
     operations: Vec<(crate::proposals::Operation, u64)>,
     /// What the program called itself, for the person.
     by: Option<Claimed>,
+    /// The log of calls of the service it was submitted to: its steps go
+    /// there, to its last, whatever the service does meanwhile (a write
+    /// admitted to commit ends after a stop, or a restart onto another
+    /// log). Let go of with its last step.
+    log: Option<Log>,
 }
 
 #[derive(Default)]
@@ -170,6 +175,9 @@ struct Shared {
     /// Each connection's turn: one write at a time.
     turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     log: Mutex<Option<Log>>,
+    /// The steps on their way to their logs, written one after another in
+    /// the order they happened, by a task on the runtime.
+    logging: Mutex<Option<tokio::sync::mpsc::UnboundedSender<(Log, tabletist_access::Entry)>>>,
     hooks: Mutex<Hooks>,
     /// [`WRITE_TIME`], or a test's.
     write_time: Mutex<Duration>,
@@ -192,6 +200,7 @@ impl Default for Actor {
             state: Mutex::default(),
             turns: Mutex::default(),
             log: Mutex::default(),
+            logging: Mutex::default(),
             hooks: Mutex::default(),
             write_time: Mutex::new(WRITE_TIME),
             changes: tokio::sync::watch::channel(0).0,
@@ -516,6 +525,7 @@ impl Actor {
                 }),
                 By::Desktop => None,
             },
+            log: lock(&self.shared.log).clone(),
         };
         let by = held.by.clone();
         let connection = held.opened_for.id.0.clone();
@@ -953,19 +963,29 @@ impl Actor {
         outcome: Option<Outcome>,
     ) {
         self.shared.changes.send_modify(|count| *count += 1);
-        let Some(log) = lock(&self.shared.log).clone() else {
-            return;
-        };
-        let (connection_id, connection, counts) = {
-            let state = lock(&self.shared.state);
+        let (log, connection_id, connection, counts) = {
+            let mut state = lock(&self.shared.state);
             let Some(entry) = state.store.get(id) else {
                 return;
             };
-            let kept = state.kept.get(id);
+            let connection_id = entry.connection.clone();
+            let last = entry.status.finished();
+            let Some(kept) = state.kept.get_mut(id) else {
+                return;
+            };
+            // Its own log, to its last step, and then no longer held.
+            let log = match last {
+                true => kept.log.take(),
+                false => kept.log.clone(),
+            };
+            let Some(log) = log else {
+                return;
+            };
             (
-                entry.connection.clone(),
-                kept.map(|kept| kept.connection.clone()).unwrap_or_default(),
-                kept.map_or_else(Counts::default, |kept| counts_of(&kept.operations)),
+                log,
+                connection_id,
+                kept.connection.clone(),
+                counts_of(&kept.operations),
             )
         };
         let event = Event {
@@ -979,13 +999,30 @@ impl Actor {
             rows_written,
             outcome,
         };
-        let entry = event.entry();
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        self.record(log, event.entry());
+    }
+
+    /// Writes `entry` to `log` after every step told before it: one task,
+    /// on the runtime, writes them in turn, so the log keeps their order.
+    fn record(&self, log: Log, entry: tabletist_access::Entry) {
+        let mut logging = lock(&self.shared.logging);
+        if logging.as_ref().is_none_or(|sender| sender.is_closed()) {
+            let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+                return;
+            };
+            let (sender, mut steps) = tokio::sync::mpsc::unbounded_channel();
             runtime.spawn(async move {
-                if let Err(error) = log.record(entry).await {
-                    log::warn!("a proposal's step could not be logged: {error}");
+                while let Some((log, entry)) = steps.recv().await {
+                    let log: Log = log;
+                    if let Err(error) = log.record(entry).await {
+                        log::warn!("a proposal's step could not be logged: {error}");
+                    }
                 }
             });
+            *logging = Some(sender);
+        }
+        if let Some(sender) = logging.as_ref() {
+            let _ = sender.send((log, entry));
         }
     }
 

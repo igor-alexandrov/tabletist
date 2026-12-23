@@ -1095,3 +1095,110 @@ async fn a_mixed_batch_is_logged_by_kind_through_its_commit() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+/// The steps of `id` in `log` once there are `steps` of them, in the order
+/// they were written.
+async fn logged_in_order(
+    log: &tabletist_access::Log,
+    id: &ProposalId,
+    steps: usize,
+) -> Vec<String> {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let mut events: Vec<String> = log
+            .latest(50)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(|entry| {
+                let request: serde_json::Value =
+                    serde_json::from_str(entry.request.as_deref()?).ok()?;
+                (request["proposal"] == id.as_str())
+                    .then(|| request["event"].as_str().unwrap().to_owned())
+            })
+            .collect();
+        if events.len() >= steps || tokio::time::Instant::now() > deadline {
+            // The newest first.
+            events.reverse();
+            return events;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A write admitted to commit goes on when access stops, and its end is
+/// logged where it began, in order after its other steps, though the
+/// service's log was let go and another taken meanwhile; what was pending
+/// is revoked, logged there too, and approved no more. Each lets its log
+/// go with its last step.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commit_under_way_when_access_stops_is_logged_to_its_own_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = bookshop(dir.path());
+    let first = tabletist_access::Log::open_to_write(&dir.path().join("first.sqlite3")).unwrap();
+    let gateway = gateway(&served(&path));
+    gateway.proposals().set_log(Some(first.clone()));
+    let id = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+    let digest = digest_of(&gateway, &id);
+    let pending = id_of(&propose(&gateway, &phones_off()).await.unwrap());
+    let pending_digest = digest_of(&gateway, &pending);
+    let reached = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    gateway.proposals().set_hooks(Hooks::new({
+        let (reached, release) = (reached.clone(), release.clone());
+        move |at| {
+            let (reached, release) = (reached.clone(), release.clone());
+            Box::pin(async move {
+                if at == Step::Committing {
+                    reached.notify_one();
+                    release.notified().await;
+                }
+                HookAction::Go
+            })
+        }
+    }));
+    gateway.approve_proposal(&id, &digest).unwrap();
+    tokio::time::timeout(WAIT, reached.notified())
+        .await
+        .unwrap();
+    assert_eq!(
+        gateway.proposals().status_now(&id),
+        Some(Status::Committing)
+    );
+    // Stopped as the service stops, then started on another log.
+    gateway.set_serving(false);
+    gateway.proposals().set_log(None);
+    assert_eq!(
+        gateway.approve_proposal(&pending, &pending_digest),
+        Err(NotApproved::NotNow)
+    );
+    let second = tabletist_access::Log::open_to_write(&dir.path().join("second.sqlite3")).unwrap();
+    gateway.proposals().set_log(Some(second.clone()));
+    gateway.set_serving(true);
+    assert_eq!(
+        gateway.approve_proposal(&pending, &pending_digest),
+        Err(NotApproved::NotNow)
+    );
+    let told = *gateway.proposals().shared.changes.borrow();
+    release.notify_one();
+    assert_eq!(finished(&gateway, &id).await, Status::Committed);
+    assert!(
+        *gateway.proposals().shared.changes.borrow() > told,
+        "the desktop is told"
+    );
+    assert_eq!(
+        logged_in_order(&first, &id, 3).await,
+        ["submitted", "approved", "committed"]
+    );
+    assert_eq!(
+        logged_in_order(&first, &pending, 2).await,
+        ["submitted", "revoked"]
+    );
+    assert!(second.latest(50).await.unwrap().is_empty());
+    let state = lock(&gateway.proposals().shared.state);
+    for each in [&id, &pending] {
+        assert!(state.kept[each].log.is_none(), "its log is let go");
+    }
+    drop(state);
+    assert_eq!(phones(&path)[11], None);
+}
